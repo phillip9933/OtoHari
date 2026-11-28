@@ -31,6 +31,7 @@
 	import AutoplaySuggestions from './player/AutoplaySuggestions.svelte';
 
 	import EqualizerSettings from './player/EqualizerSettings.svelte';
+	import SongTransitionSettings from './player/SongTransitionSettings.svelte';
 	import SoundSettings from './player/SoundSettings.svelte';
 	import type { Snippet } from 'svelte';
 	import { samplePlayer } from './player/samplePlayer';
@@ -49,6 +50,7 @@
 		usesFieldCaption
 	} from './player/layout';
 	import { player, queueOrder, type PlayerTrack } from './player';
+	import PlaybackLevels from './player/PlaybackLevels.svelte';
 	import ReorderList from './controls/ReorderList.svelte';
 	import { defaultMiniPlayer, readMiniPlayer, type MiniButton } from './appearance/interface';
 	import { swipeTracks } from './player/swipeTracks';
@@ -114,7 +116,8 @@
 		'player-elapsed',
 		'player-duration',
 		'player-remaining',
-		'player-quality'
+		'player-quality',
+		'player-levels'
 	]);
 	const sections = $derived(editor?.sections ?? loaded);
 	const store = $derived(editor ? samplePlayer : player);
@@ -548,6 +551,12 @@
 					{:else if section.id === 'player-repeat'}{@render repeat(false, section)}
 					{:else}{@render shuffle(false, section)}{/if}
 				</div>
+			{:else if section.id === 'player-levels'}
+				<PlaybackLevels
+					visible={expanded && !queueOpen && !transient && !sheet}
+					playing={$store.playing}
+					sample={!!editor}
+				/>
 			{:else if section.id === 'player-quality'}
 				{#if editor}<PlayerQuality {track} sample />
 				{:else}<button
@@ -970,6 +979,15 @@
 						>{/if}
 					<SleepTimer timer={$store.sleepTimer} />
 					<SoundSettings speedOnly />
+					{#if Capacitor.isNativePlatform() && session.userId}
+						{#key JSON.stringify([session.serverUrl, session.userId, track.id])}
+							<SongTransitionSettings
+								serverUrl={session.serverUrl}
+								userId={session.userId}
+								trackId={track.id}
+							/>
+						{/key}
+					{/if}
 					{#if Capacitor.isNativePlatform()}<button
 							class="sheet-action"
 							onclick={() => openSheet('equalizer')}

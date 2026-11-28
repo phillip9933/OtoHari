@@ -1,6 +1,19 @@
 import Foundation
 
-struct TrackFades {
+struct TrackFades: Equatable {
+    static let durations = [0, 500, 2000, 4000, 8000]
+    struct SongRule: Equatable {
+        let enabled: Bool
+        let input: Int
+        let output: Int
+        init?(_ stored: [Int]) {
+            if stored == [-1] { enabled = false; input = 0; output = 0 }
+            else if stored.count == 2 && stored.allSatisfy(TrackFades.durations.contains) {
+                enabled = true; input = stored[0]; output = stored[1]
+            } else { return nil }
+        }
+        var fades: TrackFades { TrackFades(input, output, smart: false) }
+    }
     static let defaultMaxMs = 8000
     let fadeInMs: Int
     let fadeOutMs: Int
@@ -8,9 +21,8 @@ struct TrackFades {
     let smartMaxMs: Int
 
     init(_ input: Int, _ output: Int, smart: Bool, smartMaxMs: Int = TrackFades.defaultMaxMs) {
-        let durations = [0, 500, 2000, 4000, 8000]
-        self.fadeInMs = durations.contains(input) ? input : 0
-        self.fadeOutMs = durations.contains(output) ? output : 0
+        self.fadeInMs = Self.durations.contains(input) ? input : 0
+        self.fadeOutMs = Self.durations.contains(output) ? output : 0
         self.smart = smart
         self.smartMaxMs = [2000, 4000, 6000, 8000, 10000, 12000].contains(smartMaxMs)
             ? smartMaxMs : TrackFades.defaultMaxMs

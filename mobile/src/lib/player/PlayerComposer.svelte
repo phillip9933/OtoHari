@@ -202,6 +202,7 @@
 			height = 18;
 		} else if (
 			[
+				'player-levels',
 				'player-timeline',
 				'player-seek',
 				'player-transport',

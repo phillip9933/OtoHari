@@ -45,6 +45,7 @@ export const playerFields = [
 	{ id: 'player-sleep', label: 'Sleep timer' },
 	...trackToolFields,
 	{ id: 'player-seek', label: 'Seek bar' },
+	{ id: 'player-levels', label: 'Playback visualizer' },
 	{ id: 'player-title', label: 'Track title' },
 	{ id: 'player-artist', label: 'Artist' },
 	{ id: 'player-album', label: 'Album' },

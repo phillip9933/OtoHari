@@ -40,3 +40,9 @@ precondition(manual.gain(position: 1, duration: 10, keepIntro: true, keepTail: f
 precondition(manual.gain(position: 1, duration: 10, keepIntro: false, keepTail: false) == 0.5)
 precondition(manual.gain(position: 9, duration: 10, keepIntro: false, keepTail: true) == 1)
 print("Independent fades, measured overlap bounds and automatic album continuity passed.")
+
+precondition(TrackFades.SongRule([]) == nil && TrackFades.SongRule([99, 0]) == nil)
+precondition(TrackFades.SongRule([-1])?.fades.gain(position: 0, duration: 10, keepIntro: false, keepTail: false) == 1)
+let customSong = TrackFades.SongRule([500, 4000])!.fades
+precondition(!customSong.smart && customSong.gain(position: 0.25, duration: 10, keepIntro: false, keepTail: false) == 0.5)
+precondition(customSong.gain(position: 9, duration: 10, keepIntro: true, keepTail: true) == 1)

@@ -26,3 +26,5 @@ run autoplay OfflineFiles LibraryContinuation PlayerAutoplay
 run widget PlayerWidgetSnapshot
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror tests/ios/dsp/filter.c -lm -o "$scratch/dsp"
 "$scratch/dsp"
+"${CC:-cc}" -std=c11 -Wall -Wextra -Werror tests/ios/dsp/levels.c -lm -o "$scratch/levels"
+"$scratch/levels"

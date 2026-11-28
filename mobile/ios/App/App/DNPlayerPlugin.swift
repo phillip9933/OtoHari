@@ -9,8 +9,8 @@ import UIKit
 public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "DNPlayerPlugin"
     public let jsName = "DNPlayer"
-    public let pluginMethods: [CAPPluginMethod] = ["getState", "setQueue", "command", "getTrackFade", "setTrackFade",
-                                                   "getStreamNetwork", "setStreamProfiles", "restore", "waveform", "cancelWaveform", "autoplaySetting",
+    public let pluginMethods: [CAPPluginMethod] = ["getState", "setQueue", "command", "getTrackFade", "setTrackFade", "songTransition",
+                                                   "getStreamNetwork", "setStreamProfiles", "restore", "waveform", "cancelWaveform", "playbackLevels", "autoplaySetting",
                                                    "signalPath", "soundSettings", "getEqualizer", "setEqualizer", "setEqualizerOutput", "widgetAction"].map {
         CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise)
     }
@@ -20,6 +20,7 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
     private let loudness = PlayerLoudness()
     private let widget = WidgetPublishing()
     private let waveforms = PlaybackWaveform()
+    private var meterExpiry: DispatchWorkItem?
     private struct Track {
         let key = UUID()
         let data: [String: Any]
@@ -121,6 +122,14 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    private struct TransitionSelection: Equatable {
+        let server: String
+        let user: String?
+        let current: String
+        let next: String?
+    }
+    private var transitionSelection: TransitionSelection?
+    private var songFades: TrackFades?, nextSongHasRule = false
     private var fadeObserver: Any?
     private let transitionReader = PlaybackWaveform()
     private var fades = TrackFades(0, 0, smart: false)
@@ -159,7 +168,8 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
         let next = player.items().dropFirst().first
         let local = permitsLocalTransitions
         let continuesAlbum = local && next != nil && next === albumSuccessor && next?.status != .failed
-        let smart = local && !continuesAlbum && fades.smart && repeatMode != .one
+        let timing = songFades ?? fades
+        let smart = local && !continuesAlbum && !nextSongHasRule && timing.smart && repeatMode != .one
             && intent.canPlay && !seekInFlight && deferredPosition == nil
         if let mix, !smart || mix.outgoing !== item || mix.queued !== next { cancelMix() }
         let at = position, length = duration, remaining = length - at
@@ -188,8 +198,8 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
                 }
             }
         }
-        var gain = fades.gain(position: at, duration: length,
-                              keepIntro: albumIntro === item || (fades.smart && protectedIntro === item),
+        var gain = timing.gain(position: at, duration: length,
+                              keepIntro: albumIntro === item || (timing.smart && protectedIntro === item),
                               keepTail: continuesAlbum || mix?.overlap != nil)
         if let mix, let seconds = mix.overlap, let incoming = mix.incoming, !player.isExternalPlaybackActive {
             if incoming.currentItem?.status == .failed {
@@ -240,10 +250,57 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
     private func observeFades() {
         if let fadeObserver { player.removeTimeObserver(fadeObserver); self.fadeObserver = nil }
         applyFade()
-        if fades.smart || fades.fadeInMs > 0 || fades.fadeOutMs > 0 {
+        let timing = songFades ?? fades
+        if timing.smart || timing.fadeInMs > 0 || timing.fadeOutMs > 0 {
             fadeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 20), queue: .main) { [weak self] _ in
                 self?.applyFade()
             }
+        }
+    }
+
+    private func transitionKey(for track: String) -> String? {
+        guard let userID, !serverAddress.isEmpty,
+              let bytes = try? JSONEncoder().encode([serverAddress, userID, track]) else { return nil }
+        return "dn.songFade." + SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+    }
+    private func songRule(_ id: String) -> TrackFades.SongRule? {
+        guard let key = transitionKey(for: id),
+              let row = UserDefaults.standard.array(forKey: key) as? [Int] else { return nil }
+        return TrackFades.SongRule(row)
+    }
+    private func updateSongFades(current: String, next: String?) {
+        let selection = TransitionSelection(server: serverAddress, user: userID, current: current, next: next)
+        guard transitionSelection != selection else { return }
+        transitionSelection = selection
+        let timing = songRule(current)?.fades
+        let nextRule = next.flatMap(songRule) != nil
+        guard timing != songFades || nextRule != nextSongHasRule else { return }
+        songFades = timing
+        nextSongHasRule = nextRule
+        observeFades()
+    }
+    @objc func songTransition(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard let user = call.getString("userId"), self.userID == user, self.serverAddress == call.getString("serverUrl"),
+                  let id = call.getString("trackId"), !id.isEmpty, id.count <= 256, let key = self.transitionKey(for: id) else {
+                call.reject("Playback account changed."); return
+            }
+            if let mode = call.getString("mode") {
+                switch mode {
+                case "inherit": UserDefaults.standard.removeObject(forKey: key)
+                case "off": UserDefaults.standard.set([-1], forKey: key)
+                case "custom":
+                    guard let input = call.getInt("fadeInMs"), let output = call.getInt("fadeOutMs"),
+                          TrackFades.SongRule([input, output]) != nil else { call.reject("Invalid fade times."); return }
+                    UserDefaults.standard.set([input, output], forKey: key)
+                default: call.reject("Unknown song transition."); return
+                }
+                self.transitionSelection = nil
+                self.updateCurrentItem()
+            }
+            let rule = self.songRule(id)
+            call.resolve(["mode": rule.map { $0.enabled ? "custom" : "off" } ?? "inherit",
+                          "fadeInMs": rule?.input ?? self.fades.fadeInMs, "fadeOutMs": rule?.output ?? self.fades.fadeOutMs])
         }
     }
 
@@ -1061,6 +1118,7 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
                                             shuffled: order.original != nil, repeatingTrack: repeatMode == .one) {
             albumSuccessor = prepared
         }
+        updateSongFades(current: queue[index].saved.id, next: following.map { queue[$0].saved.id })
         updateLoudness()
         loadWindow(); loadSuggestions(); updateReadAhead()
         publishNowPlaying()
@@ -1340,6 +1398,33 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func getState(_ call: CAPPluginCall) {
         DispatchQueue.main.async { self.playbackAllowed(); call.resolve(self.snapshot(knownQueue: call.getString("knownQueue"))) }
+    }
+
+    private func meterItem(_ current: AVPlayerItem?) {
+        for item in sound.setLevelItem(current) {
+            if let entry = streams[ObjectIdentifier(item)], let track = queue.first(where: { $0.key == entry.key }) {
+                applySound(to: item, track: track)
+            }
+        }
+    }
+
+    @objc func playbackLevels(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            self.meterExpiry?.cancel()
+            let active = call.getBool("active") == true && !self.sound.external &&
+                self.player.timeControlStatus == .playing && UIApplication.shared.applicationState == .active
+            self.meterItem(active ? self.player.currentItem : nil)
+            self.sound.levelMeter?.spectrumEnabled = call.getBool("spectrum") == true
+            if active {
+                // A suspended WebView may miss the final stop message.
+                let expiry = DispatchWorkItem { [weak self] in
+                    self?.meterItem(nil)
+                }
+                self.meterExpiry = expiry
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: expiry)
+            }
+            call.resolve(self.sound.levelMeter?.snapshot() ?? [:])
+        }
     }
 
     @objc func waveform(_ call: CAPPluginCall) {

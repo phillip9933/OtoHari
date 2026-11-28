@@ -131,6 +131,16 @@ final class PlayerSound {
         }
         return result
     }
+    private weak var levelItem: AVPlayerItem?
+    private(set) var levelMeter: DNLevelMeter?
+    func setLevelItem(_ item: AVPlayerItem?) -> [AVPlayerItem] {
+        if levelItem === item && (levelMeter != nil) == (item != nil) { return [] }
+        let previous = levelItem
+        levelItem = item
+        levelMeter = item == nil ? nil : DNLevelMeter()
+        return [previous, item].compactMap { $0 }
+    }
+    private func meter(for item: AVPlayerItem) -> DNLevelMeter? { levelItem === item ? levelMeter : nil }
     private var revision = UUID()
     func invalidate() { revision = UUID() }
 
@@ -138,21 +148,22 @@ final class PlayerSound {
         let eq = equalizer(route), mode = replayGain
         let prefix = mode == "album" ? "replayGainAlbum" : "replayGainTrack"
         let lookup = mode != "off" && (metadata[prefix + "Db"] as? Double == nil || metadata[prefix + "Peak"] as? Double == nil)
-        guard !external && (eq.enabled || lookup || gain(metadata) != 1) else { item.audioMix = nil; return }
+        let meter = self.meter(for: item)
+        guard !external && (meter != nil || eq.enabled || lookup || gain(metadata) != 1) else { item.audioMix = nil; return }
         let levels = (eq.enabled ? eq.levels : Self.flat).map { NSNumber(value: $0) }
         let revision = self.revision
         Task { @MainActor [weak item, weak self] in
             guard let asset = item?.asset,
                   let tracks = try? await asset.loadTracks(withMediaType: .audio),
-                  let track = tracks.first, let item, let self, self.revision == revision else { return }
+                  let track = tracks.first, let item, let self, self.revision == revision, self.meter(for: item) === meter else { return }
             let initial = self.gain(metadata)
-            item.audioMix = (eq.enabled || initial != 1) ? DNProcessingMix(track, levels, initial) : nil
+            item.audioMix = (meter != nil || eq.enabled || initial != 1) ? DNProcessingMix(track, levels, initial, meter) : nil
             guard lookup else { return }
             let tags = await Self.embeddedGain(asset, missingFrom: metadata)
-            guard self.revision == revision else { return }
+            guard self.revision == revision, self.meter(for: item) === meter else { return }
             let amplitude = self.gain(tags)
             if amplitude != initial {
-                item.audioMix = (eq.enabled || amplitude != 1) ? DNProcessingMix(track, levels, amplitude) : nil
+                item.audioMix = (meter != nil || eq.enabled || amplitude != 1) ? DNProcessingMix(track, levels, amplitude, meter) : nil
             }
         }
     }
