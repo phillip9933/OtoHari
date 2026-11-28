@@ -155,7 +155,7 @@ const controls: Entry[] = [
 		page: 'fades',
 		label: 'Smart fades',
 		anchor: 'smart-fades',
-		terms: 'crossfade transitions automatic クロスフェード'
+		terms: 'crossfade transitions automatic maximum length duration クロスフェード 時間 上限'
 	},
 	{
 		page: 'fades',

@@ -12,6 +12,10 @@ precondition(TrackFades.overlap(tail: quiet(14), head: quiet(10), outgoing: 6, i
 precondition(TrackFades.overlap(tail: quiet(0), head: quiet(2), outgoing: 40, incoming: 40) == 0)
 precondition(TrackFades.overlap(tail: quiet(60), head: quiet(80), outgoing: 5, incoming: 10) == 2.5)
 precondition(TrackFades.overlap(tail: quiet(80), head: quiet(80), outgoing: 20, incoming: 20) == 8)
+precondition(TrackFades.overlap(tail: quiet(120), head: quiet(120), outgoing: 30, incoming: 30, maximum: 12) == 12)
+precondition(TrackFades.overlap(tail: quiet(120), head: quiet(120), outgoing: 30, incoming: 30, maximum: 2) == 2)
+precondition(TrackFades(500, 2000, smart: true, smartMaxMs: 3000).smartMaxMs == 8000)
+precondition(TrackFades(500, 2000, smart: true, smartMaxMs: 12000).settings["smartMaxMs"] as? Int == 12000)
 func pulse(_ every: Int, _ phase: Int) -> [Double] {
     (0..<60).map { $0 % every == phase ? 0.4 : 0.12 }
 }

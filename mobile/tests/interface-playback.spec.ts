@@ -605,6 +605,9 @@ test('DN conversion and local fades apply to playback through the normal album a
 	await expect(page.getByRole('checkbox', { name: 'Smart fades' })).not.toBeChecked();
 	await page.getByRole('checkbox', { name: 'Smart fades' }).check();
 	await expect(fallbacks).toBeVisible();
+	const maximum = page.getByRole('combobox', { name: 'Maximum smart fade' });
+	await expect(maximum).toHaveAttribute('data-value', '8000');
+	await chooseOption(maximum, '12000');
 	await chooseOption(fallbacks.getByLabel('Fade in', { exact: true }), '500');
 	await chooseOption(fallbacks.getByLabel('Fade out', { exact: true }), '4000');
 	await back(page, 'Settings');
@@ -632,8 +635,10 @@ test('DN conversion and local fades apply to playback through the normal album a
 	await expect(page.getByLabel('Fade in', { exact: true })).toHaveAttribute('data-value', '500');
 	await expect(page.getByRole('checkbox', { name: 'Smart fades' })).toBeChecked();
 	await expect(page.getByLabel('Fade out', { exact: true })).toHaveAttribute('data-value', '4000');
+	await expect(maximum).toHaveAttribute('data-value', '12000');
 	await page.getByRole('checkbox', { name: 'Smart fades' }).uncheck();
 	await expect(fallbacks).toHaveCount(0);
+	await expect(maximum).toHaveCount(0);
 	await expect(page.getByLabel('Fade out', { exact: true })).toHaveAttribute('data-value', '4000');
 });
 
@@ -679,16 +684,24 @@ test('a queued track uses the new network profile without interrupting the track
 
 for (const example of [
 	{ name: 'quiet ending and intro', tail: 1.4, head: 1, album: false, expected: 2.4 },
+	{
+		name: 'quiet edges within a two-second cap',
+		tail: 1.9,
+		head: 1.2,
+		album: false,
+		expected: 2,
+		limit: 2000
+	},
 	{ name: 'matching rhythmic edges', tail: 0, head: 0, album: false, pulse: 5, expected: 2.1 },
 	{ name: 'different rhythmic tempos', tail: 0, head: 0, album: false, pulse: 7, expected: 0 },
 	{ name: 'two loud edges', tail: 0, head: 0, album: false, expected: 0 },
 	{ name: 'consecutive album tracks', tail: 1.4, head: 1, album: true, expected: 0 }
 ]) {
 	test('Smart fades play ' + example.name + ' through the real queue', async ({ page }) => {
-		await page.addInitScript(() => {
+		await page.addInitScript((smartMaxMs) => {
 			localStorage.setItem(
 				'dn.mobile.track-fades.v2',
-				JSON.stringify({ fadeInMs: 500, fadeOutMs: 2000, smart: true })
+				JSON.stringify({ fadeInMs: 500, fadeOutMs: 2000, smart: true, smartMaxMs })
 			);
 			const elements: HTMLAudioElement[] = [];
 			const samples: {
@@ -720,7 +733,7 @@ for (const example of [
 						two: !second.paused
 					});
 			}, 30);
-		});
+		}, example.limit);
 		const fixture = await connect(page, true, undefined, false, 'listener', example);
 		await page
 			.getByRole('button', { name: /Nightfall/ })

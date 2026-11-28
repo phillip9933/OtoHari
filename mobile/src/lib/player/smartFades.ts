@@ -1,7 +1,6 @@
 import { audioLevels } from './audioAnalysis';
 import type { PlayerTrack } from '../player';
 
-export const maxOverlap = 8;
 const binSeconds = 0.1;
 const quietLevel = 0.063;
 
@@ -26,19 +25,21 @@ export function albumSequence(a: PlayerTrack, b: PlayerTrack) {
 }
 
 type Edge = { duration: number; levels: number[] };
-const heads = new WeakMap<Blob, Edge>(),
-	tails = new WeakMap<Blob, Edge>();
+type MeasuredEdge = { seconds: number; edge: Edge };
+const heads = new WeakMap<Blob, MeasuredEdge>(),
+	tails = new WeakMap<Blob, MeasuredEdge>();
 async function edge(
 	blob: Blob,
 	side: 'head' | 'tail',
 	duration: number | undefined,
-	signal: AbortSignal
+	signal: AbortSignal,
+	seconds: number
 ) {
 	const cache = side === 'tail' ? tails : heads;
 	const hit = cache.get(blob);
-	if (hit) return hit;
-	const value = await audioLevels(blob, side, duration, signal);
-	if (value && !signal.aborted) cache.set(blob, value);
+	if (hit?.seconds === seconds) return hit.edge;
+	const value = await audioLevels(blob, side, duration, signal, seconds);
+	if (value && !signal.aborted) cache.set(blob, { seconds, edge: value });
 	return value;
 }
 function quietSeconds(levels: number[]) {
@@ -89,12 +90,13 @@ export async function smartOverlap(
 	current: PlayerTrack,
 	incoming: Blob,
 	next: PlayerTrack,
-	signal: AbortSignal
+	signal: AbortSignal,
+	maxOverlap: number
 ) {
 	if (albumSequence(current, next)) return 0;
-	const tail = await edge(outgoing, 'tail', current.duration, signal);
+	const tail = await edge(outgoing, 'tail', current.duration, signal, maxOverlap);
 	if (!tail || signal.aborted) return null;
-	const head = await edge(incoming, 'head', next.duration, signal);
+	const head = await edge(incoming, 'head', next.duration, signal, maxOverlap);
 	if (!head || signal.aborted) return null;
 	const cap = Math.min(maxOverlap, tail.duration / 2, head.duration / 2);
 	const quiet = Math.min(cap, quietSeconds(tail.levels) + quietSeconds(head.levels));

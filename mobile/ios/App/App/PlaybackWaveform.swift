@@ -110,24 +110,24 @@ final class PlaybackWaveform {
     }
 
     // Analyze only the two edges. Missing or incomplete buffers must not be mistaken for silence.
-    func overlap(_ outgoing: AVAsset, _ incoming: AVAsset, complete: @escaping (Double?) -> Void) {
+    func overlap(_ outgoing: AVAsset, _ incoming: AVAsset, maximum: Double, complete: @escaping (Double?) -> Void) {
         stop()
         let job = Job(UUID().uuidString, timeLimit: 30)
         active = job
         worker.async {
             let result: Double?
-            if let tail = try? self.rmsEdge(outgoing, tail: true, job: job),
-               let head = try? self.rmsEdge(incoming, tail: false, job: job) {
-                result = TrackFades.overlap(tail: tail.levels, head: head.levels, outgoing: tail.duration, incoming: head.duration)
+            if let tail = try? self.rmsEdge(outgoing, tail: true, maximum: maximum, job: job),
+               let head = try? self.rmsEdge(incoming, tail: false, maximum: maximum, job: job) {
+                result = TrackFades.overlap(tail: tail.levels, head: head.levels, outgoing: tail.duration, incoming: head.duration, maximum: maximum)
             } else { result = nil }
             DispatchQueue.main.async { if self.active === job { complete(job.cancelled ? nil : result) } }
         }
     }
 
-    private func rmsEdge(_ asset: AVAsset, tail: Bool, job: Job) throws -> (levels: [Double], duration: Double)? {
+    private func rmsEdge(_ asset: AVAsset, tail: Bool, maximum: Double, job: Job) throws -> (levels: [Double], duration: Double)? {
         let duration = asset.duration.seconds
         guard !job.cancelled, duration.isFinite, duration > 0, duration <= 3600, let track = asset.tracks(withMediaType: .audio).first else { return nil }
-        let bins = min(80, Int(min(duration, 8) * 10))
+        let bins = Int(min(duration, maximum) * 10)
         guard bins > 0 else { return nil }
         let span = Double(bins) / 10, start = tail ? max(0, duration - span) : 0
         let reader = try AVAssetReader(asset: asset)

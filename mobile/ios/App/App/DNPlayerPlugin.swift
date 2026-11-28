@@ -155,7 +155,8 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
             && !AVAudioSession.sharedInstance().currentRoute.outputs.contains(where: { $0.portType == .airPlay })
         if let mix, !smart || mix.outgoing !== item || mix.queued !== next { cancelMix() }
         let at = position, length = duration, remaining = length - at
-        if smart, mix == nil, length > 0, remaining <= 16, let next,
+        let maximum = Double(fades.smartMaxMs) / 1000
+        if smart, mix == nil, length > 0, remaining <= max(16, maximum * 2), let next,
            let entry = streams[ObjectIdentifier(next)], let nextTrack = queue.first(where: { $0.key == entry.key }),
            nextTrack.key != queue[index].key {
             let transition = Mix(item, next)
@@ -163,7 +164,7 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
             if TrackFades.albumSequence(queue[index].data, nextTrack.data) {
                 transition.overlap = 0; keepIntro = next
             } else {
-                transitionReader.overlap(item.asset, next.asset) { [weak self, weak transition] seconds in
+                transitionReader.overlap(item.asset, next.asset, maximum: maximum) { [weak self, weak transition] seconds in
                     guard let self, let transition, self.mix === transition, self.player.currentItem === transition.outgoing else { return }
                     transition.overlap = seconds
                     if seconds != nil { self.keepIntro = transition.queued }
@@ -238,7 +239,7 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func getTrackFade(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
-            call.resolve(["fadeInMs": self.fades.fadeInMs, "fadeOutMs": self.fades.fadeOutMs, "smart": self.fades.smart])
+            call.resolve(self.fades.settings)
         }
     }
 
@@ -246,8 +247,10 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.main.async {
             let legacy = call.getInt("milliseconds") ?? 0
             self.cancelMix()
-            self.fades = TrackFades(call.getInt("fadeInMs") ?? legacy, call.getInt("fadeOutMs") ?? legacy, smart: call.getBool("smart") ?? false)
-            UserDefaults.standard.set(["fadeInMs": self.fades.fadeInMs, "fadeOutMs": self.fades.fadeOutMs, "smart": self.fades.smart], forKey: "dn.trackFades.v2")
+            self.fades = TrackFades(call.getInt("fadeInMs") ?? legacy, call.getInt("fadeOutMs") ?? legacy,
+                                   smart: call.getBool("smart") ?? false,
+                                   smartMaxMs: call.getInt("smartMaxMs") ?? self.fades.smartMaxMs)
+            UserDefaults.standard.set(self.fades.settings, forKey: "dn.trackFades.v2")
             self.observeFades()
             call.resolve()
         }
@@ -284,7 +287,8 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
     private func observePlayback() {
         let stored = UserDefaults.standard.dictionary(forKey: "dn.trackFades.v2")
         let legacy = UserDefaults.standard.integer(forKey: "dn.trackFades")
-        fades = TrackFades(stored?["fadeInMs"] as? Int ?? legacy, stored?["fadeOutMs"] as? Int ?? legacy, smart: stored?["smart"] as? Bool ?? false)
+        fades = TrackFades(stored?["fadeInMs"] as? Int ?? legacy, stored?["fadeOutMs"] as? Int ?? legacy, smart: stored?["smart"] as? Bool ?? false,
+                           smartMaxMs: stored?["smartMaxMs"] as? Int ?? TrackFades.defaultMaxMs)
         observeTransport()
         let center = NotificationCenter.default
         listeners.append(center.addObserver(forName: DeviceOffline.mediaChanged, object: nil, queue: .main) { [weak self] _ in

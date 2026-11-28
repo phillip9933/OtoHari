@@ -7,6 +7,7 @@
 		readTrackFade,
 		setTrackFade,
 		fadeLengths,
+		smartFadeLengths,
 		defaultFades,
 		type TrackFades
 	} from './streaming';
@@ -58,9 +59,25 @@
 		>
 		<p id="smart-fades-help">
 			{uiText(
-				'Blend quiet endings and intros or match steady beats for up to eight seconds. Consecutive album tracks and songs with no suitable blend play straight through.'
+				'Blend quiet endings and intros or match steady beats within the chosen maximum. Consecutive album tracks and songs with no suitable blend play straight through.'
 			)}
 		</p>
+		{#if fades.smart}
+			<label id="smart-fade-maximum">
+				{uiText('Maximum smart fade')}
+				<InlineChoice selected={fades.smartMaxMs} label={uiText('Maximum smart fade')}>
+					<select
+						value={fades.smartMaxMs}
+						disabled={loadingFades || saving}
+						onchange={(e) => fade({ smartMaxMs: Number(e.currentTarget.value) })}
+					>
+						{#each smartFadeLengths as ms (ms)}
+							<option value={ms}>{tr(ms / 1000 + ' seconds', ms / 1000 + ' 秒')}</option>
+						{/each}
+					</select>
+				</InlineChoice>
+			</label>
+		{/if}
 		<fieldset class="fade-lengths" aria-describedby={fades.smart ? 'fade-lengths-help' : undefined}>
 			<legend>{fades.smart ? uiText('Fallback fades') : uiText('Manual fades')}</legend>
 			{#if fades.smart}<p id="fade-lengths-help">

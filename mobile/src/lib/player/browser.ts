@@ -1,6 +1,7 @@
 import {
 	browserConnection,
 	browserFade,
+	defaultFades,
 	browserNetwork,
 	streamProfiles,
 	streamAddress
@@ -18,7 +19,7 @@ import { identifyAudio, setBrowserWaveformSource } from './waveform';
 
 import { browserSpeed } from './sound';
 import { similarTracks, type HeardTrack } from './autoplay';
-import { albumSequence, maxOverlap, smartOverlap } from './smartFades';
+import { albumSequence, smartOverlap } from './smartFades';
 import { shuffleInPlace, shuffleLocally } from './shuffle';
 
 import { audioBlob } from './audioTransfer';
@@ -306,6 +307,7 @@ export function browserPlayer(onbuffer?: (state: PlayerState) => void): Playback
 	}
 	async function prepareNext(pair: Prepared, outgoing: Blob) {
 		const { request, current, next } = pair;
+		const maxOverlap = fades.smartMaxMs / 1000;
 		try {
 			const source = await loadTrack(next, request);
 			if (request.signal.aborted) return;
@@ -316,9 +318,14 @@ export function browserPlayer(onbuffer?: (state: PlayerState) => void): Playback
 			pair.media.volume = 0;
 			pair.url = URL.createObjectURL(source.blob);
 			pair.media.src = pair.url;
-			pair.overlap = await smartOverlap(outgoing, current, source.blob, next, request.signal).catch(
-				() => null
-			);
+			pair.overlap = await smartOverlap(
+				outgoing,
+				current,
+				source.blob,
+				next,
+				request.signal,
+				maxOverlap
+			).catch(() => null);
 		} catch {
 			pair.overlap = null;
 		}
@@ -332,13 +339,14 @@ export function browserPlayer(onbuffer?: (state: PlayerState) => void): Playback
 		const position = audio.currentTime || 0;
 		const duration = Number.isFinite(audio.duration) ? audio.duration : (current?.duration ?? 0);
 		const left = duration - position;
+		const prepareWindow = Math.max(defaultFades.smartMaxMs, fades.smartMaxMs) / 500;
 		if (
 			!prepared &&
 			current &&
 			next &&
 			sourceBlob &&
 			duration > 0 &&
-			left <= maxOverlap * 2 &&
+			left <= prepareWindow &&
 			!audio.paused &&
 			!audio.ended &&
 			!blockAdvance
@@ -392,7 +400,7 @@ export function browserPlayer(onbuffer?: (state: PlayerState) => void): Playback
 		}
 		if (audio.volume !== gain) audio.volume = gain;
 		if (audio.paused || audio.ended || !sourceBlob || duration <= 0) return;
-		const endWindow = next ? maxOverlap * 2 : fadeOut * scale;
+		const endWindow = next ? prepareWindow : fadeOut * scale;
 		if (position < fadeIn * scale || (endWindow && left <= endWindow)) {
 			fadeTimer = setTimeout(fadeVolume, 50);
 		} else if (endWindow) {

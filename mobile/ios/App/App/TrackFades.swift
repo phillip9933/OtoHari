@@ -1,16 +1,24 @@
 import Foundation
 
 struct TrackFades {
+    static let defaultMaxMs = 8000
     let fadeInMs: Int
     let fadeOutMs: Int
     let smart: Bool
+    let smartMaxMs: Int
 
-    init(_ input: Int, _ output: Int, smart: Bool) {
+    init(_ input: Int, _ output: Int, smart: Bool, smartMaxMs: Int = TrackFades.defaultMaxMs) {
         let durations = [0, 500, 2000, 4000, 8000]
         self.fadeInMs = durations.contains(input) ? input : 0
         self.fadeOutMs = durations.contains(output) ? output : 0
         self.smart = smart
+        self.smartMaxMs = [2000, 4000, 6000, 8000, 10000, 12000].contains(smartMaxMs)
+            ? smartMaxMs : TrackFades.defaultMaxMs
     }
+    var settings: [String: Any] {
+        ["fadeInMs": fadeInMs, "fadeOutMs": fadeOutMs, "smart": smart, "smartMaxMs": smartMaxMs]
+    }
+
     func gain(position: Double, duration: Double, keepIntro: Bool, keepTail: Bool) -> Float {
         let input = keepIntro ? 0 : Double(fadeInMs) / 1000
         let output = keepTail ? 0 : Double(fadeOutMs) / 1000
@@ -35,8 +43,9 @@ struct TrackFades {
               zip(hits.dropFirst(), hits).allSatisfy({ abs(Double($0.0 - $0.1) - period) <= 1 }) else { return nil }
         return (hits, period)
     }
-    static func overlap(tail: [Double], head: [Double], outgoing: Double, incoming: Double) -> Double {
-        let cap = min(8, outgoing / 2, incoming / 2)
+    static func overlap(tail: [Double], head: [Double], outgoing: Double, incoming: Double,
+                        maximum: Double = Double(TrackFades.defaultMaxMs) / 1000) -> Double {
+        let cap = min(maximum, outgoing / 2, incoming / 2)
         let quietTime = min(cap, quiet(tail) + quiet(head))
         if quietTime >= 0.4 { return quietTime }
         guard let a = pulses(Array(tail.reversed())), let b = pulses(head),
