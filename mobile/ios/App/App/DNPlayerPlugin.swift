@@ -137,6 +137,11 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
     }
     private var mix: Mix?
 
+    private var permitsLocalTransitions: Bool {
+        intent.sleep.endsAt == nil && intent.sleep.remaining == 0 && !player.isExternalPlaybackActive
+            && !AVAudioSession.sharedInstance().currentRoute.outputs.contains(where: { $0.portType == .airPlay })
+    }
+
     private func cancelMix() {
         transitionReader.stop()
         if let mix {
@@ -152,10 +157,10 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
             cancelMix(); player.volume = 1; return
         }
         let next = player.items().dropFirst().first
-        let continuesAlbum = next != nil && next === albumSuccessor && next?.status != .failed
-        let smart = !continuesAlbum && fades.smart && intent.sleep.endsAt == nil && intent.sleep.remaining == 0 && repeatMode != .one
-            && intent.canPlay && !seekInFlight && deferredPosition == nil && !player.isExternalPlaybackActive
-            && !AVAudioSession.sharedInstance().currentRoute.outputs.contains(where: { $0.portType == .airPlay })
+        let local = permitsLocalTransitions
+        let continuesAlbum = local && next != nil && next === albumSuccessor && next?.status != .failed
+        let smart = local && !continuesAlbum && fades.smart && repeatMode != .one
+            && intent.canPlay && !seekInFlight && deferredPosition == nil
         if let mix, !smart || mix.outgoing !== item || mix.queued !== next { cancelMix() }
         let at = position, length = duration, remaining = length - at
         let maximum = Double(fades.smartMaxMs) / 1000
@@ -1014,7 +1019,7 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
         if observedItem !== item {
             protectedIntro = (keepIntro === item) ? item : nil
             // Manual track changes replace the queue. An in-flight seek can also cross the end.
-            albumIntro = albumSuccessor === item && deferredPosition == nil && !seekInFlight ? item : nil
+            albumIntro = albumSuccessor === item && permitsLocalTransitions && deferredPosition == nil && !seekInFlight ? item : nil
             if mix?.outgoing !== item { cancelMix() }
             // An automatic AVQueuePlayer advance must not carry the old item's pending seek into its successor.
             if itemStatus != nil { deferredPosition = nil; seekInFlight = false }
