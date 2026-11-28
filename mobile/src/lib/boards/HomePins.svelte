@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { prepareSmartPlayback } from '../player/smartPlayback';
 	import { onDestroy } from 'svelte';
 	import {
 		Pin,
@@ -207,8 +208,13 @@
 				return;
 			}
 			if (!offline && (pin.kind === 'station' || pin.kind === 'mix')) rememberPlan(key, pin, songs);
+			const batch =
+				pin.kind === 'smart'
+					? await prepareSmartPlayback(session, songs, 0, false, signal)
+					: { tracks: songs, index: 0, continuation: undefined };
+			signal.throwIfAborted();
 			finish();
-			await onplay(songs, 0);
+			await onplay(batch.tracks, batch.index, batch.continuation);
 		} catch (e) {
 			if (!signal.aborted)
 				status = onnetworkerror(e)

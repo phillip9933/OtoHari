@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { prepareSmartPlayback } from '../player/smartPlayback';
 	import { tr, uiText } from '../i18n';
 	import InlineChoice from '../controls/InlineChoice.svelte';
 	import CollectionDisplayFields from './CollectionDisplayFields.svelte';
@@ -604,6 +605,13 @@
 						'選択した項目には再生可能な曲がありません。'
 					)
 				);
+			if (row?.smart && (action === 'play' || action === 'shuffle')) {
+				const batch = await prepareSmartPlayback(session, tracks, 0, action === 'shuffle', signal);
+				signal.throwIfAborted();
+				finish?.();
+				await onplay(batch.tracks, batch.index, batch.continuation);
+				return;
+			}
 			if (row && forQueue) {
 				const check = queueSizeCheck(session.serverUrl);
 				tracks.forEach(check);

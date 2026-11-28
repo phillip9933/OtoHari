@@ -6,6 +6,7 @@ import type { PlayerTrack } from '../player';
 export type LibraryChoice = {
 	id: string;
 	title: string;
+	smart?: boolean;
 	tracks: (signal: AbortSignal, forQueue: boolean) => Promise<PlayerTrack[]> | PlayerTrack[];
 };
 export function trackChoice(track: PlayerTrack, id = 'track:' + track.id): LibraryChoice {
