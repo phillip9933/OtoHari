@@ -11,7 +11,7 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
     public let jsName = "DNPlayer"
     public let pluginMethods: [CAPPluginMethod] = ["getState", "setQueue", "command", "getTrackFade", "setTrackFade", "songTransition",
                                                    "getStreamNetwork", "setStreamProfiles", "restore", "waveform", "cancelWaveform", "playbackLevels", "autoplaySetting",
-                                                   "signalPath", "soundSettings", "getEqualizer", "setEqualizer", "setEqualizerOutput", "widgetAction"].map {
+                                                   "signalPath", "soundSettings", "getEqualizer", "setEqualizer", "setEqualizerOutput", "setMusicEqualizer", "widgetAction"].map {
         CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise)
     }
 
@@ -58,7 +58,7 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
     private let suggestions = PlayerAutoplay()
     private var suggestionID = UUID(), suggestionProblem: String?, waitingForSuggestions = false
     private var serverAddress = ""
-    private var userID: String?
+    private var userID: String? { didSet { sound.setListener(server: serverAddress, user: userID) } }
     private var profiles = StreamProfiles()
     private let pathMonitor = NWPathMonitor()
     private var network = PlaybackNetwork.unknown
@@ -669,6 +669,18 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
                                                   preset: call.getString("preset") ?? "")
                 self.refreshSound(); call.resolve(self.sound.eqState)
             } catch { call.reject(error.localizedDescription) }
+        }
+    }
+    @objc func setMusicEqualizer(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard !self.sound.external, let owner = call.getString("owner"), let name = call.getString("preset"),
+                  let levels = call.getArray("levels", Int.self),
+                  self.sound.music.save(owner: owner, preset: name, levels: levels) else {
+                call.reject("The listener or output changed, or the music preset is invalid.")
+                return
+            }
+            self.refreshSound()
+            call.resolve(self.sound.eqState)
         }
     }
     @objc func setEqualizerOutput(_ call: CAPPluginCall) {

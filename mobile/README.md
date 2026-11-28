@@ -142,6 +142,8 @@ On Android, pressing Play on a headset can resume your saved queue after the pla
 
 ## Playback and storage
 
+In **Settings → Sound**, choose a **Music preset** for the signed-in listener. It stays on this phone and works offline. Enable **output EQ** to combine it with the current output's preset or custom bands. When both are active, the player adds their gains and reduces the combined peak to leave headroom. Set **Music preset** to **Off** to hear the output profile by itself.
+
 Use **Shuffle playlist** to start a fresh order, including after closing and reopening the app. The phone remembers the last shuffle for recent selections on your DN account. If the same songs come up in the same order, it draws again whenever another order is possible. A song you added twice still plays twice. **Play** follows the saved playlist order.
 
 In **Play queue**, shuffle the upcoming songs and tap the shuffle control again to restore their order. The playing song stays at its current position. **Restore previous queue** brings back the queue you replaced. Under **Settings → Playback**, enable **Autoplay when the queue ends** to continue a finished queue with related songs from DN. You can also change this while viewing the queue.

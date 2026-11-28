@@ -11,6 +11,14 @@ final class PlayerSound {
     private func key(_ port: AVAudioSessionPortDescription) -> String {
         SHA256.hash(data: Data(port.uid.utf8)).map { String(format: "%02x", $0) }.joined()
     }
+    let music = MusicEqualizer()
+    func setListener(server: String, user: String?) {
+        let owner = user.flatMap { id -> String? in
+            guard !server.isEmpty, !id.isEmpty else { return nil }
+            return SHA256.hash(data: Data((server + "\u{0}" + id).utf8)).map { String(format: "%02x", $0) }.joined()
+        }
+        music.select(owner: owner)
+    }
     private struct Equalizer {
         var enabled: Bool
         var levels: [Int]
@@ -42,6 +50,7 @@ final class PlayerSound {
         if external { return ["available": false, "reason": "The AirPlay receiver controls this output."] }
         let port = route
         var result = equalizer(port).dictionary
+        result["music"] = music.state
         result["centers"] = Self.centers; result["available"] = true; result["minimum"] = -1200; result["maximum"] = 1200
         if let port {
             let id = key(port)
@@ -145,7 +154,10 @@ final class PlayerSound {
     func invalidate() { revision = UUID() }
 
     func apply(to item: AVPlayerItem, metadata: [String: Any]) {
-        let eq = equalizer(route), mode = replayGain
+        var eq = equalizer(route)
+        eq.levels = music.applying(to: eq.levels, enabled: eq.enabled)
+        eq.enabled = eq.enabled || music.enabled
+        let mode = replayGain
         let prefix = mode == "album" ? "replayGainAlbum" : "replayGainTrack"
         let lookup = mode != "off" && (metadata[prefix + "Db"] as? Double == nil || metadata[prefix + "Peak"] as? Double == nil)
         let meter = self.meter(for: item)
@@ -167,5 +179,5 @@ final class PlayerSound {
             }
         }
     }
-    var eqEnabled: Bool { equalizer(route).enabled }
+    var eqEnabled: Bool { equalizer(route).enabled || music.enabled }
 }

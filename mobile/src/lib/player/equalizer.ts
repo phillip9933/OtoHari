@@ -17,14 +17,22 @@ export interface EqualizerState {
 	minimum: number;
 	maximum: number;
 	preset: string;
+	music?: { owner: string; preset: EqPresetName | '' };
 	output?: { id: string; name: string; assigned: boolean };
 }
 export type EqualizerResult = EqualizerState | { available: false; reason: string };
 export interface EqualizerBridge {
+	setMusicEqualizer(options: {
+		owner: string;
+		preset: string;
+		levels: number[];
+	}): Promise<EqualizerResult>;
 	getEqualizer(): Promise<EqualizerResult>;
 	setEqualizerOutput(options: { outputId: string; assigned: boolean }): Promise<EqualizerResult>;
 	setEqualizer(
-		value: Pick<EqualizerState, 'enabled' | 'centers' | 'levels' | 'preset'> & { outputId?: string }
+		value: Pick<EqualizerState, 'enabled' | 'centers' | 'levels' | 'preset'> & {
+			outputId?: string;
+		}
 	): Promise<EqualizerResult>;
 }
 
@@ -50,4 +58,8 @@ export function presetLevels(state: EqualizerState, name: EqPresetName): number[
 export function bandLabel(center: number) {
 	const hz = center / 1000;
 	return hz >= 1000 ? Number((hz / 1000).toFixed(2)) + ' kHz' : Number(hz.toFixed(1)) + ' Hz';
+}
+
+export function musicLevels(name: EqPresetName | ''): number[] {
+	return name ? EQ_PRESETS[name].map((db) => db * 100) : [];
 }

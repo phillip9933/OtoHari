@@ -21,6 +21,7 @@ run artwork OfflineFiles PlaybackArtwork
 run export PlaylistExports
 run share SharedSongInbox
 run reads DNReadPlugin
+run music-eq MusicEqualizer
 run fades TrackFades
 run autoplay OfflineFiles LibraryContinuation PlayerAutoplay
 run widget PlayerWidgetSnapshot

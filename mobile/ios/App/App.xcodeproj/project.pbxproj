@@ -15,6 +15,7 @@
 		864DBFACAB87FE4113F3254C /* DNLauncherPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = E16FA28BE48778DAFB1E79BE /* DNLauncherPlugin.swift */; };
 		2D7A1AA5D6959F3FC85DF618 /* PlayerAutoplay.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF912872A503C4EF1158C9AC /* PlayerAutoplay.swift */; };
 		2B7DCCE84772C6C04A4FDFE1 /* PlayerSound.swift in Sources */ = {isa = PBXBuildFile; fileRef = 550B407040981B698F624DFB /* PlayerSound.swift */; };
+		C8C935FA37714418933863BC /* MusicEqualizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 074E2CE558164100ABF9BDDB /* MusicEqualizer.swift */; };
 		D846965EA99D39DEA6E7318E /* PlayerQueueOrder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 673EBF615F1BBA0A857BA384 /* PlayerQueueOrder.swift */; };
 		BC40000B00000000000000AD /* PlaybackArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC40000A00000000000000AD /* PlaybackArtwork.swift */; };
 		BC40000B00000000000000AB /* PlaylistExports.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC40000A00000000000000AB /* PlaylistExports.swift */; };
@@ -64,6 +65,7 @@
 		E16FA28BE48778DAFB1E79BE /* DNLauncherPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DNLauncherPlugin.swift"; sourceTree = "<group>"; };
 		EF912872A503C4EF1158C9AC /* PlayerAutoplay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PlayerAutoplay.swift"; sourceTree = "<group>"; };
 		550B407040981B698F624DFB /* PlayerSound.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PlayerSound.swift"; sourceTree = "<group>"; };
+		074E2CE558164100ABF9BDDB /* MusicEqualizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MusicEqualizer.swift"; sourceTree = "<group>"; };
 		673EBF615F1BBA0A857BA384 /* PlayerQueueOrder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PlayerQueueOrder.swift"; sourceTree = "<group>"; };
 		BC40000A00000000000000AD /* PlaybackArtwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackArtwork.swift; sourceTree = "<group>"; };
 		BC40000A00000000000000AB /* PlaylistExports.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaylistExports.swift; sourceTree = "<group>"; };
@@ -176,6 +178,7 @@
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				673EBF615F1BBA0A857BA384 /* PlayerQueueOrder.swift */,
 				550B407040981B698F624DFB /* PlayerSound.swift */,
+				074E2CE558164100ABF9BDDB /* MusicEqualizer.swift */,
 				EF912872A503C4EF1158C9AC /* PlayerAutoplay.swift */,
 				E16FA28BE48778DAFB1E79BE /* DNLauncherPlugin.swift */,
 				CDDC3820788E20474DED5116 /* DNPlayerDSP.m */,
@@ -284,6 +287,7 @@
 			files = (
 				D846965EA99D39DEA6E7318E /* PlayerQueueOrder.swift in Sources */,
 				2B7DCCE84772C6C04A4FDFE1 /* PlayerSound.swift in Sources */,
+				C8C935FA37714418933863BC /* MusicEqualizer.swift in Sources */,
 				2D7A1AA5D6959F3FC85DF618 /* PlayerAutoplay.swift in Sources */,
 				864DBFACAB87FE4113F3254C /* DNLauncherPlugin.swift in Sources */,
 				53A0B0C1585B7858744F109F /* SharedSongInbox.swift */,
