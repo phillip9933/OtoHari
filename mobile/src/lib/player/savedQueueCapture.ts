@@ -75,6 +75,7 @@ function memorySnapshot(state: PlayerState): Snapshot {
 		cursor: ranks?.[state.index] ?? state.index,
 		position_ms: Math.round(state.position * 1000),
 		shuffle_order: ranks ?? null,
+		up_next: state.upNext?.length ? state.upNext.map((i) => ranks?.[i] ?? i) : undefined,
 		repeat: state.repeat
 	};
 }

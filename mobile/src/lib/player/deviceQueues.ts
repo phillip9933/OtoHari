@@ -130,6 +130,11 @@ export async function loadQueue(session: Session, id: string, signal: AbortSigna
 		);
 	const at = playbackOrder.indexOf(cursor);
 	const first = entries.slice(at).find((e) => e.track) ?? remaining[remaining.length - 1];
+	const index = remaining.findIndex((e) => e.index === first.index);
+	const priority = new Set(saved.snapshot.up_next);
+	const upNext = remaining.flatMap((entry, i) =>
+		priority.has(entry.index) && i > index ? [i] : []
+	);
 	const ranks = new Map(
 		remaining
 			.map((e) => e.index)
@@ -138,7 +143,8 @@ export async function loadQueue(session: Session, id: string, signal: AbortSigna
 	);
 	return {
 		tracks: remaining.map((e) => e.track),
-		index: remaining.findIndex((e) => e.index === first.index),
+		index,
+		upNext,
 		seconds: first.index === cursor ? position_ms / 1000 : 0,
 		repeat,
 		order: shuffle_order ? remaining.map((e) => ranks.get(e.index)!) : undefined,

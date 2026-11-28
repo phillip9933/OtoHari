@@ -51,7 +51,7 @@
 	}
 	async function restore(a: Session, s: AbortSignal, q: Prepared) {
 		s.throwIfAborted();
-		await player.restoreNamedQueue(q.tracks, q.index, q.seconds, q.repeat, q.order, a, s);
+		await player.restoreNamedQueue(q.tracks, q.index, q.seconds, q.repeat, q.order, a, s, q.upNext);
 		s.throwIfAborted();
 		close();
 	}

@@ -1796,6 +1796,12 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
                     let repeatValue = call.getString("savedRepeat") ?? self.repeatMode.rawValue
                     guard let savedRepeat = RepeatMode(rawValue: repeatValue) else { call.reject("Invalid repeat mode."); return }
                     var restoredOrder = PlayerQueueOrder()
+                    if let priority = call.getArray("savedUpNext", Int.self) {
+                        guard priority.allSatisfy({ checked.indices.contains($0) && $0 > index }) else {
+                            call.reject("Invalid saved Up Next entries."); return
+                        }
+                        restoredOrder.priority = Set(priority.map { checked[$0].key })
+                    }
                     if let ranks = call.getArray("savedOrder", Int.self) {
                         guard ranks.count == checked.count, Set(ranks) == Set(checked.indices) else {
                             call.reject("Invalid saved shuffle order."); return

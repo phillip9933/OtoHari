@@ -16,6 +16,7 @@ export interface Snapshot {
 	cursor: number;
 	position_ms: number;
 	shuffle_order: number[] | null;
+	up_next?: number[];
 	repeat: RepeatMode;
 }
 export interface SavedQueue {
@@ -38,6 +39,10 @@ export function validSnapshot(s: Snapshot) {
 		s.position_ms >= 0 &&
 		s.position_ms <= 604800000 &&
 		repeatMode(s.repeat) &&
+		(s.up_next === undefined ||
+			(Array.isArray(s.up_next) &&
+				s.up_next.length <= s.track_ids.length &&
+				s.up_next.every((i) => Number.isInteger(i) && i >= 0 && i < s.track_ids.length))) &&
 		(s.shuffle_order === null || permutation(s.shuffle_order, s.track_ids.length))
 	);
 }

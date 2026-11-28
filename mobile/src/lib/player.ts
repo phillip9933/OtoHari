@@ -143,6 +143,7 @@ export interface PlaybackBridge {
 			placement?: QueuePlacement;
 			savedOrder?: number[];
 			savedRepeat?: RepeatMode;
+			savedUpNext?: number[];
 			positionSeconds?: number;
 			playing?: boolean;
 			profiles?: Profiles;
@@ -328,6 +329,7 @@ async function submitTracks(
 		playing: boolean;
 		savedOrder?: number[];
 		savedRepeat?: RepeatMode;
+		savedUpNext?: number[];
 	}
 ) {
 	window.dispatchEvent(new Event('dn-playback-intent'));
@@ -377,10 +379,18 @@ export const player = {
 		savedRepeat: RepeatMode,
 		savedOrder: number[] | undefined,
 		access: PlayerAccess,
-		signal: AbortSignal
+		signal: AbortSignal,
+		savedUpNext?: number[]
 	) => {
 		const initial = queueRevision;
-		const batch = await stageNamedQueue(access, tracks, index, savedOrder, signal);
+		const batch = await stageNamedQueue(
+			access,
+			tracks,
+			index,
+			savedOrder,
+			signal,
+			!!savedUpNext?.length
+		);
 		if (initial !== queueRevision)
 			throw Error(tr('The queue changed during restore.', '復元中にキューが変更されました。'));
 		signal.throwIfAborted();
@@ -388,6 +398,7 @@ export const player = {
 			positionSeconds,
 			playing: false,
 			savedRepeat,
+			savedUpNext,
 			savedOrder: batch.order
 		});
 	},

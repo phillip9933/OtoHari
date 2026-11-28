@@ -774,6 +774,7 @@ export function browserPlayer(onbuffer?: (state: PlayerState) => void): Playback
 				});
 				original = restored;
 			}
+			if (options.savedUpNext) upNext = new Set(options.savedUpNext.map((i) => state.tracks[i]));
 			if (options.savedRepeat) state.repeat = options.savedRepeat;
 			if (options.placement === 'next' || options.placement === 'upNext')
 				upNext = new Set(state.tracks.slice(options.index + 1));

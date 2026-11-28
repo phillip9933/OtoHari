@@ -27,9 +27,11 @@ export async function stageNamedQueue(
 	tracks: PlayerTrack[],
 	index: number,
 	order: number[] | undefined,
-	signal: AbortSignal
+	signal: AbortSignal,
+	keepPriority = false
 ): Promise<Batch> {
-	if (!Capacitor.isNativePlatform() || tracks.length <= pageSize) {
+	// Up Next belongs to occurrences in a fully loaded queue. Keep them together under the normal bridge limits.
+	if (!Capacitor.isNativePlatform() || tracks.length <= pageSize || keepPriority) {
 		if (Capacitor.isNativePlatform()) tracks.forEach(queueSizeCheck(access.serverUrl));
 		return { tracks, index, order };
 	}

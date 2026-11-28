@@ -39,7 +39,8 @@ async function seedQueue(page: Page, name: string, count: number) {
 			});
 			const snapshot = {
 				track_ids: Array.from({ length: count }, (_, i) => 's' + (i % (count / 2))),
-				cursor: 1,
+				cursor: count === 6 ? 4 : 1,
+				up_next: count === 6 ? [2, 1] : undefined,
 				position_ms: 4500,
 				repeat: 'all',
 				shuffle_order: Array.from({ length: count }, (_, i) => count - i - 1)
@@ -70,6 +71,20 @@ async function seedQueue(page: Page, name: string, count: number) {
 		{ name, count, server }
 	);
 }
+async function priorityMarkers(page: Page) {
+	return page.evaluate(async () => {
+		const db = await new Promise<IDBDatabase>((resolve) => {
+			const req = indexedDB.open('otohari.device-queues');
+			req.onsuccess = () => resolve(req.result);
+		});
+		const snapshots = await new Promise<{ snapshot: { up_next?: number[] } }[]>((resolve) => {
+			const req = db.transaction('contents').objectStore('contents').getAll();
+			req.onsuccess = () => resolve(req.result);
+		});
+		db.close();
+		return snapshots.map((s) => s.snapshot.up_next ?? []);
+	});
+}
 test('saves, restores, renames and deletes device queues across restarts on stock DN', async ({
 	page
 }) => {
@@ -77,24 +92,29 @@ test('saves, restores, renames and deletes device queues across restarts on stoc
 	await localSignIn(page, server);
 	let dialog = await openSheet(page);
 	await expect(dialog.getByText('No saved queues yet.')).toBeVisible();
-	await seedQueue(page, 'Morning', 4);
+	await seedQueue(page, 'Morning', 6);
 	const open = page.getByRole('button', { name: 'Saved queues', exact: true });
 	await dialog.getByRole('button', { name: 'Close Saved queues' }).click();
 	await open.click();
 	await expect(dialog.getByText('Private queue')).toHaveCount(0);
-	await dialog.getByRole('button', { name: 'Morning (4)', exact: true }).click();
+	await dialog.getByRole('button', { name: 'Morning (6)', exact: true }).click();
 	await expect(dialog).toBeHidden();
 	await open.click();
 	await dialog.getByLabel('Queue name').fill('Train');
 	await dialog.getByRole('button', { name: 'Save current queue' }).click();
-	await expect(dialog.getByRole('button', { name: 'Train (4)', exact: true })).toBeVisible();
+	await expect(dialog.getByRole('button', { name: 'Train (6)', exact: true })).toBeVisible();
 	await dialog.getByRole('button', { name: 'Close Saved queues' }).click();
+	const savedPriority = await priorityMarkers(page);
+	expect(savedPriority).toEqual([
+		[2, 1],
+		[2, 1]
+	]);
 	await localSignIn(page, server);
 	dialog = await openSheet(page);
 	await dialog.getByRole('button', { name: 'Rename Train' }).click();
 	await dialog.getByLabel('New queue name').fill('Commute');
 	await dialog.getByRole('button', { name: 'Save name' }).click();
-	await expect(dialog.getByRole('button', { name: 'Commute (4)', exact: true })).toBeVisible();
+	await expect(dialog.getByRole('button', { name: 'Commute (6)', exact: true })).toBeVisible();
 	await seedOfflineMusic(page, server, 'listener', true, [
 		{
 			track: {
@@ -108,14 +128,15 @@ test('saves, restores, renames and deletes device queues across restarts on stoc
 			origin: 'downloaded'
 		}
 	]);
-	await dialog.getByRole('button', { name: 'Commute (4)', exact: true }).click();
-	await expect(dialog.getByText(/Unavailable tracks/)).toContainText('(2)');
+	await dialog.getByRole('button', { name: 'Commute (6)', exact: true }).click();
+	await expect(dialog.getByText(/Unavailable tracks/)).toContainText('(4)');
 	await dialog.getByRole('button', { name: 'Restore available tracks' }).click();
 	await expect(dialog).toBeHidden();
 	await open.click();
 	await dialog.getByLabel('Queue name').fill('Available');
 	await dialog.getByRole('button', { name: 'Save current queue' }).click();
 	await expect(dialog.getByRole('button', { name: 'Available (2)', exact: true })).toBeVisible();
+	expect(await priorityMarkers(page)).toContainEqual([0]);
 	await dialog.getByRole('button', { name: 'Delete Available' }).click();
 	await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
 	await expect(dialog.getByRole('button', { name: 'Available (2)', exact: true })).toHaveCount(0);
