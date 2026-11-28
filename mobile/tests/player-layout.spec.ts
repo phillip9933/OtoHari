@@ -1817,12 +1817,14 @@ test('the play queue follows the finger both ways, preserves scrolling and never
 
 		const second = queue.getByRole('button', { name: /Day Train/ });
 		const start = await touch.point(second);
-		await touch.hold(second);
-		await touch.moveTo(start.x, start.y + 165);
+		// Keep the outward and returning strokes in the same momentum window, even on a busy runner.
+		const at = Date.now() / 1000;
+		await touch.holdAt(start.x, start.y, at);
+		await touch.moveTo(start.x, start.y + 165, at + 0.015);
 		await expect.poll(() => screenTop(heading)).toBeGreaterThan(queueY + 100);
-		await touch.moveTo(start.x, start.y + 22);
+		await touch.moveTo(start.x, start.y + 22, at + 0.035);
 		await expect.poll(() => screenTop(heading)).toBeLessThan(queueY + 50);
-		await touch.lift();
+		await touch.lift(at + 0.04);
 		await expect.poll(() => screenTop(heading)).toBeCloseTo(queueY, 0);
 		const queueBox = (await queue.boundingBox())!;
 		await verticalSwipe(page, x, queueBox.y + queueBox.height * 0.75, -125);

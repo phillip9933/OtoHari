@@ -140,8 +140,18 @@ export function bindVerticalDrag(node: HTMLElement, options: VerticalDragOptions
 			options.move(direction, distance);
 		}
 		if (ending) {
-			const recent = (y - samples[0].y) * sign;
-			const speed = recent / Math.max(1, time - samples[0].time);
+			// Measure the final stroke after a turn. Averaging both strokes can turn a
+			// quick return toward the start into a flick in the opposite direction.
+			let anchor = samples.at(-1)!;
+			for (let i = samples.length - 2; i >= 0; i--) {
+				const prior = samples[i];
+				const stroke = y - anchor.y;
+				const extension = (anchor.y - prior.y) * Math.sign(stroke);
+				if (Math.abs(stroke) >= 8 && extension <= -8) break;
+				if (Math.abs(y - prior.y) >= Math.abs(stroke)) anchor = prior;
+			}
+			const recent = (y - anchor.y) * sign;
+			const speed = recent / Math.max(1, time - anchor.time);
 			const threshold = drag.length * 0.4;
 			const projected = distance + speed * 200;
 			const flick =
