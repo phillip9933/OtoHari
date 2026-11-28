@@ -86,7 +86,43 @@ export const paper: Theme = {
 		line: '#a89d89'
 	}
 };
-export const presets = [studio, paper];
+const ocean: Theme = {
+	version: 1,
+	name: 'Ocean',
+	base: 'midnight',
+	corners: 12,
+	spacing: 16,
+	typeface: 'sans',
+	colors: {
+		bg: '#0c1522',
+		surface: '#142437',
+		raised: '#1e344b',
+		text: '#ecf7ff',
+		muted: '#aabbcf',
+		accent: '#8bdaf9',
+		'on-accent': '#092333',
+		line: '#657f95'
+	}
+};
+const dusk: Theme = {
+	version: 1,
+	name: 'Dusk',
+	base: 'midnight',
+	corners: 12,
+	spacing: 16,
+	typeface: 'sans',
+	colors: {
+		bg: '#1c141f',
+		surface: '#2a2030',
+		raised: '#392b42',
+		text: '#fff3f8',
+		muted: '#c7b4c9',
+		accent: '#ffba9e',
+		'on-accent': '#341d24',
+		line: '#8a728d'
+	}
+};
+export const presets = [studio, paper, ocean, dusk];
 
 export function readTheme(json: string): Theme {
 	if (json.length > 4096) throw Error('Use a theme smaller than 4 KB.');

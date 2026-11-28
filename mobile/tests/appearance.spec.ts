@@ -199,13 +199,16 @@ test('follows the DN theme, writes only a chosen mode and preserves a device ove
 		if (await emptyBoardRead(route)) return;
 		throw Error('Unexpected fixture route ' + path);
 	});
+	async function signIn() {
+		await page.getByLabel('Server address').fill(server);
+		await page.getByRole('button', { name: 'Continue', exact: true }).click();
+		await page.getByLabel('Username', { exact: true }).fill('listener');
+		await page.getByLabel('Password', { exact: true }).fill('fixture');
+		await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+		await expect(page.getByRole('button', { name: 'Home', exact: true })).toBeVisible();
+	}
 	await page.goto('/');
-	await page.getByLabel('Server address').fill(server);
-	await page.getByRole('button', { name: 'Continue', exact: true }).click();
-	await page.getByLabel('Username', { exact: true }).fill('listener');
-	await page.getByLabel('Password', { exact: true }).fill('fixture');
-	await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-	await expect(page.getByRole('button', { name: 'Home', exact: true })).toBeVisible();
+	await signIn();
 	await settings(page);
 	const root = page.locator('html');
 	await expect(page.getByText('Account theme: Midnight.')).toBeVisible();
@@ -218,7 +221,15 @@ test('follows the DN theme, writes only a chosen mode and preserves a device ove
 	mode = 'dark';
 	await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 	await expect(root).toHaveAttribute('data-theme', 'dark');
-	await page.getByLabel('Follow account theme').uncheck();
+	await page.getByRole('button', { name: 'Dusk', exact: true }).click();
+	await expect(root).toHaveCSS('--bg', '#1c141f');
+	await expect(page.getByLabel('Follow account theme')).not.toBeChecked();
+	await page.reload();
+	await signIn();
+	await settings(page);
+	await expect(root).toHaveCSS('--accent', '#ffba9e');
+	await expect(page.getByText('Account theme: Dark.')).toBeVisible();
+	expect(writes).toEqual([{ theme: 'light' }]);
 	await page.getByRole('button', { name: 'Midnight', exact: true }).click();
 	mode = 'light';
 	await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));

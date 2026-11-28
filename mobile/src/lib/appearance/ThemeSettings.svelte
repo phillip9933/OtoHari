@@ -127,8 +127,8 @@
 		</label>
 		{#if active.follow}<p>
 				{tr(
-					'Choosing a built-in theme here also updates DroppedNeedle on the web.',
-					'ここで標準テーマを選ぶとウェブ版のテーマも更新されます。'
+					'Choosing a DroppedNeedle theme here also updates DroppedNeedle on the web.',
+					'ここで DroppedNeedle のテーマを選ぶと、ウェブ版のテーマも更新されます。'
 				)}
 			</p>{/if}
 	{/if}
@@ -174,6 +174,22 @@
 				if (lastCustom) choose({ mode: 'custom', theme: lastCustom });
 			}}>{uiText('Use custom theme')} {lastCustom.name}</button
 		>{/if}
+	<h2>{tr('OtoHari themes', 'OtoHari のテーマ')}</h2>
+	<p>{tr('These themes are saved on this device.', 'これらのテーマはこの端末に保存されます。')}</p>
+	<div class="modes" role="group" aria-label={tr('OtoHari themes', 'OtoHari のテーマ')}>
+		{#each presets as theme (theme.name)}
+			<button class="choice" disabled={saving} onclick={() => choose({ mode: 'custom', theme })}>
+				<span
+					class="swatch"
+					style:background={theme.colors.bg}
+					style:color={theme.colors.accent}
+					style:border-block-end-color={theme.colors.raised}
+					aria-hidden="true">Aa</span
+				>
+				{theme.name}
+			</button>
+		{/each}
+	</div>
 	<label id="theme-artwork" class="artwork-setting">
 		<span>{uiText('Album artwork colors')}</span>
 		<InlineChoice selected={$artworkColorScope} label={uiText('Album artwork colors')}
@@ -201,12 +217,6 @@
 			spellcheck="false"
 			bind:value={draft}
 		></textarea><button class="secondary" onclick={importTheme}>{uiText('Apply theme')}</button>
-		<div class="legacy" role="group" aria-label={uiText('Original mobile themes')}>
-			{#each presets as theme (theme.name)}<button
-					class="text-button"
-					onclick={() => choose({ mode: 'custom', theme })}>{theme.name}</button
-				>{/each}
-		</div>
 	</details>
 	{#if feedback}<p role="status">{feedback}</p>{/if}{#if error}<p role="alert">{error}</p>{/if}
 	{#if session}<h2>{uiText('DroppedNeedle account')}</h2>
@@ -291,14 +301,10 @@
 		margin-block: 0.35rem 0.6rem;
 		font-family: ui-monospace, monospace;
 	}
-	.legacy,
 	.account-tools {
 		display: flex;
 		gap: 0.6rem;
 		flex-wrap: wrap;
-	}
-	.legacy {
-		margin-top: 0.5rem;
 	}
 	section > p {
 		color: var(--muted);
