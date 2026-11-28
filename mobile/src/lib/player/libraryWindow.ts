@@ -122,7 +122,6 @@ export async function prepareLibraryPlayback(
 			signal,
 			progress,
 			true,
-			undefined,
 			first
 		);
 		signal.throwIfAborted();
