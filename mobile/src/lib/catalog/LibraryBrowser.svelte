@@ -535,6 +535,8 @@
 		} else if (row.album) onopen(row.album);
 		else if (row.artist) onlocal(row.artist);
 		else if (row.playlist) onplaylist(row.playlist);
+		else if (row.smart)
+			ondetail(row, [], disconnected, available ? { category: 'Playlists', filters } : undefined);
 		else if (row.genre !== undefined && !row.localTracks) ondetail(row, [], false);
 		else void run('open', row);
 	}
