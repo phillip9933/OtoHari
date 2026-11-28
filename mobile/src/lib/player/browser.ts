@@ -472,14 +472,18 @@ export function browserPlayer(onbuffer?: (state: PlayerState) => void): Playback
 		objectUrl = undefined;
 	}
 
-	function snapshot(): PlayerState {
+	function snapshot(includeOrder = false): PlayerState {
 		checkSleep();
 		const duration = Number.isFinite(audio.duration)
 			? audio.duration
 			: (state.tracks[state.index]?.duration ?? 0);
+		const ranks = includeOrder && original ? new Map(original.map((track, i) => [track, i])) : null;
 		const bufferedEnd = duration * (sourceBlob?.size ? 1 : transferFraction);
 		return {
 			...state,
+			queueServer: serverUrl,
+			queueUser: userId,
+			shuffleOrder: ranks ? state.tracks.map((track) => ranks.get(track) ?? -1) : undefined,
 			shuffled: !!original,
 			upNext: pendingIndices(),
 			hasPreviousQueue: !!previous,
@@ -714,8 +718,8 @@ export function browserPlayer(onbuffer?: (state: PlayerState) => void): Playback
 			}
 			return { enabled: localStorage.getItem(key) === 'true' };
 		},
-		async getState() {
-			return snapshot();
+		async getState(options?: { knownQueue?: string }) {
+			return snapshot(!options?.knownQueue);
 		},
 		async setQueue(options) {
 			if (options.placement && state.tracks.length) {
@@ -763,6 +767,14 @@ export function browserPlayer(onbuffer?: (state: PlayerState) => void): Playback
 			token = options.token;
 			if (!same) autoplay = localStorage.getItem(preferenceKey()) === 'true';
 			state.tracks = options.tracks.map((t) => ({ ...t }));
+			if (options.savedOrder) {
+				const restored = new Array<PlayerTrack>(state.tracks.length);
+				options.savedOrder.forEach((rank, i) => {
+					restored[rank] = state.tracks[i];
+				});
+				original = restored;
+			}
+			if (options.savedRepeat) state.repeat = options.savedRepeat;
 			if (options.placement === 'next' || options.placement === 'upNext')
 				upNext = new Set(state.tracks.slice(options.index + 1));
 			history = [];

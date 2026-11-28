@@ -77,3 +77,60 @@ let fetch = LibraryPageLoad { result in
 fetch.start(req,configuration:config)
 precondition(done.wait(timeout:.now()+3) == .success)
 print("2,301-song bounded traversal, seeded shuffle, cursor recovery, response validation and authenticated transport passed.")
+
+// Stage metadata in source order, including repeated library tracks. Nothing replaces the playing archive
+// until every page has arrived and its initial playback window has been verified.
+let smartID = UUID().uuidString.lowercased(), sourceCount = 10_000
+let store = archive.smartFiles
+func smartTrack(_ rank: Int) -> OfflineFiles.Track {
+    let id = "song-" + String(rank / 2)
+    return OfflineFiles.Track(id: id, title: "Occurrence " + String(rank), album: "Album", artist: "Artist", streamUrl: "/api/v3/stream/local/" + id, artworkUrl: nil, duration: nil)
+}
+func mustReject(_ operation: () throws -> Void) {
+    do { try operation(); preconditionFailure("Invalid smart queue operation accepted") } catch {}
+}
+let reversed = Array((0..<sourceCount).reversed())
+var smart = LibraryContinuation(filters: [:], after: "5030", loaded: 5030, total: sourceCount, smartSnapshot: smartID,
+    smartOrder: Data(reversed.flatMap { [UInt8($0 >> 8), UInt8($0 & 255)] }).base64EncodedString(), smartShuffled: true)
+for start in stride(from: 0, to: sourceCount, by: 100) {
+    let rows = (start..<start + 100).map(smartTrack)
+    try store.stage(id: smartID, start: start, total: sourceCount, tracks: rows, retaining: [])
+    if start == 0 {
+        try store.stage(id: smartID, start: start, total: sourceCount, tracks: rows, retaining: [])
+        mustReject { try store.stage(id: smartID, start: 300, total: sourceCount, tracks: rows, retaining: []) }
+        mustReject { try store.stage(id: smartID, start: 0, total: sourceCount, tracks: rows.reversed(), retaining: []) }
+        mustReject { _ = try store.window(smart, from: 0, count: 51) }
+        mustReject { try store.stage(id: "../another", start: 0, total: sourceCount, tracks: rows, retaining: []) }
+        let oldQueue = try archive.load()
+        precondition(oldQueue?.tracks.first?.smartIndex == nil && oldQueue?.cursor.position == 32.5)
+    }
+}
+let smartWindow = try store.window(smart, from: 4979, count: 51)
+precondition(smartWindow.map(\.smartIndex) == Array(reversed[4979..<5030]))
+precondition(smartWindow.map(\.id) == reversed[4979..<5030].map { smartTrack($0).id })
+try smart.validate(window: smartWindow.map(\.id))
+try archive.save(smartWindow, cursor: .init(revision: UUID(), index: 25, position: 17.5, repeatMode: "all"), continuation: smart)
+let reloaded = try PlaybackArchive(folder: directory), restarted = try reloaded.load()!
+precondition(restarted.cursor.index == 25 && restarted.cursor.position == 17.5 && restarted.cursor.repeatMode == "all")
+precondition(restarted.tracks.map(\.smartIndex) == smartWindow.map(\.smartIndex))
+let another = SmartQueueFiles(root: directory.appendingPathComponent("other-account"))
+mustReject { _ = try another.window(smart, from: 5030, count: 100) }
+let deepPage = try reloaded.smartFiles.window(restarted.continuation!, from: 5030, count: 100)
+precondition(deepPage.map(\.smartIndex) == Array(reversed[5030..<5130]))
+let ids = try store.page(id: smartID, start: 5000, total: sourceCount).map(\.id)
+precondition(ids == (5000..<5100).map { smartTrack($0).id })
+try smart.toggleShuffle(displayed: smartWindow.map(\.smartIndex), keepThrough: 25, priority: [26])
+let off = try smart.ranks()!
+precondition(smart.smartShuffled == false && off.prefix(5006) == reversed.prefix(5006) && off.suffix(20).elementsEqual(4974..<4994))
+let smartRestart = try store.window(smart, from: 0, count: 100)
+precondition(smartRestart.count == 100)
+var duplicateRanks = smart
+duplicateRanks.smartOrder = Data(repeating: 0, count: sourceCount * 2).base64EncodedString()
+mustReject { _ = try duplicateRanks.ranks() }
+for _ in 0..<4 {
+    try store.stage(id: UUID().uuidString.lowercased(), start: 0, total: 100, tracks: (0..<100).map(smartTrack), retaining: [smartID])
+}
+let keep = try FileManager.default.contentsOfDirectory(at: store.root, includingPropertiesForKeys:nil)
+precondition(keep.count == 3)
+try store.requireComplete(smartID, total: sourceCount)
+print("10,000 staged occurrences, page retry, account isolation, shuffled refills, cold restore, bounded cleanup and original-order ID capture passed.")

@@ -7,6 +7,32 @@ struct LibraryContinuation: Codable {
     static let pageSize = 100, refillAt = 25, previousLimit = 50
     static let keys: Set<String> = ["q", "sort", "order", "album_id", "artist_id", "genre", "formats", "format_mode", "rating", "rating_mode", "favorites"]
     var filters: [String: String], after: String?, loaded: Int, total: Int
+    var smartSnapshot: String?, smartOrder: String?, smartShuffled: Bool?, smartEdited: Bool?
+    func ranks() throws -> [Int]? {
+        guard let smartOrder else { return nil }
+        guard (1...10_000).contains(total), smartOrder.utf8.count == 4 * ((2 * total + 2) / 3),
+              let bytes = Data(base64Encoded: smartOrder), bytes.count == total * 2 else {
+            throw OfflineFiles.Failure("Invalid saved queue order.")
+        }
+        let values = (0..<total).map { Int(bytes[2 * $0]) * 256 + Int(bytes[2 * $0 + 1]) }
+        guard Set(values) == Set(0..<total) else { throw OfflineFiles.Failure("Invalid saved queue order.") }
+        return values
+    }
+    mutating func advance(to count: Int) { loaded = count; after = count < total ? String(count) : nil }
+    mutating func toggleShuffle(displayed: [Int?], keepThrough: Int, priority: Set<Int>) throws {
+        let current = try ranks() ?? Array(0..<total)
+        let visible = Set(displayed.compactMap { $0 })
+        guard displayed.indices.contains(keepThrough), visible.count == displayed.compactMap({ $0 }).count,
+              visible.isSubset(of: Set(current.prefix(loaded))) else { throw OfflineFiles.Failure("Invalid shuffle cursor.") }
+        let retained = displayed.indices.compactMap { i in i <= keepThrough || priority.contains(i) ? displayed[i] : nil }
+        let past = current.prefix(loaded).filter { !visible.contains($0) } + retained, seen = Set(past)
+        var next = (0..<total).filter { !seen.contains($0) }
+        let enable = smartShuffled != true
+        if enable { next.shuffle() }
+        smartShuffled = enable
+        smartOrder = Data((past + next).flatMap { [UInt8($0 >> 8), UInt8($0 & 255)] }).base64EncodedString()
+        advance(to: past.count)
+    }
     static func placement(current: Int, count: Int, incoming: Int, restart: Bool) throws -> (remove: Int, firstNew: Int) {
         let remove = restart ? count : max(0, current - previousLimit)
         guard (0..<count).contains(current), incoming > 0, incoming <= pageSize, count - remove + incoming <= 300 else {
@@ -16,11 +42,18 @@ struct LibraryContinuation: Codable {
     }
     func validate(window: [String]) throws {
         guard total > 0, loaded > 0, loaded <= total, loaded >= window.count, !window.isEmpty,
-              Set(window).count == window.count,
+              smartSnapshot != nil || Set(window).count == window.count,
               (loaded < total) == (after != nil), after.map({ !$0.isEmpty && $0.utf8.count <= 8192 }) ?? true,
               filters.allSatisfy({ Self.keys.contains($0.key) && $0.value.utf8.count <= 4096 }) else {
             throw OfflineFiles.Failure("Invalid library queue cursor.")
         }
+        if let id = smartSnapshot {
+            guard UUID(uuidString: id)?.uuidString.lowercased() == id, total <= 10_000, filters.isEmpty,
+                  after == (loaded < total ? String(loaded) : nil), smartShuffled != true || smartOrder != nil else {
+                throw OfflineFiles.Failure("Invalid saved queue cursor.")
+            }
+            _ = try ranks()
+        } else if smartOrder != nil || smartShuffled != nil { throw OfflineFiles.Failure("Invalid library queue cursor.") }
     }
     func request(_ server: String, token: String, restart: Bool) throws -> URLRequest {
         guard let base = URL(string: server), base.scheme == "https", base.host != nil, base.user == nil, base.password == nil,

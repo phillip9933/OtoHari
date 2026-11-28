@@ -27,6 +27,7 @@
 		BC40000B00000000000000F1 /* PlaybackWaveform.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC40000A00000000000000F1 /* PlaybackWaveform.swift */; };
 		BC40000B00000000000000F2 /* TrackFades.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC40000A00000000000000F2 /* TrackFades.swift */; };
 		BC40000B00000000000000AA /* LibraryContinuation.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC40000A00000000000000AA /* LibraryContinuation.swift */; };
+		BC40000B00000000000001EA /* SmartQueueFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC40000A00000000000001EA /* SmartQueueFiles.swift */; };
 		BC40000B000000000000005E /* PlayerLoudness.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC40000A000000000000005E /* PlayerLoudness.swift */; };
 		BC40000B00000000000000A8 /* PlaybackHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC40000A00000000000000A8 /* PlaybackHistory.swift */; };
 		BC40000B00000000000000A9 /* PlaybackReportSender.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC40000A00000000000000A9 /* PlaybackReportSender.swift */; };
@@ -77,6 +78,7 @@
 		BC40000A00000000000000F1 /* PlaybackWaveform.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackWaveform.swift; sourceTree = "<group>"; };
 		BC40000A00000000000000F2 /* TrackFades.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrackFades.swift; sourceTree = "<group>"; };
 		BC40000A00000000000000AA /* LibraryContinuation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryContinuation.swift; sourceTree = "<group>"; };
+		BC40000A00000000000001EA /* SmartQueueFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartQueueFiles.swift; sourceTree = "<group>"; };
 		BC40000A000000000000005E /* PlayerLoudness.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerLoudness.swift; sourceTree = "<group>"; };
 		BC40000A00000000000000A8 /* PlaybackHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackHistory.swift; sourceTree = "<group>"; };
 		BC40000A00000000000000A9 /* PlaybackReportSender.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackReportSender.swift; sourceTree = "<group>"; };
@@ -167,6 +169,7 @@
 				BC40000A00000000000000F1 /* PlaybackWaveform.swift */,
 				BC40000A00000000000000F2 /* TrackFades.swift */,
 				BC40000A00000000000000AA /* LibraryContinuation.swift */,
+				BC40000A00000000000001EA /* SmartQueueFiles.swift */,
 				BC40000A000000000000005E /* PlayerLoudness.swift */,
 				BC40000A00000000000000A8 /* PlaybackHistory.swift */,
 				BC40000A00000000000000A9 /* PlaybackReportSender.swift */,
@@ -309,6 +312,7 @@
 				BC40000B00000000000000F1 /* PlaybackWaveform.swift in Sources */,
 				BC40000B00000000000000F2 /* TrackFades.swift in Sources */,
 				BC40000B00000000000000AA /* LibraryContinuation.swift in Sources */,
+				BC40000B00000000000001EA /* SmartQueueFiles.swift in Sources */,
 				BC40000B000000000000005E /* PlayerLoudness.swift in Sources */,
 				BC40000B00000000000000A8 /* PlaybackHistory.swift in Sources */,
 				BC40000B00000000000000A9 /* PlaybackReportSender.swift in Sources */,

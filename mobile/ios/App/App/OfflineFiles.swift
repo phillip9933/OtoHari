@@ -57,6 +57,7 @@ final class OfflineFiles {
     struct Track: Codable {
         let id: String, title: String, album: String, artist: String
         var streamUrl: String, artworkUrl: String?, duration: Double?
+        var smartIndex: Int?
         var albumId: String?, artistId: String?, albumArtist: String?, albumArtistId: String?
         var genre: String?, format: String?, year: Int?, trackNumber: Int?, discNumber: Int?
         var dateAdded: Double?, favorite: Bool?, rating: Int?

@@ -10,6 +10,9 @@ import type { PlayerTrack } from '../player';
 import { shuffled } from './shuffle';
 
 export interface LibraryContinuation {
+	smartSnapshot?: string;
+	smartOrder?: string;
+	smartShuffled?: boolean;
 	filters: Record<string, string>;
 	after: string | null;
 	loaded: number;

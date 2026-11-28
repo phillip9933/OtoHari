@@ -9,7 +9,7 @@ import UIKit
 public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "DNPlayerPlugin"
     public let jsName = "DNPlayer"
-    public let pluginMethods: [CAPPluginMethod] = ["getState", "setQueue", "command", "getTrackFade", "setTrackFade", "songTransition",
+    public let pluginMethods: [CAPPluginMethod] = ["getState", "setQueue", "storeSmartPage", "readSmartQueuePage", "command", "getTrackFade", "setTrackFade", "songTransition",
                                                    "getStreamNetwork", "setStreamProfiles", "restore", "waveform", "cancelWaveform", "playbackLevels", "autoplaySetting",
                                                    "signalPath", "soundSettings", "getEqualizer", "setEqualizer", "setEqualizerOutput", "setMusicEqualizer", "widgetAction"].map {
         CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise)
@@ -40,7 +40,7 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
     }()
     private let archiveWorker = DispatchQueue(label: "app.droppedneedle.queue-storage")
     private var continuation: LibraryContinuation?, pageLoad: LibraryPageLoad?, pageID = UUID()
-    private var pageProblem: String?, waitingForWindow = false
+    private var pageProblem: String?, waitingForWindow = false, loadingSmartPage = false
     private var seenLibraryIDs = Set<String>(), seenCursors = Set<String>()
     private var archive: PlaybackArchive?, revision = UUID(), generation = 0
     private var deferredPosition: Double?, seekInFlight = false
@@ -451,9 +451,8 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         bind(remote.changeShuffleModeCommand) { p, event in
             guard let mode = (event as? MPChangeShuffleModeCommandEvent)?.shuffleType,
-                  mode == .items || mode == .off, (p.order.original != nil) != (mode == .items) else { return }
-            p.cancelSuggestions(); p.detachWindow()
-            p.edit("shuffleUpcoming", from: -1, to: -1); p.saveQueue()
+                  mode == .items || mode == .off, p.shuffled != (mode == .items) else { return }
+            p.cancelSuggestions(); try p.toggleQueueShuffle(); p.saveQueue()
         }
         bind(remote.changePlaybackPositionCommand) { p, event in
             if let position = event as? MPChangePlaybackPositionCommandEvent { p.seek(position.positionTime) }
@@ -586,8 +585,8 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
         archiveWorker.async { try? archive.checkpoint(cursor) }
     }
     private func prepareQueue(_ tracks: [Track], index: Int, position: Double, order: PlayerQueueOrder,
-                              continuation: LibraryContinuation?, previous: PlaybackArchive.Previous?) throws -> PlaybackArchive.Prepared {
-        let cursor = PlaybackArchive.Cursor(revision: UUID(), index: index, position: position, repeatMode: repeatMode.rawValue)
+                              continuation: LibraryContinuation?, previous: PlaybackArchive.Previous?, savedRepeat: RepeatMode? = nil) throws -> PlaybackArchive.Prepared {
+        let cursor = PlaybackArchive.Cursor(revision: UUID(), index: index, position: position, repeatMode: (savedRepeat ?? repeatMode).rawValue)
         return try PlaybackArchive.prepare(tracks.map(\.saved), cursor: cursor, continuation: continuation,
                                            order: order.saved(tracks.map(\.key)), previous: previous)
     }
@@ -834,7 +833,7 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
     }
     private func detachWindow() {
         pageID = UUID()
-        pageLoad?.cancel(); pageLoad = nil
+        pageLoad?.cancel(); pageLoad = nil; loadingSmartPage = false
         continuation = nil; pageProblem = nil
         waitingForWindow = false
         seenLibraryIDs.removeAll(); seenCursors.removeAll()
@@ -854,10 +853,34 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
         if pageProblem == nil && playbackAllowed() { loadWindow(force: true) }
     }
     private func loadWindow(force: Bool = false) {
-        guard let state = continuation, pageLoad == nil,
+        guard var state = continuation, pageLoad == nil, !loadingSmartPage,
               force || (playbackAllowed() && repeatMode != .one && pageProblem == nil && queue.count - index - 1 <= LibraryContinuation.refillAt) else { return }
         let restart = waitingForWindow && state.after == nil && repeatMode == .all
         guard restart || state.after != nil else { return }
+        if state.smartSnapshot != nil {
+            guard let archive else { pageProblem = "The saved queue is unavailable."; return }
+            let ticket = UUID()
+            pageID = ticket; pageProblem = nil; loadingSmartPage = true
+            let first = restart ? 0 : state.loaded
+            let count = min(LibraryContinuation.pageSize, state.total - first)
+            if restart && state.smartShuffled != true { state.smartOrder = nil }
+            let cursor = state
+            archiveWorker.async {
+                let result = Result { try archive.smartFiles.window(cursor, from: first, count: count) }
+                DispatchQueue.main.async {
+                    guard self.pageID == ticket else { return }
+                    self.loadingSmartPage = false
+                    if restart && (!self.waitingForWindow || self.repeatMode != .all) { return }
+                    do {
+                        var next = cursor
+                        next.smartEdited = self.continuation?.smartEdited
+                        next.advance(to: first + count)
+                        try self.extendWindow(next, tracks: result.get(), restart: restart)
+                    } catch { self.pageProblem = error.localizedDescription }
+                }
+            }
+            return
+        }
         if network == .offline || (try? DeviceOffline.shared.account(serverAddress, userID).1.options().offlineOnly) == true {
             if force { pageProblem = "Reconnect or turn off offline-only playback to load more songs." }
             return
@@ -888,14 +911,22 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         return Track(data: data, url: url, saved: saved)
     }
-    private func extendWindow(_ next: LibraryContinuation, tracks: [OfflineFiles.Track], restart: Bool) throws {
+    private func extendWindow(_ nextState: LibraryContinuation, tracks: [OfflineFiles.Track], restart: Bool) throws {
         guard let base = URL(string: serverAddress) else { throw OfflineFiles.Failure("Invalid DN server.") }
-        let incoming = try tracks.map { try queueTrack($0, base: base) }
-        let (remove, firstNew) = try LibraryContinuation.placement(current: index, count: queue.count, incoming: incoming.count, restart: restart)
-        let extended = Array(queue.dropFirst(remove)) + incoming
-        guard try JSONSerialization.data(withJSONObject: extended.map(\.data)).count <= 1_048_576 else {
-            throw OfflineFiles.Failure("The next library page exceeds the mobile queue limit.")
+        var next = nextState
+        var incoming = try tracks.map { try queueTrack($0, base: base) }
+        var remove = try LibraryContinuation.placement(current: index, count: queue.count, incoming: incoming.count, restart: restart).remove
+        var extended = Array(queue.dropFirst(remove)) + incoming
+        while try JSONSerialization.data(withJSONObject: extended.map(\.data)).count > 1_048_576 {
+            guard next.smartSnapshot != nil else { throw OfflineFiles.Failure("The next library page exceeds the mobile queue limit.") }
+            if incoming.count > 1 {
+                incoming.removeLast(incoming.count / 2)
+                next.advance(to: nextState.loaded - tracks.count + incoming.count)
+            } else if remove < index { remove = index }
+            else { throw OfflineFiles.Failure("The next saved track is too large.") }
+            extended = Array(queue.dropFirst(remove)) + incoming
         }
+        let firstNew = queue.count - remove
         if restart || seenCursors.count >= 16 { seenCursors.removeAll() }
         order.remove(Set(queue.prefix(remove).map(\.key)))
         seenLibraryIDs = Set(extended.filter { !order.extras.contains($0.key) }.compactMap { $0.data["id"] as? String })
@@ -1127,7 +1158,7 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
            let upcoming = streams[ObjectIdentifier(prepared)], upcoming.key == queue[following].key,
            upcoming.source != .unavailable,
            TrackFades.preservesAlbumBoundary(queue[index].data, queue[following].data,
-                                            shuffled: order.original != nil, repeatingTrack: repeatMode == .one) {
+                                            shuffled: shuffled, repeatingTrack: repeatMode == .one) {
             albumSuccessor = prepared
         }
         updateSongFades(current: queue[index].saved.id, next: following.map { queue[$0].saved.id })
@@ -1209,8 +1240,8 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
         remote.previousTrackCommand.isEnabled = queue.indices.contains(index)
         remote.changePlaybackRateCommand.isEnabled = queue.indices.contains(index)
         remote.changeRepeatModeCommand.isEnabled = queue.indices.contains(index)
-        remote.changeShuffleModeCommand.isEnabled = order.original != nil || queue.count - index > 2
-        remote.changeShuffleModeCommand.currentShuffleType = order.original == nil ? .off : .items
+        remote.changeShuffleModeCommand.isEnabled = shuffled || (continuation?.smartSnapshot != nil ? (continuation?.total ?? 0) > 2 : queue.count - index > 2)
+        remote.changeShuffleModeCommand.currentShuffleType = shuffled ? .items : .off
         remote.changeRepeatModeCommand.currentRepeatType = repeatMode == .all ? .all : repeatMode == .one ? .one : .off
         guard queue.indices.contains(index) else { MPNowPlayingInfoCenter.default().nowPlayingInfo = nil; return }
         let track = queue[index].data
@@ -1300,7 +1331,30 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
     private func previous() throws {
         if position > 3 { seek(0) }
         else if index > 0 { try select(index - 1) }
-        else if repeatMode == .all && continuation == nil { try select(queue.count - 1) }
+        else if let cursor = continuation, cursor.smartSnapshot != nil, cursor.smartEdited != true, let archive,
+                cursor.loaded > queue.count || repeatMode == .all {
+            // Earlier occurrences may have been pruned from memory after a long listening session.
+            let target = cursor.loaded > queue.count ? cursor.loaded - queue.count - 1 : cursor.total - 1
+            let start = max(0, target - 25), end = min(cursor.total, target + 26)
+            let ticket = UUID(), version = queueVersion, current = index
+            try requestPlayback()
+            pageID = ticket; loadingSmartPage = true
+            archiveWorker.async {
+                let result = Result { try archive.smartFiles.window(cursor, from: start, count: end - start) }
+                DispatchQueue.main.async {
+                    guard self.pageID == ticket else { return }
+                    self.loadingSmartPage = false
+                    guard self.queueVersion == version, self.index == current, self.intent.canPlay,
+                          let base = URL(string: self.serverAddress) else { return }
+                    do {
+                        let rows = try result.get().map { try self.queueTrack($0, base: base) }
+                        var next = cursor; next.advance(to: end)
+                        self.attachWindow(next, tracks: rows); self.queue = rows
+                        self.move(to: target - start); self.saveQueue()
+                    } catch { self.pageProblem = error.localizedDescription }
+                }
+            }
+        } else if repeatMode == .all && continuation == nil { try select(queue.count - 1) }
         else { seek(0) }
     }
 
@@ -1325,6 +1379,23 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
         index = -1
         publishNowPlaying()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    private var shuffled: Bool { continuation?.smartShuffled == true || order.original != nil }
+    private func toggleQueueShuffle() throws {
+        guard var state = continuation, state.smartSnapshot != nil else {
+            detachWindow(); edit("shuffleUpcoming", from: -1, to: -1); return
+        }
+        guard queue.indices.contains(index) else { return }
+        let priority = Set(queue.indices.filter { order.priority.contains(queue[$0].key) })
+        let positions = queue.map { order.extras.contains($0.key) ? nil : $0.saved.smartIndex }
+        try state.toggleShuffle(displayed: positions, keepThrough: index, priority: priority)
+        let retained = queue.indices.filter { $0 <= index || priority.contains($0) || order.extras.contains(queue[$0].key) }
+        let kept = retained.map { queue[$0] }
+        cancelMix(); detachWindow()
+        queue = kept; attachWindow(state, tracks: kept)
+        updateCurrentItem()
+        if state.after != nil { loadWindow(force: true) }
     }
 
     private func edit(_ action: String, from: Int, to: Int) {
@@ -1479,9 +1550,21 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
                 "position": position, "duration": duration, "bufferedRanges": bufferedRanges(), "error": error as Any? ?? NSNull()]
         if knownQueue != queueVersion {
             result["tracks"] = queue.map(\.data)
+            result["queueServer"] = serverAddress
+            result["queueUser"] = userID
+            if let original = order.original {
+                let ranks = Dictionary(uniqueKeysWithValues: original.enumerated().map { ($0.element, $0.offset) })
+                result["shuffleOrder"] = queue.compactMap { ranks[$0.key] }
+            }
             result["upNext"] = queue.indices.filter { $0 > index && order.priority.contains(queue[$0].key) }
         }
-        result["shuffled"] = order.original != nil
+        result["shuffled"] = shuffled
+        if knownQueue != queueVersion, let c = continuation, let id = c.smartSnapshot,
+           c.smartEdited != true, order.extras.isEmpty, order.priority.isEmpty, queue.allSatisfy({ $0.saved.smartIndex != nil }) {
+            var source: [String: Any] = ["snapshot": id, "loaded": c.loaded, "total": c.total, "shuffled": c.smartShuffled == true]
+            if let packed = c.smartOrder { source["order"] = packed }
+            result["savedQueueSource"] = source
+        }
         result["hasPreviousQueue"] = previousQueue != nil
         result["autoplay"] = PlayerAutoplay.setting(server: serverAddress, user: userID)
         if let suggestionProblem { result["autoplayProblem"] = suggestionProblem }
@@ -1535,6 +1618,105 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    private func smartOwner(_ call: CAPPluginCall) -> PlaybackArchive? {
+        guard let userID, !userID.isEmpty, let archive, !token.isEmpty,
+              call.getString("userId") == userID, call.getString("token") == token,
+              call.getString("serverUrl") == serverAddress else { return nil }
+        return archive
+    }
+
+    @objc func storeSmartPage(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard let archive = self.smartOwner(call), let base = URL(string: self.serverAddress),
+                  let id = call.getString("snapshot"), let start = call.getInt("start"), let total = call.getInt("total"),
+                  let tracks = call.getArray("tracks", [String: Any].self), (1...100).contains(tracks.count) else {
+                call.reject("Invalid saved queue page or session."); return
+            }
+            let retaining = Set([self.continuation?.smartSnapshot, self.previousQueue?.continuation?.smartSnapshot].compactMap { $0 })
+            let generation = self.generation
+            self.archiveWorker.async {
+                let result = Result {
+                    guard try JSONSerialization.data(withJSONObject: tracks).count <= SmartQueueFiles.limit else {
+                        throw OfflineFiles.Failure("The saved queue page is too large.")
+                    }
+                    let rows = try tracks.map { row -> OfflineFiles.Track in
+                        var track = try DeviceOffline.track(row, base).0
+                        track.smartIndex = nil
+                        return track
+                    }
+                    var keep = retaining
+                    if start == 0, let onDisk = try archive.load() {
+                        keep.formUnion([onDisk.continuation?.smartSnapshot, onDisk.previous?.continuation?.smartSnapshot].compactMap { $0 })
+                    }
+                    try archive.smartFiles.stage(id: id, start: start, total: total, tracks: rows, retaining: keep)
+                }
+                DispatchQueue.main.async {
+                    guard self.smartOwner(call) === archive, generation == self.generation else { call.reject("The playback session changed."); return }
+                    do { try result.get(); call.resolve() } catch { call.reject(error.localizedDescription) }
+                }
+            }
+        }
+    }
+
+    @objc func readSmartQueuePage(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard let archive = self.smartOwner(call), let id = call.getString("snapshot"), let start = call.getInt("start"),
+                  let total = call.getInt("total"), self.continuation?.smartSnapshot == id, self.continuation?.total == total else {
+                call.reject("The saved queue changed."); return
+            }
+            let version = self.queueVersion
+            self.archiveWorker.async {
+                let result = Result { try archive.smartFiles.page(id: id, start: start, total: total).map { try OfflineFiles.dictionary($0) } }
+                DispatchQueue.main.async {
+                    guard self.smartOwner(call) === archive, self.queueVersion == version else { call.reject("The saved queue changed."); return }
+                    do { call.resolve(["tracks": try result.get()]) } catch { call.reject(error.localizedDescription) }
+                }
+            }
+        }
+    }
+
+    private func installSmartWindow(_ call: CAPPluginCall, cursor: LibraryContinuation, ids: [String], index: Int, base: URL) {
+        guard let archive = smartOwner(call), ids.count <= 100, call.getString("placement") == nil else {
+            call.reject("Invalid saved queue session."); return
+        }
+        let start = call.getDouble("positionSeconds") ?? 0
+        guard start.isFinite, start >= 0, let mode = RepeatMode(rawValue: call.getString("savedRepeat") ?? repeatMode.rawValue) else {
+            call.reject("Invalid saved playback position or repeat mode."); return
+        }
+        generation += 1
+        let ticket = generation, version = queueVersion
+        archiveWorker.async {
+            let result = Result { try archive.smartFiles.window(cursor, from: cursor.loaded - ids.count, count: ids.count) }
+            DispatchQueue.main.async {
+                guard ticket == self.generation, version == self.queueVersion, self.smartOwner(call) === archive else { call.reject("The playback session changed."); return }
+                do {
+                    let rows = try result.get()
+                    guard rows.map(\.id) == ids else { throw OfflineFiles.Failure("The saved queue changed.") }
+                    let checked = try rows.map { try self.queueTrack($0, base: base) }
+                    let previous = self.previousSnapshot()
+                    let record = try self.prepareQueue(checked, index: index, position: start, order: PlayerQueueOrder(),
+                                                       continuation: cursor, previous: previous, savedRepeat: mode)
+                    let play = call.getBool("playing") ?? true
+                    if play { try self.activateAudio() }
+                    // Serialize with older saves. Only a successful atomic catalogue replacement changes the live player.
+                    try self.archiveWorker.sync { try archive.write(record) }
+                    self.cancelSuggestions()
+                    if play { self.intent.userActivated() } else { self.pause() }
+                    self.finishHistory(); self.clearItems()
+                    if let raw = call.getObject("profiles") {
+                        self.profiles = StreamProfiles(wifi: StreamProfile(raw["wifi"]), cellular: StreamProfile(raw["cellular"]))
+                    }
+                    self.previousQueue = record.keepsPrevious ? previous : nil
+                    self.revision = record.revision; self.repeatMode = mode; self.order = PlayerQueueOrder()
+                    self.attachWindow(cursor, tracks: checked)
+                    self.queue = checked
+                    self.move(to: index, from: start)
+                    call.resolve(self.snapshot())
+                } catch { call.reject(error.localizedDescription) }
+            }
+        }
+    }
+
     @objc func setQueue(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             guard let tracks = call.getArray("tracks", [String: Any].self), let index = call.getInt("index"),
@@ -1578,6 +1760,10 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
                     attached = state
                 } else { attached = nil }
             } catch { call.reject("Invalid library queue cursor."); return }
+            if let attached, attached.smartSnapshot != nil {
+                self.installSmartWindow(call, cursor: attached, ids: checked.map { $0.saved.id }, index: index, base: base)
+                return
+            }
             self.generation += 1
             let raw = call.getObject("profiles")
             let profiles = StreamProfiles(wifi: StreamProfile(raw?["wifi"]), cellular: StreamProfile(raw?["cellular"]))
@@ -1594,8 +1780,11 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
                     var proposedOrder = self.order, proposedQueue = self.queue
                     proposedOrder.inserted(checked.map(\.key), after: target > 0 ? self.queue[target - 1].key : nil, placement: placement)
                     proposedQueue.insert(contentsOf: checked, at: target)
+                    var updated = self.continuation
+                    if updated?.smartSnapshot != nil { updated?.smartEdited = true }
                     record = try self.prepareQueue(proposedQueue, index: self.index, position: self.position, order: proposedOrder,
-                                                   continuation: self.continuation, previous: self.previousQueue)
+                                                   continuation: updated, previous: self.previousQueue)
+                    self.continuation = updated
                     self.cancelSuggestions()
                     if raw != nil { self.profiles = profiles }
                     self.order = proposedOrder; self.queue = proposedQueue
@@ -1604,12 +1793,24 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
                     let previous = self.serverAddress == address && self.userID == userID ? self.previousSnapshot() : nil
                     let start = call.getDouble("positionSeconds") ?? 0
                     guard start.isFinite, start >= 0 else { call.reject("Invalid playback position."); return }
-                    record = try self.prepareQueue(checked, index: index, position: start, order: PlayerQueueOrder(),
-                                                   continuation: attached, previous: previous)
+                    let repeatValue = call.getString("savedRepeat") ?? self.repeatMode.rawValue
+                    guard let savedRepeat = RepeatMode(rawValue: repeatValue) else { call.reject("Invalid repeat mode."); return }
+                    var restoredOrder = PlayerQueueOrder()
+                    if let ranks = call.getArray("savedOrder", Int.self) {
+                        guard ranks.count == checked.count, Set(ranks) == Set(checked.indices) else {
+                            call.reject("Invalid saved shuffle order."); return
+                        }
+                        var original = checked.map(\.key)
+                        for (position, rank) in ranks.enumerated() { original[rank] = checked[position].key }
+                        restoredOrder.original = original
+                    }
+                    record = try self.prepareQueue(checked, index: index, position: start, order: restoredOrder,
+                                                   continuation: attached, previous: previous, savedRepeat: savedRepeat)
                     self.cancelSuggestions()
                     if call.getBool("playing") ?? true { try self.requestPlayback() } else { self.pause() }
                     self.finishHistory(); self.clearItems()
-                    self.previousQueue = record.keepsPrevious ? previous : nil; self.order = PlayerQueueOrder()
+                    self.previousQueue = record.keepsPrevious ? previous : nil; self.order = restoredOrder
+                    self.repeatMode = savedRepeat
                     self.clearArtwork()
                     if self.serverAddress != address || self.userID != userID { self.intent.sleep.cancel(); self.scheduleSleep() }
                     self.attachArchive(address, userID)
@@ -1652,9 +1853,12 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
                     self.cancelSuggestions()
                     if retry { try self.requestPlayback(); self.waitingForSuggestions = true }
                     self.loadSuggestions()
-                case "cycleRepeat", "clearUpcoming", "shuffleUpcoming", "move", "prioritize", "remove":
+                case "shuffleUpcoming":
+                    self.cancelSuggestions(); try self.toggleQueueShuffle(); self.saveQueue()
+                case "cycleRepeat", "clearUpcoming", "move", "prioritize", "remove":
                     self.cancelSuggestions()
-                    if !["cycleRepeat", "prioritize"].contains(action) { self.detachWindow() }
+                    if action != "cycleRepeat", self.continuation?.smartSnapshot != nil, action != "clearUpcoming" { self.continuation?.smartEdited = true }
+                    else if !["cycleRepeat", "prioritize"].contains(action) { self.detachWindow() }
                     self.edit(action, from: call.getInt("value") ?? -1, to: call.getInt("to") ?? -1)
                     self.saveQueue()
                 case "retryLibraryWindow": if self.pageProblem != nil || self.waitingForWindow { self.loadWindow(force: true) }

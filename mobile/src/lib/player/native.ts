@@ -1,5 +1,11 @@
 import { registerPlugin } from '@capacitor/core';
-import type { PlaybackBridge, PlaybackDelivery, PlayerAccess, PlayerState } from '../player';
+import type {
+	PlaybackBridge,
+	PlaybackDelivery,
+	PlayerAccess,
+	PlayerTrack,
+	PlayerState
+} from '../player';
 import type { Network, Profiles, TrackFades } from './streaming';
 import type { SoundSettings } from './sound';
 import type { EqualizerBridge } from './equalizer';
@@ -65,6 +71,17 @@ export const nativePlayer = registerPlugin<
 				active: boolean;
 				spectrum?: boolean;
 			}): Promise<{ left?: number; right?: number; bands?: number[] }>;
+			readSmartQueuePage(
+				options: PlayerAccess & { snapshot: string; start: number; total: number }
+			): Promise<{ tracks: PlayerTrack[] }>;
+			storeSmartPage(
+				options: PlayerAccess & {
+					snapshot: string;
+					start: number;
+					total: number;
+					tracks: PlayerTrack[];
+				}
+			): Promise<void>;
 			widgetAction(options: {
 				url: string;
 				serverUrl: string;

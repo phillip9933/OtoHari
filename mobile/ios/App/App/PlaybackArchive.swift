@@ -21,10 +21,12 @@ final class PlaybackArchive {
         let data: Data, revision: UUID, keepsPrevious: Bool
     }
     static let maxBytes = 3_145_728
+    let smartFiles: SmartQueueFiles
     private let queueURL: URL, cursorURL: URL
     private let files = FileManager.default
     init(folder: URL) throws {
         try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        smartFiles = SmartQueueFiles(root: folder.appendingPathComponent("smart", isDirectory: true))
         queueURL = folder.appendingPathComponent("queue.json")
         cursorURL = folder.appendingPathComponent("cursor.json")
     }
@@ -101,6 +103,7 @@ final class PlaybackArchive {
         return record
     }
     func erase() throws {
+        try smartFiles.erase()
         for url in [queueURL, cursorURL] where files.fileExists(atPath: url.path) { try files.removeItem(at: url) }
     }
 }

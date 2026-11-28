@@ -140,6 +140,10 @@ In **Edit queue** or **Edit playlist**, drag a track by its grip, or tap the gri
 
 On Android, pressing Play on a headset can resume your saved queue after the playback service has stopped. This works with the screen locked after the first device unlock. Open the signed-in app once after upgrading to make an older queue available to your headset.
 
+## Saved queues
+
+Open **Saved queues** from the player queue or Library → Playlists. Save, rename and delete queues on this device for the current DN account. Restoring a queue starts paused at the saved song and position with its repeat and shuffle order. Offline, the player asks before skipping songs without a local copy. Fully loaded queues and staged smart playlists can contain up to 10,000 track occurrences.
+
 ## Playback and storage
 
 In **Settings → Sound**, choose a **Music preset** for the signed-in listener. It stays on this phone and works offline. Enable **output EQ** to combine it with the current output's preset or custom bands. When both are active, the player adds their gains and reduces the combined peak to leave headroom. Set **Music preset** to **Off** to hear the output profile by itself.

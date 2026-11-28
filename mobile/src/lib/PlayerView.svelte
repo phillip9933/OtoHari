@@ -1,4 +1,5 @@
 <script lang="ts">
+	import SavedQueues from './player/SavedQueues.svelte';
 	import { uiText, uiFormat, tr } from './i18n';
 
 	import {
@@ -816,6 +817,7 @@
 							>{uiText('Restore previous queue')}</button
 						>
 					{/if}
+					{#key session}<SavedQueues {session} />{/key}
 					<button class="text-button" onclick={() => (saveQueue = [...$store.tracks])}
 						>{libraryWindow
 							? uiText('Save loaded tracks to playlist')
