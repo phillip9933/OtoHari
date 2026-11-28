@@ -26,4 +26,17 @@ let a: [String: Any] = ["albumId": "album", "trackNumber": 8]
 precondition(TrackFades.albumSequence(a, ["albumId": "album", "trackNumber": 9]))
 precondition(TrackFades.albumSequence(a, ["albumId": "album", "discNumber": 2, "trackNumber": 1]))
 precondition(!TrackFades.albumSequence(a, ["albumId": "other", "trackNumber": 9]))
-print("Independent fades, measured overlap bounds and ordered albums passed.")
+let next: [String: Any] = ["albumId": "album", "trackNumber": 9]
+let nextDisc: [String: Any] = ["albumId": "album", "discNumber": 2, "trackNumber": 1]
+let later: [String: Any] = ["albumId": "album", "trackNumber": 10]
+precondition(TrackFades.preservesAlbumBoundary(a, next, shuffled: false, repeatingTrack: false))
+precondition(TrackFades.preservesAlbumBoundary(a, nextDisc, shuffled: false, repeatingTrack: false))
+precondition(!TrackFades.preservesAlbumBoundary(a, later, shuffled: false, repeatingTrack: false))
+precondition(!TrackFades.preservesAlbumBoundary(a, next, shuffled: true, repeatingTrack: false))
+precondition(!TrackFades.preservesAlbumBoundary(a, next, shuffled: false, repeatingTrack: true))
+precondition(!TrackFades.preservesAlbumBoundary(next, a, shuffled: false, repeatingTrack: false))
+let manual = TrackFades(2000, 2000, smart: false)
+precondition(manual.gain(position: 1, duration: 10, keepIntro: true, keepTail: false) == 1)
+precondition(manual.gain(position: 1, duration: 10, keepIntro: false, keepTail: false) == 0.5)
+precondition(manual.gain(position: 9, duration: 10, keepIntro: false, keepTail: true) == 1)
+print("Independent fades, measured overlap bounds and automatic album continuity passed.")

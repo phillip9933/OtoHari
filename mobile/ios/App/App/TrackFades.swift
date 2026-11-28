@@ -56,6 +56,11 @@ struct TrackFades {
         }
         return 0
     }
+    static func preservesAlbumBoundary(_ a: [String: Any], _ b: [String: Any],
+                                       shuffled: Bool, repeatingTrack: Bool) -> Bool {
+        !shuffled && !repeatingTrack && albumSequence(a, b)
+    }
+
     static func albumSequence(_ a: [String: Any], _ b: [String: Any]) -> Bool {
         func artist(_ track: [String: Any]) -> String {
             if let albumArtist = track["albumArtist"] as? String, !albumArtist.isEmpty { return albumArtist }

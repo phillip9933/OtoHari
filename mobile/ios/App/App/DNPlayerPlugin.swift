@@ -125,6 +125,8 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
     private let transitionReader = PlaybackWaveform()
     private var fades = TrackFades(0, 0, smart: false)
     private weak var keepIntro: AVPlayerItem?
+    private weak var albumSuccessor: AVPlayerItem?
+    private weak var albumIntro: AVPlayerItem?
     private final class Mix {
         let outgoing: AVPlayerItem
         let queued: AVPlayerItem
@@ -150,7 +152,8 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
             cancelMix(); player.volume = 1; return
         }
         let next = player.items().dropFirst().first
-        let smart = fades.smart && intent.sleep.endsAt == nil && intent.sleep.remaining == 0 && repeatMode != .one
+        let continuesAlbum = next != nil && next === albumSuccessor && next?.status != .failed
+        let smart = !continuesAlbum && fades.smart && intent.sleep.endsAt == nil && intent.sleep.remaining == 0 && repeatMode != .one
             && intent.canPlay && !seekInFlight && deferredPosition == nil && !player.isExternalPlaybackActive
             && !AVAudioSession.sharedInstance().currentRoute.outputs.contains(where: { $0.portType == .airPlay })
         if let mix, !smart || mix.outgoing !== item || mix.queued !== next { cancelMix() }
@@ -180,7 +183,9 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
                 }
             }
         }
-        var gain = fades.gain(position: at, duration: length, keepIntro: fades.smart && protectedIntro === item, keepTail: mix?.overlap != nil)
+        var gain = fades.gain(position: at, duration: length,
+                              keepIntro: albumIntro === item || (fades.smart && protectedIntro === item),
+                              keepTail: continuesAlbum || mix?.overlap != nil)
         if let mix, let seconds = mix.overlap, let incoming = mix.incoming, !player.isExternalPlaybackActive {
             if incoming.currentItem?.status == .failed {
                 mix.incoming = nil; mix.overlap = nil; keepIntro = nil
@@ -837,6 +842,7 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
     private func clearItems(keepingHistory: Bool = false) {
         loudness.clear(); sound.invalidate()
         cancelMix(); protectedIntro = nil; keepIntro = nil
+        albumSuccessor = nil; albumIntro = nil
         waveforms.stop()
         if keepingHistory { sampleHistory(pausedForReplacement: true); historyItem = nil }
         else { finishHistory() }
@@ -1007,6 +1013,8 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
         if advanced { intent.sleep.moved(to: queue[index].key); checkpoint() }
         if observedItem !== item {
             protectedIntro = (keepIntro === item) ? item : nil
+            // Manual track changes replace the queue. An in-flight seek can also cross the end.
+            albumIntro = albumSuccessor === item && deferredPosition == nil && !seekInFlight ? item : nil
             if mix?.outgoing !== item { cancelMix() }
             // An automatic AVQueuePlayer advance must not carry the old item's pending seek into its successor.
             if itemStatus != nil { deferredPosition = nil; seekInFlight = false }
@@ -1039,6 +1047,15 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
             }
         }
         if player.items().count == 1, let following { append(following) }
+        // Keep AVQueuePlayer's prepared item and let it advance without a fade or a second player.
+        albumSuccessor = nil
+        if let following, let prepared = player.items().dropFirst().first,
+           let upcoming = streams[ObjectIdentifier(prepared)], upcoming.key == queue[following].key,
+           upcoming.source != .unavailable,
+           TrackFades.preservesAlbumBoundary(queue[index].data, queue[following].data,
+                                            shuffled: order.original != nil, repeatingTrack: repeatMode == .one) {
+            albumSuccessor = prepared
+        }
         updateLoudness()
         loadWindow(); loadSuggestions(); updateReadAhead()
         publishNowPlaying()
@@ -1294,6 +1311,7 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
         cancelMix()
         guard value.isFinite, queue.indices.contains(index) else { return }
         if observedItem !== player.currentItem { updateCurrentItem() }
+        albumIntro = nil
         deferredPosition = min(max(0, value), duration > 0 ? duration : Double.greatestFiniteMagnitude)
         sampleHistory(heartbeat: true); checkpoint()
         if let item = player.currentItem { applyDeferredPosition(item) }
