@@ -64,6 +64,7 @@ export type PlaybackFormat = {
 	sampleRate?: number;
 	bitDepth?: number;
 	bitrate?: number;
+	channels?: number;
 };
 export type PlaybackDelivery = {
 	mime?: string;

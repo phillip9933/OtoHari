@@ -99,38 +99,44 @@
 				? format(quality.format, quality.sampleRate, quality.bitDepth, quality.bitrate)
 				: unknown}
 		</p>
-		{#if opened}
+		{#if opened || (!output.remote && quality?.channels)}
 			<dl>
-				<dt>{tr('Played from', '再生元')}</dt>
-				<dd>{origin(opened.source)}</dd>
-				{#if output.remote && opened.mime}<dt>
-						{tr('Sent to receiver', 'キャスト先に送信した形式')}
-					</dt>
-					<dd>{opened.mime}</dd>{/if}
-				{#if opened.profile}<dt>{tr('Stream profile', 'ストリーム設定')}</dt>
-					<dd>
-						{opened.profile === 'wifi'
-							? 'Wi-Fi'
-							: tr('Mobile data', 'モバイル通信')}{opened.network === 'unknown'
-							? tr(' (connection unknown)', '（接続種別不明）')
-							: ''}
-					</dd>{/if}
-				{#if opened.requestedFormat}<dt>{tr('Requested quality', '要求した音質')}</dt>
-					<dd>
-						{opened.requestedFormat === 'original'
-							? tr('Original', 'オリジナル')
-							: opened.requestedFormat.toUpperCase()}{opened.requestedRate
-							? ' · ' + opened.requestedRate + ' kbps'
-							: ''}
-					</dd>{/if}
-				{#if opened.response}<dt>{tr('DN response', 'DN の応答')}</dt>
-					<dd>
-						{opened.response === 'converted'
-							? tr('Live conversion', 'リアルタイム変換')
-							: opened.response === 'fallback'
-								? tr('Original after conversion declined', '変換不可のためオリジナル')
-								: tr('Original file', '元ファイル')}
-					</dd>{/if}
+				{#if !output.remote && quality?.channels}
+					<dt>{tr('Stream channels', 'ストリームのチャンネル数')}</dt>
+					<dd>{quality.channels}</dd>
+				{/if}
+				{#if opened}
+					<dt>{tr('Played from', '再生元')}</dt>
+					<dd>{origin(opened.source)}</dd>
+					{#if output.remote && opened.mime}<dt>
+							{tr('Sent to receiver', 'キャスト先に送信した形式')}
+						</dt>
+						<dd>{opened.mime}</dd>{/if}
+					{#if opened.profile}<dt>{tr('Stream profile', 'ストリーム設定')}</dt>
+						<dd>
+							{opened.profile === 'wifi'
+								? 'Wi-Fi'
+								: tr('Mobile data', 'モバイル通信')}{opened.network === 'unknown'
+								? tr(' (connection unknown)', '（接続種別不明）')
+								: ''}
+						</dd>{/if}
+					{#if opened.requestedFormat}<dt>{tr('Requested quality', '要求した音質')}</dt>
+						<dd>
+							{opened.requestedFormat === 'original'
+								? tr('Original', 'オリジナル')
+								: opened.requestedFormat.toUpperCase()}{opened.requestedRate
+								? ' · ' + opened.requestedRate + ' kbps'
+								: ''}
+						</dd>{/if}
+					{#if opened.response}<dt>{tr('DN response', 'DN の応答')}</dt>
+						<dd>
+							{opened.response === 'converted'
+								? tr('Live conversion', 'リアルタイム変換')
+								: opened.response === 'fallback'
+									? tr('Original after conversion declined', '変換不可のためオリジナル')
+									: tr('Original file', '元ファイル')}
+						</dd>{/if}
+				{/if}
 			</dl>
 		{/if}
 	</section>
@@ -169,10 +175,30 @@
 			{output.remote ? tr('Cast receiver', 'キャスト先') : tr('Output device', '出力デバイス')}
 		</h3>
 		<p>{device}</p>
-		{#if output.outputRate}<dl>
-				<dt>{tr('App output sample rate', 'アプリ出力のサンプルレート')}</dt>
-				<dd>{sampleRate(output.outputRate)}</dd>
-			</dl>{/if}
+		{#if !output.remote && (output.outputRate || output.outputPcm || output.outputChannels)}
+			<dl>
+				{#if output.outputRate}
+					<dt>
+						{platform === 'ios'
+							? tr('Audio session sample rate', 'オーディオセッションのサンプルレート')
+							: tr('App output sample rate', 'アプリ出力のサンプルレート')}
+					</dt>
+					<dd>{sampleRate(output.outputRate)}</dd>
+				{/if}
+				{#if output.outputPcm}
+					<dt>{tr('App output format', 'アプリ出力形式')}</dt>
+					<dd>
+						{output.outputPcm === 'float'
+							? tr('32-bit float PCM', '32ビット浮動小数点 PCM')
+							: output.outputPcm + ' PCM'}
+					</dd>
+				{/if}
+				{#if output.outputChannels}
+					<dt>{tr('Output channels', '出力チャンネル数')}</dt>
+					<dd>{output.outputChannels}</dd>
+				{/if}
+			</dl>
+		{/if}
 	</section>
 </div>
 

@@ -22,6 +22,8 @@ export type SignalOutput = {
 	destination?: string;
 	route?: 'speaker' | 'earpiece' | 'wired' | 'bluetooth' | 'usb' | 'hdmi';
 	outputRate?: number;
+	outputChannels?: number;
+	outputPcm?: '8-bit' | '16-bit' | '24-bit' | '32-bit' | 'float';
 	equalizer?: boolean;
 	replayGain?: SoundSettings['replayGain'];
 	speed?: number;

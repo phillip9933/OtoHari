@@ -70,7 +70,10 @@ final class PlayerSound {
         guard let port = route else { return out }
         out["destination"] = port.portName
         out["remote"] = external
-        if !external && session.sampleRate > 0 { out["outputRate"] = Int(session.sampleRate.rounded()) }
+        if !external {
+            if session.sampleRate.isFinite && session.sampleRate > 0 { out["outputRate"] = Int(session.sampleRate.rounded()) }
+            if session.outputNumberOfChannels > 0 { out["outputChannels"] = session.outputNumberOfChannels }
+        }
         switch port.portType {
         case .builtInSpeaker: out["route"] = "speaker"
         case .builtInReceiver: out["route"] = "earpiece"

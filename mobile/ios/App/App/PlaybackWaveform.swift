@@ -208,9 +208,28 @@ final class PlaybackWaveform {
             codec = name
         }
         var result: [String:Any] = ["format": codec]
-        if audio.mSampleRate > 0 { result["sampleRate"] = Int(audio.mSampleRate) }
-        if audio.mBitsPerChannel > 0 { result["bitDepth"] = Int(audio.mBitsPerChannel) }
-        if track.estimatedDataRate > 0 { result["bitrate"] = Int((track.estimatedDataRate/1000).rounded()) }
+        if audio.mSampleRate.isFinite && audio.mSampleRate > 0 && audio.mSampleRate <= Double(UInt32.max) {
+            result["sampleRate"] = Int(audio.mSampleRate)
+        }
+        if audio.mChannelsPerFrame > 0 { result["channels"] = Int(audio.mChannelsPerFrame) }
+        let depth: UInt32
+        switch audio.mFormatID {
+        case kAudioFormatAppleLossless:
+            switch audio.mFormatFlags {
+            case kAppleLosslessFormatFlag_16BitSourceData: depth = 16
+            case kAppleLosslessFormatFlag_20BitSourceData: depth = 20
+            case kAppleLosslessFormatFlag_24BitSourceData: depth = 24
+            case kAppleLosslessFormatFlag_32BitSourceData: depth = 32
+            default: depth = audio.mBitsPerChannel
+            }
+        case kAudioFormatLinearPCM, kAudioFormatFLAC: depth = audio.mBitsPerChannel
+        default: depth = 0
+        }
+        if depth > 0 { result["bitDepth"] = Int(depth) }
+        let bitrate = track.estimatedDataRate
+        if bitrate.isFinite && bitrate > 0 && Double(bitrate) <= Double(UInt32.max) {
+            result["bitrate"] = Int((bitrate / 1000).rounded())
+        }
         return result
     }
 }
