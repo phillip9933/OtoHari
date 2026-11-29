@@ -10,6 +10,9 @@
 		Music2,
 		Tags,
 		PanelsTopLeft,
+		ListFilter,
+		History,
+		CalendarPlus,
 		Download
 	} from '@lucide/svelte';
 	import type { Session } from '../connection';
@@ -18,6 +21,7 @@
 	import type { DiscoverArtistRef } from './discovery';
 	import type { PlayerTrack } from '../player';
 	import BoardView from '../boards/BoardView.svelte';
+	import { accountId, loadLayout, sectionTitle, type Section } from '../boards/layout';
 	import {
 		categories,
 		type Category,
@@ -81,6 +85,29 @@
 	let current = $state<Category | 'sections' | ''>(untrack(() => initialCategory ?? '')),
 		board = $state<BoardView>(),
 		root: HTMLElement;
+	let shortcut = $state<Section>();
+	let shortcuts = $state<Section[]>([]);
+	$effect(() => {
+		if (current || !active) return;
+		const account = session;
+		let live = true;
+		shortcuts = [];
+		void accountId(account)
+			.then((user) => {
+				if (live)
+					shortcuts = loadLayout(account.serverUrl, user, 'library').filter(
+						(s) =>
+							!s.hidden &&
+							(s.filter || s.id === 'library-recently-added' || s.id === 'library-recently-played')
+					);
+			})
+			.catch(() => {
+				/* The category directory also works without a resolved account. */
+			});
+		return () => {
+			live = false;
+		};
+	});
 	let detail = $state<{
 		item: BrowseItem;
 		tracks: PlayerTrack[];
@@ -92,7 +119,8 @@
 	function scroll(y: number) {
 		void tick().then(() => root.closest('main')?.scrollTo(0, y));
 	}
-	function enter(c: typeof current) {
+	function enter(c: typeof current, section?: Section) {
+		shortcut = section;
 		savedScroll = root.closest('main')?.scrollTop ?? 0;
 		current = c;
 		scroll(0);
@@ -105,7 +133,11 @@
 			return true;
 		}
 		if (current === 'sections' && board?.goBack()) return true;
+		return leave();
+	}
+	function leave() {
 		current = '';
+		shortcut = undefined;
 		scroll(savedScroll);
 		return true;
 	}
@@ -124,7 +156,8 @@
 <div bind:this={root}>
 	{#if current === 'sections'}
 		<BoardView
-			onrootback={goBack}
+			onrootback={leave}
+			initialSection={shortcut}
 			bind:this={board}
 			board="library"
 			{session}
@@ -177,7 +210,15 @@
 			/>
 		{/if}
 	{:else}
-		<h1>{uiText('Library')}</h1>
+		<div class="index-heading">
+			<h1>{uiText('Library')}</h1>
+			<button
+				class="icon-button"
+				aria-label={tr('Show shelf view', 'シェルフ表示に切り替え')}
+				title={tr('Show shelf view', 'シェルフ表示に切り替え')}
+				onclick={() => enter('sections')}><PanelsTopLeft size={20} /></button
+			>
+		</div>
 		<nav class="index" aria-label={uiText('Library categories')}>
 			{#each categories as cat (cat)}
 				{@const Icon = icons[cat]}
@@ -197,14 +238,27 @@
 				>
 				<LibraryAvailability inline value={availability} onchange={chooseAvailability} />
 			{/if}
-			<button onclick={() => enter('sections')}
-				><PanelsTopLeft size={20} />{uiText('Library sections')}<ChevronRight size={16} /></button
-			>
+			{#each shortcuts as section (section.id)}
+				{@const Icon = section.filter
+					? ListFilter
+					: section.id === 'library-recently-added'
+						? CalendarPlus
+						: History}
+				<button onclick={() => enter('sections', section)}
+					><Icon size={20} />{sectionTitle(section)}<ChevronRight size={16} /></button
+				>
+			{/each}
 		</div>
 	{/if}
 </div>
 
 <style>
+	.index-heading {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem;
+	}
 	.index,
 	.secondary-links {
 		display: grid;
