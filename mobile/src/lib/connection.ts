@@ -405,26 +405,11 @@ export interface LoginMethods {
 	jellyfin: boolean;
 	oidc: boolean;
 	plex: boolean;
-	pairing: boolean;
 }
 export async function loginMethods(address: string): Promise<LoginMethods> {
 	const server = serverAddress(address);
 	const methods = await request<LoginMethods>(server, '/api/v3/auth/providers');
 	if (typeof methods?.local !== 'boolean' || typeof methods.oidc !== 'boolean')
 		throw new Error('Enter the address of a DroppedNeedle v3 server.');
-	let pairing = false;
-	if (Capacitor.isNativePlatform()) {
-		try {
-			const result = await CapacitorHttp.get({
-				url: server + '/mobile-pairing.json',
-				disableRedirects: true,
-				connectTimeout: 5_000,
-				readTimeout: 5_000
-			});
-			pairing = result.status === 200 && result.data?.droppedneedle_mobile_pairing === 1;
-		} catch {
-			/* Older servers do not publish the mobile pairing page. */
-		}
-	}
-	return { ...methods, pairing };
+	return methods;
 }

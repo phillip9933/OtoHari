@@ -10,12 +10,19 @@ OtoHari is an independent, unofficial music player for Android and iPhone. It co
 ## Connect your phone
 
 1. Enter the HTTPS address that opens DroppedNeedle. Include the path if your server uses one.
-2. Choose **Continue in browser** if your server offers it. Sign in to DroppedNeedle as usual and select **Connect this phone**. If the browser stays open, select **Return to the app**.
-3. If your server offers OIDC but still needs the mobile pairing page, **Open web player** takes you to its existing browser player. To use the native player on that server, you can also use an existing DN v3 device session token or a server password if your account has one.
+2. Choose **Continue in browser** or **Use browser sign-in**. Sign in to DroppedNeedle as usual, including through OIDC or authentik, then choose **Allow** to return to OtoHari.
+3. Your phone verifies its device session with DN. If the connection drops, choose **Retry connection**. If the one-time code expires, restart browser sign-in.
 
-For OIDC, including authentik, enter the public DroppedNeedle address served by your reverse proxy. The browser uses the provider and callback already configured in DroppedNeedle. After you approve the phone, the app verifies its own device session with your server. If the connection drops during that step, reopen the app or select **Retry connection** within ten minutes. A temporary proxy denial during verification also supports retry. Signing out closes the local session immediately. If DN is unreachable the app securely retains the pending revocation and retries when you reconnect or reopen it. You can revoke phone access from **Profile > Sessions** in the web app.
+On stock DroppedNeedle 3.2 or later, an administrator registers OtoHari once under **Settings → Connect Apps → Sign-in from apps**. Use these settings for Android and iPhone.
 
-Server administrators can add browser sign-in by building the DN web frontend with the `feat/mobile-browser-pairing` change. It provides `/connect/mobile` and `/mobile-pairing.json`. The marker should return JSON containing `"droppedneedle_mobile_pairing": 1`. The phone must be able to reach the DN API and media endpoints using its DN device session. A proxy that requires a separate browser session on those routes needs a compatible access policy.
+| Setting | Value |
+| --- | --- |
+| Name | OtoHari |
+| Client ID | `otohari` |
+| Return address | `app.droppedneedle.mobile://connect` |
+| Access type | Device session |
+
+A reverse proxy must let the phone reach DN’s token and API endpoints. On older servers or servers without an OtoHari registration, use a DN password, Jellyfin sign-in where available, or an existing DN v3 device session token. Signing out closes the local session immediately and retries server revocation when connected. You can revoke a phone under **Profile → Sessions**. [DN App Connect guide](https://github.com/DroppedNeedle/DroppedNeedle/blob/v3.2.0/docs/app-connect.md)
 
 ## Update the Android app
 
@@ -258,7 +265,7 @@ The app targets iOS 16.4 or later for the WebKit features used by the shared pla
 
 The **OtoHari iPhone simulator** GitHub workflow uses the committed Swift package versions, launches the unsigned simulator app, checks the DN sign-in form and verifies the app privacy manifest in an unsigned Release archive. Run `scripts/test-iphone.sh` from `mobile/` on a Mac or Linux with Swift and a C compiler to exercise the queue archive, library paging, radio selection, audio processing, downloads, artwork, listening history and file export. Use an iPhone for audio-route changes, background playback, the lock screen and AirPlay.
 
-The iPhone uses the same OIDC pairing page as Android. Now Playing supports Up Next, playback handoff, output-specific equalizer settings, ReplayGain, speed, separate fades and smart fades. Open **Cast and audio output** for AirPlay. To pin a playlist, open its menu and choose the shortcut option, then press and hold the app icon on the Home Screen. iPhone updates use Apple distribution channels. The current queue takes priority when its saved data and the previous queue would exceed the 3 MiB restore limit. The app reports queue edits that exceed the limit before applying them. Playlist exports support up to 64 MiB per file and reserve 32 MiB of free space on the device.
+On iPhone, browser sign-in opens DN’s App Connect page and returns to OtoHari after approval. Now Playing supports Up Next, playback handoff, output-specific equalizer settings, ReplayGain, speed, separate fades and smart fades. Open **Cast and audio output** for AirPlay. To pin a playlist, open its menu and choose the shortcut option, then press and hold the app icon on the Home Screen. iPhone updates use Apple distribution channels. The current queue takes priority when its saved data and the previous queue would exceed the 3 MiB restore limit. The app reports queue edits that exceed the limit before applying them. Playlist exports support up to 64 MiB per file and reserve 32 MiB of free space on the device.
 
 ### Send the iPhone app to TestFlight
 
@@ -290,7 +297,7 @@ For the Android release process, see the [Android branch guide](https://github.c
 
 ## How the clients fit together
 
-The mobile app is a separate Svelte entry point. It shares the v3 contract, browser pairing format, theme colors, EQ preset curves and player handoff controls with the web frontend. The mobile build bundles its UI on the device. Browser pairing uses the DN web sign-in page. Handoff uses two account-scoped v3 routes on the matching Rust server. Recent-play smart rules use optional listening-history fields. For ReplayGain, OtoHari reads the upstream `GET /api/v3/library/tracks/{id}/loudness` endpoint and supports older servers that include ReplayGain fields in track, playlist or radio responses. An existing server can still provide library browsing and streaming.
+The mobile app is a separate Svelte entry point. It shares the v3 contract, theme colors, EQ preset curves and player handoff controls with the web frontend. The mobile build bundles its UI on the device. Browser sign-in uses stock DN’s App Connect device-session flow. Handoff uses two account-scoped v3 routes on the matching Rust server. Recent-play smart rules use optional listening-history fields. For ReplayGain, OtoHari reads the upstream `GET /api/v3/library/tracks/{id}/loudness` endpoint and supports older servers that include ReplayGain fields in track, playlist or radio responses. An existing server can still provide library browsing and streaming.
 
 Android uses a Media3 playback service. iOS uses AVQueuePlayer and a resource loader for authenticated byte-range requests. The native player owns the track queue. The Svelte view reads its current state when the user reopens the app. Native API and audio requests authenticate to the selected server. Native session credentials use Keychain or Android Keystore-backed storage. The web preview holds credentials in memory and fetches each track before play.
 

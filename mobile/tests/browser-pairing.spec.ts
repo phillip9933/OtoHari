@@ -3,11 +3,6 @@ import { chooseOption } from './fixtures/inlineChoice';
 import { expect, test as base, type Page } from '@playwright/test';
 import { touchRange } from './fixtures/touchRange';
 import type { ManualStatus } from '../src/lib/offline/nativeMedia';
-import {
-	readPairing,
-	recipient,
-	sealToken
-} from '../../frontend/src/routes/connect/mobile/handoff';
 
 const test = base.extend<{ nativePlatform: 'android' | 'ios' }>({
 	nativePlatform: ['android', { option: true }]
@@ -372,14 +367,50 @@ test.beforeEach(async ({ page, nativePlatform }) => {
 						const stock = new URL(opts.url).hostname === 'stock.example';
 						if (opts.url.endsWith('/auth/providers'))
 							data = { local: stock, oidc: true, jellyfin: false, plex: false };
-						else if (opts.url.endsWith('/mobile-pairing.json')) {
-							if (stock)
+						else if (opts.url === 'https://library.example/dn/api/v3/auth/app-connect/token') {
+							const launched = new URL(sessionStorage.getItem('browser-url')!);
+							const request = opts as unknown as {
+								disableRedirects: boolean;
+								headers: Record<string, string>;
+							};
+							const form = new URLSearchParams(opts.data);
+							const verifier = form.get('code_verifier') ?? '';
+							const digest = await crypto.subtle.digest(
+								'SHA-256',
+								new TextEncoder().encode(verifier)
+							);
+							const challenge = btoa(String.fromCharCode(...new Uint8Array(digest)))
+								.replaceAll('+', '-')
+								.replaceAll('/', '_')
+								.replace(/=+$/, '');
+							if (
+								opts.method !== 'POST' ||
+								request.disableRedirects !== true ||
+								request.headers['Content-Type'] !== 'application/x-www-form-urlencoded' ||
+								form.get('grant_type') !== 'authorization_code' ||
+								form.get('code') !== 'x'.repeat(43) ||
+								form.get('redirect_uri') !== 'app.droppedneedle.mobile://connect' ||
+								form.get('client_id') !== 'otohari' ||
+								!verifier ||
+								challenge !== launched.searchParams.get('code_challenge') ||
+								launched.searchParams.has('code_verifier')
+							)
+								throw Error('Invalid App Connect token trade.');
+							const trades = Number(sessionStorage.getItem('code-trades') || 0) + 1;
+							sessionStorage.setItem('code-trades', String(trades));
+							if (trades > 1)
 								return {
-									status: 200,
-									headers: { 'Content-Type': 'text/html' },
-									data: '<!doctype html><html><title>DroppedNeedle</title></html>'
+									status: 400,
+									headers: { 'Content-Type': 'application/json' },
+									data: { error: 'invalid_grant' }
 								};
-							data = { droppedneedle_mobile_pairing: 1 };
+							data = {
+								token_type: 'Bearer',
+								credential_kind: sessionStorage.getItem('credential-kind') || 'device_session',
+								access_token: 'synthetic-device-session',
+								expires_in: 2592000,
+								username: 'listener'
+							};
 						} else if (opts.url.endsWith('/me')) {
 							if (sessionStorage.getItem('proxy-denied'))
 								return { status: 401, headers: { 'Content-Type': 'text/html' }, data: '' };
@@ -458,15 +489,15 @@ test.beforeEach(async ({ page, nativePlatform }) => {
 	}, nativePlatform);
 });
 
-test('Android explains how to enable OIDC pairing before asking for local credentials on a stock server', async ({
+test('Android offers stock App Connect, web access, and password sign-in for OIDC servers', async ({
 	page
 }) => {
 	await page.goto('/');
 	await page.getByLabel('Server address').fill('https://stock.example/music');
 	await page.getByRole('button', { name: 'Continue', exact: true }).click();
-	const guidance = page.getByRole('paragraph').filter({ hasText: 'ask your administrator' });
-	await expect(guidance).toContainText('single sign-on (OIDC)');
-	await expect(guidance).toContainText('web frontend with mobile pairing');
+	const guidance = page.getByText('Browser sign-in requires DroppedNeedle 3.2', { exact: false });
+	await expect(guidance).toContainText('Settings → Connect Apps');
+	await expect(page.getByRole('button', { name: 'Continue in browser' })).toBeVisible();
 	await expect(page.locator('input[type="password"]')).toHaveCount(0);
 	await page.getByRole('button', { name: 'Open web player' }).click();
 	expect(await page.evaluate(() => sessionStorage.getItem('browser-url'))).toBe(
@@ -475,10 +506,9 @@ test('Android explains how to enable OIDC pairing before asking for local creden
 	await page.getByRole('button', { name: 'Use DroppedNeedle password' }).click();
 	await expect(page.getByLabel('DroppedNeedle username')).toBeVisible();
 	await expect(page.getByLabel('DroppedNeedle password')).toBeVisible();
-	await expect(guidance).toBeVisible();
 });
 
-async function deliverApproval(page: Page, cold = false) {
+async function beginSignIn(page: Page) {
 	await page.goto('/');
 	await page.getByLabel('Server address').fill('https://library.example/dn');
 	await page.getByRole('button', { name: 'Continue', exact: true }).click();
@@ -487,18 +517,86 @@ async function deliverApproval(page: Page, cold = false) {
 		.poll(() => page.evaluate(() => sessionStorage.getItem('browser-url')))
 		.not.toBeNull();
 	const launched = await page.evaluate(() => sessionStorage.getItem('browser-url'));
-	const pairing = readPairing(new URL(launched!).searchParams)!;
-	const reply = await sealToken(pairing, await recipient(pairing), 'synthetic-device-session');
+	const entry = new URL(launched!);
+	expect(entry.origin + entry.pathname).toBe('https://library.example/dn/connect');
+	expect(entry.searchParams.get('client_id')).toBe('otohari');
+	expect(entry.searchParams.get('redirect_uri')).toBe('app.droppedneedle.mobile://connect');
+	expect(entry.searchParams.get('response_type')).toBe('code');
+	expect(entry.searchParams.get('code_challenge_method')).toBe('S256');
+	expect(entry.searchParams.get('code_challenge')).toMatch(/^[A-Za-z0-9_-]{43}$/);
+	expect(entry.searchParams.get('state')).toMatch(/^[A-Za-z0-9_-]{43}$/);
+	return entry;
+}
+
+async function deliver(page: Page, url: string) {
+	await page.evaluate((value) => {
+		(window as unknown as { deliverLink(url: string): void }).deliverLink(value);
+	}, url);
+}
+
+async function deliverApproval(page: Page, cold = false) {
+	const entry = await beginSignIn(page);
+	const reply = new URL(entry.searchParams.get('redirect_uri')!);
+	reply.search = new URLSearchParams({
+		state: entry.searchParams.get('state')!,
+		code: 'x'.repeat(43)
+	}).toString();
 	if (cold) {
-		await page.evaluate((url) => sessionStorage.setItem('launch-url', url), reply);
+		await page.evaluate((url) => sessionStorage.setItem('launch-url', url), reply.href);
 		await page.reload();
 	} else {
-		await page.evaluate((url) => {
-			(window as unknown as { deliverLink(url: string): void }).deliverLink(url);
-		}, reply);
+		await deliver(page, reply.href);
 	}
-	return launched;
+	return entry.href;
 }
+
+test('Android ignores a different callback target, mismatched or duplicate state, and honours a valid denial', async ({
+	page
+}) => {
+	const entry = await beginSignIn(page);
+	const state = entry.searchParams.get('state')!;
+	const base = 'app.droppedneedle.mobile://connect';
+	const query = 'code=' + 'x'.repeat(43) + '&state=' + state;
+	for (const url of [
+		base + '/path?' + query,
+		base + '?' + query + '&state=' + state,
+		base + '?' + query + 'wrong'
+	]) {
+		await deliver(page, url);
+	}
+	await deliver(page, base + '?error=access_denied&state=' + state);
+	await expect(page.getByRole('alert')).toContainText('cancelled');
+	expect(await page.evaluate(() => sessionStorage.getItem('code-trades'))).toBeNull();
+});
+
+test('Android exchanges a cold-start callback once when a warm duplicate also arrives', async ({
+	page
+}) => {
+	await page.addInitScript(() => sessionStorage.setItem('reconnected', '1'));
+	const entry = await beginSignIn(page);
+	const reply = new URL(entry.searchParams.get('redirect_uri')!);
+	reply.search = new URLSearchParams({
+		state: entry.searchParams.get('state')!,
+		code: 'x'.repeat(43)
+	}).toString();
+	await page.evaluate((url) => sessionStorage.setItem('launch-url', url), reply.href);
+	await page.reload();
+	await deliver(page, reply.href);
+	await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
+	expect(await page.evaluate(() => sessionStorage.getItem('code-trades'))).toBe('1');
+});
+
+test('Android refuses a compatibility app password issued in place of a device session', async ({
+	page
+}) => {
+	await page.addInitScript(() => sessionStorage.setItem('credential-kind', 'app_password'));
+	await deliverApproval(page);
+	await expect(page.getByRole('alert')).toContainText('Device session');
+	await expect(page.getByRole('button', { name: 'Retry connection' })).toHaveCount(0);
+	expect(
+		await page.evaluate(() => sessionStorage.getItem('capacitor-storage_dn.mobile.session'))
+	).toBeNull();
+});
 
 test('Android media notification opens the paused player on cold and warm taps', async ({
 	page
@@ -853,6 +951,7 @@ test('Android can finish a returned browser sign-in after the network and app re
 	await page.reload();
 	await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
 	expect(await page.evaluate(() => sessionStorage.getItem('browser-url'))).toBe(launched);
+	expect(await page.evaluate(() => sessionStorage.getItem('code-trades'))).toBe('1');
 });
 
 test('changing servers cancels profile verification already in flight', async ({ page }) => {
@@ -863,6 +962,7 @@ test('changing servers cancels profile verification already in flight', async ({
 	await deliverApproval(page);
 	await page.getByRole('button', { name: 'Change server' }).click();
 	await expect(page.getByLabel('Server address')).toBeVisible();
+	expect(await page.evaluate(() => sessionStorage.getItem('revoked-device'))).toBe('1');
 	await page.evaluate(async () => {
 		window.dispatchEvent(new Event('release-profile'));
 		// The fixture bridge settles the request and storage calls in microtasks.
@@ -965,11 +1065,34 @@ test.describe('iPhone integration', () => {
 		await expect(page.getByRole('alert')).toContainText('Server unreachable.');
 		expect(await page.evaluate(() => sessionStorage.getItem('browser-closed'))).toBe('1');
 		await page.evaluate(() => {
-			sessionStorage.setItem('launch-url', 'app.droppedneedle.mobile://connect#state=older');
+			sessionStorage.setItem(
+				'launch-url',
+				'app.droppedneedle.mobile://connect?error=access_denied&state=older'
+			);
 			sessionStorage.setItem('reconnected', '1');
 		});
 		await page.reload();
 		await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
+		expect(await page.evaluate(() => sessionStorage.getItem('code-trades'))).toBe('1');
+	});
+	test('a cancelled iPhone approval dismisses the browser and allows a new sign-in', async ({
+		page
+	}) => {
+		const entry = await beginSignIn(page);
+		expect(entry.searchParams.get('name')).toMatch(/^iPhone /);
+		const response = new URL(entry.searchParams.get('redirect_uri')!);
+		response.search = new URLSearchParams({
+			error: 'access_denied',
+			state: entry.searchParams.get('state')!
+		}).toString();
+		await deliver(page, response.href);
+		await expect(page.getByRole('alert')).toContainText('cancelled');
+		expect(await page.evaluate(() => sessionStorage.getItem('browser-closed'))).toBe('1');
+		expect(await page.evaluate(() => sessionStorage.getItem('code-trades'))).toBeNull();
+		await page.getByRole('button', { name: 'Continue in browser' }).click();
+		await expect
+			.poll(() => page.evaluate(() => sessionStorage.getItem('browser-url')))
+			.not.toBe(entry.href);
 	});
 	test('the signed-in listener can open AirPlay and return to a pinned playlist', async ({
 		page
