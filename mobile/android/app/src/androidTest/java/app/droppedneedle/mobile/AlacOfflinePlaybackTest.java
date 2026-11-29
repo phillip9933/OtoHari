@@ -75,9 +75,10 @@ public final class AlacOfflinePlaybackTest {
             AtomicReference<AudioTrack> output = new AtomicReference<>();
             CompletableFuture<Boolean> ended = new CompletableFuture<>();
             ExoPlayer[] player = new ExoPlayer[1];
+            PlaybackSound.GainProcessor gain = new PlaybackSound.GainProcessor();
             instrument.runOnMainSync(() -> {
                 player[0] = new ExoPlayer.Builder(context,
-                        PlaybackSound.renderers(context, new PlaybackSound.GainProcessor(), output::set))
+                        PlaybackSound.renderers(context, gain, output::set))
                         .setMediaSourceFactory(source).build();
                 player[0].setVolume(0f);
                 player[0].addListener(new Player.Listener() {
@@ -95,7 +96,7 @@ public final class AlacOfflinePlaybackTest {
                 player[0].play();
             });
             try {
-                awaitPlayingOutput(player[0], output, ended, 0);
+                awaitPlayingOutput(player[0], output, gain.meter, ended, 0);
                 instrument.runOnMainSync(() -> {
                     assertNotNull(player[0].getAudioFormat());
                     assertEquals(MimeTypes.AUDIO_ALAC, player[0].getAudioFormat().sampleMimeType);
@@ -104,7 +105,7 @@ public final class AlacOfflinePlaybackTest {
                     assertTrue(player[0].isCurrentMediaItemSeekable());
                     player[0].seekTo(800);
                 });
-                awaitPlayingOutput(player[0], output, ended, 800);
+                awaitPlayingOutput(player[0], output, gain.meter, ended, 800);
                 assertTrue(ended.get(8, TimeUnit.SECONDS));
                 assertEquals(0, networkAttempts.get());
                 assertEquals(pinned ? "downloaded" : "cached", source.delivery(track).getString("source"));
@@ -117,19 +118,24 @@ public final class AlacOfflinePlaybackTest {
     }
 
     private void awaitPlayingOutput(ExoPlayer player, AtomicReference<AudioTrack> output,
-            CompletableFuture<Boolean> ended, long afterMs) throws Exception {
+            DecodedLevelMeter meter, CompletableFuture<Boolean> ended, long afterMs) throws Exception {
         long deadline = SystemClock.elapsedRealtime() + 6_000;
         boolean[] played = new boolean[1];
         while (SystemClock.elapsedRealtime() < deadline && !ended.isDone()) {
             instrument.runOnMainSync(() -> {
                 AudioTrack audio = output.get();
-                played[0] = player.isPlaying() && player.getCurrentPosition() > afterMs + 50
-                        && audio != null && audio.getPlaybackHeadPosition() > 0;
+                if (!player.isPlaying()) return;
+                long now = System.nanoTime();
+                long levels = meter.read(now);
+                int[] bands = meter.spectrum(true, now);
+                played[0] = player.getCurrentPosition() > afterMs + 50
+                        && audio != null && audio.getPlaybackHeadPosition() > 0
+                        && levels > 0 && bands != null && java.util.Arrays.stream(bands).anyMatch(value -> value > 0);
             });
             if (played[0]) return;
             Thread.sleep(25);
         }
         if (ended.isCompletedExceptionally()) ended.get();
-        fail("No decoded audio reached Android after " + afterMs + " ms");
+        fail("No decoded audio and live spectrum reached Android after " + afterMs + " ms");
     }
 }

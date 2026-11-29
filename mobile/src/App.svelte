@@ -106,7 +106,7 @@
 	let shell = $state<HTMLElement>();
 	let footerHeight = $state(0);
 	let noticeHeight = $state(0);
-	let artworkLyrics = $state(false);
+	let artworkMode = $state<'cover' | 'lyrics' | 'visualizer'>('cover');
 	let editingQueue = $state(false);
 	const pull = new PanelPull();
 	const surface = $derived<PlayerSurface>(
@@ -172,7 +172,7 @@
 			changeScreen(() => {
 				update();
 				if (!inPlayer) {
-					artworkLyrics = false;
+					artworkMode = 'cover';
 					editingQueue = false;
 				}
 			}, animate);
@@ -538,7 +538,7 @@
 		const previous = session;
 		if (!previous) return;
 		pull.clear();
-		artworkLyrics = false;
+		artworkMode = 'cover';
 		editingQueue = false;
 		session = null;
 		clearRelated();
@@ -718,7 +718,7 @@
 									oncredit={openCredit}
 									{session}
 									expanded
-									bind:artworkLyrics
+									bind:artworkMode
 									bind:editing={editingQueue}
 									transient={surface !== layer}
 									queueOpen={layer === 'queue'}
