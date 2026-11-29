@@ -1,35 +1,48 @@
 import { App } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import {
-	CALLBACK,
-	freshPairing,
-	openReply,
-	startHandoff
-} from '../../../../frontend/src/routes/connect/mobile/handoff';
-import {
+	apiAddress,
 	readSecret,
 	removeSecret,
 	serverAddress,
 	verifyToken,
 	saveSession,
+	signOut,
 	DnError,
 	writeSecret,
 	type Session
 } from '../connection';
+import { uiText } from '../i18n';
 
+const CLIENT = 'otohari';
+const CALLBACK = 'app.droppedneedle.mobile://connect';
 const PENDING = 'dn.mobile.pending';
 const DEVICE = 'dn.mobile.device';
-interface Pending {
+type Attempt = {
 	server: string;
 	state: string;
-	key: JsonWebKey;
 	started: number;
-	reply?: string;
+};
+type Pending = Attempt & ({ verifier: string; code?: string } | { token: string });
+
+function base64url(bytes: ArrayBuffer) {
+	return btoa(String.fromCharCode(...new Uint8Array(bytes)))
+		.replaceAll('+', '-')
+		.replaceAll('/', '_')
+		.replace(/=+$/, '');
 }
 
-// Order changes to the same secure-storage entry. A server change or a new
-// sign-in can happen while the profile request for a previous phone session runs.
+function randomValue() {
+	return base64url(crypto.getRandomValues(new Uint8Array(32)).buffer);
+}
+
+function fresh(pending: Pending) {
+	const age = Date.now() - pending.started;
+	return age >= 0 && age <= 10 * 60_000;
+}
+
+// Serialize changes so a late browser reply cannot replace a newer sign-in.
 let changes = Promise.resolve();
 function change<T>(edit: () => Promise<T>): Promise<T> {
 	const next = changes.then(edit);
@@ -40,8 +53,17 @@ function change<T>(edit: () => Promise<T>): Promise<T> {
 	return next;
 }
 
-export function cancelPairing() {
-	return change(() => removeSecret(PENDING));
+function revokeToken(server: string, token: string) {
+	return signOut({ serverUrl: server, token, displayName: '' });
+}
+
+export async function cancelPairing() {
+	const pending = await change(async () => {
+		const current = await readSecret<Pending>(PENDING);
+		await removeSecret(PENDING);
+		return current;
+	});
+	if (pending && 'token' in pending) await revokeToken(pending.server, pending.token);
 }
 
 async function ifCurrent(state: string, edit: (pending: Pending) => Promise<void>) {
@@ -60,23 +82,83 @@ export async function openSignIn(address: string) {
 		device = crypto.randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase();
 		await writeSecret(DEVICE, device);
 	}
-	const { request, privateKey } = await startHandoff(device);
+	const verifier = randomValue();
+	const state = randomValue();
+	const challenge = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+	const url = new URL(server + '/connect');
+	url.search = new URLSearchParams({
+		response_type: 'code',
+		client_id: CLIENT,
+		redirect_uri: CALLBACK,
+		code_challenge: base64url(challenge),
+		code_challenge_method: 'S256',
+		state,
+		name: (Capacitor.getPlatform() === 'ios' ? 'iPhone ' : 'Android ') + device
+	}).toString();
 	await change(() =>
-		writeSecret(PENDING, {
-			server,
-			state: request.state,
-			key: privateKey,
-			started: Number(request.started)
-		} satisfies Pending)
+		writeSecret(PENDING, { server, state, started: Date.now(), verifier } satisfies Pending)
 	);
-	const url = new URL(server + '/connect/mobile');
-	url.search = new URLSearchParams({ ...request }).toString();
 	try {
 		await Browser.open({ url: url.href });
 	} catch (error) {
-		await ifCurrent(request.state, () => removeSecret(PENDING));
+		await ifCurrent(state, () => removeSecret(PENDING));
 		throw error;
 	}
+}
+
+function callback(address: string, state: string) {
+	if (!address.startsWith(CALLBACK + '?') || address.includes('#')) return;
+	const params = new URLSearchParams(address.slice(CALLBACK.length + 1));
+	if (params.getAll('state').length !== 1 || params.get('state') !== state) return;
+	const codes = params.getAll('code');
+	const errors = params.getAll('error');
+	if (errors.length === 1 && !codes.length) return { error: errors[0] };
+	if (!errors.length && codes.length === 1 && /^[A-Za-z0-9_-]{43}$/.test(codes[0])) {
+		return { code: codes[0] };
+	}
+}
+
+class StartAgain extends Error {}
+
+async function exchange(server: string, verifier: string, code: string) {
+	const result = await CapacitorHttp.request({
+		method: 'POST',
+		url: apiAddress(server, '/api/v3/auth/app-connect/token'),
+		headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+		data: new URLSearchParams({
+			grant_type: 'authorization_code',
+			client_id: CLIENT,
+			redirect_uri: CALLBACK,
+			code_verifier: verifier,
+			code
+		}).toString(),
+		disableRedirects: true,
+		responseType: 'json',
+		connectTimeout: 10_000,
+		readTimeout: 30_000
+	});
+	const contentType =
+		Object.entries(result.headers).find(([key]) => key.toLowerCase() === 'content-type')?.[1] ?? '';
+	if (result.status === 400 && contentType.includes('application/json'))
+		throw new StartAgain(
+			uiText('The sign-in code was refused or expired. Start browser sign-in again.')
+		);
+	if (result.status !== 200 || !contentType.includes('application/json'))
+		throw new Error(
+			uiText('Could not reach the DroppedNeedle token endpoint. Check the connection and retry.')
+		);
+	const data = result.data;
+	if (
+		data?.credential_kind !== 'device_session' ||
+		data.token_type !== 'Bearer' ||
+		typeof data.access_token !== 'string' ||
+		!data.access_token ||
+		/\s/.test(data.access_token)
+	)
+		throw new StartAgain(
+			uiText('Set the OtoHari App Connect registration to Device session, then sign in again.')
+		);
+	return data.access_token as string;
 }
 
 export function watchSignIn(
@@ -87,52 +169,79 @@ export function watchSignIn(
 	let closed = false;
 	let verifying: string | undefined;
 	async function finish(url?: string) {
-		const pending = await readSecret<Pending>(PENDING);
+		const pending = await readSecret<Pending | (Attempt & { key: JsonWebKey })>(PENDING);
 		if (closed || !pending || verifying === pending.state) return;
-		if (!freshPairing(pending.started)) {
+		if (!('verifier' in pending || 'token' in pending)) {
+			// Updates can still have an unfinished, pre-App Connect handoff.
+			await ifCurrent(pending.state, () => removeSecret(PENDING));
+			return;
+		}
+		const reply = url ? callback(url, pending.state) : undefined;
+		const savedCode = 'verifier' in pending ? pending.code : undefined;
+		if (!fresh(pending)) {
 			if (
 				(await ifCurrent(pending.state, () => removeSecret(PENDING))) &&
 				!closed &&
-				(url || pending.reply)
+				(reply || savedCode || 'token' in pending)
 			)
-				failed(new Error('This sign-in has expired. Start again.'), false);
+				failed(new StartAgain(uiText('This sign-in has expired. Start again.')), false);
 			return;
 		}
-		const reply = url ?? pending.reply;
-		if (!reply?.startsWith(CALLBACK + '#')) return;
-		const token = await openReply(reply, pending.state, pending.key);
-		if (!token || closed || verifying === pending.state) return;
+		if (!reply && !savedCode && !('token' in pending)) return;
 		verifying = pending.state;
 		try {
-			if (
-				!(await ifCurrent(pending.state, async (current) => {
-					// Android delivers a warm intent only once. Keep its encrypted
-					// reply until this installation verifies the session with DN.
-					if (!current.reply) await writeSecret(PENDING, { ...current, reply });
-				})) ||
-				closed
-			)
-				return;
-			checking(pending.server);
+			if (reply && Capacitor.getPlatform() === 'ios') await Browser.close().catch(() => {});
+			if (reply?.error !== undefined && !savedCode && !('token' in pending))
+				throw new StartAgain(
+					uiText(
+						reply.error === 'access_denied'
+							? 'Browser sign-in was cancelled.'
+							: 'DroppedNeedle refused this sign-in. Start again.'
+					)
+				);
+			let token: string;
+			if ('token' in pending) {
+				token = pending.token;
+				checking(pending.server);
+			} else {
+				const code = savedCode || reply?.code;
+				if (!code) return;
+				if (
+					!(await ifCurrent(pending.state, () => writeSecret(PENDING, { ...pending, code }))) ||
+					closed
+				)
+					return;
+				checking(pending.server);
+				token = await exchange(pending.server, pending.verifier, code);
+				// Codes are single-use. A profile retry (including after restart) uses the
+				// issued token in secure storage, never a second trade of the same code.
+				const approved: Pending = {
+					server: pending.server,
+					started: pending.started,
+					state: pending.state,
+					token
+				};
+				if (!(await ifCurrent(pending.state, () => writeSecret(PENDING, approved)))) {
+					await revokeToken(pending.server, token);
+					return;
+				}
+				if (closed) return;
+			}
 			const session = await verifyToken(pending.server, token);
 			await ifCurrent(pending.state, async () => {
 				if (closed) return;
-				if (!freshPairing(pending.started)) {
-					await removeSecret(PENDING);
-					failed(new Error('This sign-in has expired. Start again.'), false);
-					return;
-				}
+				if (!fresh(pending)) throw new StartAgain(uiText('This sign-in has expired. Start again.'));
 				await saveSession(session);
 				await removeSecret(PENDING);
 				if (!closed) connected(session);
-				if (Capacitor.getPlatform() === 'ios') await Browser.close().catch(() => {});
 			});
 		} catch (error) {
-			const revoked =
-				error instanceof DnError && error.status === 401 && error.code === 'UNAUTHORIZED';
+			const terminal =
+				error instanceof StartAgain ||
+				(error instanceof DnError && error.status === 401 && error.code === 'UNAUTHORIZED');
 			await ifCurrent(pending.state, async () => {
-				if (revoked) await removeSecret(PENDING);
-				if (!closed) failed(error, !revoked);
+				if (terminal) await removeSecret(PENDING);
+				if (!closed) failed(error, !terminal);
 			});
 		} finally {
 			if (verifying === pending.state) verifying = undefined;
@@ -154,8 +263,7 @@ export function watchSignIn(
 		void listener
 			.then(async () => {
 				const launch = await App.getLaunchUrl();
-				if (launch) await retry(launch.url);
-				if (!closed && !launch) await retry();
+				await retry(launch?.url);
 			})
 			.catch((error) => {
 				if (!closed) failed(error, false);

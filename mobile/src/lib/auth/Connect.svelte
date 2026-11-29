@@ -30,15 +30,12 @@
 	let browserProvider = $derived(
 		[methods?.oidc && 'single sign-on (OIDC)', methods?.plex && 'Plex'].filter(Boolean).join(' or ')
 	);
-	let missingPairing = $derived(
-		Capacitor.isNativePlatform() && browserProvider && !methods?.pairing
-	);
+	const native = Capacitor.isNativePlatform();
 	let submitLabel = $derived.by(() => {
 		if (busy || checking) return 'Connecting…';
 		if (approvedServer) return 'Retry connection';
 		if (!methods) return 'Continue';
 		if (method) return 'Sign in';
-		if (missingPairing) return 'Open web player';
 		return waiting ? 'Restart browser sign-in' : 'Continue in browser';
 	});
 	function failure(cause: unknown) {
@@ -89,7 +86,7 @@
 				methods = await loginMethods(address);
 				localStorage.setItem('dn.lastServer', address);
 				method =
-					methods.pairing || missingPairing
+					native && browserProvider
 						? null
 						: methods.local
 							? 'password'
@@ -104,8 +101,6 @@
 						: await usePassword(address, username, secret, method === 'jellyfin');
 				secret = '';
 				onconnected(session);
-			} else if (missingPairing) {
-				await Browser.open({ url: address + '/' });
 			} else {
 				await openSignIn(address);
 				waiting = true;
@@ -191,15 +186,6 @@
 					onclick={() => void changeServer()}>{uiText('Change')}</button
 				>
 			</div>
-			{#if missingPairing}
-				<p>
-					{uiText('To use')}
-					{browserProvider}
-					{uiText(
-						'in this app, ask your administrator to install the DroppedNeedle web frontend with mobile pairing. You can use your usual sign-in in the web player now.'
-					)}
-				</p>
-			{/if}
 			{#if method && method !== 'token'}
 				<label
 					>{method === 'jellyfin'
@@ -241,13 +227,18 @@
 						'Use a DroppedNeedle v3 device session token. Music-app passwords work only with Subsonic and Jellyfin.'
 					)}
 				</p>
-			{:else if !missingPairing}
+			{:else}
 				<p>
 					{waiting
 						? uiText('Finish signing in in your browser, then return to this app.')
 						: uiText(
 								'Your server will open in your browser so you can use your usual sign-in method.'
 							)}
+				</p>
+				<p>
+					{uiText(
+						'Browser sign-in requires DroppedNeedle 3.2 or later with OtoHari registered under Settings → Connect Apps.'
+					)}
 				</p>
 			{/if}
 		{/if}
@@ -256,12 +247,8 @@
 	</form>
 	{#if methods && !approvedServer}
 		<div class="methods">
-			{#if (methods.pairing || missingPairing) && method}<button
-					class="text-button"
-					onclick={() => select(null)}
-					>{missingPairing
-						? uiText('Back to sign-in options')
-						: uiText('Use browser sign-in')}</button
+			{#if native && method}<button class="text-button" onclick={() => select(null)}
+					>{uiText('Use browser sign-in')}</button
 				>{/if}
 			{#if methods.local && method !== 'password'}<button
 					class="text-button"
@@ -273,6 +260,11 @@
 				>{/if}
 			{#if method !== 'token'}<button class="text-button" onclick={() => select('token')}
 					>{uiText('Use device session token')}</button
+				>{/if}
+			{#if browserProvider}<button
+					class="text-button"
+					onclick={() => Browser.open({ url: address + '/' }).catch(failure)}
+					>{uiText('Open web player')}</button
 				>{/if}
 		</div>
 	{/if}

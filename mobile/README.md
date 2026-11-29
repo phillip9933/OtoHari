@@ -10,12 +10,19 @@ OtoHari is an independent, unofficial music player for Android and iPhone. It co
 ## Connect your phone
 
 1. Enter the HTTPS address that opens DroppedNeedle. Include the path if your server uses one.
-2. Choose **Continue in browser** if your server offers it. Sign in to DroppedNeedle as usual and select **Connect this phone**. If the browser stays open, select **Return to the app**.
-3. If your server offers OIDC but still needs the mobile pairing page, **Open web player** takes you to its existing browser player. To use the native player on that server, you can also use an existing DN v3 device session token or a server password if your account has one.
+2. Choose **Continue in browser** or **Use browser sign-in**. Sign in to DroppedNeedle as usual, including through OIDC or authentik, then choose **Allow** to return to OtoHari.
+3. Your phone verifies its device session with DN. If the connection drops, choose **Retry connection**. If the one-time code expires, restart browser sign-in.
 
-For OIDC, including authentik, enter the public DroppedNeedle address served by your reverse proxy. The browser uses the provider and callback already configured in DroppedNeedle. After you approve the phone, the app verifies its own device session with your server. If the connection drops during that step, reopen the app or select **Retry connection** within ten minutes. A temporary proxy denial during verification also supports retry. Signing out closes the local session immediately. If DN is unreachable the app securely retains the pending revocation and retries when you reconnect or reopen it. You can revoke phone access from **Profile > Sessions** in the web app.
+On stock DroppedNeedle 3.2 or later, an administrator registers OtoHari once under **Settings → Connect Apps → Sign-in from apps**. Use these settings for Android and iPhone.
 
-Server administrators can add browser sign-in by building the DN web frontend with the `feat/mobile-browser-pairing` change. It provides `/connect/mobile` and `/mobile-pairing.json`. The marker should return JSON containing `"droppedneedle_mobile_pairing": 1`. The phone must be able to reach the DN API and media endpoints using its DN device session. A proxy that requires a separate browser session on those routes needs a compatible access policy.
+| Setting | Value |
+| --- | --- |
+| Name | OtoHari |
+| Client ID | `otohari` |
+| Return address | `app.droppedneedle.mobile://connect` |
+| Access type | Device session |
+
+A reverse proxy must let the phone reach DN’s token and API endpoints. On older servers or servers without an OtoHari registration, use a DN password, Jellyfin sign-in where available, or an existing DN v3 device session token. Signing out closes the local session immediately and retries server revocation when connected. You can revoke a phone under **Profile → Sessions**. [DN App Connect guide](https://github.com/DroppedNeedle/DroppedNeedle/blob/v3.2.0/docs/app-connect.md)
 
 ## Update the Android app
 
