@@ -1014,68 +1014,105 @@ test('animated seek tapers into the buffered rail without a thumb and still seek
 	}
 });
 
-test('live stereo levels follow decoded PCM and stop when the queue covers the player', async ({
-	page
-}) => {
-	await fixture(page);
-	await page.addInitScript((address) => {
-		const fields = ['player-track', 'player-toggle', 'player-levels', 'player-queue'];
-		localStorage.setItem(
-			'dn.mobile.layout.v1.' + JSON.stringify([address, 'alex', 'player']),
-			JSON.stringify(fields.map((id) => ({ id, title: '', preview: true })))
-		);
-		Object.assign(window, {
-			Capacitor: {
-				PluginHeaders: [
-					{ name: 'DNPlayer', methods: [{ name: 'playbackLevels', rtype: 'promise' }] }
-				],
-				nativePromise: async (_plugin: string, _method: string, options: { active: boolean }) => {
-					sessionStorage.setItem('meter-active', String(options.active));
-					if (!options.active || sessionStorage.getItem('remote')) return {};
-					return { left: 0.5, right: 0.25, bands: [0, 0, 0, 0, 230, 20, 0, 0] };
-				}
+for (const artwork of [true, false]) {
+	test(
+		'playback visualizer uses measured audio ' +
+			(artwork ? 'in the artwork field' : 'in a sheet without artwork'),
+		async ({ page }) => {
+			await fixture(page);
+			await page.addInitScript(
+				({ address, artwork }) => {
+					const fields = [
+						...(artwork ? ['player-artwork', 'player-more', 'player-lyrics'] : []),
+						'player-track',
+						'player-toggle',
+						'player-levels',
+						'player-queue'
+					];
+					localStorage.setItem(
+						'dn.mobile.layout.v1.' + JSON.stringify([address, 'alex', 'player']),
+						JSON.stringify(fields.map((id) => ({ id, title: '', preview: true })))
+					);
+					Object.assign(window, {
+						Capacitor: {
+							PluginHeaders: [
+								{ name: 'DNPlayer', methods: [{ name: 'playbackLevels', rtype: 'promise' }] }
+							],
+							nativePromise: async (
+								_plugin: string,
+								_method: string,
+								options: { active: boolean }
+							) => {
+								sessionStorage.setItem('meter-active', String(options.active));
+								if (!options.active || sessionStorage.getItem('remote')) return {};
+								return { left: 0.5, right: 0.25, bands: [0, 0, 0, 0, 230, 20, 0, 0] };
+							}
+						}
+					});
+				},
+				{ address: server, artwork }
+			);
+			await play(page);
+			const scope = page.locator('[data-part=now-playing]');
+			const toggle = scope.getByRole('button', { name: 'Playback visualizer' });
+			await expect(toggle).toBeVisible();
+			await expect(page.getByRole('combobox', { name: 'Visualizer style' })).toHaveCount(0);
+			await scope.getByRole('button', { name: 'Play', exact: true }).click();
+			await toggle.click();
+			const panel = artwork ? scope : page.getByRole('dialog', { name: 'Playback visualizer' });
+			await expect(panel.getByRole('meter', { name: 'Left channel' })).toHaveAttribute(
+				'aria-valuetext',
+				'-6 dBFS'
+			);
+			await expect(panel.getByRole('meter', { name: 'Right channel' })).toHaveAttribute(
+				'aria-valuetext',
+				'-12 dBFS'
+			);
+			const style = panel.getByRole('combobox', { name: 'Visualizer style' });
+			for (const value of ['spectrum', 'mirror']) {
+				await chooseOption(style, value);
+				await expect(panel.getByRole('meter')).toHaveCount(8);
+				await expect(panel.getByRole('meter', { name: '1–2k Hz' })).toHaveAttribute(
+					'aria-valuetext',
+					'-6 dBFS'
+				);
 			}
-		});
-	}, server);
-	await play(page);
-	const meter = page.getByRole('group', { name: 'Stereo level meter' });
-	await expect(meter).toHaveText('Paused');
-	await page
-		.locator('[data-part=now-playing]')
-		.getByRole('button', { name: 'Play', exact: true })
-		.click();
-	await expect(meter.getByRole('meter', { name: 'Left channel' })).toHaveAttribute(
-		'aria-valuetext',
-		'-6 dBFS'
+			await chooseOption(style, 'radial');
+			await expect(panel.getByRole('img', { name: 'Radial spectrum' })).toBeVisible();
+			await chooseOption(style, 'history');
+			await expect(panel.getByRole('img', { name: 'Level history' })).toBeVisible();
+			await panel
+				.getByRole('button', { name: artwork ? 'Show artwork' : 'Close Playback visualizer' })
+				.click();
+			await expect(style).toHaveCount(0);
+			await expect
+				.poll(() => page.evaluate(() => sessionStorage.getItem('meter-active')))
+				.toBe('false');
+			if (artwork) {
+				await scope.getByRole('button', { name: 'More actions' }).click();
+				await page
+					.getByRole('dialog', { name: 'More actions' })
+					.getByRole('button', { name: 'Playback visualizer' })
+					.click();
+			} else await toggle.click();
+			await expect(panel.getByRole('img', { name: 'Level history' })).toBeVisible();
+			if (artwork) {
+				await scope.getByRole('button', { name: 'Show play queue' }).click();
+				await expect
+					.poll(() => page.evaluate(() => sessionStorage.getItem('meter-active')))
+					.toBe('false');
+				await page.evaluate(() => sessionStorage.setItem('remote', '1'));
+				await page.getByRole('button', { name: 'Hide play queue' }).click();
+				await expect(panel.getByText('Live levels unavailable on this output')).toBeVisible();
+				const lyrics = scope.getByRole('button', { name: 'Lyrics', exact: true });
+				await lyrics.click();
+				await expect(lyrics).toHaveAttribute('aria-pressed', 'true');
+				await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+				await expect(style).toHaveCount(0);
+			}
+		}
 	);
-	await expect(meter.getByRole('meter', { name: 'Right channel' })).toHaveAttribute(
-		'aria-valuetext',
-		'-12 dBFS'
-	);
-	await page.getByRole('button', { name: 'Expand playback visualizer' }).click();
-	const full = page.getByRole('dialog', { name: 'Playback visualizer' });
-	await expect(full.getByRole('meter', { name: 'Left channel' })).toHaveAttribute(
-		'aria-valuetext',
-		'-6 dBFS'
-	);
-	await full.getByRole('button', { name: 'Frequency spectrum' }).click();
-	await expect(full.getByRole('meter')).toHaveCount(8);
-	await expect(full.getByRole('meter', { name: '1–2k Hz' })).toHaveAttribute(
-		'aria-valuetext',
-		'-6 dBFS'
-	);
-	await full.getByRole('button', { name: 'Close Playback visualizer' }).click();
-	await expect(full).toBeHidden();
-	await expect(page.getByRole('meter', { name: '1–2k Hz' })).toBeVisible();
-	await page.getByRole('button', { name: 'Show play queue' }).click();
-	await expect
-		.poll(() => page.evaluate(() => sessionStorage.getItem('meter-active')))
-		.toBe('false');
-	await page.evaluate(() => sessionStorage.setItem('remote', '1'));
-	await page.getByRole('button', { name: 'Hide play queue' }).click();
-	await expect(page.getByText('Live levels unavailable on this output')).toBeVisible();
-	await expect.poll(() => page.evaluate(() => sessionStorage.getItem('meter-active'))).toBe('true');
-});
+}
 
 test('the waveform measures the playing file and its time labels can be chosen independently', async ({
 	page

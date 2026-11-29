@@ -73,7 +73,7 @@
 		session,
 		expanded,
 		transient = false,
-		artworkLyrics = $bindable(false),
+		artworkMode = $bindable('cover'),
 		editing = $bindable(false),
 		queueOpen = false,
 		ontogglequeue,
@@ -87,7 +87,7 @@
 		session: Session;
 		expanded: boolean;
 		transient?: boolean;
-		artworkLyrics?: boolean;
+		artworkMode?: 'cover' | 'lyrics' | 'visualizer';
 		editing?: boolean;
 		queueOpen?: boolean;
 		ontogglequeue?: () => void;
@@ -117,8 +117,7 @@
 		'player-elapsed',
 		'player-duration',
 		'player-remaining',
-		'player-quality',
-		'player-levels'
+		'player-quality'
 	]);
 	const sections = $derived(editor?.sections ?? loaded);
 	const store = $derived(editor ? samplePlayer : player);
@@ -150,9 +149,9 @@
 		};
 	});
 	let pending = $state(false);
-	let sheet = $state<'more' | 'details' | 'equalizer' | 'lyrics' | 'signal' | 'suggestions' | null>(
-		null
-	);
+	let sheet = $state<
+		'more' | 'details' | 'equalizer' | 'lyrics' | 'visualizer' | 'signal' | 'suggestions' | null
+	>(null);
 	let sheetTrigger: HTMLElement | undefined;
 	function openSheet(name: Exclude<typeof sheet, null>) {
 		if (editor) return;
@@ -161,16 +160,21 @@
 				document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
 		sheet = name;
 	}
+	const artworkVisualizer = $derived(artworkMode === 'visualizer');
+	const artworkLyrics = $derived(artworkMode === 'lyrics');
+	function toggleVisualizer() {
+		if (editor || !track) return;
+		if (!hasArt) {
+			openSheet('visualizer');
+			return;
+		}
+		sheet = null;
+		artworkMode = artworkVisualizer ? 'cover' : 'visualizer';
+	}
 	function toggleLyrics(section?: Section) {
 		if (editor || !track) return;
-		if (
-			section?.lyricsMode === 'sheet' ||
-			!(gridVisible ? sections : queueOpen ? rows[0] : rows.flat()).some(
-				(s) => s.id === 'player-artwork'
-			)
-		)
-			openSheet('lyrics');
-		else artworkLyrics = !artworkLyrics;
+		if (section?.lyricsMode === 'sheet' || !hasArt) openSheet('lyrics');
+		else artworkMode = artworkLyrics ? 'cover' : 'lyrics';
 	}
 	function visitCredit(kind: Credit, control: HTMLElement) {
 		if (!track || !oncredit) return;
@@ -199,6 +203,11 @@
 		fixedLayout && !!track && !queueOpen && (!!editor || sections.some((s) => !isPlayerSlot(s.id)))
 	);
 	const rows = $derived(playerCanvas(fixedLayout ? [] : sections));
+	const hasArt = $derived(
+		(gridVisible ? sections : queueOpen ? (rows[0] ?? []) : rows.flat()).some(
+			(s) => s.id === 'player-artwork'
+		)
+	);
 	// Combined controls in an imported layout share the tile's dimensions and use their own glyphs.
 	function groupAction(section: Section, id: string, showLabel = false): Section | undefined {
 		if (!section.grid) return;
@@ -449,10 +458,16 @@
 				<div
 					class="hero"
 					class:compact={!section.preview}
-					class:lyric-art={artworkLyrics && !editor}
-					use:swipeTracks={artworkLyrics ? undefined : swipeAction}
+					class:lyric-art={(artworkLyrics || artworkVisualizer) && !editor}
+					use:swipeTracks={artworkLyrics || artworkVisualizer ? undefined : swipeAction}
 				>
-					{#if artworkLyrics && !editor}
+					{#if artworkVisualizer && !editor}
+						<PlaybackLevels
+							visible={expanded && !queueOpen && !transient && !sheet}
+							playing={$store.playing}
+							onartwork={() => (artworkMode = 'cover')}
+						/>
+					{:else if artworkLyrics && !editor}
 						<PlayerLyrics
 							{session}
 							trackId={track.id}
@@ -553,11 +568,20 @@
 					{:else}{@render shuffle(false, section)}{/if}
 				</div>
 			{:else if section.id === 'player-levels'}
-				<PlaybackLevels
-					visible={expanded && !queueOpen && !transient && !sheet}
-					playing={$store.playing}
-					sample={!!editor}
-				/>
+				<div class="field-controls">
+					<button
+						class="icon-button player-action player-control"
+						aria-label={tr('Playback visualizer', '再生ビジュアライザー')}
+						aria-pressed={artworkVisualizer || sheet === 'visualizer'}
+						onclick={toggleVisualizer}
+					>
+						<PlayerActionFace
+							{section}
+							glyph={AudioLines}
+							label={tr('Playback visualizer', '再生ビジュアライザー')}
+						/>
+					</button>
+				</div>
 			{:else if section.id === 'player-quality'}
 				{#if editor}<PlayerQuality {track} sample />
 				{:else}<button
@@ -913,21 +937,27 @@
 	</section>
 	{#if sheet && track && !editor}
 		<PlayerSheet
-			title={sheet === 'more'
-				? uiText('More actions')
-				: sheet === 'details'
-					? uiText('Track details')
-					: sheet === 'lyrics'
-						? uiText('Lyrics')
-						: sheet === 'suggestions'
-							? tr('Similar tracks', '似た曲')
-							: sheet === 'signal'
-								? tr('Signal path', '信号経路')
-								: uiText('Equalizer')}
-			fullScreen={sheet === 'lyrics'}
+			title={sheet === 'visualizer'
+				? tr('Playback visualizer', '再生ビジュアライザー')
+				: sheet === 'more'
+					? uiText('More actions')
+					: sheet === 'details'
+						? uiText('Track details')
+						: sheet === 'lyrics'
+							? uiText('Lyrics')
+							: sheet === 'suggestions'
+								? tr('Similar tracks', '似た曲')
+								: sheet === 'signal'
+									? tr('Signal path', '信号経路')
+									: uiText('Equalizer')}
+			fullScreen={sheet === 'lyrics' || sheet === 'visualizer'}
 			onclose={() => (sheet = null)}
 		>
-			{#if sheet === 'lyrics'}<PlayerLyrics
+			{#if sheet === 'visualizer'}<PlaybackLevels
+					visible={expanded && !queueOpen && !transient}
+					playing={$store.playing}
+				/>
+			{:else if sheet === 'lyrics'}<PlayerLyrics
 					{session}
 					trackId={track.id}
 					position={$store.position}
@@ -965,6 +995,9 @@
 						/>{/key}
 					<button class="sheet-action" onclick={() => openSheet('details')}
 						><Info />{uiText('Track details')}</button
+					>
+					<button class="sheet-action" aria-pressed={artworkVisualizer} onclick={toggleVisualizer}
+						><AudioLines />{tr('Playback visualizer', '再生ビジュアライザー')}</button
 					>
 					<button class="sheet-action" onclick={() => openSheet('signal')}
 						><AudioLines />{tr('Signal path', '信号経路')}</button
