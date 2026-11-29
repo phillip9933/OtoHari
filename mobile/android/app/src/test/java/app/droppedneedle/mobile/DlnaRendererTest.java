@@ -33,6 +33,21 @@ public final class DlnaRendererTest {
         try { return req.getResponseCode(); } finally { req.disconnect(); }
     }
 
+    @Test public void visibilityPreferencesUseReceiverIdentityAcrossSearches() throws Exception {
+        try (SyntheticSpeaker first = new SyntheticSpeaker(); SyntheticSpeaker second = new SyntheticSpeaker();
+             SyntheticSpeaker room = new SyntheticSpeaker("RINCON_ROOM123456");
+             SyntheticSpeaker movedRoom = new SyntheticSpeaker("RINCON_ROOM123456")) {
+            DlnaRenderer original = first.describe();
+            assertEquals(original.key, first.describe().key);
+            assertEquals(original.name, second.describe().name);
+            assertNotEquals(original.key, second.describe().key);
+            assertEquals(room.describe().key, movedRoom.describe().key);
+            assertNotEquals(room.describe().key, NetworkRenderer.visibilityKey("cast", room.sonosId));
+            assertEquals(Arrays.asList(original), DlnaDiscovery.uniqueOutputs(Arrays.asList(
+                    original, first.describe(), room.describe(), movedRoom.describe())));
+        }
+    }
+
     @Test public void selectedSpeakerReadsOnlyPublishedSongAndControlsTransport() throws Exception {
         byte[] song = "0123456789".getBytes(StandardCharsets.US_ASCII);
         OkHttpClient dn = new OkHttpClient.Builder().addInterceptor(chain -> {

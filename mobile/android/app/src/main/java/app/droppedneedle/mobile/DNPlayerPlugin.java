@@ -32,6 +32,8 @@ public final class DNPlayerPlugin extends Plugin {
     private boolean looking;
     private boolean destroyed;
     private GoogleCastPicker googlePicker;
+    private GoogleCastDiscovery castDiscovery;
+    private final HashMap<String, String> castKeys = new HashMap<>();
     private android.app.AlertDialog castConfirmation;
     private long castVisit;
 
@@ -239,6 +241,7 @@ public final class DNPlayerPlugin extends Plugin {
     private static JSObject outputState(RoutedPlayer player) {
         JSObject result = new JSObject();
         result.put("destination", player.destination());
+        result.put("key", player.destinationKey());
         return result;
     }
 
@@ -258,14 +261,12 @@ public final class DNPlayerPlugin extends Plugin {
                         looking = false;
                         if (destroyed) return;
                         JSArray devices = new JSArray();
-                        java.util.Set<String> sonos = new java.util.HashSet<>();
-                        java.util.Set<String> ambiguous = SonosRooms.ambiguousIds(found);
-                        for (DlnaRenderer device : found) {
-                            if (device.hasGroups() && (ambiguous.contains(device.sonosId) || !sonos.add(device.sonosId))) continue;
+                        for (DlnaRenderer device : DlnaDiscovery.uniqueOutputs(found)) {
                             String id = UUID.randomUUID().toString();
                             outputs.put(id, device);
                             JSObject entry = new JSObject();
                             entry.put("id", id);
+                            entry.put("key", device.key);
                             entry.put("name", device.name);
                             entry.put("sonos",device.hasGroups());
                             devices.put(entry);
@@ -396,17 +397,50 @@ public final class DNPlayerPlugin extends Plugin {
         execute(call, p -> { p.output().disconnect(true, ""); call.resolve(outputState(p.output())); });
     }
 
+    @PluginMethod public void findCastOutputs(PluginCall call) {
+        main.post(() -> {
+            if (destroyed || castDiscovery != null) {
+                call.reject("A Cast search is already in progress.");
+                return;
+            }
+            castKeys.clear();
+            castDiscovery = new GoogleCastDiscovery(getActivity(), (routes, error) -> {
+                castDiscovery = null;
+                if (!error.isEmpty()) { call.reject(error); return; }
+                JSArray devices = new JSArray();
+                for (GoogleCastDiscovery.Receiver route : routes) {
+                    castKeys.put(route.id, route.key);
+                    JSObject device = new JSObject();
+                    device.put("id", route.id);
+                    device.put("name", route.name);
+                    device.put("key", route.key);
+                    devices.put(device);
+                }
+                JSObject result = new JSObject();
+                result.put("devices", devices);
+                call.resolve(result);
+            });
+            castDiscovery.start();
+        });
+    }
+
     @PluginMethod public void googleCast(PluginCall call) {
         execute(call, p -> {
             if (googlePicker != null || !p.output().destination().isEmpty()) {
                 call.reject("Stop the current cast before choosing a new receiver.");
                 return;
             }
+            String id = call.getString("id");
+            String key = castKeys.get(id);
+            if (id != null && key == null) {
+                call.reject("Refresh the list and select the Cast device again.");
+                return;
+            }
             googlePicker = new GoogleCastPicker(getActivity(), p.output(), error -> {
                 googlePicker = null;
                 if (error.isEmpty()) call.resolve(outputState(p.output())); else call.reject(error);
             });
-            googlePicker.show(discovery);
+            googlePicker.show(id, key);
         });
     }
 
@@ -424,6 +458,8 @@ public final class DNPlayerPlugin extends Plugin {
     @Override protected void handleOnDestroy() {
         main.post(() -> {
             destroyed = true;
+            if (castDiscovery != null) castDiscovery.cancel();
+            castKeys.clear();
             if (googlePicker != null) googlePicker.cancel();
             if (castConfirmation != null) castConfirmation.cancel();
             outputs.clear();

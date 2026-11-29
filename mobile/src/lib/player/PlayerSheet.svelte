@@ -12,6 +12,7 @@
 		scrollKey,
 		busy = false,
 		fullScreen = false,
+		headerAction,
 		children
 	}: {
 		title: string;
@@ -22,6 +23,7 @@
 		scrollKey?: string;
 		busy?: boolean;
 		fullScreen?: boolean;
+		headerAction?: Snippet;
 		children: Snippet;
 	} = $props();
 	let dialog: HTMLDialogElement;
@@ -115,6 +117,7 @@
 				<h2 bind:this={heading} tabindex="-1">{title}</h2>
 				{#if context}<small>{context}</small>{/if}
 			</div>
+			{#if headerAction}<div class="header-action">{@render headerAction()}</div>{/if}
 			<button
 				class="icon-button"
 				aria-label={backLabel ?? closeLabel ?? 'Close ' + title}
@@ -228,6 +231,9 @@
 		display: block;
 		color: var(--muted);
 		line-height: 1.35;
+	}
+	.header-action {
+		margin-inline-start: auto;
 	}
 	h2 {
 		font-size: 1.15rem;

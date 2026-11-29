@@ -39,6 +39,7 @@ test.beforeEach(async ({ page }) => {
 				'outputState',
 				'googleCast',
 				'findOutputs',
+				'findCastOutputs',
 				'castTo',
 				'stopCasting'
 			]
@@ -256,19 +257,40 @@ test.beforeEach(async ({ page }) => {
 						}
 						if (method === 'command' && opts.action === 'toggle')
 							sessionStorage.setItem('toggled-playback', '1');
-						if (method === 'findOutputs') {
-							sessionStorage.setItem('cast-search', 'yes');
-							return { devices: [{ id: 'mock-renderer', name: 'Fixture receiver' }] };
+						if (method === 'findOutputs' || method === 'findCastOutputs') {
+							const scan = Number(sessionStorage.getItem(method)) + 1;
+							sessionStorage.setItem(method, String(scan));
+							const cast = method === 'findCastOutputs';
+							return {
+								devices: [
+									{
+										id: (cast ? 'cast-' : 'renderer-') + scan,
+										key: cast ? 'cast-lounge' : 'dlna-kitchen',
+										name: cast ? 'Fixture Chromecast' : 'Fixture receiver'
+									}
+								]
+							};
 						}
-						if (method === 'castTo') {
-							if (Object.keys(opts).join() !== 'id' || opts.id !== 'mock-renderer')
-								throw Error('Invalid receiver');
-							sessionStorage.setItem('receiver', 'Fixture receiver');
+						if (method === 'castTo' || method === 'googleCast') {
+							const cast = method === 'googleCast';
+							const scan = sessionStorage.getItem(cast ? 'findCastOutputs' : 'findOutputs');
+							if (
+								Object.keys(opts).join() !== 'id' ||
+								opts.id !== (cast ? 'cast-' : 'renderer-') + scan
+							)
+								throw Error('Expected the current discovery ID');
+							sessionStorage.setItem('receiver', cast ? 'Fixture Chromecast' : 'Fixture receiver');
+							sessionStorage.setItem('receiver-key', cast ? 'cast-lounge' : 'dlna-kitchen');
 						}
-						if (method === 'googleCast') sessionStorage.setItem('receiver', 'Fixture Chromecast');
-						if (method === 'stopCasting') sessionStorage.removeItem('receiver');
+						if (method === 'stopCasting') {
+							sessionStorage.removeItem('receiver');
+							sessionStorage.removeItem('receiver-key');
+						}
 						if (['outputState', 'castTo', 'googleCast', 'stopCasting'].includes(method))
-							return { destination: sessionStorage.getItem('receiver') ?? '' };
+							return {
+								destination: sessionStorage.getItem('receiver') || '',
+								key: sessionStorage.getItem('receiver-key') || undefined
+							};
 						const track = sessionStorage.getItem('restored-song');
 						return {
 							repeat: 'off',
@@ -796,7 +818,7 @@ test('queued Android downloads survive navigation and expose waiting, retry and 
 	expect(await page.evaluate(() => sessionStorage.getItem('cancel-downloads'))).toBe('3');
 });
 
-test('an Android listener chooses and disconnects a network output after browser sign-in', async ({
+test('an Android listener refreshes, hides and selects speakers in one output list', async ({
 	page
 }) => {
 	await page.addInitScript(() => {
@@ -810,21 +832,48 @@ test('an Android listener chooses and disconnects a network output after browser
 	const menu = page.getByRole('heading', { name: 'Settings', exact: true });
 	const output = page.getByRole('button', { name: 'Cast and audio output', exact: true });
 	expect((await output.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-	await page.getByRole('button', { name: 'Cast and audio output' }).click();
-	const sheet = page.getByRole('dialog', { name: 'Cast and audio output' });
-	expect(await page.evaluate(() => sessionStorage.getItem('cast-search'))).toBeNull();
-	await sheet.getByRole('button', { name: 'Find network speakers' }).click();
-	await sheet.getByRole('button', { name: 'Fixture receiver' }).click();
-	await expect(sheet.getByText('Casting to Fixture receiver')).toBeVisible();
-	await sheet.getByRole('button', { name: 'Stop casting' }).click();
-	await sheet.getByRole('button', { name: 'Choose Google Cast device' }).click();
-	await expect(sheet.getByText('Casting to Fixture Chromecast')).toBeVisible();
+	await output.click();
+	const sheet = page.getByRole('dialog', { name: 'Play on' });
+	const local = sheet.getByRole('button', { name: /^This device/i });
+	const receiver = sheet.getByRole('button', { name: /^Fixture receiver/i });
+	const chromecast = sheet.getByRole('button', { name: /^Fixture Chromecast/i });
+	const refresh = sheet.getByRole('button', { name: 'Refresh speakers' });
+	const hidden = sheet.getByText(/Hidden speakers/i);
+	await expect(local).toHaveAttribute('aria-pressed', 'true');
+	await expect(receiver).toBeVisible();
+	await expect(chromecast).toBeVisible();
+	await sheet.getByRole('button', { name: 'Hide Fixture receiver' }).click();
+	await expect(receiver).toHaveCount(0);
+	await refresh.click();
+	await expect
+		.poll(() =>
+			page.evaluate(() => [
+				sessionStorage.getItem('findOutputs'),
+				sessionStorage.getItem('findCastOutputs')
+			])
+		)
+		.toEqual(['2', '2']);
+	await expect(receiver).toHaveCount(0);
+	await expect(chromecast).toBeVisible();
+	await page.reload();
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	await output.click();
+	await expect(chromecast).toBeVisible();
+	await expect(receiver).toHaveCount(0);
+	await hidden.click();
+	await sheet.getByRole('button', { name: 'Show Fixture receiver' }).click();
+	await receiver.click();
+	await expect(receiver).toHaveAttribute('aria-pressed', 'true');
+	await local.click();
+	await expect(local).toHaveAttribute('aria-pressed', 'true');
+	await chromecast.click();
+	await expect(chromecast).toHaveAttribute('aria-pressed', 'true');
 	await page.keyboard.press('Escape');
 	await expect(menu).toBeVisible();
-	await page.getByRole('button', { name: 'Cast and audio output' }).click();
-	await expect(sheet.getByText('Casting to Fixture Chromecast')).toBeVisible();
-	await sheet.getByRole('button', { name: 'Stop casting' }).click();
-	await expect(sheet.getByText('Playing on this phone')).toBeVisible();
+	await output.click();
+	await expect(chromecast).toHaveAttribute('aria-pressed', 'true');
+	await local.click();
+	await expect(local).toHaveAttribute('aria-pressed', 'true');
 	const androidBack = () =>
 		page.evaluate(() => (window as unknown as { pressAndroidBack(): void }).pressAndroidBack());
 	await androidBack();
@@ -842,10 +891,8 @@ test('an Android listener chooses and disconnects a network output after browser
 	await expect(output).toHaveCSS('outline-width', '3px');
 	await output.click();
 	await expect(output).toHaveAttribute('aria-expanded', 'true');
-	await expect(sheet.getByRole('button', { name: 'Find network speakers' })).toHaveCSS(
-		'background-image',
-		/linear-gradient/
-	);
+	await expect(local).toHaveAttribute('aria-pressed', 'true');
+	await expect(refresh).toBeVisible();
 });
 
 test('Android can finish a returned browser sign-in after the network and app restart', async ({

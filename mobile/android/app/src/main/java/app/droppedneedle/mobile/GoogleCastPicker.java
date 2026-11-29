@@ -4,14 +4,13 @@ import android.app.Activity;
 import android.os.Handler;
 import android.os.Looper;
 import androidx.mediarouter.app.MediaRouteChooserDialog;
-import com.google.android.gms.common.ConnectionResult;
-import com.google.android.gms.common.GoogleApiAvailabilityLight;
-import com.google.android.gms.cast.framework.CastContext;
+import androidx.mediarouter.media.MediaRouter;
+import androidx.mediarouter.media.MediaRouteSelector;
+import com.google.android.gms.cast.CastDevice;
 import com.google.android.gms.cast.framework.CastSession;
 import com.google.android.gms.cast.framework.SessionManager;
 import com.google.android.gms.cast.framework.SessionManagerListener;
 import java.io.IOException;
-import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 
 /** A session is handed to the player only after the user selects a Cast route. */
@@ -26,46 +25,55 @@ final class GoogleCastPicker implements SessionManagerListener<CastSession> {
     private SessionManager sessions;
     private GoogleRenderer connecting;
     private boolean finished;
+    private String expectedKey;
 
     GoogleCastPicker(Activity activity, RoutedPlayer player, Consumer<String> complete) {
         this.activity = activity; this.player = player; this.complete = complete;
         generation = player.routeGeneration();
     }
-    void show(Executor executor) {
+    void show(String routeId, String key) {
+        expectedKey = key;
         try {
-            int availability = GoogleApiAvailabilityLight.getInstance().isGooglePlayServicesAvailable(activity);
-            if (availability != ConnectionResult.SUCCESS) {
-                String cause = availability == ConnectionResult.SERVICE_DISABLED ? "Google Play services is disabled."
-                        : availability == ConnectionResult.SERVICE_VERSION_UPDATE_REQUIRED || availability == ConnectionResult.SERVICE_UPDATING
-                        ? "Google Cast requires an updated Google Play services installation."
-                        : "Google Cast requires a working Google Play services and Play Store installation.";
-                finish(cause + " Choose Find network speakers for UPnP or DLNA.");
-                return;
-            }
-            CastContext.getSharedInstance(activity.getApplicationContext(), executor)
-                    .addOnSuccessListener(context -> {
-                        if (finished) return;
-                        if (activity.isFinishing() || activity.isDestroyed()) { cancel(); return; }
-                        try {
-                            sessions = context.getSessionManager();
-                            sessions.addSessionManagerListener(this, CastSession.class);
-                            dialog = new MediaRouteChooserDialog(activity);
-                            dialog.setRouteSelector(context.getMergedSelector());
-                            dialog.setOnCancelListener(d -> finish(""));
-                            dialog.setOnDismissListener(d -> {
-                                if (!finished) { main.removeCallbacks(timeout); main.postDelayed(timeout, 35000); }
-                            });
-                            dialog.show();
-                        } catch (RuntimeException e) {
-                            android.util.Log.w("DNCast", "Device chooser unavailable: " + e.getClass().getSimpleName());
-                            finish("The Google Cast chooser could not open. Choose Find network speakers for UPnP or DLNA.");
-                        }
-                    }).addOnFailureListener(e -> unavailable());
+            if (routeId != null) main.postDelayed(timeout, 35000);
+            GoogleCastDiscovery.withContext(activity, context -> {
+                if (finished) return;
+                if (activity.isFinishing() || activity.isDestroyed()) { cancel(); return; }
+                try {
+                    sessions = context.getSessionManager();
+                    sessions.addSessionManagerListener(this, CastSession.class);
+                    if (routeId != null) {
+                        selectRoute(context.getMergedSelector(), routeId);
+                        return;
+                    }
+                    dialog = new MediaRouteChooserDialog(activity);
+                    dialog.setRouteSelector(context.getMergedSelector());
+                    dialog.setOnCancelListener(d -> finish(""));
+                    dialog.setOnDismissListener(d -> {
+                        if (!finished) { main.removeCallbacks(timeout); main.postDelayed(timeout, 35000); }
+                    });
+                    dialog.show();
+                } catch (RuntimeException e) {
+                    android.util.Log.w("DNCast", "Device chooser unavailable: " + e.getClass().getSimpleName());
+                    finish("The Google Cast connection could not open.");
+                }
+            }, this::finish);
         } catch (RuntimeException e) { unavailable(); }
     }
+    private void selectRoute(MediaRouteSelector selector, String routeId) {
+        for (MediaRouter.RouteInfo route : MediaRouter.getInstance(activity).getRoutes()) {
+            if (!routeId.equals(route.getId())) continue;
+            GoogleCastDiscovery.Receiver receiver = GoogleCastDiscovery.receiver(route, selector);
+            if (receiver != null && receiver.key.equals(expectedKey)) {
+                route.select();
+                return;
+            }
+        }
+        finish("This Cast device is no longer available. Refresh the speaker list.");
+    }
+
     void cancel() { finish(""); }
     private void unavailable() {
-        finish("The Google Cast module is unavailable in Google Play services. Choose Find network speakers for UPnP or DLNA.");
+        finish("Google Cast is unavailable on this phone.");
     }
     private void finish(String error) {
         if (finished) return;
@@ -83,6 +91,12 @@ final class GoogleCastPicker implements SessionManagerListener<CastSession> {
     @Override public void onSessionStarting(CastSession session) { main.postDelayed(timeout, 35000); }
     @Override public void onSessionStarted(CastSession session, String id) {
         if (finished) return;
+        CastDevice device = session.getCastDevice();
+        if (expectedKey != null && (device == null || device.getDeviceId() == null
+                || !expectedKey.equals(NetworkRenderer.visibilityKey("cast", device.getDeviceId())))) {
+            finish("The Cast selection changed. Select the device again.");
+            return;
+        }
         if (generation != player.routeGeneration()) {
             sessions.endCurrentSession(false);
             finish("Playback changed while choosing the Cast device.");

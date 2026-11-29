@@ -6,8 +6,13 @@ import java.net.InetAddress;
 /** Blocking transport commands used only by the playback service's route executor. */
 abstract class NetworkRenderer {
     final InetAddress local, peer;
-    final String name;
-    NetworkRenderer(InetAddress local, InetAddress peer, String name) {
+    final String name, key;
+    // Stored only as a visibility preference. Routing still requires a freshly discovered endpoint.
+    static String visibilityKey(String protocol, String identity) {
+        return protocol + ":" + java.util.UUID.nameUUIDFromBytes(identity.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+    NetworkRenderer(InetAddress local, InetAddress peer, String name, String key) {
+        this.key = key;
         this.local = local; this.peer = peer;
         String label = name == null ? "" : name.trim();
         this.name = label.isEmpty() ? "Network speaker" : label.substring(0, Math.min(96, label.length()));

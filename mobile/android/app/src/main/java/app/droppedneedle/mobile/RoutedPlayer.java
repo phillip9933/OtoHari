@@ -59,6 +59,7 @@ final class RoutedPlayer extends ForwardingSimpleBasePlayer {
     void pauseRemoteAtEnd(boolean enabled) { stopAtTrackEnd = enabled; }
     Consumer<MediaItem> remoteAdvance;
     String destination() { return device == null ? "" : device.name; }
+    String destinationKey() { return device == null ? "" : device.key; }
     int routeGeneration() { return connection; }
     String routeError() { return error; }
     private long currentPosition() {

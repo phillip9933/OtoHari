@@ -32,13 +32,13 @@ final class GoogleRenderer extends NetworkRenderer {
     static GoogleRenderer selected(Context ctx, SessionManager sessions, CastSession session) throws IOException {
         CastDevice device = session.getCastDevice();
         InetAddress peer = device == null ? null : device.getInetAddress();
-        if (!(peer instanceof Inet4Address) || session.getRemoteMediaClient() == null)
+        if (device == null || device.getDeviceId() == null || !(peer instanceof Inet4Address) || session.getRemoteMediaClient() == null)
             throw new IOException("Choose a Cast device on this Wi-Fi network with an IPv4 address.");
         DlnaDiscovery.Lan lan = DlnaDiscovery.networkFor(ctx, peer);
-        return new GoogleRenderer(lan.address.getAddress(), peer, device.getFriendlyName(), sessions, session);
+        return new GoogleRenderer(lan.address.getAddress(), peer, device.getFriendlyName(), visibilityKey("cast", device.getDeviceId()), sessions, session);
     }
-    private GoogleRenderer(InetAddress local, InetAddress peer, String name, SessionManager sessions, CastSession session) {
-        super(local, peer, name);
+    private GoogleRenderer(InetAddress local, InetAddress peer, String name, String key, SessionManager sessions, CastSession session) {
+        super(local, peer, name, key);
         this.sessions = sessions; this.session = session; client = session.getRemoteMediaClient();
     }
     private static <T> T await(CompletableFuture<T> result) throws IOException {

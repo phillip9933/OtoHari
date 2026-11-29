@@ -10,7 +10,7 @@ import type { Network, Profiles, TrackFades } from './streaming';
 import type { SoundSettings } from './sound';
 import type { EqualizerBridge } from './equalizer';
 
-export type OutputDevice = { id: string; name: string; sonos?: boolean };
+export type OutputDevice = { id: string; key: string; name: string; sonos?: boolean };
 export type SonosRoom = {
 	id: string;
 	name: string;
@@ -20,7 +20,7 @@ export type SonosRoom = {
 	members: number;
 	volume?: number;
 };
-type OutputState = { destination: string };
+type OutputState = { destination: string; key?: string };
 export type SignalOutput = {
 	delivery?: PlaybackDelivery;
 	id?: string;
@@ -36,12 +36,13 @@ export type SignalOutput = {
 };
 interface OutputBridge {
 	outputState(): Promise<OutputState>;
+	findCastOutputs(): Promise<{ devices: OutputDevice[] }>;
 	findOutputs(): Promise<{ devices: OutputDevice[] }>;
 	sonosRooms(): Promise<{ rooms: SonosRoom[] }>;
 	setSonosGroup(options: { id: string; coordinator?: string }): Promise<void>;
 	setSonosVolume(options: { id: string; volume: number }): Promise<void>;
 	castTo(options: { id: string }): Promise<OutputState>;
-	googleCast(): Promise<OutputState>;
+	googleCast(options?: { id: string }): Promise<OutputState>;
 	stopCasting(): Promise<OutputState>;
 	castScreen(): Promise<void>;
 }
