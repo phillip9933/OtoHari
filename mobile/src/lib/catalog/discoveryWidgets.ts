@@ -11,6 +11,11 @@ import {
 	type DiscoveryPage
 } from './discovery';
 import { playlists } from './playlists';
+import { tr } from '../i18n';
+import type { DailyMix, ShelfRelease, StockContent } from './discoverShelves';
+import { stockDiscover } from './discoverVersion';
+import { weeklyDiscoverLabels } from './weeklyDiscover';
+import type { SoundBench } from './byEar';
 
 type S = components['schemas'];
 // The DN Discover registry, including the two actions that have their own endpoints.
@@ -37,6 +42,19 @@ const sections = {
 	lastfm_weekly_artist_chart: 'Last.fm weekly artists',
 	lastfm_weekly_album_chart: 'Last.fm weekly albums'
 } satisfies Partial<Record<S['SectionKey'], string>>;
+const stockSections = {
+	new_from_your_artists: 'New from your artists',
+	gaps_in_your_artists: 'Gaps in artists you collect',
+	from_your_shelves: 'From your shelves',
+	sound_bench: 'By ear'
+};
+
+type Section = {
+	key: string;
+	content: S['SectionContent'] | StockContent;
+};
+type DiscoverPage = Omit<S['DiscoverResponse'], 'sections'> & { sections: Section[] };
+
 const individual = {
 	popular_albums: 'Popular albums',
 	trending_artists: 'Trending artists',
@@ -45,10 +63,13 @@ const individual = {
 	releases: 'New releases from followed artists',
 	concerts: 'Upcoming concerts'
 };
-export const discoveryWidgets: readonly { id: string; label: string }[] = Object.entries({
-	...sections,
-	...individual
-}).map(([key, label]) => ({ id: `discover-${key}`, label }));
+export const discoveryWidgets: readonly { id: string; label: string }[] = [
+	...Object.entries({ ...sections, ...stockSections, ...individual }).map(([key, label]) => ({
+		id: `discover-${key}`,
+		label
+	})),
+	...Object.entries(weeklyDiscoverLabels).map(([id, label]) => ({ id, label }))
+];
 export const defaultDiscoveryWidgets = [
 	'discover-top_picks',
 	'discover-because_you_listen_to',
@@ -63,6 +84,7 @@ export type ShelfSong = {
 	group?: string | null;
 };
 export type FeatureShelf = Shelf & {
+	albumNotes?: Map<string, string>;
 	songs: ShelfSong[];
 	genres: string[];
 	note?: string | null;
@@ -73,6 +95,8 @@ export type WidgetResult = Omit<DiscoveryPage, 'shelves'> & {
 	shelves: FeatureShelf[];
 	playlists?: { id: string; name: string }[];
 	cards?: DeckCard[];
+	mixes?: DailyMix[];
+	bench?: SoundBench;
 };
 function featureShelf(title: string): FeatureShelf {
 	return { ...createShelf(title), songs: [], genres: [] };
@@ -105,9 +129,55 @@ function fromChart(chart: S['ChartSection']): FeatureShelf {
 	}
 	return list;
 }
-function unwrap(section: S['PageSection']): FeatureShelf[] {
+function albumShelf(title: string, albums: { album: S['AlbumRef']; reason?: string | null }[]) {
+	const shelf = featureShelf(title);
+	shelf.albumNotes = new Map();
+	for (const { album, reason } of albums) {
+		addAlbum(shelf, album);
+		const id = album.local_id || album.musicbrainz_id;
+		if (id && reason) shelf.albumNotes.set(id, reason);
+	}
+	return shelf;
+}
+
+export function releaseShelf(rows: ShelfRelease[]) {
+	return albumShelf(
+		'',
+		rows.map((row) => ({
+			album: row.album,
+			reason: [row.album.release_date, row.secondary_kind, row.reason].filter(Boolean).join(' · ')
+		}))
+	);
+}
+
+export function newArtistReleases(session: Session, cursor?: string, signal?: AbortSignal) {
+	const params = new URLSearchParams({ limit: '50' });
+	if (cursor) params.set('cursor', cursor);
+	return getJson<{ items: ShelfRelease[]; next_cursor?: string | null }>(
+		session,
+		'/api/v3/discover/new-releases?' + params,
+		signal
+	);
+}
+
+function unwrap(section: Section): FeatureShelf[] {
 	const data = section.content;
 	switch (data.shape) {
+		case 'new_releases':
+			return [releaseShelf(data.new_releases.releases)];
+		case 'gaps':
+			return [albumShelf('', data.gaps)];
+		case 'own_shelves':
+			return [
+				albumShelf(
+					tr('Played a lot, not lately', '最近聴いていないお気に入り'),
+					data.own_shelves.played_a_lot.map(({ album, line }) => ({ album, reason: line }))
+				),
+				albumShelf(
+					tr('Asked for and never played', 'リクエスト後に未再生'),
+					data.own_shelves.never_played.map(({ album, line }) => ({ album, reason: line }))
+				)
+			];
 		case 'shelf':
 			return [fromChart(data.shelf)];
 		case 'shelves':
@@ -134,6 +204,8 @@ function unwrap(section: S['PageSection']): FeatureShelf[] {
 			}));
 			return [list];
 		}
+		default:
+			return [];
 	}
 }
 // A board can mount many shelves from the same snapshot. Cache successful requests per
@@ -157,9 +229,7 @@ function sharedRead<T>(load: (session: Session) => Promise<T>) {
 	};
 	return Object.assign(read, { clear: (session: Session) => entries.delete(session) });
 }
-const snapshot = sharedRead((session) =>
-	getJson<S['DiscoverResponse']>(session, path('/api/v3/discover'))
-);
+const snapshot = sharedRead((session) => getJson<DiscoverPage>(session, path('/api/v3/discover')));
 const settings = sharedRead((session) =>
 	getJson<S['SectionPrefsResponse']>(session, path('/api/v3/me/section-prefs'))
 );
@@ -175,6 +245,13 @@ export function forgetDiscoveryPage(session: Session) {
 	settings.clear(session);
 }
 export async function refreshRecommendations(session: Session, signal: AbortSignal) {
+	if (await stockDiscover(session)) {
+		signal.throwIfAborted();
+		forgetDiscoveryPage(session);
+		await snapshot(session);
+		signal.throwIfAborted();
+		return;
+	}
 	await postJson<S['RefreshResponse']>(
 		session,
 		path('/api/v3/discover/refresh'),
@@ -183,9 +260,18 @@ export async function refreshRecommendations(session: Session, signal: AbortSign
 	);
 	snapshot.clear(session);
 }
-async function missingReason(session: Session, key: string) {
-	const pref = (await settings(session)).pages.discover?.find((item) => item.key === key);
+async function missingReason(
+	session: Session,
+	key: string,
+	page: 'discover' | 'home' = 'discover'
+) {
+	const pref = (await settings(session)).pages[page]?.find((item) => item.key === key);
 	if (!pref) return '';
+	if (pref.turned_off && key === 'sound_bench')
+		return tr(
+			'Sound analysis is off. An administrator can enable it in DroppedNeedle Settings → Library.',
+			'音響解析がオフです。管理者が DroppedNeedle の設定 → ライブラリで有効にできます。'
+		);
 	if (pref.turned_off)
 		return 'This integration is disabled on the server. An administrator can enable it in DroppedNeedle settings.';
 	if (!pref.enabled)
@@ -226,7 +312,16 @@ export async function readWidget(
 		);
 		return { ...result, shelves: result.shelves.map((s) => ({ ...s, genres: [], songs: [] })) };
 	}
-	if (!Object.hasOwn(sections, key)) throw new Error('Unknown Discover section.');
+	if (key === 'anniversaries' && (await stockDiscover(session))) {
+		const home = await getJson<{ sections: Section[] }>(session, path('/api/v3/home'));
+		const row = home.sections.find((section) => section.key === key);
+		return {
+			shelves: row ? unwrap(row) : [],
+			notice: row ? undefined : await missingReason(session, key, 'home')
+		};
+	}
+	if (!Object.hasOwn(sections, key) && !Object.hasOwn(stockSections, key))
+		throw new Error('Unknown Discover section.');
 	if (key === 'discover_queue' || key === 'playlist_discovery') {
 		const msg = await missingReason(session, key);
 		if (msg) return { shelves: [], notice: msg };
@@ -272,7 +367,7 @@ export async function readWidget(
 	if (key === 'listeners_like_you') {
 		const disabled = section ? '' : await missingReason(session, key);
 		if (disabled) return { shelves: [], notice: disabled };
-		const list = section ? unwrap(section)[0] : featureShelf('');
+		const list = (section && unwrap(section)[0]) || featureShelf('');
 		const picks = page.sections.find((s) => s.key === 'top_picks')?.content;
 		if (picks?.shape === 'picks')
 			picks.picks.items.slice(3).forEach((p) => addAlbum(list, p.album));
@@ -283,8 +378,12 @@ export async function readWidget(
 			};
 	}
 	if (section) {
-		const shelves = unwrap(section);
 		const content = section.content;
+		if (content.shape === 'mixes')
+			return { shelves: [], mixes: content.mixes, refreshing: page.refreshing };
+		if (content.shape === 'sound_bench')
+			return { shelves: [], bench: content.sound_bench, refreshing: page.refreshing };
+		const shelves = unwrap(section);
 		if (content.shape === 'picks') {
 			const cards = shelves[0].albums.map((album) => {
 				const pick = content.picks.items.find((p) =>

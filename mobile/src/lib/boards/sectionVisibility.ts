@@ -1,6 +1,7 @@
 import type { components } from '../../../../frontend/src/lib/api/v3/openapi';
 import { getJson, putJson, type Session } from '../connection';
 import { forgetDiscoveryPage } from '../catalog/discoveryWidgets';
+import { rememberDiscoverVersion } from '../catalog/discoverVersion';
 import { tr } from '../i18n';
 
 type Schema = components['schemas'];
@@ -21,8 +22,10 @@ export function sharedSection(rows: Schema['SectionPrefItem'][] | undefined, id:
 	const key = id.startsWith('discover-') ? id.slice('discover-'.length) : homeLibrary[id];
 	return key ? rows?.find((row) => row.key === key) : undefined;
 }
-export function getVisibility(session: Session, signal?: AbortSignal) {
-	return getJson<SectionPrefs>(session, endpoint, signal);
+export async function getVisibility(session: Session, signal?: AbortSignal) {
+	const prefs = await getJson<SectionPrefs>(session, endpoint, signal);
+	rememberDiscoverVersion(session, prefs);
+	return prefs;
 }
 export async function saveVisibility(
 	session: Session,

@@ -94,7 +94,9 @@
 			request = job;
 			void getVisibility(account, job.signal)
 				.then((prefs) => {
-					if (!job.signal.aborted) visibility = prefs;
+					if (job.signal.aborted) return;
+					visibility = prefs;
+					if (owner) sections = loadLayout(account.serverUrl, owner, board);
 				})
 				.catch(() => {
 					/* Older servers and offline devices use their saved layout. */
@@ -199,7 +201,7 @@
 			await refreshRecommendations(session, request.signal);
 			if (request.signal.aborted) return;
 			discoveryRevision++;
-			refreshStatus = tr('Refresh requested.', '更新をリクエストしました。');
+			refreshStatus = tr('Recommendations refreshed.', 'おすすめを更新しました。');
 		} catch (cause) {
 			if (!request.signal.aborted) refreshError = errorMessage(cause);
 		} finally {
@@ -420,9 +422,7 @@
 								<RefreshCw size={17} />{tr('Refresh recommendations', 'おすすめを更新')}
 							</button>
 							{#if refreshing || refreshStatus}<small role="status"
-									>{refreshing
-										? tr('Requesting refresh…', '更新をリクエスト中…')
-										: refreshStatus}</small
+									>{refreshing ? tr('Refreshing…', '更新中…') : refreshStatus}</small
 								>{/if}
 							{#if refreshError}<small role="alert">{refreshError}</small>{/if}
 						{/if}

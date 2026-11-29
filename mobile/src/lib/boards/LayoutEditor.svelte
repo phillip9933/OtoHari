@@ -20,6 +20,7 @@
 	import { available, defaults, sectionTitle, type Board, type Section } from './layout';
 	let {
 		board,
+		stock = false,
 		session,
 		sections,
 		filters,
@@ -27,6 +28,7 @@
 		onback
 	}: {
 		board: Board;
+		stock?: boolean;
 		session: Session;
 		filters: FilterSection[];
 		sections: Section[];
@@ -82,7 +84,7 @@
 
 	const choices = $derived(
 		[
-			...available(board).map((w) => ({ ...w, label: uiText(w.label) })),
+			...available(board, stock).map((w) => ({ ...w, label: uiText(w.label) })),
 			...(board === 'discover' ? [] : saved.map((f) => ({ id: f.id, label: f.name })))
 		].filter(
 			(w) =>
@@ -332,7 +334,7 @@
 	<button
 		class="text-button reset"
 		onclick={() => {
-			draft = defaults(board).map(editable);
+			draft = defaults(board, stock).map(editable);
 			options = '';
 			filter = '';
 		}}>{uiText('Restore default layout')}</button
