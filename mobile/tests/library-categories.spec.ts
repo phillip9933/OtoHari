@@ -62,7 +62,14 @@ test('Library opens its five categories, shows a true count and switches between
 	await expect(page.getByText('1 selected')).toBeVisible();
 	await b('Cancel selection').click();
 	await b('Back to Library').click();
-	await expect(b('Library sections')).toBeVisible();
+	await expect(b('Library sections')).toHaveCount(0);
+	await b('Recently added').click();
+	await expect(page.getByRole('heading', { name: 'Recently added', exact: true })).toBeVisible();
+	await b('Back to Library').click();
+	await expect(index).toBeVisible();
+	await b('Recently played').click();
+	await page.keyboard.press('Escape');
+	await expect(index).toBeVisible();
 });
 
 const fixtureServer = 'https://library-display.example';

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { uiText, tr } from '../i18n';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { prepareBoardLayout } from './sectionVisibility';
 	import { revealScreen } from '../appearance/interface';
 	import {
@@ -53,6 +53,7 @@
 		onplaylist,
 		onplay,
 		onrootback,
+		initialSection,
 		onoffline
 	}: {
 		board: Board;
@@ -66,6 +67,7 @@
 		onplay: OnPlay;
 		onoffline?: () => void;
 		onrootback?: () => void;
+		initialSection?: Section;
 	} = $props();
 	let owner = $state(''),
 		sections = $state<Section[]>([]),
@@ -100,7 +102,7 @@
 		expanded = null;
 		scroll(0);
 	}
-	let expanded = $state<Section | null>(null);
+	let expanded = $state<Section | null>(untrack(() => initialSection ?? null));
 	let root: HTMLElement;
 	let group = $state.raw<{ row: BrowseItem; section?: Section; device: boolean } | null>(null),
 		groupScroll = 0;
@@ -239,6 +241,10 @@
 			return true;
 		}
 		if (!expanded) return false;
+		if (initialSection && onrootback) {
+			onrootback();
+			return true;
+		}
 		expanded = null;
 		scroll(offset);
 		return true;
