@@ -300,19 +300,24 @@ export async function actOnPick(
 	pick: PickRow,
 	action: PickAction,
 	origin: Origin
-) {
+): Promise<PickState> {
 	const { group, title, artist } = pick.album;
 	if (!group) throw Error('This album has no MusicBrainz release group.');
 	const later = base + 'later/' + encodeURIComponent(group);
-	if (action === 'remove') return mutateJson(session, later, 'DELETE');
-	if (action === 'later')
-		return mutateJson(session, later, 'PUT', {
+	if (action === 'remove') {
+		await mutateJson(session, later, 'DELETE');
+		return 'open';
+	}
+	if (action === 'later') {
+		await mutateJson(session, later, 'PUT', {
 			artist_mbid: pick.artistId,
 			artist_name: artist,
 			title
 		});
+		return 'later';
+	}
 	if (action === 'keep') {
-		const result = await postJson<{ success: boolean; message?: string }>(
+		const result = await postJson<components['schemas']['IntakeResponse']>(
 			session,
 			'/api/v3/requests/albums',
 			{
@@ -325,9 +330,9 @@ export async function actOnPick(
 		);
 		if (!result.success)
 			throw Error(result.message || 'DroppedNeedle could not accept the request.');
-		return;
+		return result.status === 'awaiting_approval' ? 'awaiting_approval' : 'asked';
 	}
-	return postJson(session, base + 'feedback', {
+	await postJson(session, base + 'feedback', {
 		kind: action,
 		release_group_mbid: group,
 		artist_mbid: pick.artistId,
@@ -335,6 +340,7 @@ export async function actOnPick(
 		release_name: title,
 		made_from: origin
 	});
+	return action === 'know_it' ? 'known' : action;
 }
 export function tuneTaste(
 	session: Session,

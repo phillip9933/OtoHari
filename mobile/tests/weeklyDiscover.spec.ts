@@ -18,6 +18,7 @@ test('a weekly pick saved on Home appears in Later, and Dig further uses the ser
 	};
 	let saved = false;
 	let moreReads = 0;
+	let requestAttempts = 0;
 	let sampleReads = 0;
 	await page.addInitScript((server) => {
 		for (const [board, section] of [
@@ -95,26 +96,37 @@ test('a weekly pick saved on Home appears in Later, and Dig further uses the ser
 		}
 		if (path === 'discover/later')
 			return route.fulfill({ json: { items: saved ? [{ album }] : [], next_cursor: null } });
+		if (path === 'requests/albums') {
+			expect(request.postDataJSON()).toMatchObject({
+				album: 'City morning',
+				made_from: 'dig_further'
+			});
+			if (++requestAttempts === 1)
+				return route.fulfill({ json: { success: false, message: 'Try again' } });
+			return route.fulfill({ status: 202, json: { success: true, status: 'awaiting_approval' } });
+		}
 		if (path === 'discover/week/more') {
 			const cursor = url.searchParams.get('cursor');
-			expect(cursor).toBe(moreReads++ ? 'page/2+' : null);
-			const title = cursor ? 'City morning' : 'Blue morning';
+			expect(cursor).toBe([null, 'page/2+', 'page/3+'][moreReads++]);
+			const titles = !cursor
+				? ['Blue morning']
+				: cursor === 'page/2+'
+					? Array.from({ length: 20 }, (_, i) => (i === 10 ? 'City morning' : 'Further album ' + i))
+					: ['Last morning'];
 			return route.fulfill({
 				json: {
-					items: [
-						{
-							album: {
-								...album,
-								in_library: !cursor,
-								title,
-								musicbrainz_id: cursor
-									? '00000000-0000-4000-8000-000000000006'
-									: '00000000-0000-4000-8000-000000000005'
-							},
-							reason: { line: 'Similar listeners' }
-						}
-					],
-					next_cursor: cursor ? null : 'page/2+'
+					items: titles.map((title, i) => ({
+						album: {
+							...album,
+							in_library: !cursor,
+							title,
+							musicbrainz_id:
+								'00000000-0000-4000-8000-' +
+								String(!cursor ? 5 : cursor === 'page/2+' ? 6 + i : 26).padStart(12, '0')
+						},
+						reason: { line: 'Similar listeners' }
+					})),
+					next_cursor: !cursor ? 'page/2+' : cursor === 'page/2+' ? 'page/3+' : null
 				}
 			});
 		}
@@ -137,7 +149,25 @@ test('a weekly pick saved on Home appears in Later, and Dig further uses the ser
 	await page.getByLabel('Actions · Blue morning').click();
 	await expect(page.getByLabel('Album sample')).toHaveCount(0);
 	await page.getByRole('button', { name: 'More picks' }).click();
-	await expect(page.getByText('City morning', { exact: true })).toBeVisible();
+	const city = page
+		.locator('[data-preview-item]')
+		.filter({ has: page.getByText('City morning', { exact: true }) });
+	await city.getByLabel('Actions · City morning').click();
+	const request = city.getByRole('button', { name: 'Request album' });
+	await request.evaluate((button) => button.scrollIntoView({ block: 'center' }));
+	const top = () => city.evaluate((row) => row.getBoundingClientRect().top);
+	const originalTop = await top();
+	await request.click();
+	await expect(page.getByRole('alert').filter({ hasText: 'Try again' })).toBeAttached();
+	await expect(request).toBeInViewport();
+	await request.click();
+	await expect(city.getByText(/Awaiting approval/)).toBeInViewport();
+	await expect(request).toHaveCount(0);
+	await expect.poll(async () => Math.abs((await top()) - originalTop)).toBeLessThan(8);
+	await expect(page.getByText('Blue morning', { exact: true })).toBeAttached();
+	await page.getByRole('button', { name: 'More picks' }).click();
+	await expect(page.getByText('Last morning', { exact: true })).toBeVisible();
+	expect(moreReads).toBe(3);
 	await page.getByRole('button', { name: 'Discover', exact: true }).click();
 	await page.getByRole('button', { name: 'Browse Later' }).click();
 	const later = page.locator('[data-collection="expanded"]:visible');
