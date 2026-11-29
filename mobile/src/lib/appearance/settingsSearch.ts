@@ -15,6 +15,7 @@ const pages = {
 	interface: [appearance, 'Button style and transitions'],
 	navigation: [appearance, 'Navigation bar and start screen'],
 	playback: [playback, 'Streaming quality'],
+	queue: [playback, 'Play queue'],
 	fades: [playback, 'Track fades'],
 	sound: [playback, 'Sound'],
 	outputs: [playback, 'Cast and audio output'],
@@ -199,8 +200,7 @@ const controls: Entry[] = [
 		terms: 'EQ equalizer bass treble gain 周波数 低音 高音'
 	},
 	{
-		page: 'menu',
-		section: playback,
+		page: 'queue',
 		label: 'Autoplay when the queue ends',
 		anchor: 'queue-autoplay',
 		was: 'Queue and autoplay',

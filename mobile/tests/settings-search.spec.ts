@@ -90,9 +90,9 @@ test('former setting names point to available controls with their current breadc
 	]);
 	expect(results('キューの先読み').map((hit) => hit.anchor)).toContain('queue-read-ahead');
 	expect(results('queue and autoplay')[0]).toMatchObject({
-		page: 'menu',
+		page: 'queue',
 		anchor: 'queue-autoplay',
-		breadcrumb: ['Playback']
+		breadcrumb: ['Playback', 'Play queue']
 	});
 	expect(results('diagnostic report')[0].breadcrumb).toEqual(['App', 'Troubleshooting']);
 	expect(results('Server diagnostics')).toEqual([]);

@@ -310,7 +310,7 @@ test('seek times and lyrics settings round trip through save and custom text sur
 		showElapsed: false
 	});
 	expect(saved.find((s) => s.id === 'player-text')?.template).toBe('{artist} · {album}');
-	await button('Player settings').click();
+	await button('Now Playing layout').click();
 	d = await inspect(page, 'Custom text');
 	await d.getByLabel('Text template').fill('Edited {title}');
 	await button('Done').click();

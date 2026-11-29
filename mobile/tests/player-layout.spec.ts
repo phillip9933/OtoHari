@@ -1,5 +1,6 @@
 import { legacyRowDefaults } from '../src/lib/player/layout';
 import { chooseOption } from './fixtures/inlineChoice';
+import { openEmptyPlayerFromSettings } from './fixtures/openEmptyPlayerFromSettings';
 import { verticalSwipe } from './fixtures/verticalSwipe';
 import { touchRange } from './fixtures/touchRange';
 import { seedOfflineMusic } from './fixtures/offlineMusic';
@@ -433,8 +434,11 @@ test('the queue editor restores the album order and saves similar music for the 
 	await expect(autoplay).toBeChecked();
 	await page.getByRole('button', { name: 'Close player', exact: true }).click();
 	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	await expect(autoplay).toHaveCount(0);
+	await page.getByRole('button', { name: 'Play queue', exact: true }).click();
 	await expect(autoplay).toBeChecked();
 	await autoplay.uncheck();
+	await page.getByRole('button', { name: 'Back', exact: true }).click();
 	await page.getByRole('searchbox', { name: 'Search settings' }).fill('自動再生');
 	await page.getByRole('button', { name: 'Autoplay when the queue ends', exact: true }).click();
 	await expect(autoplay).toBeEnabled();
@@ -773,7 +777,7 @@ test('independent queue, favorite and playlist fields control the current DN tra
 	await expect(page.locator('[data-part=mini-player]')).toBeVisible();
 });
 
-test('Android Back discards a sample layout and returns to the empty player from either entry point', async ({
+test('Android Back discards a sample layout and returns to the screen that opened it', async ({
 	page
 }) => {
 	await fixture(page);
@@ -789,7 +793,8 @@ test('Android Back discards a sample layout and returns to the empty player from
 	const player = page.getByRole('region', { name: 'Now playing', exact: true });
 	await removeField(page, 'Artwork');
 	await page.keyboard.press('Escape');
-	await expect(player.getByRole('heading', { name: 'Nothing playing' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Navigation', exact: true })).toBeVisible();
+	await openEmptyPlayerFromSettings(page);
 	await player.getByRole('button', { name: 'Player settings' }).click();
 	await expect(page.getByRole('button', { name: 'Select Artwork', exact: true })).toBeVisible();
 	await page.keyboard.press('Escape');
@@ -1448,7 +1453,7 @@ test('a migrated six-column header keeps its five controls and the empty column 
 			.evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-section-id')));
 	await expect.poll(() => fields(true)).toEqual(ids.filter((id) => id !== 'player-slot-1'));
 	await b('Cancel').click();
-	await expect(page.getByRole('heading', { name: 'Nothing playing' })).toBeVisible();
+	await openEmptyPlayerFromSettings(page);
 	await expect.poll(() => fields(false)).toEqual(ids);
 	await expect(b('Open navigation menu')).toHaveCount(0);
 	await expect(b('Player menu')).toHaveCount(0);

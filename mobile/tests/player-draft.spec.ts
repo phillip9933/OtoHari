@@ -1,3 +1,4 @@
+import { openEmptyPlayerFromSettings } from './fixtures/openEmptyPlayerFromSettings';
 import { expect, test, type Page } from '@playwright/test';
 import { emptyBoardRead } from './fixtures/emptyBoardRead';
 import { localSignIn } from './fixtures/localSignIn';
@@ -58,8 +59,8 @@ test('an interrupted player edit reopens for its DN account and server until sav
 	await expect(rows).toHaveCount(initial - 1);
 	await expect(notice).toBeVisible();
 	await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-	await expect(page.locator('[data-part=now-playing]')).toBeVisible();
-	await page.getByRole('button', { name: 'Player settings', exact: true }).click();
+	await expect(page.getByRole('heading', { name: 'Navigation', exact: true })).toBeVisible();
+	await page.getByRole('button', { name: 'Now Playing layout', exact: true }).click();
 	await expect(rows).toHaveCount(initial);
 	await expect(notice).toHaveCount(0);
 
@@ -67,7 +68,7 @@ test('an interrupted player edit reopens for its DN account and server until sav
 	await edit(page);
 	await expect(notice).toBeVisible();
 	await page.getByRole('button', { name: 'Save layout', exact: true }).click();
-	await expect(page.locator('[data-part=now-playing]')).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Navigation', exact: true })).toBeVisible();
 	await edit(page);
 	await expect(rows).toHaveCount(initial - 1);
 	await expect(notice).toHaveCount(0);
@@ -138,7 +139,7 @@ test('unavailable draft storage leaves layout editing and explicit Save usable',
 	await remove(page);
 	await expect(page.getByText(/could not keep a recovery copy/)).toBeVisible();
 	await page.getByRole('button', { name: 'Save layout', exact: true }).click();
-	await expect(page.locator('[data-part=now-playing]')).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Navigation', exact: true })).toBeVisible();
 	await edit(page);
 	await expect(rows).toHaveCount(initial - 1);
 	await expect(page.getByText(/could not keep a recovery copy/)).toHaveCount(0);
@@ -198,6 +199,7 @@ test('an outstanding five-column version 1 draft survives upgrading an explicitl
 	const sample = page.locator('[data-part=sample-player]');
 	await expect(sample.getByText('Sleeve notes', { exact: true })).toBeVisible();
 	await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+	await openEmptyPlayerFromSettings(page);
 	const live = page.locator('[data-part=now-playing]');
 	await expect(live.locator('[data-part=player-header-row] [data-section-id]')).toHaveCount(5);
 	await expect(live.getByText('Sleeve notes', { exact: true })).toHaveCount(0);
@@ -328,7 +330,7 @@ test('an interrupted version 2 edit migrates with its saved grid and reopens at 
 		original
 	);
 	await page.getByRole('button', { name: 'Save layout', exact: true }).click();
-	await expect(page.locator('[data-part=now-playing]')).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Navigation', exact: true })).toBeVisible();
 	const expected = { version: 3, sections: [{ ...draft[0], grid: { x: 6, y: 14, w: 10, h: 4 } }] };
 	expect(await page.evaluate((key) => JSON.parse(localStorage.getItem(key)!), saved)).toEqual(
 		expected
@@ -336,7 +338,7 @@ test('an interrupted version 2 edit migrates with its saved grid and reopens at 
 	await edit(page);
 	await expect(page.getByText('Recovered your unsaved layout.')).toHaveCount(0);
 	await page.getByRole('button', { name: 'Save layout', exact: true }).click();
-	await expect(page.locator('[data-part=now-playing]')).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Navigation', exact: true })).toBeVisible();
 	expect(await page.evaluate((key) => JSON.parse(localStorage.getItem(key)!), saved)).toEqual(
 		expected
 	);
