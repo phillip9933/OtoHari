@@ -36,8 +36,8 @@ android {
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 36
-        if (playVersionCode.isPresent()) {
-            int candidateCode = playVersionCode.get().toInteger()
+        if (playBuild) {
+            int candidateCode = playVersionCode.getOrElse('37').toInteger()
             if (candidateCode <= versionCode || candidateCode > 2100000000) {
                 throw new GradleException('The Play version code must exceed the source code and fit Play limits.')
             }

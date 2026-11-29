@@ -83,7 +83,9 @@ const keywords: Partial<Record<Page, string>> = {
 	editions: 'preferred edition deluxe avoid 版 優先',
 	updates: 'github stable beta APK 自動更新 ベータ',
 	language: 'English Japanese 日本語 英語 言語 system locale',
-	about: 'version connected server バージョン'
+	about: playBuild
+		? 'version connected server request account deletion delete privacy バージョン アカウント 削除'
+		: 'version connected server バージョン'
 };
 const formerNames: Partial<Record<Page, string>> = {
 	home: 'Edit Home layout',

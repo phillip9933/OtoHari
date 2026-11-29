@@ -17,7 +17,7 @@ cd android
 python3 ../scripts/verify-play-bundle.py app/build/outputs/bundle/release/app-release.aab play-dependencies.txt
 ```
 
-The current candidate is **OtoHari 0.9.2**. The public Android 0.9.2 GitHub APK uses version code 36; the unsigned validation bundle also uses code 36 unless a Play code is explicitly supplied. To make the Play release newer than existing code 36, code 37 is the first candidate only if it exceeds all previously published sideload and uploaded Play codes.
+The Google Play closed-test candidate is **OtoHari 0.9.2 (37)**. The direct Android 0.9.2 APK uses version code 36. Confirm the proposed Play code is unused in App Bundle Explorer before upload. A later Play candidate can override it with `-Potohari.playVersionCode=<unused higher code>`.
 
 This is an unsigned validation bundle. Preserve package ID `app.droppedneedle.mobile` and coordinate version codes with direct releases and the highest used Play code. After checking Console history, add `-Potohari.playVersionCode=<unused higher code>` and sign the final bundle using the registered **upload** key outside Git. Compare Play’s **app signing** certificate to the current direct APK signer if migration without uninstall is intended. Before publication run bundletool validation, verify Play-generated APKs and 16 KB compatibility, and smoke-test on a clean device plus a disposable-data same-signature upgrade where applicable. Verify direct mode separately; it must still build and keep its established updater and feed.
 

@@ -23,6 +23,7 @@
 	import {
 		ChevronLeft,
 		ChevronRight,
+		ExternalLink,
 		House,
 		LibraryBig,
 		Compass,
@@ -52,7 +53,13 @@
 	import ServerSections from './ServerSections.svelte';
 	import pkg from '../../../package.json';
 	import playPrivacy from '../../../PRIVACY-PLAY.md?raw';
-	const playPrivacyParagraphs = playBuild ? playPrivacy.trim().split(/\n\s*\n/).slice(1) : [];
+	const playPrivacyUrl = 'https://github.com/phillip9933/OtoHari/blob/main/mobile/PRIVACY-PLAY.md';
+	const playPrivacyParagraphs = playBuild
+		? playPrivacy
+				.trim()
+				.split(/\n\s*\n/)
+				.slice(1)
+		: [];
 	let {
 		session,
 		onnavigate,
@@ -238,6 +245,18 @@
 	>
 {/snippet}
 
+{#snippet accountDeletionLink()}
+	<a
+		class="settings-entry"
+		href={playPrivacyUrl + '#request-account-deletion'}
+		target="_blank"
+		rel="noopener noreferrer"
+	>
+		<UserRound size={19} /><span>{tr('Request account deletion', 'アカウントの削除を依頼')}</span
+		><ExternalLink size={16} />
+	</a>
+{/snippet}
+
 {#snippet link(id: Exclude<Page, 'menu'>, Icon: typeof House)}
 	<button class="settings-entry" data-screen-link onclick={() => open(id)}>
 		<Icon size={19} /><span
@@ -349,6 +368,7 @@
 					{@render groupHeading('Account')}
 					<div class="settings-list" data-surface="panel">
 						{@render link('account', UserRound)}
+						{#if playBuild}{@render accountDeletionLink()}{/if}
 						{@render link('content', SlidersHorizontal)}
 						{#if nativeOffline && session.userId}{@render link('history', ListMusic)}{/if}
 					</div>
@@ -440,14 +460,16 @@
 				{:else if page === 'about'}
 					<p>{uiText('OtoHari is an unofficial music player for DroppedNeedle.')}</p>
 					{#if playBuild}
+						{@render accountDeletionLink()}
 						<details>
 							<summary>{tr('Privacy policy', 'プライバシーポリシー')}</summary>
 							<p>
-								<a
-									href="https://github.com/phillip9933/OtoHari/blob/main/mobile/PRIVACY-PLAY.md"
-									target="_blank"
-									rel="noopener noreferrer"
-								>{tr('Read the privacy policy online', 'プライバシーポリシーをオンラインで読む')}</a>
+								<a href={playPrivacyUrl} target="_blank" rel="noopener noreferrer"
+									>{tr(
+										'Read the privacy policy online',
+										'プライバシーポリシーをオンラインで読む'
+									)}</a
+								>
 							</p>
 							{#each playPrivacyParagraphs as paragraph (paragraph)}
 								{#if paragraph.startsWith('## ')}<h3>{paragraph.slice(3)}</h3>
