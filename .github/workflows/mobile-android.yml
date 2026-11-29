@@ -32,6 +32,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Install the Android NDK for the ALAC decoder
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358"'
       - run: pnpm install --frozen-lockfile
       - name: Verify the Android release tag
         if: github.ref_type == 'tag'
@@ -71,6 +73,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Install the Android NDK for the ALAC decoder
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358"'
       - run: pnpm install --frozen-lockfile
       - run: node --test scripts/play-distribution.test.mjs
       - run: pnpm check && pnpm build --mode play && pnpm exec cap sync android
