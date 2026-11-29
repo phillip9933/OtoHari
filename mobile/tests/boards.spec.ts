@@ -63,55 +63,45 @@ async function addToHome(page: Page, label: string) {
 	await button(page, 'Add ' + label).click();
 	await save(page);
 }
-test('web visibility hides a placed Home shelf and re-enabling it preserves other DN preferences', async ({
+test('a listener can change a previously hidden shelf on this device independently of the web', async ({
 	page
 }) => {
 	await fixture(page);
-	let enabled = false;
-	let newSection = false;
-	const requests: unknown[] = [];
-	const row = (key: string, visible: boolean) => ({
-		key,
-		enabled: visible,
-		available: true,
-		title: key,
-		turned_off: false
-	});
+	let webVisible = false;
+	const writes: string[] = [];
 	await page.route(server + '/api/v3/me/section-prefs', async (route) => {
-		if (route.request().method() === 'PUT') {
-			const body = route.request().postDataJSON();
-			requests.push(body);
-			enabled = body.sections.find((r: { key: string }) => r.key === 'recently_added').enabled;
-		}
+		if (route.request().method() !== 'GET') writes.push(route.request().method());
 		await route.fulfill({
 			json: {
 				pages: {
-					home: [row('recently_added', enabled), ...(newSection ? [row('web_only', false)] : [])]
+					home: [{ key: 'recently_added', enabled: webVisible, available: true }],
+					discover: []
 				}
 			}
 		});
 	});
 	await page.goto('/');
 	await login(page);
-	await expect(button(page, 'Browse Recently added')).toHaveCount(0);
 	await edit(page, 'Home');
-	await page.getByLabel('Show on mobile and web · Recently added').check();
-	newSection = true;
+	await button(page, 'Customize Recently added').click();
+	const visible = page.getByLabel('Show on this device');
+	await expect(visible).not.toBeChecked();
+	await visible.check();
 	await save(page);
 	await expect(button(page, 'Browse Recently added')).toBeVisible();
-	expect(requests).toEqual([
-		{
-			page: 'home',
-			sections: [
-				{ key: 'recently_added', enabled: true },
-				{ key: 'web_only', enabled: false }
-			]
-		}
-	]);
-	enabled = false;
-	await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+	await edit(page, 'Home');
+	await button(page, 'Customize Recently added').click();
+	await visible.uncheck();
+	await save(page);
+	webVisible = true;
+	await button(page, 'Discover').click();
+	await button(page, 'Home').click();
 	await expect(button(page, 'Browse Recently added')).toHaveCount(0);
 	await expect(button(page, 'Browse Top picks for you')).toBeVisible();
+	await edit(page, 'Home');
+	await button(page, 'Customize Recently added').click();
+	await expect(visible).not.toBeChecked();
+	expect(writes).toEqual([]);
 });
 test('a listener arranges sections independently and keeps the layout after signing in again', async ({
 	page

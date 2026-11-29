@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { tr, uiText } from '../i18n';
-	import { knownStockDiscover, stockDiscover } from '../catalog/discoverVersion';
+	import { knownStockDiscover } from '../catalog/discoverVersion';
+	import { prepareBoardLayout } from './sectionVisibility';
 	import { onMount } from 'svelte';
 	import type { Session } from '../connection';
 	import { saveCollectionEdits, type CollectionEdits } from '../catalog/browsePreferences';
@@ -32,7 +33,9 @@
 		try {
 			const id = await accountId(session);
 			if (board === 'home' || board === 'discover') {
-				stock = await stockDiscover(session).catch(() => knownStockDiscover(session.serverUrl));
+				stock = await prepareBoardLayout(session, id, board).catch(() =>
+					knownStockDiscover(session.serverUrl)
+				);
 			}
 			owner = id;
 			if (board !== 'player') filters = savedSections(session.serverUrl, owner);
