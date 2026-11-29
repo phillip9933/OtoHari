@@ -43,15 +43,15 @@ android {
         applicationId "app.droppedneedle.mobile"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 38
+        versionCode 40
         if (playBuild) {
-            int candidateCode = playVersionCode.getOrElse('39').toInteger()
+            int candidateCode = playVersionCode.getOrElse('41').toInteger()
             if (candidateCode <= versionCode || candidateCode > 2100000000) {
                 throw new GradleException('The Play version code must exceed the source code and fit Play limits.')
             }
             versionCode candidateCode
         }
-        versionName "1.0.0"
+        versionName "1.0.1"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
