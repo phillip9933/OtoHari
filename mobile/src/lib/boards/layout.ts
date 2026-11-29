@@ -3,6 +3,8 @@ import { isFilteredSection, libraryFilter, type FilterSection } from './filtered
 import { boardDisplay, type BoardDisplay } from './display';
 import { getJson, type Session } from '../connection';
 import { discoveryWidgets, defaultDiscoveryWidgets } from '../catalog/discoveryWidgets';
+import { knownStockDiscover } from '../catalog/discoverVersion';
+import { migratedDiscoverId, stockDefaults, supportedDiscoverId } from './discoverLayout';
 import { libraryWidgets } from '../catalog/libraryWidgets';
 import {
 	defaultGridLayout,
@@ -70,9 +72,11 @@ const widgets: readonly { id: string; label: string }[] = [
 	...playerFields
 ];
 
-export function available(board: LayoutTarget) {
-	return widgets.filter((w) =>
-		board === 'home' ? !w.id.startsWith('player-') : w.id.startsWith(board + '-')
+export function available(board: LayoutTarget, stock = false) {
+	return widgets.filter(
+		(w) =>
+			supportedDiscoverId(w.id, stock) &&
+			(board === 'home' ? !w.id.startsWith('player-') : w.id.startsWith(board + '-'))
 	);
 }
 
@@ -89,14 +93,20 @@ export function sectionTitle(section: Section) {
 	);
 }
 
-export function defaults(board: LayoutTarget): Section[] {
+export function defaults(board: LayoutTarget, stock = false): Section[] {
 	if (board === 'player') return defaultGridLayout();
 	const ids =
 		board === 'home'
-			? ['library-recently-added', 'library-recently-played', 'discover-top_picks']
+			? [
+					'library-recently-added',
+					'library-recently-played',
+					stock ? 'discover-weekly_set' : 'discover-top_picks'
+				]
 			: board === 'library'
 				? libraryWidgets.filter((w) => w.id !== 'library-genres').map((w) => w.id)
-				: defaultDiscoveryWidgets;
+				: stock
+					? stockDefaults
+					: defaultDiscoveryWidgets;
 	return ids.map((id) => ({
 		id,
 		title: '',
@@ -175,27 +185,31 @@ export function hasSavedPlayerLayout(server: string, user: string) {
 	return localStorage.getItem(key(server, user, 'player')) !== null;
 }
 export function loadLayout(server: string, user: string, board: LayoutTarget): Section[] {
+	const stock = (board === 'home' || board === 'discover') && knownStockDiscover(server);
 	const boards = board === 'player' ? null : readBoards(server, user);
 	let legacyPlayerGrid = false;
 	let entries: unknown = board === 'player' ? null : boards?.layouts[board];
 	if (!Array.isArray(entries)) {
 		const raw = localStorage.getItem(key(server, user, board));
-		if (raw === null) return defaults(board);
+		if (raw === null) return defaults(board, stock);
 		try {
 			const stored = JSON.parse(raw);
 			legacyPlayerGrid = board === 'player' && Array.isArray(stored);
 			entries =
 				board === 'player' && stored?.version === PLAYER_GRID_VERSION ? stored.sections : stored;
 		} catch {
-			return defaults(board);
+			return defaults(board, stock);
 		}
 	}
-	if (!Array.isArray(entries)) return defaults(board);
-	const allowed = new Set(available(board).map((w) => w.id));
+	if (!Array.isArray(entries)) return defaults(board, stock);
+	const allowed = new Set(available(board, stock).map((w) => w.id));
 	const sections: Section[] = [];
 	const seen = new Set<string>();
-	for (const item of entries) {
-		if (!item || typeof item.id !== 'string' || seen.has(item.id)) continue;
+	for (const entry of entries) {
+		if (!entry || typeof entry.id !== 'string') continue;
+		const id = stock ? migratedDiscoverId(entry.id) : entry.id;
+		if (!id || seen.has(id)) continue;
+		const item = id === entry.id ? entry : { ...entry, id };
 		const filter =
 			board === 'home' || board === 'library'
 				? boards?.filters.find((f) => f.id === item.id)

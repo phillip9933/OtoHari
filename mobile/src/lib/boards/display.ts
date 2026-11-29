@@ -16,7 +16,7 @@ export function boardDisplay(
 ): BoardDisplay {
 	const covers =
 		kind === 'albums' ||
-		/albums|recently-added|top_picks|discover_queue|releases|rediscover|anniversaries|essentials|because_you_listen_to/.test(
+		/albums|recently-added|weekly_set|past_weeks|from_your_shelves|gaps_in_your_artists|new_from_your_artists|top_picks|discover_queue|releases|rediscover|anniversaries|essentials|because_you_listen_to/.test(
 			id
 		);
 	return {

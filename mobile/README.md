@@ -42,13 +42,19 @@ The Settings menu opens with navigation shortcuts. Below them, search for a cont
 
 Open **Settings → Appearance & layout** and choose Home, Library, Discover, or Now Playing. Each screen has its own saved layout. **Restore default layout** loads a fresh draft, **Save layout** applies it, and **Cancel** discards it.
 
-By default, Home opens after sign-in and Offline music opens when the phone is disconnected or set to offline-only playback. On Home, combine Library and Discover sections, such as recently added albums, recently played songs, Top picks for you, or genres. In a screen’s editor, add or remove a section and use the arrows to reorder it. The sliders beside a section control its preview and display.
+By default, Home opens after sign-in and Offline music opens when the phone is disconnected or set to offline-only playback. On Home, combine Library and Discover sections, such as recently added albums, recently played songs, This week, or genres. In a screen’s editor, add or remove a section and use the arrows to reorder it. The sliders beside a section control its preview and display.
 
-Each section can show its contents directly on the screen. Choose **List** or **Grid** and set **Columns** from one to six. Items divide the available width evenly, including on phones. **Row density** sets the spacing and **Preview rows** sets how many rows appear inline. For example, Top picks can show two rows of six covers while Recently played uses one song per row. Tap an item to open it, or tap the section heading to browse the full collection with its filters and actions. Recently added and Recently played keep the preview visible while the full list refreshes. Going back restores your place in the feed.
+Each section can show its contents directly on the screen. Choose **List** or **Grid** and set **Columns** from one to six. Items divide the available width evenly, including on phones. **Row density** sets the spacing and **Preview rows** sets how many rows appear inline. For example, weekly picks can show two rows of six covers while Recently played uses one song per row. Tap an item to open it, or tap the section heading to browse the full collection with its filters and actions. Recently added and Recently played keep the preview visible while the full list refreshes. Going back restores your place in the feed.
 
 Library shelves also work with music saved on this device. Add **Library genres** to Home or Library for a genre shelf. Saved song filters use local track details, and album or artist rules use matches DN has already confirmed. Recently added uses DN’s addition dates when available. Recently played and Discover recommendations need a connection.
 
 Under **Radio stations**, tap a station to see its albums and tracks. **Play station** builds a playable queue from the music in your DN library.
+
+On DN 3.2, **This week** shows your weekly set. Open it to explore more picks or save albums for **Later**. **Past weeks**, **Your taste**, and **What you told Discover** are available in the Home and Discover layout editors. **Daily mixes** play the tracks your library holds and let you open the other albums.
+
+Add **By ear** to find tracks that sound like one in your library. Choose a track, compare its sound, or start a station and steer it with **More like this** and **Not this**. Enable sound analysis in DN’s web settings under **Library**. The server analyses the files in the background.
+
+**Refresh recommendations** reads the latest Discover data on DN 3.2; the server rebuilds it automatically. On DN 3.1, it requests a rebuild. When a server upgrades, matching shelves take their old positions on Home and Discover.
 
 Open **Discover → Mix Builder** to build a mix from up to eight artists or up to eight albums. Give it a name to save the recipe and play a fresh selection from your DN library. Use **Pin to Home** on a mix, station, playlist, smart playlist, genre, artist, album or track. On Home, **Arrange pins** changes their order or removes one. Pins belong to the signed-in account on this device. You can play the tracks available on the phone when offline. Android Auto also shows supported Home pins in the same order.
 

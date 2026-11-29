@@ -17,6 +17,11 @@
 	import RadioGuide from './RadioGuide.svelte';
 	import DiscoverDeck from './DiscoverDeck.svelte';
 	import DiscoverGenres from './DiscoverGenres.svelte';
+	import DiscoverMixes from './DiscoverMixes.svelte';
+	import DiscoverReleases from './DiscoverReleases.svelte';
+	import ByEar from './ByEar.svelte';
+	import WeeklyDiscover from './WeeklyDiscover.svelte';
+	import { isWeeklyDiscover } from './weeklyDiscover';
 	let {
 		id,
 		display,
@@ -26,7 +31,8 @@
 		ongenre,
 		onplay,
 		expanded = false,
-		active = true
+		active = true,
+		refreshRevision = 0
 	}: {
 		id: string;
 		session: Session;
@@ -36,6 +42,7 @@
 		onartist: (a: DiscoverArtistRef) => void;
 		onplay: OnPlay;
 		active?: boolean;
+		refreshRevision?: number;
 		expanded?: boolean;
 		onexpand: () => void;
 	} = $props();
@@ -83,7 +90,8 @@
 			choice = selectedPlaylist,
 			capacity = previewCapacity;
 		void retry;
-		if (!active) return;
+		void refreshRevision;
+		if (!active || isWeeklyDiscover(key)) return;
 		let current = true,
 			timer: ReturnType<typeof setTimeout>,
 			checks = 0;
@@ -154,8 +162,21 @@
 				></InlineChoice
 			></label
 		>{/if}
-	{#if busy}<p role="status">{uiText('Loading…')}</p>{:else if error}<p role="alert">{error}</p>
+	{#if error && !isWeeklyDiscover(id)}<p role="alert">{error}</p>
 		<button class="text-button" onclick={() => retry++}>{uiText('Try again')}</button>
+	{/if}
+	{#if isWeeklyDiscover(id)}
+		<WeeklyDiscover
+			{session}
+			{id}
+			{display}
+			{expanded}
+			{active}
+			{refreshRevision}
+			{onopen}
+			{onartist}
+		/>
+	{:else if busy && !data}<p role="status">{uiText('Loading…')}</p>
 	{:else if data}
 		{#if expanded && active && (id === 'discover-concerts' || id === 'discover-releases')}
 			{#key session.serverUrl + ':' + session.userId + ':' + id}<FollowingUpdates
@@ -177,7 +198,13 @@
 				>
 			{:else}<p>{uiText('Create a playlist in your library to get suggestions for it.')}</p>{/if}
 		{/if}
-		{#if expanded && data.cards}{#key [session.serverUrl, session.userId, id].join('|')}<DiscoverDeck
+		{#if data.bench}
+			<ByEar {session} bench={data.bench} {display} {active} {refreshRevision} {onplay} />
+		{:else if data.mixes}
+			{#key session}<DiscoverMixes {session} mixes={data.mixes} {display} {onplay} {onopen} />{/key}
+		{:else if expanded && id === 'discover-new_from_your_artists' && !data.notice}
+			{#if active}<DiscoverReleases {session} {display} {onopen} {refreshRevision} />{/if}
+		{:else if expanded && data.cards}{#key [session.serverUrl, session.userId, id].join('|')}<DiscoverDeck
 					{session}
 					{active}
 					cards={data.cards}
@@ -213,7 +240,7 @@
 				{ongenre}
 				onplaysong={playSong}
 			/>{/if}
-		{#if !data.notice && !hasRows && !(expanded && data.cards) && !data.playlists && !(genreWidget && expanded)}<p
+		{#if !data.notice && !data.bench && !data.mixes?.length && !(expanded && id === 'discover-new_from_your_artists') && !hasRows && !(expanded && data.cards) && !data.playlists && !(genreWidget && expanded)}<p
 			>
 				{empty[id] ?? uiText('No items for this section yet.')}
 			</p>{/if}

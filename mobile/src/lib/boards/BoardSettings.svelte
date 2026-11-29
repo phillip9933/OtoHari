@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { tr, uiText } from '../i18n';
+	import { knownStockDiscover, stockDiscover } from '../catalog/discoverVersion';
 	import { onMount } from 'svelte';
 	import type { Session } from '../connection';
 	import { saveCollectionEdits, type CollectionEdits } from '../catalog/browsePreferences';
@@ -17,6 +18,7 @@
 	import LayoutEditor from './LayoutEditor.svelte';
 	let { board, session, onback }: { board: LayoutTarget; session: Session; onback: () => void } =
 		$props();
+	let stock = $state(false);
 	let needsStarter = $state(false);
 	let filters = $state<FilterSection[]>([]);
 	let recovery = $state.raw<PlayerDraft>();
@@ -28,7 +30,11 @@
 		error = '';
 		needsStarter = false;
 		try {
-			owner = await accountId(session);
+			const id = await accountId(session);
+			if (board === 'home' || board === 'discover') {
+				stock = await stockDiscover(session).catch(() => knownStockDiscover(session.serverUrl));
+			}
+			owner = id;
 			if (board !== 'player') filters = savedSections(session.serverUrl, owner);
 			sections = loadLayout(session.serverUrl, owner, board);
 			if (board === 'player')
@@ -72,5 +78,5 @@
 {:else if board === 'player' && recovery}
 	<PlayerComposer {recovery} {onback} onsave={persist} />
 {:else if board !== 'player' && owner}
-	<LayoutEditor {board} session={listener} {sections} {filters} {onback} onsave={save} />
+	<LayoutEditor {board} {stock} session={listener} {sections} {filters} {onback} onsave={save} />
 {:else}<p role="status">{uiText('Loading layout…')}</p>{/if}

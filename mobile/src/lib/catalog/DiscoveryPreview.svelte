@@ -59,7 +59,12 @@
 				slots.push({
 					title: a.title,
 					subtitle: a.artist,
-					detail: reasons.get(a.localId || a.group) || detail,
+					detail: [
+						reasons.get(a.localId || a.group) || shelf.albumNotes?.get(a.localId || a.group || ''),
+						detail
+					]
+						.filter(Boolean)
+						.join(' · '),
 					art: a.art,
 					seed: a.group || a.localId || a.title,
 					part: 'album-card',
