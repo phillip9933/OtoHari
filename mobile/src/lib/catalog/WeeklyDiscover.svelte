@@ -48,7 +48,7 @@
 		refreshRevision?: number;
 	} = $props();
 	let page = $state.raw<WeeklyPage>();
-	let further = $state.raw<WeeklyPage>();
+	let further = $state<WeeklyPage>();
 	let readError = $state('');
 	let actionError = $state('');
 	let pageError = $state('');
@@ -57,6 +57,7 @@
 	let loadingMore = $state(false);
 	let revision = $state(0);
 	let owner: AbortController | undefined;
+	let lastRefresh: number | undefined;
 	let lastId: string | undefined, lastSession: Session | undefined;
 	const emptyLabels: Record<string, string> = {
 		'discover-weekly_set': 'No weekly picks yet.',
@@ -79,20 +80,27 @@
 	$effect(() => {
 		const section = id,
 			account = session;
-		void refreshRevision;
+		const refresh = refreshRevision;
 		void revision;
-		if (!active) return;
+		if (!active) {
+			further = undefined;
+			return;
+		}
 		const controller = new AbortController();
 		owner = controller;
 		readError = pageError = actionError = '';
 		loadingMore = false;
+		// Feedback refreshes the weekly summary without collapsing the open Dig further list.
+		if (section !== lastId || account !== lastSession || refresh !== lastRefresh) {
+			further = undefined;
+			lastRefresh = refresh;
+		}
 		if (section !== lastId || account !== lastSession) {
 			page = undefined;
 			sampleKey = '';
 			lastId = section;
 			lastSession = account;
 		}
-		further = undefined;
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		let checks = 0;
 		async function read() {
@@ -191,7 +199,13 @@
 	}
 	function answer(pick: PickRow, action: PickAction, more: boolean) {
 		const origin = more ? 'dig_further' : id === 'discover-later' ? 'later' : 'weekly_set';
-		void write(() => actOnPick(session, pick, action, origin));
+		void write(async () => {
+			const state = await actOnPick(session, pick, action, origin);
+			if (more) {
+				pick.state = state;
+				if (action === 'keep') pick.album.requested = true;
+			}
+		});
 	}
 </script>
 
@@ -361,8 +375,9 @@
 {#if readError}
 	<p role="alert">{readError}</p>
 	<button class="secondary" onclick={() => revision++}>{uiText('Retry')}</button>
-{:else if !page}
-	<p class="muted" role="status">{uiText('Loading…')}</p>
+{/if}
+{#if !page}
+	{#if !readError}<p class="muted" role="status">{uiText('Loading…')}</p>{/if}
 {:else}
 	{#if page.note}<p class="muted">{uiText(page.note)}</p>{/if}
 	{#if page.shortLine}<p class="muted">{page.shortLine}</p>{/if}
