@@ -51,7 +51,7 @@ test('a weekly pick saved on Home appears in Later, and Dig further uses the ser
 				json: {
 					status: 'ready',
 					set: {
-						next_set_at: 1800000000,
+						next_set_at: Date.UTC(2027, 0, 15, 12),
 						picks: [
 							{
 								album,
@@ -123,6 +123,7 @@ test('a weekly pick saved on Home appears in Later, and Dig further uses the ser
 	});
 	await localSignIn(page, server);
 	await page.getByRole('button', { name: 'Browse This week' }).click();
+	await expect(page.getByRole('paragraph').filter({ hasText: 'Next set' })).toContainText('2027');
 	await page.getByLabel('Actions · June rain').click();
 	await page.getByRole('button', { name: 'Save for later' }).click();
 	await expect(page.getByRole('button', { name: 'Remove from Later' })).toBeVisible();

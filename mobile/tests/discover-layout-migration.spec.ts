@@ -17,7 +17,13 @@ test('stock Discover upgrades saved placements in order and refreshes through th
 		localStorage.setItem(
 			'dn.mobile.boards.v2.' + JSON.stringify([server, 'listener']),
 			JSON.stringify({
-				layouts: { home, discover: [{ id: 'discover-discover_queue', preview: false }] },
+				layouts: {
+					home,
+					discover: [
+						{ id: 'discover-discover_queue', preview: false },
+						{ id: 'discover-sound_bench', preview: true }
+					]
+				},
 				filters: []
 			})
 		);
@@ -30,7 +36,13 @@ test('stock Discover upgrades saved placements in order and refreshes through th
 		if (path === '/me') return json({ id: 'listener', display_name: 'Listener' });
 		if (path === '/me/section-prefs')
 			return json({
-				pages: { home: [], discover: [{ key: 'weekly_set', enabled: true, available: true }] }
+				pages: {
+					home: [],
+					discover: [
+						{ key: 'weekly_set', enabled: true, available: true },
+						{ key: 'sound_bench', enabled: true, available: true }
+					]
+				}
 			});
 		if (path.startsWith('/discover')) calls.push(route.request().method() + ' ' + path);
 		if (await emptyBoardRead(route)) return;
@@ -45,6 +57,9 @@ test('stock Discover upgrades saved placements in order and refreshes through th
 	await expect(home.first()).toHaveClass(/shortcut/);
 	await page.getByRole('button', { name: 'Discover', exact: true }).click();
 	await expect(page.getByRole('button', { name: 'Browse This week' })).toBeVisible();
+	await expect(
+		page.getByText('By ear becomes available when DN has analysed tracks in your library.')
+	).toBeVisible();
 	calls.length = 0;
 	await page.getByRole('button', { name: 'Refresh recommendations' }).click();
 	await expect(page.getByText('Recommendations refreshed.')).toBeVisible();
