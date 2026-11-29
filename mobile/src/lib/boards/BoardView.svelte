@@ -1,12 +1,7 @@
 <script lang="ts">
 	import { uiText, tr } from '../i18n';
 	import { onMount } from 'svelte';
-	import {
-		getVisibility,
-		sharedSection,
-		visibilityEvent,
-		type SectionPrefs
-	} from './sectionVisibility';
+	import { prepareBoardLayout } from './sectionVisibility';
 	import { revealScreen } from '../appearance/interface';
 	import {
 		ArrowLeft,
@@ -75,50 +70,21 @@
 	let owner = $state(''),
 		sections = $state<Section[]>([]),
 		error = $state('');
-	let visibility = $state.raw<SectionPrefs>();
-	const visibleSections = $derived(
-		sections.filter(
-			(item) =>
-				board === 'library' || sharedSection(visibility?.pages[board], item.id)?.enabled !== false
-		)
-	);
+	const visibleSections = $derived(sections.filter((item) => !item.hidden));
 	$effect(() => {
-		const account = session;
-		visibility = undefined;
-		if (!active || board === 'library' || !source.ready || source.useDevice) return;
-		let request: AbortController | undefined;
-		function refresh() {
-			if (document.visibilityState === 'hidden' || !navigator.onLine) return;
-			request?.abort();
-			const job = new AbortController();
-			request = job;
-			void getVisibility(account, job.signal)
-				.then((prefs) => {
-					if (job.signal.aborted) return;
-					visibility = prefs;
-					if (owner) sections = loadLayout(account.serverUrl, owner, board);
-				})
-				.catch(() => {
-					/* Older servers and offline devices use their saved layout. */
-				});
-		}
-		function saved(event: Event) {
-			const d = (event as CustomEvent<{ session: Session; prefs: SectionPrefs }>).detail;
-			if (account.serverUrl === d.session.serverUrl && account.token === d.session.token) {
-				request?.abort();
-				visibility = d.prefs;
-			}
-		}
-		refresh();
-		window.addEventListener(visibilityEvent, saved);
-		window.addEventListener('online', refresh);
-		document.addEventListener('visibilitychange', refresh);
-		return () => {
-			request?.abort();
-			window.removeEventListener(visibilityEvent, saved);
-			window.removeEventListener('online', refresh);
-			document.removeEventListener('visibilitychange', refresh);
-		};
+		if (!active || !owner || board === 'library' || !source.ready || source.useDevice) return;
+		const request = new AbortController();
+		const page = board,
+			account = session,
+			user = owner;
+		void prepareBoardLayout(account, user, page, request.signal)
+			.then(() => {
+				if (!request.signal.aborted) sections = loadLayout(account.serverUrl, user, page);
+			})
+			.catch(() => {
+				/* Older servers and offline devices use their saved layout. */
+			});
+		return () => request.abort();
 	});
 	let newFilter = $state<Partial<LibraryFilter> | null>(null);
 	function createFilter(value: FilterSection) {

@@ -27,6 +27,7 @@ import {
 export type Board = 'home' | 'library' | 'discover';
 export type LayoutTarget = Board | 'player';
 export type Section = {
+	hidden?: boolean;
 	grid?: GridRect;
 	iconMode?: 'fixed' | 'fill';
 	id: string;
@@ -142,6 +143,7 @@ function boardsKey(server: string, user: string) {
 	return 'dn.mobile.boards.v2.' + JSON.stringify([server, user]);
 }
 type BoardStore = {
+	initialHidden?: Partial<Record<Board, string[]>>;
 	layouts: Partial<Record<Board, unknown[]>>;
 	filters: FilterSection[];
 };
@@ -158,6 +160,7 @@ function readBoards(server: string, user: string): BoardStore {
 			return empty;
 		return {
 			layouts: data.layouts,
+			initialHidden: data.initialHidden,
 			filters: data.filters
 				.filter(
 					(f: FilterSection) =>
@@ -181,27 +184,50 @@ export function savedSections(server: string, user: string) {
 	return readBoards(server, user).filters;
 }
 
+type SharedBoard = Extract<Board, 'home' | 'discover'>;
+
+export function hasDeviceVisibility(server: string, user: string, board: SharedBoard) {
+	return Array.isArray(readBoards(server, user).initialHidden?.[board]);
+}
+
+export function inheritVisibility(
+	server: string,
+	user: string,
+	board: SharedBoard,
+	hidden: string[]
+) {
+	const state = readBoards(server, user);
+	// An editor may have saved while the one-time read was in flight.
+	if (Array.isArray(state.initialHidden?.[board])) return;
+	state.initialHidden = { ...state.initialHidden, [board]: hidden };
+	localStorage.setItem(boardsKey(server, user), JSON.stringify(state));
+}
+
 export function hasSavedPlayerLayout(server: string, user: string) {
 	return localStorage.getItem(key(server, user, 'player')) !== null;
 }
 export function loadLayout(server: string, user: string, board: LayoutTarget): Section[] {
 	const stock = (board === 'home' || board === 'discover') && knownStockDiscover(server);
 	const boards = board === 'player' ? null : readBoards(server, user);
+	const hidden = board !== 'player' ? boards?.initialHidden?.[board] : undefined;
+	const inherited = new Set(Array.isArray(hidden) ? hidden : []);
+	const starter = () =>
+		defaults(board, stock).map((s) => (inherited.has(s.id) ? { ...s, hidden: true } : s));
 	let legacyPlayerGrid = false;
 	let entries: unknown = board === 'player' ? null : boards?.layouts[board];
 	if (!Array.isArray(entries)) {
 		const raw = localStorage.getItem(key(server, user, board));
-		if (raw === null) return defaults(board, stock);
+		if (raw === null) return starter();
 		try {
 			const stored = JSON.parse(raw);
 			legacyPlayerGrid = board === 'player' && Array.isArray(stored);
 			entries =
 				board === 'player' && stored?.version === PLAYER_GRID_VERSION ? stored.sections : stored;
 		} catch {
-			return defaults(board, stock);
+			return starter();
 		}
 	}
-	if (!Array.isArray(entries)) return defaults(board, stock);
+	if (!Array.isArray(entries)) return starter();
 	const allowed = new Set(available(board, stock).map((w) => w.id));
 	const sections: Section[] = [];
 	const seen = new Set<string>();
@@ -231,6 +257,9 @@ export function loadLayout(server: string, user: string, board: LayoutTarget): S
 			id: item.id,
 			title: typeof item.title === 'string' ? item.title.trim().slice(0, 64) : '',
 			...(filter ? { filter } : {}),
+			...(board !== 'player' && (item.hidden === true || inherited.has(item.id))
+				? { hidden: true }
+				: {}),
 			preview: item.preview !== false
 		};
 		if (board === 'player') {
@@ -292,6 +321,7 @@ export function saveLayout(
 	} else {
 		const state = readBoards(server, user);
 		state.layouts[board] = layout;
+		state.initialHidden = { ...state.initialHidden, [board]: [] };
 		if (edits) {
 			// An open layout editor may predate changes to another saved section in another tab.
 			const previous = new Map(edits.before.map((f) => [f.id, JSON.stringify(f)]));

@@ -1,13 +1,17 @@
 import type { components } from '../../../../frontend/src/lib/api/v3/openapi';
 import { getJson, putJson, type Session } from '../connection';
 import { forgetDiscoveryPage } from '../catalog/discoveryWidgets';
-import { rememberDiscoverVersion } from '../catalog/discoverVersion';
+import { available, hasDeviceVisibility, inheritVisibility } from './layout';
+import {
+	knownStockDiscover,
+	rememberDiscoverVersion,
+	stockDiscover
+} from '../catalog/discoverVersion';
 import { tr } from '../i18n';
 
 type Schema = components['schemas'];
 export type SectionPrefs = Schema['SectionPrefsResponse'];
 export type SectionPage = Schema['SectionPage'];
-export const visibilityEvent = 'dn-section-visibility';
 const endpoint = '/api/v3/me/section-prefs';
 
 // Only map the same section on the same page. A Discover shelf pinned to Home
@@ -18,7 +22,7 @@ const homeLibrary: Record<string, string> = {
 	'library-albums': 'library_albums',
 	'library-artists': 'library_artists'
 };
-export function sharedSection(rows: Schema['SectionPrefItem'][] | undefined, id: string) {
+function sharedSection(rows: Schema['SectionPrefItem'][] | undefined, id: string) {
 	const key = id.startsWith('discover-') ? id.slice('discover-'.length) : homeLibrary[id];
 	return key ? rows?.find((row) => row.key === key) : undefined;
 }
@@ -27,6 +31,28 @@ export async function getVisibility(session: Session, signal?: AbortSignal) {
 	rememberDiscoverVersion(session, prefs);
 	return prefs;
 }
+// Import the previously visible layout once per listener and board. Future DN
+// preference changes only govern which content the server makes available.
+export async function prepareBoardLayout(
+	session: Session,
+	user: string,
+	board: 'home' | 'discover',
+	signal?: AbortSignal
+) {
+	if (hasDeviceVisibility(session.serverUrl, user, board)) return stockDiscover(session);
+	const prefs = await getVisibility(session, signal);
+	const stock = knownStockDiscover(session.serverUrl);
+	for (const page of ['home', 'discover'] as const) {
+		const rows = prefs.pages?.[page];
+		if (!Array.isArray(rows)) continue;
+		const hidden = available(page, stock)
+			.filter((item) => sharedSection(rows, item.id)?.enabled === false)
+			.map((item) => item.id);
+		inheritVisibility(session.serverUrl, user, page, hidden);
+	}
+	return stock;
+}
+
 export async function saveVisibility(
 	session: Session,
 	page: SectionPage,
@@ -52,6 +78,5 @@ export async function saveVisibility(
 	} satisfies Schema['SectionPrefsUpdate']);
 	const merged = { pages: { ...latest.pages, ...saved.pages } };
 	forgetDiscoveryPage(session);
-	window.dispatchEvent(new CustomEvent(visibilityEvent, { detail: { session, prefs: merged } }));
 	return merged;
 }
