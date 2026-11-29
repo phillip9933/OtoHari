@@ -240,7 +240,7 @@ test('a shared player layout previews first, preserves invalid drafts and saves 
 	await importDraft();
 	expect(await page.evaluate((k) => localStorage.getItem(k), key)).toBeNull();
 	await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-	await page.getByRole('button', { name: 'Player settings', exact: true }).click();
+	await page.getByRole('button', { name: 'Now Playing layout', exact: true }).click();
 	await share.click();
 	expect(await output.inputValue()).toBe(original);
 	await importDraft();
@@ -295,7 +295,7 @@ test('layout files round trip offline through review, cancellation and an explic
 	await button('Cancel').click();
 	expect(await page.evaluate((k) => localStorage.getItem(k), key)).toBeNull();
 
-	await button('Player settings').click();
+	await button('Now Playing layout').click();
 	await share.click();
 	await expect(output).toHaveValue(original);
 	await button('Import').click();

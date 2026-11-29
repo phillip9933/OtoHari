@@ -198,7 +198,7 @@
 			focus(offset);
 			return true;
 		}
-		if (page === 'player') {
+		if (page === 'player' && initial === 'player') {
 			onplayerlayoutclose();
 			return true;
 		}
@@ -349,12 +349,12 @@
 					{@render groupHeading('Playback')}
 					<div class="settings-list" data-surface="panel">
 						{@render link('playback', Music2)}
+						{#if supportsPlayerPreferences}{@render link('queue', ListMusic)}{/if}
 						{@render link('fades', SlidersHorizontal)}
 						{#if supportsPlayerPreferences}{@render link('sound', Volume2)}{/if}
 						<Outputs settingsEntry />
 						{#if session.userId && supportsPlayerPreferences}{@render link('handoff', Disc3)}{/if}
 					</div>
-					{#if supportsPlayerPreferences}<QueueSettings {session} />{/if}
 					{#if offlineSupported}
 						{@render groupHeading('Downloads & storage')}
 						<div class="settings-list" data-surface="panel">
@@ -436,6 +436,9 @@
 						{session}
 					/>
 				{:else if page === 'playback' && session}<PlaybackSettings {session} />
+				{:else if page === 'queue' && session && supportsPlayerPreferences}<QueueSettings
+						{session}
+					/>
 				{:else if page === 'fades' && session}<FadeSettings />
 				{:else if page === 'sound' && session && supportsPlayerPreferences}<SoundSettings />
 				{:else if page === 'handoff' && session}<LinkedPlayers />

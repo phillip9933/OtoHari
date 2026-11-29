@@ -16,6 +16,7 @@ const pages = {
 	interface: [appearance, 'Button style and transitions'],
 	navigation: [appearance, 'Navigation bar and start screen'],
 	playback: [playback, 'Streaming quality'],
+	queue: [playback, 'Play queue'],
 	fades: [playback, 'Track fades'],
 	sound: [playback, 'Sound'],
 	outputs: [playback, 'Cast and audio output'],
@@ -202,8 +203,7 @@ const controls: Entry[] = [
 		terms: 'EQ equalizer bass treble gain 周波数 低音 高音'
 	},
 	{
-		page: 'menu',
-		section: playback,
+		page: 'queue',
 		label: 'Autoplay when the queue ends',
 		anchor: 'queue-autoplay',
 		was: 'Queue and autoplay',
@@ -370,8 +370,7 @@ function available(entry: Entry, access: Access) {
 		return false;
 	if (page === 'updates' && (!access.android || playBuild)) return false;
 	if (page === 'outputs' && !access.android && !access.ios) return false;
-	if (access.ios && (page === 'handoff' || page === 'sound' || entry.anchor === 'queue-autoplay'))
-		return false;
+	if (access.ios && (page === 'handoff' || page === 'sound' || page === 'queue')) return false;
 	return true;
 }
 
