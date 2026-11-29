@@ -1,4 +1,5 @@
 import { japaneseText } from '../locales/japaneseText';
+import { playBuild } from '../distribution';
 
 const appearance = 'Appearance & layout';
 const playback = 'Playback';
@@ -82,7 +83,9 @@ const keywords: Partial<Record<Page, string>> = {
 	editions: 'preferred edition deluxe avoid 版 優先',
 	updates: 'github stable beta APK 自動更新 ベータ',
 	language: 'English Japanese 日本語 英語 言語 system locale',
-	about: 'version connected server バージョン'
+	about: playBuild
+		? 'version connected server request account deletion delete privacy バージョン アカウント 削除'
+		: 'version connected server バージョン'
 };
 const formerNames: Partial<Record<Page, string>> = {
 	home: 'Edit Home layout',
@@ -365,7 +368,7 @@ function available(entry: Entry, access: Access) {
 		return false;
 	if ((entry.deviceOnly || page === 'history' || page === 'troubleshooting') && !supportedDevice)
 		return false;
-	if (page === 'updates' && !access.android) return false;
+	if (page === 'updates' && (!access.android || playBuild)) return false;
 	if (page === 'outputs' && !access.android && !access.ios) return false;
 	if (access.ios && (page === 'handoff' || page === 'sound' || entry.anchor === 'queue-autoplay'))
 		return false;

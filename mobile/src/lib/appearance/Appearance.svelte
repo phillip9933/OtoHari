@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
+	import { playBuild } from '../distribution';
 	import { Capacitor } from '@capacitor/core';
 	import { uiText, tr, languageChoice, setLanguage, type LanguageChoice } from '../i18n';
 	import InlineChoice from '../controls/InlineChoice.svelte';
@@ -22,6 +23,7 @@
 	import {
 		ChevronLeft,
 		ChevronRight,
+		ExternalLink,
 		House,
 		LibraryBig,
 		Compass,
@@ -50,6 +52,14 @@
 	import Statistics from './Statistics.svelte';
 	import ServerSections from './ServerSections.svelte';
 	import pkg from '../../../package.json';
+	import playPrivacy from '../../../PRIVACY-PLAY.md?raw';
+	const playPrivacyUrl = 'https://github.com/phillip9933/OtoHari/blob/main/mobile/PRIVACY-PLAY.md';
+	const playPrivacyParagraphs = playBuild
+		? playPrivacy
+				.trim()
+				.split(/\n\s*\n/)
+				.slice(1)
+		: [];
 	let {
 		session,
 		onnavigate,
@@ -213,7 +223,7 @@
 	onMount(() => {
 		if (initial !== 'menu') page = initial;
 		void readRole();
-		if (android) {
+		if (android && !playBuild) {
 			updateFeed = watchAndroidUpdates(
 				(state) => {
 					updateState = state;
@@ -233,6 +243,18 @@
 	<svelte:element this={session ? 'h3' : 'h2'} class="settings-group-heading"
 		>{uiText(label)}</svelte:element
 	>
+{/snippet}
+
+{#snippet accountDeletionLink()}
+	<a
+		class="settings-entry"
+		href={playPrivacyUrl + '#request-account-deletion'}
+		target="_blank"
+		rel="noopener noreferrer"
+	>
+		<UserRound size={19} /><span>{tr('Request account deletion', 'アカウントの削除を依頼')}</span
+		><ExternalLink size={16} />
+	</a>
 {/snippet}
 
 {#snippet link(id: Exclude<Page, 'menu'>, Icon: typeof House)}
@@ -346,6 +368,7 @@
 					{@render groupHeading('Account')}
 					<div class="settings-list" data-surface="panel">
 						{@render link('account', UserRound)}
+						{#if playBuild}{@render accountDeletionLink()}{/if}
 						{@render link('content', SlidersHorizontal)}
 						{#if nativeOffline && session.userId}{@render link('history', ListMusic)}{/if}
 					</div>
@@ -359,7 +382,7 @@
 				{@render groupHeading('App')}
 				<div class="settings-list" data-surface="panel">
 					{@render link('language', Globe)}
-					{#if android}{@render link('updates', Download)}{/if}
+					{#if android && !playBuild}{@render link('updates', Download)}{/if}
 					{#if session && nativeOffline && session.userId}{@render link(
 							'troubleshooting',
 							Activity
@@ -417,7 +440,7 @@
 				{:else if page === 'sound' && session && supportsPlayerPreferences}<SoundSettings />
 				{:else if page === 'handoff' && session}<LinkedPlayers />
 				{:else if page === 'themes'}<ThemeSettings {session} />
-				{:else if page === 'updates' && android}<UpdateSettings
+				{:else if page === 'updates' && android && !playBuild}<UpdateSettings
 						snapshot={updateState}
 						readError={updateError}
 						onrefresh={() => updateFeed?.refresh()}
@@ -436,6 +459,24 @@
 					/>
 				{:else if page === 'about'}
 					<p>{uiText('OtoHari is an unofficial music player for DroppedNeedle.')}</p>
+					{#if playBuild}
+						{@render accountDeletionLink()}
+						<details>
+							<summary>{tr('Privacy policy', 'プライバシーポリシー')}</summary>
+							<p>
+								<a href={playPrivacyUrl} target="_blank" rel="noopener noreferrer"
+									>{tr(
+										'Read the privacy policy online',
+										'プライバシーポリシーをオンラインで読む'
+									)}</a
+								>
+							</p>
+							{#each playPrivacyParagraphs as paragraph (paragraph)}
+								{#if paragraph.startsWith('## ')}<h3>{paragraph.slice(3)}</h3>
+								{:else}<p>{paragraph}</p>{/if}
+							{/each}
+						</details>
+					{/if}
 					<dl class="settings-facts" data-surface="panel">
 						<div>
 							<dt>{uiText('OtoHari version')}</dt>
