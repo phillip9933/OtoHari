@@ -2,6 +2,14 @@
 
 Scope: OtoHari for Android distributed through Google Play. OtoHari is an independent player for a DroppedNeedle server that you or someone you trust operates. It does not provide a hosted music account.
 
+## Request account deletion
+
+To request deletion of your DroppedNeedle (DN) account and associated data, contact the person or organization that gave you access to the server. This also applies if DN created your profile the first time you signed in through Jellyfin, Plex or another identity provider. You can find the server address in OtoHari under Settings → About → Connected server. Include your DN username and ask the operator to delete your account and associated personal data, including listening history. You can make this request after uninstalling OtoHari.
+
+If you use an OtoHari-operated server or need help reaching an independent operator, [email OtoHari support](mailto:support@rogers.ltd?subject=OtoHari%20account%20deletion) at support@rogers.ltd. Start with your DN username and which server you mean. Keep passwords, tokens and private sign-in links out of your message. Support can receive the request and help identify the responsible operator. Only the operator can verify your identity and remove data on an independently hosted server.
+
+On stock DN 3.1, deleting a listener removes the login, sessions, and owned playlists. Listening records and uploaded avatar files can remain and need separate handling. Ask the operator to confirm what they can remove and which records, logs or backups they must keep, why, and for how long. Storage and retention vary by server. Your external sign-in account remains with its provider. If you use federated sign-in, ask the operator how to prevent a new DN profile being created the next time you sign in.
+
 ## Connection and playback
 
 OtoHari sends credentials or session authorizations to the server and identity provider you choose so you can sign in. It uses your session to request the library, music, artwork, account data and playlists. Search terms, playlist edits and playback activity can be sent to your server so it can provide those features. Your server administrator and identity provider determine server-side access, retention and logging. Use only a server you trust.
@@ -16,6 +24,6 @@ OtoHari includes Google’s Cast Sender SDK for device discovery and casting. Go
 
 You may export or share lists, links or a troubleshooting report. Review reports before sending them and avoid including private server details in a public issue. Data you knowingly share with another app or person is handled by that recipient.
 
-## Removal and contact
+## Remove data from your phone
 
-Sign out to remove the active session from the app. Use Device storage to remove offline music. Uninstalling removes app-private data, but not files you exported or data kept on your server. For server account deletion or server-side history, contact your server administrator. For app privacy questions, use the developer email listed on the OtoHari Google Play page. Before the app is listed, you can reach the maintainer through the OtoHari repository at https://github.com/phillip9933/OtoHari/issues. That tracker is public; do not post passwords, session tokens or private files.
+Sign out to remove the active session from OtoHari. Use Device storage to remove offline music. Uninstalling removes app-private data. Exported files and your server account have separate lifecycles.
