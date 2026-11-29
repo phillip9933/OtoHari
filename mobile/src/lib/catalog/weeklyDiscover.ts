@@ -161,8 +161,8 @@ function pageUrl(path: string, limit: number, cursor?: string) {
 	if (cursor) query.set('cursor', cursor);
 	return base + path + '?' + query;
 }
-function date(seconds: number) {
-	return new Date(seconds * 1000).toLocaleDateString(undefined, {
+function date(milliseconds: number) {
+	return new Date(milliseconds).toLocaleDateString(undefined, {
 		year: 'numeric',
 		month: 'short',
 		day: 'numeric'

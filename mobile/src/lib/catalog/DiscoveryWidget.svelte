@@ -198,7 +198,7 @@
 				>
 			{:else}<p>{uiText('Create a playlist in your library to get suggestions for it.')}</p>{/if}
 		{/if}
-		{#if data.bench}
+		{#if data.bench !== undefined}
 			<ByEar {session} bench={data.bench} {display} {active} {refreshRevision} {onplay} />
 		{:else if data.mixes}
 			{#key session}<DiscoverMixes {session} mixes={data.mixes} {display} {onplay} {onopen} />{/key}
@@ -240,7 +240,7 @@
 				{ongenre}
 				onplaysong={playSong}
 			/>{/if}
-		{#if !data.notice && !data.bench && !data.mixes?.length && !(expanded && id === 'discover-new_from_your_artists') && !hasRows && !(expanded && data.cards) && !data.playlists && !(genreWidget && expanded)}<p
+		{#if !data.notice && data.bench === undefined && !data.mixes?.length && !(expanded && id === 'discover-new_from_your_artists') && !hasRows && !(expanded && data.cards) && !data.playlists && !(genreWidget && expanded)}<p
 			>
 				{empty[id] ?? uiText('No items for this section yet.')}
 			</p>{/if}

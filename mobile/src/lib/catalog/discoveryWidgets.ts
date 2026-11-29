@@ -96,7 +96,7 @@ export type WidgetResult = Omit<DiscoveryPage, 'shelves'> & {
 	playlists?: { id: string; name: string }[];
 	cards?: DeckCard[];
 	mixes?: DailyMix[];
-	bench?: SoundBench;
+	bench?: SoundBench | null;
 };
 function featureShelf(title: string): FeatureShelf {
 	return { ...createShelf(title), songs: [], genres: [] };
@@ -402,6 +402,8 @@ export async function readWidget(
 		return { shelves, refreshing: page.refreshing };
 	}
 	const unavailable = await missingReason(session, key);
+	if (!unavailable && key === 'sound_bench')
+		return { shelves: [], bench: null, refreshing: page.refreshing };
 	return {
 		shelves: [],
 		notice:
