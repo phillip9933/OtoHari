@@ -10,6 +10,7 @@ test('an opted-in phone accepts a paused queue then sends its live position to a
 	type Schema = components['schemas'];
 	const server = 'https://library.example/dn',
 		remote = crypto.randomUUID(),
+		invalid = crypto.randomUUID(),
 		receive = crypto.randomUUID();
 	const tracks = ['one', 'two', 'one'].map((id, i) => ({
 		id,
@@ -17,7 +18,12 @@ test('an opted-in phone accepts a paused queue then sends its live position to a
 		artist: 'Artist',
 		album: 'Album'
 	}));
-	let command: Schema['DeviceCommand'] | undefined, sent: Schema['TransferQueue'] | undefined;
+	let command: Schema['DeviceCommand'] | undefined = {
+		id: invalid,
+		action: 'transfer',
+		queue: { tracks, index: tracks.length, position_ms: 0, playing: false }
+	};
+	let rejected: string | null | undefined, sent: Schema['TransferQueue'] | undefined;
 	let phone = '',
 		starts = 0,
 		importing = false;
@@ -53,7 +59,8 @@ test('an opted-in phone accepts a paused queue then sends its live position to a
 			starts++;
 			phone = hb.id;
 			if (hb.receipt) {
-				expect(hb.receipt.error).toBeFalsy();
+				if (hb.receipt.id === invalid) rejected = hb.receipt.error;
+				else expect(hb.receipt.error).toBeFalsy();
 				if (hb.receipt.queue) sent = hb.receipt.queue;
 				command = undefined;
 			}
@@ -78,6 +85,8 @@ test('an opted-in phone accepts a paused queue then sends its live position to a
 	await page.getByRole('button', { name: 'Player handoff', exact: true }).click();
 	expect(starts).toBe(0);
 	await page.getByRole('checkbox', { name: /Allow other signed-in/ }).check();
+	await expect.poll(() => rejected).toBe('The incoming playback queue is invalid or too large.');
+	await expect(page.getByLabel('Playing on this device')).toHaveCount(0);
 	await page.getByRole('button', { name: 'Continue here' }).click();
 	await expect.poll(() => importing).toBe(true);
 	await expect(page.getByLabel('Playing on this device')).toHaveText(
