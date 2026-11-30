@@ -61,7 +61,9 @@ final class GoogleCastDiscovery {
     }
 
     static Receiver receiver(MediaRouter.RouteInfo route, MediaRouteSelector selector) {
-        if (!route.isEnabled() || route.isDefaultOrBluetooth() || !route.matchesSelector(selector)) return null;
+        if (!route.isEnabled() || route.isDefault() || route.isBluetooth() || !route.matchesSelector(selector)) {
+            return null;
+        }
         CastDevice device = CastDevice.getFromBundle(route.getExtras());
         if (device == null || device.getDeviceId() == null || device.getDeviceId().isEmpty()) return null;
         return new Receiver(route, device);
