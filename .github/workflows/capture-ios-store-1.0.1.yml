@@ -1,0 +1,203 @@
+name: OtoHari 1.0.1 Store screenshots
+on:
+  push:
+    branches: [review/ios-store-assets-1.0.1]
+    paths: [.github/workflows/capture-ios-store-1.0.1.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  screenshots:
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 760b90fff3c336e6b32f058a1ab2bf2dd5c9b24e
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        with:
+          package_json_file: mobile/package.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version-file: .github/node-version
+      - run: pnpm install --frozen-lockfile
+      - name: Add a synthetic library to this simulator session
+        run: |
+          cat > src/storeScreenshotFixture.ts <<'TS'
+          import { Capacitor } from '@capacitor/core';
+
+          const origin = 'https://store-preview.invalid';
+          const session = {
+            serverUrl: origin,
+            userId: 'preview-listener',
+            displayName: 'Demo Listener',
+            token: 'synthetic-preview-token'
+          };
+          const albums = [
+            ['Amber Horizon', 'Sora Vale', 28],
+            ['Blue Hour', 'The Tides', 209],
+            ['Distant Signals', 'Juniper Field', 306],
+            ['Field Notes', 'Northern Current', 151],
+            ['Light Between Trees', 'Aki Lane', 64],
+            ['Still Waters', 'Sora Vale', 176]
+          ] as const;
+          const items = albums.map(([title, artist_name], index) => ({
+            id: 'demo-' + index, title, artist_name, year: 2025 - index, track_count: 8
+          }));
+
+          function artwork(index: number) {
+            const canvas = document.createElement('canvas');
+            canvas.width = canvas.height = 400;
+            const ctx = canvas.getContext('2d')!;
+            const hue = albums[index][2];
+            const gradient = ctx.createLinearGradient(0, 0, 400, 400);
+            gradient.addColorStop(0, 'hsl(' + hue + ',50%,16%)');
+            gradient.addColorStop(1, 'hsl(' + ((hue + 44) % 360) + ',68%,48%)');
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, 0, 400, 400);
+            ctx.fillStyle = 'rgba(255,239,210,0.7)';
+            ctx.beginPath();
+            ctx.arc(104 + index * 27, 121 + (index % 3) * 18, 59, 0, Math.PI * 2);
+            ctx.fill();
+            for (let ridge = 0; ridge < 5; ridge++) {
+              ctx.beginPath();
+              ctx.moveTo(0, 400);
+              for (let x = 0; x <= 400; x += 4) {
+                ctx.lineTo(x, 220 + ridge * 28 + Math.sin(x / (40 + index * 3) + ridge / 2) * 30);
+              }
+              ctx.lineTo(400, 400);
+              ctx.closePath();
+              ctx.fillStyle = 'hsla(' + hue + ',35%,' + (14 + ridge * 5) + '%,.82)';
+              ctx.fill();
+            }
+            return canvas.toDataURL('image/png').split(',')[1];
+          }
+
+          const bridge = Capacitor as typeof Capacitor & {
+            nativePromise(plugin: string, method: string, options: Record<string, unknown>): Promise<unknown>;
+          };
+          const native = bridge.nativePromise.bind(bridge);
+          bridge.nativePromise = async (plugin, method, options = {}) => {
+            if (plugin === 'SecureStorage' && method === 'internalGetItem' &&
+                String(options.prefixedKey).endsWith('dn.mobile.session')) {
+              return { success: true, data: JSON.stringify(session) };
+            }
+            const url = typeof options.url === 'string' ? new URL(options.url) : null;
+            if (url?.origin === origin) {
+              const path = url.pathname;
+              if (plugin === 'DNRead' && method === 'read') {
+                const cover = /^\/api\/v3\/library\/albums\/demo-([0-5])\/artwork$/.exec(path);
+                if (cover) return { status: 200, type: 'image/png', data: artwork(Number(cover[1])) };
+                return { status: 404, type: 'application/json' };
+              }
+              if (plugin === 'CapacitorHttp') {
+                let status = 200;
+                let data: unknown;
+                switch (path) {
+                  case '/api/v3/library/albums':
+                    data = { items, total: items.length, next: null }; break;
+                  case '/api/v3/me/section-prefs':
+                    data = { pages: { home: [], discover: [] } }; break;
+                  case '/api/v3/me/appearance':
+                    data = { theme: null, custom_css: null }; break;
+                  case '/api/v3/home':
+                  case '/api/v3/discover':
+                    data = { sections: [], refreshing: false }; break;
+                  default:
+                    status = 404;
+                    data = { error: { code: 'NOT_FOUND' } };
+                }
+                return { status, headers: { 'content-type': 'application/json' }, data };
+              }
+            }
+            return native(plugin, method, options);
+          };
+
+          // Drive the real category controls once the synthetic session has loaded.
+          let openedLibrary = false;
+          const route = setInterval(() => {
+            const albums = document.querySelector<HTMLButtonElement>('button[aria-label="Browse Albums"]');
+            if (albums) {
+              albums.click();
+              clearInterval(route);
+            } else if (!openedLibrary) {
+              const library = Array.from(document.querySelectorAll<HTMLButtonElement>('nav button'))
+                .find((button) => (button.getAttribute('aria-label') ?? button.textContent)?.trim() === 'Library');
+              if (library) {
+                library.click();
+                openedLibrary = true;
+              }
+            }
+          }, 250);
+          setTimeout(() => clearInterval(route), 20000);
+          TS
+          python3 - <<'PY'
+          from pathlib import Path
+          main = Path('src/main.ts')
+          main.write_text("import './storeScreenshotFixture';\n" + main.read_text())
+          PY
+          pnpm build && pnpm exec cap sync ios
+      - name: Build the unsigned app for Simulator
+        run: |
+          xcodebuild -quiet -onlyUsePackageVersionsFromResolvedFile \
+            -project ios/App/App.xcodeproj -scheme App -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/store-simulator" CODE_SIGNING_ALLOWED=NO build
+      - name: Capture iPhone and iPad album screens
+        run: |
+          set -euo pipefail
+          xcrun simctl list devices available -j > "$RUNNER_TEMP/devices.json"
+          python3 - "$RUNNER_TEMP/devices.json" > "$RUNNER_TEMP/selected-devices" <<'PY'
+          import json, sys
+          devices = json.load(open(sys.argv[1]))['devices']
+          candidates = [d for key, rows in reversed(list(devices.items())) if '.iOS-' in key for d in rows]
+          for kind, names in (
+              ('iphone', ['iPhone 17 Pro', 'iPhone 16 Pro', 'iPhone 17', 'iPhone 16', 'iPhone 15 Pro']),
+              ('ipad', ['iPad Pro 13-inch (M5)', 'iPad Pro 13-inch (M4)', 'iPad Air 13-inch (M4)', 'iPad Air 13-inch (M3)'])
+          ):
+              selected = next((d for name in names for d in candidates if d['name'] == name), None)
+              if not selected:
+                  sys.exit('Missing compatible ' + kind + ' simulator: ' + ', '.join(d['name'] for d in candidates))
+              print(kind, selected['udid'])
+          PY
+          cat > "$RUNNER_TEMP/recognize.swift" <<'SWIFT'
+          import Foundation
+          import Vision
+          let request = VNRecognizeTextRequest()
+          request.recognitionLevel = .accurate
+          request.recognitionLanguages = ["en-US"]
+          try VNImageRequestHandler(url: URL(fileURLWithPath: CommandLine.arguments[1])).perform([request])
+          let labels = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string.lowercased() }
+          print(labels.joined(separator: " | "))
+          exit(labels.contains("albums") && labels.contains(where: { $0.contains("amber horizon") }) ? 0 : 1)
+          SWIFT
+          swiftc "$RUNNER_TEMP/recognize.swift" -o "$RUNNER_TEMP/recognize"
+          mkdir -p "$RUNNER_TEMP/store-screens"
+          while read -r kind device; do
+            xcrun simctl bootstatus "$device" -b
+            xcrun simctl status_bar "$device" override --time '9:41' --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState unplugged --batteryLevel 100
+            xcrun simctl install "$device" "$RUNNER_TEMP/store-simulator/Build/Products/Debug-iphonesimulator/App.app"
+            xcrun simctl launch "$device" app.dnmusic.mobile
+            png="$RUNNER_TEMP/store-screens/$kind-albums.png"
+            ready=0
+            for attempt in {1..15}; do
+              xcrun simctl io "$device" screenshot "$png"
+              if "$RUNNER_TEMP/recognize" "$png"; then ready=1; break; fi
+              sleep 2
+            done
+            test "$ready" = 1
+            sips -g pixelWidth -g pixelHeight "$png"
+            xcrun simctl shutdown "$device"
+          done < "$RUNNER_TEMP/selected-devices"
+      - name: Save the simulator screenshots
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: otohari-1.0.1-store-screenshots
+          path: ${{ runner.temp }}/store-screens/*.png
+          if-no-files-found: error
+          retention-days: 7
