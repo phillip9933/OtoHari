@@ -4,7 +4,7 @@ import { streamAddress, streamProfiles, original, type Profiles } from './player
 import type { LibraryContinuation, LibraryWindowStatus } from './player/libraryWindow';
 import { browserPlayer } from './player/browser';
 import type { EqualizerBridge } from './player/equalizer';
-import { nativePlayer as native } from './player/native';
+import { nativePlayer as native, withSmartQueueStage } from './player/native';
 import { tr } from './i18n';
 import { stageNamedQueue } from './player/stageNamedQueue';
 
@@ -334,23 +334,25 @@ async function submitTracks(
 		savedUpNext?: number[];
 	}
 ) {
-	window.dispatchEvent(new Event('dn-playback-intent'));
-	if (!Number.isInteger(index) || index < 0 || index >= tracks.length)
-		throw new Error('Choose a track to play.');
-	const profiles = streamProfiles(access);
-	const queue = playbackAddresses(tracks, access);
-	queueRevision++;
-	return update(() =>
-		backend.setQueue({
-			...access,
-			tracks: queue,
-			index,
-			placement,
-			profiles,
-			continuation,
-			...start
-		})
-	);
+	return withSmartQueueStage(continuation?.smartSnapshot, async () => {
+		window.dispatchEvent(new Event('dn-playback-intent'));
+		if (!Number.isInteger(index) || index < 0 || index >= tracks.length)
+			throw new Error('Choose a track to play.');
+		const profiles = streamProfiles(access);
+		const queue = playbackAddresses(tracks, access);
+		queueRevision++;
+		return update(() =>
+			backend.setQueue({
+				...access,
+				tracks: queue,
+				index,
+				placement,
+				profiles,
+				continuation,
+				...start
+			})
+		);
+	});
 }
 
 export const player = {
@@ -393,9 +395,11 @@ export const player = {
 			signal,
 			!!savedUpNext?.length
 		);
-		if (initial !== queueRevision)
-			throw Error(tr('The queue changed during restore.', '復元中にキューが変更されました。'));
-		signal.throwIfAborted();
+		await withSmartQueueStage(batch.continuation?.smartSnapshot, async () => {
+			if (initial !== queueRevision)
+				throw Error(tr('The queue changed during restore.', '復元中にキューが変更されました。'));
+			signal.throwIfAborted();
+		});
 		return submitTracks(batch.tracks, batch.index, access, undefined, batch.continuation, {
 			positionSeconds,
 			playing: false,

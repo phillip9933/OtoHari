@@ -14,6 +14,7 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -107,6 +108,17 @@ public final class DNPlayerPlugin extends Plugin {
                 call.resolve();
             } catch (Exception error) {
                 call.reject("Could not store this smart playlist page.", error);
+            }
+        });
+    }
+
+    @PluginMethod public void discardSmartQueue(PluginCall call) {
+        SavedQueue.io(() -> {
+            try {
+                new SmartQueueStore(getContext()).discard(call.getString("snapshot"));
+                call.resolve();
+            } catch (IOException error) {
+                call.reject("Could not discard this staged playlist.", error);
             }
         });
     }

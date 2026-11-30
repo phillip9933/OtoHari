@@ -25,10 +25,20 @@ final class SmartQueueStore {
     static final int MAX = 10_000;
     private static final int PAGE = LibraryWindow.PAGE;
     private static final int MAX_PAGE_BYTES = LibraryWindow.MAX_BYTES / 2;
+    private static final long MAX_STORE_BYTES = 256L * 1024 * 1024;
+    private static final long DISK_RESERVE = 64L * 1024 * 1024;
+    private static final long FILE_OVERHEAD = 4096;
+    private static final Object STORAGE = new Object();
     private final File root;
+    private final long capacity;
 
     SmartQueueStore(Context context) {
+        this(context, MAX_STORE_BYTES);
+    }
+
+    SmartQueueStore(Context context, long capacity) {
         root = new File(context.getNoBackupFilesDir(), "smart-queues");
+        this.capacity = capacity;
     }
 
     static boolean validId(String id) {
@@ -50,6 +60,13 @@ final class SmartQueueStore {
 
     void write(String server, String token, String userId, String snapshot, int offset, int total, JSONArray tracks)
             throws IOException, GeneralSecurityException {
+        synchronized (STORAGE) {
+            writePage(server, token, userId, snapshot, offset, total, tracks);
+        }
+    }
+
+    private void writePage(String server, String token, String userId, String snapshot, int offset, int total,
+            JSONArray tracks) throws IOException, GeneralSecurityException {
         if (!validId(snapshot) || tracks == null || total < 1 || total > MAX || offset < 0 || offset >= total
                 || offset % PAGE != 0 || tracks.length() != Math.min(PAGE, total - offset))
             throw new IOException("Invalid smart playlist page.");
@@ -59,9 +76,9 @@ final class SmartQueueStore {
         File dir = new File(root, snapshot);
         if (offset == 0) {
             clean(null);
-            if (!root.isDirectory() && !root.mkdirs() || !dir.mkdir()) throw new IOException("Could not start playlist.");
+            if (!root.isDirectory() && !root.mkdirs()) throw new IOException("Could not open playlist storage.");
         }
-        if (!dir.isDirectory() || offset != 0 && !new File(dir, String.valueOf(offset - PAGE)).isFile())
+        if (offset != 0 && !new File(dir, String.valueOf(offset - PAGE)).isFile())
             throw new IOException("Previous smart playlist page is missing.");
         AtomicFile page = new AtomicFile(new File(dir, Integer.toString(offset)));
         if (page.getBaseFile().isFile()) throw new IOException("Playlist page already exists.");
@@ -69,15 +86,55 @@ final class SmartQueueStore {
         cipher.init(Cipher.ENCRYPT_MODE, key);
         authenticate(cipher, snapshot, offset, total);
         byte[] encrypted = cipher.doFinal(bytes);
+        byte[] iv = cipher.getIV();
+        long needed = encrypted.length + iv.length + FILE_OVERHEAD * (offset == 0 ? 2 : 1);
+        if (usedBytes() > capacity - needed || root.getUsableSpace() < DISK_RESERVE + needed)
+            throw new IOException("Not enough space to stage this playlist.");
+        if (offset == 0 && !dir.mkdir()) throw new IOException("Could not start playlist.");
         FileOutputStream out = page.startWrite();
         try {
-            out.write(cipher.getIV());
+            out.write(iv);
             out.write(encrypted);
             page.finishWrite(out);
         } catch (IOException e) {
             page.failWrite(out);
             throw e;
         }
+    }
+
+    private long usedBytes() throws IOException {
+        File[] dirs = root.listFiles();
+        if (dirs == null) throw new IOException("Could not inspect playlist storage.");
+        long bytes = 0;
+        for (File dir : dirs) {
+            if (!validId(dir.getName())) continue;
+            File[] pages = dir.listFiles();
+            if (pages == null) throw new IOException("Could not inspect playlist pages.");
+            bytes += FILE_OVERHEAD;
+            for (File page : pages) {
+                bytes += page.length() + FILE_OVERHEAD;
+                if (bytes >= capacity) return capacity;
+            }
+        }
+        return bytes;
+    }
+
+    void discard(String snapshot) throws IOException {
+        if (!validId(snapshot)) throw new IOException("Invalid smart playlist.");
+        synchronized (STORAGE) {
+            File dir = new File(root, snapshot);
+            if (dir.exists() && !new File(dir, "active").isFile() && !new File(dir, "car").isFile()
+                    && !remove(dir)) throw new IOException("Could not discard staged playlist.");
+        }
+    }
+
+    private static boolean remove(File dir) {
+        File[] pages = dir.listFiles();
+        if (pages == null) return false;
+        for (File page : pages) {
+            if (!page.delete()) return false;
+        }
+        return dir.delete();
     }
 
     LibraryWindow.Batch read(String server, String token, String userId, LibraryWindow cursor)
@@ -123,11 +180,15 @@ final class SmartQueueStore {
     void retainCar(String snapshot) throws IOException {
         if (!validId(snapshot)) throw new IOException("Invalid car playlist.");
         File marker = new File(new File(root, snapshot), "car");
-        if (!marker.isFile() && !marker.createNewFile()) throw new IOException("Could not retain car playlist.");
+        synchronized (STORAGE) {
+            if (!marker.isFile() && !marker.createNewFile()) throw new IOException("Could not retain car playlist.");
+        }
     }
 
     void releaseCar(String snapshot) {
-        if (validId(snapshot)) new File(new File(root, snapshot), "car").delete();
+        synchronized (STORAGE) {
+            if (validId(snapshot)) new File(new File(root, snapshot), "car").delete();
+        }
     }
 
     private JSONArray readPage(SecretKey key, String snapshot, int start, int total)
@@ -155,7 +216,7 @@ final class SmartQueueStore {
         Set<String> keep = new HashSet<>();
         keep(keep, archive);
         if (archive != null) keep(keep, archive.optJSONObject("previousQueue"));
-        clean(keep);
+        synchronized (STORAGE) { clean(keep); }
     }
 
     private void clean(Set<String> keep) {
@@ -167,9 +228,7 @@ final class SmartQueueStore {
             if (keep != null && keep.contains(dir.getName())) {
                 try { active.createNewFile(); } catch (IOException ignored) { /* Keep the live pages. */ }
             } else if (!new File(dir, "car").isFile() && (active.exists() ? keep != null : System.currentTimeMillis() - dir.lastModified() > 86_400_000L)) {
-                File[] pages = dir.listFiles();
-                if (pages != null) for (File page : pages) page.delete();
-                dir.delete();
+                remove(dir);
             }
         }
     }

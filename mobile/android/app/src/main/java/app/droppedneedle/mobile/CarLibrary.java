@@ -5,6 +5,7 @@ import android.net.Uri;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
 import java.io.IOException;
+import java.security.GeneralSecurityException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -272,7 +273,7 @@ final class CarLibrary {
 
     record SmartSelection(JSONArray tracks, int index, LibraryWindow window) {}
 
-    SmartSelection smartSelection(String raw) throws IOException, JSONException, java.security.GeneralSecurityException {
+    SmartSelection smartSelection(String raw) throws IOException, JSONException, GeneralSecurityException {
         Uri key = parse(raw);
         if (!"smart".equals(key.getLastPathSegment())) return null;
         String picked = key.getQueryParameter("track");
@@ -301,9 +302,15 @@ final class CarLibrary {
             if (playable.size() != total && playable.size() > LibraryWindow.PAGE) {
                 snapshot = java.util.UUID.randomUUID().toString();
                 SmartQueueStore queues = new SmartQueueStore(context);
-                for (int pos = 0; pos < playable.size(); pos += LibraryWindow.PAGE) {
-                    JSONArray part = new JSONArray(playable.subList(pos, Math.min(pos + LibraryWindow.PAGE, playable.size())));
-                    queues.write(owner.server.toString(), owner.token, owner.userId, snapshot, pos, playable.size(), part);
+                try {
+                    for (int pos = 0; pos < playable.size(); pos += LibraryWindow.PAGE) {
+                        JSONArray part = new JSONArray(playable.subList(pos, Math.min(pos + LibraryWindow.PAGE, playable.size())));
+                        queues.write(owner.server.toString(), owner.token, owner.userId, snapshot, pos, playable.size(), part);
+                    }
+                } catch (IOException | GeneralSecurityException | RuntimeException error) {
+                    try { queues.discard(snapshot); }
+                    catch (IOException cleanup) { error.addSuppressed(cleanup); }
+                    throw error;
                 }
             }
             total = playable.size();

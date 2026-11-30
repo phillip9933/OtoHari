@@ -1,4 +1,4 @@
-import { registerPlugin } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import type {
 	PlaybackBridge,
 	PlaybackDelivery,
@@ -75,6 +75,7 @@ export const nativePlayer = registerPlugin<
 			readSmartQueuePage(
 				options: PlayerAccess & { snapshot: string; start: number; total: number }
 			): Promise<{ tracks: PlayerTrack[] }>;
+			discardSmartQueue(options: { snapshot: string }): Promise<void>;
 			storeSmartPage(
 				options: PlayerAccess & {
 					snapshot: string;
@@ -97,6 +98,16 @@ export const nativePlayer = registerPlugin<
 			): Promise<void>;
 		}
 >('DNPlayer');
+// Only unclaimed snapshots are discarded. A failed cleanup must not mask the playback error.
+export async function withSmartQueueStage<T>(snapshot: string | undefined, run: () => Promise<T>) {
+	try {
+		return await run();
+	} catch (error) {
+		if (snapshot && Capacitor.getPlatform() === 'android')
+			await nativePlayer.discardSmartQueue({ snapshot }).catch(() => {});
+		throw error;
+	}
+}
 export const nativeOutput: OutputBridge = nativePlayer;
 export const nativeFades: FadeBridge = nativePlayer;
 export const airplay = registerPlugin<{ choose(): Promise<void> }>('DNOutputs');

@@ -4,7 +4,7 @@ import type { Session } from '../connection';
 import { preferredOffline } from '../offline/media';
 import { playbackAddresses } from '../player';
 import { refillSize } from '../player/libraryWindow';
-import { nativePlayer } from '../player/native';
+import { nativePlayer, withSmartQueueStage } from '../player/native';
 import { readSmartPlaylists, readSmartSnapshot, smartPlaylistTracks } from './smartPlaylists';
 
 type Account = { serverUrl: string; userId: string };
@@ -68,25 +68,29 @@ export function mirrorSmartPlaylists(session: Session) {
 						if (!result || completed[list.id] === result.completedAt) continue;
 						const snapshot = crypto.randomUUID(),
 							total = result.tracks.length;
-						for (let start = 0; start < total; start += refillSize) {
+						const tracks = result.tracks,
+							completedAt = result.completedAt;
+						await withSmartQueueStage(snapshot, async () => {
+							for (let start = 0; start < total; start += refillSize) {
+								signal.throwIfAborted();
+								await nativePlayer.storeSmartPage({
+									...account,
+									token: session.token,
+									snapshot,
+									total,
+									start,
+									tracks: playbackAddresses(tracks.slice(start, start + refillSize), session)
+								});
+							}
 							signal.throwIfAborted();
-							await nativePlayer.storeSmartPage({
+							await car.carPlaylistReady({
 								...account,
-								token: session.token,
+								id: list.id,
+								definition: definitions[i].definition,
 								snapshot,
 								total,
-								start,
-								tracks: playbackAddresses(result.tracks.slice(start, start + refillSize), session)
+								completedAt
 							});
-						}
-						signal.throwIfAborted();
-						await car.carPlaylistReady({
-							...account,
-							id: list.id,
-							definition: definitions[i].definition,
-							snapshot,
-							total,
-							completedAt: result.completedAt
 						});
 					} catch {
 						if (!signal.aborted) console.warn('Could not update an Android Auto smart playlist.');

@@ -3,7 +3,7 @@ import type { Session } from '../connection';
 import { playbackAddresses, type PlayerTrack } from '../player';
 import { queueSizeCheck } from '../catalog/libraryQueue';
 import { attachBrowserSmartSnapshot, refillSize, type LibraryContinuation } from './libraryWindow';
-import { nativePlayer } from './native';
+import { nativePlayer, withSmartQueueStage } from './native';
 import { shuffled } from './shuffle';
 
 export async function prepareSmartPlayback(
@@ -34,30 +34,32 @@ export async function prepareSmartPlayback(
 		loaded,
 		total
 	};
-	if (platform === 'android') {
-		for (let offset = 0; offset < total; offset += refillSize) {
-			signal?.throwIfAborted();
-			const tracks = playbackAddresses(ordered.slice(offset, offset + refillSize), session);
-			await nativePlayer.storeSmartPage({
-				serverUrl: session.serverUrl,
-				token: session.token,
-				userId: session.userId,
-				snapshot,
-				start: offset,
-				total,
-				tracks
-			});
+	return withSmartQueueStage(snapshot, async () => {
+		if (platform === 'android') {
+			for (let offset = 0; offset < total; offset += refillSize) {
+				signal?.throwIfAborted();
+				const tracks = playbackAddresses(ordered.slice(offset, offset + refillSize), session);
+				await nativePlayer.storeSmartPage({
+					serverUrl: session.serverUrl,
+					token: session.token,
+					userId: session.userId,
+					snapshot,
+					start: offset,
+					total,
+					tracks
+				});
+			}
+		} else {
+			attachBrowserSmartSnapshot(
+				continuation,
+				playbackAddresses(ordered, session).map((track, smartIndex) => ({ ...track, smartIndex }))
+			);
 		}
-	} else {
-		attachBrowserSmartSnapshot(
-			continuation,
-			playbackAddresses(ordered, session).map((track, smartIndex) => ({ ...track, smartIndex }))
-		);
-	}
-	signal?.throwIfAborted();
-	const tracks = ordered
-		.slice(start, loaded)
-		.map((track, i) => ({ ...track, smartIndex: start + i }));
-	tracks.forEach(queueSizeCheck(session.serverUrl));
-	return { tracks, index: selected - start, continuation };
+		signal?.throwIfAborted();
+		const tracks = ordered
+			.slice(start, loaded)
+			.map((track, i) => ({ ...track, smartIndex: start + i }));
+		tracks.forEach(queueSizeCheck(session.serverUrl));
+		return { tracks, index: selected - start, continuation };
+	});
 }
