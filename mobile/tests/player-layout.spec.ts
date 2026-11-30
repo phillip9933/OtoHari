@@ -361,8 +361,8 @@ for (const [surface, palette] of [
 			await expect(page.locator('[data-part="mini-player"]')).not.toHaveCSS('box-shadow', /inset/);
 			await expect(dock).toHaveCSS('background-image', surface === 'solid' ? 'none' : /gradient/);
 			await expect(dock).toHaveCSS('backdrop-filter', surface === 'blur' ? 'blur(14px)' : 'none');
-			await page.getByRole('button', { name: 'Open player for Night Train' }).click();
-			await openEditor(page);
+			await editorButton(page, 'Settings').click();
+			await editorButton(page, 'Now Playing layout').click();
 			const sample = page.locator('[data-part="sample-player"]');
 			await expect(sample.locator('button[aria-label="Cast and audio output"]')).toBeVisible();
 			await checkIcons(sample);
@@ -400,6 +400,12 @@ for (const [surface, palette] of [
 			await checkArt(preview);
 			await editorButton(page, 'Back to editing').click();
 			await editorButton(page, 'Save layout').click();
+			await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
+			await page
+				.getByRole('navigation', { name: 'Navigation shortcuts' })
+				.getByRole('button', { name: 'Home', exact: true })
+				.click();
+			await page.getByRole('button', { name: 'Open player for Night Train' }).click();
 			const artwork = live.locator('[data-section-id="player-artwork"]');
 			if (await artwork.locator('.lyric-art').count())
 				await live.getByRole('button', { name: 'Lyrics', exact: true }).click();
