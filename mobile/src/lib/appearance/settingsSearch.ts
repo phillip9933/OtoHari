@@ -68,7 +68,8 @@ const keywords: Partial<Record<Page, string>> = {
 	home: 'pins pin to home sections shelves ホーム ピン',
 	library: 'filters sections shelves フィルター',
 	discover: 'sections shelves 表示',
-	player: 'composer grid buttons artwork rows columns lyrics 歌詞 ボタン 配置',
+	player:
+		'composer grid buttons artwork rows columns lyrics portrait landscape tablet wide queue panel 歌詞 ボタン 配置 縦長 横長 タブレット ワイド キュー',
 	mini: 'cover progress previous next secondary text ミニプレーヤー',
 	themes: 'colors palette dark light midnight custom CSS テーマ 配色',
 	handoff: 'remote control device transfer 引き継ぎ',

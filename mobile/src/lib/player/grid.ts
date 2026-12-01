@@ -1,8 +1,10 @@
-import type { Section } from '../boards/layout';
+import type { PlayerLayoutTarget, Section } from '../boards/layout';
 import { isPlayerSlot, playerCanvas, playerColumns } from './composition';
 
 export const GRID_COLUMNS = 30;
 export const GRID_ROWS = 40;
+export const WIDE_PLAYER_QUERY =
+	'(min-width: 640px) and (orientation: landscape), (min-width: 768px)';
 const LEGACY_GRID_COLUMNS = 15;
 const LEGACY_GRID_ROWS = 20;
 export type GridRect = { x: number; y: number; w: number; h: number };
@@ -68,7 +70,7 @@ export function gridIconSize(id: string): number {
 }
 
 // Inset the controls while letting the cover reach both sides of the player.
-export function defaultGridLayout(): GridSection[] {
+export function defaultGridLayout(target: PlayerLayoutTarget = 'player'): GridSection[] {
 	const tile = (
 		name: string,
 		x: number,
@@ -83,6 +85,22 @@ export function defaultGridLayout(): GridSection[] {
 		...options,
 		grid: { x, y, w, h }
 	});
+	if (target === 'player-wide')
+		return [
+			tile('close', 1, 0, 2, 5),
+			tile('artwork', 3, 1, 13, 21),
+			tile('title', 1, 22, 13, 3, { maxLines: 1 }),
+			tile('artist', 1, 25, 13, 3, { maxLines: 1 }),
+			tile('favorite', 14, 22, 3, 5),
+			tile('timeline', 1, 28, 16, 4),
+			tile('repeat', 1, 32, 3, 4, { iconSize: 18 }),
+			tile('previous', 4, 32, 3, 4, { iconSize: 26 }),
+			tile('toggle', 7, 32, 4, 4, { icon: 'play', iconSize: 34 }),
+			tile('next', 11, 32, 3, 4, { iconSize: 26 }),
+			tile('shuffle', 14, 32, 3, 4, { iconSize: 18 }),
+			...['lyrics', 'output', 'queue', 'more'].map((id, i) => tile(id, 1 + i * 4, 36, 4, 4)),
+			tile('queue-panel', 18, 1, 11, 38)
+		];
 	return [
 		tile('artwork', 0, 0, 30, 22),
 		tile('title', 2, 22, 19, 2, { maxLines: 1 }),

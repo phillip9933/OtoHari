@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { MediaQuery } from 'svelte/reactivity';
 	import SavedQueues from './player/SavedQueues.svelte';
 	import { uiText, uiFormat, tr } from './i18n';
 
@@ -23,7 +24,7 @@
 		Shuffle
 	} from '@lucide/svelte';
 	import { Capacitor } from '@capacitor/core';
-	import { GRID_COLUMNS, GRID_ROWS, isPlayerGrid } from './player/grid';
+	import { GRID_COLUMNS, GRID_ROWS, WIDE_PLAYER_QUERY, isPlayerGrid } from './player/grid';
 	import { fitPlayer } from './player/fitPlayer';
 	import PlayerSheet from './player/PlayerSheet.svelte';
 	import PlayerProgress from './player/PlayerProgress.svelte';
@@ -57,7 +58,15 @@
 	import ReorderList from './controls/ReorderList.svelte';
 	import { defaultMiniPlayer, readMiniPlayer, type MiniButton } from './appearance/interface';
 	import { swipeTracks } from './player/swipeTracks';
-	import { accountId, defaults, loadLayout, sectionTitle, type Section } from './boards/layout';
+	import {
+		accountId,
+		defaults,
+		hasSavedPlayerLayout,
+		loadLayout,
+		sectionTitle,
+		type PlayerLayoutTarget,
+		type Section
+	} from './boards/layout';
 	import {
 		formatPlayerText,
 		isPlayerSlot,
@@ -99,6 +108,7 @@
 		onerror: (error: unknown) => void;
 		oncredit?: (kind: Credit, track: PlayerTrack, control: HTMLElement) => void;
 		editor?: {
+			target?: PlayerLayoutTarget;
 			sections: Section[];
 			selected?: string;
 			overlay?: Snippet<[Section, number, number]>;
@@ -109,7 +119,17 @@
 	} = $props();
 	let saveQueue = $state<PlayerTrack[] | null>(null);
 	let queueScrolled = $state(false);
-	let loaded = $state(defaults('player'));
+	let portrait = $state(defaults('player'));
+	let wide = $state(defaults('player-wide'));
+	let savedWide = $state(false);
+	const wideScreen = new MediaQuery(WIDE_PLAYER_QUERY);
+	const wideLayout = $derived(
+		expanded &&
+			!queueOpen &&
+			(editor
+				? editor.target === 'player-wide'
+				: wideScreen.current && (savedWide || $playerLook.style === 'classic'))
+	);
 	// A draft without editing overlays uses the same sample music in a read-only player.
 	const composing = $derived(!!editor?.overlay);
 	const previewOnly = $derived(!!editor && !composing);
@@ -119,29 +139,37 @@
 		'player-elapsed',
 		'player-duration',
 		'player-remaining',
-		'player-quality'
+		'player-quality',
+		'player-queue-panel'
 	]);
-	const sections = $derived(editor?.sections ?? loaded);
+	const sections = $derived(editor?.sections ?? (wideLayout ? wide : portrait));
 	const store = $derived(editor ? samplePlayer : player);
 	$effect(() => {
 		if (!expanded || editor) return;
 		const current = session;
 		let live = true,
 			owner = '';
-		loaded = defaults('player');
+		portrait = defaults('player');
+		wide = defaults('player-wide');
+		savedWide = false;
 		accountId(current)
 			.then((id) => {
 				if (!live) return;
 				owner = id;
-				loaded = loadLayout(current.serverUrl, id, 'player');
+				portrait = loadLayout(current.serverUrl, id, 'player');
+				wide = loadLayout(current.serverUrl, id, 'player-wide');
+				savedWide = hasSavedPlayerLayout(current.serverUrl, id, 'player-wide');
 			})
 			.catch(() => {
 				/* The default controls stay available while the account is offline. */
 			});
 		function changed(event: Event) {
 			const scope = (event as CustomEvent).detail;
-			if (scope.board === 'player' && scope.user === owner && scope.server === current.serverUrl) {
-				loaded = loadLayout(current.serverUrl, owner, 'player');
+			if (scope.user !== owner || scope.server !== current.serverUrl) return;
+			if (scope.board === 'player') portrait = loadLayout(current.serverUrl, owner, 'player');
+			if (scope.board === 'player-wide') {
+				wide = loadLayout(current.serverUrl, owner, 'player-wide');
+				savedWide = hasSavedPlayerLayout(current.serverUrl, owner, 'player-wide');
 			}
 		}
 		window.addEventListener('dn-layout-change', changed);
@@ -204,7 +232,9 @@
 	);
 	const stamp = (s: number) =>
 		Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
-	const hardware = $derived(!!track && !editor && !queueOpen && $playerLook.style !== 'classic');
+	const hardware = $derived(
+		!!track && !editor && !queueOpen && !wideLayout && $playerLook.style !== 'classic'
+	);
 	const fixedLayout = $derived(isPlayerGrid(sections));
 	// An intentionally empty layout keeps the ordinary playback and queue controls reachable.
 	const gridVisible = $derived(
@@ -417,6 +447,48 @@
 	{#if editor}<img class="sample-art" alt={uiText('Album artwork')} src={sampleArt} />
 	{:else}<Cover {session} path={art} {seed} />{/if}
 {/snippet}
+{#snippet queueRows(grip?: Snippet<[number, string, boolean]>)}
+	<ol>
+		{#each queueTracks as item, i (item.id + ':' + i)}
+			<li data-reorder-row={i}>
+				{#if upNext.size && i > $store.index && (i === $store.index + 1 || upNext.has(i) !== upNext.has(i - 1))}
+					<h3 class="queue-group-heading">
+						{upNext.has(i)
+							? tr('Up Next', '次の再生リスト')
+							: tr('Continue original queue', '元のキューの続き')}
+					</h3>
+				{/if}
+				<button
+					class:current={i === $store.index}
+					aria-current={i === $store.index ? 'true' : undefined}
+					disabled={!!editor}
+					onclick={() => action(() => player.skipTo(i))}
+				>
+					{#if i === $store.index}<AudioLines size={18} />{:else}<span>{queueNumbers[i]}</span>{/if}
+					<span><strong>{item.title}</strong><small>{item.artist}</small></span>
+				</button>
+				{#if grip}
+					<div class="edit-tools">
+						{#if i > $store.index && !upNext.has(i)}
+							<button
+								disabled={pending}
+								aria-label={tr('Add to Up Next', '次の再生リストに追加') + ' · ' + item.title}
+								onclick={() => edit(() => player.prioritize(i, queueOrder($store)))}
+								><ListPlus size={18} /></button
+							>
+						{/if}
+						{@render grip(i, item.title, pending)}
+						<button
+							disabled={pending}
+							aria-label={uiFormat('Remove {song} from queue', { song: item.title })}
+							onclick={() => edit(() => player.remove(i))}><Minus size={18} /></button
+						>
+					</div>
+				{/if}
+			</li>
+		{/each}
+	</ol>
+{/snippet}
 {#snippet field(section: Section, r: number, c: number)}
 	{@const caption =
 		usesFieldCaption(section.id) && section.showLabel
@@ -427,6 +499,7 @@
 	<div
 		class="player-section"
 		class:editing-field={composing}
+		class:queue-tile={section.id === 'player-queue-panel'}
 		role={staticControl && !isPlayerSlot(section.id) ? 'img' : undefined}
 		aria-label={staticControl && !isPlayerSlot(section.id) ? sectionTitle(section) : undefined}
 		class:active-field={editor?.selected === section.id}
@@ -657,6 +730,20 @@
 						/></button
 					>
 				</div>
+			{:else if section.id === 'player-queue-panel'}
+				<section class="embedded-queue" aria-label={tr('Queue panel', 'キューパネル')}>
+					<button
+						class="text-button"
+						type="button"
+						aria-label={tr('Open full play queue', '再生キュー全体を開く')}
+						disabled={!!editor || !ontogglequeue}
+						onclick={ontogglequeue}
+						><ListMusic size={18} aria-hidden="true" />{uiText('Play queue')}</button
+					>
+					<div class="queue embedded-queue-scroll" data-gesture-scroll>
+						{@render queueRows()}
+					</div>
+				</section>
 			{:else if section.id === 'player-up-next'}
 				<div class="up-next">
 					<button
@@ -699,6 +786,7 @@
 		class="now performance"
 		class:sample={composing}
 		class:grid-player={gridVisible}
+		class:wide-player={wideLayout}
 		class:queue-page={queueOpen}
 		class:empty-player={!track}
 		class:hardware
@@ -1014,49 +1102,7 @@
 					move={(from, to, expected) => edit(() => player.move(from, to, expected))}
 				>
 					{#snippet children(grip)}
-						<ol>
-							{#each queueTracks as item, i (item.id + ':' + i)}
-								<li data-reorder-row={i}>
-									{#if upNext.size && i > $store.index && (i === $store.index + 1 || upNext.has(i) !== upNext.has(i - 1))}
-										<h3 class="queue-group-heading">
-											{upNext.has(i)
-												? tr('Up Next', '次の再生リスト')
-												: tr('Continue original queue', '元のキューの続き')}
-										</h3>
-									{/if}
-									<button
-										class:current={i === $store.index}
-										aria-current={i === $store.index ? 'true' : undefined}
-										onclick={() => action(() => player.skipTo(i))}
-									>
-										{#if i === $store.index}<AudioLines size={18} />{:else}<span
-												>{queueNumbers[i]}</span
-											>{/if}
-										<span><strong>{item.title}</strong><small>{item.artist}</small></span>
-									</button>
-									{#if editing}
-										<div class="edit-tools">
-											{#if i > $store.index && !upNext.has(i)}
-												<button
-													disabled={pending}
-													aria-label={tr('Add to Up Next', '次の再生リストに追加') +
-														' · ' +
-														item.title}
-													onclick={() => edit(() => player.prioritize(i, queueOrder($store)))}
-													><ListPlus size={18} /></button
-												>
-											{/if}
-											{@render grip(i, item.title, pending)}
-											<button
-												disabled={pending}
-												aria-label={uiFormat('Remove {song} from queue', { song: item.title })}
-												onclick={() => edit(() => player.remove(i))}><Minus size={18} /></button
-											>
-										</div>
-									{/if}
-								</li>
-							{/each}
-						</ol>
+						{@render queueRows(editing ? grip : undefined)}
 					{/snippet}
 				</ReorderList>
 			</div>
@@ -1724,6 +1770,49 @@
 		min-width: 44px;
 		min-height: 44px;
 	}
+	.queue-tile {
+		align-content: stretch;
+	}
+	.queue-tile .content {
+		display: flex;
+		flex-direction: column;
+		height: 100%;
+		min-height: 0;
+	}
+	.embedded-queue {
+		display: flex;
+		flex-direction: column;
+		flex: 1;
+		min-height: 0;
+		overflow: hidden;
+		text-align: start;
+		background: var(--surface);
+		border: 1px solid var(--line);
+		border-radius: var(--radius);
+	}
+	.embedded-queue > button {
+		flex: none;
+		padding-inline: 0.65rem;
+		border-block-end: 1px solid var(--line);
+	}
+	.embedded-queue button:disabled {
+		opacity: 1;
+	}
+	.embedded-queue-scroll {
+		flex: 1;
+		min-height: 0;
+		overflow: auto;
+		overscroll-behavior: contain;
+		touch-action: pan-y;
+		padding-inline: 0.65rem;
+	}
+	.embedded-queue-scroll ol {
+		margin: 0;
+	}
+	.embedded-queue-scroll li {
+		content-visibility: auto;
+		contain-intrinsic-block-size: auto 3.6rem;
+	}
 	.queue ol {
 		list-style: none;
 		padding: 0;
@@ -1851,6 +1940,17 @@
 
 	.performance.grid-player {
 		padding-inline: 0;
+	}
+	.wide-player.performance {
+		max-width: none;
+	}
+	.wide-player .fixed-grid [data-section-id='player-artwork'] .hero {
+		height: auto;
+		aspect-ratio: 1;
+		width: min(
+			100%,
+			max(0px, calc(100cqh - 2 * var(--field-padding, 0px) - var(--art-caption-space, 0px)))
+		);
 	}
 	.fixed-grid {
 		display: grid;

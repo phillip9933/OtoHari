@@ -42,6 +42,7 @@ export const trackToolFields = [
 export const playerFields = [
 	...navigationFields,
 	{ id: 'player-heading', label: 'Player heading' },
+	{ id: 'player-queue-panel', label: 'Queue panel' },
 	{ id: 'player-sleep', label: 'Sleep timer' },
 	...trackToolFields,
 	{ id: 'player-seek', label: 'Seek bar' },

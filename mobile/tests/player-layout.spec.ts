@@ -2193,7 +2193,9 @@ test('a saved full-screen lyrics field opens an accessible sheet and preserves t
 test('an oversized saved composition fits all live controls after a viewport resize', async ({
 	page
 }) => {
-	const key = 'dn.mobile.layout.v1.' + JSON.stringify([server, 'alex', 'player']);
+	const keys = ['player', 'player-wide'].map(
+		(board) => 'dn.mobile.layout.v1.' + JSON.stringify([server, 'alex', board])
+	);
 	const ids = [
 		'player-artwork',
 		'player-title',
@@ -2203,12 +2205,13 @@ test('an oversized saved composition fits all live controls after a viewport res
 		'player-lyrics'
 	];
 	await page.addInitScript(
-		({ key, ids }) =>
-			localStorage.setItem(
-				key,
-				JSON.stringify(ids.map((id) => ({ id, preview: true, title: '', minHeight: 132 })))
-			),
-		{ key, ids }
+		({ keys, ids }) => {
+			const entries = JSON.stringify(
+				ids.map((id) => ({ id, preview: true, title: '', minHeight: 132 }))
+			);
+			for (const key of keys) localStorage.setItem(key, entries);
+		},
+		{ keys, ids }
 	);
 	await fixture(page);
 	await play(page);
@@ -2413,13 +2416,15 @@ test('the saved player grid keeps proportional tiles, fixed and fill icons, lyri
 	await play(page);
 	await page.evaluate(
 		({ server, layout }) => {
-			localStorage.setItem(
-				'dn.mobile.layout.v1.' + JSON.stringify([server, 'alex', 'player']),
-				JSON.stringify({ version: 3, sections: layout })
-			);
-			window.dispatchEvent(
-				new CustomEvent('dn-layout-change', { detail: { board: 'player', user: 'alex', server } })
-			);
+			for (const board of ['player', 'player-wide']) {
+				localStorage.setItem(
+					'dn.mobile.layout.v1.' + JSON.stringify([server, 'alex', board]),
+					JSON.stringify({ version: 3, sections: layout })
+				);
+				window.dispatchEvent(
+					new CustomEvent('dn-layout-change', { detail: { board, user: 'alex', server } })
+				);
+			}
 		},
 		{ server, layout: gridLayout }
 	);
@@ -2502,13 +2507,15 @@ test('the layout editor and Preview keep live player proportions and all five st
 			preview: true,
 			grid: { x, y, w, h }
 		}));
-		localStorage.setItem(
-			'dn.mobile.layout.v1.' + JSON.stringify([server, 'alex', 'player']),
-			JSON.stringify(layout)
-		);
-		window.dispatchEvent(
-			new CustomEvent('dn-layout-change', { detail: { board: 'player', user: 'alex', server } })
-		);
+		for (const board of ['player', 'player-wide']) {
+			localStorage.setItem(
+				'dn.mobile.layout.v1.' + JSON.stringify([server, 'alex', board]),
+				JSON.stringify(layout)
+			);
+			window.dispatchEvent(
+				new CustomEvent('dn-layout-change', { detail: { board, user: 'alex', server } })
+			);
+		}
 	}, server);
 	const live = page.locator('[data-part=now-playing]');
 	async function measure(player: Locator) {
@@ -2557,6 +2564,10 @@ test('the layout editor and Preview keep live player proportions and all five st
 	await openEditor(page);
 	for (const [i, size] of sizes.entries()) {
 		await page.setViewportSize(size);
+		if (i === 1) {
+			await editorButton(page, 'Wide').click();
+			await expect(editorButton(page, 'Wide')).toHaveAttribute('aria-pressed', 'true');
+		}
 		const editor = await measure(page.locator('[data-part=sample-player]'));
 		await editorButton(page, 'Preview current draft').click();
 		const preview = await measure(page.locator('[data-part=draft-player]'));
@@ -2696,3 +2707,88 @@ for (const [style, finish, artwork] of [
 		}
 	);
 }
+
+test('wide and portrait player layouts keep separate drafts and the queue panel follows the wide layout', async ({
+	page
+}, result) => {
+	const playlist = [...songs, ...Array.from({ length: 10 }, (_, i) => 'Demo track ' + (i + 3))];
+	await fixture(page, playlist, true);
+	await play(page);
+	const appPlayer = page.locator('[data-part=now-playing]');
+	const editor = page.locator('[data-part=layout-editor]');
+	const queueTile = '[data-section-id=player-queue-panel]';
+	const ratingTile = '[data-section-id=player-rating]';
+	await expect(appPlayer.locator(queueTile)).toHaveCount(0);
+	await expect(appPlayer.locator(ratingTile)).toBeVisible();
+	await page.setViewportSize({ width: 844, height: 390 });
+	const defaultQueue = appPlayer.getByRole('region', { name: 'Queue panel' });
+	await expect(defaultQueue).toBeInViewport();
+	await page.screenshot({
+		path: result.outputPath('wide-now-playing.png'),
+		animations: 'disabled'
+	});
+	await page.setViewportSize({ width: 390, height: 844 });
+	await openEditor(page);
+	const modes = editor.getByRole('group', { name: 'Screen layout' });
+	await removeField(page, 'Track rating');
+	await modes.getByRole('button', { name: 'Wide' }).click();
+	await expect(editor.locator(queueTile)).toBeVisible();
+	await removeField(page, 'Queue panel');
+	await expect(editor.locator(queueTile)).toHaveCount(0);
+	await editor.getByRole('button', { name: 'Add item' }).click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Queue panel', exact: true }).click();
+	await expect(editor.locator(queueTile)).toBeVisible();
+	await modes.getByRole('button', { name: 'Portrait' }).click();
+	await expect(modes.getByRole('button', { name: 'Portrait' })).toHaveAttribute(
+		'aria-pressed',
+		'true'
+	);
+	await expect(editor.locator(ratingTile)).toHaveCount(0);
+	await expect(editor.locator(queueTile)).toHaveCount(0);
+	await modes.getByRole('button', { name: 'Wide' }).click();
+	await expect(editor.getByText('Recovered your unsaved layout.')).toBeVisible();
+
+	await editor.getByRole('button', { name: 'Preview current draft' }).click();
+	const preview = page.locator('[data-part=draft-player]');
+	await expect(preview.getByRole('region', { name: 'Queue panel' })).toContainText('Track Title');
+	await expect(preview.getByRole('button', { name: 'Open full play queue' })).toBeDisabled();
+	await page.getByRole('button', { name: 'Back to editing' }).click();
+
+	await editor.getByRole('button', { name: 'Save layout' }).click();
+	if (!(await appPlayer.isVisible()))
+		await page.getByRole('button', { name: 'Open player for Night Train' }).click();
+	await expect(appPlayer.locator(ratingTile)).toBeVisible();
+	await expect(appPlayer.locator(queueTile)).toHaveCount(0);
+
+	for (const viewport of [
+		{ width: 844, height: 390 },
+		{ width: 820, height: 1100 },
+		{ width: 640, height: 360 }
+	]) {
+		await page.setViewportSize(viewport);
+		const panel = appPlayer.getByRole('region', { name: 'Queue panel' });
+		await expect(panel).toBeInViewport();
+		await expect(appPlayer.getByRole('button', { name: 'Play', exact: true })).toBeInViewport();
+		const art = (await appPlayer.locator('[data-section-id=player-artwork]').boundingBox())!;
+		const queue = (await panel.boundingBox())!;
+		expect(queue.x).toBeGreaterThanOrEqual(art.x + art.width);
+	}
+	await page.setViewportSize({ width: 844, height: 390 });
+	const panel = appPlayer.getByRole('region', { name: 'Queue panel' });
+	const scroller = panel.locator('[data-gesture-scroll]');
+	await expect
+		.poll(() => scroller.evaluate((element) => element.scrollHeight - element.clientHeight))
+		.toBeGreaterThan(0);
+	await panel.getByRole('button', { name: /Demo track 12/ }).click();
+	await expect(panel.locator('[aria-current=true]')).toContainText('Demo track 12');
+	await panel.getByRole('button', { name: 'Open full play queue' }).click();
+	const full = page.locator('[data-part=play-queue]');
+	await expect(full.locator('[aria-current=true]')).toContainText('Demo track 12');
+	await page.getByRole('button', { name: 'Edit queue', exact: true }).click();
+	await expect(full.getByRole('button', { name: 'Remove Day Train from queue' })).toHaveCount(1);
+	await page.getByRole('button', { name: 'Hide play queue' }).click();
+	await expect(panel).toBeVisible();
+	await page.setViewportSize({ width: 390, height: 844 });
+	await expect(appPlayer.getByRole('heading', { name: 'Demo track 12' })).toBeVisible();
+	await expect(appPlayer.locator(queueTile)).toHaveCount(0);
+});
