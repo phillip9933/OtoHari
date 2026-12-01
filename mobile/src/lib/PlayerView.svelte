@@ -27,7 +27,7 @@
 	import { fitPlayer } from './player/fitPlayer';
 	import PlayerSheet from './player/PlayerSheet.svelte';
 	import PlayerProgress from './player/PlayerProgress.svelte';
-	import RetroArt from './player/RetroArt.svelte';
+	import HardwareDeck from './player/HardwareDeck.svelte';
 	import { playerLook } from './player/playerLook';
 	import PlayerQuality from './player/PlayerQuality.svelte';
 	import SignalPath from './player/SignalPath.svelte';
@@ -186,6 +186,11 @@
 	}
 	let preview = $state<number | null>(null);
 	const track = $derived($store.tracks[$store.index]);
+	const trackKey = $derived(track ? $store.index + ':' + track.id : '');
+	$effect(() => {
+		void trackKey;
+		preview = null;
+	});
 	const pickedIndices = $derived($store.upNext);
 	const upNext = $derived(new Set(pickedIndices));
 	const canShuffle = $derived(
@@ -199,6 +204,7 @@
 	);
 	const stamp = (s: number) =>
 		Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+	const hardware = $derived(!!track && !editor && !queueOpen && $playerLook.style !== 'classic');
 	const fixedLayout = $derived(isPlayerGrid(sections));
 	// An intentionally empty layout keeps the ordinary playback and queue controls reachable.
 	const gridVisible = $derived(
@@ -206,9 +212,10 @@
 	);
 	const rows = $derived(playerCanvas(fixedLayout ? [] : sections));
 	const hasArt = $derived(
-		(gridVisible ? sections : queueOpen ? (rows[0] ?? []) : rows.flat()).some(
-			(s) => s.id === 'player-artwork'
-		)
+		hardware ||
+			(gridVisible ? sections : queueOpen ? (rows[0] ?? []) : rows.flat()).some(
+				(s) => s.id === 'player-artwork'
+			)
 	);
 	// Combined controls in an imported layout share the tile's dimensions and use their own glyphs.
 	function groupAction(section: Section, id: string, showLabel = false): Section | undefined {
@@ -218,6 +225,12 @@
 	const hasArtwork = (row: Section[]) => row.some((s) => s.id === 'player-artwork');
 	const flushRows = $derived(rows.map((row) => row.every((s) => s.padding === 0)));
 	const clock = $derived(preview ?? $store.position);
+	const deckTimeline: Section = {
+		id: 'player-timeline',
+		title: '',
+		preview: true,
+		seekStyle: 'animated'
+	};
 	const compact = $derived(expanded ? defaultMiniPlayer : readMiniPlayer(session));
 	const secondaryId = $props.id();
 	const secondary = $derived(
@@ -292,20 +305,27 @@
 		>
 	{:else}{value}{/if}
 {/snippet}
-{#snippet previous(section?: Section)}
+{#snippet previous(section?: Section, press?: () => void)}
 	<button
 		class="skip player-control"
 		aria-label={uiText('Previous track')}
-		onclick={() => action(player.previous)}
+		onclick={() => {
+			press?.();
+			action(player.previous);
+		}}
 	>
 		<PlayerActionFace {section} glyph={SkipBack} size={28} label={uiText('Previous')} />
 	</button>
 {/snippet}
-{#snippet toggle(section?: Section)}
+{#snippet toggle(section?: Section, press?: () => void)}
 	<button
 		class="play player-control"
+		data-playing={$store.playing}
 		aria-label={$store.playing ? uiText('Pause') : uiText('Play')}
-		onclick={() => action(player.toggle)}
+		onclick={() => {
+			press?.();
+			action(player.toggle);
+		}}
 	>
 		<PlayerActionFace
 			{section}
@@ -317,22 +337,28 @@
 		/>
 	</button>
 {/snippet}
-{#snippet nextTrack(section?: Section)}
+{#snippet nextTrack(section?: Section, press?: () => void)}
 	<button
 		class="skip player-control"
 		aria-label={uiText('Next track')}
 		disabled={!canGoNext}
-		onclick={() => action(player.next)}
+		onclick={() => {
+			press?.();
+			action(player.next);
+		}}
 	>
 		<PlayerActionFace {section} glyph={SkipForward} size={28} label={uiText('Next')} />
 	</button>
 {/snippet}
-{#snippet repeat(label: boolean, section?: Section)}
+{#snippet repeat(label: boolean, section?: Section, press?: () => void)}
 	<button
 		class="repeat player-control"
 		aria-label={'Repeat ' + $store.repeat + '. Change repeat mode'}
 		aria-pressed={$store.repeat !== 'off'}
-		onclick={() => action(player.cycleRepeat)}
+		onclick={() => {
+			press?.();
+			action(player.cycleRepeat);
+		}}
 	>
 		<PlayerActionFace
 			{section}
@@ -343,13 +369,16 @@
 		/>
 	</button>
 {/snippet}
-{#snippet shuffle(label: boolean, section?: Section)}
+{#snippet shuffle(label: boolean, section?: Section, press?: () => void)}
 	<button
 		class="repeat player-control"
 		aria-label={uiText(shuffleLabel)}
 		aria-pressed={$store.shuffled}
 		disabled={!canShuffle || pending}
-		onclick={() => edit(player.shuffleUpcoming)}
+		onclick={() => {
+			press?.();
+			void edit(player.shuffleUpcoming);
+		}}
 	>
 		<PlayerActionFace
 			{section}
@@ -464,7 +493,6 @@
 				<div
 					class="hero"
 					class:compact={!section.preview}
-					class:retro={$playerLook.style !== 'classic'}
 					class:lyric-art={(artworkLyrics || artworkVisualizer) && !editor}
 					use:swipeTracks={artworkLyrics || artworkVisualizer ? undefined : swipeAction}
 				>
@@ -482,15 +510,6 @@
 							playing={$store.playing}
 							onseek={(p) => action(() => player.seek(p))}
 						/>
-					{:else if $playerLook.style !== 'classic'}
-						<RetroArt
-							style={$playerLook.style}
-							playing={$store.playing && !editor && !transient}
-							album={track.album || track.title}
-							artist={track.artist || ''}
-						>
-							{#snippet cover()}{@render coverArt(track.album || track.id)}{/snippet}
-						</RetroArt>
 					{:else}{@render coverArt(track.album || track.id)}{/if}
 				</div>
 			{:else if section.id === 'player-track'}
@@ -682,8 +701,7 @@
 		class:grid-player={gridVisible}
 		class:queue-page={queueOpen}
 		class:empty-player={!track}
-		data-player-look={queueOpen ? 'classic' : $playerLook.style}
-		data-player-finish={$playerLook.finish}
+		class:hardware
 		data-part={previewOnly
 			? 'draft-player'
 			: composing
@@ -694,8 +712,97 @@
 		aria-label={previewOnly ? 'Now Playing layout preview' : 'Now playing'}
 	>
 		{#if queueOpen && track}<h1 class="queue-heading">{uiText('Play queue')}</h1>{/if}
-		<div class="player-frame" use:fitPlayer={!gridVisible && !queueOpen && !!track}>
-			{#if gridVisible}
+		<div class="player-frame" use:fitPlayer={!hardware && !gridVisible && !queueOpen && !!track}>
+			{#if hardware && track}
+				<HardwareDeck
+					{trackKey}
+					look={$playerLook}
+					playing={$store.playing}
+					engaged={artworkLyrics || artworkVisualizer}
+					{duration}
+					position={clock}
+					{stamp}
+					onseek={(seconds) => action(() => player.seek(seconds))}
+					onpreview={(seconds) => (preview = seconds)}
+					{oncollapse}
+				>
+					{#snippet readout()}
+						<h1 class="deck-song">
+							<button class="credit-link" onclick={() => openSheet('details')}>{track.title}</button
+							>
+						</h1>
+						<p class="deck-credit">{@render groupCredit('artist', track.artist)}</p>
+						<PlayerProgress
+							{session}
+							{track}
+							{duration}
+							section={deckTimeline}
+							bufferedRanges={$store.bufferedRanges}
+							playing={$store.playing}
+							position={clock}
+							onseek={(seconds) => action(() => player.seek(seconds))}
+							onpreview={(seconds) => (preview = seconds)}
+						/>
+					{/snippet}
+					{#snippet mechanism()}
+						{#if artworkVisualizer}
+							<PlaybackLevels
+								visible={expanded && !transient && !sheet}
+								playing={$store.playing}
+								onartwork={() => (artworkMode = 'cover')}
+							/>
+						{:else if artworkLyrics}
+							<PlayerLyrics
+								{session}
+								trackId={track.id}
+								position={$store.position}
+								playing={$store.playing}
+								onseek={(p) => action(() => player.seek(p))}
+							/>
+						{:else}
+							{@render coverArt(track.album || track.id)}
+						{/if}
+					{/snippet}
+					{#snippet transport(press)}
+						{@render shuffle(false, undefined, press)}
+						{@render previous(undefined, press)}
+						{@render toggle(undefined, press)}
+						{@render nextTrack(undefined, press)}
+						{@render repeat(false, undefined, press)}
+					{/snippet}
+					{#snippet utility(press)}
+						<button
+							class="player-control"
+							aria-label={uiText('Lyrics')}
+							aria-pressed={artworkLyrics}
+							onclick={() => {
+								press();
+								toggleLyrics();
+							}}><MicVocal size={21} /></button
+						>
+						{#if Capacitor.isNativePlatform()}<PlayerNavigationAction
+								id="player-output"
+								onactivate={() => {}}
+							/>{/if}
+						<PlayerNavigationAction
+							id="player-queue"
+							onactivate={() => {
+								press();
+								ontogglequeue?.();
+							}}
+						/>
+						<button
+							class="player-control"
+							aria-label={uiText('More actions')}
+							aria-haspopup="dialog"
+							onclick={() => {
+								press();
+								openSheet('more');
+							}}><EllipsisVertical size={22} /></button
+						>
+					{/snippet}
+				</HardwareDeck>
+			{:else if gridVisible}
 				<div
 					class="fixed-grid"
 					data-player-grid
@@ -1033,7 +1140,7 @@
 					<SleepTimer timer={$store.sleepTimer} />
 					{#if Capacitor.getPlatform() !== 'ios'}<SoundSettings
 							speedOnly
-							rotary={$playerLook.dials}
+							rotary={hardware || $playerLook.dials}
 						/>{/if}
 					{#if Capacitor.isNativePlatform() && session.userId}
 						{#key JSON.stringify([session.serverUrl, session.userId, track.id])}
@@ -1049,7 +1156,7 @@
 							onclick={() => openSheet('equalizer')}
 							><SlidersHorizontal />{uiText('Equalizer')}</button
 						>{/if}
-					{#if onsettings}<button
+					{#if onsettings && !hardware}<button
 							class="sheet-action"
 							onclick={() => {
 								sheet = null;
@@ -1122,92 +1229,16 @@
 		margin: 0;
 		min-width: 0;
 	}
-	.now[data-player-look='cassette'] {
-		--bg: #1c221f;
-		--surface: #242b24;
-		--line: #5b5849;
-		--on-accent: #312516;
-		--text: #ffedce;
-		--muted: #c9bb9f;
-		--accent: #ffc079;
-		--raised: #353831;
+	.now.performance.hardware {
+		max-width: 48rem;
+		padding-inline: clamp(0.35rem, 1.8vw, 0.85rem);
+		padding-block-start: 0.35rem;
 	}
-	.now[data-player-look='turntable'] {
-		--bg: #211813;
-		--surface: #30241e;
-		--line: #675045;
-		--on-accent: #382418;
-		--text: #fff0db;
-		--muted: #d3b8a2;
-		--accent: #ffc18b;
-		--raised: #392920;
+	.hardware .player-frame {
+		overflow: visible;
 	}
-	.now[data-player-look='receiver'] {
-		--bg: #182422;
-		--surface: #21302c;
-		--line: #4e6d65;
-		--on-accent: #152d26;
-		--text: #e3eeea;
-		--muted: #b8cbc3;
-		--accent: #a0e4d0;
-		--raised: #253935;
-	}
-	.now:not([data-player-look='classic']) {
-		--heading: var(--accent);
-		--dn-title: var(--accent);
-		--dn-focus: var(--accent);
-		--dn-edge: var(--line);
-		color: var(--text);
-		background: var(--bg);
-		box-shadow: 0 0 0 100vmax var(--bg);
-		clip-path: inset(0 -100vmax);
-	}
-	.now[data-player-finish='deck'] :is(.play, .skip, .repeat),
-	.now[data-player-finish='metal'] :is(.play, .skip, .repeat) {
-		--key-light: #f2d495;
-		--key-dark: #312a1b;
-		background: linear-gradient(#807156, #41382a 55%, #30291f);
-		color: #fff0d3;
-		border: 1px solid #a3926d;
-		box-shadow:
-			inset 0 1px #fff3,
-			inset 0 -3px #0006;
-		border-radius: 6px;
-	}
-	.now[data-player-finish='metal'] :is(.play, .skip, .repeat) {
-		background: linear-gradient(#cfc8b5, #a7a393 50%, #777362);
-		color: #251f16;
-		border-color: #d4c9aa;
-		border-radius: 50%;
-	}
-	.now:not([data-player-finish='standard'])
-		:is(.play, .skip, .repeat):is(:active, [aria-pressed='true']) {
-		color: var(--key-dark);
-		background: var(--key-light);
-		box-shadow: inset 0 2px 4px #0004;
-	}
-	.now:not([data-player-finish='standard']) .fixed-grid :is(.play, .skip, .repeat) {
-		width: min(70%, 3.25rem);
-		min-width: 0;
-	}
-	.now:not([data-player-finish='standard']) .fixed-grid .play {
-		width: min(80%, 4rem);
-	}
-	.now[data-player-finish='metal'] .fixed-grid :is(.play, .skip, .repeat) {
-		--key-size: min(
-			var(--key-limit, 46px),
-			calc(100cqw / var(--grid-group-count, 1) - 2 * var(--field-padding, 0px)),
-			calc(100cqh - 2 * var(--field-padding, 0px))
-		);
-		width: var(--key-size);
-		height: var(--key-size);
-		min-height: 0;
-	}
-	.now[data-player-finish='metal'] .fixed-grid .play {
-		--key-limit: 58px;
-	}
-	.now:not([data-player-finish='standard']) .fixed-grid :is(.modes, .transport) {
-		justify-content: space-evenly;
+	.hardware .deck-credit button {
+		text-align: start;
 	}
 	.player-column {
 		min-width: 0;
@@ -1330,7 +1361,7 @@
 		border-radius: var(--radius) var(--radius) 0 0;
 		overflow: clip;
 	}
-	.hero:not(.lyric-art, .retro)::after {
+	.hero:not(.lyric-art)::after {
 		content: '';
 		position: absolute;
 		inset: 58% 0 -1px;
@@ -1847,10 +1878,6 @@
 		width: 100%;
 		min-width: 0;
 		height: max(0px, calc(100cqh - 2 * var(--field-padding, 0px) - var(--art-caption-space, 0px)));
-	}
-	.fixed-grid .hero :global(.retro-art) {
-		height: 100%;
-		aspect-ratio: auto;
 	}
 	.fixed-grid .hero :global(.cover),
 	.fixed-grid .sample-art {

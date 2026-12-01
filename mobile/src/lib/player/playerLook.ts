@@ -2,35 +2,50 @@ import { writable } from 'svelte/store';
 
 export const playerLooks = {
 	classic: ['Classic', 'クラシック'],
-	cassette: ['Cassette deck', 'カセットデッキ'],
-	turntable: ['Turntable', 'ターンテーブル'],
-	receiver: ['Hi-fi receiver', 'ハイファイレシーバー']
+	record: ['Record deck', 'レコードデッキ'],
+	cassette: ['Cassette deck', 'カセットデッキ']
 } as const;
 
-export const controlFinishes = {
-	standard: ['Standard', '標準'],
-	deck: ['Deck keys', 'デッキキー'],
-	metal: ['Machined metal', 'メタル']
+export const deckFinishes = {
+	graphite: ['Graphite', 'グラファイト'],
+	silver: ['Satin silver', 'サテンシルバー']
+} as const;
+
+export const deckHaptics = {
+	off: ['Off', 'オフ'],
+	soft: ['Soft', '弱'],
+	firm: ['Firm', '強']
 } as const;
 
 export type PlayerLook = {
 	style: keyof typeof playerLooks;
-	finish: keyof typeof controlFinishes;
+	finish: keyof typeof deckFinishes;
+	haptics: keyof typeof deckHaptics;
 	dials: boolean;
 };
 
 const key = 'otohari.now-playing-look.v1';
-const defaults: PlayerLook = { style: 'classic', finish: 'standard', dials: false };
+const defaults: PlayerLook = {
+	style: 'classic',
+	finish: 'graphite',
+	haptics: 'soft',
+	dials: false
+};
 
 function restore(): PlayerLook {
 	try {
-		const saved = JSON.parse(localStorage.getItem(key) || '{}') as Partial<PlayerLook> | null;
+		const saved = JSON.parse(localStorage.getItem(key) || '{}') as
+			(Partial<Omit<PlayerLook, 'style' | 'finish'>> & { style?: string; finish?: string }) | null;
 		return {
-			style: saved?.style && Object.hasOwn(playerLooks, saved.style) ? saved.style : defaults.style,
-			finish:
-				saved?.finish && Object.hasOwn(controlFinishes, saved.finish)
-					? saved.finish
-					: defaults.finish,
+			style:
+				saved?.style === 'cassette'
+					? 'cassette'
+					: saved?.style === 'record' || saved?.style === 'turntable' || saved?.style === 'receiver'
+						? 'record'
+						: 'classic',
+			finish: saved?.finish === 'silver' || saved?.finish === 'metal' ? 'silver' : defaults.finish,
+			haptics:
+				saved?.haptics === 'off' || saved?.haptics === 'firm' ? saved.haptics : defaults.haptics,
 			dials: saved?.dials === true
 		};
 	} catch {

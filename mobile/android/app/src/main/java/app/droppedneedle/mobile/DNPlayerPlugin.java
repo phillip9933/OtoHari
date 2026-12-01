@@ -8,6 +8,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.provider.Settings;
+import android.view.HapticFeedbackConstants;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -209,6 +210,28 @@ public final class DNPlayerPlugin extends Plugin {
             Integer legacy = call.getInt("milliseconds");
             p.fades().configure(call.getInt("fadeInMs", legacy), call.getInt("fadeOutMs", legacy),
                     call.getBoolean("smart"), call.getInt("smartMaxMs"));
+            call.resolve();
+        });
+    }
+
+    @PluginMethod public void deckFeedback(PluginCall call) {
+        String strength = call.getString("strength");
+        String kind = call.getString("kind");
+        if (!"soft".equals(strength) && !"firm".equals(strength)) {
+            call.reject("Invalid feedback strength.");
+            return;
+        }
+        if (!"key".equals(kind) && !"dial".equals(kind)) {
+            call.reject("Invalid feedback kind.");
+            return;
+        }
+        main.post(() -> {
+            var view = getBridge().getWebView();
+            if (view.isShown() && view.hasWindowFocus()) {
+                int feedback = "firm".equals(strength)
+                    ? HapticFeedbackConstants.KEYBOARD_TAP : HapticFeedbackConstants.CLOCK_TICK;
+                view.performHapticFeedback(feedback);
+            }
             call.resolve();
         });
     }

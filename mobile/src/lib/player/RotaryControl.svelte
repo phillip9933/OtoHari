@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	let {
 		label,
 		description,
@@ -8,7 +9,9 @@
 		disabled = false,
 		onpreview,
 		oncommit,
-		oncancel
+		oncancel,
+		ontick,
+		face
 	}: {
 		label: string;
 		description: string;
@@ -19,12 +22,17 @@
 		onpreview?: (value: number) => void;
 		oncommit: (value: number) => void;
 		oncancel?: () => void;
+		ontick?: () => void;
+		face?: Snippet;
 	} = $props();
 
-	let drag: { pointerId: number; angle: number; rotation: number; start: number } | undefined;
+	let drag:
+		| { pointerId: number; angle: number; rotation: number; start: number; lastTick: number }
+		| undefined;
 	const sweep = 270;
 	const clamp = (amount: number, upper: number) => Math.max(0, Math.min(upper, amount));
-	const angle = $derived((max > 0 ? clamp(value / max, 1) : 0) * sweep - sweep / 2);
+	const rotation = $derived((max > 0 ? clamp(value / max, 1) : 0) * sweep);
+	const angle = $derived(rotation - sweep / 2);
 
 	function pointerAngle(event: PointerEvent, input: HTMLInputElement) {
 		const rect = input.getBoundingClientRect();
@@ -41,7 +49,13 @@
 		if (at === undefined) return;
 		input.focus({ preventScroll: true });
 		input.setPointerCapture(event.pointerId);
-		drag = { pointerId: event.pointerId, angle: at, rotation: angle + sweep / 2, start: value };
+		drag = {
+			pointerId: event.pointerId,
+			angle: at,
+			rotation,
+			start: value,
+			lastTick: Math.floor(rotation / 12)
+		};
 	}
 
 	function move(event: PointerEvent) {
@@ -51,6 +65,11 @@
 		const delta = ((at - drag.angle + 540) % 360) - 180;
 		drag.angle = at;
 		drag.rotation = clamp(drag.rotation + delta, sweep);
+		const notch = Math.floor(drag.rotation / 12);
+		if (notch !== drag.lastTick) {
+			drag.lastTick = notch;
+			ontick?.();
+		}
 		onpreview?.(nextValue());
 	}
 
@@ -68,8 +87,17 @@
 	}
 </script>
 
-<span class="knob" style:--needle-angle={angle + 'deg'} data-part="rotary-control">
-	<span class="knob-face" aria-hidden="true"><span></span></span>
+<span
+	class="knob"
+	class:wheel={!!face}
+	style:--needle-angle={angle + 'deg'}
+	style:--knob-progress={rotation + 'deg'}
+	data-part="rotary-control"
+>
+	<span class="knob-face" aria-hidden="true">
+		{#if face}{@render face()}{/if}
+		<span class="needle"></span>
+	</span>
 	<input
 		type="range"
 		min="0"
@@ -84,7 +112,10 @@
 		onpointerup={(event) => finish(event, true)}
 		onpointercancel={finish}
 		onlostpointercapture={finish}
-		onchange={(event) => oncommit(Number(event.currentTarget.value))}
+		onchange={(event) => {
+			ontick?.();
+			oncommit(Number(event.currentTarget.value));
+		}}
 	/>
 </span>
 
@@ -100,7 +131,7 @@
 		background: repeating-conic-gradient(from 223deg, #c5ba9f 0deg 2deg, transparent 2deg 16.7deg)
 			50% 50% / 100% 100%;
 	}
-	.knob::after {
+	.knob:not(.wheel)::after {
 		content: '';
 		position: absolute;
 		inset: 84% 24% 0;
@@ -122,7 +153,7 @@
 			inset 0 0 0 2px #30271b88;
 		transform: rotate(var(--needle-angle));
 	}
-	.knob-face span {
+	.knob-face .needle {
 		position: absolute;
 		inset: 6% 46% 69%;
 		border-radius: 4px;
