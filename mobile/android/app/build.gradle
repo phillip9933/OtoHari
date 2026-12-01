@@ -36,6 +36,8 @@ android {
             androidTest.java.srcDir 'src/directAndroidTest/java'
             debug.manifest.srcFile 'src/direct/AndroidManifest.xml'
             release.manifest.srcFile 'src/direct/AndroidManifest.xml'
+            debug.res.srcDir 'src/direct/res'
+            release.res.srcDir 'src/direct/res'
         }
     }
     compileSdk = rootProject.ext.compileSdkVersion

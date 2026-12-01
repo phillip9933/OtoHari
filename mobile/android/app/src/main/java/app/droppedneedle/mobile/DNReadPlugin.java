@@ -39,8 +39,7 @@ public class DNReadPlugin extends Plugin {
                 || base.query() != null || base.fragment() != null || !url.username().isEmpty()
                 || !url.password().isEmpty() || url.fragment() != null || !url.encodedPath().startsWith(prefix)
                 || !base.host().equals(url.host()) || base.port() != url.port() || !base.scheme().equals(url.scheme())
-                || url.encodedPath().toLowerCase(Locale.ROOT).matches(".*%(2e|2f|5c).*")
-                || (!base.isHttps() && !base.host().matches("localhost|127\\.0\\.0\\.1|::1"))) throw new IllegalArgumentException();
+                || url.encodedPath().toLowerCase(Locale.ROOT).matches(".*%(2e|2f|5c).*")) throw new IllegalArgumentException();
             String accept;
             switch (kind) {
                 case "artwork": accept = "image/*"; break;

@@ -82,9 +82,10 @@ public final class PlaybackService extends MediaLibraryService {
             offline = OfflineStore.forUser(context, address, userId);
             profiles = new StreamProfiles(context, address, userId, () -> StreamProfiles.active(context));
             base = HttpUrl.parse(address);
-            if (base == null || !base.isHttps() || !base.username().isEmpty()
-                    || !base.password().isEmpty() || token == null || token.isEmpty()) {
-                throw new IllegalArgumentException("Connect to DroppedNeedle over HTTPS.");
+            if (base == null || !base.username().isEmpty()
+                    || !base.password().isEmpty() || base.query() != null || base.fragment() != null
+                    || token == null || token.isEmpty()) {
+                throw new IllegalArgumentException("Connect to your DroppedNeedle server.");
             }
             this.token = token;
             this.userId = userId;
@@ -99,7 +100,7 @@ public final class PlaybackService extends MediaLibraryService {
         boolean allowsOnlineMedia() { return offline == null || !offline.offlineOnly(); }
 
         boolean permits(HttpUrl url, String path) {
-            return url != null && url.isHttps() && url.host().equals(base.host())
+            return url != null && url.scheme().equals(base.scheme()) && url.host().equals(base.host())
                     && url.port() == base.port() && url.username().isEmpty() && url.password().isEmpty()
                     && url.encodedPath().startsWith(apiPath + path);
         }
@@ -1020,7 +1021,8 @@ public final class PlaybackService extends MediaLibraryService {
 
     boolean autoplaySetting(String server, String user, @Nullable Boolean enabled) {
         HttpUrl url = HttpUrl.parse(server);
-        if (url == null || !url.isHttps())
+        if (url == null || !url.username().isEmpty() || !url.password().isEmpty()
+                || url.query() != null || url.fragment() != null)
             throw new IllegalArgumentException("Invalid DroppedNeedle server.");
         String key = new org.json.JSONArray(java.util.Arrays.asList(url.toString(), user)).toString();
         android.content.SharedPreferences prefs = getSharedPreferences("dn-autoplay", MODE_PRIVATE);

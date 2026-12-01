@@ -1,9 +1,12 @@
 <script lang="ts">
-	import { uiText } from '../i18n';
+	import { tr, uiText } from '../i18n';
+	import { playBuild } from '../distribution';
+	import { TriangleAlert } from '@lucide/svelte';
 	import { onMount } from 'svelte';
 	import { Browser } from '@capacitor/browser';
 	import { Capacitor } from '@capacitor/core';
 	import {
+		isHttpServer,
 		loginMethods,
 		pendingLogoutServers,
 		serverAddress,
@@ -16,6 +19,8 @@
 
 	let { onconnected }: { onconnected: (session: Session) => void } = $props();
 	let address = $state('');
+	let allowHttp = $state(false);
+	const insecure = $derived(isHttpServer(address));
 	let pendingServers = $state<string[]>([]);
 	let methods = $state<LoginMethods | null>(null);
 	let busy = $state(false);
@@ -83,10 +88,10 @@
 				await handoff.retry();
 			} else if (!methods) {
 				address = serverAddress(address);
-				methods = await loginMethods(address);
+				methods = await loginMethods(address, allowHttp);
 				localStorage.setItem('dn.lastServer', address);
 				method =
-					native && browserProvider
+					native && !insecure && browserProvider
 						? null
 						: methods.local
 							? 'password'
@@ -97,8 +102,8 @@
 				await cancelPairing();
 				const session =
 					method === 'token'
-						? await useToken(address, secret)
-						: await usePassword(address, username, secret, method === 'jellyfin');
+						? await useToken(address, secret, allowHttp)
+						: await usePassword(address, username, secret, method === 'jellyfin', allowHttp);
 				secret = '';
 				onconnected(session);
 			} else {
@@ -116,6 +121,7 @@
 		approvedServer = '';
 		checking = false;
 		methods = null;
+		allowHttp = false;
 		method = null;
 		error = secret = username = '';
 		waiting = false;
@@ -128,6 +134,23 @@
 		error = '';
 	}
 </script>
+
+{#snippet httpWarning()}
+	<div id="http-warning" class="http-warning">
+		<strong
+			><TriangleAlert size={17} aria-hidden="true" />{tr(
+				'Unencrypted HTTP connection',
+				'暗号化されていないHTTP接続'
+			)}</strong
+		>
+		<p>
+			{tr(
+				'Anyone able to intercept this connection can read or alter your password, session token, and music traffic. Use HTTPS whenever possible.',
+				'この接続を傍受できる第三者は、パスワード、セッショントークン、音楽の通信内容を読み取ったり改変したりできます。可能な限りHTTPSを使用してください。'
+			)}
+		</p>
+	</div>
+{/snippet}
 
 <section class="connect" data-part="connect">
 	{#each pendingServers as server (server)}
@@ -170,6 +193,8 @@
 				>{uiText('Server address')}<input
 					required
 					bind:value={address}
+					oninput={() => (allowHttp = false)}
+					disabled={busy}
 					placeholder="https://music.example.com"
 					autocomplete="url"
 					inputmode="url"
@@ -177,6 +202,25 @@
 					spellcheck="false"
 				/></label
 			>
+			{#if insecure && playBuild}
+				<p>{tr('The Google Play version requires HTTPS.', 'Google Play版ではHTTPSが必要です。')}</p>
+			{:else if insecure}
+				{@render httpWarning()}
+				<label class="http-consent">
+					<input
+						type="checkbox"
+						bind:checked={allowHttp}
+						disabled={busy}
+						aria-describedby="http-warning"
+					/>
+					<span
+						>{tr(
+							'Allow unencrypted HTTP for this server',
+							'このサーバーへの暗号化されていないHTTP接続を許可'
+						)}</span
+					>
+				</label>
+			{/if}
 		{:else}
 			<div class="server">
 				<span>{address}</span><button
@@ -186,6 +230,12 @@
 					onclick={() => void changeServer()}>{uiText('Change')}</button
 				>
 			</div>
+			{#if insecure}
+				{@render httpWarning()}
+				{#if browserProvider}<p>
+						{tr('Browser sign-in requires HTTPS.', 'ブラウザーでのサインインにはHTTPSが必要です。')}
+					</p>{/if}
+			{/if}
 			{#if method && method !== 'token'}
 				<label
 					>{method === 'jellyfin'
@@ -243,11 +293,13 @@
 			{/if}
 		{/if}
 		{#if error}<p role="alert">{error}</p>{/if}
-		<button class="primary" type="submit" disabled={busy || checking}>{uiText(submitLabel)}</button>
+		<button class="primary" type="submit" disabled={busy || checking || (insecure && !allowHttp)}
+			>{uiText(submitLabel)}</button
+		>
 	</form>
 	{#if methods && !approvedServer}
 		<div class="methods">
-			{#if native && method}<button class="text-button" onclick={() => select(null)}
+			{#if native && !insecure && method}<button class="text-button" onclick={() => select(null)}
 					>{uiText('Use browser sign-in')}</button
 				>{/if}
 			{#if methods.local && method !== 'password'}<button
@@ -261,7 +313,7 @@
 			{#if method !== 'token'}<button class="text-button" onclick={() => select('token')}
 					>{uiText('Use device session token')}</button
 				>{/if}
-			{#if browserProvider}<button
+			{#if browserProvider && !insecure}<button
 					class="text-button"
 					onclick={() => Browser.open({ url: address + '/' }).catch(failure)}
 					>{uiText('Open web player')}</button
@@ -275,6 +327,25 @@
 		margin: auto;
 		width: min(100%, 32rem);
 		padding: clamp(2rem, 8vh, 5rem) var(--gap, 1.2rem) 2rem;
+	}
+	.http-warning {
+		border-inline-start: 3px solid var(--accent);
+		background: var(--surface);
+		padding: 0.75rem;
+		display: grid;
+		gap: 0.4rem;
+	}
+	.http-warning strong,
+	.http-consent {
+		display: flex;
+		align-items: center;
+		gap: 0.55rem;
+	}
+	.http-consent {
+		min-height: 44px;
+	}
+	.http-consent input {
+		flex: none;
 	}
 	.server {
 		display: flex;

@@ -54,9 +54,7 @@ final class PlaylistExportFile {
     }
     static HttpUrl target(String server, String url, String format) {
         HttpUrl base = server == null ? null : HttpUrl.parse(server), target = url == null ? null : HttpUrl.parse(url);
-        boolean local = base != null
-            && ("localhost".equals(base.host()) || "127.0.0.1".equals(base.host()) || "::1".equals(base.host()));
-        if (base == null || target == null || (!base.isHttps() && !local) || !base.username().isEmpty()
+        if (base == null || target == null || !base.username().isEmpty()
             || !base.password().isEmpty() || base.query() != null || base.fragment() != null
             || !target.username().isEmpty() || !target.password().isEmpty() || !target.scheme().equals(base.scheme())
             || !target.host().equals(base.host()) || target.port() != base.port() || target.fragment() != null)

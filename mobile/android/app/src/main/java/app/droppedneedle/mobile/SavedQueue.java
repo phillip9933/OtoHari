@@ -127,7 +127,7 @@ final class SavedQueue {
             JSArray result;
             try {
                 HttpUrl base = server == null ? null : HttpUrl.parse(server);
-                if (base == null || !base.isHttps() || !base.username().isEmpty() || !base.password().isEmpty()
+                if (base == null || !base.username().isEmpty() || !base.password().isEmpty()
                         || base.encodedQuery() != null || base.encodedFragment() != null || userId == null
                         || userId.trim().isEmpty())
                     throw new IllegalArgumentException("Connect to a DroppedNeedle account to shuffle.");

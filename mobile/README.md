@@ -13,6 +13,8 @@ OtoHari is an independent, unofficial music player for Android and iPhone. It co
 2. Choose **Continue in browser** or **Use browser sign-in**. Sign in to DroppedNeedle as usual, including through OIDC or authentik, then choose **Allow** to return to OtoHari.
 3. Your phone verifies its device session with DN. If the connection drops, choose **Retry connection**. If the one-time code expires, restart browser sign-in.
 
+In the Android APK and iPhone app, if your server only offers HTTP, enter the full address beginning with `http://` and check **Allow unencrypted HTTP for this server**. Anyone who can intercept the connection can read or modify passwords, session tokens, library data and audio. Use HTTPS whenever possible. The Google Play build and browser sign-in, including OIDC and Plex sign-in, require HTTPS.
+
 On stock DroppedNeedle 3.2 or later, an administrator registers OtoHari once under **Settings → Connect Apps → Sign-in from apps**. Use these settings for Android and iPhone.
 
 | Setting | Value |

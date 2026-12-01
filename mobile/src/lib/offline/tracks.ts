@@ -105,7 +105,7 @@ export function retainedTrack(track: PlayerTrack, serverUrl: string): PlayerTrac
 	const path = 'api/v3/stream/local/' + encodeURIComponent(track.id);
 	if (
 		!track.id ||
-		base.protocol !== 'https:' ||
+		(base.protocol !== 'https:' && base.protocol !== 'http:') ||
 		stream.origin !== base.origin ||
 		stream.username ||
 		stream.password ||

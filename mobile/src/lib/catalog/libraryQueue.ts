@@ -21,11 +21,9 @@ export function queueSizeCheck(server: string) {
 			encoder.encode(
 				JSON.stringify({
 					...track,
-					streamUrl: track.streamUrl.startsWith('https://')
-						? track.streamUrl
-						: server + track.streamUrl,
+					streamUrl: !track.streamUrl.startsWith('/') ? track.streamUrl : server + track.streamUrl,
 					artworkUrl:
-						track.artworkUrl && !track.artworkUrl.startsWith('https://')
+						track.artworkUrl && track.artworkUrl.startsWith('/')
 							? server + track.artworkUrl
 							: track.artworkUrl
 				})

@@ -303,14 +303,14 @@ function mediaUrl(base: URL, address: string, prefix: string) {
 export function playbackAddresses(tracks: PlayerTrack[], access: PlayerAccess) {
 	const base = new URL(access.serverUrl);
 	if (
-		base.protocol !== 'https:' ||
+		(base.protocol !== 'https:' && base.protocol !== 'http:') ||
 		!access.token ||
 		base.username ||
 		base.password ||
 		base.search ||
 		base.hash
 	) {
-		throw new Error('Playback requires a secure DroppedNeedle connection.');
+		throw new Error('Connect to DroppedNeedle before starting playback.');
 	}
 	base.pathname = base.pathname.replace(/\/?$/, '/');
 	return tracks.map((track) => ({

@@ -49,7 +49,7 @@ final class SmartQueueStore {
 
     private static SecretKey key(String address, String token, String userId) throws IOException {
         HttpUrl base = address == null ? null : HttpUrl.parse(address);
-        if (base == null || !base.isHttps() || !base.username().isEmpty() || !base.password().isEmpty()
+        if (base == null || !base.username().isEmpty() || !base.password().isEmpty()
                 || base.query() != null || base.fragment() != null || token == null || token.isEmpty()) throw new IOException("Missing playlist account.");
         return SavedQueue.key(base.toString() + "\nsmart-playlist\n" + (userId == null ? "" : userId), token);
     }

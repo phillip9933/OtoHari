@@ -65,7 +65,7 @@ final class HeadsetAccount {
                     || !(token instanceof String) || ((String) token).isEmpty()
                     || ((String) token).chars().anyMatch(c -> c <= 32 || c > 126)) return null;
             HttpUrl server = HttpUrl.parse((String) address);
-            if (server == null || !server.isHttps() || !server.username().isEmpty() || !server.password().isEmpty()
+            if (server == null || !server.username().isEmpty() || !server.password().isEmpty()
                     || server.query() != null || server.fragment() != null) return null;
             return new HeadsetAccount(server, (String) token, (String) id);
         } catch (JSONException invalid) { return null; }

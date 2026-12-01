@@ -41,7 +41,7 @@
 		Music2
 	} from '@lucide/svelte';
 	import type { components } from '../../../../frontend/src/lib/api/v3/openapi';
-	import { getJson, type Session } from '../connection';
+	import { getJson, isHttpServer, type Session } from '../connection';
 	import { errorMessage, path } from '../catalog/catalog';
 	import BoardSettings from '../boards/BoardSettings.svelte';
 	import ThemeSettings from './ThemeSettings.svelte';
@@ -373,7 +373,13 @@
 						{#if nativeOffline && session.userId}{@render link('history', ListMusic)}{/if}
 					</div>
 					<div class="session-info">
-						<div><small>{uiText('Connected server')}</small><span>{session.serverUrl}</span></div>
+						<div>
+							<small>{uiText('Connected server')}</small>
+							<span>{session.serverUrl}</span>
+							{#if isHttpServer(session.serverUrl)}
+								<small>{tr('Unencrypted HTTP connection', '暗号化されていないHTTP接続')}</small>
+							{/if}
+						</div>
 						<button id="account-sign-out" class="secondary" disabled={busy} onclick={signOut}
 							>{uiText('Sign out')}</button
 						>

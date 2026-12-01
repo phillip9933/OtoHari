@@ -5,6 +5,7 @@ import {
 	apiAddress,
 	readSecret,
 	removeSecret,
+	isHttpServer,
 	serverAddress,
 	verifyToken,
 	saveSession,
@@ -77,6 +78,7 @@ async function ifCurrent(state: string, edit: (pending: Pending) => Promise<void
 
 export async function openSignIn(address: string) {
 	const server = serverAddress(address);
+	if (isHttpServer(server)) throw new Error('Browser sign-in requires HTTPS.');
 	let device = await readSecret<string>(DEVICE);
 	if (!device) {
 		device = crypto.randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase();
@@ -121,6 +123,7 @@ function callback(address: string, state: string) {
 class StartAgain extends Error {}
 
 async function exchange(server: string, verifier: string, code: string) {
+	if (isHttpServer(serverAddress(server))) throw new StartAgain('Browser sign-in requires HTTPS.');
 	const result = await CapacitorHttp.request({
 		method: 'POST',
 		url: apiAddress(server, '/api/v3/auth/app-connect/token'),
