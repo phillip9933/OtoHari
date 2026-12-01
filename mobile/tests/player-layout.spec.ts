@@ -2583,7 +2583,7 @@ for (const [style, finish, artwork] of [
 	test(
 		'the ' + finish + ' ' + style + ' hardware deck keeps the real player usable',
 		async ({ page }, result) => {
-			await fixture(page, songs, true);
+			const calls = await fixture(page, songs, true);
 			await localSignIn(page, server);
 			const button = (name: string) => page.getByRole('button', { name, exact: true });
 			await button('Settings').click();
@@ -2647,6 +2647,16 @@ for (const [style, finish, artwork] of [
 			if (style === 'turntable') {
 				await deck.getByRole('slider', { name: 'Seek dial' }).press('Home');
 				await expect(arm).toHaveCSS('--arm-angle', '16deg');
+				const favorite = deck.getByRole('button', { name: 'Favorite track' });
+				const stars = deck.getByRole('group', { name: 'Your track rating' });
+				await expect(stars).toBeVisible();
+				const recordBox = (await vinyl.boundingBox())!;
+				const titleBox = (await deck.getByRole('heading', { level: 1 }).boundingBox())!;
+				expect(recordBox.y + recordBox.height).toBeLessThan(titleBox.y);
+				await favorite.click();
+				await stars.getByRole('button', { name: 'Rate 4 stars' }).click();
+				await expect.poll(() => calls.favorites.t0).toBe(true);
+				await expect.poll(() => calls.ratings.t0).toBe(4);
 			}
 
 			if (style === 'record') {

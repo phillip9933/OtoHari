@@ -6,11 +6,12 @@
 	const armAngle = $derived(16 + Math.max(0, Math.min(1, progress)) * 27);
 </script>
 
-<div class="turntable" style:--arm-angle={armAngle + 'deg'}>
+<div class="turntable" class:playing style:--arm-angle={armAngle + 'deg'}>
 	<div class="platter">
 		<div class="vinyl" class:playing data-part="turntable-vinyl">
 			<div class="label">{@render children()}</div>
 		</div>
+		<span class="sheen" aria-hidden="true"></span>
 		<span class="spindle" aria-hidden="true"></span>
 	</div>
 	<span class="pivot" aria-hidden="true"></span>
@@ -27,52 +28,63 @@
 		position: relative;
 		width: 100%;
 		aspect-ratio: 1;
-		border-radius: 0.88rem;
-		border: 1px solid var(--edge-line);
-		background:
-			repeating-linear-gradient(0deg, #ffffff08 0 1px, transparent 1px 3px),
-			linear-gradient(145deg, var(--key-top), var(--body-bottom) 75%);
-		box-shadow:
-			inset 0 1px 2px #fff5,
-			inset 0 -4px 0 #151a1d55,
-			0 8px 16px #0005;
+		isolation: isolate;
+		border-radius: 1rem;
+		background: linear-gradient(
+			145deg,
+			color-mix(in oklab, var(--body-top) 28%, transparent),
+			transparent 70%
+		);
+	}
+	.turntable::before {
+		content: '';
+		position: absolute;
+		z-index: -1;
+		inset: -4% 0 -4% -5%;
+		background: radial-gradient(
+			circle at 46% 54%,
+			color-mix(in oklab, var(--light) 36%, transparent),
+			transparent 69%
+		);
+		opacity: 0.35;
+		transition: opacity 600ms ease;
+		pointer-events: none;
+	}
+	.turntable.playing::before {
+		opacity: 1;
 	}
 	.platter {
 		position: absolute;
 		display: grid;
 		place-items: center;
 		top: 50%;
-		left: 42%;
-		width: 77%;
+		left: 45%;
+		width: 88%;
 		aspect-ratio: 1;
 		border-radius: 50%;
 		transform: translate(-50%, -50%);
 		background:
-			radial-gradient(circle, #181a1c 66%, transparent 68%),
-			repeating-conic-gradient(#9d9e98 0 0.5deg, #4a504c 0.8deg 2deg);
+			radial-gradient(circle, #151715 65%, transparent 69%),
+			repeating-conic-gradient(
+				color-mix(in oklab, var(--jog-light) 45%, #1e211f) 0 0.45deg,
+				var(--jog-dark) 0.5deg 2.4deg
+			);
 		box-shadow:
-			0 0 0 1px #121618,
-			0 3px 3px 1px #0008,
-			0 6px 11px #0006;
+			0 0 0 1px #0a0c0b,
+			0 8px 20px #0009,
+			inset 0 0 0 1px #ffffff26;
 	}
 	.vinyl {
 		display: grid;
 		place-items: center;
-		width: 96%;
+		width: 87%;
 		aspect-ratio: 1;
 		border: 1px solid #17191a;
 		border-radius: 50%;
 		background:
-			conic-gradient(
-				from 30deg,
-				transparent,
-				#abbcc82d 13%,
-				transparent 25%,
-				transparent 50%,
-				#9cafbe35 63%,
-				transparent 77%
-			),
-			repeating-radial-gradient(circle, #25282c 0 0.6px, #181a1c 1px 2px);
+			repeating-radial-gradient(circle, transparent 0 8%, #080b09a6 8.3% 9%, transparent 9.4% 13%),
+			repeating-radial-gradient(circle, #ffffff0a 0 0.55px, transparent 0.8px 1.8px),
+			radial-gradient(circle, #171a18, #2a2d2b 62%, #181a19 96%, #292c2a);
 		box-shadow: inset 0 0 0 2px #2e3032;
 		animation: spin 1.8s linear infinite paused;
 	}
@@ -87,9 +99,24 @@
 		border: 1px solid #0f1214;
 		box-shadow: 0 0 0 2px #88908b42;
 	}
+	.sheen {
+		position: absolute;
+		inset: 6.5%;
+		border-radius: 50%;
+		background: conic-gradient(
+			from 16deg,
+			transparent,
+			#f3f5ef28 9%,
+			transparent 18% 51%,
+			#f3f5ef1c 62%,
+			transparent 72%
+		);
+		mask-image: radial-gradient(circle closest-side, transparent 37%, black 38%);
+		pointer-events: none;
+	}
 	.spindle {
 		position: absolute;
-		width: 4%;
+		width: 2.8%;
 		aspect-ratio: 1;
 		border-radius: 50%;
 		background: conic-gradient(#bfc9c9, #667171, #e0e9e6, #798681, #bfc9c9);
@@ -99,9 +126,9 @@
 	}
 	.pivot {
 		position: absolute;
-		top: 17.5%;
-		left: 88%;
-		width: 11%;
+		top: 13%;
+		left: 90%;
+		width: 9%;
 		aspect-ratio: 1;
 		border-radius: 50%;
 		transform: translate(-50%, -50%);
@@ -114,10 +141,10 @@
 	}
 	.arm {
 		position: absolute;
-		top: 17.5%;
-		left: 88%;
+		top: 13%;
+		left: 90%;
 		width: 6%;
-		height: 58%;
+		height: 57%;
 		transform: translateX(-50%) rotate(var(--arm-angle));
 		transform-origin: center top;
 		transition: transform 220ms ease-out;
@@ -158,7 +185,7 @@
 	}
 	.power {
 		position: absolute;
-		left: 5.5%;
+		left: 4.5%;
 		bottom: 5.5%;
 		width: 1.3%;
 		aspect-ratio: 1;
@@ -179,7 +206,8 @@
 		.vinyl {
 			animation: none;
 		}
-		.arm {
+		.arm,
+		.turntable::before {
 			transition: none;
 		}
 	}

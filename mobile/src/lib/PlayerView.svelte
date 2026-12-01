@@ -225,12 +225,12 @@
 	const hasArtwork = (row: Section[]) => row.some((s) => s.id === 'player-artwork');
 	const flushRows = $derived(rows.map((row) => row.every((s) => s.padding === 0)));
 	const clock = $derived(preview ?? $store.position);
-	const deckTimeline: Section = {
+	const deckTimeline: Section = $derived({
 		id: 'player-timeline',
 		title: '',
 		preview: true,
-		seekStyle: 'animated'
-	};
+		seekStyle: $playerLook.style === 'turntable' ? 'standard' : 'animated'
+	});
 	const compact = $derived(expanded ? defaultMiniPlayer : readMiniPlayer(session));
 	const secondaryId = $props.id();
 	const secondary = $derived(
@@ -732,6 +732,13 @@
 							>
 						</h1>
 						<p class="deck-credit">{@render groupCredit('artist', track.artist)}</p>
+						{#if $playerLook.style === 'turntable'}
+							<div class="deck-feedback">
+								{#key track.id}
+									<TrackTools {session} {track} fields={['player-favorite', 'player-rating']} />
+								{/key}
+							</div>
+						{/if}
 						<PlayerProgress
 							{session}
 							{track}
@@ -1239,6 +1246,15 @@
 	}
 	.hardware .deck-credit button {
 		text-align: start;
+	}
+	.deck-feedback {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		min-height: 44px;
+	}
+	.deck-feedback :global(.stars) {
+		gap: 0;
 	}
 	.player-column {
 		min-width: 0;
