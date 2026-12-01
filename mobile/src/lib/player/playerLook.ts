@@ -3,6 +3,7 @@ import { writable } from 'svelte/store';
 export const playerLooks = {
 	classic: ['Classic', 'クラシック'],
 	record: ['Record deck', 'レコードデッキ'],
+	turntable: ['Turntable', 'ターンテーブル'],
 	cassette: ['Cassette deck', 'カセットデッキ']
 } as const;
 
@@ -36,11 +37,12 @@ function restore(): PlayerLook {
 	try {
 		const saved = JSON.parse(localStorage.getItem(key) || '{}') as
 			(Partial<Omit<PlayerLook, 'style' | 'finish'>> & { style?: string; finish?: string }) | null;
+		const style = saved?.style;
 		return {
 			style:
-				saved?.style === 'cassette'
-					? 'cassette'
-					: saved?.style === 'record' || saved?.style === 'turntable' || saved?.style === 'receiver'
+				style === 'turntable' || style === 'cassette'
+					? style
+					: style === 'record' || style === 'receiver'
 						? 'record'
 						: 'classic',
 			finish: saved?.finish === 'silver' || saved?.finish === 'metal' ? 'silver' : defaults.finish,

@@ -3,6 +3,7 @@
 	import type { Snippet } from 'svelte';
 	import { tr, uiText } from '../i18n';
 	import RotaryControl from './RotaryControl.svelte';
+	import Turntable from './Turntable.svelte';
 	import { deckFeedback } from './deckFeedback';
 	import type { PlayerLook } from './playerLook';
 
@@ -71,6 +72,13 @@
 	{/key}
 {/snippet}
 
+{#snippet compactSeek()}
+	<div class="seek-controls">
+		{@render seekDial()}
+		<span>{tr('Seek', '再生位置')}</span>
+	</div>
+{/snippet}
+
 {#snippet spindle()}
 	<span class="spindle">{@render mechanism()}</span>
 {/snippet}
@@ -101,7 +109,7 @@
 		{#if engaged}
 			<div class="media-window" data-gesture-scroll>{@render mechanism()}</div>
 		{:else if look.style === 'cassette'}
-			<div class="cassette-assembly">
+			<div class="mechanism-assembly">
 				<div class="cassette" class:playing>
 					<span class="cassette-screw first" aria-hidden="true"></span>
 					<span class="cassette-screw last" aria-hidden="true"></span>
@@ -109,10 +117,14 @@
 					<div class="cassette-label">{@render mechanism()}</div>
 					<span class="reel" aria-hidden="true"><span></span></span>
 				</div>
-				<div class="cassette-controls">
-					{@render seekDial()}
-					<span>{tr('Seek', '再生位置')}</span>
-				</div>
+				{@render compactSeek()}
+			</div>
+		{:else if look.style === 'turntable'}
+			<div class="mechanism-assembly turntable-assembly">
+				<Turntable {playing} progress={duration > 0 ? position / duration : 0}>
+					{@render mechanism()}
+				</Turntable>
+				{@render compactSeek()}
 			</div>
 		{:else}
 			<div class="wheel-well">
@@ -219,7 +231,7 @@
 	}
 	.status,
 	.calibration,
-	.cassette-controls {
+	.seek-controls {
 		display: flex;
 		align-items: center;
 		gap: 0.45rem;
@@ -397,20 +409,23 @@
 		--muted: #b8c9c8;
 		box-shadow: inset 0 2px 8px #000b;
 	}
-	.cassette-assembly {
+	.mechanism-assembly {
 		display: grid;
 		justify-items: center;
 		gap: 0.85rem;
 		width: min(100%, calc((100cqh - 62px) * 1.66), 23rem);
 	}
-	.cassette-controls {
+	.turntable-assembly {
+		width: min(100%, max(0px, 100cqh - 62px), 23rem);
+	}
+	.seek-controls {
 		color: var(--face-muted);
 		--rotary-size: 44px;
 	}
-	.cassette-controls :global(.knob) {
+	.seek-controls :global(.knob) {
 		background: var(--well);
 	}
-	.cassette-controls :global(.knob-face) {
+	.seek-controls :global(.knob-face) {
 		background: conic-gradient(
 			var(--jog-mid),
 			var(--jog-light),
@@ -420,7 +435,7 @@
 		);
 		border-color: var(--jog-ring);
 	}
-	.cassette-controls :global(.knob::after) {
+	.seek-controls :global(.knob::after) {
 		display: none;
 	}
 	.cassette {

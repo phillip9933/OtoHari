@@ -2576,7 +2576,9 @@ for (const [style, finish, artwork] of [
 	['record', 'silver', '.spindle'],
 	['record', 'graphite', '.spindle'],
 	['cassette', 'graphite', '.cassette-label'],
-	['cassette', 'silver', '.cassette-label']
+	['cassette', 'silver', '.cassette-label'],
+	['turntable', 'graphite', '[data-part=turntable-vinyl]'],
+	['turntable', 'silver', '[data-part=turntable-vinyl]']
 ] as const) {
 	test(
 		'the ' + finish + ' ' + style + ' hardware deck keeps the real player usable',
@@ -2612,7 +2614,19 @@ for (const [style, finish, artwork] of [
 				await page.emulateMedia({ reducedMotion: 'reduce' });
 				await expect(reel).toHaveCSS('animation-name', 'none');
 			}
+			const vinyl = deck.locator('[data-part=turntable-vinyl]');
+			const arm = deck.locator('[data-part=turntable-arm]');
+			if (style === 'turntable') {
+				await expect(arm).toBeVisible();
+				await expect(vinyl).toHaveCSS('animation-play-state', 'running');
+			}
 			await deck.getByRole('button', { name: 'Pause', exact: true }).click();
+			if (style === 'turntable') {
+				await expect(vinyl).toHaveCSS('animation-play-state', 'paused');
+				await page.emulateMedia({ reducedMotion: 'reduce' });
+				await expect(vinyl).toHaveCSS('animation-name', 'none');
+				await expect(arm).toHaveCSS('transition-property', 'none');
+			}
 			const key = deck.getByRole('button', { name: 'Play', exact: true });
 			const keyBox = (await key.boundingBox())!;
 			await page.mouse.move(keyBox.x + keyBox.width / 2, keyBox.y + keyBox.height / 2);
@@ -2624,10 +2638,16 @@ for (const [style, finish, artwork] of [
 			const timeline = deck.getByRole('slider', { name: 'Playback position' });
 			await timeline.fill('20');
 			await expect.poll(async () => Number(await timeline.inputValue())).toBeCloseTo(20);
+			if (style === 'turntable') await expect(arm).toHaveCSS('--arm-angle', '25deg');
 			await page.screenshot({
 				path: result.outputPath(style + '-' + finish + '.png'),
 				animations: 'disabled'
 			});
+
+			if (style === 'turntable') {
+				await deck.getByRole('slider', { name: 'Seek dial' }).press('Home');
+				await expect(arm).toHaveCSS('--arm-angle', '16deg');
+			}
 
 			if (style === 'record') {
 				const knob = deck.getByRole('slider', { name: 'Seek dial' });
