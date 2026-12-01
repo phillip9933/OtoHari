@@ -27,6 +27,7 @@
 	import SelectionHost from '../catalog/SelectionHost.svelte';
 	import LibraryWidget from '../catalog/LibraryWidget.svelte';
 	import DiscoveryWidget from '../catalog/DiscoveryWidget.svelte';
+	import DiscoverHistory from '../appearance/DiscoverHistory.svelte';
 	import { refreshRecommendations } from '../catalog/discoveryWidgets';
 	import type { Preview } from './display';
 	import PreviewViewport from './PreviewViewport.svelte';
@@ -356,6 +357,9 @@
 						><ArrowLeft size={17} /> {uiText('Back to')} {uiText(boardNames[board])}</button
 					>
 				</div>
+				{#if active && owner && board === 'discover' && expanded.id === 'discover-taste' && !deviceShelves && !group}
+					<DiscoverHistory {session} discover />
+				{/if}
 				<SelectionHost
 					{session}
 					{onplay}
@@ -421,6 +425,9 @@
 							{onplay}
 							onnetworkerror={source.connectionFailed}
 						/>{/if}
+					{#if active && owner && board === 'discover' && !expanded && !deviceShelves && !group}
+						<DiscoverHistory {session} discover />
+					{/if}
 					{#if owner && board === 'discover'}<MixBuilder
 							{session}
 							{owner}

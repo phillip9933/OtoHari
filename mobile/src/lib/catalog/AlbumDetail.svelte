@@ -5,6 +5,7 @@
 	import { onMount } from 'svelte';
 	import { ArrowDown, ArrowUp, Check, CloudDownload, Filter, Play, Shuffle } from '@lucide/svelte';
 	import { shuffled } from '../player/shuffle';
+	import { albumCopies, type CopyPicker } from './albumCopies';
 	import type { Session } from '../connection';
 	import type { PlayerTrack } from '../player';
 	import {
@@ -37,6 +38,7 @@
 		session,
 		onplay,
 		onback,
+		oncopy,
 		onrequests,
 		foreground = true,
 		backLabel = 'Back'
@@ -45,6 +47,7 @@
 		session: Session;
 		onplay: OnPlay;
 		onback: () => void;
+		oncopy: (album: Album) => void;
 		onrequests: () => void;
 		backLabel?: string;
 		foreground?: boolean;
@@ -65,6 +68,8 @@
 		listError = $state(''),
 		listBusy = $state(false);
 	let active = true;
+	let read: AbortController | undefined;
+	let copies = $state.raw<CopyPicker>();
 	const device = detailInventory(
 		() => session,
 		() => foreground && !!tracks.length
@@ -129,20 +134,39 @@
 			if (active) loadingEditions = false;
 		}
 	}
-	async function load() {
-		busy = true;
-		error = '';
+	async function readCopies(found: PlayerTrack[], signal: AbortSignal) {
 		try {
-			const found = await albumTracks(session, album);
-			if (!active) return;
-			tracks = found;
-			if (!tracks.length && !album.requested && !album.imported) await loadChoices();
-		} catch (e) {
-			if (active) error = errorMessage(e);
-		} finally {
-			if (active) busy = false;
+			const result = await albumCopies(session, album, found, signal);
+			if (!signal.aborted) copies = result;
+		} catch {
+			// Optional copy metadata must not prevent playback or the edition picker.
 		}
 	}
+	async function load() {
+		read?.abort();
+		const request = new AbortController();
+		read = request;
+		busy = true;
+		error = '';
+		copies = undefined;
+		try {
+			const found = await albumTracks(session, album, request.signal);
+			if (request.signal.aborted) return;
+			tracks = found;
+			if (found.length) {
+				void readCopies(found, request.signal);
+			} else {
+				await readCopies(found, request.signal);
+				if (!request.signal.aborted && !copies && !album.requested && !album.imported)
+					await loadChoices();
+			}
+		} catch (e) {
+			if (!request.signal.aborted) error = errorMessage(e);
+		} finally {
+			if (!request.signal.aborted) busy = false;
+		}
+	}
+
 	async function submit() {
 		if (sending || receipt || busy) return;
 		sending = true;
@@ -160,6 +184,7 @@
 		void load();
 		return () => {
 			active = false;
+			read?.abort();
 		};
 	});
 	$effect(() => {
@@ -278,6 +303,26 @@
 			</button>
 		{/if}
 	{/snippet}
+	{#if copies}
+		{@const picker = copies}
+		<label class="library-copy">
+			{tr('Library copy', 'ライブラリのコピー')}
+			<InlineChoice selected={picker.current}>
+				<select
+					value={picker.current}
+					onchange={(event) => {
+						const next = picker.items.find((copy) => copy.id === event.currentTarget.value);
+						if (next) oncopy(next.album);
+					}}
+				>
+					<option value={picker.current}>{picker.label}</option>
+					{#each picker.items as copy (copy.id)}
+						<option value={copy.id}>{copy.label}</option>
+					{/each}
+				</select>
+			</InlineChoice>
+		</label>
+	{/if}
 	{#if error}<p role="alert">{error}</p>
 		<button class="secondary" onclick={load}>{uiText('Try again')}</button>
 	{:else if busy}<p role="status">{uiText('Loading album…')}</p>
@@ -335,6 +380,13 @@
 		{#if !shown.length && device.inventory}<p>
 				{uiText('No tracks match this availability.')}
 			</p>{/if}
+	{:else if copies}
+		<p>
+			{tr(
+				'This copy has no playable tracks. Choose another library copy above.',
+				'このコピーには再生できる曲がありません。上の一覧から別のコピーを選んでください。'
+			)}
+		</p>
 	{:else if album.imported}
 		<p>{uiText('This requested copy has no playable files in the library.')}</p>
 		<button class="secondary" onclick={load}>{uiText('Refresh album')}</button>
@@ -342,7 +394,7 @@
 		<p role="status">{receipt || uiText('This album has been requested.')}</p>
 		<button class="primary" onclick={onrequests}>{uiText('View requests')}</button>
 	{:else if !album.group}<p>{uiText('This album has no playable tracks.')}</p>{/if}
-	{#if album.group && ((showEditions && tracks.length > 0) || (!busy && !error && !tracks.length && !album.imported && !album.requested && !receipt))}
+	{#if album.group && ((showEditions && tracks.length > 0) || (!busy && !error && !tracks.length && !copies && !album.imported && !album.requested && !receipt))}
 		{#if editionsError}<p role="alert">{uiText('Editions could not be loaded.')} {editionsError}</p>
 			<button class="secondary" disabled={loadingEditions || sending} onclick={loadChoices}
 				>{uiText('Reload editions')}</button
@@ -389,6 +441,12 @@
 </AlbumHero>
 
 <style>
+	.library-copy {
+		display: grid;
+		gap: 0.35rem;
+		margin-block: 0.6rem 1rem;
+	}
+
 	.track-tools {
 		display: flex;
 		align-items: center;

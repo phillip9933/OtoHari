@@ -232,11 +232,15 @@
 				bind:this={albumView}
 				foreground={active}
 				{album}
-				backLabel={initialCredit?.kind === 'album' && initialCredit.album === album
+				backLabel={initialCredit?.kind === 'album' && !offsets.length
 					? 'Back to Now Playing'
 					: undefined}
 				{session}
 				{onplay}
+				oncopy={(copy) => {
+					album = copy;
+					move(0);
+				}}
 				onback={back}
 				onrequests={showRequests}
 			/>{/key}

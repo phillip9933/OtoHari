@@ -34,12 +34,16 @@ export async function emptyBoardRead(route: Route) {
 	if (!path) return false;
 	if (req.method() !== 'GET') return false;
 	if (
+		/^library\/albums\/[^/]+\/copies$/.test(path) ||
 		/^(library\/(artists|albums)\/[^/]+\/artwork|covers\/(artist|release-group)\/[^/]+)$/.test(path)
 	) {
 		await route.fulfill({ status: 404, json: { error: { code: 'NOT_FOUND' } } });
 		return true;
 	}
 	switch (path) {
+		case 'version':
+			await route.fulfill({ json: { version: 'v3.2.0' } });
+			return true;
 		case 'search/suggest':
 			await route.fulfill({ json: { results: [], status: 'ok' } });
 			return true;
