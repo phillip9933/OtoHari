@@ -1,0 +1,153 @@
+<script lang="ts">
+	let {
+		label,
+		description,
+		max,
+		step = 1,
+		value,
+		disabled = false,
+		onpreview,
+		oncommit,
+		oncancel
+	}: {
+		label: string;
+		description: string;
+		max: number;
+		step?: number;
+		value: number;
+		disabled?: boolean;
+		onpreview?: (value: number) => void;
+		oncommit: (value: number) => void;
+		oncancel?: () => void;
+	} = $props();
+
+	let drag: { pointerId: number; angle: number; rotation: number; start: number } | undefined;
+	const sweep = 270;
+	const clamp = (amount: number, upper: number) => Math.max(0, Math.min(upper, amount));
+	const angle = $derived((max > 0 ? clamp(value / max, 1) : 0) * sweep - sweep / 2);
+
+	function pointerAngle(event: PointerEvent, input: HTMLInputElement) {
+		const rect = input.getBoundingClientRect();
+		const x = event.clientX - (rect.left + rect.width / 2);
+		const y = event.clientY - (rect.top + rect.height / 2);
+		return Math.hypot(x, y) < 3 ? undefined : Math.atan2(x, -y) * (180 / Math.PI);
+	}
+
+	function start(event: PointerEvent) {
+		if (disabled || event.button !== 0 || !event.isPrimary) return;
+		const input = event.currentTarget as HTMLInputElement;
+		const at = pointerAngle(event, input);
+		event.preventDefault();
+		if (at === undefined) return;
+		input.focus({ preventScroll: true });
+		input.setPointerCapture(event.pointerId);
+		drag = { pointerId: event.pointerId, angle: at, rotation: angle + sweep / 2, start: value };
+	}
+
+	function move(event: PointerEvent) {
+		if (!drag || drag.pointerId !== event.pointerId) return;
+		const at = pointerAngle(event, event.currentTarget as HTMLInputElement);
+		if (at === undefined) return;
+		const delta = ((at - drag.angle + 540) % 360) - 180;
+		drag.angle = at;
+		drag.rotation = clamp(drag.rotation + delta, sweep);
+		onpreview?.(nextValue());
+	}
+
+	function nextValue() {
+		return clamp(Math.round((((drag?.rotation ?? 0) / sweep) * max) / step) * step, max);
+	}
+
+	function finish(event: PointerEvent, commit = false) {
+		if (!drag || drag.pointerId !== event.pointerId) return;
+		const next = nextValue();
+		const changed = Math.abs(next - drag.start) >= step / 2;
+		drag = undefined;
+		if (commit && changed) oncommit(next);
+		else oncancel?.();
+	}
+</script>
+
+<span class="knob" style:--needle-angle={angle + 'deg'} data-part="rotary-control">
+	<span class="knob-face" aria-hidden="true"><span></span></span>
+	<input
+		type="range"
+		min="0"
+		{max}
+		{step}
+		{value}
+		{disabled}
+		aria-label={label}
+		aria-valuetext={description}
+		onpointerdown={start}
+		onpointermove={move}
+		onpointerup={(event) => finish(event, true)}
+		onpointercancel={finish}
+		onlostpointercapture={finish}
+		onchange={(event) => oncommit(Number(event.currentTarget.value))}
+	/>
+</span>
+
+<style>
+	.knob {
+		width: var(--rotary-size, 48px);
+		max-width: 100%;
+		aspect-ratio: 1;
+		display: grid;
+		place-items: center;
+		position: relative;
+		border-radius: 50%;
+		background: repeating-conic-gradient(from 223deg, #c5ba9f 0deg 2deg, transparent 2deg 16.7deg)
+			50% 50% / 100% 100%;
+	}
+	.knob::after {
+		content: '';
+		position: absolute;
+		inset: 84% 24% 0;
+		background: var(--panel, var(--bg));
+		border-radius: 50% 50% 40% 40%;
+	}
+	.knob-face {
+		position: relative;
+		z-index: 1;
+		width: 80%;
+		aspect-ratio: 1;
+		display: grid;
+		place-items: center;
+		border: 1px solid #cbbd9d;
+		border-radius: 50%;
+		background: conic-gradient(#9a8e77, #e3d6b9, #777363, #d0c5a8, #9a8e77);
+		box-shadow:
+			0 2px 3px #0008,
+			inset 0 0 0 2px #30271b88;
+		transform: rotate(var(--needle-angle));
+	}
+	.knob-face span {
+		position: absolute;
+		inset: 6% 46% 69%;
+		border-radius: 4px;
+		background: #282316;
+	}
+	.knob input {
+		position: absolute;
+		z-index: 2;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		padding: 0;
+		margin: 0;
+		opacity: 0;
+		cursor: grab;
+		touch-action: none;
+	}
+	.knob input:active {
+		cursor: grabbing;
+	}
+	.knob:has(:focus-visible) {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
+	}
+	.knob:has(:disabled) {
+		opacity: 0.65;
+	}
+</style>

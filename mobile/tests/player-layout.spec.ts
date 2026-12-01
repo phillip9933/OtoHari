@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { legacyRowDefaults } from '../src/lib/player/layout';
 import { chooseOption } from './fixtures/inlineChoice';
 import { openEmptyPlayerFromSettings } from './fixtures/openEmptyPlayerFromSettings';
@@ -11,7 +12,7 @@ import { emptyBoardRead } from './fixtures/emptyBoardRead';
 const server = 'https://layout.example/dn';
 const otherServer = 'https://layout.example/elsewhere';
 const songs = ['Night Train', 'Day Train'];
-async function fixture(page: Page, songTitles = songs) {
+async function fixture(page: Page, songTitles = songs, withArt = false) {
 	const wav = silentWav(),
 		ratings: Record<string, number> = {},
 		favorites: Record<string, boolean> = {},
@@ -36,7 +37,9 @@ async function fixture(page: Page, songTitles = songs) {
 		if (path === '/me/section-prefs') return json({ pages: { home: [], discover: [] } });
 		if (path === '/library/albums')
 			return json({
-				items: [{ id: 'record', title: 'Railway', artist_name: 'The Lines', art_missing: true }],
+				items: [
+					{ id: 'record', title: 'Railway', artist_name: 'The Lines', art_missing: !withArt }
+				],
 				next: null
 			});
 		const rows = songTitles.map((title, i) => ({
@@ -48,7 +51,8 @@ async function fixture(page: Page, songTitles = songs) {
 			track_number: i + 1,
 			disc_number: 1,
 			duration_seconds: 60,
-			art_missing: true,
+			art_missing: !withArt,
+			cover_available: withArt,
 			favorite: !!favorites['t' + i],
 			format: 'flac',
 			bit_rate: 1021,
@@ -59,6 +63,11 @@ async function fixture(page: Page, songTitles = songs) {
 			sample_rate: 44100,
 			bit_depth: 16
 		}));
+		if (path === '/library/albums/record/artwork' && withArt)
+			return route.fulfill({
+				body: await readFile(new URL('../src/lib/player/tidal-memory.webp', import.meta.url)),
+				contentType: 'image/webp'
+			});
 		if (path === '/library/albums/match/record') return json({ items: rows, total: rows.length });
 		if (path === '/library/tracks') {
 			if (url.searchParams.has('q')) lookups.push(url.searchParams.get('q')!);
@@ -2562,3 +2571,94 @@ test('the layout editor and Preview keep live player proportions and all five st
 	}
 	await device.detach();
 });
+
+for (const [style, finish, picture] of [
+	['cassette', 'deck', '.tape .jacket'],
+	['turntable', 'metal', '.record .record-label'],
+	['receiver', 'metal', '.receiver .jacket']
+] as const) {
+	test(
+		'the ' + style + ' player style shows real album art and stays on this device',
+		async ({ page }, result) => {
+			await fixture(page, songs, true);
+			await localSignIn(page, server);
+			const button = (name: string) => page.getByRole('button', { name, exact: true });
+			await button('Settings').click();
+			await button('Themes').click();
+			await chooseOption(page.getByRole('combobox', { name: 'Artwork style' }), style);
+			await chooseOption(page.getByRole('combobox', { name: 'Transport buttons' }), finish);
+			await page.getByRole('checkbox', { name: 'Rotary controls' }).check();
+			await page.reload();
+			await localSignIn(page, server);
+			await page
+				.getByRole('button', { name: /Railway/ })
+				.first()
+				.click();
+			await button('Play album').click();
+
+			const live = page.locator('[data-part=now-playing]');
+			const art = live.locator('[data-retro-art=' + style + ']');
+			const cover = art.locator(picture + ' img');
+			await expect(live).toHaveAttribute('data-player-finish', finish);
+			await expect(cover).toBeVisible();
+			await expect
+				.poll(() => cover.evaluate((img: HTMLImageElement) => img.naturalWidth))
+				.toBeGreaterThan(0);
+			if (style === 'cassette') {
+				const liner = art.locator('.liner');
+				await expect(liner).toContainText('Railway');
+				expect((await liner.boundingBox())!.width).toBeGreaterThan(40);
+			}
+			if (style === 'turntable') {
+				const key = live.getByRole('button', { name: 'Pause', exact: true });
+				const { width, height } = (await key.boundingBox())!;
+				expect(width).toBeCloseTo(height, 0);
+				const vinyl = art.locator('.record');
+				await expect(vinyl).toHaveCSS('animation-play-state', 'running');
+				await page.emulateMedia({ reducedMotion: 'reduce' });
+				await expect(vinyl).toHaveCSS('animation-name', 'none');
+			}
+			await live.getByRole('button', { name: 'Pause', exact: true }).click();
+			const trackPosition = live.getByRole('slider', { name: 'Playback position' });
+			await trackPosition.fill('20');
+			await expect.poll(async () => Number(await trackPosition.inputValue())).toBeCloseTo(20);
+			await page.screenshot({ path: result.outputPath(style + '.png'), animations: 'disabled' });
+
+			if (style === 'turntable') {
+				const knob = live.getByRole('slider', { name: 'Seek dial' });
+				const { x, y, width, height } = (await knob.boundingBox())!;
+				const center = { x: x + width / 2, y: y + height / 2 };
+				const radius = Math.min(width, height) / 3;
+				const touch = await touchRange(page);
+				await touch.holdAt(center.x, center.y - radius);
+				await touch.moveTo(center.x + radius, center.y);
+				await touch.lift();
+				await touch.close();
+				await expect.poll(async () => Number(await trackPosition.inputValue())).toBeCloseTo(40, 0);
+				await knob.press('Home');
+				await expect.poll(async () => Number(await trackPosition.inputValue())).toBe(0);
+
+				await live.getByRole('button', { name: 'More actions', exact: true }).click();
+				const speed = page.getByRole('slider', { name: 'Playback speed' });
+				await expect(speed).toHaveAttribute('aria-valuetext', '1×');
+				await speed.press('ArrowRight');
+				await expect(speed).toHaveAttribute('aria-valuetext', '1.25×');
+				await page.keyboard.press('Escape');
+			}
+			await live.getByRole('button', { name: 'Lyrics', exact: true }).click();
+			await expect(live.getByText('First line', { exact: true })).toBeVisible();
+			await live.getByRole('button', { name: 'Lyrics', exact: true }).click();
+			await expect(art).toBeVisible();
+			await page.setViewportSize({ width: 320, height: 568 });
+			await expect(live.getByRole('slider', { name: 'Seek dial' })).toBeInViewport();
+			await expect(live.getByRole('button', { name: 'Play', exact: true })).toBeInViewport();
+			if (style === 'turntable') {
+				await openEditor(page);
+				await button('Preview current draft').click();
+				const preview = page.locator('[data-part=draft-player]');
+				await expect(preview.locator('.record-label img')).toBeVisible();
+				await expect(preview.locator('[data-part=rotary-control] input')).toBeDisabled();
+			}
+		}
+	);
+}

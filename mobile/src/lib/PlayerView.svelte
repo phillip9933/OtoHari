@@ -27,6 +27,8 @@
 	import { fitPlayer } from './player/fitPlayer';
 	import PlayerSheet from './player/PlayerSheet.svelte';
 	import PlayerProgress from './player/PlayerProgress.svelte';
+	import RetroArt from './player/RetroArt.svelte';
+	import { playerLook } from './player/playerLook';
 	import PlayerQuality from './player/PlayerQuality.svelte';
 	import SignalPath from './player/SignalPath.svelte';
 	import AutoplaySuggestions from './player/AutoplaySuggestions.svelte';
@@ -382,6 +384,10 @@
 		</button>
 	{/if}
 {/snippet}
+{#snippet coverArt(seed: string)}
+	{#if editor}<img class="sample-art" alt={uiText('Album artwork')} src={sampleArt} />
+	{:else}<Cover {session} path={art} {seed} />{/if}
+{/snippet}
 {#snippet field(section: Section, r: number, c: number)}
 	{@const caption =
 		usesFieldCaption(section.id) && section.showLabel
@@ -458,6 +464,7 @@
 				<div
 					class="hero"
 					class:compact={!section.preview}
+					class:retro={$playerLook.style !== 'classic'}
 					class:lyric-art={(artworkLyrics || artworkVisualizer) && !editor}
 					use:swipeTracks={artworkLyrics || artworkVisualizer ? undefined : swipeAction}
 				>
@@ -475,8 +482,16 @@
 							playing={$store.playing}
 							onseek={(p) => action(() => player.seek(p))}
 						/>
-					{:else if editor}<img class="sample-art" alt={uiText('Album artwork')} src={sampleArt} />
-					{:else}<Cover {session} path={art} seed={track.album || track.id} />{/if}
+					{:else if $playerLook.style !== 'classic'}
+						<RetroArt
+							style={$playerLook.style}
+							playing={$store.playing && !editor && !transient}
+							album={track.album || track.title}
+							artist={track.artist || ''}
+						>
+							{#snippet cover()}{@render coverArt(track.album || track.id)}{/snippet}
+						</RetroArt>
+					{:else}{@render coverArt(track.album || track.id)}{/if}
 				</div>
 			{:else if section.id === 'player-track'}
 				<div class="track-meta">
@@ -504,6 +519,7 @@
 					{duration}
 					playing={$store.playing}
 					sample={!!editor}
+					rotary={$playerLook.dials}
 					onpreview={(p) => (preview = p)}
 					onseek={(p) => action(() => player.seek(p))}
 				/>
@@ -666,6 +682,8 @@
 		class:grid-player={gridVisible}
 		class:queue-page={queueOpen}
 		class:empty-player={!track}
+		data-player-look={queueOpen ? 'classic' : $playerLook.style}
+		data-player-finish={$playerLook.finish}
 		data-part={previewOnly
 			? 'draft-player'
 			: composing
@@ -1013,7 +1031,10 @@
 							><Disc3 />{uiText('Go to album')}</button
 						>{/if}
 					<SleepTimer timer={$store.sleepTimer} />
-					{#if Capacitor.getPlatform() !== 'ios'}<SoundSettings speedOnly />{/if}
+					{#if Capacitor.getPlatform() !== 'ios'}<SoundSettings
+							speedOnly
+							rotary={$playerLook.dials}
+						/>{/if}
 					{#if Capacitor.isNativePlatform() && session.userId}
 						{#key JSON.stringify([session.serverUrl, session.userId, track.id])}
 							<SongTransitionSettings
@@ -1100,6 +1121,93 @@
 		font: inherit;
 		margin: 0;
 		min-width: 0;
+	}
+	.now[data-player-look='cassette'] {
+		--bg: #1c221f;
+		--surface: #242b24;
+		--line: #5b5849;
+		--on-accent: #312516;
+		--text: #ffedce;
+		--muted: #c9bb9f;
+		--accent: #ffc079;
+		--raised: #353831;
+	}
+	.now[data-player-look='turntable'] {
+		--bg: #211813;
+		--surface: #30241e;
+		--line: #675045;
+		--on-accent: #382418;
+		--text: #fff0db;
+		--muted: #d3b8a2;
+		--accent: #ffc18b;
+		--raised: #392920;
+	}
+	.now[data-player-look='receiver'] {
+		--bg: #182422;
+		--surface: #21302c;
+		--line: #4e6d65;
+		--on-accent: #152d26;
+		--text: #e3eeea;
+		--muted: #b8cbc3;
+		--accent: #a0e4d0;
+		--raised: #253935;
+	}
+	.now:not([data-player-look='classic']) {
+		--heading: var(--accent);
+		--dn-title: var(--accent);
+		--dn-focus: var(--accent);
+		--dn-edge: var(--line);
+		color: var(--text);
+		background: var(--bg);
+		box-shadow: 0 0 0 100vmax var(--bg);
+		clip-path: inset(0 -100vmax);
+	}
+	.now[data-player-finish='deck'] :is(.play, .skip, .repeat),
+	.now[data-player-finish='metal'] :is(.play, .skip, .repeat) {
+		--key-light: #f2d495;
+		--key-dark: #312a1b;
+		background: linear-gradient(#807156, #41382a 55%, #30291f);
+		color: #fff0d3;
+		border: 1px solid #a3926d;
+		box-shadow:
+			inset 0 1px #fff3,
+			inset 0 -3px #0006;
+		border-radius: 6px;
+	}
+	.now[data-player-finish='metal'] :is(.play, .skip, .repeat) {
+		background: linear-gradient(#cfc8b5, #a7a393 50%, #777362);
+		color: #251f16;
+		border-color: #d4c9aa;
+		border-radius: 50%;
+	}
+	.now:not([data-player-finish='standard'])
+		:is(.play, .skip, .repeat):is(:active, [aria-pressed='true']) {
+		color: var(--key-dark);
+		background: var(--key-light);
+		box-shadow: inset 0 2px 4px #0004;
+	}
+	.now:not([data-player-finish='standard']) .fixed-grid :is(.play, .skip, .repeat) {
+		width: min(70%, 3.25rem);
+		min-width: 0;
+	}
+	.now:not([data-player-finish='standard']) .fixed-grid .play {
+		width: min(80%, 4rem);
+	}
+	.now[data-player-finish='metal'] .fixed-grid :is(.play, .skip, .repeat) {
+		--key-size: min(
+			var(--key-limit, 46px),
+			calc(100cqw / var(--grid-group-count, 1) - 2 * var(--field-padding, 0px)),
+			calc(100cqh - 2 * var(--field-padding, 0px))
+		);
+		width: var(--key-size);
+		height: var(--key-size);
+		min-height: 0;
+	}
+	.now[data-player-finish='metal'] .fixed-grid .play {
+		--key-limit: 58px;
+	}
+	.now:not([data-player-finish='standard']) .fixed-grid :is(.modes, .transport) {
+		justify-content: space-evenly;
 	}
 	.player-column {
 		min-width: 0;
@@ -1222,7 +1330,7 @@
 		border-radius: var(--radius) var(--radius) 0 0;
 		overflow: clip;
 	}
-	.hero:not(.lyric-art)::after {
+	.hero:not(.lyric-art, .retro)::after {
 		content: '';
 		position: absolute;
 		inset: 58% 0 -1px;
@@ -1739,6 +1847,10 @@
 		width: 100%;
 		min-width: 0;
 		height: max(0px, calc(100cqh - 2 * var(--field-padding, 0px) - var(--art-caption-space, 0px)));
+	}
+	.fixed-grid .hero :global(.retro-art) {
+		height: 100%;
+		aspect-ratio: auto;
 	}
 	.fixed-grid .hero :global(.cover),
 	.fixed-grid .sample-art {

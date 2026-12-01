@@ -15,7 +15,8 @@
 </script>
 
 <script lang="ts">
-	import { uiText } from '../i18n';
+	import { tr, uiText } from '../i18n';
+	import RotaryControl from './RotaryControl.svelte';
 	import { untrack } from 'svelte';
 	import { prefersReducedMotion } from 'svelte/motion';
 	import type { Session } from '../connection';
@@ -32,6 +33,7 @@
 		bufferedRanges = [],
 		playing,
 		sample = false,
+		rotary = false,
 		onpreview,
 		onseek
 	}: {
@@ -43,6 +45,7 @@
 		bufferedRanges?: readonly { start: number; end: number }[];
 		playing: boolean;
 		sample?: boolean;
+		rotary?: boolean;
 		onpreview?: (seconds: number | null) => void;
 		onseek: (seconds: number) => void;
 	} = $props();
@@ -99,80 +102,98 @@
 		);
 		return () => controller.abort();
 	});
+	function scrub(value: number | null) {
+		dragging = value;
+		onpreview?.(value);
+	}
 	function finish(value: number) {
-		dragging = null;
-		onpreview?.(null);
+		scrub(null);
 		if (!sample && duration > 0) onseek(value);
 	}
 </script>
 
 <div class="progress" class:grid={!!section?.grid} data-seek-style={style} data-part="playback-bar">
-	<div class="rail">
-		<div class="drawing" aria-hidden="true">
-			<svg viewBox="0 0 224 24" preserveAspectRatio="none">
-				<defs>
-					<path id={clip + '-track'} d={trackPath} class:line={!waveform && style !== 'animated'} />
-					<clipPath id={clip + '-played'}><rect width={224 * ratio} height="24" /></clipPath>
-					<clipPath id={clip + '-upcoming'}
-						><rect x={224 * ratio} width={224 * (1 - ratio)} height="24" /></clipPath
-					>
-					{#if duration > 0 && bufferedRanges.length}
-						<clipPath id={clip + '-buffered'}>
-							{#each bufferedRanges as { start, end }, index (index)}
-								{#if Number.isFinite(start) && Number.isFinite(end) && end > start}
-									<rect
-										x={(224 * start) / duration}
-										width={(224 * (end - start)) / duration}
-										height="24"
-									/>
-								{/if}
-							{/each}
-						</clipPath>
-					{/if}
-				</defs>
-				<g clip-path={'url(#' + clip + '-upcoming)'}>
-					<use href={'#' + clip + '-track'} class="unplayed" />
-					{#if duration > 0 && bufferedRanges.length}
-						<use
-							href={'#' + clip + '-track'}
-							class="buffered"
-							clip-path={'url(#' + clip + '-buffered)'}
+	<div class="progress-inputs" class:rotary>
+		{#if rotary}
+			{#key identity}
+				<RotaryControl
+					label={tr('Seek dial', '再生位置ダイヤル')}
+					description={stamp(now) + ' / ' + stamp(duration)}
+					max={duration}
+					step={Math.min(1, duration || 1)}
+					value={now}
+					disabled={!duration || sample}
+					onpreview={scrub}
+					oncommit={finish}
+					oncancel={() => scrub(null)}
+				/>
+			{/key}
+		{/if}
+		<div class="rail">
+			<div class="drawing" aria-hidden="true">
+				<svg viewBox="0 0 224 24" preserveAspectRatio="none">
+					<defs>
+						<path
+							id={clip + '-track'}
+							d={trackPath}
+							class:line={!waveform && style !== 'animated'}
 						/>
-					{/if}
-				</g>
-				<g clip-path={'url(#' + clip + '-played)'}>
-					{#if style === 'animated'}
-						<path class="played wave" d={waveFrames[0]} transform={`translate(${224 * ratio} 0)`}>
-							{#if playing && !prefersReducedMotion.current}
-								<animate attributeName="d" values={waveCycle} dur="1s" repeatCount="indefinite" />
-							{/if}
-						</path>
-					{:else}
-						<use href={'#' + clip + '-track'} class="played" />
-					{/if}
-				</g>
-			</svg>
-			{#if style !== 'animated'}<span class="thumb" style:left={ratio * 100 + '%'}></span>{/if}
+						<clipPath id={clip + '-played'}><rect width={224 * ratio} height="24" /></clipPath>
+						<clipPath id={clip + '-upcoming'}
+							><rect x={224 * ratio} width={224 * (1 - ratio)} height="24" /></clipPath
+						>
+						{#if duration > 0 && bufferedRanges.length}
+							<clipPath id={clip + '-buffered'}>
+								{#each bufferedRanges as { start, end }, index (index)}
+									{#if Number.isFinite(start) && Number.isFinite(end) && end > start}
+										<rect
+											x={(224 * start) / duration}
+											width={(224 * (end - start)) / duration}
+											height="24"
+										/>
+									{/if}
+								{/each}
+							</clipPath>
+						{/if}
+					</defs>
+					<g clip-path={'url(#' + clip + '-upcoming)'}>
+						<use href={'#' + clip + '-track'} class="unplayed" />
+						{#if duration > 0 && bufferedRanges.length}
+							<use
+								href={'#' + clip + '-track'}
+								class="buffered"
+								clip-path={'url(#' + clip + '-buffered)'}
+							/>
+						{/if}
+					</g>
+					<g clip-path={'url(#' + clip + '-played)'}>
+						{#if style === 'animated'}
+							<path class="played wave" d={waveFrames[0]} transform={`translate(${224 * ratio} 0)`}>
+								{#if playing && !prefersReducedMotion.current}
+									<animate attributeName="d" values={waveCycle} dur="1s" repeatCount="indefinite" />
+								{/if}
+							</path>
+						{:else}
+							<use href={'#' + clip + '-track'} class="played" />
+						{/if}
+					</g>
+				</svg>
+				{#if style !== 'animated'}<span class="thumb" style:left={ratio * 100 + '%'}></span>{/if}
+			</div>
+			<input
+				type="range"
+				aria-label={uiText('Playback position')}
+				min="0"
+				max={duration || 0}
+				step="0.1"
+				value={now}
+				disabled={!duration || sample}
+				aria-valuetext={stamp(now) + ' of ' + stamp(duration)}
+				oninput={(e) => scrub(Number(e.currentTarget.value))}
+				onchange={(e) => finish(Number(e.currentTarget.value))}
+				onpointercancel={() => scrub(null)}
+			/>
 		</div>
-		<input
-			type="range"
-			aria-label={uiText('Playback position')}
-			min="0"
-			max={duration || 0}
-			step="0.1"
-			value={now}
-			disabled={!duration || sample}
-			aria-valuetext={stamp(now) + ' of ' + stamp(duration)}
-			oninput={(e) => {
-				dragging = Number(e.currentTarget.value);
-				onpreview?.(dragging);
-			}}
-			onchange={(e) => finish(Number(e.currentTarget.value))}
-			onpointercancel={() => {
-				dragging = null;
-				onpreview?.(null);
-			}}
-		/>
 	</div>
 	{#if elapsed || length || remaining}<div class="times">
 			{#if elapsed}<time aria-label={uiText('Elapsed time')}>{stamp(now)}</time>{/if}
@@ -192,6 +213,19 @@
 		width: 100%;
 		min-width: 0;
 		color: var(--accent);
+	}
+	.progress-inputs.rotary {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr);
+		column-gap: 0.65rem;
+		align-items: center;
+		--rotary-size: clamp(24px, 4.5dvh, 38px);
+	}
+	.grid .progress-inputs.rotary {
+		--rotary-size: clamp(4px, calc(100cqh - 2 * var(--field-padding, 0px)), 38px);
+	}
+	.grid:has(.times) .progress-inputs.rotary {
+		--rotary-size: clamp(4px, calc(100cqh - 2 * var(--field-padding, 0px) - 0.9rem), 38px);
 	}
 	.rail {
 		--thumb-size: 10px;

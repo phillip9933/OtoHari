@@ -108,6 +108,14 @@ const formerNames: Partial<Record<Page, string>> = {
 const controls: Entry[] = [
 	{
 		page: 'themes',
+		label: 'Now Playing style',
+		anchor: 'theme-now-playing',
+		terms:
+			'retro cassette tape deck turntable vinyl record receiver rotary knobs artwork transport カセット レコード つまみ',
+		accountOnly: true
+	},
+	{
+		page: 'themes',
 		label: 'Album artwork colors',
 		anchor: 'theme-artwork',
 		terms: 'automatic dynamic background cover tint now playing 自動 背景 アートワーク'
