@@ -39,6 +39,8 @@
 		utility: Snippet<[(kind?: 'key' | 'dial') => void]>;
 	} = $props();
 
+	const turntable = $derived(look.style === 'turntable');
+
 	function seek(seconds: number) {
 		onpreview(null);
 		if (duration > 0) onseek(seconds);
@@ -83,58 +85,39 @@
 	<span class="spindle">{@render mechanism()}</span>
 {/snippet}
 
-<div class="deck" data-part="hardware-deck" data-finish={look.finish} data-mechanism={look.style}>
+{#snippet eject()}
+	<button
+		type="button"
+		class="eject"
+		aria-label={uiText('Close player')}
+		onclick={() => {
+			feedback();
+			oncollapse();
+		}}
+	>
+		<ChevronDown size={19} />
+	</button>
+{/snippet}
+
+{#snippet status()}
+	<span class="status"
+		><span class:lit={playing}></span>{playing
+			? tr('Playing', '再生中')
+			: tr('Paused', '一時停止中')}</span
+	>
+{/snippet}
+
+{#snippet legacyScreen()}
 	<div class="screen">
 		<div class="screen-top">
-			<span class="status"
-				><span class:lit={playing}></span>{playing
-					? tr('Playing', '再生中')
-					: tr('Paused', '一時停止中')}</span
-			>
-			<button
-				type="button"
-				class="eject"
-				aria-label={uiText('Close player')}
-				onclick={() => {
-					feedback();
-					oncollapse();
-				}}
-			>
-				<ChevronDown size={19} />
-			</button>
+			{@render status()}
+			{@render eject()}
 		</div>
 		{@render readout()}
 	</div>
-	<div class="bay" class:engaged>
-		{#if engaged}
-			<div class="media-window" data-gesture-scroll>{@render mechanism()}</div>
-		{:else if look.style === 'cassette'}
-			<div class="mechanism-assembly">
-				<div class="cassette" class:playing>
-					<span class="cassette-screw first" aria-hidden="true"></span>
-					<span class="cassette-screw last" aria-hidden="true"></span>
-					<span class="reel" aria-hidden="true"><span></span></span>
-					<div class="cassette-label">{@render mechanism()}</div>
-					<span class="reel" aria-hidden="true"><span></span></span>
-				</div>
-				{@render compactSeek()}
-			</div>
-		{:else if look.style === 'turntable'}
-			<div class="mechanism-assembly turntable-assembly">
-				<Turntable {playing} progress={duration > 0 ? position / duration : 0}>
-					{@render mechanism()}
-				</Turntable>
-				{@render compactSeek()}
-			</div>
-		{:else}
-			<div class="wheel-well">
-				{@render seekDial(spindle)}
-			</div>
-			{#if duration > 0}<span class="calibration"
-					><Disc3 size={12} aria-hidden="true" />{tr('Turn to seek', '回して再生位置を調整')}</span
-				>{/if}
-		{/if}
-	</div>
+{/snippet}
+
+{#snippet controls()}
 	<div
 		class="transport"
 		data-part="hardware-transport"
@@ -150,6 +133,61 @@
 	>
 		{@render utility(feedback)}
 	</div>
+{/snippet}
+
+<div
+	class="deck"
+	class:listening-room={turntable}
+	data-part="hardware-deck"
+	data-finish={look.finish}
+	data-mechanism={look.style}
+>
+	{#if turntable}
+		<div class="turntable-toolbar">
+			{@render eject()}
+			{@render status()}
+		</div>
+	{:else}
+		{@render legacyScreen()}
+	{/if}
+	<div class="bay" class:engaged>
+		{#if engaged}
+			<div class="media-window" data-gesture-scroll>{@render mechanism()}</div>
+		{:else if look.style === 'cassette'}
+			<div class="mechanism-assembly">
+				<div class="cassette" class:playing>
+					<span class="cassette-screw first" aria-hidden="true"></span>
+					<span class="cassette-screw last" aria-hidden="true"></span>
+					<span class="reel" aria-hidden="true"><span></span></span>
+					<div class="cassette-label">{@render mechanism()}</div>
+					<span class="reel" aria-hidden="true"><span></span></span>
+				</div>
+				{@render compactSeek()}
+			</div>
+		{:else if turntable}
+			<div class="mechanism-assembly turntable-assembly">
+				<Turntable {playing} progress={duration > 0 ? position / duration : 0}>
+					{@render mechanism()}
+				</Turntable>
+				<div class="cue-dial">{@render compactSeek()}</div>
+			</div>
+		{:else}
+			<div class="wheel-well">
+				{@render seekDial(spindle)}
+			</div>
+			{#if duration > 0}<span class="calibration"
+					><Disc3 size={12} aria-hidden="true" />{tr('Turn to seek', '回して再生位置を調整')}</span
+				>{/if}
+		{/if}
+	</div>
+	{#if turntable}
+		<div class="turntable-tray">
+			<div class="screen">{@render readout()}</div>
+			{@render controls()}
+		</div>
+	{:else}
+		{@render controls()}
+	{/if}
 </div>
 
 <style>
@@ -215,13 +253,15 @@
 		border: 1px solid #111719;
 		border-radius: 0.8rem;
 		color: #f2f5ed;
-		--muted: #aebcbc;
-		--heading: #f2f5ed;
-		--dn-title: #f2f5ed;
 		background: linear-gradient(145deg, #253133 0, #141e22 47%, #11191c);
 		box-shadow:
 			inset 0 3px 8px #000a,
 			0 1px 1px #ffffff38;
+	}
+	.deck:not(.listening-room) .screen {
+		--muted: #aebcbc;
+		--heading: #f2f5ed;
+		--dn-title: #f2f5ed;
 	}
 	.screen-top {
 		display: flex;
@@ -416,7 +456,15 @@
 		width: min(100%, calc((100cqh - 62px) * 1.66), 23rem);
 	}
 	.turntable-assembly {
-		width: min(100%, max(0px, 100cqh - 62px), 23rem);
+		position: relative;
+		width: min(100%, 100cqh, 28rem);
+	}
+	.cue-dial {
+		position: absolute;
+		inset: auto 0.3rem 0.25rem auto;
+	}
+	.cue-dial .seek-controls > span {
+		display: none;
 	}
 	.seek-controls {
 		color: var(--face-muted);
@@ -621,6 +669,104 @@
 			--spacing: 0.37rem;
 			padding: 0.56rem;
 			border-radius: 0.8rem;
+		}
+	}
+	.deck.listening-room {
+		--face-ink: var(--text);
+		--face-muted: var(--muted);
+		--light: var(--dn-action);
+		--accent: var(--dn-action);
+		--edge-line: var(--dn-edge);
+		grid-template: 'toolbar' auto 'bay' minmax(0, 1fr) 'tray' auto / minmax(0, 1fr);
+		border: 0;
+		background: transparent;
+		box-shadow: none;
+		padding: clamp(0.45rem, 2vw, 0.85rem);
+	}
+	.turntable-toolbar {
+		grid-area: toolbar;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		padding-inline-end: 0.8rem;
+	}
+	.turntable-toolbar .eject {
+		color: var(--face-ink);
+	}
+	.turntable-toolbar .status {
+		color: var(--face-muted);
+	}
+	.turntable-tray {
+		grid-area: tray;
+		min-width: 0;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 0.2rem;
+		padding: 0.45rem clamp(0.55rem, 2vw, 0.95rem) 0.2rem;
+		border-radius: 0.95rem;
+		border: 1px solid var(--edge-line);
+		background: color-mix(in oklab, var(--surface) 80%, var(--bg));
+		box-shadow: inset 0 1px 0 color-mix(in oklab, var(--text) 7%, transparent);
+	}
+	.turntable-tray .screen {
+		grid-area: auto;
+		padding: 0;
+		border: 0;
+		border-radius: 0;
+		background: none;
+		box-shadow: none;
+		color: var(--face-ink);
+	}
+	.turntable-tray :global(.deck-song) {
+		color: var(--dn-title);
+	}
+	.turntable-tray :global(.deck-credit) {
+		color: var(--face-muted);
+	}
+	.turntable-tray .transport,
+	.turntable-tray .utility {
+		grid-area: auto;
+		background: none;
+		box-shadow: none;
+	}
+	.turntable-tray .transport {
+		align-items: center;
+		padding: 0;
+		border: 0;
+	}
+	.turntable-tray .transport :global(button) {
+		height: clamp(44px, 7dvh, 56px);
+		padding: 0;
+		border: 0;
+		border-radius: 0.55rem;
+		background: none;
+		box-shadow: none;
+	}
+	.turntable-tray .transport :global(.play) {
+		border-radius: 999px;
+		color: var(--dn-action-content);
+		background: var(--dn-action);
+		box-shadow:
+			inset 0 1px 0 #ffffff42,
+			inset 0 -2px 0 #0003;
+	}
+	.turntable-tray .transport :global(.play)::after {
+		display: none;
+	}
+	.turntable-tray .transport :global(button[aria-pressed='true']) {
+		color: var(--light);
+	}
+	.turntable-tray .utility {
+		border-block-start-color: color-mix(in oklab, var(--edge-line) 60%, transparent);
+	}
+	@media (orientation: landscape) and (max-height: 560px) {
+		.deck.listening-room {
+			grid-template:
+				'bay toolbar' auto
+				'bay tray' minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr);
+		}
+		.turntable-tray {
+			align-self: center;
 		}
 	}
 	@media (prefers-reduced-motion: reduce) {
