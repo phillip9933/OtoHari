@@ -56,7 +56,7 @@ struct LibraryContinuation: Codable {
         } else if smartOrder != nil || smartShuffled != nil { throw OfflineFiles.Failure("Invalid library queue cursor.") }
     }
     func request(_ server: String, token: String, restart: Bool) throws -> URLRequest {
-        guard let base = URL(string: server), base.scheme == "https", base.host != nil, base.user == nil, base.password == nil,
+        guard let base = URL(string: server), ["https", "http"].contains(base.scheme ?? ""), base.host != nil, base.user == nil, base.password == nil,
               base.query == nil, base.fragment == nil, !token.isEmpty, restart || after != nil else {
             throw OfflineFiles.Failure("Reconnect to load more library songs.")
         }

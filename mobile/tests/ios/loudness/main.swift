@@ -7,10 +7,12 @@ let server = "https://dn.example/proxy/music", token = "fixture-token"
 let req = PlayerLoudness.request(server: server, token: token, id: "a & b")!
 precondition(req.url?.path == "/proxy/music/api/v3/library/tracks/a & b/loudness")
 precondition(req.value(forHTTPHeaderField: "Authorization") == "Bearer fixture-token")
+let local = PlayerLoudness.request(server: "http://dn.example:8080/music", token: token, id: "song")
+precondition(local?.url?.absoluteString == "http://dn.example:8080/music/api/v3/library/tracks/song/loudness")
 for bad in ["", ".", "..", "../else", "a/b", "a\\b"] {
     precondition(PlayerLoudness.request(server: server, token: token, id: bad) == nil)
 }
-for bad in ["http://dn.example", "https://user@dn.example", "https://dn.example/?q=y", "https://dn.example/#here"] {
+for bad in ["ftp://dn.example", "https://user@dn.example", "https://dn.example/?q=y", "https://dn.example/#here"] {
     precondition(PlayerLoudness.request(server: bad, token: token, id: "song") == nil)
 }
 let partial = Data(#"{"track_gain_db":0,"album_gain_db":null,"track_peak":-1,"album_peak":true}"#.utf8)

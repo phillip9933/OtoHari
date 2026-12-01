@@ -86,7 +86,7 @@ final class PlayerAutoplay {
               completion: @escaping (Result<[Track], Error>) -> Void) {
         cancel()
         let ticket = revision
-        guard let base = URL(string: server), base.scheme == "https", base.host != nil,
+        guard let base = URL(string: server), ["https", "http"].contains(base.scheme ?? ""), base.host != nil,
               base.user == nil, base.password == nil, base.query == nil, base.fragment == nil,
               user?.isEmpty == false, !token.isEmpty, let last = tracks.last else {
             completion(.failure(OfflineFiles.Failure("Reconnect to load more library songs."))); return

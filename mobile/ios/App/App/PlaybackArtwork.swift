@@ -22,9 +22,9 @@ struct PlaybackArtworkPlan: Equatable, Sendable {
         self.saved = saved?.isFileURL == true ? saved : nil
         guard online, let remote, let base = URLComponents(string: server),
               let image = URLComponents(url: remote, resolvingAgainstBaseURL: false),
-              base.scheme == "https", let host = base.host, !host.isEmpty, base.user == nil, base.password == nil,
-              base.query == nil, base.fragment == nil, image.scheme == "https", image.host?.lowercased() == host.lowercased(),
-              (image.port ?? 443) == (base.port ?? 443), image.user == nil, image.password == nil, image.fragment == nil else {
+              let scheme = base.scheme, scheme == "https" || scheme == "http", let host = base.host, !host.isEmpty, base.user == nil, base.password == nil,
+              base.query == nil, base.fragment == nil, image.scheme == scheme, image.host?.lowercased() == host.lowercased(),
+              (image.port ?? (scheme == "https" ? 443 : 80)) == (base.port ?? (scheme == "https" ? 443 : 80)), image.user == nil, image.password == nil, image.fragment == nil else {
             self.remote = nil; return
         }
         var path = base.percentEncodedPath

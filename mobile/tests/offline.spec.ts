@@ -21,7 +21,7 @@ function wav() {
 	audio.writeUInt32LE(samples * 2, 40);
 	return audio;
 }
-async function fixture(page: Page) {
+async function fixture(page: Page, address = server) {
 	let user = 'listener',
 		streams = 0,
 		disconnected = false;
@@ -41,7 +41,7 @@ async function fixture(page: Page) {
 		duration_seconds: 12,
 		art_missing: true
 	}));
-	await page.route(server + '/api/v3/**', async (route) => {
+	await page.route(address + '/api/v3/**', async (route) => {
 		const req = route.request(),
 			url = new URL(req.url()),
 			path = url.pathname.split('/api/v3')[1];
@@ -54,7 +54,7 @@ async function fixture(page: Page) {
 			return route.fulfill({ body: wav(), contentType: 'audio/wav' });
 		}
 		if (disconnected) return route.abort('internetdisconnected');
-		if (path === '/auth/providers') return json({ local: true, oidc: false });
+		if (path === '/auth/providers') return json({ local: true, oidc: address.startsWith('http:') });
 		if (path === '/auth/login') {
 			user = req.postDataJSON().username;
 			return json({ token: 'fixture-' + user });
@@ -109,6 +109,58 @@ async function album(page: Page) {
 		.click();
 	await expect(page.getByRole('button', { name: 'Play album', exact: true })).toBeVisible();
 }
+
+test('HTTP requires consent for the current address and then supports playback and offline downloads', async ({
+	page
+}) => {
+	await page.goto('/');
+	const address = new URL('/unencrypted', page.url()).href;
+	const env = await fixture(page, address);
+	const requests: string[] = [];
+	page.on('request', (request) => {
+		if (request.url().startsWith(address + '/api/v3/')) requests.push(request.url());
+	});
+	const serverInput = page.getByLabel('Server address');
+	const consent = page.getByRole('checkbox', { name: 'Allow unencrypted HTTP for this server' });
+	const continueButton = page.getByRole('button', { name: 'Continue', exact: true });
+	await serverInput.fill(address);
+	await expect(page.getByText('Unencrypted HTTP connection', { exact: true })).toBeVisible();
+	await expect(consent).toHaveAccessibleDescription(/read or alter your password/);
+	await expect(continueButton).toBeDisabled();
+	await consent.check();
+	await serverInput.fill(address + '/changed');
+	await expect(consent).not.toBeChecked();
+	await serverInput.fill(address);
+	await expect(continueButton).toBeDisabled();
+	expect(requests).toHaveLength(0);
+	await consent.check();
+	await continueButton.click();
+	await expect(page.getByText('Browser sign-in requires HTTPS.', { exact: true })).toBeVisible();
+	await expect(page.getByText('Unencrypted HTTP connection', { exact: true })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Use browser sign-in' })).toHaveCount(0);
+	await page.getByLabel('DroppedNeedle username', { exact: true }).fill('listener');
+	await page.getByLabel('DroppedNeedle password', { exact: true }).fill('fixture');
+	await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+	await album(page);
+	await page.getByRole('button', { name: 'Album actions', exact: true }).click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Save offline', exact: true }).click();
+	await expect(page.getByText('2 songs saved offline.', { exact: true })).toBeAttached();
+	expect(env.streams()).toBe(2);
+	await page.keyboard.press('Escape');
+	await expect(page.getByRole('dialog', { name: 'Album actions' })).toBeHidden();
+	await offline(page);
+	await env.disconnect();
+	await page
+		.getByRole('region', { name: 'Offline music' })
+		.getByRole('button', { name: 'Play all' })
+		.click();
+	const playing = page.getByRole('region', { name: 'Now playing' });
+	await expect(playing.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+	await expect
+		.poll(() => playing.getByRole('slider', { name: 'Playback position' }).inputValue())
+		.not.toBe('0');
+	expect(env.streams()).toBe(2);
+});
 
 test('saved music survives a new app session, stays private to a listener and plays with networking disconnected', async ({
 	page

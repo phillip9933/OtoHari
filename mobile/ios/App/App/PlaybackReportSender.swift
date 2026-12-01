@@ -19,7 +19,7 @@ final class PlaybackReportSender: NSObject, URLSessionTaskDelegate, @unchecked S
     }
     func send(_ events: [PlaybackHistory.Event], server: String, token: String, device: String,
               permitted: @escaping @Sendable () -> Bool = { true }) {
-        guard !events.isEmpty, !token.isEmpty, let base = URL(string: server), base.scheme == "https",
+        guard !events.isEmpty, !token.isEmpty, let base = URL(string: server), ["https", "http"].contains(base.scheme ?? ""),
               base.host != nil, base.user == nil, base.password == nil, base.query == nil, base.fragment == nil else { return }
         let endpoint = base.appendingPathComponent("api/v3/playback")
         let requests: [URLRequest] = events.compactMap { event in

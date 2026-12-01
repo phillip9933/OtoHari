@@ -83,7 +83,7 @@ public final class DNReadPlugin: CAPPlugin, CAPBridgedPlugin {
               let token = call.getString("token"), !token.isEmpty, token.utf8.allSatisfy({ (33...126).contains($0) }),
               let base = URLComponents(string: call.getString("server") ?? ""), let host = base.host?.lowercased(),
               let url = URLComponents(string: call.getString("url") ?? ""), let endpoint = url.url,
-              base.scheme == "https" || (base.scheme == "http" && ["localhost","127.0.0.1","::1","[::1]"].contains(host)),
+              ["https", "http"].contains(base.scheme ?? ""),
               base.user == nil, base.password == nil, base.query == nil, base.fragment == nil,
               url.scheme == base.scheme, url.host?.lowercased() == host, url.port == base.port,
               url.user == nil, url.password == nil, url.fragment == nil else { call.reject("Invalid DroppedNeedle read."); return }

@@ -22,7 +22,7 @@ final class DeviceOffline {
     }
 
     static func directory(_ category: String, address: String?, user: String?) throws -> (URL, URL) {
-        guard let address, let base = URL(string: address), let user, !user.isEmpty, base.scheme == "https",
+        guard let address, let base = URL(string: address), let user, !user.isEmpty, ["https", "http"].contains(base.scheme ?? ""),
               base.host != nil, base.user == nil, base.password == nil, base.query == nil, base.fragment == nil else {
             throw OfflineFiles.Failure("Reconnect to DN to identify this library.")
         }
@@ -130,9 +130,10 @@ final class DeviceOffline {
         let endpoint = base.appendingPathComponent("api/v3/stream/local").appendingPathComponent(track.id)
         // Derive the only permissible download address from the DN server and track ID.
         let local = "/api/v3/stream/local/" + track.id
+        let defaultPort = base.scheme == "https" ? 443 : 80
         guard let supplied = URLComponents(string: track.streamUrl),
               (supplied.scheme == nil && supplied.host == nil && supplied.path == local) ||
-                (supplied.scheme == "https" && supplied.host?.lowercased() == base.host?.lowercased() && (supplied.port ?? 443) == (base.port ?? 443) &&
+                (supplied.scheme == base.scheme && supplied.host?.lowercased() == base.host?.lowercased() && (supplied.port ?? defaultPort) == (base.port ?? defaultPort) &&
                  supplied.user == nil && supplied.password == nil && supplied.path == endpoint.path),
               let encoded = track.id.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._~"))) else {
             throw OfflineFiles.Failure("Choose a song from this DroppedNeedle library.")
@@ -140,8 +141,8 @@ final class DeviceOffline {
         track.streamUrl = "/api/v3/stream/local/" + encoded
         if let art = track.artworkUrl {
             let absolute = art.hasPrefix("/api/v3/") ? URL(string: base.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + art) : URL(string: art)
-            if let absolute, absolute.scheme == "https", absolute.host?.lowercased() == base.host?.lowercased(),
-               (absolute.port ?? 443) == (base.port ?? 443), absolute.user == nil, absolute.password == nil,
+            if let absolute, absolute.scheme == base.scheme, absolute.host?.lowercased() == base.host?.lowercased(),
+               (absolute.port ?? defaultPort) == (base.port ?? defaultPort), absolute.user == nil, absolute.password == nil,
                absolute.standardized.path.hasPrefix(base.appendingPathComponent("api/v3").path + "/"),
                let components = URLComponents(url: absolute, resolvingAgainstBaseURL: false),
                let range = components.percentEncodedPath.range(of: "/api/v3/", options: .backwards) {

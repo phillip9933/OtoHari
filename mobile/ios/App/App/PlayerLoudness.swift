@@ -12,7 +12,7 @@ final class PlayerLoudness {
     init(configuration: URLSessionConfiguration = .ephemeral) { self.configuration = configuration }
 
     static func request(server: String, token: String, id: String) -> URLRequest? {
-        guard let base = URL(string: server), base.scheme == "https", base.host != nil,
+        guard let base = URL(string: server), ["https", "http"].contains(base.scheme ?? ""), base.host != nil,
               base.user == nil, base.password == nil, base.query == nil, base.fragment == nil,
               !token.isEmpty, OfflineFiles.validTrackID(id) else { return nil }
         let url = base.appendingPathComponent("api/v3/library/tracks").appendingPathComponent(id).appendingPathComponent("loudness")

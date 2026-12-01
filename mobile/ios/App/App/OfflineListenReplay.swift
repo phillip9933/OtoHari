@@ -30,7 +30,7 @@ final class OfflineListenReplay: @unchecked Sendable {
         let base: URL, token: String, user: String?, journal: OfflineListenJournal?
         let offlineOnly: () -> Bool
         init?(server: String, token: String, user: String?, account: String?, journal: OfflineListenJournal?, offlineOnly: @escaping () -> Bool) {
-            guard !token.isEmpty, let base = URL(string: server), base.scheme == "https", base.host != nil,
+            guard !token.isEmpty, let base = URL(string: server), ["https", "http"].contains(base.scheme ?? ""), base.host != nil,
                   base.user == nil, base.password == nil, base.query == nil, base.fragment == nil else { return nil }
             if let journal, user?.isEmpty != false || journal.account != account { return nil }
             self.base = base; self.token = token; self.user = user; self.journal = journal; self.offlineOnly = offlineOnly

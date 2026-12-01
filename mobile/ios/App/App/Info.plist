@@ -4,6 +4,12 @@
 <dict>
   <key>AVInitialRouteSharingPolicy</key>
   <string>LongFormAudio</string>
+  <!-- User-entered DroppedNeedle origins may opt into HTTP. Browser sign-in requires HTTPS. -->
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsArbitraryLoads</key>
+    <true/>
+  </dict>
   <key>NSLocalNetworkUsageDescription</key>
   <string>Connect to your DroppedNeedle server on your home network to browse and play music.</string>
   <key>UIBackgroundModes</key>

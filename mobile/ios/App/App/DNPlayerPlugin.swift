@@ -1601,7 +1601,7 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func restore(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             guard let address = call.getString("serverUrl"), let token = call.getString("token"), !token.isEmpty,
-                  let base = URL(string: address), base.scheme == "https", base.user == nil, base.password == nil,
+                  let base = URL(string: address), ["https", "http"].contains(base.scheme ?? ""), base.user == nil, base.password == nil,
                   base.host != nil, base.query == nil, base.fragment == nil else { call.reject("Invalid DN server."); return }
             let user = call.getString("userId")
             if !self.queue.isEmpty && self.serverAddress == address && self.userID == user && self.token == token { call.resolve(self.snapshot()); return }
@@ -1740,15 +1740,16 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
             guard let tracks = call.getArray("tracks", [String: Any].self), let index = call.getInt("index"),
                   tracks.indices.contains(index), let token = call.getString("token"), !token.isEmpty,
                   let address = call.getString("serverUrl"), let base = URL(string: address),
-                  base.scheme == "https", base.host != nil, base.user == nil, base.password == nil, base.query == nil, base.fragment == nil else {
+                  ["https", "http"].contains(base.scheme ?? ""), base.host != nil, base.user == nil, base.password == nil, base.query == nil, base.fragment == nil else {
                 call.reject("Choose a track from a connected DroppedNeedle library.")
                 return
             }
             let path = base.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
             let api = (path.isEmpty ? "" : "/" + path) + "/api/v3/"
+            let defaultPort = base.scheme == "https" ? 443 : 80
             func allowed(_ string: String?, prefix: String) -> URL? {
-                guard let string, let url = URL(string: string), url.scheme == "https",
-                      url.host?.lowercased() == base.host?.lowercased(), (url.port ?? 443) == (base.port ?? 443),
+                guard let string, let url = URL(string: string), url.scheme == base.scheme,
+                      url.host?.lowercased() == base.host?.lowercased(), (url.port ?? defaultPort) == (base.port ?? defaultPort),
                       url.user == nil, url.password == nil, url.standardized.path.hasPrefix(api + prefix) else { return nil }
                 return url
             }

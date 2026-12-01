@@ -47,13 +47,22 @@ export function serverAddress(value: string): string {
 	} catch {
 		throw new Error('Enter a valid DroppedNeedle server address.');
 	}
-	const loopback = ['localhost', '[::1]', '127.0.0.1'].includes(url.hostname);
-	if (url.protocol !== 'https:' && !(loopback && url.protocol === 'http:')) {
-		throw new Error('Use the HTTPS address of your DroppedNeedle server.');
-	}
+	if (url.protocol !== 'https:' && url.protocol !== 'http:')
+		throw new Error('Enter an HTTP or HTTPS DroppedNeedle server address.');
 	if (url.username || url.password || url.search || url.hash)
 		throw new Error('Use the server address without credentials, a query, or a fragment.');
 	return url.origin + url.pathname.replace(/\/+$/, '');
+}
+
+export function isHttpServer(address: string) {
+	return /^http:\/\//i.test(address.trim());
+}
+
+function connectionAddress(address: string, allowHttp: boolean) {
+	const server = serverAddress(address);
+	if (isHttpServer(server) && !allowHttp)
+		throw new Error('Allow unencrypted HTTP to connect to this server.');
+	return server;
 }
 
 export function apiAddress(server: string, path: string) {
@@ -291,7 +300,9 @@ export async function restoreSession() {
 	const { active: session } = await credentials();
 	if (!session || session.userId) return session;
 	try {
-		return await saveSession(await verifyToken(session.serverUrl, session.token));
+		return await saveSession(
+			await verifyToken(session.serverUrl, session.token, isHttpServer(session.serverUrl))
+		);
 	} catch {
 		return session;
 	}
@@ -356,10 +367,18 @@ export async function signOut(session: Session) {
 	if (navigator.onLine) await revoke(device);
 }
 
-export async function verifyToken(address: string, raw: string): Promise<Session> {
+export async function verifyToken(
+	address: string,
+	raw: string,
+	allowHttp = false
+): Promise<Session> {
 	const token = raw.trim();
 	if (!token || /\s/.test(token)) throw new Error('Enter a DroppedNeedle device session token.');
-	const session: Session = { serverUrl: serverAddress(address), token, displayName: '' };
+	const session: Session = {
+		serverUrl: connectionAddress(address, allowHttp),
+		token,
+		displayName: ''
+	};
 	const me = await getJson<{ display_name: string; username?: string | null; id: string }>(
 		session,
 		'/api/v3/me'
@@ -380,24 +399,25 @@ export async function saveSession(session: Session) {
 	return session;
 }
 
-export async function useToken(address: string, raw: string) {
-	return saveSession(await verifyToken(address, raw));
+export async function useToken(address: string, raw: string, allowHttp = false) {
+	return saveSession(await verifyToken(address, raw, allowHttp));
 }
 
 export async function usePassword(
 	server: string,
 	username: string,
 	password: string,
-	jellyfin: boolean
+	jellyfin: boolean,
+	allowHttp = false
 ) {
-	const url = serverAddress(server);
+	const url = connectionAddress(server, allowHttp);
 	const path = jellyfin ? '/api/v3/auth/jellyfin/login' : '/api/v3/auth/login';
 	const response = await request<{ token: string }>(url, path, {
 		method: 'POST',
 		body: { username, password, transport: 'bearer' }
 	});
 	if (!response.token) throw new Error('The server did not return a DroppedNeedle session.');
-	return useToken(url, response.token);
+	return useToken(url, response.token, allowHttp);
 }
 
 export interface LoginMethods {
@@ -406,8 +426,8 @@ export interface LoginMethods {
 	oidc: boolean;
 	plex: boolean;
 }
-export async function loginMethods(address: string): Promise<LoginMethods> {
-	const server = serverAddress(address);
+export async function loginMethods(address: string, allowHttp = false): Promise<LoginMethods> {
+	const server = connectionAddress(address, allowHttp);
 	const methods = await request<LoginMethods>(server, '/api/v3/auth/providers');
 	if (typeof methods?.local !== 'boolean' || typeof methods.oidc !== 'boolean')
 		throw new Error('Enter the address of a DroppedNeedle v3 server.');

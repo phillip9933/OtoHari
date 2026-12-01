@@ -51,7 +51,7 @@ enum PlaylistExportFormat: String, Sendable {
               !server.contains("\\"), !url.contains("\\"),
               let base = URLComponents(string: server), let target = URLComponents(string: url),
               let host = base.host?.lowercased(), !host.isEmpty, let scheme = base.scheme?.lowercased(),
-              scheme == "https" || (scheme == "http" && ["localhost", "127.0.0.1", "[::1]", "::1"].contains(host)),
+              scheme == "https" || scheme == "http",
               target.scheme?.lowercased() == scheme, target.host?.lowercased() == host,
               (base.port ?? (scheme == "https" ? 443 : 80)) == (target.port ?? (scheme == "https" ? 443 : 80)),
               base.user == nil, base.password == nil, base.query == nil, base.fragment == nil,
