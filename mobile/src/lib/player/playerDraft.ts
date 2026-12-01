@@ -1,4 +1,4 @@
-import { hasSavedPlayerLayout, type Section } from '../boards/layout';
+import { hasSavedPlayerLayout, type PlayerLayoutTarget, type Section } from '../boards/layout';
 import { defaultGridLayout, isPlayerGrid, editablePlayerGrid, emptyPlayerTile } from './grid';
 import { legacyRowDefaults, previousPlayerDefaults } from './layout';
 import { packPlayerCanvas, playerCanvas } from './composition';
@@ -33,6 +33,7 @@ export type PlayerDraft = Awaited<ReturnType<typeof openPlayerDraft>>;
 export async function openPlayerDraft(
 	server: string,
 	user: string,
+	target: PlayerLayoutTarget,
 	saved: Section[],
 	useStarter = false
 ) {
@@ -40,8 +41,11 @@ export async function openPlayerDraft(
 		const visible = editablePlayerGrid(sections);
 		return visible.length ? visible : [emptyPlayerTile()];
 	}
-	const explicit = hasSavedPlayerLayout(server, user);
-	const baseGrid = explicit && !useStarter ? asDraft(saved) : defaultGridLayout();
+	const explicit = hasSavedPlayerLayout(server, user, target);
+	const defaultGrid = defaultGridLayout(target);
+	const baseGrid = explicit && !useStarter ? asDraft(saved) : defaultGrid;
+	// Portrait keeps its existing draft keys. Restrict each range to numeric revisions.
+	const prefix = target === 'player' ? [server, user] : [server, user, target];
 	let initial = baseGrid;
 	let initialFingerprint = '';
 	function snapshot(items: Section[]) {
@@ -56,17 +60,21 @@ export async function openPlayerDraft(
 	const owned = new Set<IDBValidKey>();
 	try {
 		// Keep the baseline for an unsaved account stable across starter layout changes.
-		baseline = snapshot(explicit ? saved : legacyRowDefaults());
+		baseline = snapshot(explicit ? saved : target === 'player' ? legacyRowDefaults() : defaultGrid);
 		initialFingerprint = exportPlayerStyle(baseGrid, 'compact');
 		previous = initialFingerprint;
 		db = await database();
 		const store = db.transaction('layouts', 'readwrite').objectStore('layouts');
-		const range = IDBKeyRange.bound([server, user], [server, user, []]);
+		const range = IDBKeyRange.bound([...prefix, 0], [...prefix, Number.MAX_SAFE_INTEGER, []]);
 		const cursor = store.openCursor(range, 'prev');
 		const formerBaselines = new Map<string, boolean>();
-		const formerDefault = explicit
-			? ''
-			: exportPlayerStyle(packPlayerCanvas(playerCanvas(previousPlayerDefaults()), []), 'compact');
+		const formerDefault =
+			explicit || target !== 'player'
+				? ''
+				: exportPlayerStyle(
+						packPlayerCanvas(playerCanvas(previousPlayerDefaults()), []),
+						'compact'
+					);
 		await new Promise<void>((resolve, reject) => {
 			cursor.onerror = () => reject(cursor.error);
 			cursor.onsuccess = () => {
@@ -96,7 +104,7 @@ export async function openPlayerDraft(
 					try {
 						initial = asDraft(importPlayerStyle(record.layout));
 						previous = exportPlayerStyle(initial, 'compact');
-						newest = Number((item.primaryKey as IDBValidKey[])[2]) || 0;
+						newest = Number((item.primaryKey as IDBValidKey[])[prefix.length]) || 0;
 						owned.add(item.primaryKey);
 						return resolve();
 					} catch {
@@ -121,7 +129,7 @@ export async function openPlayerDraft(
 		if (layout) {
 			// Unique revisions let Cancel remove this editor's copy while preserving other windows.
 			newest = Math.max(Date.now(), newest + 1);
-			const key = [server, user, newest, crypto.randomUUID()];
+			const key = [...prefix, newest, crypto.randomUUID()];
 			store.put({ baseline, layout }, key);
 			owned.add(key);
 		}

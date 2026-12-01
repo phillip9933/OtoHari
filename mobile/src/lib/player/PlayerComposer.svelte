@@ -13,7 +13,7 @@
 		ZoomOut
 	} from '@lucide/svelte';
 	import { tr, uiText } from '../i18n';
-	import { available, sectionTitle, type Section } from '../boards/layout';
+	import { available, sectionTitle, type PlayerLayoutTarget, type Section } from '../boards/layout';
 	import PlayerView from '../PlayerView.svelte';
 	import PlayerCellAppearance from './PlayerCellAppearance.svelte';
 	import PlayerStyleTransfer from './PlayerStyleTransfer.svelte';
@@ -31,6 +31,7 @@
 	import {
 		GRID_COLUMNS,
 		GRID_ROWS,
+		WIDE_PLAYER_QUERY,
 		defaultGridLayout,
 		emptyGridSpace,
 		gridFits,
@@ -43,11 +44,22 @@
 	import type { PlayerDraft } from './playerDraft';
 
 	let {
+		target,
 		recovery,
 		onback,
-		onsave
-	}: { recovery: PlayerDraft; onback: () => void; onsave: (sections: Section[]) => void } =
-		$props();
+		onsave,
+		onswitch
+	}: {
+		target: PlayerLayoutTarget;
+		recovery: PlayerDraft;
+		onback: () => void;
+		onsave: (sections: Section[]) => void;
+		onswitch: (target: PlayerLayoutTarget) => void;
+	} = $props();
+	const layouts = [
+		{ target: 'player', label: () => tr('Portrait', '縦長') },
+		{ target: 'player-wide', label: () => tr('Wide', 'ワイド') }
+	] as const;
 	let items = $state.raw(untrack(() => editablePlayerGrid(recovery.initial)));
 	const empty = emptyPlayerTile();
 	let draft = $derived(items.length ? items : [empty]);
@@ -56,6 +68,7 @@
 	);
 	let field = $derived(items.find((s) => s.id === selected));
 	let panel = $state<'edit' | 'pick' | null>(null);
+	let inspectorAbove = $state(false);
 	let preview = $state(false),
 		leaving = $state(false),
 		message = $state(''),
@@ -112,13 +125,21 @@
 		const main = shell.querySelector('main')!;
 		function measure() {
 			const style = getComputedStyle(shell);
-			const width =
+			let width =
 				shell.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-			const height =
+			let height =
 				shell.clientHeight -
 				parseFloat(style.paddingTop) -
 				(parseFloat(style.getPropertyValue('--notice-height')) || 0);
 			if (!width || !height || !node.clientHeight) return;
+			const wideScreen = window.matchMedia(WIDE_PLAYER_QUERY).matches;
+			if (target === 'player-wide' && !wideScreen) {
+				width = 832;
+				height = 480;
+			} else if (target === 'player' && wideScreen) {
+				width = 390;
+				height = 844;
+			}
 			const scale = Math.min(1, node.clientWidth / width, node.clientHeight / height);
 			node.style.setProperty('--draft-width', width + 'px');
 			node.style.setProperty('--draft-height', height + 'px');
@@ -165,6 +186,7 @@
 		anchor = from;
 		group = null;
 		message = '';
+		inspectorAbove = !!field && field.grid.y + field.grid.h / 2 >= GRID_ROWS / 2;
 		panel = 'edit';
 	}
 	function closePanel() {
@@ -222,6 +244,9 @@
 			].includes(id)
 		) {
 			width = 18;
+		} else if (id === 'player-queue-panel') {
+			width = 11;
+			height = 32;
 		} else if (id === 'player-quality') width = 12;
 		for (let h = height; h >= 1; h--) {
 			for (let w = width; w >= fallback.w; w--) {
@@ -416,6 +441,13 @@
 			'%'
 		);
 	}
+	async function switchLayout(next: PlayerLayoutTarget) {
+		if (leaving || target === next) return;
+		leaving = true;
+		recoveryIssue = await recovery.remember(draft);
+		if (recoveryIssue) leaving = false;
+		else onswitch(next);
+	}
 	function save() {
 		if (leaving) return;
 		leaving = true;
@@ -535,6 +567,7 @@
 
 <div
 	class="editor"
+	class:wide-editor={target === 'player-wide'}
 	data-part="layout-editor"
 	onfocusout={() => {
 		group = null;
@@ -565,6 +598,24 @@
 			bind:this={previewButton}><Eye size={16} />{uiText('Preview')}</button
 		>
 	</header>
+	<div class="layout-modes" role="group" aria-label={tr('Screen layout', '画面レイアウト')}>
+		{#each layouts as mode (mode.target)}
+			<button
+				type="button"
+				aria-pressed={target === mode.target}
+				disabled={leaving}
+				onclick={() => switchLayout(mode.target)}>{mode.label()}</button
+			>
+		{/each}
+	</div>
+	{#if target === 'player-wide'}
+		<p class="layout-mode-note">
+			{tr(
+				'Saved wide layouts take priority over hardware presets on tablets and wide landscape screens.',
+				'保存したワイドレイアウトは、タブレットや横長画面でハードウェアのプリセットより優先されます。'
+			)}
+		</p>
+	{/if}
 	{#if recovery.recovered}<p class="note" role="status">
 			{uiText('Recovered your unsaved layout.')}
 		</p>{/if}
@@ -615,7 +666,7 @@
 				onexpand={() => {}}
 				oncollapse={() => {}}
 				onerror={() => {}}
-				editor={{ sections: draft, selected, overlay, gridOverlay }}
+				editor={{ target, sections: draft, selected, overlay, gridOverlay }}
 			/>
 		</div>
 	</div>
@@ -667,7 +718,7 @@
 		<button
 			class="text-button"
 			onclick={() => {
-				commit(defaultGridLayout());
+				commit(defaultGridLayout(target));
 				selected = 'player-toggle';
 			}}>{uiText('Restore default layout')}</button
 		>
@@ -684,7 +735,7 @@
 {#if panel}
 	<dialog
 		class="inspector"
-		class:upper={panel === 'edit' && !!field && field.grid.y + field.grid.h / 2 >= GRID_ROWS / 2}
+		class:upper={panel === 'edit' && inspectorAbove}
 		use:panelPosition
 		aria-labelledby="grid-panel-title"
 		oncancel={(e) => {
@@ -815,7 +866,7 @@
 				onexpand={() => {}}
 				oncollapse={() => {}}
 				onerror={() => {}}
-				editor={{ sections: draft }}
+				editor={{ target, sections: draft }}
 			/>
 		</div>
 	</dialog>
@@ -842,6 +893,9 @@
 		gap: 0.42rem;
 		min-width: 0;
 	}
+	.wide-editor {
+		width: 100%;
+	}
 	.editor > :not(.stage) {
 		flex: none;
 	}
@@ -861,6 +915,29 @@
 	.bar {
 		gap: 0.3rem;
 		padding: 0.15rem 0.2rem;
+	}
+	.layout-modes {
+		display: flex;
+		gap: 0.35rem;
+		padding-inline: 0.2rem;
+	}
+	.layout-modes button {
+		flex: 1;
+		min-height: 44px;
+		border-radius: var(--radius);
+		border: 1px solid var(--line);
+		color: var(--muted);
+	}
+	.layout-modes button[aria-pressed='true'] {
+		color: var(--dn-action-content);
+		border-color: var(--dn-action-edge);
+		background: var(--dn-action);
+	}
+	.layout-mode-note {
+		margin: 0;
+		padding-inline: 0.2rem;
+		font-size: 0.75rem;
+		color: var(--muted);
 	}
 	.layout-title {
 		margin-inline-end: auto;

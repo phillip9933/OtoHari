@@ -25,7 +25,8 @@ import {
 } from '../player/layout';
 
 export type Board = 'home' | 'library' | 'discover';
-export type LayoutTarget = Board | 'player';
+export type PlayerLayoutTarget = 'player' | 'player-wide';
+export type LayoutTarget = Board | PlayerLayoutTarget;
 export type Section = {
 	hidden?: boolean;
 	grid?: GridRect;
@@ -77,7 +78,9 @@ export function available(board: LayoutTarget, stock = false) {
 	return widgets.filter(
 		(w) =>
 			supportedDiscoverId(w.id, stock) &&
-			(board === 'home' ? !w.id.startsWith('player-') : w.id.startsWith(board + '-'))
+			(board === 'home'
+				? !w.id.startsWith('player-')
+				: w.id.startsWith((board === 'player-wide' ? 'player' : board) + '-'))
 	);
 }
 
@@ -95,7 +98,7 @@ export function sectionTitle(section: Section) {
 }
 
 export function defaults(board: LayoutTarget, stock = false): Section[] {
-	if (board === 'player') return defaultGridLayout();
+	if (board === 'player' || board === 'player-wide') return defaultGridLayout(board);
 	const ids =
 		board === 'home'
 			? [
@@ -203,26 +206,26 @@ export function inheritVisibility(
 	localStorage.setItem(boardsKey(server, user), JSON.stringify(state));
 }
 
-export function hasSavedPlayerLayout(server: string, user: string) {
-	return localStorage.getItem(key(server, user, 'player')) !== null;
+export function hasSavedPlayerLayout(server: string, user: string, target: PlayerLayoutTarget) {
+	return localStorage.getItem(key(server, user, target)) !== null;
 }
 export function loadLayout(server: string, user: string, board: LayoutTarget): Section[] {
+	const player = board === 'player' || board === 'player-wide';
 	const stock = (board === 'home' || board === 'discover') && knownStockDiscover(server);
-	const boards = board === 'player' ? null : readBoards(server, user);
-	const hidden = board !== 'player' ? boards?.initialHidden?.[board] : undefined;
+	const boards = player ? null : readBoards(server, user);
+	const hidden = !player ? boards?.initialHidden?.[board] : undefined;
 	const inherited = new Set(Array.isArray(hidden) ? hidden : []);
 	const starter = () =>
 		defaults(board, stock).map((s) => (inherited.has(s.id) ? { ...s, hidden: true } : s));
 	let legacyPlayerGrid = false;
-	let entries: unknown = board === 'player' ? null : boards?.layouts[board];
+	let entries: unknown = player ? null : boards?.layouts[board];
 	if (!Array.isArray(entries)) {
 		const raw = localStorage.getItem(key(server, user, board));
 		if (raw === null) return starter();
 		try {
 			const stored = JSON.parse(raw);
-			legacyPlayerGrid = board === 'player' && Array.isArray(stored);
-			entries =
-				board === 'player' && stored?.version === PLAYER_GRID_VERSION ? stored.sections : stored;
+			legacyPlayerGrid = player && Array.isArray(stored);
+			entries = player && stored?.version === PLAYER_GRID_VERSION ? stored.sections : stored;
 		} catch {
 			return starter();
 		}
@@ -244,7 +247,7 @@ export function loadLayout(server: string, user: string, board: LayoutTarget): S
 			!filter &&
 			!allowed.has(item.id) &&
 			!(
-				board === 'player' &&
+				player &&
 				(isPlayerText(item.id) ||
 					isPlayerSlot(item.id) ||
 					item.id === 'player-tools' ||
@@ -257,12 +260,10 @@ export function loadLayout(server: string, user: string, board: LayoutTarget): S
 			id: item.id,
 			title: typeof item.title === 'string' ? item.title.trim().slice(0, 64) : '',
 			...(filter ? { filter } : {}),
-			...(board !== 'player' && (item.hidden === true || inherited.has(item.id))
-				? { hidden: true }
-				: {}),
+			...(!player && (item.hidden === true || inherited.has(item.id)) ? { hidden: true } : {}),
 			preview: item.preview !== false
 		};
-		if (board === 'player') {
+		if (player) {
 			for (const measure of playerMeasurements) {
 				const value: unknown = item[measure];
 				if (validMeasurement(measure, value)) section[measure] = value;
@@ -292,7 +293,7 @@ export function loadLayout(server: string, user: string, board: LayoutTarget): S
 		}
 		sections.push(section);
 	}
-	if (board !== 'player') return sections;
+	if (!player) return sections;
 	// A partially written or hand-edited local layout can still supply usable field settings.
 	if (sections.some((section) => section.grid) && !isPlayerGrid(sections)) {
 		for (const section of sections) delete section.grid;
@@ -313,7 +314,7 @@ export function saveLayout(
 		return item;
 	});
 	let filtersChanged = false;
-	if (board === 'player') {
+	if (board === 'player' || board === 'player-wide') {
 		const stored = layout.some((s) => s.grid)
 			? { version: PLAYER_GRID_VERSION, sections: layout }
 			: layout;
