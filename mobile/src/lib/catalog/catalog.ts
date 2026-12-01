@@ -123,6 +123,7 @@ export function localAlbum(a: Schema['AlbumView']): Album {
 		year: a.year,
 		localId: a.id,
 		group: a.release_group_mbid,
+		release: a.release_mbid,
 		favorite: a.favorite,
 		art: cover(a.release_group_mbid, a.id, a.art_missing, a.cover_available === true)
 	};
