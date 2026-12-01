@@ -11,7 +11,7 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
     public let jsName = "DNPlayer"
     public let pluginMethods: [CAPPluginMethod] = ["getState", "setQueue", "storeSmartPage", "readSmartQueuePage", "command", "getTrackFade", "setTrackFade", "songTransition",
                                                    "getStreamNetwork", "setStreamProfiles", "restore", "waveform", "cancelWaveform", "playbackLevels", "autoplaySetting",
-                                                   "signalPath", "soundSettings", "getEqualizer", "setEqualizer", "setEqualizerOutput", "setMusicEqualizer", "widgetAction"].map {
+                                                   "signalPath", "deckFeedback", "soundSettings", "getEqualizer", "setEqualizer", "setEqualizerOutput", "setMusicEqualizer", "widgetAction"].map {
         CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise)
     }
 
@@ -647,6 +647,24 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
         refreshItemMixes()
         if player.rate != 0 && intent.canPlay { player.rate = sound.speed }
         if let incoming = mix?.incoming, incoming.rate != 0 && intent.canPlay { incoming.rate = sound.speed }
+    }
+    @objc func deckFeedback(_ call: CAPPluginCall) {
+        guard let strength = call.getString("strength"), strength == "soft" || strength == "firm",
+              let kind = call.getString("kind"), kind == "key" || kind == "dial" else {
+            call.reject("Invalid deck feedback.")
+            return
+        }
+        DispatchQueue.main.async {
+            if UIApplication.shared.applicationState == .active {
+                if kind == "dial" && strength == "soft" {
+                    UISelectionFeedbackGenerator().selectionChanged()
+                } else {
+                    UIImpactFeedbackGenerator(style: strength == "firm" ? .medium : .light)
+                        .impactOccurred()
+                }
+            }
+            call.resolve()
+        }
     }
     @objc func soundSettings(_ call: CAPPluginCall) {
         DispatchQueue.main.async {

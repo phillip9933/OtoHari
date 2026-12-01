@@ -67,6 +67,7 @@ export const nativePlayer = registerPlugin<
 		EqualizerBridge &
 		OutputBridge &
 		FadeBridge & {
+			deckFeedback(options: { strength: 'soft' | 'firm'; kind: 'key' | 'dial' }): Promise<void>;
 			signalPath(): Promise<SignalOutput>;
 			playbackLevels(options: {
 				active: boolean;

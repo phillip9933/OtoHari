@@ -2572,22 +2572,23 @@ test('the layout editor and Preview keep live player proportions and all five st
 	await device.detach();
 });
 
-for (const [style, finish, picture] of [
-	['cassette', 'deck', '.tape .jacket'],
-	['turntable', 'metal', '.record .record-label'],
-	['receiver', 'metal', '.receiver .jacket']
+for (const [style, finish, artwork] of [
+	['record', 'silver', '.spindle'],
+	['record', 'graphite', '.spindle'],
+	['cassette', 'graphite', '.cassette-label'],
+	['cassette', 'silver', '.cassette-label']
 ] as const) {
 	test(
-		'the ' + style + ' player style shows real album art and stays on this device',
+		'the ' + finish + ' ' + style + ' hardware deck keeps the real player usable',
 		async ({ page }, result) => {
 			await fixture(page, songs, true);
 			await localSignIn(page, server);
 			const button = (name: string) => page.getByRole('button', { name, exact: true });
 			await button('Settings').click();
 			await button('Themes').click();
-			await chooseOption(page.getByRole('combobox', { name: 'Artwork style' }), style);
-			await chooseOption(page.getByRole('combobox', { name: 'Transport buttons' }), finish);
-			await page.getByRole('checkbox', { name: 'Rotary controls' }).check();
+			await chooseOption(page.getByRole('combobox', { name: 'Player design' }), style);
+			await chooseOption(page.getByRole('combobox', { name: 'Faceplate' }), finish);
+			await chooseOption(page.getByRole('combobox', { name: 'Haptic feedback' }), 'off');
 			await page.reload();
 			await localSignIn(page, server);
 			await page
@@ -2597,36 +2598,41 @@ for (const [style, finish, picture] of [
 			await button('Play album').click();
 
 			const live = page.locator('[data-part=now-playing]');
-			const art = live.locator('[data-retro-art=' + style + ']');
-			const cover = art.locator(picture + ' img');
-			await expect(live).toHaveAttribute('data-player-finish', finish);
+			const deck = live.locator('[data-part=hardware-deck]');
+			const cover = deck.locator(artwork + ' img');
+			await expect(deck).toHaveAttribute('data-finish', finish);
+			await expect(deck).toHaveAttribute('data-mechanism', style);
 			await expect(cover).toBeVisible();
 			await expect
 				.poll(() => cover.evaluate((img: HTMLImageElement) => img.naturalWidth))
 				.toBeGreaterThan(0);
 			if (style === 'cassette') {
-				const liner = art.locator('.liner');
-				await expect(liner).toContainText('Railway');
-				expect((await liner.boundingBox())!.width).toBeGreaterThan(40);
-			}
-			if (style === 'turntable') {
-				const key = live.getByRole('button', { name: 'Pause', exact: true });
-				const { width, height } = (await key.boundingBox())!;
-				expect(width).toBeCloseTo(height, 0);
-				const vinyl = art.locator('.record');
-				await expect(vinyl).toHaveCSS('animation-play-state', 'running');
+				const reel = deck.locator('.reel span').first();
+				await expect(reel).toHaveCSS('animation-play-state', 'running');
 				await page.emulateMedia({ reducedMotion: 'reduce' });
-				await expect(vinyl).toHaveCSS('animation-name', 'none');
+				await expect(reel).toHaveCSS('animation-name', 'none');
 			}
-			await live.getByRole('button', { name: 'Pause', exact: true }).click();
-			const trackPosition = live.getByRole('slider', { name: 'Playback position' });
-			await trackPosition.fill('20');
-			await expect.poll(async () => Number(await trackPosition.inputValue())).toBeCloseTo(20);
-			await page.screenshot({ path: result.outputPath(style + '.png'), animations: 'disabled' });
+			await deck.getByRole('button', { name: 'Pause', exact: true }).click();
+			const key = deck.getByRole('button', { name: 'Play', exact: true });
+			const keyBox = (await key.boundingBox())!;
+			await page.mouse.move(keyBox.x + keyBox.width / 2, keyBox.y + keyBox.height / 2);
+			await page.mouse.down();
+			await expect(key).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 2)');
+			// Release outside the key so the screenshot is still taken with playback paused.
+			await page.mouse.move(1, keyBox.y + keyBox.height / 2);
+			await page.mouse.up();
+			const timeline = deck.getByRole('slider', { name: 'Playback position' });
+			await timeline.fill('20');
+			await expect.poll(async () => Number(await timeline.inputValue())).toBeCloseTo(20);
+			await page.screenshot({
+				path: result.outputPath(style + '-' + finish + '.png'),
+				animations: 'disabled'
+			});
 
-			if (style === 'turntable') {
-				const knob = live.getByRole('slider', { name: 'Seek dial' });
+			if (style === 'record') {
+				const knob = deck.getByRole('slider', { name: 'Seek dial' });
 				const { x, y, width, height } = (await knob.boundingBox())!;
+				expect(width).toBeGreaterThan(210);
 				const center = { x: x + width / 2, y: y + height / 2 };
 				const radius = Math.min(width, height) / 3;
 				const touch = await touchRange(page);
@@ -2634,30 +2640,28 @@ for (const [style, finish, picture] of [
 				await touch.moveTo(center.x + radius, center.y);
 				await touch.lift();
 				await touch.close();
-				await expect.poll(async () => Number(await trackPosition.inputValue())).toBeCloseTo(40, 0);
+				await expect.poll(async () => Number(await timeline.inputValue())).toBeCloseTo(40, 0);
 				await knob.press('Home');
-				await expect.poll(async () => Number(await trackPosition.inputValue())).toBe(0);
-
-				await live.getByRole('button', { name: 'More actions', exact: true }).click();
-				const speed = page.getByRole('slider', { name: 'Playback speed' });
-				await expect(speed).toHaveAttribute('aria-valuetext', '1×');
-				await speed.press('ArrowRight');
-				await expect(speed).toHaveAttribute('aria-valuetext', '1.25×');
-				await page.keyboard.press('Escape');
+				await expect.poll(async () => Number(await timeline.inputValue())).toBe(0);
 			}
-			await live.getByRole('button', { name: 'Lyrics', exact: true }).click();
-			await expect(live.getByText('First line', { exact: true })).toBeVisible();
-			await live.getByRole('button', { name: 'Lyrics', exact: true }).click();
-			await expect(art).toBeVisible();
-			await page.setViewportSize({ width: 320, height: 568 });
-			await expect(live.getByRole('slider', { name: 'Seek dial' })).toBeInViewport();
-			await expect(live.getByRole('button', { name: 'Play', exact: true })).toBeInViewport();
-			if (style === 'turntable') {
-				await openEditor(page);
-				await button('Preview current draft').click();
-				const preview = page.locator('[data-part=draft-player]');
-				await expect(preview.locator('.record-label img')).toBeVisible();
-				await expect(preview.locator('[data-part=rotary-control] input')).toBeDisabled();
+
+			await deck.getByRole('button', { name: 'Lyrics', exact: true }).click();
+			await expect(deck.getByText('First line', { exact: true })).toBeVisible();
+			await deck.getByRole('button', { name: 'Lyrics', exact: true }).click();
+			await expect(cover).toBeVisible();
+			await deck.getByRole('button', { name: 'Show play queue' }).click();
+			await expect(page.getByRole('heading', { name: 'Play queue' })).toBeVisible();
+			await button('Hide play queue').click();
+			await expect(deck).toBeVisible();
+
+			for (const viewport of [
+				{ width: 320, height: 568 },
+				{ width: 844, height: 390 }
+			]) {
+				await page.setViewportSize(viewport);
+				await expect(deck.getByRole('slider', { name: 'Seek dial' })).toBeInViewport();
+				for (const label of ['Close player', 'Play', 'Lyrics', 'Show play queue', 'More actions'])
+					await expect(deck.getByRole('button', { name: label, exact: true })).toBeInViewport();
 			}
 		}
 	);

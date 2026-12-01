@@ -122,43 +122,7 @@ const dusk: Theme = {
 		line: '#8a728d'
 	}
 };
-const walnut: Theme = {
-	version: 1,
-	name: 'Walnut & Brass',
-	base: 'midnight',
-	corners: 9,
-	spacing: 16,
-	typeface: 'sans',
-	colors: {
-		bg: '#241b15',
-		surface: '#30241b',
-		raised: '#483529',
-		text: '#f7ead5',
-		muted: '#cbb69c',
-		accent: '#f2c27f',
-		'on-accent': '#30241b',
-		line: '#89745e'
-	}
-};
-const phosphor: Theme = {
-	version: 1,
-	name: 'Green Phosphor',
-	base: 'midnight',
-	corners: 8,
-	spacing: 16,
-	typeface: 'sans',
-	colors: {
-		bg: '#121e19',
-		surface: '#1a2b24',
-		raised: '#2a3c33',
-		text: '#edf4e3',
-		muted: '#b3c9b2',
-		accent: '#b3e999',
-		'on-accent': '#15251a',
-		line: '#64806a'
-	}
-};
-export const presets = [studio, paper, ocean, dusk, walnut, phosphor];
+export const presets = [studio, paper, ocean, dusk];
 
 export function readTheme(json: string): Theme {
 	if (json.length > 4096) throw Error('Use a theme smaller than 4 KB.');
