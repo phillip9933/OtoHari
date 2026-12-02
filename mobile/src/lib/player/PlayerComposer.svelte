@@ -9,12 +9,14 @@
 		Plus,
 		Redo2,
 		Undo2,
+		Trash2,
 		ZoomIn,
 		ZoomOut
 	} from '@lucide/svelte';
 	import { tr, uiText } from '../i18n';
-	import { available, sectionTitle, type PlayerLayoutTarget, type Section } from '../boards/layout';
+	import { sectionTitle, type PlayerLayoutTarget, type Section } from '../boards/layout';
 	import PlayerView from '../PlayerView.svelte';
+	import PlayerItemPicker from './PlayerItemPicker.svelte';
 	import PlayerCellAppearance from './PlayerCellAppearance.svelte';
 	import PlayerStyleTransfer from './PlayerStyleTransfer.svelte';
 	import { sampleSession } from './samplePlayer';
@@ -68,7 +70,6 @@
 	);
 	let field = $derived(items.find((s) => s.id === selected));
 	let panel = $state<'edit' | 'pick' | null>(null);
-	let inspectorAbove = $state(false);
 	let preview = $state(false),
 		leaving = $state(false),
 		message = $state(''),
@@ -83,12 +84,9 @@
 	let anchor: HTMLElement | null = null;
 	let previewButton: HTMLButtonElement;
 	let templateInput = $state<HTMLTextAreaElement>(null!);
-	let query = $state(''),
-		splitFrom = $state('');
 	let space = $derived(
 		emptyGridSpace(items, 6, 4) ?? emptyGridSpace(items, 4, 2) ?? emptyGridSpace(items)
 	);
-	let destination = $state.raw<GridRect>();
 	let drag = $state.raw<{
 		id: string;
 		origin: GridRect;
@@ -97,17 +95,6 @@
 		unitX: number;
 		unitY: number;
 	}>();
-	const choices = available('player').filter(
-		(s) => !['player-track', 'player-menu', 'player-tools'].includes(s.id)
-	);
-	let matches = $derived(
-		choices.filter(
-			(s) =>
-				(isPlayerText(s.id) || !items.some((i) => i.id === s.id)) &&
-				uiText(s.label).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
-		)
-	);
-
 	$effect(() => {
 		if (leaving) return;
 		let current = true;
@@ -186,36 +173,20 @@
 		anchor = from;
 		group = null;
 		message = '';
-		inspectorAbove = !!field && field.grid.y + field.grid.h / 2 >= GRID_ROWS / 2;
 		panel = 'edit';
 	}
 	function closePanel() {
 		panel = null;
 		group = null;
-		splitFrom = '';
 		message = '';
 		const target = anchor;
 		void tick().then(() => target?.isConnected && target.focus({ preventScroll: true }));
 	}
-	function pick(from: HTMLElement, split = false) {
-		const rect =
-			split && field
-				? {
-						...field.grid,
-						y: field.grid.y + Math.ceil(field.grid.h / 2),
-						h: Math.floor(field.grid.h / 2)
-					}
-				: space;
-		if (!rect?.h) return;
-		if (!split) anchor = from;
-		splitFrom = split ? selected : '';
-		destination = rect;
-		query = '';
+	function pick(from: HTMLElement) {
+		anchor = from;
 		message = '';
 		panel = 'pick';
 	}
-	// Prefer a useful initial size whenever there is room. A split always keeps
-	// the exact lower half of the tile the listener chose.
 	function suggestedBox(id: string, fallback: GridRect): GridRect {
 		let width = 6,
 			height = 4;
@@ -259,15 +230,17 @@
 		return fallback;
 	}
 	function choose(id: string) {
-		if (!destination) return;
-		const rect = splitFrom ? destination : suggestedBox(id, destination);
-		const sections = items.map((s) =>
-			s.id === splitFrom ? { ...s, grid: { ...s.grid, h: rect.y - s.grid.y } } : s
-		);
-		if (!gridFits(rect, sections)) return;
+		if (!isPlayerText(id) && items.some((s) => s.id === id)) {
+			selected = id;
+			closePanel();
+			void focusSelected();
+			return;
+		}
+		if (!space) return;
+		const rect = suggestedBox(id, space);
 		const key = isPlayerText(id) ? nextTextId(items) : id;
 		commit([
-			...sections,
+			...items,
 			{
 				id: key,
 				title: '',
@@ -484,35 +457,6 @@
 			}
 		};
 	}
-	function panelPosition(node: HTMLDialogElement) {
-		function update() {
-			const box = stage.getBoundingClientRect();
-			node.style.setProperty('--panel-left', Math.max(6, box.left + 6) + 'px');
-			node.style.setProperty(
-				'--panel-width',
-				Math.max(180, Math.min(box.width - 12, innerWidth - 12)) + 'px'
-			);
-			node.style.setProperty(
-				'--panel-top',
-				Math.min(innerHeight - 140, Math.max(6, box.top + 6)) + 'px'
-			);
-			node.style.setProperty('--panel-bottom', Math.max(6, innerHeight - box.bottom + 6) + 'px');
-		}
-		update();
-		node.showModal();
-		const observer = new ResizeObserver(update);
-		observer.observe(stage);
-		window.addEventListener('resize', update);
-		window.addEventListener('scroll', update, true);
-		return {
-			destroy() {
-				observer.disconnect();
-				window.removeEventListener('resize', update);
-				window.removeEventListener('scroll', update, true);
-				node.close();
-			}
-		};
-	}
 	let pullY = 0;
 	function outside(e: MouseEvent) {
 		const el = e.currentTarget as HTMLDialogElement;
@@ -608,14 +552,6 @@
 			>
 		{/each}
 	</div>
-	{#if target === 'player-wide'}
-		<p class="layout-mode-note">
-			{tr(
-				'Saved wide layouts take priority over hardware presets on tablets and wide landscape screens.',
-				'保存したワイドレイアウトは、タブレットや横長画面でハードウェアのプリセットより優先されます。'
-			)}
-		</p>
-	{/if}
 	{#if recovery.recovered}<p class="note" role="status">
 			{uiText('Recovered your unsaved layout.')}
 		</p>{/if}
@@ -671,9 +607,7 @@
 		</div>
 	</div>
 	<div class="tools">
-		<button disabled={!space} onclick={(e) => pick(e.currentTarget)}
-			><Plus size={17} />{uiText('Add item')}</button
-		>
+		<button onclick={(e) => pick(e.currentTarget)}><Plus size={17} />{uiText('Add item')}</button>
 		<button disabled={!field} onclick={(e) => inspect(e.currentTarget)}
 			><Pencil size={15} />{uiText('Edit item')}</button
 		>
@@ -702,10 +636,7 @@
 						'Pinch to zoom · Hold to move · Drag the corner to resize',
 						'ピンチで拡大縮小 · 長押しで移動 · 角をドラッグしてサイズ変更'
 					)
-				: tr(
-						'Grid full · Resize or split a tile to make room',
-						'グリッドがいっぱいです。サイズ変更または分割で空きを作れます。'
-					))}
+				: uiText('Grid full · Resize or remove an item to make room'))}
 	</p>
 	<div class="saves">
 		<button class="text-button" onclick={cancel}>{uiText('Cancel')}</button><button
@@ -735,8 +666,7 @@
 {#if panel}
 	<dialog
 		class="inspector"
-		class:upper={panel === 'edit' && inspectorAbove}
-		use:panelPosition
+		use:modal
 		aria-labelledby="grid-panel-title"
 		oncancel={(e) => {
 			e.preventDefault();
@@ -761,60 +691,58 @@
 				<h3 id="grid-panel-title">
 					{panel === 'pick' ? uiText('Add item') : field ? sectionTitle(field) : ''}
 				</h3>
+				{#if panel === 'edit'}<button class="text-button remove" onclick={remove}>
+						<Trash2 size={16} />{uiText('Remove item')}
+					</button>{/if}
 				<button class="text-button" onclick={closePanel}>{uiText('Done')}</button>
 			</div>
 		</div>
 		<div class="panel-body">
 			{#if panel === 'pick'}
-				<input
-					type="search"
-					aria-label={uiText('Find a feature')}
-					placeholder={uiText('Find a feature')}
-					bind:value={query}
-				/>
-				<div class="choices">
-					{#each matches as option (option.id)}
-						<button onclick={() => choose(option.id)}
-							>{uiText(option.label)}<Plus size={16} /></button
-						>
-					{:else}<p>{uiText('No matching features.')}</p>{/each}
-				</div>
+				<PlayerItemPicker {items} {choose} hasSpace={!!space} />
 			{:else if field}
 				<PlayerCellAppearance {field} change={modify} />
-				{#if isPlayerText(field.id)}
-					<label
-						>{uiText('Text template')}<textarea
-							bind:this={templateInput}
-							maxlength={512}
-							value={field.template ?? defaultPlayerText}
-							oninput={(e) => modify({ template: e.currentTarget.value })}
-						></textarea></label
-					>
-					<div class="tokens">
-						{#each playerTokens as t (t)}<button onclick={() => token(t)}>{'{' + t + '}'}</button
-							>{/each}
-					</div>
-				{/if}
-				{#if playerWidgets.find((w) => w.id === field.id)?.option}
-					<label class="check"
-						><input
-							type="checkbox"
-							checked={field.preview}
-							onchange={(e) => modify({ preview: e.currentTarget.checked })}
-						/>{uiText(playerWidgets.find((w) => w.id === field?.id)?.option ?? '')}</label
-					>
-				{/if}
-				<label
-					>{uiText('Section title')}<input
-						type="text"
-						maxlength={64}
-						value={field.title}
-						placeholder={sectionTitle({ ...field, title: '' })}
-						oninput={(e) => modify({ title: e.currentTarget.value })}
-					/></label
-				>
 				<details>
-					<summary>{tr('Position and size', '位置とサイズ')}</summary>
+					<summary>{uiText('Item options')}</summary>
+					{#if isPlayerText(field.id)}
+						<label
+							>{uiText('Text template')}<textarea
+								bind:this={templateInput}
+								maxlength={512}
+								value={field.template ?? defaultPlayerText}
+								oninput={(e) => modify({ template: e.currentTarget.value })}
+							></textarea></label
+						>
+						<div class="tokens">
+							{#each playerTokens as t (t)}<button onclick={() => token(t)}>{'{' + t + '}'}</button
+								>{/each}
+						</div>
+					{/if}
+					{#if playerWidgets.find((w) => w.id === field.id)?.option}
+						<label class="check"
+							><input
+								type="checkbox"
+								checked={field.preview}
+								onchange={(e) => modify({ preview: e.currentTarget.checked })}
+							/>{uiText(playerWidgets.find((w) => w.id === field?.id)?.option ?? '')}</label
+						>
+					{/if}
+					<label
+						>{uiText('Section title')}<input
+							type="text"
+							maxlength={64}
+							value={field.title}
+							placeholder={sectionTitle({ ...field, title: '' })}
+							oninput={(e) => modify({ title: e.currentTarget.value })}
+						/></label
+					>
+					{#if splitAvailable(field.id)}<button class="panel-action" onclick={splitGroup}
+							>{tr('Split into individual controls', '個別の操作に分割')}</button
+						>{/if}
+				</details>
+				<details>
+					<summary>{uiText('Grid placement')}<small>{field.grid.w} × {field.grid.h}</small></summary
+					>
 					<div class="coordinates">
 						{#each [['x', tr('Column', '列'), GRID_COLUMNS], ['y', tr('Row', '行'), GRID_ROWS], ['w', tr('Width in cells', '幅（マス）'), GRID_COLUMNS], ['h', tr('Height in cells', '高さ（マス）'), GRID_ROWS]] as [key, label, max] (key)}
 							{@const prop = key as keyof GridRect}
@@ -830,16 +758,6 @@
 						{/each}
 					</div>
 				</details>
-				<button
-					class="panel-action"
-					disabled={field.grid.h < 2}
-					onclick={(e) => pick(e.currentTarget, true)}
-					><Plus size={16} />{tr('Place another item underneath', '下に別の項目を配置')}</button
-				>
-				{#if splitAvailable(field.id)}<button class="panel-action" onclick={splitGroup}
-						>{tr('Split into individual controls', '個別の操作に分割')}</button
-					>{/if}
-				<button class="panel-action remove" onclick={remove}>{uiText('Remove item')}</button>
 				{#if message}<p role="status">{message}</p>{/if}
 			{/if}
 		</div>
@@ -882,6 +800,14 @@
 	:global(html[data-navigation='floating'] .shell:has(> footer) > main):has(.editor) {
 		margin-block-end: var(--footer-height);
 	}
+	/* Reserve the footer in main once, then fit the grid between the page insets. */
+	:global(html .shell > main .pad.base-page):has(.editor),
+	:global(html[data-navigation='floating'] .shell:has(footer) > main .pad.base-page):has(.editor) {
+		padding-block: var(--gap);
+	}
+	:global(.settings[data-part='settings']):has(.editor) {
+		padding-bottom: 0;
+	}
 	.editor {
 		width: min(100%, 40rem);
 		margin-inline: auto;
@@ -907,7 +833,6 @@
 	.saves,
 	.sheet-head > div,
 	.panel-action,
-	.choices button,
 	.preview-button {
 		display: flex;
 		align-items: center;
@@ -932,12 +857,6 @@
 		color: var(--dn-action-content);
 		border-color: var(--dn-action-edge);
 		background: var(--dn-action);
-	}
-	.layout-mode-note {
-		margin: 0;
-		padding-inline: 0.2rem;
-		font-size: 0.75rem;
-		color: var(--muted);
 	}
 	.layout-title {
 		margin-inline-end: auto;
@@ -1147,15 +1066,15 @@
 	}
 	.inspector {
 		position: fixed;
-		inset: auto auto var(--panel-bottom) var(--panel-left);
-		width: var(--panel-width);
-		max-width: none;
-		max-height: min(58dvh, 30rem);
-		margin: 0;
+		inset: auto 0 0;
+		width: min(100%, 36rem);
+		max-width: 100%;
+		max-height: min(76dvh, 34rem);
+		margin: 0 auto;
 		padding: 0;
 		overflow: hidden;
-		border-radius: 1rem;
-		box-shadow: 0 10px 36px #0005;
+		border-radius: 1.25rem 1.25rem 0 0;
+		box-shadow: 0 -6px 28px #0004;
 	}
 	.inspector[open] {
 		display: flex;
@@ -1163,27 +1082,25 @@
 	}
 	.panel-body {
 		min-height: 0;
-		padding: 0 0.8rem 0.8rem;
+		padding: 0 0.9rem max(0.9rem, env(safe-area-inset-bottom));
 		overflow-y: auto;
 		overscroll-behavior: contain;
 	}
-	.inspector.upper {
-		top: var(--panel-top);
-		bottom: auto;
-	}
 	.inspector::backdrop {
-		background: #0002;
+		background: #0005;
 	}
 	.sheet-head {
 		flex: none;
 		padding: 0 0.8rem 0.3rem;
 	}
 	.sheet-head > div {
-		justify-content: space-between;
+		gap: 0.3rem;
 	}
 	.sheet-head h3 {
 		font-size: 1.02rem;
-		margin: 0;
+		margin: 0 auto 0 0;
+		min-width: 0;
+		overflow-wrap: anywhere;
 	}
 	.grip {
 		display: grid;
@@ -1204,28 +1121,18 @@
 		border-radius: 1rem;
 		background: var(--muted);
 	}
-	.choices,
-	.panel-body > label,
-	.inspector details,
+	.inspector details > label,
 	.inspector .coordinates {
 		display: grid;
 		gap: 0.35rem;
 		margin-top: 0.45rem;
 	}
-	.choices button,
 	.panel-action {
 		width: 100%;
 		justify-content: space-between;
 		min-height: 2.5rem;
 		padding: 0.5rem 0.65rem;
 		text-align: start;
-	}
-	.choices button {
-		border: 0;
-		border-bottom: 1px solid var(--line);
-		border-radius: 0;
-		background: transparent;
-		box-shadow: none;
 	}
 	.tokens {
 		display: flex;
@@ -1252,8 +1159,19 @@
 		gap: 0.35rem;
 	}
 	.inspector details {
-		border-block: 1px solid var(--line);
-		padding: 0.5rem 0;
+		border-top: 1px solid var(--line);
+	}
+	.inspector summary {
+		cursor: pointer;
+		min-height: 2.8rem;
+		align-content: center;
+	}
+	.inspector summary small {
+		float: inline-end;
+		color: var(--muted);
+	}
+	.inspector details[open] {
+		padding-bottom: 0.65rem;
 	}
 	.inspector .coordinates {
 		grid-template-columns: 1fr 1fr;
@@ -1264,6 +1182,9 @@
 		margin-top: 0.45rem;
 	}
 	.remove {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.25rem;
 		color: var(--danger, #ff8378);
 	}
 	.full-preview {

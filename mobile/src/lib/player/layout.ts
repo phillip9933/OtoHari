@@ -56,6 +56,8 @@ export const playerFields = [
 	{ id: 'player-remaining', label: 'Remaining time' },
 	{ id: 'player-previous', label: 'Previous track' },
 	{ id: 'player-toggle', label: 'Play or pause' },
+	{ id: 'player-play', label: 'Play' },
+	{ id: 'player-pause', label: 'Pause' },
 	{ id: 'player-next', label: 'Next track' },
 	{ id: 'player-repeat', label: 'Repeat' },
 	{ id: 'player-shuffle', label: 'Shuffle upcoming' }
@@ -183,6 +185,11 @@ export function legacyRowDefaults(): Section[] {
 export const playerOptionKeys = [
 	'grid',
 	'iconMode',
+	'artworkStyle',
+	'artworkFinish',
+	'buttonStyle',
+	'buttonHaptics',
+	'rotary',
 	'stack',
 	'labelName',
 	'labelPosition',
@@ -202,6 +209,21 @@ export function playerOptions(item: Record<string, unknown>, strict = false): Pa
 			options.grid = { x, y, w, h };
 		} else if (key === 'iconMode' && (value === 'fixed' || value === 'fill'))
 			options.iconMode = value;
+		else if (
+			key === 'artworkStyle' &&
+			(value === 'cover' || value === 'cassette' || value === 'record' || value === 'turntable')
+		)
+			options.artworkStyle = value;
+		else if (key === 'artworkFinish' && (value === 'silver' || value === 'graphite'))
+			options.artworkFinish = value;
+		else if (
+			key === 'buttonStyle' &&
+			(value === 'outline' || value === 'deck' || value === 'round')
+		)
+			options.buttonStyle = value;
+		else if (key === 'buttonHaptics' && (value === 'soft' || value === 'firm' || value === 'off'))
+			options.buttonHaptics = value;
+		else if (key === 'rotary' && typeof value === 'boolean') options.rotary = value;
 		else if (key === 'labelName' && typeof value === 'string' && value.length <= 64)
 			options.labelName = value;
 		else if (key === 'labelPosition' && (value === 'above' || value === 'below'))

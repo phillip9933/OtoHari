@@ -66,7 +66,7 @@ export function emptyGridSpace(sections: readonly Section[], w = 1, h = 1): Grid
 }
 
 export function gridIconSize(id: string): number {
-	return id === 'player-toggle' ? 34 : 22;
+	return ['player-toggle', 'player-play', 'player-pause'].includes(id) ? 34 : 22;
 }
 
 // Inset the controls while letting the cover reach both sides of the player.

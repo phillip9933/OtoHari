@@ -1,3 +1,4 @@
+import { inheritPlayerLook } from '../player/playerLook';
 import { uiText } from '../i18n';
 import { isFilteredSection, libraryFilter, type FilterSection } from './filteredSections';
 import { boardDisplay, type BoardDisplay } from './display';
@@ -29,6 +30,11 @@ export type PlayerLayoutTarget = 'player' | 'player-wide';
 export type LayoutTarget = Board | PlayerLayoutTarget;
 export type Section = {
 	hidden?: boolean;
+	artworkStyle?: 'cover' | 'cassette' | 'turntable' | 'record';
+	artworkFinish?: 'graphite' | 'silver';
+	buttonStyle?: 'outline' | 'deck' | 'round';
+	buttonHaptics?: 'off' | 'soft' | 'firm';
+	rotary?: boolean;
 	grid?: GridRect;
 	iconMode?: 'fixed' | 'fill';
 	id: string;
@@ -216,8 +222,11 @@ export function loadLayout(server: string, user: string, board: LayoutTarget): S
 	const hidden = !player ? boards?.initialHidden?.[board] : undefined;
 	const inherited = new Set(Array.isArray(hidden) ? hidden : []);
 	const starter = () =>
-		defaults(board, stock).map((s) => (inherited.has(s.id) ? { ...s, hidden: true } : s));
+		player
+			? inheritPlayerLook(defaults(board), true)
+			: defaults(board, stock).map((s) => (inherited.has(s.id) ? { ...s, hidden: true } : s));
 	let legacyPlayerGrid = false;
+	let itemStyles = false;
 	let entries: unknown = player ? null : boards?.layouts[board];
 	if (!Array.isArray(entries)) {
 		const raw = localStorage.getItem(key(server, user, board));
@@ -225,6 +234,7 @@ export function loadLayout(server: string, user: string, board: LayoutTarget): S
 		try {
 			const stored = JSON.parse(raw);
 			legacyPlayerGrid = player && Array.isArray(stored);
+			itemStyles = stored?.itemStyles === true;
 			entries = player && stored?.version === PLAYER_GRID_VERSION ? stored.sections : stored;
 		} catch {
 			return starter();
@@ -298,7 +308,8 @@ export function loadLayout(server: string, user: string, board: LayoutTarget): S
 	if (sections.some((section) => section.grid) && !isPlayerGrid(sections)) {
 		for (const section of sections) delete section.grid;
 	}
-	return expandLegacyTrack(sections);
+	const expanded = expandLegacyTrack(sections);
+	return itemStyles ? expanded : inheritPlayerLook(expanded, board === 'player');
 }
 
 export function saveLayout(
@@ -315,9 +326,7 @@ export function saveLayout(
 	});
 	let filtersChanged = false;
 	if (board === 'player' || board === 'player-wide') {
-		const stored = layout.some((s) => s.grid)
-			? { version: PLAYER_GRID_VERSION, sections: layout }
-			: layout;
+		const stored = { version: PLAYER_GRID_VERSION, itemStyles: true, sections: layout };
 		localStorage.setItem(key(server, user, board), JSON.stringify(stored));
 	} else {
 		const state = readBoards(server, user);

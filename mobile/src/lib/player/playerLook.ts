@@ -1,30 +1,11 @@
-import { writable } from 'svelte/store';
-
-export const playerLooks = {
-	classic: ['Classic', 'クラシック'],
-	record: ['Record deck', 'レコードデッキ'],
-	turntable: ['Turntable', 'ターンテーブル'],
-	cassette: ['Cassette deck', 'カセットデッキ']
-} as const;
-
-export const deckFinishes = {
-	graphite: ['Graphite', 'グラファイト'],
-	silver: ['Satin silver', 'サテンシルバー']
-} as const;
-
-export const deckHaptics = {
-	off: ['Off', 'オフ'],
-	soft: ['Soft', '弱'],
-	firm: ['Firm', '強']
-} as const;
+import type { Section } from '../boards/layout';
 
 export type PlayerLook = {
-	style: keyof typeof playerLooks;
-	finish: keyof typeof deckFinishes;
-	haptics: keyof typeof deckHaptics;
+	style: 'classic' | 'record' | 'turntable' | 'cassette';
+	finish: NonNullable<Section['artworkFinish']>;
+	haptics: NonNullable<Section['buttonHaptics']>;
 	dials: boolean;
 };
-
 const key = 'otohari.now-playing-look.v1';
 const defaults: PlayerLook = {
 	style: 'classic',
@@ -33,7 +14,7 @@ const defaults: PlayerLook = {
 	dials: false
 };
 
-function restore(): PlayerLook {
+function readPlayerLook(): PlayerLook {
 	try {
 		const saved = JSON.parse(localStorage.getItem(key) || '{}') as
 			(Partial<Omit<PlayerLook, 'style' | 'finish'>> & { style?: string; finish?: string }) | null;
@@ -55,13 +36,41 @@ function restore(): PlayerLook {
 	}
 }
 
-const preference = writable(restore());
-export const playerLook = { subscribe: preference.subscribe };
-
-export function setPlayerLook(changes: Partial<PlayerLook>) {
-	preference.update((current) => {
-		const next = { ...current, ...changes };
-		localStorage.setItem(key, JSON.stringify(next));
-		return next;
+// Before item styling, a single device preference replaced the whole portrait player.
+// A saved wide layout already took precedence over that preset.
+export function inheritPlayerLook(sections: Section[], useDeck: boolean): Section[] {
+	const look = readPlayerLook();
+	const style = useDeck ? look.style : 'classic';
+	if (style === 'classic' && !look.dials) return sections;
+	return sections.map((section) => {
+		if (style !== 'classic' && section.id === 'player-artwork')
+			return {
+				artworkStyle: style,
+				artworkFinish: look.finish,
+				buttonHaptics: look.haptics,
+				...section
+			};
+		if (
+			style !== 'classic' &&
+			[
+				'player-transport',
+				'player-modes',
+				'player-play',
+				'player-pause',
+				'player-toggle',
+				'player-next',
+				'player-previous',
+				'player-shuffle',
+				'player-repeat'
+			].includes(section.id)
+		)
+			return {
+				buttonStyle: style === 'record' ? 'round' : 'deck',
+				buttonHaptics: look.haptics,
+				...section
+			};
+		if (look.dials && ['player-timeline', 'player-seek'].includes(section.id))
+			return { rotary: true, buttonHaptics: look.haptics, ...section };
+		return section;
 	});
 }

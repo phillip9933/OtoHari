@@ -28,8 +28,7 @@
 	import { fitPlayer } from './player/fitPlayer';
 	import PlayerSheet from './player/PlayerSheet.svelte';
 	import PlayerProgress from './player/PlayerProgress.svelte';
-	import HardwareDeck from './player/HardwareDeck.svelte';
-	import { playerLook } from './player/playerLook';
+	import HardwareArtwork from './player/HardwareArtwork.svelte';
 	import PlayerQuality from './player/PlayerQuality.svelte';
 	import SignalPath from './player/SignalPath.svelte';
 	import AutoplaySuggestions from './player/AutoplaySuggestions.svelte';
@@ -61,7 +60,6 @@
 	import {
 		accountId,
 		defaults,
-		hasSavedPlayerLayout,
 		loadLayout,
 		sectionTitle,
 		type PlayerLayoutTarget,
@@ -121,14 +119,9 @@
 	let queueScrolled = $state(false);
 	let portrait = $state(defaults('player'));
 	let wide = $state(defaults('player-wide'));
-	let savedWide = $state(false);
 	const wideScreen = new MediaQuery(WIDE_PLAYER_QUERY);
 	const wideLayout = $derived(
-		expanded &&
-			!queueOpen &&
-			(editor
-				? editor.target === 'player-wide'
-				: wideScreen.current && (savedWide || $playerLook.style === 'classic'))
+		expanded && !queueOpen && (editor ? editor.target === 'player-wide' : wideScreen.current)
 	);
 	// A draft without editing overlays uses the same sample music in a read-only player.
 	const composing = $derived(!!editor?.overlay);
@@ -151,14 +144,13 @@
 			owner = '';
 		portrait = defaults('player');
 		wide = defaults('player-wide');
-		savedWide = false;
+
 		accountId(current)
 			.then((id) => {
 				if (!live) return;
 				owner = id;
 				portrait = loadLayout(current.serverUrl, id, 'player');
 				wide = loadLayout(current.serverUrl, id, 'player-wide');
-				savedWide = hasSavedPlayerLayout(current.serverUrl, id, 'player-wide');
 			})
 			.catch(() => {
 				/* The default controls stay available while the account is offline. */
@@ -169,7 +161,6 @@
 			if (scope.board === 'player') portrait = loadLayout(current.serverUrl, owner, 'player');
 			if (scope.board === 'player-wide') {
 				wide = loadLayout(current.serverUrl, owner, 'player-wide');
-				savedWide = hasSavedPlayerLayout(current.serverUrl, owner, 'player-wide');
 			}
 		}
 		window.addEventListener('dn-layout-change', changed);
@@ -232,9 +223,6 @@
 	);
 	const stamp = (s: number) =>
 		Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
-	const hardware = $derived(
-		!!track && !editor && !queueOpen && !wideLayout && $playerLook.style !== 'classic'
-	);
 	const fixedLayout = $derived(isPlayerGrid(sections));
 	// An intentionally empty layout keeps the ordinary playback and queue controls reachable.
 	const gridVisible = $derived(
@@ -242,25 +230,18 @@
 	);
 	const rows = $derived(playerCanvas(fixedLayout ? [] : sections));
 	const hasArt = $derived(
-		hardware ||
-			(gridVisible ? sections : queueOpen ? (rows[0] ?? []) : rows.flat()).some(
-				(s) => s.id === 'player-artwork'
-			)
+		(gridVisible ? sections : queueOpen ? (rows[0] ?? []) : rows.flat()).some(
+			(s) => s.id === 'player-artwork'
+		)
 	);
 	// Combined controls in an imported layout share the tile's dimensions and use their own glyphs.
 	function groupAction(section: Section, id: string, showLabel = false): Section | undefined {
-		if (!section.grid) return;
+		if (!section.grid && !section.buttonStyle) return;
 		return { ...section, id: 'player-' + id, icon: undefined, labelName: undefined, showLabel };
 	}
 	const hasArtwork = (row: Section[]) => row.some((s) => s.id === 'player-artwork');
 	const flushRows = $derived(rows.map((row) => row.every((s) => s.padding === 0)));
 	const clock = $derived(preview ?? $store.position);
-	const deckTimeline: Section = $derived({
-		id: 'player-timeline',
-		title: '',
-		preview: true,
-		seekStyle: $playerLook.style === 'turntable' ? 'standard' : 'animated'
-	});
 	const compact = $derived(expanded ? defaultMiniPlayer : readMiniPlayer(session));
 	const secondaryId = $props.id();
 	const secondary = $derived(
@@ -365,60 +346,52 @@
 		>
 	{:else}{value}{/if}
 {/snippet}
-{#snippet previous(section?: Section, press?: () => void)}
+{#snippet previous(section?: Section)}
 	<button
 		class="skip player-control"
 		aria-label={uiText('Previous track')}
-		onclick={() => {
-			press?.();
-			action(player.previous);
-		}}
+		onclick={() => action(player.previous)}
 	>
 		<PlayerActionFace {section} glyph={SkipBack} size={28} label={uiText('Previous')} />
 	</button>
 {/snippet}
-{#snippet toggle(section?: Section, press?: () => void)}
+{#snippet toggle(section?: Section)}
+	{@const pause =
+		section?.id === 'player-pause' || (section?.id !== 'player-play' && $store.playing)}
+	{@const dedicated = section?.id === 'player-play' || section?.id === 'player-pause'}
 	<button
 		class="play player-control"
 		data-playing={$store.playing}
-		aria-label={$store.playing ? uiText('Pause') : uiText('Play')}
-		onclick={() => {
-			press?.();
-			action(player.toggle);
-		}}
+		disabled={dedicated && pause !== $store.playing}
+		aria-label={pause ? uiText('Pause') : uiText('Play')}
+		onclick={() => action(dedicated ? () => player.setPlaying(!pause) : player.toggle)}
 	>
 		<PlayerActionFace
 			{section}
-			glyph={$store.playing ? Pause : Play}
-			label={$store.playing ? uiText('Pause') : uiText('Play')}
+			glyph={pause ? Pause : Play}
+			label={pause ? uiText('Pause') : uiText('Play')}
 			size={36}
-			fill={$store.playing || section?.icon !== 'play'}
-			playback={$store.playing ? 'pause' : 'play'}
+			fill={pause || section?.icon !== 'play'}
+			playback={pause ? 'pause' : 'play'}
 		/>
 	</button>
 {/snippet}
-{#snippet nextTrack(section?: Section, press?: () => void)}
+{#snippet nextTrack(section?: Section)}
 	<button
 		class="skip player-control"
 		aria-label={uiText('Next track')}
 		disabled={!canGoNext}
-		onclick={() => {
-			press?.();
-			action(player.next);
-		}}
+		onclick={() => action(player.next)}
 	>
 		<PlayerActionFace {section} glyph={SkipForward} size={28} label={uiText('Next')} />
 	</button>
 {/snippet}
-{#snippet repeat(label: boolean, section?: Section, press?: () => void)}
+{#snippet repeat(label: boolean, section?: Section)}
 	<button
 		class="repeat player-control"
 		aria-label={'Repeat ' + $store.repeat + '. Change repeat mode'}
 		aria-pressed={$store.repeat !== 'off'}
-		onclick={() => {
-			press?.();
-			action(player.cycleRepeat);
-		}}
+		onclick={() => action(player.cycleRepeat)}
 	>
 		<PlayerActionFace
 			{section}
@@ -429,16 +402,13 @@
 		/>
 	</button>
 {/snippet}
-{#snippet shuffle(label: boolean, section?: Section, press?: () => void)}
+{#snippet shuffle(label: boolean, section?: Section)}
 	<button
 		class="repeat player-control"
 		aria-label={uiText(shuffleLabel)}
 		aria-pressed={$store.shuffled}
 		disabled={!canShuffle || pending}
-		onclick={() => {
-			press?.();
-			void edit(player.shuffleUpcoming);
-		}}
+		onclick={() => void edit(player.shuffleUpcoming)}
 	>
 		<PlayerActionFace
 			{section}
@@ -595,6 +565,7 @@
 				<div
 					class="hero"
 					class:compact={!section.preview}
+					class:hardware-art={section.artworkStyle && section.artworkStyle !== 'cover'}
 					class:lyric-art={(artworkLyrics || artworkVisualizer) && !editor}
 					use:swipeTracks={artworkLyrics || artworkVisualizer ? undefined : swipeAction}
 				>
@@ -612,6 +583,20 @@
 							playing={$store.playing}
 							onseek={(p) => action(() => player.seek(p))}
 						/>
+					{:else if section.artworkStyle && section.artworkStyle !== 'cover'}
+						<HardwareArtwork
+							mechanism={section.artworkStyle}
+							finish={section.artworkFinish}
+							haptics={editor ? 'off' : section.buttonHaptics}
+							{trackKey}
+							playing={$store.playing}
+							{duration}
+							position={clock}
+							{stamp}
+							onpreview={(p) => (preview = p)}
+							onseek={(p) => action(() => player.seek(p))}
+							>{@render coverArt(track.album || track.id)}</HardwareArtwork
+						>
 					{:else}{@render coverArt(track.album || track.id)}{/if}
 				</div>
 			{:else if section.id === 'player-track'}
@@ -640,7 +625,7 @@
 					{duration}
 					playing={$store.playing}
 					sample={!!editor}
-					rotary={$playerLook.dials}
+					rotary={section.rotary}
 					onpreview={(p) => (preview = p)}
 					onseek={(p) => action(() => player.seek(p))}
 				/>
@@ -696,11 +681,13 @@
 							? fields.duration
 							: fields.remaining}
 				</p>
-			{:else if section.id === 'player-previous' || section.id === 'player-next' || section.id === 'player-toggle' || section.id === 'player-repeat' || section.id === 'player-shuffle'}
+			{:else if section.id === 'player-previous' || section.id === 'player-next' || section.id === 'player-toggle' || section.id === 'player-play' || section.id === 'player-pause' || section.id === 'player-repeat' || section.id === 'player-shuffle'}
 				<div class="field-controls" class:compact={!section.preview}>
 					{#if section.id === 'player-previous'}{@render previous(section)}
 					{:else if section.id === 'player-next'}{@render nextTrack(section)}
-					{:else if section.id === 'player-toggle'}{@render toggle(section)}
+					{:else if section.id === 'player-toggle' || section.id === 'player-play' || section.id === 'player-pause'}{@render toggle(
+							section
+						)}
 					{:else if section.id === 'player-repeat'}{@render repeat(false, section)}
 					{:else}{@render shuffle(false, section)}{/if}
 				</div>
@@ -818,7 +805,6 @@
 		class:wide-player={wideLayout}
 		class:queue-page={queueOpen}
 		class:empty-player={!track}
-		class:hardware
 		data-part={previewOnly
 			? 'draft-player'
 			: composing
@@ -829,104 +815,8 @@
 		aria-label={previewOnly ? 'Now Playing layout preview' : 'Now playing'}
 	>
 		{#if queueOpen && track}<h1 class="queue-heading">{uiText('Play queue')}</h1>{/if}
-		<div class="player-frame" use:fitPlayer={!hardware && !gridVisible && !queueOpen && !!track}>
-			{#if hardware && track}
-				<HardwareDeck
-					{trackKey}
-					look={$playerLook}
-					playing={$store.playing}
-					engaged={artworkLyrics || artworkVisualizer}
-					{duration}
-					position={clock}
-					{stamp}
-					onseek={(seconds) => action(() => player.seek(seconds))}
-					onpreview={(seconds) => (preview = seconds)}
-					{oncollapse}
-				>
-					{#snippet readout()}
-						<h1 class="deck-song">
-							<button class="credit-link" onclick={() => openSheet('details')}>{track.title}</button
-							>
-						</h1>
-						<p class="deck-credit">{@render groupCredit('artist', track.artist)}</p>
-						{#if $playerLook.style === 'turntable'}
-							<div class="deck-feedback">
-								{#key track.id}
-									<TrackTools {session} {track} fields={['player-favorite', 'player-rating']} />
-								{/key}
-							</div>
-						{/if}
-						<PlayerProgress
-							{session}
-							{track}
-							{duration}
-							section={deckTimeline}
-							bufferedRanges={$store.bufferedRanges}
-							playing={$store.playing}
-							position={clock}
-							onseek={(seconds) => action(() => player.seek(seconds))}
-							onpreview={(seconds) => (preview = seconds)}
-						/>
-					{/snippet}
-					{#snippet mechanism()}
-						{#if artworkVisualizer}
-							<PlaybackLevels
-								visible={expanded && !transient && !sheet}
-								playing={$store.playing}
-								onartwork={() => (artworkMode = 'cover')}
-							/>
-						{:else if artworkLyrics}
-							<PlayerLyrics
-								{session}
-								trackId={track.id}
-								position={$store.position}
-								playing={$store.playing}
-								onseek={(p) => action(() => player.seek(p))}
-							/>
-						{:else}
-							{@render coverArt(track.album || track.id)}
-						{/if}
-					{/snippet}
-					{#snippet transport(press)}
-						{@render shuffle(false, undefined, press)}
-						{@render previous(undefined, press)}
-						{@render toggle(undefined, press)}
-						{@render nextTrack(undefined, press)}
-						{@render repeat(false, undefined, press)}
-					{/snippet}
-					{#snippet utility(press)}
-						<button
-							class="player-control"
-							aria-label={uiText('Lyrics')}
-							aria-pressed={artworkLyrics}
-							onclick={() => {
-								press();
-								toggleLyrics();
-							}}><MicVocal size={21} /></button
-						>
-						{#if Capacitor.isNativePlatform()}<PlayerNavigationAction
-								id="player-output"
-								onactivate={() => {}}
-							/>{/if}
-						<PlayerNavigationAction
-							id="player-queue"
-							onactivate={() => {
-								press();
-								ontogglequeue?.();
-							}}
-						/>
-						<button
-							class="player-control"
-							aria-label={uiText('More actions')}
-							aria-haspopup="dialog"
-							onclick={() => {
-								press();
-								openSheet('more');
-							}}><EllipsisVertical size={22} /></button
-						>
-					{/snippet}
-				</HardwareDeck>
-			{:else if gridVisible}
+		<div class="player-frame" use:fitPlayer={!gridVisible && !queueOpen && !!track}>
+			{#if gridVisible}
 				<div
 					class="fixed-grid"
 					data-player-grid
@@ -1221,7 +1111,7 @@
 							><Disc3 />{uiText('Go to album')}</button
 						>{/if}
 					<SleepTimer timer={$store.sleepTimer} />
-					<SoundSettings speedOnly rotary={hardware || $playerLook.dials} />
+					<SoundSettings speedOnly rotary={sections.some((item) => item.rotary)} />
 					{#if Capacitor.isNativePlatform() && session.userId}
 						{#key JSON.stringify([session.serverUrl, session.userId, track.id])}
 							<SongTransitionSettings
@@ -1236,7 +1126,7 @@
 							onclick={() => openSheet('equalizer')}
 							><SlidersHorizontal />{uiText('Equalizer')}</button
 						>{/if}
-					{#if onsettings && !hardware}<button
+					{#if onsettings}<button
 							class="sheet-action"
 							onclick={() => {
 								sheet = null;
@@ -1308,26 +1198,6 @@
 		font: inherit;
 		margin: 0;
 		min-width: 0;
-	}
-	.now.performance.hardware {
-		max-width: 48rem;
-		padding-inline: clamp(0.35rem, 1.8vw, 0.85rem);
-		padding-block-start: 0.35rem;
-	}
-	.hardware .player-frame {
-		overflow: visible;
-	}
-	.hardware .deck-credit button {
-		text-align: start;
-	}
-	.deck-feedback {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		min-height: 44px;
-	}
-	.deck-feedback :global(.stars) {
-		gap: 0;
 	}
 	.player-column {
 		min-width: 0;
@@ -1450,7 +1320,10 @@
 		border-radius: var(--radius) var(--radius) 0 0;
 		overflow: clip;
 	}
-	.hero:not(.lyric-art)::after {
+	.hero.hardware-art {
+		aspect-ratio: 1;
+	}
+	.hero:not(.lyric-art):not(.hardware-art)::after {
 		content: '';
 		position: absolute;
 		inset: 58% 0 -1px;

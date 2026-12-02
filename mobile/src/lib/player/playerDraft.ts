@@ -1,4 +1,5 @@
 import { hasSavedPlayerLayout, type PlayerLayoutTarget, type Section } from '../boards/layout';
+import { inheritPlayerLook } from './playerLook';
 import { defaultGridLayout, isPlayerGrid, editablePlayerGrid, emptyPlayerTile } from './grid';
 import { legacyRowDefaults, previousPlayerDefaults } from './layout';
 import { packPlayerCanvas, playerCanvas } from './composition';
@@ -43,7 +44,7 @@ export async function openPlayerDraft(
 	}
 	const explicit = hasSavedPlayerLayout(server, user, target);
 	const defaultGrid = defaultGridLayout(target);
-	const baseGrid = explicit && !useStarter ? asDraft(saved) : defaultGrid;
+	const baseGrid = useStarter ? defaultGrid : asDraft(saved);
 	// Portrait keeps its existing draft keys. Restrict each range to numeric revisions.
 	const prefix = target === 'player' ? [server, user] : [server, user, target];
 	let initial = baseGrid;
@@ -91,7 +92,12 @@ export async function openPlayerDraft(
 					try {
 						const old = importPlayerStyle(record.baseline);
 						const normalized = snapshot(old);
-						same = normalized === baseline || normalized === formerDefault;
+						same =
+							normalized === baseline ||
+							normalized === formerDefault ||
+							(!record.itemStyles &&
+								explicit &&
+								snapshot(inheritPlayerLook(old, target === 'player')) === baseline);
 					} catch {
 						/* An unreadable baseline cannot identify this draft. */
 					}
@@ -102,7 +108,12 @@ export async function openPlayerDraft(
 					typeof record.layout === 'string'
 				) {
 					try {
-						initial = asDraft(importPlayerStyle(record.layout));
+						const recovered = importPlayerStyle(record.layout);
+						initial = asDraft(
+							record.itemStyles
+								? recovered
+								: inheritPlayerLook(recovered, !explicit || target === 'player')
+						);
 						previous = exportPlayerStyle(initial, 'compact');
 						newest = Number((item.primaryKey as IDBValidKey[])[prefix.length]) || 0;
 						owned.add(item.primaryKey);
@@ -130,7 +141,7 @@ export async function openPlayerDraft(
 			// Unique revisions let Cancel remove this editor's copy while preserving other windows.
 			newest = Math.max(Date.now(), newest + 1);
 			const key = [...prefix, newest, crypto.randomUUID()];
-			store.put({ baseline, layout }, key);
+			store.put({ baseline, layout, itemStyles: true }, key);
 			owned.add(key);
 		}
 		// Submit the complete transaction before a navigation or the activity can interrupt it.

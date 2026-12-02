@@ -1,5 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import type { Section } from '../boards/layout';
+	import { deckFeedback } from './deckFeedback';
 	let {
 		label,
 		description,
@@ -10,7 +12,7 @@
 		onpreview,
 		oncommit,
 		oncancel,
-		ontick,
+		haptics = 'off',
 		face
 	}: {
 		label: string;
@@ -22,7 +24,7 @@
 		onpreview?: (value: number) => void;
 		oncommit: (value: number) => void;
 		oncancel?: () => void;
-		ontick?: () => void;
+		haptics?: Section['buttonHaptics'];
 		face?: Snippet;
 	} = $props();
 
@@ -33,6 +35,14 @@
 	const clamp = (amount: number, upper: number) => Math.max(0, Math.min(upper, amount));
 	const rotation = $derived((max > 0 ? clamp(value / max, 1) : 0) * sweep);
 	const angle = $derived(rotation - sweep / 2);
+
+	let lastFeedback = -Infinity;
+	function tick() {
+		const now = performance.now();
+		if (haptics === 'off' || now - lastFeedback < 45) return;
+		lastFeedback = now;
+		deckFeedback(haptics, 'dial');
+	}
 
 	function pointerAngle(event: PointerEvent, input: HTMLInputElement) {
 		const rect = input.getBoundingClientRect();
@@ -68,7 +78,7 @@
 		const notch = Math.floor(drag.rotation / 12);
 		if (notch !== drag.lastTick) {
 			drag.lastTick = notch;
-			ontick?.();
+			tick();
 		}
 		onpreview?.(nextValue());
 	}
@@ -113,7 +123,7 @@
 		onpointercancel={finish}
 		onlostpointercapture={finish}
 		onchange={(event) => {
-			ontick?.();
+			tick();
 			oncommit(Number(event.currentTarget.value));
 		}}
 	/>
