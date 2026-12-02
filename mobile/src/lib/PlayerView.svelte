@@ -489,7 +489,6 @@
 					</h3>
 				{/if}
 				<button
-					class:current={i === $store.index}
 					aria-current={i === $store.index ? 'true' : undefined}
 					disabled={!!editor}
 					onclick={() => action(() => player.skipTo(i))}
@@ -1892,13 +1891,17 @@
 		min-height: 40px;
 		padding: 0;
 	}
+	.queue li:has(> [aria-current='true']) {
+		background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+	}
 	.queue li > button {
 		display: flex;
 		width: 100%;
 		gap: var(--gap);
 		align-items: center;
 		text-align: start;
-		padding: 0.5rem 0;
+		padding: 0.5rem 0.55rem;
+		border-inline-start: 3px solid transparent;
 		min-height: 3.6rem;
 		min-width: 0;
 		overflow-wrap: anywhere;
@@ -1912,8 +1915,12 @@
 	.mini-meta > * {
 		display: block;
 	}
-	.queue .current {
+	.queue li > button[aria-current='true'] {
+		border-inline-start-color: var(--accent);
+	}
+	.queue li > button[aria-current='true'] :global(svg) {
 		color: var(--accent);
+		flex: none;
 	}
 	.mini {
 		position: relative;

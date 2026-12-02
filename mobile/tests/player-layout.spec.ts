@@ -1983,6 +1983,12 @@ test('opening a long queue reveals the current track and leaves subsequent scrol
 	await open.click();
 	await expect(currentTrack).toContainText('Rail stop 80');
 	await expect(currentTrack).toBeInViewport({ ratio: 0.95 });
+	await expect(currentTrack.locator('..')).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+	await expect(currentTrack).not.toHaveCSS('border-inline-start-color', 'rgba(0, 0, 0, 0)');
+	await expect(queue.locator('[data-reorder-row="0"]')).toHaveCSS(
+		'background-color',
+		'rgba(0, 0, 0, 0)'
+	);
 	await expect.poll(scrollTop).toBeGreaterThan(1000);
 
 	await queue.evaluate((list) => (list.scrollTop = 0));
@@ -1998,6 +2004,7 @@ test('opening a long queue reveals the current track and leaves subsequent scrol
 	const sideTrack = sideQueue.locator('[aria-current=true]');
 	await expect(sideTrack).toContainText('Rail stop 80');
 	await expect(sideTrack).toBeInViewport({ ratio: 0.95 });
+	await expect(sideTrack.locator('..')).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
 	await sideQueue.getByRole('button', { name: 'Open full play queue' }).click();
 	await expect(currentTrack).toBeInViewport({ ratio: 0.95 });
 });
