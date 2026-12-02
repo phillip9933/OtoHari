@@ -1101,41 +1101,53 @@ for (const artwork of [true, false]) {
 				'aria-valuetext',
 				'-12 dBFS'
 			);
-			const style = panel.getByRole('combobox', { name: 'Visualizer style' });
-			for (const value of ['spectrum', 'mirror']) {
-				await chooseOption(style, value);
+			const visual = panel.locator('[data-visualizer]');
+			const chooser = page.getByRole('dialog', { name: 'Artwork visualizer' });
+			const touch = await page.context().newCDPSession(page);
+			async function openChooser() {
+				await visual.scrollIntoViewIfNeeded();
+				const box = (await visual.boundingBox())!;
+				const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+				await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+				try {
+					await expect(chooser).toBeVisible();
+				} finally {
+					await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+				}
+			}
+			async function select(label: string) {
+				await openChooser();
+				await chooser.getByRole('button', { name: label, exact: true }).click();
+			}
+			// A direct launch defaults to stereo even when artwork taps are disabled.
+			await expect(panel.getByRole('combobox')).toHaveCount(0);
+			await expect(visual.getByRole('button')).toHaveCount(0);
+			await visual.tap();
+			await expect(visual).toHaveCount(0);
+			await toggle.click();
+			await expect(visual).toHaveAttribute('data-visualizer', 'stereo');
+			await openChooser();
+			await chooser.getByRole('button', { name: 'Close Artwork visualizer' }).click();
+			await expect(chooser).toHaveCount(0);
+			await expect(visual).toBeVisible();
+			for (const label of ['Frequency spectrum', 'Mirrored bars']) {
+				await select(label);
 				await expect(panel.getByRole('meter')).toHaveCount(8);
 				await expect(panel.getByRole('meter', { name: '1–2k Hz' })).toHaveAttribute(
 					'aria-valuetext',
 					'-6 dBFS'
 				);
 			}
-			await chooseOption(style, 'radial');
-			await expect(panel.getByRole('img', { name: 'Radial spectrum' })).toBeVisible();
-			for (const [value, label] of [
-				['aurora', 'Aurora ribbons'],
-				['prism', 'Prism bloom']
-			]) {
-				await chooseOption(style, value);
+			for (const label of ['Radial spectrum', 'Aurora ribbons', 'Prism bloom', 'Level history']) {
+				await select(label);
 				await expect(panel.getByRole('img', { name: label })).toBeVisible();
 			}
-			await chooseOption(style, 'history');
-			await expect(panel.getByRole('img', { name: 'Level history' })).toBeVisible();
-			await panel
-				.getByRole('button', { name: artwork ? 'Show artwork' : 'Close Playback visualizer' })
-				.click();
-			await expect(style).toHaveCount(0);
+			await visual.tap();
+			await expect(visual).toHaveCount(0);
 			await expect
 				.poll(() => page.evaluate(() => sessionStorage.getItem('meter-active')))
 				.toBe('false');
-			if (artwork) {
-				await scope.getByRole('button', { name: 'More actions' }).click();
-				await page.getByText('Playback options', { exact: true }).click();
-				await page
-					.getByRole('dialog', { name: 'More actions' })
-					.getByRole('button', { name: 'Playback visualizer' })
-					.click();
-			} else await toggle.click();
+			await toggle.click();
 			await expect(panel.getByRole('img', { name: 'Level history' })).toBeVisible();
 			if (artwork) {
 				await scope.getByRole('button', { name: 'Show play queue' }).click();
@@ -1149,8 +1161,15 @@ for (const artwork of [true, false]) {
 				await lyrics.click();
 				await expect(lyrics).toHaveAttribute('aria-pressed', 'true');
 				await expect(toggle).toHaveAttribute('aria-pressed', 'false');
-				await expect(style).toHaveCount(0);
+				await expect(visual).toHaveCount(0);
+			} else {
+				const chooseButton = panel.getByRole('button', { name: 'Choose artwork visualizer' });
+				await chooseButton.focus();
+				await page.keyboard.press('Enter');
+				await chooser.getByRole('button', { name: 'None', exact: true }).click();
+				await expect(panel).toHaveCount(0);
 			}
+			await touch.detach();
 		}
 	);
 }
@@ -1165,8 +1184,10 @@ test('holding artwork selects a visualizer, taps toggle it and None disables art
 	const mode = art.locator('[data-visualizer]');
 	const touch = await page.context().newCDPSession(page);
 	async function gesture(hold: boolean) {
-		const box = (await art.boundingBox())!;
-		const point = { x: box.x + box.width / 2, y: box.y + box.height / 3 };
+		const surface = (await mode.count()) ? mode : art;
+		await surface.tap({ trial: true });
+		const box = (await surface.boundingBox())!;
+		const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 		await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
 		if (hold) {
 			// Android can cancel Pointer Events during its long-click recognition without lifting the finger.
@@ -1180,13 +1201,27 @@ test('holding artwork selects a visualizer, taps toggle it and None disables art
 	await gesture(true);
 	const sheet = page.getByRole('dialog', { name: 'Artwork visualizer' });
 	await sheet.getByRole('button', { name: 'Prism bloom' }).tap();
+	await expect(sheet).toHaveCount(0);
 	await expect(mode).toHaveAttribute('data-visualizer', 'prism');
+	// A short drag should be ignored rather than treated as a tap or held selection.
+	await mode.tap({ trial: true });
+	const box = (await mode.boundingBox())!;
+	const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+	await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+	await touch.send('Input.dispatchTouchEvent', {
+		type: 'touchMove',
+		touchPoints: [{ ...point, x: point.x + 24 }]
+	});
+	await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+	await expect(mode).toHaveAttribute('data-visualizer', 'prism');
+	await expect(sheet).toHaveCount(0);
 	await gesture(false);
 	await expect(mode).toHaveCount(0);
 	await gesture(false);
 	await expect(mode).toHaveAttribute('data-visualizer', 'prism');
 	await gesture(true);
 	await sheet.getByRole('button', { name: 'None', exact: true }).tap();
+	await expect(sheet).toHaveCount(0);
 	await gesture(false);
 	await expect(mode).toHaveCount(0);
 	expect(await page.evaluate(() => localStorage.getItem('otohari.player.visualizer-mode'))).toBe(
@@ -2885,4 +2920,73 @@ test('wide and portrait player layouts keep separate drafts and the queue panel 
 	await page.setViewportSize({ width: 390, height: 844 });
 	await expect(appPlayer.getByRole('heading', { name: 'Demo track 12' })).toBeVisible();
 	await expect(appPlayer.locator(queueTile)).toHaveCount(0);
+});
+
+test('More actions aligns library, playback, and player rows on a narrow phone', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 360, height: 780 });
+	await fixture(page);
+	await play(page);
+	await page.getByRole('button', { name: 'More actions', exact: true }).click();
+	const menu = page.getByRole('dialog', { name: 'More actions', exact: true });
+	await menu.getByText('Library actions', { exact: true }).click();
+
+	const labels = [
+		'Track details',
+		'Favorite track',
+		'Add to playlist',
+		'Pin to Home',
+		'Go to artist',
+		'Playback visualizer',
+		'Sleep timer',
+		'Edit player layout',
+		'Close player'
+	];
+	const rows = [];
+	for (const label of labels) {
+		if (label === 'Playback visualizer') {
+			await menu.getByText('Playback options', { exact: true }).click();
+			await expect(menu.getByRole('button', { name: 'Add to playlist', exact: true })).toBeHidden();
+		}
+		const button = menu.getByRole('button', { name: label, exact: true });
+		await expect(button).toBeVisible();
+		rows.push(
+			await button.evaluate((el) => {
+				const bounds = el.getBoundingClientRect();
+				const icon = el.querySelector('svg')!.getBoundingClientRect();
+				const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+				let text;
+				while ((text = walker.nextNode()) && !text.textContent?.trim()) {
+					/* skip whitespace */
+				}
+				const range = document.createRange();
+				range.selectNodeContents(text!);
+				const style = getComputedStyle(el);
+				return {
+					x: bounds.x,
+					width: bounds.width,
+					height: bounds.height,
+					icon: icon.x,
+					text: range.getBoundingClientRect().x,
+					fill: style.backgroundImage,
+					shadow: style.boxShadow
+				};
+			})
+		);
+	}
+	for (const row of rows) {
+		expect(row.height).toBeGreaterThanOrEqual(44);
+		expect(row.x).toBeCloseTo(rows[0].x, 0);
+		expect(row.width).toBeCloseTo(rows[0].width, 0);
+		expect(row.icon).toBeCloseTo(rows[0].icon, 0);
+		expect(row.text).toBeCloseTo(rows[0].text, 0);
+		expect(row.fill).toBe('none');
+		expect(row.shadow).toBe('none');
+	}
+	await menu.getByRole('button', { name: 'Playback speed', exact: true }).click();
+	const speed = page.getByRole('dialog', { name: 'Playback speed', exact: true });
+	await expect(speed).toBeVisible();
+	await speed.getByRole('button', { name: 'Back', exact: true }).click();
+	await expect(menu.getByRole('button', { name: 'Sleep timer', exact: true })).toBeVisible();
 });

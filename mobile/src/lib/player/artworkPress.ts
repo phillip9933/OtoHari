@@ -43,7 +43,20 @@ export function artworkPress(node: HTMLElement, actions?: Actions) {
 		(e) => move(e.touches.length === 1 ? e.touches[0] : undefined),
 		options
 	);
-	node.addEventListener('touchend', cancel, options);
+	node.addEventListener(
+		'touchend',
+		(event) => {
+			// A browser may suppress its synthesized click after scrolling. Finish a
+			// stationary tap here and leave native controls and drags to their owners.
+			if (origin && actions && !consumed && !event.touches.length) {
+				consumed = true;
+				if (event.cancelable) event.preventDefault();
+				actions.toggle();
+			}
+			cancel();
+		},
+		{ signal: events.signal, passive: false }
+	);
 	node.addEventListener(
 		'touchcancel',
 		() => {

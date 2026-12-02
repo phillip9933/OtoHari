@@ -1,21 +1,11 @@
 <script lang="ts">
 	import { Capacitor } from '@capacitor/core';
-	import { Image as Artwork } from '@lucide/svelte';
 	import { tr } from '../i18n';
-	import InlineChoice from '../controls/InlineChoice.svelte';
 	import { motionDuration } from '../appearance/interface';
-	import {
-		artworkVisualizerStyle,
-		chooseVisualizer,
-		visualizerStyles as styles
-	} from './visualizerStyle';
+	import { artworkVisualizerStyle, visualizerStyles as styles } from './visualizerStyle';
 	import { nativePlayer } from './native';
 
-	let {
-		visible,
-		playing,
-		onartwork
-	}: { visible: boolean; playing: boolean; onartwork?: () => void } = $props();
+	let { visible, playing }: { visible: boolean; playing: boolean } = $props();
 	const mode = $derived($artworkVisualizerStyle === 'none' ? 'stereo' : $artworkVisualizerStyle);
 	const colors = [
 		'#5feeff',
@@ -268,24 +258,6 @@
 			</p>
 		{/if}
 	</div>
-	<div class="controls">
-		<InlineChoice selected={mode} label={tr('Visualizer style', 'ビジュアライザーの種類')}
-			><select
-				aria-label={tr('Visualizer style', 'ビジュアライザーの種類')}
-				value={mode}
-				onchange={(e) => chooseVisualizer(e.currentTarget.value)}
-			>
-				{#each Object.entries(styles) as [id, label] (id)}<option value={id}
-						>{tr(label[0], label[1])}</option
-					>{/each}
-			</select></InlineChoice
-		>
-		{#if onartwork}<button
-				class="icon-button"
-				aria-label={tr('Show artwork', 'アートワークを表示')}
-				onclick={onartwork}><Artwork size={19} /></button
-			>{/if}
-	</div>
 </div>
 
 <style>
@@ -378,12 +350,5 @@
 	meter::-webkit-meter-optimum-value {
 		background: linear-gradient(90deg, #55dced, #8987ff 55%, #ff9b9d);
 		border-radius: 1rem;
-	}
-	.controls {
-		display: flex;
-		justify-content: center;
-		align-items: center;
-		gap: 0.35rem;
-		padding: 0.3rem;
 	}
 </style>

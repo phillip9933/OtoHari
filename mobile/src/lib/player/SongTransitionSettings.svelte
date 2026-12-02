@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { tr, uiText } from '../i18n';
 	import { errorMessage } from '../catalog/catalog';
 	import InlineChoice from '../controls/InlineChoice.svelte';
@@ -27,15 +28,12 @@
 			busy = false;
 		}
 	}
+	onMount(() => {
+		void request();
+	});
 </script>
 
-<details
-	class="song-transition"
-	ontoggle={(event) => {
-		if (event.currentTarget.open && !rule) void request();
-	}}
->
-	<summary>{tr('Fades for this song', 'この曲のフェード')}</summary>
+<div>
 	{#if rule}
 		<label
 			>{tr('Transition', 'トランジション')}
@@ -73,15 +71,9 @@
 		{/if}
 	{/if}
 	{#if message}<p role="alert">{message}</p>{/if}
-</details>
+</div>
 
 <style>
-	.song-transition {
-		padding: 0.5rem 0;
-	}
-	summary {
-		cursor: pointer;
-	}
 	label {
 		display: grid;
 		gap: 0.25rem;
