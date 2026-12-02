@@ -1962,6 +1962,46 @@ test('the play queue follows the finger both ways, preserves scrolling and never
 	}
 });
 
+test('opening a long queue reveals the current track and leaves subsequent scrolling alone', async ({
+	page
+}) => {
+	const stops = Array.from({ length: 100 }, (_, i) => 'Rail stop ' + (i + 1));
+	await fixture(page, [...songs, ...stops]);
+	await play(page);
+
+	const button = (name: string) => page.getByRole('button', { name, exact: true });
+	const queue = page.locator('[data-part=play-queue]');
+	const currentTrack = queue.locator('[aria-current=true]');
+	const open = button('Show play queue');
+	const close = button('Hide play queue');
+	const scrollTop = () => queue.evaluate((list) => list.scrollTop);
+	await open.click();
+	await queue.getByRole('button', { name: /Rail stop 80 The Lines/ }).click();
+	await expect(currentTrack).toContainText('Rail stop 80');
+	await close.click();
+
+	await open.click();
+	await expect(currentTrack).toContainText('Rail stop 80');
+	await expect(currentTrack).toBeInViewport({ ratio: 0.95 });
+	await expect.poll(scrollTop).toBeGreaterThan(1000);
+
+	await queue.evaluate((list) => (list.scrollTop = 0));
+	await button('Edit queue').click();
+	await button('Done').click();
+	await expect(currentTrack).toContainText('Rail stop 80');
+	await expect.poll(scrollTop).toBe(0);
+	await close.click();
+	await expect(queue).toHaveCount(0);
+
+	await page.setViewportSize({ width: 844, height: 390 });
+	const sideQueue = page.getByRole('region', { name: 'Queue panel' });
+	const sideTrack = sideQueue.locator('[aria-current=true]');
+	await expect(sideTrack).toContainText('Rail stop 80');
+	await expect(sideTrack).toBeInViewport({ ratio: 0.95 });
+	await sideQueue.getByRole('button', { name: 'Open full play queue' }).click();
+	await expect(currentTrack).toBeInViewport({ ratio: 0.95 });
+});
+
 test('track details reverse under the finger and finish sliding after release', async ({
 	page
 }) => {
