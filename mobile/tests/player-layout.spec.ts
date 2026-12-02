@@ -234,8 +234,13 @@ async function customize(page: Page, name: string) {
 	await expect(page.getByRole('dialog')).toBeVisible();
 }
 
+async function openItemGroup(page: Page, name: string) {
+	await page.getByRole('dialog').locator('summary').filter({ hasText: name }).click();
+}
+
 async function addFeature(page: Page, name: string) {
 	await editorButton(page, 'Add item').click();
+	await page.getByRole('searchbox', { name: 'Find a feature' }).fill(name);
 	await page.getByRole('dialog').getByRole('button', { name, exact: true }).click();
 	await expect(page.getByRole('button', { name: 'Select ' + name, exact: true })).toBeAttached();
 	if (await editorButton(page, 'Done').isVisible()) await editorButton(page, 'Done').click();
@@ -523,6 +528,7 @@ test('a listener saves, cancels and restores the Now Playing grid independently 
 	await removeField(page, 'Artwork');
 	await removeField(page, 'Artist');
 	await customize(page, 'Track title');
+	await openItemGroup(page, 'Item options');
 	await page.getByLabel('Section title').fill('On the turntable');
 	await button('Done').click();
 	await addFeature(page, 'Up next');
@@ -647,24 +653,27 @@ test('a listener sizes independent metadata tiles and saves a live text template
 	// Free adjacent cells so the title and artist can be laid out on one line.
 	await removeField(page, 'Artwork');
 	await customize(page, 'Track title');
-	await page.getByText('Position and size', { exact: true }).click();
+	await openItemGroup(page, 'Grid placement');
 	await page.getByLabel('Column', { exact: true }).fill('1');
 	await page.getByLabel('Width in cells').fill('18');
 	await page.getByLabel('Row', { exact: true }).fill('3');
 	await button('Done').click();
 	await customize(page, 'Artist');
-	await page.getByText('Position and size', { exact: true }).click();
+	await openItemGroup(page, 'Grid placement');
 	await page.getByLabel('Width in cells').fill('10');
 	await page.getByLabel('Row', { exact: true }).fill('1');
 	await page.getByLabel('Column', { exact: true }).fill('19');
 	await page.getByLabel('Row', { exact: true }).fill('3');
 	await button('Done').click();
 	await customize(page, 'Track title');
+	await openItemGroup(page, 'Spacing and alignment');
 	await chooseOption(page.getByRole('combobox', { name: 'Horizontal alignment' }), 'end');
+	await openItemGroup(page, 'Text formatting');
 	await chooseOption(page.getByRole('combobox', { name: 'Text size' }), 'large');
 	await button('Done').click();
 	await addFeature(page, 'Custom text');
 	await customize(page, 'Custom text');
+	await openItemGroup(page, 'Item options');
 	await page.getByLabel('Text template').fill('{position}/{count} · {title} — {duration}');
 	await button('Done').click();
 	await button('Save layout').click();
@@ -712,6 +721,7 @@ test('older vertical layouts retain their settings and individual transport butt
 	const button = (name: string) => page.getByRole('button', { name, exact: true });
 	await button('Player settings').click();
 	await customize(page, 'Playback controls');
+	await openItemGroup(page, 'Item options');
 	await button('Split into individual controls').click();
 	await button('Save layout').click();
 	await expect(player).toBeVisible();
@@ -742,7 +752,7 @@ test('independent queue, favorite and playlist fields control the current DN tra
 	await removeField(page, 'Artwork');
 	await addFeature(page, 'Audio quality');
 	await customize(page, 'Track rating');
-	await page.getByText('Position and size', { exact: true }).click();
+	await openItemGroup(page, 'Grid placement');
 	await page.getByLabel('Column', { exact: true }).fill('1');
 	await page.getByLabel('Width in cells').fill('30');
 	await button('Done').click();
@@ -826,13 +836,16 @@ test('a playback tile can fill its container or use a fixed icon and keep a cust
 	const button = (name: string) => editorButton(page, name);
 	await openEditor(page);
 	await customize(page, 'Play or pause');
+	await openItemGroup(page, 'Icon size');
 	await chooseOption(page.getByLabel('Icon sizing'), 'fixed');
 	await page.getByLabel('Icon size').fill('16');
 	await button('Done').click();
 	const tile = page.locator('[data-part=sample-player] [data-section-id=player-toggle]');
 	const original = (await tile.locator('.glyph').boundingBox())!.height;
 	await customize(page, 'Play or pause');
+	await openItemGroup(page, 'Icon size');
 	await chooseOption(page.getByLabel('Icon sizing'), 'fill');
+	await openItemGroup(page, 'Label');
 	await chooseOption(page.getByLabel('Label', { exact: true }), 'show');
 	await page.getByLabel('Label name').fill('Listen');
 	await chooseOption(page.getByLabel('Label position'), 'above');
@@ -918,7 +931,7 @@ test('an older header keeps its control sizes and accessible inspector focus whe
 	await page.keyboard.press('Escape');
 	await expect(edit).toBeFocused();
 	await customize(page, 'Player heading');
-	await page.getByText('Position and size', { exact: true }).click();
+	await openItemGroup(page, 'Grid placement');
 	await page.getByLabel('Width in cells').fill('1');
 	await button('Done').click();
 	await button('Add item').click();
@@ -1325,6 +1338,7 @@ test('a clean grid preview preserves the draft, editor scroll and keyboard focus
 	const editor = page.locator('[data-part=layout-editor]');
 	const preview = b('Preview current draft');
 	await customize(page, 'Track title');
+	await openItemGroup(page, 'Item options');
 	await page.getByLabel('Section title').fill('Draft sleeve');
 	await b('Done').click();
 	const scroll = await page.locator('main').evaluate((el) => el.scrollTop);
@@ -1360,6 +1374,7 @@ test('a clean grid preview preserves the draft, editor scroll and keyboard focus
 	).toBe(false);
 	await expect(preview).toBeFocused();
 	await customize(page, 'Draft sleeve');
+	await openItemGroup(page, 'Item options');
 	await expect(page.getByLabel('Section title')).toHaveValue('Draft sleeve');
 	await b('Done').click();
 	expect(await saved()).toBe(original);
@@ -1387,6 +1402,7 @@ test('the clean preview keeps every player tile and Back inside the screen in bo
 	const button = (name: string) => page.getByRole('button', { name, exact: true });
 	await openEditor(page);
 	await customize(page, 'Playback position');
+	await openItemGroup(page, 'Playback position');
 	await chooseOption(page.getByLabel('Seek bar style'), 'waveform');
 	await button('Done').click();
 	await button('Preview current draft').click();
@@ -1449,7 +1465,7 @@ test('old menu and Track tools layouts migrate to More actions without adding ei
 	await b('Settings').click();
 	await b('Now Playing layout').click();
 	await customize(page, 'More actions');
-	await page.getByText('Position and size', { exact: true }).click();
+	await openItemGroup(page, 'Grid placement');
 	await page.getByLabel('Width in cells').fill('1');
 	await b('Done').click();
 	await b('Add item').click();
@@ -2123,6 +2139,7 @@ test('the track title inspector shows the stored maximum lines when reopened', a
 	await play(page);
 	await openEditor(page);
 	await customize(page, 'Track title');
+	await openItemGroup(page, 'Text formatting');
 	const lines = page.getByRole('combobox', { name: 'Maximum lines' });
 	await expect(lines).toHaveText('1');
 	await chooseOption(lines, '8');
@@ -2131,6 +2148,7 @@ test('the track title inspector shows the stored maximum lines when reopened', a
 	await editorButton(page, 'Save layout').click();
 	await openEditor(page);
 	await customize(page, 'Track title');
+	await openItemGroup(page, 'Text formatting');
 	await expect(lines).toHaveText('8');
 	await chooseOption(lines, '0');
 	await expect(lines).toHaveText('Unlimited');
@@ -2630,127 +2648,103 @@ test('the layout editor and Preview keep live player proportions and all five st
 	await device.detach();
 });
 
-for (const [style, finish, artwork] of [
-	['record', 'silver', '.spindle'],
-	['record', 'graphite', '.spindle'],
-	['cassette', 'graphite', '.cassette-label'],
-	['cassette', 'silver', '.cassette-label'],
-	['turntable', 'graphite', '[data-part=turntable-vinyl]'],
-	['turntable', 'silver', '[data-part=turntable-vinyl]']
+test('a former hardware preset reaches the grid and an explicit cover selection survives reopening', async ({
+	page
+}) => {
+	await page.addInitScript(() =>
+		localStorage.setItem(
+			'otohari.now-playing-look.v1',
+			JSON.stringify({
+				style: 'cassette',
+				finish: 'silver',
+				haptics: 'off'
+			})
+		)
+	);
+	await fixture(page, songs, true);
+	await play(page);
+	const live = page.locator('[data-part=now-playing]');
+	const art = live.locator('[data-part=hardware-artwork]');
+	const key = live.locator('[data-section-id=player-toggle] [data-button-style=deck]');
+	await expect(art).toHaveAttribute('data-mechanism', 'cassette');
+	await expect(art).toHaveAttribute('data-finish', 'silver');
+	await expect(key).toBeVisible();
+	await openEditor(page);
+	await customize(page, 'Artwork');
+	await openItemGroup(page, 'Artwork style');
+	await editorButton(page, 'Album cover').click();
+	await editorButton(page, 'Done').click();
+	await editorButton(page, 'Save layout').click();
+	await play(page);
+	await expect(art).toHaveCount(0);
+	await expect(key).toBeVisible();
+});
+
+for (const [style, label, finish] of [
+	['record', 'Record deck', 'silver'],
+	['cassette', 'Cassette deck', 'graphite'],
+	['turntable', 'Turntable', 'silver']
 ] as const) {
 	test(
-		'the ' + finish + ' ' + style + ' hardware deck keeps the real player usable',
-		async ({ page }, result) => {
-			const calls = await fixture(page, songs, true);
-			await localSignIn(page, server);
-			const button = (name: string) => page.getByRole('button', { name, exact: true });
-			await button('Settings').click();
-			await button('Themes').click();
-			await chooseOption(page.getByRole('combobox', { name: 'Player design' }), style);
-			await chooseOption(page.getByRole('combobox', { name: 'Faceplate' }), finish);
-			await chooseOption(page.getByRole('combobox', { name: 'Haptic feedback' }), 'off');
-			await page.reload();
-			await localSignIn(page, server);
-			await page
-				.getByRole('button', { name: /Railway/ })
-				.first()
-				.click();
-			await button('Play album').click();
-
+		'the ' + style + ' artwork and a round transport key work within the saved grid',
+		async ({ page }) => {
+			await fixture(page, songs, true);
+			await play(page);
+			const button = (name: string) => editorButton(page, name);
 			const live = page.locator('[data-part=now-playing]');
-			const deck = live.locator('[data-part=hardware-deck]');
-			const cover = deck.locator(artwork + ' img');
-			await expect(deck).toHaveAttribute('data-finish', finish);
-			await expect(deck).toHaveAttribute('data-mechanism', style);
-			await expect(cover).toBeVisible();
+			const artwork = '[data-part=hardware-artwork]';
+			await openEditor(page);
+			await customize(page, 'Artwork');
+			await openItemGroup(page, 'Artwork style');
+			await page.getByRole('dialog').getByRole('button', { name: label, exact: true }).click();
+			await chooseOption(page.getByRole('combobox', { name: 'Finish' }), finish);
+			await button('Done').click();
+			await customize(page, 'Play or pause');
+			await openItemGroup(page, 'Button style');
+			await button('Round key').click();
+			await button('Done').click();
+			await button('Preview current draft').click();
+			await expect(page.locator('[data-part=draft-player]').locator(artwork)).toHaveAttribute(
+				'data-mechanism',
+				style
+			);
+			await button('Back to editing').click();
+			await button('Save layout').click();
+			const art = live.locator('[data-section-id=player-artwork]').locator(artwork);
+			await expect(art).toHaveAttribute('data-mechanism', style);
+			await expect(art).toHaveAttribute('data-finish', finish);
+			const cover = art.locator('img');
 			await expect
 				.poll(() => cover.evaluate((img: HTMLImageElement) => img.naturalWidth))
 				.toBeGreaterThan(0);
-			if (style === 'cassette') {
-				const reel = deck.locator('.reel span').first();
-				await expect(reel).toHaveCSS('animation-play-state', 'running');
+			const transport = live.locator('[data-section-id=player-toggle]');
+			await expect(transport.locator('[data-button-style=round]')).toBeVisible();
+			await expect(
+				live.locator('[data-section-id=player-next] [data-button-style=round]')
+			).toHaveCount(0);
+			await transport.getByRole('button', { name: 'Play', exact: true }).click();
+			if (style !== 'record') {
+				const rotating = art
+					.locator(style === 'cassette' ? '.reel span' : '[data-part=turntable-vinyl]')
+					.first();
+				await expect(rotating).toHaveCSS('animation-play-state', 'running');
 				await page.emulateMedia({ reducedMotion: 'reduce' });
-				await expect(reel).toHaveCSS('animation-name', 'none');
+				await expect(rotating).toHaveCSS('animation-name', 'none');
 			}
-			const vinyl = deck.locator('[data-part=turntable-vinyl]');
-			const arm = deck.locator('[data-part=turntable-arm]');
-			if (style === 'turntable') {
-				await expect(arm).toBeVisible();
-				await expect(vinyl).toHaveCSS('animation-play-state', 'running');
-			}
-			await deck.getByRole('button', { name: 'Pause', exact: true }).click();
-			if (style === 'turntable') {
-				await expect(vinyl).toHaveCSS('animation-play-state', 'paused');
-				await page.emulateMedia({ reducedMotion: 'reduce' });
-				await expect(vinyl).toHaveCSS('animation-name', 'none');
-				await expect(arm).toHaveCSS('transition-property', 'none');
-			}
-			const key = deck.getByRole('button', { name: 'Play', exact: true });
-			const keyBox = (await key.boundingBox())!;
-			await page.mouse.move(keyBox.x + keyBox.width / 2, keyBox.y + keyBox.height / 2);
-			await page.mouse.down();
-			await expect(key).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 2)');
-			// Release outside the key so the screenshot is still taken with playback paused.
-			await page.mouse.move(1, keyBox.y + keyBox.height / 2);
-			await page.mouse.up();
-			const timeline = deck.getByRole('slider', { name: 'Playback position' });
-			await timeline.fill('20');
-			await expect.poll(async () => Number(await timeline.inputValue())).toBeCloseTo(20);
-			if (style === 'turntable') await expect(arm).toHaveCSS('--arm-angle', '25deg');
-			await page.screenshot({
-				path: result.outputPath(style + '-' + finish + '.png'),
-				animations: 'disabled'
-			});
-
-			if (style === 'turntable') {
-				await deck.getByRole('slider', { name: 'Seek dial' }).press('Home');
-				await expect(arm).toHaveCSS('--arm-angle', '16deg');
-				const favorite = deck.getByRole('button', { name: 'Favorite track' });
-				const stars = deck.getByRole('group', { name: 'Your track rating' });
-				await expect(stars).toBeVisible();
-				const recordBox = (await vinyl.boundingBox())!;
-				const titleBox = (await deck.getByRole('heading', { level: 1 }).boundingBox())!;
-				expect(recordBox.y + recordBox.height).toBeLessThan(titleBox.y);
-				await favorite.click();
-				await stars.getByRole('button', { name: 'Rate 4 stars' }).click();
-				await expect.poll(() => calls.favorites.t0).toBe(true);
-				await expect.poll(() => calls.ratings.t0).toBe(4);
-			}
-
-			if (style === 'record') {
-				const knob = deck.getByRole('slider', { name: 'Seek dial' });
-				const { x, y, width, height } = (await knob.boundingBox())!;
-				expect(width).toBeGreaterThan(210);
-				const center = { x: x + width / 2, y: y + height / 2 };
-				const radius = Math.min(width, height) / 3;
-				const touch = await touchRange(page);
-				await touch.holdAt(center.x, center.y - radius);
-				await touch.moveTo(center.x + radius, center.y);
-				await touch.lift();
-				await touch.close();
-				await expect.poll(async () => Number(await timeline.inputValue())).toBeCloseTo(40, 0);
-				await knob.press('Home');
-				await expect.poll(async () => Number(await timeline.inputValue())).toBe(0);
-			}
-
-			await deck.getByRole('button', { name: 'Lyrics', exact: true }).click();
-			await expect(deck.getByText('First line', { exact: true })).toBeVisible();
-			await deck.getByRole('button', { name: 'Lyrics', exact: true }).click();
-			await expect(cover).toBeVisible();
-			await deck.getByRole('button', { name: 'Show play queue' }).click();
-			await expect(page.getByRole('heading', { name: 'Play queue' })).toBeVisible();
-			await button('Hide play queue').click();
-			await expect(deck).toBeVisible();
-
-			for (const viewport of [
-				{ width: 320, height: 568 },
-				{ width: 844, height: 390 }
-			]) {
-				await page.setViewportSize(viewport);
-				await expect(deck.getByRole('slider', { name: 'Seek dial' })).toBeInViewport();
-				for (const label of ['Close player', 'Play', 'Lyrics', 'Show play queue', 'More actions'])
-					await expect(deck.getByRole('button', { name: label, exact: true })).toBeInViewport();
-			}
+			await transport.getByRole('button', { name: 'Pause', exact: true }).click();
+			const dial = art.getByRole('slider', { name: 'Seek dial' });
+			await dial.fill('20');
+			await expect(live.getByRole('slider', { name: 'Playback position' })).toHaveValue('20');
+			await dial.press('Home');
+			await expect
+				.poll(async () =>
+					Number(await live.getByRole('slider', { name: 'Playback position' }).inputValue())
+				)
+				.toBe(0);
+			await live.getByRole('button', { name: 'Lyrics', exact: true }).click();
+			await expect(live.getByText('First line', { exact: true })).toBeVisible();
+			await live.getByRole('button', { name: 'Lyrics', exact: true }).click();
+			await expect(art).toBeVisible();
 		}
 	);
 }
@@ -2782,8 +2776,7 @@ test('wide and portrait player layouts keep separate drafts and the queue panel 
 	await expect(editor.locator(queueTile)).toBeVisible();
 	await removeField(page, 'Queue panel');
 	await expect(editor.locator(queueTile)).toHaveCount(0);
-	await editor.getByRole('button', { name: 'Add item' }).click();
-	await page.getByRole('dialog').getByRole('button', { name: 'Queue panel', exact: true }).click();
+	await addFeature(page, 'Queue panel');
 	await expect(editor.locator(queueTile)).toBeVisible();
 	await modes.getByRole('button', { name: 'Portrait' }).click();
 	await expect(modes.getByRole('button', { name: 'Portrait' })).toHaveAttribute(
