@@ -7,6 +7,10 @@
 
 OtoHari is an independent, unofficial music player for Android and iPhone. It connects to your own DroppedNeedle v3 server. The DroppedNeedle project does not develop or endorse OtoHari. Play music from your DN library, manage your queue and playlists, and request albums or songs from the same server. Android is the primary tested platform.
 
+## Install OtoHari
+
+Find the App Store listing or the stable Android APK in [Install](../README.md#install).
+
 ## Connect your phone
 
 1. Enter the HTTPS address that opens DroppedNeedle. Include the path if your server uses one.
