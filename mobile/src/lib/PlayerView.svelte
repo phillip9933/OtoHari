@@ -37,7 +37,7 @@
 	import EqualizerSettings from './player/EqualizerSettings.svelte';
 	import SongTransitionSettings from './player/SongTransitionSettings.svelte';
 	import SoundSettings from './player/SoundSettings.svelte';
-	import type { Snippet } from 'svelte';
+	import { tick, type Snippet } from 'svelte';
 	import { samplePlayer } from './player/samplePlayer';
 	import sampleArt from './player/tidal-memory.webp';
 	import PlayerActionFace from './player/PlayerActionFace.svelte';
@@ -303,6 +303,36 @@
 		position: queueNumbers[$store.index] ?? '',
 		count: String(libraryWindow?.total ?? $store.tracks.length)
 	});
+	function revealCurrentQueueTrack(scroller: HTMLDivElement) {
+		let frame = 0;
+		function reveal() {
+			if (editor || !scroller.isConnected || !scroller.clientHeight) return false;
+			const current = scroller.querySelector('[aria-current="true"]')?.closest('li');
+			if (!current) return false;
+
+			const list = scroller.getBoundingClientRect();
+			const row = current.getBoundingClientRect();
+			if (row.top >= list.top && row.bottom <= list.bottom) return false;
+
+			// Scroll just the queue, even while its panel is sliding into the viewport.
+			const context = Math.max(0, (scroller.clientHeight - row.height) / 3);
+			scroller.scrollTop += row.top - list.top - context;
+			return true;
+		}
+		// Only anchor on open. Scrolling and editing after this stay under the listener's control.
+		void tick().then(() => {
+			if (!reveal()) return;
+			const openingTop = scroller.scrollTop;
+			// Off-screen rows in the side panel initially use estimated heights.
+			// Let them render once and correct the view if the scroll position was kept.
+			frame = requestAnimationFrame(() => {
+				frame = requestAnimationFrame(() => {
+					if (scroller.scrollTop === openingTop) reveal();
+				});
+			});
+		});
+		return { destroy: () => cancelAnimationFrame(frame) };
+	}
 	async function edit(call: () => Promise<void>) {
 		if (pending || editor) return false;
 		pending = true;
@@ -740,7 +770,7 @@
 						onclick={ontogglequeue}
 						><ListMusic size={18} aria-hidden="true" />{uiText('Play queue')}</button
 					>
-					<div class="queue embedded-queue-scroll" data-gesture-scroll>
+					<div class="queue embedded-queue-scroll" data-gesture-scroll use:revealCurrentQueueTrack>
 						{@render queueRows()}
 					</div>
 				</section>
@@ -1079,6 +1109,7 @@
 				data-gesture-scroll
 				data-pull-dismiss
 				data-part="play-queue"
+				use:revealCurrentQueueTrack
 				onscroll={(event) => (queueScrolled = event.currentTarget.scrollTop > 1)}
 			>
 				{#if libraryWindow}
