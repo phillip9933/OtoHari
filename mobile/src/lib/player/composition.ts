@@ -191,6 +191,8 @@ export function splitPlayerSection(section: Section): Section[] {
 			...(id === 'player-seek'
 				? {
 						seekStyle: section.seekStyle,
+						rotary: section.rotary,
+						buttonHaptics: section.buttonHaptics,
 						showElapsed: false,
 						showDuration: false,
 						showRemaining: false
@@ -215,6 +217,10 @@ export function splitPlayerSection(section: Section): Section[] {
 			maxLines: section.maxLines,
 			reserveLines: section.reserveLines,
 			iconSize: section.iconSize,
+			iconMode: section.iconMode,
+			...(section.id === 'player-transport' || section.id === 'player-modes'
+				? { buttonStyle: section.buttonStyle, buttonHaptics: section.buttonHaptics }
+				: {}),
 			showLabel: section.showLabel,
 			sameRow:
 				i === 0

@@ -9,7 +9,7 @@
 	let { field, change }: { field: Section; change: (patch: Partial<Section>) => void } = $props();
 	const horizontal = $derived(field.align ?? (isPlayerMetadata(field.id) ? 'start' : 'center'));
 	const labelShown = $derived(field.showLabel ?? defaultFieldLabel(field));
-	const hasIcon = $derived(supportsButtonStyle(field.id) || field.id === 'player-rating');
+	const hasIcon = $derived(supportsButtonStyle(field.id));
 	const artwork = [
 		['cover', 'Album cover', Image],
 		['cassette', 'Cassette deck', CassetteTape],
@@ -82,7 +82,7 @@
 		{/if}
 	</details>
 {/if}
-{#if supportsButtonStyle(field.id)}
+{#if hasIcon}
 	<details>
 		<summary
 			>{uiText('Button style')}<small
@@ -102,6 +102,43 @@
 		{#if field.buttonStyle && field.buttonStyle !== 'outline'}
 			{@render haptics()}
 		{/if}
+	</details>
+{/if}
+{#if hasIcon}
+	<details>
+		<summary
+			>{uiText('Icon size')}<small
+				>{field.iconMode === 'fill'
+					? tr('Fill tile', 'タイルに合わせる')
+					: (field.iconSize ?? gridIconSize(field.id)) + ' px'}</small
+			></summary
+		>
+		<div class="styles">
+			<label
+				>{tr('Icon sizing', 'アイコンのサイズ指定')}<InlineChoice
+					selected={field.iconMode ?? 'fixed'}
+				>
+					<select
+						value={field.iconMode ?? 'fixed'}
+						onchange={(e) => change({ iconMode: e.currentTarget.value as Section['iconMode'] })}
+					>
+						<option value="fixed">{tr('Fixed size', '固定サイズ')}</option>
+						<option value="fill">{tr('Fill tile', 'タイルに合わせる')}</option>
+					</select></InlineChoice
+				></label
+			>
+			{#if field.iconMode !== 'fill'}
+				<label
+					>{uiText('Icon size (px)')}<input
+						type="number"
+						min="12"
+						max="64"
+						value={field.iconSize ?? gridIconSize(field.id)}
+						onchange={(e) => change({ iconSize: number(e.currentTarget, 12, 64) })}
+					/></label
+				>
+			{/if}
+		</div>
 	</details>
 {/if}
 <details>
@@ -154,43 +191,6 @@
 		>
 	</div>
 </details>
-{#if hasIcon}
-	<details>
-		<summary
-			>{uiText('Icon size')}<small
-				>{field.iconMode === 'fill'
-					? tr('Fill tile', 'タイルに合わせる')
-					: (field.iconSize ?? gridIconSize(field.id)) + ' px'}</small
-			></summary
-		>
-		<div class="styles">
-			<label
-				>{tr('Icon sizing', 'アイコンのサイズ指定')}<InlineChoice
-					selected={field.iconMode ?? 'fixed'}
-				>
-					<select
-						value={field.iconMode ?? 'fixed'}
-						onchange={(e) => change({ iconMode: e.currentTarget.value as Section['iconMode'] })}
-					>
-						<option value="fixed">{tr('Fixed size', '固定サイズ')}</option>
-						<option value="fill">{tr('Fill tile', 'タイルに合わせる')}</option>
-					</select></InlineChoice
-				></label
-			>
-			{#if field.iconMode !== 'fill'}
-				<label
-					>{uiText('Icon size (px)')}<input
-						type="number"
-						min="12"
-						max="64"
-						value={field.iconSize ?? gridIconSize(field.id)}
-						onchange={(e) => change({ iconSize: number(e.currentTarget, 12, 64) })}
-					/></label
-				>
-			{/if}
-		</div>
-	</details>
-{/if}
 <details>
 	<summary>{uiText('Label')}<small>{uiText(labelShown ? 'Show' : 'Hidden')}</small></summary>
 	<div class="styles">

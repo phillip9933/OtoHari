@@ -636,7 +636,7 @@
 						'Pinch to zoom · Hold to move · Drag the corner to resize',
 						'ピンチで拡大縮小 · 長押しで移動 · 角をドラッグしてサイズ変更'
 					)
-				: uiText('Grid full · Resize or remove an item to make room'))}
+				: uiText('Grid full · Resize or remove an item to make room.'))}
 	</p>
 	<div class="saves">
 		<button class="text-button" onclick={cancel}>{uiText('Cancel')}</button><button
@@ -703,6 +703,24 @@
 			{:else if field}
 				<PlayerCellAppearance {field} change={modify} />
 				<details>
+					<summary>{uiText('Grid placement')}<small>{field.grid.w} × {field.grid.h}</small></summary
+					>
+					<div class="coordinates">
+						{#each [['x', tr('Column', '列'), GRID_COLUMNS], ['y', tr('Row', '行'), GRID_ROWS], ['w', tr('Width in cells', '幅（マス）'), GRID_COLUMNS], ['h', tr('Height in cells', '高さ（マス）'), GRID_ROWS]] as [key, label, max] (key)}
+							{@const prop = key as keyof GridRect}
+							<label
+								>{label}<input
+									type="number"
+									min="1"
+									{max}
+									value={field.grid[prop] + Number(prop === 'x' || prop === 'y')}
+									onchange={(e) => position(prop, e.currentTarget)}
+								/></label
+							>
+						{/each}
+					</div>
+				</details>
+				<details>
 					<summary>{uiText('Item options')}</summary>
 					{#if isPlayerText(field.id)}
 						<label
@@ -739,24 +757,6 @@
 					{#if splitAvailable(field.id)}<button class="panel-action" onclick={splitGroup}
 							>{tr('Split into individual controls', '個別の操作に分割')}</button
 						>{/if}
-				</details>
-				<details>
-					<summary>{uiText('Grid placement')}<small>{field.grid.w} × {field.grid.h}</small></summary
-					>
-					<div class="coordinates">
-						{#each [['x', tr('Column', '列'), GRID_COLUMNS], ['y', tr('Row', '行'), GRID_ROWS], ['w', tr('Width in cells', '幅（マス）'), GRID_COLUMNS], ['h', tr('Height in cells', '高さ（マス）'), GRID_ROWS]] as [key, label, max] (key)}
-							{@const prop = key as keyof GridRect}
-							<label
-								>{label}<input
-									type="number"
-									min="1"
-									{max}
-									value={field.grid[prop] + Number(prop === 'x' || prop === 'y')}
-									onchange={(e) => position(prop, e.currentTarget)}
-								/></label
-							>
-						{/each}
-					</div>
 				</details>
 				{#if message}<p role="status">{message}</p>{/if}
 			{/if}
