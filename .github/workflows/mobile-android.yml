@@ -55,7 +55,6 @@ jobs:
           retention-days: 7
 
   play-candidate:
-    if: github.ref_type != 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     defaults:
