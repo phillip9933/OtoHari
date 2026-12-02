@@ -2,7 +2,7 @@ name: OtoHari iPhone simulator
 on:
   workflow_dispatch:
   push:
-    branches: [ios]
+    branches: [ios, 'release/ios-*']
     tags: ['ios-v*']
   pull_request:
 
