@@ -428,7 +428,11 @@
 		section={mode === 'field' ? section : undefined}
 		glyph={Heart}
 		size={18}
-		label={active ? 'Favorited' : 'Favorite'}
+		label={mode === 'actions'
+			? uiText(active ? 'Remove from favorites' : 'Add to favorites')
+			: active
+				? 'Favorited'
+				: 'Favorite'}
 		fill={active}
 		defaultLabel={mode === 'actions'}
 	/>{/snippet}
@@ -499,11 +503,13 @@
 			>
 		</p>
 	{/if}
+	{#if mode === 'actions' && !sample}<HomePinButton {session} pin={trackPin(track)} compact />{/if}
 	{#if fields.includes('player-rating') && (rating !== null || sample)}<div
 			class="stars"
 			role="group"
 			aria-label={uiText('Your track rating')}
 		>
+			{#if mode === 'actions'}<span class="rating-label">{uiText('Your track rating')}</span>{/if}
 			{#each [1, 2, 3, 4, 5] as value (value)}
 				<button
 					disabled={saving}
@@ -539,7 +545,6 @@
 		</p>
 		<button class="text-button" onclick={() => retry++}>{uiText('Try again')}</button
 		>{/if}{/snippet}
-{#if mode === 'actions' && !sample}<HomePinButton {session} pin={trackPin(track)} compact />{/if}
 {#if mode === 'details'}
 	<div class="details" data-part="track-details">
 		<header class="details-title">
@@ -702,6 +707,12 @@
 	.action-list :global(.glyph) {
 		flex: none;
 		width: 20px;
+	}
+	.rating-label {
+		flex-basis: 100%;
+		color: var(--muted);
+		font-size: 0.85rem;
+		margin-block-start: 0.5rem;
 	}
 	.stars button {
 		min-height: 44px;
