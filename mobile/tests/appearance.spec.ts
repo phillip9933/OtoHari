@@ -117,8 +117,8 @@ test('an existing custom theme survives upgrade, switching presets, invalid impo
 	await expect(root).toHaveCSS('--gap', '20px');
 	await settings(page);
 	await page.getByRole('button', { name: 'Light', exact: true }).click();
-	await page.getByRole('button', { name: 'Use custom theme Quiet' }).click();
 	await page.getByText('Edit or share theme').click();
+	await page.getByRole('button', { name: 'Use custom theme Quiet' }).click();
 	const editor = page.getByLabel('Theme JSON');
 	expect(JSON.parse(await editor.inputValue())).toEqual(legacy);
 	const updated = { ...legacy, name: 'Reading', corners: 7 };
@@ -221,7 +221,15 @@ test('follows the DN theme, writes only a chosen mode and preserves a device ove
 	mode = 'dark';
 	await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 	await expect(root).toHaveAttribute('data-theme', 'dark');
-	await page.getByRole('button', { name: 'Dusk', exact: true }).click();
+	const shared = page.getByRole('group', { name: 'DroppedNeedle themes' });
+	await expect(shared.getByRole('button')).toHaveCount(4);
+	const art = page.getByRole('combobox', { name: 'Album artwork colors' });
+	const local = page.getByRole('group', { name: 'OtoHari themes' });
+	await expect(art).toBeVisible();
+	expect(await art.boundingBox()).not.toBeNull();
+	expect((await art.boundingBox())!.y).toBeLessThan((await local.boundingBox())!.y);
+	await local.getByRole('button', { name: 'Dusk', exact: true }).click();
+	await expect(local.getByRole('button', { name: 'Dusk' })).toHaveAttribute('aria-pressed', 'true');
 	await expect(root).toHaveCSS('--bg', '#1c141f');
 	await expect(page.getByLabel('Follow account theme')).not.toBeChecked();
 	await page.reload();
@@ -231,6 +239,9 @@ test('follows the DN theme, writes only a chosen mode and preserves a device ove
 	await expect(page.getByText('Account theme: Dark.')).toBeVisible();
 	expect(writes).toEqual([{ theme: 'light' }]);
 	await page.getByRole('button', { name: 'Midnight', exact: true }).click();
+	await expect(
+		page.getByRole('button', { name: 'Use custom theme Dusk', includeHidden: true })
+	).toHaveCount(0);
 	mode = 'light';
 	await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 	await expect(root).toHaveAttribute('data-theme', 'midnight');

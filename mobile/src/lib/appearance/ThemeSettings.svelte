@@ -4,7 +4,7 @@
 	import { onMount } from 'svelte';
 	import InlineChoice from '../controls/InlineChoice.svelte';
 	import WebPaletteImport from './WebPaletteImport.svelte';
-	import { Check } from '@lucide/svelte';
+	import { Check, Palette } from '@lucide/svelte';
 	import type { Session } from '../connection';
 	import {
 		accountTheme,
@@ -35,6 +35,17 @@
 	let feedback = $state(''),
 		error = $state(''),
 		matchesLight = $state(false);
+	// A listener can import an edited preset under its original name.
+	function matchingPreset(theme: Theme) {
+		const preset = presets.find((item) => item.name === theme.name);
+		if (!preset) return;
+		const canonical = (item: Theme) => JSON.stringify(readTheme(JSON.stringify(item)));
+		return canonical(preset) === canonical(theme) ? preset : undefined;
+	}
+	const selectedPreset = $derived(
+		selected.mode === 'custom' ? matchingPreset(selected.theme) : undefined
+	);
+	const importedTheme = $derived(lastCustom && !matchingPreset(lastCustom) ? lastCustom : null);
 	const active = $derived(session ? $accountTheme : null);
 	const account = $derived(active?.appearance?.theme);
 	const currentCss = $derived(active?.appearance?.custom_css?.text ?? '');
@@ -114,7 +125,12 @@
 </script>
 
 <section class="settings-stack" data-part="theme-settings" aria-label={uiText('Theme settings')}>
-	<h2>{uiText('Device theme')}</h2>
+	<h2>{uiText('DroppedNeedle themes')}</h2>
+	<p>
+		{uiText(
+			'These four themes are available in OtoHari and on the web. Turn on Follow account theme to keep them in sync.'
+		)}
+	</p>
 	{#if active}
 		<label class="artwork-setting">
 			<span>{tr('Follow account theme', 'アカウントテーマに合わせる')}</span>
@@ -125,14 +141,8 @@
 				onchange={(event) => follow(event.currentTarget.checked)}
 			/>
 		</label>
-		{#if active.follow}<p>
-				{tr(
-					'Choosing a DroppedNeedle theme here also updates DroppedNeedle on the web.',
-					'ここで DroppedNeedle のテーマを選ぶと、ウェブ版のテーマも更新されます。'
-				)}
-			</p>{/if}
 	{/if}
-	<div class="modes" role="group" aria-label={uiText('Device theme')}>
+	<div class="modes" role="group" aria-label={uiText('DroppedNeedle themes')}>
 		{#each modes as mode (mode)}{@const resolved =
 				mode === 'system' ? (matchesLight ? 'light' : 'dark') : mode}
 			{@const palette = asTheme({ mode: resolved })}
@@ -166,32 +176,9 @@
 				mode: uiText(matchesLight ? 'light' : 'dark')
 			})}
 		</p>{/if}
-	{#if selected.mode === 'custom'}<p>
-			{uiText('Using custom theme')} <strong>{selected.theme.name}</strong>.
-		</p>{:else if lastCustom}<button
-			class="text-button"
-			onclick={() => {
-				if (lastCustom) choose({ mode: 'custom', theme: lastCustom });
-			}}>{uiText('Use custom theme')} {lastCustom.name}</button
-		>{/if}
 	<h2>{tr('OtoHari themes', 'OtoHari のテーマ')}</h2>
-	<p>{tr('These themes are saved on this device.', 'これらのテーマはこの端末に保存されます。')}</p>
-	<div class="modes" role="group" aria-label={tr('OtoHari themes', 'OtoHari のテーマ')}>
-		{#each presets as theme (theme.name)}
-			<button class="choice" disabled={saving} onclick={() => choose({ mode: 'custom', theme })}>
-				<span
-					class="swatch"
-					style:background={theme.colors.bg}
-					style:color={theme.colors.accent}
-					style:border-block-end-color={theme.colors.raised}
-					aria-hidden="true">Aa</span
-				>
-				{theme.name}
-			</button>
-		{/each}
-	</div>
-	<label id="theme-artwork" class="artwork-setting">
-		<span>{uiText('Album artwork colors')}</span>
+	<label id="theme-artwork" class="artwork-setting artwork-colors">
+		<span><Palette size={20} aria-hidden="true" />{uiText('Album artwork colors')}</span>
 		<InlineChoice selected={$artworkColorScope} label={uiText('Album artwork colors')}
 			><select
 				aria-label={uiText('Album artwork colors')}
@@ -204,8 +191,39 @@
 			</select></InlineChoice
 		>
 	</label>
+	<p>{uiText('Artwork colors and OtoHari themes apply only on this device.')}</p>
+	<div class="modes" role="group" aria-label={tr('OtoHari themes', 'OtoHari のテーマ')}>
+		{#each presets as theme (theme.name)}
+			<button
+				class="choice"
+				aria-label={theme.name}
+				aria-pressed={selectedPreset === theme}
+				disabled={saving}
+				onclick={() => choose({ mode: 'custom', theme })}
+			>
+				<span
+					class="swatch"
+					style:background={theme.colors.bg}
+					style:color={theme.colors.accent}
+					style:border-block-end-color={theme.colors.raised}
+					aria-hidden="true">Aa</span
+				>
+				{theme.name}
+				{#if selectedPreset === theme}<Check size={16} aria-hidden="true" />{/if}
+			</button>
+		{/each}
+	</div>
 	<details id="theme-sharing" class="settings-disclosure" data-surface="panel">
 		<summary>{uiText('Edit or share theme')}</summary>
+		{#if importedTheme && selected.mode !== 'custom'}
+			<button
+				class="text-button"
+				onclick={() => importedTheme && choose({ mode: 'custom', theme: importedTheme })}
+			>
+				{uiText('Use custom theme')}
+				{importedTheme.name}
+			</button>
+		{/if}
 		<p>
 			{uiText(
 				'Copy the JSON to share your colors, spacing and typeface. Paste a theme here to use it on this device.'
@@ -294,6 +312,20 @@
 		justify-content: space-between;
 		flex-wrap: wrap;
 		gap: 0.4rem 1rem;
+	}
+	.artwork-colors {
+		padding: 0.6rem;
+		border-radius: var(--radius);
+		background: var(--surface);
+	}
+	.artwork-colors > span {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.5rem;
+		font-weight: 600;
+	}
+	.artwork-colors :global(svg.lucide-palette) {
+		color: var(--dn-action);
 	}
 	textarea {
 		width: 100%;

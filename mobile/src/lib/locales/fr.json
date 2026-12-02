@@ -465,5 +465,13 @@
 	"Add next": "Ajouter après le morceau en cours",
 	"Library actions": "Actions de la bibliothèque",
 	"Playback options": "Options de lecture",
-	"Stop adding songs": "Arrêter l’ajout de morceaux"
+	"Stop adding songs": "Arrêter l’ajout de morceaux",
+	"DroppedNeedle themes": "Thèmes DroppedNeedle",
+	"These four themes are available in OtoHari and on the web. Turn on Follow account theme to keep them in sync.": "Ces quatre thèmes sont disponibles dans OtoHari et sur le web. Activez « Suivre le thème du compte » pour les synchroniser.",
+	"Artwork colors and OtoHari themes apply only on this device.": "Les couleurs de la pochette et les thèmes OtoHari s’appliquent uniquement sur cet appareil.",
+	"Follow account theme": "Suivre le thème du compte",
+	"OtoHari themes": "Thèmes OtoHari",
+	"Album artwork colors": "Couleurs de la pochette",
+	"Now Playing only": "Écran de lecture uniquement",
+	"Entire app": "Toute l’application"
 }
