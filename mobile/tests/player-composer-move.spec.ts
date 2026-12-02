@@ -54,7 +54,11 @@ async function touchDrag(page: Page, from: Point, to: Point) {
 	}
 }
 
-async function startComposer(page: Page, seed: ([string, boolean] | Section)[]) {
+async function startComposer(
+	page: Page,
+	seed: ([string, boolean] | Section)[],
+	viewport = { width: 320, height: 700 }
+) {
 	const server = 'https://composer.example';
 	const key = 'dn.mobile.layout.v1.' + JSON.stringify([server, 'listener', 'player']);
 	await page.addInitScript(
@@ -82,7 +86,7 @@ async function startComposer(page: Page, seed: ([string, boolean] | Section)[]) 
 		expect(Object.hasOwn(responses, path)).toBe(true);
 		return route.fulfill({ json: responses[path] });
 	});
-	await page.setViewportSize({ width: 320, height: 700 });
+	await page.setViewportSize(viewport);
 	await page.goto('/');
 	const button = (name: string) => page.getByRole('button', { name, exact: true });
 	await page.getByLabel('Server address').fill(server);
@@ -154,7 +158,17 @@ test('a held touch moves a tile and undo and redo restore its snapped coordinate
 	]);
 	const canvas = (await page.locator('[data-player-grid]').boundingBox())!;
 	const r = (await tile(page, 'artist').boundingBox())!;
-	const p = { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+	const p = { x: r.x + 3, y: r.y + 3 };
+	expect(
+		await page.evaluate(
+			({ x, y }) =>
+				document
+					.elementFromPoint(x, y)
+					?.closest('[data-grid-handle]')
+					?.getAttribute('data-grid-handle'),
+			p
+		)
+	).not.toBe('resize');
 	await touchDrag(page, p, {
 		x: p.x + (5 * canvas.width) / GRID_COLUMNS,
 		y: p.y + (2 * canvas.height) / GRID_ROWS
@@ -241,33 +255,52 @@ test('resizing a tile leaves its neighbors in place and preview uses the same gr
 	await expect.poll(() => position(page, 'toggle')).toEqual({ x: 0, y: 5, w: 6, h: 6 });
 });
 
-test('place another item underneath divides only the chosen tile and preserves numeric padding and labels', async ({
+for (const [device, viewport] of [
+	['Pixel 6', { width: 412, height: 915 }],
+	['iPhone', { width: 390, height: 844 }]
+] as const) {
+	test('opening the portrait editor fits the ' + device + ' viewport', async ({ page }) => {
+		const { button } = await startComposer(page, [item('artwork', 0, 0, 24, 20)], viewport);
+		await expect(button('Save layout')).toBeInViewport();
+		await expect(button('Add item')).toBeInViewport();
+		const main = page.locator('main');
+		await expect
+			.poll(() => main.evaluate((el) => el.scrollHeight - el.clientHeight))
+			.toBeLessThanOrEqual(1);
+		expect(await main.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+	});
+}
+
+test('the quick sheets add individual playback controls and save their styling', async ({
 	page
 }) => {
 	const { button, key } = await startComposer(page, [
 		item('toggle', 0, 3, 6, 8),
 		item('next', 6, 3, 6, 8)
 	]);
-	let d = await inspect(page, 'Play or pause');
+	const d = await inspect(page, 'Play or pause');
+	await expect(d.getByRole('button', { name: 'Remove item' })).toBeInViewport();
+	await expect(d.getByRole('button', { name: 'Place another item underneath' })).toHaveCount(0);
+	await expect(d.getByLabel('Padding', { exact: true })).toBeHidden();
+	await d.locator('summary').filter({ hasText: 'Spacing and alignment' }).click();
 	await expect(d.getByLabel('Padding', { exact: true })).toHaveValue('0');
 	await d.getByLabel('Padding', { exact: true }).fill('3');
+	await d.locator('summary').filter({ hasText: 'Label' }).click();
 	await chooseOption(d.getByLabel('Label', { exact: true }), 'show');
 	await d.getByLabel('Label name', { exact: true }).fill('Listen');
 	await chooseOption(d.getByLabel('Label position', { exact: true }), 'above');
+	await d.locator('summary').filter({ hasText: 'Icon size' }).click();
 	await chooseOption(d.getByLabel('Icon sizing', { exact: true }), 'fill');
-	await button('Place another item underneath').click();
-	await button('Sleep timer').click();
-	if (await button('Done').isVisible()) await button('Done').click();
-	const original = await position(page, 'toggle'),
-		under = await position(page, 'sleep');
-	expect(original.x).toBe(under.x);
-	expect(original.y + original.h).toBe(under.y);
-	expect(original.w).toBe(under.w);
-	expect(under.y + under.h).toBe(11);
-	expect(await position(page, 'next')).toEqual({ x: 6, y: 3, w: 6, h: 8 });
-	d = await inspect(page, 'Play or pause');
-	await expect(d.getByLabel('Label name')).toHaveValue('Listen');
 	await button('Done').click();
+	for (const name of ['Play', 'Pause']) {
+		await button('Add item').click();
+		await d.getByRole('button', { name, exact: true }).click();
+		await expect(button('Select ' + name)).toHaveAttribute('aria-pressed', 'true');
+	}
+	await button('Add item').click();
+	await d.getByRole('button', { name: /^Play(?: On grid)?$/ }).click();
+	await expect(button('Select Play')).toHaveCount(1);
+	expect(await position(page, 'next')).toEqual({ x: 6, y: 3, w: 6, h: 8 });
 	await button('Save layout').click();
 	const saved: Section[] = await page.evaluate(
 		(k) => JSON.parse(localStorage.getItem(k)!).sections,
@@ -280,6 +313,8 @@ test('place another item underneath divides only the chosen tile and preserves n
 		labelPosition: 'above',
 		iconMode: 'fill'
 	});
+	for (const id of ['player-play', 'player-pause'])
+		expect(saved.filter((s) => s.id === id)).toHaveLength(1);
 });
 
 test('seek times and lyrics settings round trip through save and custom text survives cancel', async ({
@@ -291,11 +326,13 @@ test('seek times and lyrics settings round trip through save and custom text sur
 		{ ...item('text', 0, 0, 15, 3), template: '{artist} · {album}' }
 	]);
 	let d = await inspect(page, 'Playback position');
+	await d.locator('summary').filter({ hasText: 'Playback position' }).click();
 	await chooseOption(d.getByLabel('Seek bar style'), 'waveform');
 	await d.getByRole('checkbox', { name: 'Elapsed time', exact: true }).uncheck();
 	await d.getByRole('checkbox', { name: 'Remaining time', exact: true }).check();
 	await button('Done').click();
 	d = await inspect(page, 'Lyrics');
+	await d.locator('summary').filter({ hasText: 'Lyrics display' }).click();
 	await chooseOption(d.getByLabel('Lyrics display'), 'sheet');
 	await button('Done').click();
 	await button('Save layout').click();
@@ -312,10 +349,12 @@ test('seek times and lyrics settings round trip through save and custom text sur
 	expect(saved.find((s) => s.id === 'player-text')?.template).toBe('{artist} · {album}');
 	await button('Now Playing layout').click();
 	d = await inspect(page, 'Custom text');
+	await d.getByText('Item options', { exact: true }).click();
 	await d.getByLabel('Text template').fill('Edited {title}');
 	await button('Done').click();
 	await button('Undo layout edit').click();
 	d = await inspect(page, 'Custom text');
+	await d.getByText('Item options', { exact: true }).click();
 	await expect(d.getByLabel('Text template')).toHaveValue('{artist} · {album}');
 	await button('Done').click();
 	await button('Redo layout edit').click();

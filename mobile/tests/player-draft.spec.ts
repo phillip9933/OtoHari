@@ -331,7 +331,11 @@ test('an interrupted version 2 edit migrates with its saved grid and reopens at 
 	);
 	await page.getByRole('button', { name: 'Save layout', exact: true }).click();
 	await expect(page.getByRole('heading', { name: 'Navigation', exact: true })).toBeVisible();
-	const expected = { version: 3, sections: [{ ...draft[0], grid: { x: 6, y: 14, w: 10, h: 4 } }] };
+	const expected = {
+		version: 3,
+		itemStyles: true,
+		sections: [{ ...draft[0], grid: { x: 6, y: 14, w: 10, h: 4 } }]
+	};
 	expect(await page.evaluate((key) => JSON.parse(localStorage.getItem(key)!), saved)).toEqual(
 		expected
 	);
