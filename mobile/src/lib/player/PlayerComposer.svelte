@@ -687,7 +687,7 @@
 					if (e.clientY - pullY > 36) closePanel();
 				}}><span></span></button
 			>
-			<div>
+			<div class:edit-head={panel === 'edit'}>
 				<h3 id="grid-panel-title">
 					{panel === 'pick' ? uiText('Add item') : field ? sectionTitle(field) : ''}
 				</h3>
@@ -720,44 +720,38 @@
 						{/each}
 					</div>
 				</details>
-				<details>
-					<summary>{uiText('Item options')}</summary>
-					{#if isPlayerText(field.id)}
-						<label
-							>{uiText('Text template')}<textarea
-								bind:this={templateInput}
-								maxlength={512}
-								value={field.template ?? defaultPlayerText}
-								oninput={(e) => modify({ template: e.currentTarget.value })}
-							></textarea></label
-						>
-						<div class="tokens">
-							{#each playerTokens as t (t)}<button onclick={() => token(t)}>{'{' + t + '}'}</button
-								>{/each}
-						</div>
-					{/if}
-					{#if playerWidgets.find((w) => w.id === field.id)?.option}
-						<label class="check"
-							><input
-								type="checkbox"
-								checked={field.preview}
-								onchange={(e) => modify({ preview: e.currentTarget.checked })}
-							/>{uiText(playerWidgets.find((w) => w.id === field?.id)?.option ?? '')}</label
-						>
-					{/if}
-					<label
-						>{uiText('Section title')}<input
-							type="text"
-							maxlength={64}
-							value={field.title}
-							placeholder={sectionTitle({ ...field, title: '' })}
-							oninput={(e) => modify({ title: e.currentTarget.value })}
-						/></label
-					>
-					{#if splitAvailable(field.id)}<button class="panel-action" onclick={splitGroup}
-							>{tr('Split into individual controls', '個別の操作に分割')}</button
-						>{/if}
-				</details>
+				{#if isPlayerText(field.id) || playerWidgets.some((w) => w.id === field.id && w.option) || splitAvailable(field.id)}
+					<details>
+						<summary>{uiText('Item options')}</summary>
+						{#if isPlayerText(field.id)}
+							<label
+								>{uiText('Text template')}<textarea
+									bind:this={templateInput}
+									maxlength={512}
+									value={field.template ?? defaultPlayerText}
+									oninput={(e) => modify({ template: e.currentTarget.value })}
+								></textarea></label
+							>
+							<div class="tokens">
+								{#each playerTokens as t (t)}<button onclick={() => token(t)}
+										>{'{' + t + '}'}</button
+									>{/each}
+							</div>
+						{/if}
+						{#if playerWidgets.find((w) => w.id === field.id)?.option}
+							<label class="check"
+								><input
+									type="checkbox"
+									checked={field.preview}
+									onchange={(e) => modify({ preview: e.currentTarget.checked })}
+								/>{uiText(playerWidgets.find((w) => w.id === field?.id)?.option ?? '')}</label
+							>
+						{/if}
+						{#if splitAvailable(field.id)}<button class="panel-action" onclick={splitGroup}
+								>{tr('Split into individual controls', '個別の操作に分割')}</button
+							>{/if}
+					</details>
+				{/if}
 				{#if message}<p role="status">{message}</p>{/if}
 			{/if}
 		</div>
@@ -1102,6 +1096,22 @@
 		min-width: 0;
 		overflow-wrap: anywhere;
 	}
+	.sheet-head .edit-head {
+		display: grid;
+		grid-template-columns: 1fr auto;
+		column-gap: 1.5rem;
+	}
+	.edit-head h3 {
+		grid-column: 1 / -1;
+		margin-block: 0.15rem;
+	}
+	.edit-head .remove {
+		justify-self: start;
+	}
+	.edit-head button {
+		min-height: 44px;
+	}
+
 	.grip {
 		display: grid;
 		place-items: center;

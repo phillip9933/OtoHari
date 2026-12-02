@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { MediaQuery } from 'svelte/reactivity';
+	import SoundMix from './player/SoundMix.svelte';
+	import { canSeedSoundMix } from './catalog/soundMix';
 	import SavedQueues from './player/SavedQueues.svelte';
 	import { uiText, uiFormat, tr } from './i18n';
 
@@ -56,6 +58,13 @@
 	import PlaybackLevels from './player/PlaybackLevels.svelte';
 	import ReorderList from './controls/ReorderList.svelte';
 	import { defaultMiniPlayer, readMiniPlayer, type MiniButton } from './appearance/interface';
+	import { artworkPress } from './player/artworkPress';
+	import {
+		artworkVisualizerStyle,
+		chooseVisualizer,
+		visualizerStyles,
+		type VisualizerStyle
+	} from './player/visualizerStyle';
 	import { swipeTracks } from './player/swipeTracks';
 	import {
 		accountId,
@@ -171,7 +180,16 @@
 	});
 	let pending = $state(false);
 	let sheet = $state<
-		'more' | 'details' | 'equalizer' | 'lyrics' | 'visualizer' | 'signal' | 'suggestions' | null
+		| 'more'
+		| 'sound-mix'
+		| 'details'
+		| 'equalizer'
+		| 'lyrics'
+		| 'visualizer'
+		| 'artwork-choice'
+		| 'signal'
+		| 'suggestions'
+		| null
 	>(null);
 	let sheetTrigger: HTMLElement | undefined;
 	function openSheet(name: Exclude<typeof sheet, null>) {
@@ -183,6 +201,21 @@
 	}
 	const artworkVisualizer = $derived(artworkMode === 'visualizer');
 	const artworkLyrics = $derived(artworkMode === 'lyrics');
+	function chooseArtworkStyle(mode: VisualizerStyle | 'none') {
+		chooseVisualizer(mode);
+		artworkMode = mode === 'none' ? 'cover' : 'visualizer';
+		sheet = null;
+	}
+	const artGestures = $derived(
+		!editor && expanded && !transient && !queueOpen && !sheet && !artworkLyrics
+			? {
+					choose: () => openSheet('artwork-choice'),
+					toggle: () => {
+						if ($artworkVisualizerStyle !== 'none') toggleVisualizer();
+					}
+				}
+			: undefined
+	);
 	function toggleVisualizer() {
 		if (editor || !track) return;
 		if (!hasArt) {
@@ -567,7 +600,8 @@
 					class:compact={!section.preview}
 					class:hardware-art={section.artworkStyle && section.artworkStyle !== 'cover'}
 					class:lyric-art={(artworkLyrics || artworkVisualizer) && !editor}
-					use:swipeTracks={artworkLyrics || artworkVisualizer ? undefined : swipeAction}
+					use:artworkPress={artGestures}
+					use:swipeTracks={sheet || artworkLyrics || artworkVisualizer ? undefined : swipeAction}
 				>
 					{#if artworkVisualizer && !editor}
 						<PlaybackLevels
@@ -598,6 +632,11 @@
 							>{@render coverArt(track.album || track.id)}</HardwareArtwork
 						>
 					{:else}{@render coverArt(track.album || track.id)}{/if}
+					{#if !editor && !transient && !artworkLyrics}
+						<button class="art-choice-access" onclick={() => openSheet('artwork-choice')}>
+							{tr('Choose artwork visualizer', 'アートワークのビジュアライザーを選択')}
+						</button>
+					{/if}
 				</div>
 			{:else if section.id === 'player-track'}
 				<div class="track-meta">
@@ -814,108 +853,122 @@
 					: 'now-playing'}
 		aria-label={previewOnly ? 'Now Playing layout preview' : 'Now playing'}
 	>
-		{#if queueOpen && track}<h1 class="queue-heading">{uiText('Play queue')}</h1>{/if}
-		<div class="player-frame" use:fitPlayer={!gridVisible && !queueOpen && !!track}>
-			{#if gridVisible}
-				<div
-					class="fixed-grid"
-					data-player-grid
-					style:--grid-cols={GRID_COLUMNS}
-					style:--grid-rows={GRID_ROWS}
+		{#if queueOpen}
+			<header class="queue-header">
+				<button
+					class="icon-button player-control"
+					aria-label={uiText('Hide play queue')}
+					onclick={ontogglequeue}><ChevronDown size={22} /></button
 				>
-					{#each sections as section (section.id)}
-						{@render field(section, section.grid!.y, section.grid!.x)}
-					{/each}
-					{@render editor?.gridOverlay?.()}
-				</div>
-			{:else}
-				<div
-					class="player-canvas"
-					class:no-art={!rows.some(hasArtwork)}
-					style:grid-template-rows={queueOpen || !track
-						? 'auto'
-						: rows.map((row) => (hasArtwork(row) ? 'minmax(0,1fr)' : 'auto')).join(' ')}
-				>
-					{#each rows as row, r (r === 0 ? 'header' : row[0].id)}
-						{@const columns = playerColumns(row)}
-						{#if r === 0 || (track && !queueOpen)}
-							<svelte:element
-								this={r === 0 ? 'header' : 'div'}
-								class="row-group"
-								class:art-row={hasArtwork(row)}
-								class:player-header={r === 0}
-								class:compact-header={r === 0 &&
-									row.every(
-										(s) =>
-											![
-												'player-artwork',
-												'player-more',
-												'player-track',
-												'player-lyrics',
-												'player-up-next'
-											].includes(s.id) && (s.minHeight ?? 0) <= 96
-									)}
-								class:flush-edge={r > 0 && flushRows[r] && (r === 1 || flushRows[r - 1])}
-							>
-								{@render editor?.rowControls?.(r)}
-								<div class="row-surface">
-									<div
-										class="player-row"
-										class:composed={row.length > 1}
-										data-part={r === 0 ? 'player-header-row' : 'player-row'}
-										data-layout-row={composing ? r : undefined}
-										data-player-row={composing && r > 0 ? r - 1 : undefined}
-										style:min-height={Math.max(0, ...row.map((s) => s.minHeight ?? 0)) + 'px'}
-										style:--row-gap={playerRowGap(row, r === 0)}
-										style:grid-template-columns={columns
-											.map(
-												(col) =>
-													`minmax(min(44px, calc(100% / ${columns.length})), ${col[0].width ?? 1}fr)`
-											)
-											.join(' ')}
-									>
-										{#each columns as column (column[0].id)}
-											{@const sizing = fieldSizing(row, column)}
-											<div
-												class="player-column"
-												class:single={column.length === 1}
-												data-player-column
-												style:grid-template-rows={column.length > 1 && hasArtwork(column)
-													? column
-															.map((field) =>
-																field.id === 'player-artwork' ? 'minmax(0, 1fr)' : 'auto'
-															)
-															.join(' ')
-													: undefined}
-												style:--player-button-size={sizing.button + 'px'}
-												style:--player-face-size={sizing.face + 'px'}
-											>
-												{#each column as section (section.id)}
-													{@const c = row.indexOf(section)}
-													{@render field(section, r, c)}
-												{/each}
-											</div>
-										{/each}
+				<h1 class="queue-heading">{uiText('Play queue')}</h1>
+				{#if track}<button
+						class="text-button"
+						aria-pressed={editing}
+						onclick={() => (editing = !editing)}
+						>{editing ? uiText('Done') : uiText('Edit queue')}</button
+					>{/if}
+			</header>
+		{:else}
+			<div class="player-frame" use:fitPlayer={!gridVisible && !!track}>
+				{#if gridVisible}
+					<div
+						class="fixed-grid"
+						data-player-grid
+						style:--grid-cols={GRID_COLUMNS}
+						style:--grid-rows={GRID_ROWS}
+					>
+						{#each sections as section (section.id)}
+							{@render field(section, section.grid!.y, section.grid!.x)}
+						{/each}
+						{@render editor?.gridOverlay?.()}
+					</div>
+				{:else}
+					<div
+						class="player-canvas"
+						class:no-art={!rows.some(hasArtwork)}
+						style:grid-template-rows={!track
+							? 'auto'
+							: rows.map((row) => (hasArtwork(row) ? 'minmax(0,1fr)' : 'auto')).join(' ')}
+					>
+						{#each rows as row, r (r === 0 ? 'header' : row[0].id)}
+							{@const columns = playerColumns(row)}
+							{#if r === 0 || track}
+								<svelte:element
+									this={r === 0 ? 'header' : 'div'}
+									class="row-group"
+									class:art-row={hasArtwork(row)}
+									class:player-header={r === 0}
+									class:compact-header={r === 0 &&
+										row.every(
+											(s) =>
+												![
+													'player-artwork',
+													'player-more',
+													'player-track',
+													'player-lyrics',
+													'player-up-next'
+												].includes(s.id) && (s.minHeight ?? 0) <= 96
+										)}
+									class:flush-edge={r > 0 && flushRows[r] && (r === 1 || flushRows[r - 1])}
+								>
+									{@render editor?.rowControls?.(r)}
+									<div class="row-surface">
+										<div
+											class="player-row"
+											class:composed={row.length > 1}
+											data-part={r === 0 ? 'player-header-row' : 'player-row'}
+											data-layout-row={composing ? r : undefined}
+											data-player-row={composing && r > 0 ? r - 1 : undefined}
+											style:min-height={Math.max(0, ...row.map((s) => s.minHeight ?? 0)) + 'px'}
+											style:--row-gap={playerRowGap(row, r === 0)}
+											style:grid-template-columns={columns
+												.map(
+													(col) =>
+														`minmax(min(44px, calc(100% / ${columns.length})), ${col[0].width ?? 1}fr)`
+												)
+												.join(' ')}
+										>
+											{#each columns as column (column[0].id)}
+												{@const sizing = fieldSizing(row, column)}
+												<div
+													class="player-column"
+													class:single={column.length === 1}
+													data-player-column
+													style:grid-template-rows={column.length > 1 && hasArtwork(column)
+														? column
+																.map((field) =>
+																	field.id === 'player-artwork' ? 'minmax(0, 1fr)' : 'auto'
+																)
+																.join(' ')
+														: undefined}
+													style:--player-button-size={sizing.button + 'px'}
+													style:--player-face-size={sizing.face + 'px'}
+												>
+													{#each column as section (section.id)}
+														{@const c = row.indexOf(section)}
+														{@render field(section, r, c)}
+													{/each}
+												</div>
+											{/each}
+										</div>
 									</div>
-								</div>
-								{#if r === 0 && !composing}<PlayerHeader
-										readOnly={previewOnly}
-										{row}
-										{sections}
-										{queueOpen}
-										track={!!track}
-										playing={$store.playing}
-										onclose={oncollapse}
-										onqueue={ontogglequeue}
-										ontoggle={() => action(player.toggle)}
-									/>{/if}
-								{@render editor?.inspector?.(r)}
-							</svelte:element>
-						{/if}
-					{/each}
-				</div>
-			{/if}
-		</div>
+									{#if r === 0 && !composing}<PlayerHeader
+											readOnly={previewOnly}
+											{row}
+											{sections}
+											track={!!track}
+											playing={$store.playing}
+											onclose={oncollapse}
+											ontoggle={() => action(player.toggle)}
+										/>{/if}
+									{@render editor?.inspector?.(r)}
+								</svelte:element>
+							{/if}
+						{/each}
+					</div>
+				{/if}
+			</div>
+		{/if}
 		{#if libraryWindow?.problem}
 			<div role="status">
 				<p>{libraryWindow.problem}</p>
@@ -928,30 +981,22 @@
 		{#if queueOpen && track}
 			<div class="queue-tools">
 				{#if supportsUpNext && $store.autoplay !== undefined}
-					<button class="text-button" onclick={() => openSheet('suggestions')}
-						>{tr('Similar tracks', '似た曲')}</button
+					<button
+						class="player-control"
+						aria-haspopup="dialog"
+						onclick={() => openSheet('suggestions')}
 					>
+						<ListPlus size={19} /><span>{uiText('Find similar tracks')}</span>
+					</button>
 				{/if}
-				{#if !rows[0].some((s) => s.id === 'player-sleep')}<SleepTimer
-						queueControl
-						timer={$store.sleepTimer}
-					/>{/if}
 				<button
-					class="secondary player-control"
-					aria-label={uiText(shuffleLabel)}
+					class="player-control"
 					aria-pressed={$store.shuffled}
 					disabled={!canShuffle || pending}
 					onclick={() => edit(player.shuffleUpcoming)}
-					><PlayerActionFace
-						glyph={Shuffle}
-						size={19}
-						label={uiText(shuffleLabel)}
-						defaultLabel
-					/></button
 				>
-				<button class="text-button" aria-pressed={editing} onclick={() => (editing = !editing)}
-					>{editing ? uiText('Done') : uiText('Edit queue')}</button
-				>
+					<Shuffle size={19} /><span>{uiText(shuffleLabel)}</span>
+				</button>
 			</div>
 			{#if $store.autoplayProblem}
 				<div role="status">
@@ -1035,23 +1080,41 @@
 	</section>
 	{#if sheet && track && !editor}
 		<PlayerSheet
-			title={sheet === 'visualizer'
-				? tr('Playback visualizer', '再生ビジュアライザー')
-				: sheet === 'more'
-					? uiText('More actions')
-					: sheet === 'details'
-						? uiText('Track details')
-						: sheet === 'lyrics'
-							? uiText('Lyrics')
-							: sheet === 'suggestions'
-								? tr('Similar tracks', '似た曲')
-								: sheet === 'signal'
-									? tr('Signal path', '信号経路')
-									: uiText('Equalizer')}
+			title={sheet === 'artwork-choice'
+				? tr('Artwork visualizer', 'アートワークのビジュアライザー')
+				: sheet === 'visualizer'
+					? tr('Playback visualizer', '再生ビジュアライザー')
+					: sheet === 'more'
+						? uiText('More actions')
+						: sheet === 'sound-mix'
+							? uiText('Sound mix')
+							: sheet === 'details'
+								? uiText('Track details')
+								: sheet === 'lyrics'
+									? uiText('Lyrics')
+									: sheet === 'suggestions'
+										? tr('Similar tracks', '似た曲')
+										: sheet === 'signal'
+											? tr('Signal path', '信号経路')
+											: uiText('Equalizer')}
 			fullScreen={sheet === 'lyrics' || sheet === 'visualizer'}
 			onclose={() => (sheet = null)}
 		>
-			{#if sheet === 'visualizer'}<PlaybackLevels
+			{#if sheet === 'artwork-choice'}
+				<div class="viz-choices">
+					<button
+						aria-pressed={$artworkVisualizerStyle === 'none'}
+						onclick={() => chooseArtworkStyle('none')}>{uiText('None')}</button
+					>
+					{#each Object.entries(visualizerStyles) as [id, label] (id)}
+						<button
+							aria-pressed={$artworkVisualizerStyle === id}
+							onclick={() => chooseArtworkStyle(id as VisualizerStyle)}
+							>{tr(label[0], label[1])}</button
+						>
+					{/each}
+				</div>
+			{:else if sheet === 'visualizer'}<PlaybackLevels
 					visible={expanded && !queueOpen && !transient}
 					playing={$store.playing}
 				/>
@@ -1071,6 +1134,11 @@
 					quality={$store.quality}
 					delivery={$store.delivery}
 				/>
+			{:else if sheet === 'sound-mix'}{#key track.id}<SoundMix
+						{track}
+						{session}
+						ondone={() => (sheet = null)}
+					/>{/key}
 			{:else if sheet === 'equalizer'}<EqualizerSettings />
 			{:else if sheet === 'details'}{#key track.id}<TrackTools
 						{session}
@@ -1085,66 +1153,89 @@
 			{:else}
 				<div class="more-actions">
 					<div class="song-summary"><strong>{track.title}</strong><span>{track.artist}</span></div>
-					{#key track.id}<TrackTools
-							{session}
-							{track}
-							mode="actions"
-							fields={['player-favorite', 'player-playlist', 'player-download', 'player-rating']}
-						/>{/key}
+					{#if canSeedSoundMix(track)}<button
+							class="sheet-action"
+							onclick={() => openSheet('sound-mix')}><Shuffle />{uiText('Sound mix')}</button
+						>{/if}
 					<button class="sheet-action" onclick={() => openSheet('details')}
 						><Info />{uiText('Track details')}</button
 					>
-					<button class="sheet-action" aria-pressed={artworkVisualizer} onclick={toggleVisualizer}
-						><AudioLines />{tr('Playback visualizer', '再生ビジュアライザー')}</button
-					>
-					<button class="sheet-action" onclick={() => openSheet('signal')}
-						><AudioLines />{tr('Signal path', '信号経路')}</button
-					>
-					{#if track.artist && oncredit}<button
-							class="sheet-action"
-							onclick={(e) => visitCredit('artist', e.currentTarget)}
-							><UserRound />{uiText('Go to artist')}</button
-						>{/if}
-					{#if track.album && oncredit}<button
-							class="sheet-action"
-							onclick={(e) => visitCredit('album', e.currentTarget)}
-							><Disc3 />{uiText('Go to album')}</button
-						>{/if}
-					<SleepTimer timer={$store.sleepTimer} />
-					{#if Capacitor.getPlatform() !== 'ios'}<SoundSettings
-							speedOnly
-							rotary={sections.some((item) => item.rotary)}
-						/>{/if}
-					{#if Capacitor.isNativePlatform() && session.userId}
-						{#key JSON.stringify([session.serverUrl, session.userId, track.id])}
-							<SongTransitionSettings
-								serverUrl={session.serverUrl}
-								userId={session.userId}
-								trackId={track.id}
-							/>
-						{/key}
-					{/if}
-					{#if Capacitor.getPlatform() === 'android'}<button
-							class="sheet-action"
-							onclick={() => openSheet('equalizer')}
-							><SlidersHorizontal />{uiText('Equalizer')}</button
-						>{/if}
-					{#if onsettings}<button
+					<details class="menu-group">
+						<summary>{uiText('Library actions')}</summary>
+						<div class="menu-group-body">
+							{#key track.id}<TrackTools
+									{session}
+									{track}
+									mode="actions"
+									fields={[
+										'player-favorite',
+										'player-playlist',
+										'player-download',
+										'player-rating'
+									]}
+								/>{/key}{#if track.artist && oncredit}<button
+									class="sheet-action"
+									onclick={(e) => visitCredit('artist', e.currentTarget)}
+									><UserRound />{uiText('Go to artist')}</button
+								>{/if}
+							{#if track.album && oncredit}<button
+									class="sheet-action"
+									onclick={(e) => visitCredit('album', e.currentTarget)}
+									><Disc3 />{uiText('Go to album')}</button
+								>{/if}
+						</div>
+					</details>
+					<details class="menu-group">
+						<summary>{uiText('Playback options')}</summary>
+						<div class="menu-group-body">
+							<button
+								class="sheet-action"
+								aria-pressed={artworkVisualizer}
+								onclick={toggleVisualizer}
+								><AudioLines />{tr('Playback visualizer', '再生ビジュアライザー')}</button
+							>
+							<button class="sheet-action" onclick={() => openSheet('signal')}
+								><AudioLines />{tr('Signal path', '信号経路')}</button
+							>
+							<SleepTimer timer={$store.sleepTimer} />
+							{#if Capacitor.getPlatform() !== 'ios'}<SoundSettings
+									speedOnly
+									rotary={sections.some((item) => item.rotary)}
+								/>{/if}
+							{#if Capacitor.isNativePlatform() && session.userId}
+								{#key JSON.stringify([session.serverUrl, session.userId, track.id])}
+									<SongTransitionSettings
+										serverUrl={session.serverUrl}
+										userId={session.userId}
+										trackId={track.id}
+									/>
+								{/key}
+							{/if}
+							{#if Capacitor.getPlatform() === 'android'}<button
+									class="sheet-action"
+									onclick={() => openSheet('equalizer')}
+									><SlidersHorizontal />{uiText('Equalizer')}</button
+								>{/if}
+						</div>
+					</details>
+					<div class="menu-footer">
+						{#if onsettings}<button
+								class="sheet-action"
+								onclick={() => {
+									sheet = null;
+									onsettings?.();
+								}}><SlidersHorizontal />{uiText('Edit player layout')}</button
+							>{/if}
+						<button
 							class="sheet-action"
 							onclick={() => {
 								sheet = null;
-								onsettings?.();
-							}}><SlidersHorizontal />{uiText('Edit player layout')}</button
-						>{/if}
-					<button
-						class="sheet-action"
-						onclick={() => {
-							sheet = null;
-							oncollapse();
-						}}
-					>
-						<ChevronDown />{uiText('Close player')}
-					</button>
+								oncollapse();
+							}}
+						>
+							<ChevronDown />{uiText('Close player')}
+						</button>
+					</div>
 				</div>
 			{/if}
 		</PlayerSheet>
@@ -1243,11 +1334,9 @@
 	.performance .player-canvas.no-art {
 		align-content: start;
 	}
-	.performance.queue-page .player-frame,
 	.performance.empty-player .player-frame {
 		flex: none;
 	}
-	.performance.queue-page .player-canvas,
 	.performance.empty-player .player-canvas {
 		height: auto;
 	}
@@ -1261,7 +1350,20 @@
 	.performance.queue-page .queue.scrolled {
 		touch-action: pan-x pan-y pinch-zoom;
 	}
+	.queue-header {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		min-height: 48px;
+	}
+	.queue-header button {
+		min-width: 44px;
+		min-height: 44px;
+	}
 	.queue-heading {
+		flex: 1;
+		min-width: 0;
+		font-size: clamp(1.3rem, 5vw, 1.8rem);
 		margin: 0;
 		padding-block: 0.35rem;
 		touch-action: pinch-zoom;
@@ -1319,6 +1421,35 @@
 	.hero {
 		position: relative;
 	}
+	.art-choice-access {
+		position: absolute;
+		inset: auto auto 0.4rem 0.4rem;
+		z-index: 1;
+	}
+	.art-choice-access:not(:focus-visible) {
+		clip-path: inset(50%);
+		pointer-events: none;
+		width: 1px;
+		height: 1px;
+		min-height: 0;
+		padding: 0;
+	}
+	.viz-choices {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+		gap: 0.5rem;
+	}
+	.viz-choices button[aria-pressed='true'] {
+		color: var(--dn-action-content);
+		background: var(--dn-action);
+	}
+	.hero:not(.lyric-art) {
+		-webkit-touch-callout: none;
+		user-select: none;
+	}
+	.hero:not(.lyric-art) :global(img) {
+		-webkit-user-drag: none;
+	}
 	.hero:not(.lyric-art) {
 		border-radius: var(--radius) var(--radius) 0 0;
 		overflow: clip;
@@ -1343,6 +1474,33 @@
 	.more-actions {
 		display: grid;
 		gap: 0.45rem;
+	}
+	.menu-group {
+		border-block-start: 1px solid var(--line);
+	}
+	.menu-group > summary {
+		cursor: pointer;
+		padding: 0.8rem 0.45rem;
+		font-weight: 600;
+	}
+	.menu-group-body {
+		display: grid;
+		gap: 0.35rem;
+		padding: 0 0.25rem 0.55rem;
+	}
+	.menu-footer {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		gap: 0.5rem;
+		border-block-start: 1px solid var(--line);
+		padding-top: 0.45rem;
+	}
+	.menu-footer .sheet-action {
+		background: transparent;
+		border: 0;
+		box-shadow: none;
+		font-size: 0.85rem;
 	}
 	.song-summary {
 		display: grid;
@@ -1723,16 +1881,30 @@
 		list-style: none;
 		padding: 0;
 	}
-	.queue-tools,
 	.edit-tools,
 	.repeat {
 		display: flex;
 		align-items: center;
 	}
 	.queue-tools {
-		flex-wrap: wrap;
-		justify-content: space-between;
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(8rem, 100%), 1fr));
+		gap: 0.35rem;
+		border-block: 1px solid var(--line);
+	}
+	.queue-tools > button {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		min-height: 44px;
 		gap: 0.5rem;
+		padding: 0.4rem 0.3rem;
+	}
+	.queue-tools :global(svg) {
+		flex: none;
+	}
+	.queue-tools [aria-pressed='true'] {
+		color: var(--accent);
 	}
 	.repeat {
 		gap: 0.4rem;

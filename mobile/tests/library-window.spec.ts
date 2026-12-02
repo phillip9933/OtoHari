@@ -194,7 +194,7 @@ test('an Up Next pick from a future page preserves the full library and both occ
 			}
 		})
 	);
-	await button(page, 'Similar tracks').click();
+	await button(page, 'Find similar tracks').click();
 	await button(page, 'Add to Up Next · Picked early').click();
 	await button(page, 'Close Similar tracks').click();
 	await expect(queue.locator('strong').nth(1)).toHaveText('Picked early');

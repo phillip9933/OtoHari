@@ -253,6 +253,7 @@ test('airplane edits immediately qualify for a smart playlist and only the origi
 	await page.context().setOffline(true);
 	await button(page, 'Play all').click();
 	await button(page, 'More actions').click();
+	await page.getByText('Library actions', { exact: true }).click();
 	const actions = page.getByRole('dialog', { name: 'More actions', exact: true });
 	await actions.getByRole('button', { name: 'Remove track from favorites', exact: true }).click();
 	await actions.getByRole('button', { name: 'Rate 5 stars', exact: true }).click();

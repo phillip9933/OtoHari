@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { uiText } from '../i18n';
+	import { RefreshCw } from '@lucide/svelte';
 	import { onMount } from 'svelte';
 	import InlineChoice from '../controls/InlineChoice.svelte';
 	import { nativeOutput as player, type SonosRoom } from './native';
@@ -69,8 +70,19 @@
 	});
 </script>
 
-<h3>{uiText('Sonos rooms')}</h3>
-<div class="settings-panel" data-surface="panel">
+<section class="rooms">
+	<header>
+		<h3>{uiText('Sonos rooms')}</h3>
+		<button
+			class="refresh"
+			aria-label={uiText('Refresh rooms')}
+			title={uiText('Refresh rooms')}
+			disabled={busy}
+			onclick={() => run(read)}
+		>
+			<RefreshCw size={18} />
+		</button>
+	</header>
 	{#each rooms as room (room.id)}
 		<div class="room">
 			<strong>{room.name}</strong>
@@ -121,23 +133,43 @@
 	{/each}
 	{#if status}<p role="status">{status}</p>{/if}
 	{#if error}<p role="alert">{error}</p>{/if}
-	<button class="secondary" disabled={busy} onclick={() => run(read)}
-		>{busy ? uiText('Updating rooms…') : uiText('Refresh rooms')}</button
-	>
-</div>
+	{#if busy}<p role="status">{uiText('Updating rooms…')}</p>{/if}
+</section>
 
 <style>
+	.rooms {
+		padding: 0.35rem 0.8rem 0.75rem;
+		border-top: 1px solid var(--line);
+	}
+	header {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+	}
+	.refresh {
+		display: grid;
+		place-items: center;
+		width: 44px;
+		height: 44px;
+		padding: 0;
+	}
+	.room button {
+		min-height: 44px;
+		padding-inline: 1rem;
+		justify-self: start;
+	}
 	h3 {
-		margin: 0.75rem 0 0;
+		margin: 0;
 		color: var(--heading, var(--text));
 		font-size: 1.12rem;
 	}
 	.room {
 		display: grid;
-		gap: 0.45rem;
+		gap: 0.6rem;
 	}
 	.room + .room {
-		border-top: 1px solid var(--border);
+		margin-top: 0.9rem;
+		border-top: 1px solid var(--line);
 		padding-top: 0.75rem;
 	}
 	p {
@@ -150,5 +182,6 @@
 	input[type='range'] {
 		display: block;
 		width: 100%;
+		min-height: 44px;
 	}
 </style>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { buttonFeedback } from './buttonStyle';
 	import { Play, Pause, CirclePause, SquarePause } from '@lucide/svelte';
 	import type { Section } from '../boards/layout';
 	import { gridIconSize } from './grid';
@@ -56,8 +57,8 @@
 	let face: HTMLSpanElement | undefined = $state();
 	$effect(() => {
 		const button = face?.closest('button');
-		const strength = section?.buttonHaptics ?? 'soft';
-		if (!button || style === 'outline' || strength === 'off') return;
+		const strength = buttonFeedback(section);
+		if (!button || strength === 'off') return;
 		function pressed() {
 			if (!button?.closest('[inert]')) deckFeedback(strength, 'key');
 		}

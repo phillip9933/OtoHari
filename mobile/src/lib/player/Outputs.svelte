@@ -10,6 +10,7 @@
 		Eye,
 		EyeOff,
 		RefreshCw,
+		Settings2,
 		Smartphone,
 		Speaker as SpeakerIcon
 	} from '@lucide/svelte';
@@ -35,6 +36,7 @@
 		breadcrumb?: string;
 		section?: Section;
 	} = $props();
+	const extrasId = $props.id();
 	const android = Capacitor.getPlatform() === 'android';
 	const ios = Capacitor.getPlatform() === 'ios';
 	let open = $state(false),
@@ -289,23 +291,34 @@
 					</ul>{/if}
 			{/if}
 			{#if !output?.destination || speakers.some((s) => s.sonos)}
-				<button class="disclosure" aria-expanded={advanced} onclick={() => (advanced = !advanced)}
-					><ChevronRight size={17} />{uiText('More output options')}</button
+				<button
+					class="disclosure"
+					aria-controls={advanced ? extrasId : undefined}
+					aria-expanded={advanced}
+					onclick={() => (advanced = !advanced)}
+					><Settings2 size={18} /><span>{uiText('More output options')}</span><ChevronRight
+						size={16}
+						class="arrow"
+					/></button
 				>
 				{#if advanced}
-					<div class="extras">
-						{#if speakers.some((s) => s.sonos)}<SonosControls />{/if}
+					<div class="extras" id={extrasId}>
 						{#if !output?.destination}
 							<button
-								class="secondary"
+								class="output-option"
 								disabled={choosing || searching || !output}
 								onclick={() => route(() => player.googleCast())}
-								>{uiText('Choose Google Cast device')}</button
+								><Cast size={19} /><span>{uiText('Choose Google Cast device')}</span><ChevronRight
+									size={16}
+								/></button
 							>
-							<button class="secondary" disabled={choosing} onclick={mirror}
-								>{uiText('Open Cast settings')}</button
+							<button class="output-option" disabled={choosing} onclick={mirror}
+								><Settings2 size={19} /><span>{uiText('Open Cast settings')}</span><ChevronRight
+									size={16}
+								/></button
 							>
 						{/if}
+						{#if speakers.some((s) => s.sonos)}<SonosControls />{/if}
 					</div>
 				{/if}
 			{/if}
@@ -341,6 +354,7 @@
 	}
 	.route,
 	.tool,
+	.output-option,
 	.disclosure {
 		color: inherit;
 		background: transparent;
@@ -384,12 +398,33 @@
 		flex: none;
 		padding: 0;
 	}
-	.disclosure {
+	.disclosure,
+	.output-option {
 		display: flex;
-		min-height: 44px;
 		align-items: center;
-		gap: 0.6rem;
+		gap: 0.75rem;
+		width: 100%;
+		min-height: 48px;
+		padding: 0.65rem 0.8rem;
+		text-align: start;
+	}
+	.disclosure {
 		color: var(--muted);
+	}
+	.disclosure span,
+	.output-option span {
+		flex: 1;
+		overflow-wrap: anywhere;
+	}
+	.disclosure :global(svg),
+	.output-option :global(svg) {
+		flex: none;
+	}
+	.disclosure[aria-expanded='true'] :global(.arrow) {
+		transform: rotate(90deg);
+	}
+	.output-option + .output-option {
+		border-top: 1px solid var(--line);
 	}
 	.hint {
 		font-size: 0.85rem;
@@ -400,6 +435,9 @@
 	}
 	.extras {
 		display: grid;
-		gap: 0.45rem;
+		min-width: 0;
+		padding: 0 0.35rem 0.4rem;
+		background: var(--surface);
+		border-radius: var(--radius);
 	}
 </style>

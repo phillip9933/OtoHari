@@ -265,6 +265,8 @@ test('a long scrolling and selecting session mounts a bounded number of track ro
 	await button(page, 'Show play queue').click();
 	await expect(page.locator('[data-part=play-queue] strong')).toContainText(['Track 02385']);
 	const loadedPages = s.requests.filter((u) => u.searchParams.get('limit') === '30').length;
+	await button(page, 'Hide play queue').click();
+	await button(page, 'More actions').click();
 	await button(page, 'Close player').click();
 	await expect(button(page, 'Play Track 02385')).toBeFocused();
 	expect(Math.abs((await main.evaluate((m) => m.scrollTop)) - offset)).toBeLessThan(5);
