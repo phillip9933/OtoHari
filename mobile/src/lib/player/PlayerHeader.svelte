@@ -32,7 +32,10 @@
 		track &&
 			!queueOpen &&
 			!sections.some(
-				(s) => ['player-toggle', 'player-transport'].includes(s.id) && s.placement !== 'hidden'
+				(s) =>
+					['player-toggle', 'player-transport', playing ? 'player-pause' : 'player-play'].includes(
+						s.id
+					) && s.placement !== 'hidden'
 			)
 	);
 </script>

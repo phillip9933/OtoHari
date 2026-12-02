@@ -4,7 +4,6 @@
 	import { onMount } from 'svelte';
 	import InlineChoice from '../controls/InlineChoice.svelte';
 	import WebPaletteImport from './WebPaletteImport.svelte';
-	import PlayerLookSettings from '../player/PlayerLookSettings.svelte';
 	import { Check } from '@lucide/svelte';
 	import type { Session } from '../connection';
 	import {
@@ -191,7 +190,6 @@
 			</button>
 		{/each}
 	</div>
-	{#if session}<PlayerLookSettings />{/if}
 	<label id="theme-artwork" class="artwork-setting">
 		<span>{uiText('Album artwork colors')}</span>
 		<InlineChoice selected={$artworkColorScope} label={uiText('Album artwork colors')}

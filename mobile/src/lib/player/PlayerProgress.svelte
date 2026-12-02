@@ -117,6 +117,7 @@
 		{#if rotary}
 			{#key identity}
 				<RotaryControl
+					haptics={sample ? 'off' : (section?.buttonHaptics ?? 'soft')}
 					label={tr('Seek dial', '再生位置ダイヤル')}
 					description={stamp(now) + ' / ' + stamp(duration)}
 					max={duration}

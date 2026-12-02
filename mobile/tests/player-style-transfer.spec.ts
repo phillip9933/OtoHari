@@ -67,6 +67,29 @@ test('versioned player layout JSON round trips supported options and rejects mal
 	expect(() => importPlayerStyle('界'.repeat(25000))).toThrow(/64 KiB/);
 });
 
+test('artwork treatments and individual playback keys survive a portable layout round trip', () => {
+	const fields: Section[] = [
+		{ id: 'player-artwork', artworkStyle: 'turntable', artworkFinish: 'silver' },
+		{ id: 'player-play', buttonStyle: 'deck', buttonHaptics: 'off' },
+		{ id: 'player-pause', buttonStyle: 'round', buttonHaptics: 'firm' },
+		{ id: 'player-seek', rotary: true }
+	].map(
+		(item, y) => ({ ...item, title: '', preview: true, grid: { x: 0, y, w: 5, h: 1 } }) as Section
+	);
+	const file = JSON.parse(exportPlayerStyle(fields));
+	expect(importPlayerStyle(JSON.stringify(file))).toEqual(fields);
+	for (const option of [
+		'artworkStyle',
+		'artworkFinish',
+		'buttonStyle',
+		'buttonHaptics',
+		'rotary'
+	]) {
+		const sections = [{ ...fields[0], [option]: 'unknown' }];
+		expect(() => importPlayerStyle(JSON.stringify({ ...file, sections }))).toThrow(option);
+	}
+});
+
 test('fixed grid JSON keeps positions and icon sizing and rejects overlaps or invalid coordinates', () => {
 	const tiles: Section[] = [
 		{ ...layout[0], grid: { x: 0, y: 2, w: 6, h: 3 } },
