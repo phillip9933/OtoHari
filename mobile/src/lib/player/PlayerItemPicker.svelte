@@ -7,6 +7,7 @@
 		Cast,
 		Check,
 		ChevronDown,
+		CirclePlay,
 		Clock,
 		Disc3,
 		Download,
@@ -46,6 +47,7 @@
 		choose: (id: string) => void;
 		hasSpace: boolean;
 	} = $props();
+	const placedDescription = $props.id();
 	const categories = ['Playback', 'Display', 'Actions'] as const;
 	type Category = (typeof categories)[number];
 	let category = $state<Category>('Playback');
@@ -53,7 +55,7 @@
 	const catalog: Record<string, [Category, typeof Play]> = {
 		play: ['Playback', Play],
 		pause: ['Playback', Pause],
-		toggle: ['Playback', Play],
+		toggle: ['Playback', CirclePlay],
 		previous: ['Playback', SkipBack],
 		next: ['Playback', SkipForward],
 		shuffle: ['Playback', Shuffle],
@@ -104,6 +106,7 @@
 </script>
 
 <div class="picker">
+	<span hidden id={placedDescription}>{uiText('On grid')}</span>
 	<label class="search"
 		><Search size={17} aria-hidden="true" /><input
 			type="search"
@@ -126,10 +129,15 @@
 	<div class="results">
 		{#each results as option (option.id)}
 			{@const placed = !isPlayerText(option.id) && items.some((item) => item.id === option.id)}
-			<button class="tile" disabled={!hasSpace && !placed} onclick={() => choose(option.id)}>
+			<button
+				class="tile"
+				disabled={!hasSpace && !placed}
+				aria-describedby={placed ? placedDescription : undefined}
+				onclick={() => choose(option.id)}
+			>
 				<option.icon size={21} aria-hidden="true" />
 				<span>{uiText(option.label)}</span>
-				{#if placed}<Check class="placed" size={13} aria-label={uiText('On grid')} />{/if}
+				{#if placed}<Check class="placed" size={13} aria-hidden="true" />{/if}
 			</button>
 		{:else}<p>{uiText('No matching features.')}</p>{/each}
 	</div>
