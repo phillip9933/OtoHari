@@ -280,6 +280,14 @@ test('the quick sheets add individual playback controls and save their styling',
 	]);
 	const d = await inspect(page, 'Play or pause');
 	await expect(d.getByRole('button', { name: 'Remove item' })).toBeInViewport();
+	const removeBounds = (await d.getByRole('button', { name: 'Remove item' }).boundingBox())!;
+	const doneBounds = (await d.getByRole('button', { name: 'Done', exact: true }).boundingBox())!;
+	expect(doneBounds.x - removeBounds.x - removeBounds.width).toBeGreaterThanOrEqual(24);
+	await expect(d.getByLabel('Section title')).toHaveCount(0);
+	await d.locator('summary').filter({ hasText: 'Button style' }).click();
+	const feedback = d.getByRole('combobox', { name: 'Haptic feedback' });
+	await expect(feedback).toHaveAttribute('data-value', 'off');
+	await chooseOption(feedback, 'firm');
 	await expect(d.getByRole('button', { name: 'Place another item underneath' })).toHaveCount(0);
 	await expect(d.getByLabel('Padding', { exact: true })).toBeHidden();
 	await d.locator('summary').filter({ hasText: 'Spacing and alignment' }).click();
@@ -308,6 +316,7 @@ test('the quick sheets add individual playback controls and save their styling',
 	);
 	expect(saved.find((s) => s.id === 'player-toggle')).toMatchObject({
 		padding: 3,
+		buttonHaptics: 'firm',
 		showLabel: true,
 		labelName: 'Listen',
 		labelPosition: 'above',

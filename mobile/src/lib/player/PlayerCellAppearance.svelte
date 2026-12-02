@@ -1,15 +1,17 @@
 <script lang="ts">
 	import { uiText, tr } from '../i18n';
 	import { CassetteTape, Disc3, DiscAlbum, Image, Play } from '@lucide/svelte';
-	import { supportsButtonStyle } from './buttonStyle';
+	import { buttonFeedback, supportsButtonStyle } from './buttonStyle';
 	import InlineChoice from '../controls/InlineChoice.svelte';
 	import type { Section } from '../boards/layout';
 	import { gridIconSize } from './grid';
 	import { defaultFieldLabel, supportsPlayerLines, isPlayerMetadata } from './layout';
 	let { field, change }: { field: Section; change: (patch: Partial<Section>) => void } = $props();
 	const horizontal = $derived(field.align ?? (isPlayerMetadata(field.id) ? 'start' : 'center'));
-	const labelShown = $derived(field.showLabel ?? defaultFieldLabel(field));
+	const labelShown = $derived(!!field.title || (field.showLabel ?? defaultFieldLabel(field)));
+	const labelName = $derived(field.labelName?.trim() || field.title);
 	const hasIcon = $derived(supportsButtonStyle(field.id));
+	const feedback = $derived(hasIcon ? buttonFeedback(field) : (field.buttonHaptics ?? 'soft'));
 	const artwork = [
 		['cover', 'Album cover', Image],
 		['cassette', 'Cassette deck', CassetteTape],
@@ -32,9 +34,9 @@
 	<div class="styles">
 		<label
 			>{uiText('Haptic feedback')}
-			<InlineChoice label={uiText('Haptic feedback')} selected={field.buttonHaptics ?? 'soft'}>
+			<InlineChoice label={uiText('Haptic feedback')} selected={feedback}>
 				<select
-					value={field.buttonHaptics ?? 'soft'}
+					value={feedback}
 					onchange={(e) =>
 						change({ buttonHaptics: e.currentTarget.value as Section['buttonHaptics'] })}
 				>
@@ -99,9 +101,7 @@
 				</button>
 			{/each}
 		</div>
-		{#if field.buttonStyle && field.buttonStyle !== 'outline'}
-			{@render haptics()}
-		{/if}
+		{@render haptics()}
 	</details>
 {/if}
 {#if hasIcon}
@@ -200,7 +200,8 @@
 				label={uiText('Label')}
 				><select
 					value={labelShown ? 'show' : 'hidden'}
-					onchange={(e) => change({ showLabel: e.currentTarget.value === 'show' })}
+					onchange={(e) =>
+						change({ showLabel: e.currentTarget.value === 'show', labelName, title: '' })}
 					><option value="hidden">{uiText('Hidden')}</option><option value="show"
 						>{uiText('Show')}</option
 					></select
@@ -211,9 +212,9 @@
 			<label
 				>{uiText('Label name')}<input
 					maxlength="64"
-					value={field.labelName ?? ''}
+					value={field.labelName ?? field.title}
 					placeholder={uiText('Field name')}
-					oninput={(e) => change({ labelName: e.currentTarget.value })}
+					oninput={(e) => change({ labelName: e.currentTarget.value, showLabel: true, title: '' })}
 				/></label
 			>
 			<label
@@ -221,7 +222,12 @@
 					><select
 						value={field.labelPosition ?? 'below'}
 						onchange={(e) =>
-							change({ labelPosition: e.currentTarget.value as Section['labelPosition'] })}
+							change({
+								labelPosition: e.currentTarget.value as Section['labelPosition'],
+								labelName,
+								showLabel: true,
+								title: ''
+							})}
 						><option value="above">{uiText('Above')}</option><option value="below"
 							>{uiText('Below')}</option
 						></select

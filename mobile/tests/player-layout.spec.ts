@@ -179,6 +179,7 @@ test('signal path shows the library source separately from the observed stream, 
 	});
 	await play(page);
 	await page.getByRole('button', { name: 'More actions', exact: true }).click();
+	await page.getByText('Playback options', { exact: true }).click();
 	await page.getByRole('button', { name: 'Signal path', exact: true }).click();
 	const signal = page.getByRole('dialog', { name: 'Signal path' });
 	await expect(
@@ -195,7 +196,7 @@ test('signal path shows the library source separately from the observed stream, 
 	await signal.getByRole('button', { name: 'Close Signal path' }).click();
 	await page.getByRole('button', { name: 'Show play queue' }).click();
 	expect(plans).toBe(0);
-	await page.getByRole('button', { name: 'Similar tracks' }).click();
+	await page.getByRole('button', { name: 'Find similar tracks' }).click();
 	const preview = page.getByRole('dialog', { name: 'Similar tracks' });
 	await preview.getByRole('button', { name: 'Add to Up Next · New music' }).click();
 	await expect(preview.getByRole('status')).toContainText('New music');
@@ -340,21 +341,24 @@ for (const [surface, palette] of [
 			await page.setViewportSize({ width: 320, height: 720 });
 			await live.getByRole('button', { name: 'Show play queue' }).click();
 			const toolbar = live.locator('.queue-tools');
-			await expect(toolbar.getByRole('button', { name: 'Edit queue' })).toBeVisible();
+			await expect(live.getByRole('button', { name: 'Edit queue' })).toBeVisible();
+			for (const name of [
+				'Sleep timer',
+				'Cast and audio output',
+				'Edit player',
+				'Show play queue'
+			]) {
+				await expect(live.getByRole('button', { name, exact: true })).toHaveCount(0);
+			}
 			await checkIcons(live);
-			for (const name of ['Sleep timer', 'Shuffle upcoming']) {
-				const button = toolbar.getByRole('button', { name, exact: true });
-				const label = button.locator('.caption');
-				await expect(label).toHaveText(name);
+			for (const button of await toolbar.getByRole('button').all()) {
 				const target = (await button.boundingBox())!;
 				const icon = (await button.locator('svg').boundingBox())!;
-				const caption = (await label.boundingBox())!;
+				const caption = (await button.locator('span').boundingBox())!;
 				expect(Math.min(target.width, target.height)).toBeGreaterThanOrEqual(44);
-				expect(Math.abs(icon.x + icon.width / 2 - caption.x - caption.width / 2)).toBeLessThan(1);
-				expect(caption.y).toBeGreaterThanOrEqual(icon.y + icon.height);
-				expect(caption.height).toBeLessThanOrEqual(
-					await label.evaluate((el) => parseFloat(getComputedStyle(el).lineHeight) + 1)
-				);
+				expect(caption.x).toBeGreaterThanOrEqual(icon.x + icon.width);
+				expect(Math.abs(icon.y + icon.height / 2 - caption.y - caption.height / 2)).toBeLessThan(1);
+				expect(target.x + target.width).toBeLessThanOrEqual(320);
 			}
 			const shuffle = toolbar.getByRole('button', { name: 'Shuffle upcoming' });
 			await shuffle.click();
@@ -362,9 +366,6 @@ for (const [surface, palette] of [
 				'aria-pressed',
 				'true'
 			);
-			await toolbar.getByRole('button', { name: 'Sleep timer' }).click();
-			await expect(page.getByRole('dialog', { name: 'Sleep timer' })).toBeVisible();
-			await page.keyboard.press('Escape');
 			await live.getByRole('button', { name: 'Hide play queue' }).click();
 			await expect(lyrics).toBeVisible();
 			await page.setViewportSize({ width: 390, height: 844 });
@@ -452,7 +453,8 @@ test('the queue editor restores the album order and saves similar music for the 
 	await expect(autoplay).not.toBeChecked();
 	await autoplay.check();
 	await expect(autoplay).toBeChecked();
-	await page.getByRole('button', { name: 'Close player', exact: true }).click();
+	await page.getByRole('button', { name: 'Hide play queue', exact: true }).click();
+	await closeThroughMore(page);
 	await page.getByRole('button', { name: 'Settings', exact: true }).click();
 	await expect(autoplay).toHaveCount(0);
 	await page.getByRole('button', { name: 'Play queue', exact: true }).click();
@@ -528,13 +530,14 @@ test('a listener saves, cancels and restores the Now Playing grid independently 
 	await removeField(page, 'Artwork');
 	await removeField(page, 'Artist');
 	await customize(page, 'Track title');
-	await openItemGroup(page, 'Item options');
-	await page.getByLabel('Section title').fill('On the turntable');
+	await openItemGroup(page, 'Label');
+	await chooseOption(page.getByRole('combobox', { name: 'Label', exact: true }), 'show');
+	await page.getByLabel('Label name').fill('On the turntable');
 	await button('Done').click();
 	await addFeature(page, 'Up next');
 	await button('Save layout').click();
 	await expect(player.locator('[data-section-id=player-up-next]')).toBeVisible();
-	await expect(player.getByRole('heading', { name: 'On the turntable' })).toBeVisible();
+	await expect(player.getByText('On the turntable', { exact: true })).toBeVisible();
 	await expect(player.getByText('Railway', { exact: true })).toHaveCount(0);
 	await expect(art).toHaveCount(0);
 	await openEditor(page);
@@ -547,12 +550,12 @@ test('a listener saves, cancels and restores the Now Playing grid independently 
 	await play(page, 'alex', otherServer);
 	await expect(art).toBeVisible();
 	await play(page, 'alex');
-	await expect(player.getByRole('heading', { name: 'On the turntable' })).toBeVisible();
+	await expect(player.getByText('On the turntable', { exact: true })).toBeVisible();
 	await openEditor(page);
 	await button('Restore default layout').click();
 	await button('Save layout').click();
 	await expect(art).toBeVisible();
-	await expect(player.getByRole('heading', { name: 'On the turntable' })).toHaveCount(0);
+	await expect(player.getByText('On the turntable', { exact: true })).toHaveCount(0);
 });
 
 test('clearing the grid keeps playback and queue reachable and the listener can restore the layout', async ({
@@ -574,7 +577,7 @@ test('clearing the grid keeps playback and queue reachable and the listener can 
 	await player.getByRole('button', { name: 'Show play queue' }).click();
 	await expect(player.getByRole('heading', { name: 'Play queue' })).toBeVisible();
 	await player.getByRole('button', { name: 'Hide play queue' }).click();
-	await openEditor(page);
+	await player.getByRole('button', { name: 'Player settings' }).click();
 	await editorButton(page, 'Restore default layout').click();
 	await editorButton(page, 'Save layout').click();
 	await expect(player.locator('[data-section-id=player-artwork]')).toBeVisible();
@@ -596,6 +599,7 @@ test('current track tools rate, favorite and inspect DN audio and save songs whi
 	await page.getByRole('button', { name: 'Close Track details' }).click();
 	await page.getByRole('button', { name: 'More actions', exact: true }).click();
 	const actions = page.getByRole('dialog', { name: 'More actions' });
+	await actions.getByText('Library actions', { exact: true }).click();
 	await actions.getByRole('button', { name: 'Favorite track', exact: true }).click();
 	await expect(actions.getByRole('button', { name: 'Remove track from favorites' })).toBeVisible();
 	await actions.getByRole('button', { name: 'Rate 4 stars' }).click();
@@ -614,6 +618,7 @@ test('current track tools rate, favorite and inspect DN audio and save songs whi
 	await expect(page.getByRole('slider', { name: 'Playback position' })).toHaveValue('32');
 	expect(calls.lookups).toEqual(['Night Train', 'Night Train', 'Night Train']);
 	await page.getByRole('button', { name: 'More actions', exact: true }).click();
+	await page.getByText('Library actions', { exact: true }).click();
 	await page.getByRole('button', { name: 'Add to playlist', exact: true }).click();
 	let dialog = page.getByRole('dialog').last();
 	await dialog.getByRole('button', { name: 'Add track', exact: true }).click();
@@ -1107,6 +1112,13 @@ for (const artwork of [true, false]) {
 			}
 			await chooseOption(style, 'radial');
 			await expect(panel.getByRole('img', { name: 'Radial spectrum' })).toBeVisible();
+			for (const [value, label] of [
+				['aurora', 'Aurora ribbons'],
+				['prism', 'Prism bloom']
+			]) {
+				await chooseOption(style, value);
+				await expect(panel.getByRole('img', { name: label })).toBeVisible();
+			}
 			await chooseOption(style, 'history');
 			await expect(panel.getByRole('img', { name: 'Level history' })).toBeVisible();
 			await panel
@@ -1118,6 +1130,7 @@ for (const artwork of [true, false]) {
 				.toBe('false');
 			if (artwork) {
 				await scope.getByRole('button', { name: 'More actions' }).click();
+				await page.getByText('Playback options', { exact: true }).click();
 				await page
 					.getByRole('dialog', { name: 'More actions' })
 					.getByRole('button', { name: 'Playback visualizer' })
@@ -1141,6 +1154,46 @@ for (const artwork of [true, false]) {
 		}
 	);
 }
+
+test('holding artwork selects a visualizer, taps toggle it and None disables artwork taps', async ({
+	page
+}) => {
+	await fixture(page);
+	await play(page);
+	const live = page.locator('[data-part=now-playing]');
+	const art = live.locator('[data-section-id=player-artwork] .hero');
+	const mode = art.locator('[data-visualizer]');
+	const touch = await page.context().newCDPSession(page);
+	async function gesture(hold: boolean) {
+		const box = (await art.boundingBox())!;
+		const point = { x: box.x + box.width / 2, y: box.y + box.height / 3 };
+		await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+		if (hold) {
+			// Android can cancel Pointer Events during its long-click recognition without lifting the finger.
+			await art.dispatchEvent('pointercancel', { pointerType: 'touch', isPrimary: true });
+			await expect(page.getByRole('dialog', { name: 'Artwork visualizer' })).toBeVisible();
+		}
+		await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+	}
+	await gesture(false);
+	await expect(mode).toHaveCount(0);
+	await gesture(true);
+	const sheet = page.getByRole('dialog', { name: 'Artwork visualizer' });
+	await sheet.getByRole('button', { name: 'Prism bloom' }).tap();
+	await expect(mode).toHaveAttribute('data-visualizer', 'prism');
+	await gesture(false);
+	await expect(mode).toHaveCount(0);
+	await gesture(false);
+	await expect(mode).toHaveAttribute('data-visualizer', 'prism');
+	await gesture(true);
+	await sheet.getByRole('button', { name: 'None', exact: true }).tap();
+	await gesture(false);
+	await expect(mode).toHaveCount(0);
+	expect(await page.evaluate(() => localStorage.getItem('otohari.player.visualizer-mode'))).toBe(
+		'none'
+	);
+	await touch.detach();
+});
 
 test('the waveform measures the playing file and its time labels can be chosen independently', async ({
 	page
@@ -1338,15 +1391,16 @@ test('a clean grid preview preserves the draft, editor scroll and keyboard focus
 	const editor = page.locator('[data-part=layout-editor]');
 	const preview = b('Preview current draft');
 	await customize(page, 'Track title');
-	await openItemGroup(page, 'Item options');
-	await page.getByLabel('Section title').fill('Draft sleeve');
+	await openItemGroup(page, 'Label');
+	await chooseOption(page.getByRole('combobox', { name: 'Label', exact: true }), 'show');
+	await page.getByLabel('Label name').fill('Draft sleeve');
 	await b('Done').click();
 	const scroll = await page.locator('main').evaluate((el) => el.scrollTop);
 	await preview.tap();
 	const sample = page.locator('[data-part=draft-player]');
 	const back = b('Back to editing');
 	await expect(back).toBeFocused();
-	await expect(sample.getByRole('heading', { name: 'Draft sleeve' })).toBeVisible();
+	await expect(sample.getByText('Draft sleeve', { exact: true })).toBeVisible();
 	await expect(sample.getByRole('heading', { name: 'Track Title' })).toBeVisible();
 	await expect(sample.getByRole('img', { name: 'Album artwork' })).toBeVisible();
 	await expect(
@@ -1373,14 +1427,14 @@ test('a clean grid preview preserves the draft, editor scroll and keyboard focus
 		)
 	).toBe(false);
 	await expect(preview).toBeFocused();
-	await customize(page, 'Draft sleeve');
-	await openItemGroup(page, 'Item options');
-	await expect(page.getByLabel('Section title')).toHaveValue('Draft sleeve');
+	await customize(page, 'Track title');
+	await openItemGroup(page, 'Label');
+	await expect(page.getByLabel('Label name')).toHaveValue('Draft sleeve');
 	await b('Done').click();
 	expect(await saved()).toBe(original);
 	await b('Cancel').click();
 	await expect(live.getByRole('heading', { name: 'Night Train' })).toBeVisible();
-	await expect(live.getByRole('heading', { name: 'Draft sleeve' })).toHaveCount(0);
+	await expect(live.getByText('Draft sleeve', { exact: true })).toHaveCount(0);
 	await expect(
 		live
 			.locator('[data-section-id=player-toggle]')
@@ -1814,7 +1868,7 @@ test('pulling directly on player controls follows every held position without ac
 			await expect.poll(() => screenTop(queue)).toBeCloseTo(height - dy, 0);
 			await expect.poll(() => screenTop(player)).toBeCloseTo(-dy, 0);
 			await expect
-				.poll(() => screenTop(queue.locator('h1.queue-heading')))
+				.poll(() => screenTop(queue.locator('.queue-header')))
 				.toBeCloseTo(height - dy, 0);
 		}
 		await touch.cancel();

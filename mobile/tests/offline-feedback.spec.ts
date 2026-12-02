@@ -1,4 +1,4 @@
-import { chooseOption } from './fixtures/inlineChoice';
+import { favoriteRule, ratingRule } from './fixtures/playlistRules';
 import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { emptyBoardRead } from './fixtures/emptyBoardRead';
@@ -187,8 +187,8 @@ async function smartList(page: Page, create = false) {
 			.click();
 		const dialog = page.getByRole('dialog');
 		await dialog.getByLabel('Playlist name').fill('Loved five stars');
-		await dialog.getByLabel('Favorites only').check();
-		await chooseOption(dialog.getByLabel('Playlist rating', { exact: true }), '5');
+		await favoriteRule(dialog);
+		await ratingRule(dialog, 5, true);
 		await dialog.getByRole('button', { name: 'Create smart playlist', exact: true }).click();
 	}
 	await button(page, 'Loved five stars').click();
@@ -253,6 +253,7 @@ test('airplane edits immediately qualify for a smart playlist and only the origi
 	await page.context().setOffline(true);
 	await button(page, 'Play all').click();
 	await button(page, 'More actions').click();
+	await page.getByText('Library actions', { exact: true }).click();
 	const actions = page.getByRole('dialog', { name: 'More actions', exact: true });
 	await actions.getByRole('button', { name: 'Remove track from favorites', exact: true }).click();
 	await actions.getByRole('button', { name: 'Rate 5 stars', exact: true }).click();

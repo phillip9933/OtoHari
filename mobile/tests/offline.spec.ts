@@ -269,6 +269,7 @@ for (const retained of ['cached', 'automatic'] as const) {
 			expect(env.streams()).toBe(1);
 			await env.disconnect();
 			await button('More actions').click();
+			await page.getByText('Library actions', { exact: true }).click();
 			await button(retained === 'cached' ? 'Keep cached track' : 'Keep automatic download').click();
 			await expect(button('Manage track download')).toHaveText('Downloaded');
 			await button('Manage track download').click();
@@ -673,6 +674,7 @@ test('iPhone signal path labels the audio session separately from the hi-res str
 	);
 	await page.getByRole('button', { name: 'Open player for Held over' }).click();
 	await page.getByRole('button', { name: 'More actions', exact: true }).click();
+	await page.getByText('Playback options', { exact: true }).click();
 	await page.getByRole('button', { name: 'Signal path', exact: true }).click();
 	const dialog = page.getByRole('dialog', { name: 'Signal path' });
 	await expect(dialog.getByText('ALAC · 96 kHz · 24-bit', { exact: true })).toBeVisible();

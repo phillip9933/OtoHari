@@ -832,6 +832,7 @@ test('queued Android downloads survive navigation and expose waiting, retry and 
 	await expect(queue).toHaveCount(0);
 	await button('Open player for Night service').click();
 	await page.getByRole('button', { name: 'More actions', exact: true }).click();
+	await page.getByText('Library actions', { exact: true }).click();
 	await button('Queue for download').click();
 	await expect(
 		page.getByRole('status').filter({ hasText: '1 song queued for download.' })
@@ -933,6 +934,23 @@ test('an Android listener refreshes, hides and selects speakers in one output li
 	const chromecast = sheet.getByRole('button', { name: /^Fixture Chromecast/i });
 	const refresh = sheet.getByRole('button', { name: 'Refresh speakers' });
 	const hidden = sheet.getByText(/Hidden speakers/i);
+	const advanced = sheet.getByRole('button', { name: 'More output options' });
+	const chooser = sheet.getByRole('button', { name: 'Choose Google Cast device' });
+	const settings = sheet.getByRole('button', { name: 'Open Cast settings' });
+	await expect(chooser).toHaveCount(0);
+	await page.setViewportSize({ width: 320, height: 720 });
+	await advanced.click();
+	await expect(advanced).toHaveAttribute('aria-expanded', 'true');
+	await expect(chooser).toBeEnabled();
+	const chooserBox = (await chooser.boundingBox())!;
+	const settingsBox = (await settings.boundingBox())!;
+	expect(chooserBox.height).toBeGreaterThanOrEqual(48);
+	expect(settingsBox.height).toBeGreaterThanOrEqual(48);
+	expect(settingsBox.y).toBeGreaterThanOrEqual(chooserBox.y + chooserBox.height - 1);
+	expect(settingsBox.x).toEqual(chooserBox.x);
+	expect(settingsBox.x + settingsBox.width).toBeLessThanOrEqual(320);
+	await advanced.click();
+	await expect(settings).toHaveCount(0);
 	await expect(local).toHaveAttribute('aria-pressed', 'true');
 	await expect(receiver).toBeVisible();
 	await expect(chromecast).toBeVisible();
@@ -1065,10 +1083,12 @@ test.describe('iPhone integration', () => {
 		await button('Sound').click();
 		await expect(page.getByRole('heading', { name: 'Frequency bands' })).toBeVisible();
 		await button('Back').click();
+		await button('Play queue').click();
 		await page.getByRole('checkbox', { name: 'Autoplay when the queue ends' }).check();
 		await expect
 			.poll(() => page.evaluate(() => sessionStorage.getItem('iphone-autoplay')))
 			.toBe('true');
+		await button('Back').click();
 		await button('Sound').click();
 		await chooseOption(page.getByRole('combobox', { name: 'Volume normalization' }), 'album');
 		await expect
@@ -1350,6 +1370,7 @@ test.describe('iPhone song transitions', () => {
 		await deliverApproval(page);
 		await page.getByRole('button', { name: 'Open player for Night service' }).click();
 		await page.getByRole('button', { name: 'More actions', exact: true }).click();
+		await page.getByText('Playback options', { exact: true }).click();
 		await page.getByText('Fades for this song', { exact: true }).click();
 		const mode = page.getByRole('combobox', { name: 'Transition', exact: true });
 		await chooseOption(mode, 'custom');

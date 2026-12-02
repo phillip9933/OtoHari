@@ -4,6 +4,11 @@
 	import { tr } from '../i18n';
 	import InlineChoice from '../controls/InlineChoice.svelte';
 	import { motionDuration } from '../appearance/interface';
+	import {
+		artworkVisualizerStyle,
+		chooseVisualizer,
+		visualizerStyles as styles
+	} from './visualizerStyle';
 	import { nativePlayer } from './native';
 
 	let {
@@ -11,33 +16,32 @@
 		playing,
 		onartwork
 	}: { visible: boolean; playing: boolean; onartwork?: () => void } = $props();
-	const styles = {
-		stereo: ['Stereo levels', 'ステレオレベル'],
-		spectrum: ['Frequency spectrum', '周波数スペクトラム'],
-		mirror: ['Mirrored bars', 'ミラーバー'],
-		radial: ['Radial spectrum', '円形スペクトラム'],
-		history: ['Level history', '音量の推移']
-	} as const;
-	type Mode = keyof typeof styles;
-	const key = 'otohari.player.visualizer-mode';
-	function savedMode(): Mode {
-		try {
-			const saved = localStorage.getItem(key);
-			if (saved && Object.hasOwn(styles, saved)) return saved as Mode;
-			return localStorage.getItem('otohari.player.spectrum') === 'true' ? 'spectrum' : 'stereo';
-		} catch {
-			return 'stereo';
+	const mode = $derived($artworkVisualizerStyle === 'none' ? 'stereo' : $artworkVisualizerStyle);
+	const colors = [
+		'#5feeff',
+		'#53b7ff',
+		'#8189ff',
+		'#b78dff',
+		'#f087fd',
+		'#ff82b1',
+		'#ff946e',
+		'#ffdb71'
+	];
+	const gradientId = $props.id();
+	// Three overlapping ridgelines share the eight measured frequency bands. Each
+	// layer emphasizes a different register and stays still between native samples.
+	function ribbon(values: number[], layer: number) {
+		const center = 1 + layer * 2.5;
+		const baseline = 61 + layer * 11;
+		const heights = values.map(
+			(value, i) => baseline - (value / 255) * (48 - 4 * Math.min(7, Math.abs(i - center)))
+		);
+		let path = 'M -12 ' + heights[0];
+		for (let i = 0; i < heights.length; i++) {
+			const next = heights[Math.min(i + 1, heights.length - 1)];
+			path += ` Q ${i * 16} ${heights[i]} ${i * 16 + 8} ${(heights[i] + next) / 2}`;
 		}
-	}
-	let mode = $state<Mode>(savedMode());
-	function choose(value: string) {
-		if (!Object.hasOwn(styles, value)) return;
-		mode = value as Mode;
-		try {
-			localStorage.setItem(key, mode);
-		} catch {
-			/* Still available for this view. */
-		}
+		return path + ' V 100 H -12 Z';
 	}
 	const labels = ['<125', '125–250', '250–500', '500–1k', '1–2k', '2–4k', '4–8k', '8k+'];
 	let element: HTMLElement;
@@ -130,10 +134,58 @@
 	});
 </script>
 
-<div class="visualizer" bind:this={element}>
+<div class="visualizer" data-visualizer={mode} bind:this={element}>
 	<div class="chart" role="group" aria-label={tr(styles[mode][0], styles[mode][1])}>
 		{#if frequencies && bands}
-			{#if mode === 'radial'}
+			{#if mode === 'aurora'}
+				<svg
+					viewBox="0 0 112 100"
+					preserveAspectRatio="none"
+					role="img"
+					aria-label={tr(...styles.aurora)}
+				>
+					<defs>
+						{#each [['#d8c3ff', '#8a5af5', '#38266f'], ['#72f8f1', '#149fb8', '#07445a'], ['#ffabe7', '#a9418a', '#552c79']] as stops, i (i)}
+							<linearGradient
+								id={gradientId + '-aurora-' + i}
+								x2="0"
+								y2="1"
+								gradientUnits="objectBoundingBox"
+							>
+								<stop stop-color={stops[0]} /><stop offset=".32" stop-color={stops[1]} /><stop
+									offset="1"
+									stop-color={stops[2]}
+								/>
+							</linearGradient>
+						{/each}
+					</defs>
+					{#each [0, 1, 2] as i (i)}
+						<path
+							d={ribbon(bands, i)}
+							fill={'url(#' + gradientId + '-aurora-' + i + ')'}
+							opacity=".9"
+						/>
+					{/each}
+				</svg>
+			{:else if mode === 'prism'}
+				<svg viewBox="-100 -100 200 200" role="img" aria-label={tr(...styles.prism)}>
+					{#each bands as value, i (i)}
+						{@const radius = 24 + value * 0.25}
+						<g transform={'rotate(' + i * 45 + ')'}>
+							<path
+								d={`M 0 -12 L ${radius * 0.35} ${-radius * 0.68} L 0 ${-radius} Z`}
+								fill={colors[i]}
+							/>
+							<path
+								d={`M 0 -12 L ${-radius * 0.35} ${-radius * 0.68} L 0 ${-radius} Z`}
+								fill={colors[(i + 1) % 8]}
+								opacity=".52"
+							/>
+							<circle cy={-radius - 5} r="1.35" fill={colors[i]} />
+						</g>
+					{/each}
+				</svg>
+			{:else if mode === 'radial'}
 				<svg
 					viewBox="-100 -100 200 200"
 					aria-label={tr('Radial spectrum', '円形スペクトラム')}
@@ -143,7 +195,8 @@
 						<path
 							d={'M 0 -28 V ' + (-30 - (62 * value) / 255)}
 							transform={'rotate(' + i * 45 + ')'}
-							stroke-width="14"
+							stroke={colors[i]}
+							stroke-width="10"
 							stroke-linecap="round"
 						/>
 					{/each}
@@ -153,6 +206,7 @@
 					{#each bands as value, i (i)}
 						<span
 							class="band"
+							style:--band-color={colors[i]}
 							role="meter"
 							aria-label={labels[i] + ' Hz'}
 							aria-valuemin={-60}
@@ -172,7 +226,16 @@
 					role="img"
 					aria-label={tr('Level history', '音量の推移')}
 				>
+					<defs>
+						<linearGradient id={gradientId + '-trace'} x2="1" y2="0">
+							<stop stop-color="#9781ff" /><stop offset=".48" stop-color="#f078c1" /><stop
+								offset="1"
+								stop-color="#6dffef"
+							/>
+						</linearGradient>
+					</defs>
 					<polyline
+						stroke={'url(#' + gradientId + '-trace)'}
 						fill="none"
 						stroke-width="1.7"
 						points={history
@@ -210,7 +273,7 @@
 			><select
 				aria-label={tr('Visualizer style', 'ビジュアライザーの種類')}
 				value={mode}
-				onchange={(e) => choose(e.currentTarget.value)}
+				onchange={(e) => chooseVisualizer(e.currentTarget.value)}
 			>
 				{#each Object.entries(styles) as [id, label] (id)}<option value={id}
 						>{tr(label[0], label[1])}</option
@@ -227,8 +290,8 @@
 
 <style>
 	.visualizer {
-		color: var(--text);
-		background: var(--surface);
+		color: #eef3ff;
+		background: radial-gradient(ellipse at 72% 4%, #292549, transparent 68%), #101420;
 		border-radius: var(--radius);
 		width: 100%;
 		height: 100%;
@@ -247,16 +310,24 @@
 		align-items: center;
 		padding: 4%;
 	}
+	.visualizer[data-visualizer='aurora'] .chart {
+		background:
+			radial-gradient(ellipse at 70% 70%, #415164, transparent 60%),
+			linear-gradient(#191733, #36305e);
+		padding: 0;
+	}
+	.visualizer[data-visualizer='prism'] .chart {
+		background: radial-gradient(circle at 50% 52%, #37324e, #111121 75%);
+	}
 	.chart p {
 		margin: 0;
 		text-align: center;
-		color: var(--muted);
+		color: #d3d8e8;
 	}
 	.chart svg {
 		width: 100%;
 		height: 100%;
 		min-height: 0;
-		stroke: var(--accent);
 	}
 	.bars {
 		display: flex;
@@ -271,19 +342,20 @@
 	}
 	.band {
 		width: 9%;
+		box-shadow: 0 0 0.8rem color-mix(in srgb, var(--band-color) 24%, transparent);
 		border-radius: 4px;
 		background: linear-gradient(
 			to top,
-			color-mix(in srgb, var(--accent) 65%, var(--surface)),
-			var(--accent)
+			color-mix(in srgb, var(--band-color) 42%, #101525),
+			var(--band-color)
 		);
 	}
 	.mirror .band {
 		background: linear-gradient(
 			to bottom,
-			var(--accent),
-			color-mix(in srgb, var(--accent) 60%, var(--surface)) 50%,
-			var(--accent)
+			var(--band-color),
+			color-mix(in srgb, var(--band-color) 45%, #141429) 50%,
+			var(--band-color)
 		);
 	}
 	.channel {
@@ -304,7 +376,7 @@
 		background: color-mix(in srgb, var(--text) 15%, transparent);
 	}
 	meter::-webkit-meter-optimum-value {
-		background: var(--accent);
+		background: linear-gradient(90deg, #55dced, #8987ff 55%, #ff9b9d);
 		border-radius: 1rem;
 	}
 	.controls {
