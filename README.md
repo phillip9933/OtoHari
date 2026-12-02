@@ -4,7 +4,7 @@ OtoHari is an independent Android and iPhone music player for your own DroppedNe
 
 <a href="https://apps.apple.com/app/id6837913736"><img src="docs/badges/app-store.svg" alt="Download OtoHari on the App Store" height="40"></a>
 &nbsp;&nbsp;&nbsp;
-<a href="https://github.com/phillip9933/OtoHari/releases/tag/android-v1.0.1"><img src="docs/badges/android-stable.svg" alt="Download the stable OtoHari Android APK from GitHub Releases" height="40"></a>
+<a href="https://github.com/phillip9933/OtoHari/releases/tag/android-v1.1.0"><img src="docs/badges/android-stable.svg" alt="Download the stable OtoHari Android APK from GitHub Releases" height="40"></a>
 
 Optional prereleases for iPhone and iPad · [TestFlight beta](https://testflight.apple.com/join/ep112gZM)
 
@@ -19,7 +19,7 @@ Optional prereleases for iPhone and iPad · [TestFlight beta](https://testflight
 ## Install
 
 - **iPhone and iPad.** Install OtoHari from the App Store. [App Store](https://apps.apple.com/app/id6837913736) · [App Store Japan](https://apps.apple.com/jp/app/otohari/id6837913736)
-- **Android.** Download and install the signed APK. To check for later releases, open **Settings → App → App updates**. [Stable Android release](https://github.com/phillip9933/OtoHari/releases/tag/android-v1.0.1)
+- **Android.** Download and install the signed APK. To check for later releases, open **Settings → App → App updates**. [Stable Android release](https://github.com/phillip9933/OtoHari/releases/tag/android-v1.1.0)
 
 ## Development
 
