@@ -2,25 +2,50 @@ import { Capacitor } from '@capacitor/core';
 import { androidAppearance, type AndroidLanguage } from './appearance/nativeAppearance';
 import { fromStore, writable } from 'svelte/store';
 import { japaneseText } from './locales/japaneseText';
+import de from './locales/de.json' with { type: 'json' };
+import es from './locales/es.json' with { type: 'json' };
+import fr from './locales/fr.json' with { type: 'json' };
+import it from './locales/it.json' with { type: 'json' };
 export { japaneseText } from './locales/japaneseText';
 
-export type LanguageChoice = 'system' | 'en' | 'ja';
+const languageNames = {
+	en: 'English',
+	fr: 'Français',
+	es: 'Español',
+	de: 'Deutsch',
+	it: 'Italiano',
+	ja: '日本語'
+} as const;
+export type AppLanguage = keyof typeof languageNames;
+export type LanguageChoice = 'system' | AppLanguage;
+export const languageOptions = Object.entries(languageNames);
+const translations: Record<Exclude<AppLanguage, 'en' | 'ja'>, Record<string, string>> = {
+	de,
+	es,
+	fr,
+	it
+};
+
+function isAppLanguage(value: string | null): value is AppLanguage {
+	return value !== null && Object.hasOwn(languageNames, value);
+}
 const key = 'dn.mobile.language.v1';
 function savedLanguage(): LanguageChoice {
 	try {
 		const value = localStorage.getItem(key);
-		if (value === 'en' || value === 'ja') return value;
+		if (isAppLanguage(value)) return value;
 	} catch {
 		// Private browsing may make device preferences unavailable.
 	}
 	return 'system';
 }
 function deviceLanguage() {
-	return navigator.language.toLowerCase().split('-')[0] === 'ja' ? 'ja' : 'en';
+	const preferences = navigator.languages.length ? navigator.languages : [navigator.language];
+	return preferences.map((tag) => tag.toLowerCase().split('-')[0]).find(isAppLanguage) ?? 'en';
 }
 
 export const languageChoice = writable<LanguageChoice>(savedLanguage());
-const active = writable<'en' | 'ja'>('en');
+const active = writable<AppLanguage>('en');
 const language = fromStore(active);
 const hasNativeLanguage = () =>
 	Capacitor.getPlatform() === 'android' && Capacitor.isPluginAvailable('DNAppearance');
@@ -44,8 +69,8 @@ function remember(choice: LanguageChoice) {
 function useNative(state: AndroidLanguage) {
 	if (
 		!state ||
-		!['en', 'ja', 'system'].includes(state.choice) ||
-		!['en', 'ja'].includes(state.effective)
+		(state.choice !== 'system' && !isAppLanguage(state.choice)) ||
+		!isAppLanguage(state.effective)
 	)
 		return;
 	remember(state.choice);
@@ -85,11 +110,15 @@ export async function setLanguage(choice: LanguageChoice) {
 }
 
 export function tr(english: string, ja: string) {
-	return language.current === 'ja' ? ja : english;
+	return language.current === 'ja' ? ja : uiText(english);
 }
 /** Translate app-owned labels only. Music metadata, user labels and DN responses keep their original text. */
 export function uiText(english: string) {
-	return language.current === 'ja' ? japaneseText(english) : english;
+	const current = language.current;
+	if (current === 'ja') return japaneseText(english);
+	if (current === 'en') return english;
+	const catalog = translations[current];
+	return Object.hasOwn(catalog, english) ? catalog[english] : english;
 }
 
 export function uiFormat(message: string, values: Record<string, string | number>) {

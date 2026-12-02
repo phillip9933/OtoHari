@@ -375,3 +375,84 @@ test('settings search matches both languages, respects sign-in and remembers the
 		page.getByRole('heading', { name: 'ナビゲーションバー', exact: true })
 	).toBeInViewport();
 });
+
+for (const [code, settings, language, connect, search, lookup, followDevice] of [
+	[
+		'fr',
+		'Paramètres',
+		'Langue de l’application',
+		'Connecter votre serveur',
+		'Rechercher dans les paramètres',
+		'langue de',
+		'Langue de l’appareil'
+	],
+	[
+		'es',
+		'Ajustes',
+		'Idioma de la aplicación',
+		'Conecta tu servidor',
+		'Buscar en los ajustes',
+		'idioma de la aplicacion',
+		'Idioma del dispositivo'
+	],
+	[
+		'de',
+		'Einstellungen',
+		'App-Sprache',
+		'Server verbinden',
+		'Einstellungen durchsuchen',
+		'app-sprache',
+		'Gerätesprache'
+	],
+	[
+		'it',
+		'Impostazioni',
+		'Lingua dell’app',
+		'Collega il server',
+		'Cerca nelle impostazioni',
+		'lingua dell',
+		'Lingua del dispositivo'
+	]
+] as const) {
+	test(
+		'the ' + code + ' interface remembers language and finds localized settings',
+		async ({ page }) => {
+			const button = (name: string) => page.getByRole('button', { name, exact: true });
+			await page.goto('/');
+			await button('Settings').click();
+			await button('App language').click();
+			await chooseOption(page.getByRole('combobox', { name: 'App language' }), code);
+			await expect(page.locator('html')).toHaveAttribute('lang', code);
+			await expect(page.getByRole('heading', { name: language })).toBeVisible();
+			await page.reload();
+			await expect(page.getByRole('heading', { name: connect })).toBeVisible();
+			await button(settings).click();
+			await page.getByRole('searchbox', { name: search }).fill(lookup);
+			await button(language).click();
+			const choice = page.getByRole('combobox', { name: language });
+			await chooseOption(choice, { label: followDevice });
+			await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+			await expect(page.getByRole('heading', { name: 'App language' })).toBeVisible();
+		}
+	);
+}
+
+test('device language selects a supported regional preference and falls back to English', async ({
+	page
+}) => {
+	await page.addInitScript(() => {
+		Object.defineProperty(navigator, 'languages', {
+			configurable: true,
+			value: ['ko-KR', 'fr-CA']
+		});
+	});
+	await page.goto('/');
+	await expect(page.locator('html')).toHaveAttribute('lang', 'fr');
+	await expect(page.getByRole('heading', { name: 'Connecter votre serveur' })).toBeVisible();
+	await page.evaluate(() => {
+		Object.defineProperty(navigator, 'languages', { value: ['ko-KR'] });
+		window.dispatchEvent(new Event('languagechange'));
+	});
+	await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+	await expect(page.getByRole('heading', { name: 'Connect your server' })).toBeVisible();
+});

@@ -382,7 +382,9 @@ function available(entry: Entry, access: Access) {
 
 function normalize(value: string) {
 	return value
-		.normalize('NFKC')
+		.normalize('NFKD')
+		.replace(/[\u0300-\u036f]/g, '')
+		.normalize('NFC')
 		.toLowerCase()
 		.replace(/[‐‑‒–—-]/g, ' ')
 		.replace(/wi\s*fi/g, 'wifi')
@@ -397,7 +399,11 @@ function matchRank(labels: string[], query: string, words: string[]) {
 	return 3;
 }
 
-export function findSettings(query: string, access: Access) {
+export function findSettings(
+	query: string,
+	access: Access,
+	translate: (label: string) => string = (label) => label
+) {
 	const search = normalize(query);
 	if (!search) return [];
 	const words = search.split(' ');
@@ -406,7 +412,9 @@ export function findSettings(query: string, access: Access) {
 			if (!available(entry, access)) return [];
 			const breadcrumb = entry.page === 'menu' ? [entry.section] : [pages[entry.page][0]];
 			if (entry.anchor && entry.page !== 'menu') breadcrumb.push(pageTitles[entry.page]);
-			const labels = [entry.label, japaneseText(entry.label)].map(normalize);
+			const labels = [entry.label, japaneseText(entry.label), translate(entry.label)].map(
+				normalize
+			);
 			let terms = entry.terms ?? '';
 			if (entry.page === 'outputs')
 				terms += access.ios
@@ -416,8 +424,8 @@ export function findSettings(query: string, access: Access) {
 				[
 					...labels,
 					terms,
-					...(entry.was ? [entry.was, japaneseText(entry.was)] : []),
-					...breadcrumb.flatMap((step) => [step, japaneseText(step)])
+					...(entry.was ? [entry.was, japaneseText(entry.was), translate(entry.was)] : []),
+					...breadcrumb.flatMap((step) => [step, japaneseText(step), translate(step)])
 				].join(' ')
 			);
 			if (!words.every((word) => searchable.includes(word))) return [];
