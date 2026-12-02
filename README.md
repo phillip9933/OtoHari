@@ -6,8 +6,6 @@ OtoHari is an independent Android and iPhone music player for your own DroppedNe
 &nbsp;&nbsp;&nbsp;
 <a href="https://github.com/phillip9933/OtoHari/releases/tag/android-v1.1.0"><img src="docs/badges/android-stable.svg" alt="Download the stable OtoHari Android APK from GitHub Releases" height="40"></a>
 
-Optional prereleases for iPhone and iPad · [TestFlight beta](https://testflight.apple.com/join/ep112gZM)
-
 **Support:** [Buy me a coffee](https://buymeacoffee.com/phillip9933) · [GitHub Sponsors](https://github.com/sponsors/phillip9933)
 
 ## Features
