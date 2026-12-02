@@ -34,9 +34,9 @@ The app checks the stable channel about once a day by default. Choose **Beta** t
 
 ## Find a setting or change language
 
-Use **Search settings** below the navigation shortcuts. Search in English or Japanese for a feature such as “fade”, “キューの先読み” or “EQ”. Selecting a result opens its settings section. Administrator controls appear for administrators.
+Use **Search settings** below the navigation shortcuts. Search in the current app language, English or Japanese for a feature such as “fade”, “キューの先読み” or “EQ”. Selecting a result opens its settings section. Administrator controls appear for administrators.
 
-Under **Settings → App → App language**, choose **Device language**, **English** or **日本語**. Android 13 and newer also offer this choice in the system’s per-app language settings. Your library’s titles, artist names and lyrics keep their original spelling.
+Under **Settings → App → App language**, choose **Device language**, **English**, **Français**, **Español**, **Deutsch**, **Italiano** or **日本語**. Android 13 and newer also offer this choice in the system’s per-app language settings. The new translations cover common screens and controls. Other app text uses English where a translation is unavailable. Your library’s titles, artist names and lyrics keep their original spelling.
 
 The Settings menu opens with navigation shortcuts. Below them, search for a control such as **Wi-Fi stream quality**, **Playback speed** or **Offline mode**. Each result shows its location. Searching for **Sign out** takes you to the account’s sign-out button before you choose whether to use it.
 

@@ -1,0 +1,5 @@
+<resources>
+    <string name="sonos_route_title">Envoyer la musique à l’enceinte principale du groupe ?</string>
+    <string name="sonos_route_message">Vous avez sélectionné %1$s (%2$s). Ce groupe Sonos utilise %3$s (%4$s). Envoyer la musique à cet appareil ?</string>
+    <string name="sonos_route_accept">Envoyer la musique</string>
+</resources>

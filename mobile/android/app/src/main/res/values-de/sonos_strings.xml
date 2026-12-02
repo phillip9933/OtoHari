@@ -1,0 +1,5 @@
+<resources>
+    <string name="sonos_route_title">Musik an den Hauptlautsprecher der Gruppe senden?</string>
+    <string name="sonos_route_message">Du hast %1$s (%2$s) ausgewählt. Diese Sonos-Gruppe spielt über %3$s (%4$s). Musik an dieses Gerät senden?</string>
+    <string name="sonos_route_accept">Musik senden</string>
+</resources>

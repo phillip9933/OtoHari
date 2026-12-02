@@ -7,6 +7,7 @@ import androidx.appcompat.app.AppCompatDelegate;
 import androidx.core.os.LocaleListCompat;
 import com.getcapacitor.JSObject;
 import android.os.Build;
+import android.os.LocaleList;
 import android.view.Window;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -17,13 +18,29 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 public class DNAppearancePlugin extends Plugin {
     private Integer background;
 
+    private static boolean supportedLanguage(String language) {
+        return switch (language) {
+            case "en", "ja", "fr", "es", "de", "it" -> true;
+            default -> false;
+        };
+    }
+
+    private static String preferredLanguage(LocaleList locales) {
+        for (int i = 0; i < locales.size(); i++) {
+            String language = locales.get(i).getLanguage();
+            if (supportedLanguage(language)) return language;
+        }
+        return "en";
+    }
+
     private JSObject language() {
         LocaleListCompat configured = AppCompatDelegate.getApplicationLocales();
         String requested = configured.isEmpty() ? "system" : configured.get(0).getLanguage();
-        String system = Resources.getSystem().getConfiguration().getLocales().get(0).getLanguage();
+        boolean supported = supportedLanguage(requested);
         JSObject result = new JSObject();
-        result.put("choice", "ja".equals(requested) || "en".equals(requested) ? requested : "system");
-        result.put("effective", "ja".equals("system".equals(requested) ? system : requested) ? "ja" : "en");
+        result.put("choice", supported ? requested : "system");
+        result.put("effective", supported ? requested
+                : preferredLanguage(Resources.getSystem().getConfiguration().getLocales()));
         return result;
     }
 
@@ -35,7 +52,7 @@ public class DNAppearancePlugin extends Plugin {
     @PluginMethod
     public void setLanguage(PluginCall call) {
         String choice = call.getString("choice", "");
-        if (!"system".equals(choice) && !"ja".equals(choice) && !"en".equals(choice)) {
+        if (!"system".equals(choice) && !supportedLanguage(choice)) {
             call.reject("Unknown app language.");
             return;
         }

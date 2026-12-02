@@ -2,7 +2,14 @@
 	import { onMount, tick } from 'svelte';
 	import { playBuild } from '../distribution';
 	import { Capacitor } from '@capacitor/core';
-	import { uiText, tr, languageChoice, setLanguage, type LanguageChoice } from '../i18n';
+	import {
+		uiText,
+		tr,
+		languageChoice,
+		languageOptions,
+		setLanguage,
+		type LanguageChoice
+	} from '../i18n';
 	import InlineChoice from '../controls/InlineChoice.svelte';
 	import { findSettings, pageTitles, type SettingsPage as Page } from './settingsSearch';
 	import InterfaceSettings from './InterfaceSettings.svelte';
@@ -101,14 +108,18 @@
 		}
 	}
 	const matches = $derived(
-		findSettings(query, {
-			signedIn: !!session,
-			account: !!session?.userId,
-			admin,
-			android,
-			ios: Capacitor.getPlatform() === 'ios',
-			offline: offlineSupported
-		})
+		findSettings(
+			query,
+			{
+				signedIn: !!session,
+				account: !!session?.userId,
+				admin,
+				android,
+				ios: Capacitor.getPlatform() === 'ios',
+				offline: offlineSupported
+			},
+			uiText
+		)
 	);
 	const title = $derived(page === 'menu' ? 'Settings' : pageTitles[page]);
 	async function readRole() {
@@ -419,10 +430,10 @@
 								value={$languageChoice}
 								onchange={(e) => void chooseLanguage(e.currentTarget.value as LanguageChoice)}
 							>
-								<option value="system">{tr('Device language', '端末の言語に合わせる')}</option
-								><option value="en" lang="en">English</option><option value="ja" lang="ja"
-									>日本語</option
-								>
+								<option value="system">{tr('Device language', '端末の言語に合わせる')}</option>
+								{#each languageOptions as [code, name] (code)}
+									<option value={code} lang={code}>{name}</option>
+								{/each}
 							</select></InlineChoice
 						>
 					</label>
