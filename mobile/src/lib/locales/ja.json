@@ -1472,5 +1472,10 @@
 	"Add next": "次に再生する曲に追加",
 	"Library actions": "ライブラリ操作",
 	"Playback options": "再生オプション",
-	"Stop adding songs": "曲の自動追加を停止"
+	"Stop adding songs": "曲の自動追加を停止",
+	"DroppedNeedle themes": "DroppedNeedle のテーマ",
+	"These four themes are available in OtoHari and on the web. Turn on Follow account theme to keep them in sync.": "この4つのテーマは OtoHari とウェブ版で使えます。「アカウントテーマに合わせる」をオンにすると同期できます。",
+	"Artwork colors and OtoHari themes apply only on this device.": "アートワークの色と OtoHari のテーマは、この端末だけに適用されます。",
+	"Follow account theme": "アカウントテーマに合わせる",
+	"OtoHari themes": "OtoHari のテーマ"
 }
