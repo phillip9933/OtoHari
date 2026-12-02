@@ -55,7 +55,9 @@
 		retry = $state(0);
 	const match = $derived(matches.find((t) => t.track_id === selected) ?? matches[0]);
 	const store = $derived(stationFor(session));
-	const stationActive = $derived(!!$store && $store.order === queueOrder($player));
+	const stationActive = $derived(
+		!!$store && !$store.pattern && $store.order === queueOrder($player)
+	);
 	const current = $derived($player.tracks[$player.index]);
 	let command: AbortController | undefined;
 	$effect(() => {

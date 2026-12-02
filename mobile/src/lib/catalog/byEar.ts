@@ -1,7 +1,9 @@
 import type { components } from '../../../../frontend/src/lib/api/v3/openapi';
 import { get, writable, type Writable } from 'svelte/store';
-import { getJson, postJson, type Session } from '../connection';
+import { DnError, getJson, postJson, type Session } from '../connection';
 import { validLocalFileId } from '../offline/tracks';
+import { preferredOffline } from '../offline/media';
+import { mixNeighbours, type MixPattern } from './soundMix';
 import { player, queueOrder, type PlayerTrack } from '../player';
 import { cover, path, playerTrack, radioSong, type OnPlay } from './catalog';
 
@@ -34,10 +36,10 @@ function trackRoute(id: string) {
 	return '/api/v3/library/tracks/' + encodeURIComponent(id);
 }
 
-export async function soundMatches(session: Session, id: string, signal: AbortSignal) {
+export async function soundMatches(session: Session, id: string, signal: AbortSignal, limit = 10) {
 	const result = await getJson<{ tracks: SoundMatch[] }>(
 		session,
-		trackRoute(id) + '/similar?limit=10',
+		trackRoute(id) + '/similar?limit=' + limit,
 		signal
 	);
 	return result.tracks.filter((t) => validLocalFileId(t.track_id));
@@ -80,7 +82,13 @@ export function soundSong(track: BenchTrack): PlayerTrack {
 }
 
 type Vote = 'more_like' | 'not_this';
-type Station = { seed: BenchTrack; order: string; more_like: string[]; not_this: string[] };
+type Station = {
+	pattern?: MixPattern;
+	seed: BenchTrack;
+	order: string;
+	more_like: string[];
+	not_this: string[];
+};
 const stations = new WeakMap<Session, Writable<Station | null>>();
 export function stationFor(session: Session) {
 	let store = stations.get(session);
@@ -129,6 +137,30 @@ async function stationPlan(
 	});
 }
 
+export function previewSoundMix(
+	session: Session,
+	pattern: MixPattern,
+	seed: Pick<PlayerTrack, 'id' | 'artist'>,
+	queued: PlayerTrack[],
+	signal: AbortSignal
+) {
+	return mixNeighbours(
+		pattern,
+		seed,
+		queued,
+		async (id) => {
+			try {
+				return (await soundMatches(session, id, signal, 50)).map(soundSong);
+			} catch (error) {
+				// A file can disappear between hops. Keep the matches we already found.
+				if (id !== seed.id && error instanceof DnError && error.status === 404) return [];
+				throw error;
+			}
+		},
+		signal
+	);
+}
+
 // A foreground station asks for more as the remaining queue runs low. It relinquishes
 // the queue on manual edits or sign-out; the native player can finish its loaded songs.
 let stopRefill: (() => void) | undefined;
@@ -150,14 +182,25 @@ function refillStation(session: Session) {
 		const request = new AbortController();
 		pending = request;
 		try {
-			const tracks = await stationPlan(
-				session,
-				station.seed,
-				state.tracks,
-				station.more_like,
-				station.not_this,
-				request.signal
-			);
+			if (station.pattern && (!navigator.onLine || (await preferredOffline(session)))) return;
+			const tracks = station.pattern
+				? await previewSoundMix(
+						session,
+						station.pattern,
+						station.pattern === 'trail'
+							? state.tracks[state.tracks.length - 1]
+							: soundSong(station.seed),
+						state.tracks,
+						request.signal
+					)
+				: await stationPlan(
+						session,
+						station.seed,
+						state.tracks,
+						station.more_like,
+						station.not_this,
+						request.signal
+					);
 			if (
 				request.signal.aborted ||
 				get(store) !== station ||
@@ -165,6 +208,7 @@ function refillStation(session: Session) {
 			)
 				return;
 			if (!tracks.length) {
+				store.set(null);
 				stop();
 				return;
 			}
@@ -249,4 +293,40 @@ export async function steerSoundStation(session: Session, kind: Vote, signal: Ab
 	}
 	refillStation(session);
 	return tracks.length > 0;
+}
+
+// Attach a DJ only to the new queue the listener explicitly started. Other queue edits end the mix.
+export async function startSoundMix(
+	session: Session,
+	pattern: MixPattern,
+	seed: PlayerTrack,
+	neighbours: PlayerTrack[]
+) {
+	const tracks = [seed, ...neighbours];
+	await player.setQueue(tracks, 0, session);
+	const state = get(player);
+	if (state.tracks.length !== tracks.length || !state.tracks.every((t, i) => t.id === tracks[i].id))
+		return;
+	stationFor(session).set({
+		pattern,
+		seed: {
+			track_id: seed.id,
+			title: seed.title,
+			artist_name: seed.artist,
+			album_id: seed.albumId ?? '',
+			album_title: seed.album,
+			duration_seconds: seed.duration
+		},
+		order: queueOrder(state),
+		more_like: [],
+		not_this: []
+	});
+	refillStation(session);
+}
+export function finishSoundMix(session: Session) {
+	const store = stationFor(session);
+	const station = get(store);
+	if (!station?.pattern || station.order !== queueOrder(get(player))) return;
+	stopRefill?.();
+	store.set(null);
 }

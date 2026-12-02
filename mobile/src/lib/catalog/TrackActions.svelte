@@ -19,6 +19,8 @@
 	import PlayerSheet from '../player/PlayerSheet.svelte';
 	import HomePinButton from './HomePinButton.svelte';
 	import { trackPin } from './homePins';
+	import SoundMix from '../player/SoundMix.svelte';
+	import { canSeedSoundMix } from './soundMix';
 	import TrackTools from '../player/TrackTools.svelte';
 	let {
 		session,
@@ -39,7 +41,7 @@
 		deviceAvailable?: boolean;
 		favorite?: boolean;
 	} = $props();
-	let menu = $state<'actions' | 'playlist' | null>(null),
+	let menu = $state<'actions' | 'playlist' | 'mix' | null>(null),
 		busy = $state(false),
 		error = $state(''),
 		message = $state(''),
@@ -141,6 +143,11 @@
 				compact
 				ondone={() => (menu = null)}
 			/>{/if}
+		{#if !localOnly && !collection && tracks.length === 1 && canSeedSoundMix(tracks[0])}
+			<button disabled={busy} onclick={() => (menu = 'mix')}
+				>{tr('Sound mix', 'サウンドミックス')}</button
+			>
+		{/if}
 		{#if tracks.length}<button disabled={busy} onclick={() => enqueue('next')}
 				>{uiText('Play next')}</button
 			>
@@ -195,6 +202,10 @@
 			{@render actions()}
 		</PlaylistDialog>
 	{/if}
+{:else if menu === 'mix'}
+	<PlayerSheet title={tr('Sound mix', 'サウンドミックス')} onclose={() => (menu = null)}>
+		<SoundMix {session} track={tracks[0]} ondone={() => (menu = null)} />
+	</PlayerSheet>
 {:else if menu === 'playlist'}<AddToPlaylist
 		{tracks}
 		{session}
