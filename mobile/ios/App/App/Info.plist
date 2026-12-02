@@ -4,6 +4,9 @@
 <dict>
   <key>AVInitialRouteSharingPolicy</key>
   <string>LongFormAudio</string>
+  <!-- Reassess this declaration if OtoHari or a shipped dependency adds non-exempt encryption. -->
+  <key>ITSAppUsesNonExemptEncryption</key>
+  <false/>
   <!-- User-entered DroppedNeedle origins may opt into HTTP. Browser sign-in requires HTTPS. -->
   <key>NSAppTransportSecurity</key>
   <dict>
