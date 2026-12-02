@@ -269,7 +269,11 @@ test('a shared player layout previews first, preserves invalid drafts and saves 
 	await importDraft();
 	await page.getByRole('button', { name: 'Save layout', exact: true }).click();
 	const saved = await page.evaluate((k) => localStorage.getItem(k), key);
-	expect(JSON.parse(saved!)).toEqual({ version: 3, sections: toPlayerGrid(layout) });
+	expect(JSON.parse(saved!)).toEqual({
+		version: 3,
+		itemStyles: true,
+		sections: toPlayerGrid(layout)
+	});
 });
 
 test('layout files round trip offline through review, cancellation and an explicit save', async ({
@@ -331,5 +335,9 @@ test('layout files round trip offline through review, cancellation and an explic
 	expect(await page.evaluate((k) => localStorage.getItem(k), key)).toBeNull();
 	await button('Save layout').click();
 	const saved = await page.evaluate((k) => localStorage.getItem(k), key);
-	expect(JSON.parse(saved!)).toEqual({ version: 3, sections: toPlayerGrid(layout) });
+	expect(JSON.parse(saved!)).toEqual({
+		version: 3,
+		itemStyles: true,
+		sections: toPlayerGrid(layout)
+	});
 });
