@@ -47,6 +47,7 @@ export const playerFields = [
 	...trackToolFields,
 	{ id: 'player-seek', label: 'Seek bar' },
 	{ id: 'player-levels', label: 'Playback visualizer' },
+	{ id: 'player-track-radio', label: 'Track Radio' },
 	{ id: 'player-title', label: 'Track title' },
 	{ id: 'player-artist', label: 'Artist' },
 	{ id: 'player-album', label: 'Album' },

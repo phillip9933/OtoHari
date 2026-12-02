@@ -284,6 +284,47 @@ async function openEditor(page: Page) {
 	await expect(page.locator('[data-part=layout-editor] [data-player-grid]')).toBeVisible();
 }
 
+test('Track Radio can be added to the player and starts from the current library track', async ({
+	page
+}) => {
+	await fixture(page);
+	const seeds: string[] = [];
+	await page.route('**/api/v3/library/tracks/*/similar?*', (route) => {
+		seeds.push(new URL(route.request().url()).pathname.split('/').at(-2)!);
+		return route.fulfill({
+			json: {
+				tracks: [
+					{
+						track_id: 't1',
+						title: 'Day Train',
+						artist_name: 'The Lines',
+						album_id: 'record'
+					}
+				]
+			}
+		});
+	});
+	await play(page);
+	const live = page.locator('[data-part=now-playing]');
+	await expect(live.getByRole('button', { name: 'Track Radio' })).toHaveCount(0);
+	await openEditor(page);
+	await removeField(page, 'Lyrics');
+	await addFeature(page, 'Track Radio');
+	await customize(page, 'Track Radio');
+	await openItemGroup(page, 'Button style');
+	await editorButton(page, 'Deck key').click();
+	await editorButton(page, 'Done').click();
+	const face = '[data-section-id=player-track-radio] [data-button-style=deck]';
+	await expect(page.locator('[data-part=sample-player]').locator(face)).toBeVisible();
+	await editorButton(page, 'Save layout').click();
+	await expect(live.locator(face)).toBeVisible();
+	await live.getByRole('button', { name: 'Track Radio' }).click();
+	await expect(
+		page.getByRole('dialog', { name: 'Track Radio' }).getByText('Day Train')
+	).toBeVisible();
+	expect(seeds).toEqual(['t0']);
+});
+
 for (const [surface, palette] of [
 	['solid', 'light'],
 	['glass', 'dark'],

@@ -12,6 +12,7 @@ const actions = new Set([
 	'player-transport',
 	'player-modes',
 	'player-levels',
+	'player-track-radio',
 	'player-more',
 	'player-lyrics',
 	'player-sleep',
