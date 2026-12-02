@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { MediaQuery } from 'svelte/reactivity';
 	import SoundMix from './player/SoundMix.svelte';
+	import { canSeedSoundMix } from './catalog/soundMix';
 	import PlayerMoreMenu from './player/PlayerMoreMenu.svelte';
 	import SavedQueues from './player/SavedQueues.svelte';
 	import { uiText, uiFormat, tr } from './i18n';
@@ -17,6 +18,7 @@
 		SkipForward,
 		AudioLines,
 		Minus,
+		Radio,
 		Repeat,
 		Repeat1,
 		Shuffle
@@ -731,6 +733,18 @@
 					{:else if section.id === 'player-repeat'}{@render repeat(false, section)}
 					{:else}{@render shuffle(false, section)}{/if}
 				</div>
+			{:else if section.id === 'player-track-radio'}
+				<div class="field-controls">
+					<button
+						class="icon-button player-action player-control"
+						aria-label={uiText('Track Radio')}
+						aria-haspopup="dialog"
+						disabled={!editor && !canSeedSoundMix(track)}
+						onclick={() => openSheet('sound-mix')}
+					>
+						<PlayerActionFace {section} glyph={Radio} label={uiText('Track Radio')} />
+					</button>
+				</div>
 			{:else if section.id === 'player-levels'}
 				<div class="field-controls">
 					<button
@@ -1088,7 +1102,7 @@
 					: sheet === 'more'
 						? uiText('More actions')
 						: sheet === 'sound-mix'
-							? uiText('Sound mix')
+							? uiText('Track Radio')
 							: sheet === 'details'
 								? uiText('Track details')
 								: sheet === 'lyrics'

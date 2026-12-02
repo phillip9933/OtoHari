@@ -9,7 +9,7 @@
 		Library,
 		ListMusic,
 		Pencil,
-		Shuffle,
+		Radio,
 		SlidersHorizontal,
 		UserRound
 	} from '@lucide/svelte';
@@ -64,7 +64,7 @@
 	<div class="rows">
 		<button onclick={() => onopen('details')}><Info />{uiText('Track details')}</button>
 		{#if canSeedSoundMix(track)}<button onclick={() => onopen('sound-mix')}
-				><Shuffle />{uiText('Sound mix')}</button
+				><Radio />{uiText('Track Radio')}</button
 			>{/if}
 	</div>
 	<details name={group}>

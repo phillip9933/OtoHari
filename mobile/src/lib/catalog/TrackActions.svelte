@@ -144,9 +144,7 @@
 				ondone={() => (menu = null)}
 			/>{/if}
 		{#if !localOnly && !collection && tracks.length === 1 && canSeedSoundMix(tracks[0])}
-			<button disabled={busy} onclick={() => (menu = 'mix')}
-				>{tr('Sound mix', 'サウンドミックス')}</button
-			>
+			<button disabled={busy} onclick={() => (menu = 'mix')}>{uiText('Track Radio')}</button>
 		{/if}
 		{#if tracks.length}<button disabled={busy} onclick={() => enqueue('next')}
 				>{uiText('Play next')}</button
@@ -203,7 +201,7 @@
 		</PlaylistDialog>
 	{/if}
 {:else if menu === 'mix'}
-	<PlayerSheet title={tr('Sound mix', 'サウンドミックス')} onclose={() => (menu = null)}>
+	<PlayerSheet title={uiText('Track Radio')} onclose={() => (menu = null)}>
 		<SoundMix {session} track={tracks[0]} ondone={() => (menu = null)} />
 	</PlayerSheet>
 {:else if menu === 'playlist'}<AddToPlaylist

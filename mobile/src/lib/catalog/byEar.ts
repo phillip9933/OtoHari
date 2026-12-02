@@ -3,7 +3,7 @@ import { get, writable, type Writable } from 'svelte/store';
 import { DnError, getJson, postJson, type Session } from '../connection';
 import { validLocalFileId } from '../offline/tracks';
 import { preferredOffline } from '../offline/media';
-import { mixNeighbours, type MixPattern } from './soundMix';
+import { mixNeighbours, type MixSeed, type MixPattern } from './soundMix';
 import { player, queueOrder, type PlayerTrack } from '../player';
 import { cover, path, playerTrack, radioSong, type OnPlay } from './catalog';
 
@@ -140,7 +140,7 @@ async function stationPlan(
 export function previewSoundMix(
 	session: Session,
 	pattern: MixPattern,
-	seed: Pick<PlayerTrack, 'id' | 'artist'>,
+	seed: MixSeed,
 	queued: PlayerTrack[],
 	signal: AbortSignal
 ) {

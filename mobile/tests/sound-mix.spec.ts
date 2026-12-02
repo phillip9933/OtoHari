@@ -116,16 +116,26 @@ test('a song menu previews a mix before changing playback and handles a server w
 		.getByRole('button', { name: /Railway/ })
 		.first()
 		.click();
-	const sheet = page.getByRole('dialog', { name: 'Sound mix' });
+	const sheet = page.getByRole('dialog', { name: 'Track Radio' });
 	const open = async () => {
 		await page.getByRole('button', { name: 'More options for First song' }).click();
-		await page.getByRole('button', { name: 'Sound mix', exact: true }).click();
+		await page.getByRole('button', { name: 'Track Radio', exact: true }).click();
 	};
 	await open();
 	await expect(sheet.locator('li strong')).toHaveText(['Second song', 'Third song', 'Fourth song']);
+	const modePicker = sheet.getByRole('button', { name: /Radio mode/ });
+	await modePicker.click();
+	await expect(sheet.getByRole('group', { name: 'Radio mode' }).getByRole('button')).toHaveCount(6);
+	await sheet.getByRole('button', { name: 'Artist detour', exact: true }).click();
+	await expect(sheet.locator('li strong')).toHaveText(['Fourth song']);
+	await expect(modePicker).toBeFocused();
+	await modePicker.click();
+	await sheet.getByRole('button', { name: 'Near and far', exact: true }).click();
+	await expect(sheet.locator('li strong')).toHaveText(['Second song', 'Fourth song', 'Third song']);
+	await modePicker.click();
 	await sheet.getByRole('button', { name: 'Artist rotation' }).click();
 	await expect(sheet.locator('li strong')).toHaveText(['Second song', 'Fourth song', 'Third song']);
-	await sheet.getByRole('button', { name: 'Start new mix queue' }).click();
+	await sheet.getByRole('button', { name: 'Start radio queue' }).click();
 	await expect(sheet).toHaveCount(0);
 	// A newly analysed song is appended at the low-water mark without repeating earlier tracks.
 	neighbours.push(row('d', 'Fifth song'));
@@ -133,13 +143,14 @@ test('a song menu previews a mix before changing playback and handles a server w
 	await page.clock.fastForward(5100);
 	await expect.poll(() => reads).toBe(beforeRefill + 1);
 	await open();
-	await expect(sheet.getByRole('button', { name: 'Stop extending this mix' })).toBeVisible();
-	await sheet.getByRole('button', { name: 'Stop extending this mix' }).click();
-	await sheet.getByRole('button', { name: 'Queue these songs next' }).click();
+	await expect(modePicker).toContainText('Artist rotation');
+	await expect(sheet.getByRole('button', { name: 'Stop adding songs' })).toBeVisible();
+	await sheet.getByRole('button', { name: 'Stop adding songs' }).click();
+	await sheet.getByRole('button', { name: 'Add next' }).click();
 	await expect(sheet.getByRole('alert')).toHaveText('These songs are already in the queue.');
-	await sheet.getByRole('button', { name: 'Close Sound mix' }).click();
+	await sheet.getByRole('button', { name: 'Close Track Radio' }).click();
 	available = false;
 	await open();
 	await expect(sheet.getByRole('alert')).toHaveText('Sound analysis is off in DroppedNeedle.');
-	await expect(sheet.getByRole('button', { name: 'Start new mix queue' })).toHaveCount(0);
+	await expect(sheet.getByRole('button', { name: 'Start radio queue' })).toHaveCount(0);
 });

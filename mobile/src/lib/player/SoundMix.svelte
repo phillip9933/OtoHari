@@ -1,9 +1,24 @@
 <script lang="ts">
 	import { DnError, type Session } from '../connection';
-	import { tr } from '../i18n';
+	import { tick, untrack } from 'svelte';
+	import { get } from 'svelte/store';
+	import {
+		Album,
+		AudioLines,
+		Check,
+		ChevronDown,
+		Compass,
+		ListPlus,
+		Play,
+		Route,
+		UsersRound,
+		Waypoints
+	} from '@lucide/svelte';
+	import { tr, uiText } from '../i18n';
+	import Cover from '../catalog/Cover.svelte';
 	import { preferredOffline } from '../offline/media';
 	import { player, queueOrder, type PlayerTrack } from '../player';
-	import { errorMessage } from '../catalog/catalog';
+	import { cover, errorMessage } from '../catalog/catalog';
 	import { finishSoundMix, previewSoundMix, startSoundMix, stationFor } from '../catalog/byEar';
 	import type { MixPattern } from '../catalog/soundMix';
 
@@ -12,6 +27,7 @@
 	const modes = $derived([
 		{
 			id: 'close',
+			icon: AudioLines,
 			name: tr('Stay close', '近い音'),
 			detail: tr(
 				'The closest sounds to your starting song, nearest first.',
@@ -20,6 +36,7 @@
 		},
 		{
 			id: 'trail',
+			icon: Route,
 			name: tr('Sound trail', '音をたどる'),
 			detail: tr(
 				'Change direction every three songs, following the sound of the last one.',
@@ -28,14 +45,40 @@
 		},
 		{
 			id: 'artists',
+			icon: UsersRound,
 			name: tr('Artist rotation', 'アーティスト巡り'),
 			detail: tr(
 				'Hear a different artist on each turn before returning to the same artist.',
 				'似た音を持つアーティストを一組ずつ順に再生します。'
 			)
+		},
+		{
+			id: 'albums',
+			icon: Album,
+			name: uiText('Album tour'),
+			detail: uiText('Hear a different album with each pick.')
+		},
+		{
+			id: 'detour',
+			icon: Waypoints,
+			name: uiText('Artist detour'),
+			detail: uiText('Find similar sounds from artists other than the starting artist.')
+		},
+		{
+			id: 'contrast',
+			icon: Compass,
+			name: uiText('Near and far'),
+			detail: uiText('Alternate the closest matches with songs further down the list.')
 		}
 	] as const);
-	let pattern = $state<MixPattern>('close'),
+	// Show the running station's mode when this song reopens its picker.
+	const initialMode = untrack(() => {
+		const station = get(stationFor(session));
+		return station?.seed.track_id === track.id && station.order === queueOrder(get(player))
+			? station.pattern
+			: undefined;
+	});
+	let pattern = $state<MixPattern>(initialMode ?? 'close'),
 		retry = $state(0);
 	let tracks = $state.raw<PlayerTrack[]>([]),
 		issue = $state(''),
@@ -43,12 +86,31 @@
 		busy = $state(false);
 	const store = $derived(stationFor(session));
 	const seedId = $derived(track.id),
-		seedArtist = $derived(track.artist);
+		seedArtist = $derived(track.artist),
+		albumId = $derived(track.albumId),
+		album = $derived(track.album),
+		albumArtist = $derived(track.albumArtist);
+	const active = $derived(modes.find((item) => item.id === pattern)!);
+	const modeList = $props.id();
+	let choosing = $state(false),
+		cacheOnly = $state(true);
+	let trigger: HTMLButtonElement;
+	function choose(mode: MixPattern) {
+		pattern = mode;
+		choosing = false;
+		tick().then(() => trigger?.focus({ preventScroll: true }));
+	}
+	const seedArt = $derived(
+		track.artworkUrl?.startsWith(session.serverUrl + '/')
+			? track.artworkUrl.slice(session.serverUrl.length)
+			: track.artworkUrl
+	);
+
 	const extending = $derived(!!$store?.pattern && $store.order === queueOrder($player));
 
 	$effect(() => {
 		const account = session,
-			seed = { id: seedId, artist: seedArtist },
+			seed = { id: seedId, artist: seedArtist, albumId, album, albumArtist },
 			mode = pattern;
 		void retry;
 		const request = new AbortController();
@@ -57,7 +119,10 @@
 		tracks = [];
 		async function load() {
 			try {
-				if (!navigator.onLine || (await preferredOffline(account)))
+				const offline = !navigator.onLine || (await preferredOffline(account));
+				if (request.signal.aborted) return;
+				cacheOnly = offline;
+				if (offline)
 					throw Error(
 						tr('Go online to find sound matches.', '似た音の曲を探すにはオンラインにしてください。')
 					);
@@ -105,39 +170,80 @@
 	}
 </script>
 
-<div class="mix">
-	<strong>{track.title}</strong>
-	<div role="group" aria-label={tr('Mix pattern', '選曲パターン')} class="patterns">
-		{#each modes as mode (mode.id)}
-			<button aria-pressed={pattern === mode.id} disabled={busy} onclick={() => (pattern = mode.id)}
-				>{mode.name}</button
-			>
-		{/each}
+<div class="radio-picker">
+	<header class="seed">
+		<div class="seed-art">
+			<Cover
+				{session}
+				path={seedArt}
+				fallback={cover(track.releaseGroupMbid, track.albumId)}
+				seed={track.album || track.id}
+				{cacheOnly}
+			/>
+		</div>
+		<div class="metadata">
+			<small>{uiText('Starting track')}</small><strong>{track.title}</strong>{#if track.artist}<span
+					>{track.artist}</span
+				>{/if}
+		</div>
+	</header>
+
+	<div class="mode-picker">
+		<button
+			class="mode-trigger"
+			bind:this={trigger}
+			aria-expanded={choosing}
+			aria-controls={modeList}
+			disabled={busy}
+			onclick={() => (choosing = !choosing)}
+		>
+			<active.icon aria-hidden="true" />
+			<span><small>{uiText('Radio mode')}</small><strong>{active.name}</strong></span>
+			<ChevronDown size={18} class="chevron" aria-hidden="true" />
+		</button>
+		<div
+			class="mode-list"
+			id={modeList}
+			hidden={!choosing}
+			role="group"
+			aria-label={uiText('Radio mode')}
+		>
+			{#each modes as mode (mode.id)}
+				<button
+					class="mode-option"
+					aria-label={mode.name}
+					aria-pressed={mode.id === pattern}
+					disabled={busy}
+					onclick={() => choose(mode.id)}
+				>
+					<mode.icon size={20} aria-hidden="true" /><span
+						><strong>{mode.name}</strong><small>{mode.detail}</small></span
+					>
+					{#if mode.id === pattern}<Check size={18} aria-hidden="true" />{/if}
+				</button>
+			{/each}
+		</div>
+		{#if !choosing}<p class="mode-detail">{active.detail}</p>{/if}
 	</div>
-	<p>{modes.find((mode) => mode.id === pattern)?.detail}</p>
+
 	{#if loading}<p role="status">{tr('Finding sound matches…', '似た音の曲を検索中…')}</p>
 	{:else if tracks.length}
-		<ol>
-			{#each tracks as song (song.id)}<li>
-					<strong>{song.title}</strong><small>{song.artist}</small>
-				</li>{/each}
-		</ol>
-		<p>
+		<div class="actions">
+			<button class="primary" disabled={busy} onclick={() => play(false)}
+				><Play size={18} />{uiText('Start radio queue')}</button
+			>
+			{#if $player.tracks.length}<button
+					class="secondary"
+					disabled={busy}
+					onclick={() => play(true)}><ListPlus size={18} />{uiText('Add next')}</button
+				>{/if}
+		</div>
+		<p class="hint">
 			{tr(
 				'A new queue starts with this song and finds more matches while the app is open.',
 				'新しいキューはこの曲から始まり、アプリを開いている間は似た曲が追加されます。'
 			)}
 		</p>
-		<div class="actions">
-			<button class="primary" disabled={busy} onclick={() => play(false)}
-				>{tr('Start new mix queue', '新しいミックスキューを開始')}</button
-			>
-			{#if $player.tracks.length}<button
-					class="secondary"
-					disabled={busy}
-					onclick={() => play(true)}>{tr('Queue these songs next', 'これらの曲を次に再生')}</button
-				>{/if}
-		</div>
 	{:else if !issue}<p role="status">
 			{tr(
 				'No analysed tracks sound close to this one yet.',
@@ -149,42 +255,160 @@
 			>{tr('Retry', '再試行')}</button
 		>{/if}
 	{#if extending}<button class="text-button" disabled={busy} onclick={() => finishSoundMix(session)}
-			>{tr('Stop extending this mix', 'このミックスへの自動追加を停止')}</button
+			>{uiText('Stop adding songs')}</button
 		>{/if}
+	{#if tracks.length}
+		<section class="preview">
+			<h3>{uiText('Coming up')} <span>{tracks.length}</span></h3>
+			<ol aria-label={uiText('Coming up')}>
+				{#each tracks as song (song.id)}
+					<li>
+						<div class="song-art">
+							<Cover {session} path={song.artworkUrl} seed={song.album || song.id} {cacheOnly} />
+						</div>
+						<div class="metadata"><strong>{song.title}</strong><small>{song.artist}</small></div>
+					</li>
+				{/each}
+			</ol>
+		</section>
+	{/if}
 </div>
 
 <style>
-	.mix {
+	.radio-picker {
 		display: grid;
-		gap: 0.75rem;
+		gap: 0.9rem;
+		min-width: 0;
 	}
-	.mix p,
-	.mix ol {
+	p,
+	h3,
+	ol {
 		margin: 0;
 	}
-	.patterns,
+	.seed {
+		display: flex;
+		align-items: center;
+		gap: 0.85rem;
+	}
+	.seed-art {
+		width: 3.75rem;
+		flex: none;
+	}
+	.metadata,
+	.mode-trigger span,
+	.mode-option span {
+		display: grid;
+		min-width: 0;
+		gap: 0.15rem;
+	}
+	.seed strong {
+		font-size: 1.12rem;
+	}
+	.metadata strong,
+	.metadata span,
+	.metadata small {
+		overflow-wrap: anywhere;
+	}
+	small,
+	.metadata span,
+	.hint,
+	.mode-detail,
+	h3 span {
+		color: var(--muted);
+	}
+	.mode-picker {
+		border-block: 1px solid var(--line);
+	}
+	.mode-trigger,
+	.mode-option {
+		width: 100%;
+		display: grid;
+		grid-template-columns: 1.5rem minmax(0, 1fr) 1.2rem;
+		align-items: center;
+		gap: 0.8rem;
+		min-height: 48px;
+		text-align: start;
+		padding: 0.7rem 0.35rem;
+		background: none;
+		box-shadow: none;
+		border: 0;
+		color: var(--text);
+		font: inherit;
+	}
+	.mode-trigger :global(svg:first-child),
+	.mode-option[aria-pressed='true'] :global(svg) {
+		color: var(--accent);
+	}
+	.mode-trigger[aria-expanded='true'] :global(.chevron) {
+		transform: rotate(180deg);
+	}
+	.mode-trigger strong {
+		font-size: 1rem;
+	}
+	.mode-option[aria-pressed='true'] {
+		background: color-mix(in srgb, var(--accent) 9%, transparent);
+		border-radius: var(--radius);
+	}
+	.mode-option small,
+	.mode-detail,
+	.hint {
+		font-size: 0.88rem;
+		line-height: 1.35;
+	}
+	.mode-detail {
+		padding: 0 0.35rem 0.7rem;
+	}
+	.mode-list {
+		padding-block-end: 0.4rem;
+	}
 	.actions {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.4rem;
+		align-items: stretch;
+		gap: 0.5rem;
 	}
-	.patterns button {
-		flex: 1 1 auto;
+	.actions button {
+		display: flex;
+		justify-content: center;
+		align-items: center;
+		gap: 0.45rem;
+		min-height: 44px;
+		flex: 1 1 8rem;
+		overflow-wrap: anywhere;
 	}
-	.patterns button[aria-pressed='true'] {
-		background: var(--accent);
-		color: var(--on-accent);
+	.actions :global(svg) {
+		flex: none;
+	}
+	.text-button {
+		justify-self: start;
+		min-height: 44px;
+	}
+	.preview h3 {
+		display: flex;
+		align-items: baseline;
+		justify-content: space-between;
+		font-size: 1rem;
+		padding-block: 0.4rem;
+	}
+	h3 span {
+		font-weight: 400;
+		font-size: 0.88rem;
+		font-variant-numeric: tabular-nums;
 	}
 	ol {
-		padding-inline-start: 2rem;
-		max-height: min(32dvh, 14rem);
-		overflow-y: auto;
+		list-style: none;
+		padding: 0;
 	}
 	li {
-		padding: 0.25rem;
+		display: flex;
+		align-items: center;
+		gap: 0.75rem;
+		padding: 0.45rem 0;
+		border-block-start: 1px solid var(--line);
+		min-height: 46px;
 	}
-	small {
-		display: block;
-		color: var(--muted);
+	.song-art {
+		width: 2.5rem;
+		flex: none;
 	}
 </style>
