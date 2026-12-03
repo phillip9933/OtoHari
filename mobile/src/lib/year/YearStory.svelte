@@ -20,6 +20,7 @@
 		yearReviewReader,
 		getRecapInsights,
 		listReviewYears,
+		hasTop100,
 		recapTracks,
 		saveRecapPlaylist,
 		type RecapInsights,
@@ -81,6 +82,7 @@
 	);
 	const index = $derived(Math.max(0, current ? chapters.indexOf(current) : 0));
 	const tracks = $derived(review && review.state !== 'too_few_plays' ? recapTracks(review) : []);
+	const fullRanking = $derived(review && hasTop100(review));
 	const now = $derived($player.tracks[$player.index]);
 	const ownQueue = $derived(
 		soundtrack &&
@@ -371,15 +373,24 @@
 				><Play size={18} />{uiText('Play my top songs')}</button
 			>
 			<button disabled={!!pending || !!saved} onclick={() => finish('save')}
-				><ListMusic size={18} />{saved
-					? uiText('Playlist saved')
-					: uiText('Create recap playlist')}</button
-			>
+				><ListMusic size={18} />
+				{#if saved}{uiText('Playlist saved')}
+				{:else if fullRanking}{uiText('Create Top 100 playlist')}
+				{:else if tracks.length === 1}{uiText('Save 1 ranked song')}
+				{:else}{uiFormat('Save {count} ranked songs', { count: tracks.length })}{/if}
+			</button>
 		{/if}
 		<button disabled={!!pending} onclick={() => finish('share')}
 			><ImageUp size={18} />{uiText('Share recap image')}</button
 		>
 	</div>
+	{#if !fullRanking && review?.top_songs.length === 10}
+		<p class="ranking-note">
+			{uiText(
+				'This DN server only returns the top 10 songs for this year. A Top 100 playlist needs the full ranking.'
+			)}
+		</p>
+	{/if}
 {/snippet}
 
 <dialog
@@ -766,6 +777,11 @@
 	.actions {
 		display: grid;
 		gap: 0.55rem;
+	}
+	.ranking-note {
+		margin: 0.6rem 0 0;
+		font-size: 0.88rem;
+		line-height: 1.4;
 	}
 	.actions button,
 	.retry,

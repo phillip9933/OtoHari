@@ -3,7 +3,7 @@ import { DnError, getJson, type Session } from '../connection';
 import { cover, path, playerTrack } from '../catalog/catalog';
 import { addLocalTracks, createPlaylist, playlists, renamePlaylist } from '../catalog/playlists';
 import { validLocalFileId } from '../offline/tracks';
-import { uiText } from '../i18n';
+import { uiFormat, uiText } from '../i18n';
 import { accountId } from '../boards/layout';
 import type { PlayerTrack } from '../player';
 
@@ -58,6 +58,7 @@ export interface YearReview extends YearSummary {
 }
 
 const rankedLimit = 10;
+const playlistLimit = 100;
 const count = (value: number) => Number.isSafeInteger(value) && value >= 0;
 
 function ranked<T extends Ranked>(rows: T[], limit = rankedLimit) {
@@ -86,7 +87,9 @@ export async function getYearReview(
 	}
 	return {
 		...review,
-		top_songs: ranked(review.top_songs).filter((s) => typeof s.artist_name === 'string'),
+		top_songs: ranked(review.top_songs, playlistLimit).filter(
+			(s) => typeof s.artist_name === 'string'
+		),
 		top_artists: ranked(review.top_artists),
 		top_albums: ranked(review.top_albums).filter((a) => typeof a.artist_name === 'string'),
 		months:
@@ -126,7 +129,7 @@ export function reviewCover(row: YearReviewSong | YearReviewAlbum): string | und
 
 export function recapTracks(review: YearReview): PlayerTrack[] {
 	const seen = new Set<string>();
-	return review.top_songs.slice(0, rankedLimit).flatMap((s) => {
+	return review.top_songs.slice(0, playlistLimit).flatMap((s) => {
 		if (!validLocalFileId(s.id) || seen.has(s.id)) return [];
 		seen.add(s.id);
 		return [
@@ -137,6 +140,15 @@ export function recapTracks(review: YearReview): PlayerTrack[] {
 			}
 		];
 	});
+}
+
+// DN counts each play under one song, including recordings that are no longer in the library.
+// A shorter ranking is complete when those songs account for every play in the selected year.
+export function hasTop100(review: YearReview) {
+	return (
+		review.top_songs.length >= playlistLimit ||
+		review.top_songs.reduce((sum, song) => sum + song.plays, 0) === review.plays
+	);
 }
 
 export interface RecapInsights {
@@ -240,7 +252,17 @@ export async function saveRecapPlaylist(
 	session: Session,
 	review: YearReview
 ): Promise<SavedPlaylist> {
-	const key = JSON.stringify([session.serverUrl, await accountId(session), review.year]);
+	const tracks = recapTracks(review);
+	if (!validYear(review.year) || review.state === 'too_few_plays' || !tracks.length)
+		throw Error(uiText('No recap songs are available in your library.'));
+	// Earlier snapshots contained up to ten songs and may have been edited by the listener.
+	const complete = hasTop100(review);
+	const source = (complete ? 'otohari-year-top-100:' : 'otohari-year:') + review.year;
+	const key = JSON.stringify([
+		session.serverUrl,
+		await accountId(session),
+		complete ? source : review.year
+	]);
 	const active = saving.get(key);
 	if (active) return active;
 	const operation = save().finally(() => saving.delete(key));
@@ -248,11 +270,9 @@ export async function saveRecapPlaylist(
 	return operation;
 
 	async function save() {
-		const tracks = recapTracks(review);
-		if (!tracks.length || !validYear(review.year))
-			throw Error(uiText('No recap songs are available in your library.'));
-		const source = 'otohari-year:' + review.year;
-		const name = uiText('Your Year') + ' ' + review.year;
+		const name = complete
+			? uiFormat('Your top songs of {year}', { year: review.year })
+			: uiText('Your Year') + ' ' + review.year;
 		const storageKey = 'otohari.year-playlist-draft.' + key;
 		const oldDraft = localStorage.getItem(storageKey);
 		// Persist the temporary name before the create request. Only its originating
