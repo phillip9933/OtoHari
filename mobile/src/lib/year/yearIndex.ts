@@ -37,7 +37,8 @@ export async function listReviewYears(
 	try {
 		const { years } = await getJson<{ years: YearSummary[] }>(session, reviewPath(), signal);
 		if (!Array.isArray(years)) throw Error(uiText('DN returned an incomplete recap.'));
-		return years.filter(validSummary);
+		const ordered = years.filter(validSummary).sort((a, b) => b.year - a.year);
+		return ordered.filter((item, index) => index === 0 || ordered[index - 1].year !== item.year);
 	} catch (cause) {
 		if (cause instanceof DnError && [404, 405, 501].includes(cause.status)) return null;
 		throw cause;
@@ -61,9 +62,7 @@ export async function getHomeRecap(session: Session, owner: string, signal: Abor
 	if (saved?.scope === scope && Date.now() < saved.expires) return saved.offer;
 	const years = await listReviewYears(session, signal);
 	signal.throwIfAborted();
-	const latest = years
-		?.filter((item) => item.state !== 'too_few_plays')
-		.sort((a, b) => b.year - a.year)[0];
+	const latest = years?.find((item) => item.state !== 'too_few_plays');
 	const offer = years && latest ? { years, year: latest.year } : null;
 	homeIndexes.set(session, { scope, expires: Date.now() + 15 * 60_000, offer });
 	return offer;

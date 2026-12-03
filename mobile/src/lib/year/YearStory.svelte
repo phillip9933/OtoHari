@@ -1,6 +1,7 @@
 <script lang="ts">
-	import { onMount, untrack } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import {
+		ChartColumn,
 		ChevronDown,
 		ChevronLeft,
 		ChevronRight,
@@ -16,7 +17,7 @@
 	import { uiText, uiFormat } from '../i18n';
 	import { player } from '../player';
 	import {
-		getYearReview,
+		yearReviewReader,
 		getRecapInsights,
 		listReviewYears,
 		recapTracks,
@@ -29,15 +30,27 @@
 	import { shareYearReview } from './share';
 	import type { HomeRecap } from './yearIndex';
 	import YearChapter from './YearChapter.svelte';
+	import YearHistory from './YearHistory.svelte';
+	import YearComparison from './YearComparison.svelte';
 
+	type View = 'story' | 'history' | 'compare';
 	let {
 		session,
 		active,
+		initialView = 'story',
 		offer,
 		onplay,
 		onclose
-	}: { session: Session; active: boolean; offer?: HomeRecap; onplay: OnPlay; onclose: () => void } =
-		$props();
+	}: {
+		session: Session;
+		active: boolean;
+		initialView?: 'story' | 'history';
+		offer?: HomeRecap;
+		onplay: OnPlay;
+		onclose: () => void;
+	} = $props();
+	let views = $state.raw<View[]>(untrack(() => [initialView]));
+	const view = $derived(views[views.length - 1]);
 	let dialog: HTMLDialogElement;
 	let viewport = $state<HTMLElement>();
 	let years = $state.raw<YearSummary[]>([]);
@@ -45,8 +58,12 @@
 	let review = $state.raw<YearReview | null>(null);
 	const emptyInsights: RecapInsights = { genres: [], artistMinutes: [] };
 	let insights = $state.raw<RecapInsights>(emptyInsights);
-	let status = $state<'loading' | 'ready' | 'unsupported' | 'empty' | 'failed'>('loading');
-	let attempt = $state(0);
+	let indexStatus = $state<'loading' | 'ready' | 'unsupported' | 'empty' | 'failed'>('loading');
+	let status = $state<'loading' | 'ready' | 'failed'>('loading');
+	let indexAttempt = $state(0),
+		detailAttempt = $state(0);
+	let autoplayYear: number | undefined;
+	const readReview = $derived(yearReviewReader({ ...session }));
 	let yearMenu = $state(false);
 	let current = $state<Chapter>();
 	let automatic = $state(false);
@@ -73,32 +90,45 @@
 	);
 
 	$effect(() => {
-		const owner = session;
+		const owner = session,
+			opening = offer,
+			start = initialView,
+			retry = indexAttempt;
 		const request = new AbortController();
-		const opening = offer;
-		const retry = attempt;
-		year = undefined;
+		year = autoplayYear = undefined;
 		years = [];
-		status = 'loading';
+		indexStatus = 'loading';
 		const index =
 			opening && !retry ? Promise.resolve(opening.years) : listReviewYears(owner, request.signal);
 		void index
 			.then((list) => {
 				if (request.signal.aborted) return;
 				years = list ?? [];
-				if (list?.length)
-					year = opening && list.some((s) => s.year === opening.year) ? opening.year : list[0].year;
-				else status = list ? 'empty' : 'unsupported';
+				if (!list?.length) {
+					indexStatus = list ? 'empty' : 'unsupported';
+					return;
+				}
+				indexStatus = 'ready';
+				if (start === 'story') {
+					const first =
+						list.find((item) => item.year === opening?.year) ??
+						list.find((item) => item.state !== 'too_few_plays') ??
+						list[0];
+					autoplayYear = first.year;
+					year = first.year;
+				}
 			})
 			.catch(() => {
-				if (!request.signal.aborted) status = 'failed';
+				if (!request.signal.aborted) indexStatus = 'failed';
 			});
 		return () => request.abort();
 	});
 
 	$effect(() => {
 		const owner = session,
+			read = readReview,
 			requestedYear = year;
+		void detailAttempt;
 		const request = new AbortController();
 		review = null;
 		insights = emptyInsights;
@@ -110,15 +140,25 @@
 		saved = notice = '';
 		if (!requestedYear) return;
 		status = 'loading';
-		void getYearReview(owner, requestedYear, request.signal)
+		void read(requestedYear, request.signal)
 			.then((data) => {
 				if (request.signal.aborted) return;
 				review = data;
 				status = 'ready';
 				if (data.state === 'too_few_plays') return;
 				current = yearChapters(data, emptyInsights)[0];
-				// The card is an explicit play action. Merely loading a board never reaches here.
-				if (active && !document.hidden && recapTracks(data).length) void startMusic(data);
+				// Only the explicit Play entry starts a soundtrack. Reading another year's stats
+				// or opening a comparison should leave the listener's queue alone.
+				if (
+					autoplayYear === data.year &&
+					view === 'story' &&
+					active &&
+					!document.hidden &&
+					recapTracks(data).length
+				) {
+					autoplayYear = undefined;
+					void startMusic(data);
+				}
 				void getRecapInsights(owner, data, request.signal)
 					.then((value) => {
 						if (!request.signal.aborted) insights = value;
@@ -158,11 +198,25 @@
 			notice = uiText('Could not change playback.');
 		}
 	}
-	function chooseYear(value: number) {
+	function focusView(selector: string) {
+		void tick().then(() => {
+			if (dialog?.open) dialog.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
+		});
+	}
+	function showView(target: View) {
 		yearMenu = false;
-		if (year === value) return;
-		if (ownQueue && $player.playing) void player.toggle().catch(() => {});
+		automatic = holding = false;
+		autoplayYear = undefined;
+		clearTimeout(settleTimer);
+		if (target === view) return;
+		const existing = views.indexOf(target);
+		views = existing >= 0 ? views.slice(0, existing + 1) : [...views, target];
+		focusView(target === 'story' ? '.year-button, .close' : 'h2');
+	}
+	function chooseYear(value: number) {
+		showView('story');
 		year = value;
+		focusView('.year-button, .close');
 	}
 
 	function move(to: number, smooth = true) {
@@ -204,6 +258,7 @@
 	});
 	$effect(() => {
 		if (
+			view !== 'story' ||
 			!automatic ||
 			!active ||
 			!visible ||
@@ -223,8 +278,17 @@
 		} else if (dialog.open) dialog.close();
 	});
 	function back() {
-		if (yearMenu) yearMenu = false;
-		else onclose();
+		if (yearMenu) {
+			yearMenu = false;
+			focusView('.year-button');
+		} else if (views.length > 1) {
+			const from = view;
+			views = views.slice(0, -1);
+			const target = views[views.length - 1];
+			if (from === 'compare') focusView('[data-open-compare]');
+			else if (target === 'history') focusView('[data-history-year="' + year + '"]');
+			else focusView('.year-button, .close');
+		} else onclose();
 	}
 	function keyboard(event: KeyboardEvent) {
 		if (!active || event.altKey || event.ctrlKey || event.metaKey) return;
@@ -233,7 +297,7 @@
 			event.stopPropagation();
 			back();
 		}
-		if (yearMenu) return;
+		if (view !== 'story' || yearMenu) return;
 		if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
 			event.preventDefault();
 			move(index + (event.key === 'ArrowRight' ? 1 : -1));
@@ -291,6 +355,15 @@
 	}
 </script>
 
+{#snippet indexMessage()}
+	{#if indexStatus === 'loading'}<p role="status">{uiText('Loading your year…')}</p>
+	{:else if indexStatus === 'unsupported'}<p>{uiText('Your Year needs DN 3.3 or later.')}</p>
+	{:else if indexStatus === 'empty'}<p>{uiText('No listening history yet.')}</p>
+	{:else if indexStatus === 'failed'}<p role="alert">{uiText('Could not load your recap.')}</p>
+		<button class="retry" onclick={() => indexAttempt++}>{uiText('Retry')}</button>
+	{/if}
+{/snippet}
+
 {#snippet actions()}
 	<div class="actions">
 		{#if tracks.length && review}
@@ -320,10 +393,25 @@
 >
 	<div class="frame">
 		<header class="story-header">
+			{#if views.length > 1}
+				<button class="icon" aria-label={uiText('Back')} onclick={back}
+					><ChevronLeft size={21} /></button
+				>
+			{/if}
 			<div class="brand">
 				<Music2 size={17} aria-hidden="true" /><strong>{uiText('Your Year')}</strong>
 			</div>
-			{#if years.length > 1}
+			{#if view === 'story' && years.length >= 2}
+				<button
+					class="compare-shortcut"
+					data-open-compare
+					aria-label={uiText('Compare years')}
+					title={uiText('Compare years')}
+					onclick={() => showView('compare')}
+					><ChartColumn size={18} /><span>{uiText('Compare years')}</span></button
+				>
+			{/if}
+			{#if view === 'story' && years.length > 1}
 				<div class="switcher">
 					<button
 						class="year-button"
@@ -336,14 +424,27 @@
 									aria-pressed={year === item.year}
 									onclick={() => chooseYear(item.year)}>{item.year}</button
 								>{/each}
+							<button onclick={() => showView('history')}>{uiText('Recap history')}</button>
 						</div>{/if}
 				</div>
-			{:else if year}<strong class="year-label">{year}</strong>{/if}
+			{:else if view === 'story' && year}<strong class="year-label">{year}</strong>{/if}
 			<button class="icon close" aria-label={uiText('Close recap')} onclick={onclose}
 				><X size={21} /></button
 			>
 		</header>
-		{#if status === 'ready' && review && chapters.length}
+		{#if view === 'history'}
+			<YearHistory {years} {locale} onselect={chooseYear} oncompare={() => showView('compare')}
+				>{@render indexMessage()}</YearHistory
+			>
+		{:else if view === 'compare'}
+			<YearComparison
+				{readReview}
+				{years}
+				initialYear={year ??
+					years.find((item) => item.state !== 'too_few_plays')?.year ??
+					years[0]?.year}
+			/>
+		{:else if indexStatus === 'ready' && status === 'ready' && review && chapters.length}
 			<div class="timeline" aria-hidden="true">
 				{#each chapters as chapter, i (chapter)}<i class:past={i <= index}></i>{/each}
 			</div>
@@ -423,11 +524,10 @@
 			</footer>
 		{:else}
 			<div class="message">
-				{#if status === 'loading'}<p role="status">{uiText('Loading your year…')}</p>
-				{:else if status === 'unsupported'}<h2>{uiText('Your Year needs DN 3.3 or later.')}</h2>
-				{:else if status === 'empty'}<h2>{uiText('No listening history yet.')}</h2>
+				{#if indexStatus !== 'ready'}{@render indexMessage()}
+				{:else if status === 'loading'}<p role="status">{uiText('Loading your year…')}</p>
 				{:else if status === 'failed'}<h2>{uiText('Could not load your recap.')}</h2>
-					<button onclick={() => attempt++}>{uiText('Retry')}</button>
+					<button onclick={() => detailAttempt++}>{uiText('Retry')}</button>
 				{:else if review?.state === 'too_few_plays'}
 					<h2>
 						{review.plays === 1
@@ -440,7 +540,7 @@
 				{/if}
 			</div>
 		{/if}
-		{#if notice}<p class="notice" role="status">{notice}</p>{/if}
+		{#if view === 'story' && notice}<p class="notice" role="status">{notice}</p>{/if}
 	</div>
 </dialog>
 
@@ -500,17 +600,26 @@
 	.brand :global(svg) {
 		color: #daed8a;
 	}
-	.switcher,
-	.year-label {
-		margin-left: auto;
+	.brand {
+		margin-inline-end: auto;
 	}
-	.close:first-of-type {
-		margin-left: auto;
+	.compare-shortcut {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 0.4rem;
+		min-width: 44px;
+		min-height: 44px;
+		padding: 0.3rem 0.45rem;
+		color: #e2ef95;
+		font-size: 0.85rem;
 	}
-	.year-label + .close,
-	.switcher + .close {
-		margin-left: 0;
+	@media (max-width: 24rem) {
+		.compare-shortcut span {
+			display: none;
+		}
 	}
+
 	.switcher {
 		position: relative;
 		z-index: 3;
@@ -659,6 +768,7 @@
 		gap: 0.55rem;
 	}
 	.actions button,
+	.retry,
 	.message button {
 		min-height: 44px;
 		border-radius: 0.6rem;
@@ -671,6 +781,7 @@
 		font-weight: 650;
 	}
 	.actions button.play-top,
+	.retry,
 	.message button {
 		background: #e2ef95;
 		color: #33233d;
