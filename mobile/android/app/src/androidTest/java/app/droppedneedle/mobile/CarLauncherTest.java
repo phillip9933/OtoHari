@@ -1,6 +1,7 @@
 package app.droppedneedle.mobile;
 
 import static org.junit.Assert.*;
+import static org.junit.Assume.assumeTrue;
 import android.appwidget.AppWidgetManager;
 import android.content.ComponentName;
 import android.content.Context;
@@ -36,8 +37,27 @@ public class CarLauncherTest {
         assertTrue(CarSession.verifiedCarHost(app, "android", platformUid, false, true));
         assertFalse(CarSession.verifiedCarHost(app, "android", platformUid, false, false));
         assertFalse(CarSession.verifiedCarHost(app, "android", app.getApplicationInfo().uid, false, true));
+        assertFalse(CarSession.verifiedCarHost(app, "android", platformUid, true, false));
         assertFalse(CarSession.verifiedCarHost(app, app.getPackageName(), app.getApplicationInfo().uid, false, true));
     }
+
+    @Test public void androidAutoRequiresItsReleaseCertificateAndPackageUid() throws Exception {
+        PackageManager packages = app.getPackageManager();
+        String name = CarSession.ANDROID_AUTO_PACKAGE;
+        android.content.pm.ApplicationInfo host;
+        try {
+            host = packages.getApplicationInfo(name, 0);
+        } catch (PackageManager.NameNotFoundException absent) {
+            assumeTrue("Android Auto package is not installed", false);
+            return;
+        }
+
+        // The Google APIs emulator ships a debug-signed stub. A retail install must be accepted.
+        boolean stub = new java.io.File(host.sourceDir).getName().equals("AndroidAutoStubPrebuilt.apk");
+        assertEquals(!stub, CarSession.verifiedCarHost(app, name, host.uid, true, false));
+        assertFalse(CarSession.verifiedCarHost(app, name, app.getApplicationInfo().uid, true, false));
+    }
+
     private final HeadsetAccount owner = new HeadsetAccount(HttpUrl.get("https://car-fixture.invalid/music"), "fixture", "driver");
     @Test public void smallRootTabLayoutsKeepDownloadsFavoritesAndPinsReachable() throws Exception {
         HeadsetAccount account = new HeadsetAccount(owner.server, "fixture", "root-tabs");

@@ -75,7 +75,7 @@ public final class CarArtworkProvider extends ContentProvider {
         PackageManager pm = context.getPackageManager();
         String[] names = pm.getPackagesForUid(uid);
         if (names != null) for (String name : names) {
-            boolean companion = name.equals("com.google.android.projection.gearhead");
+            boolean companion = name.equals(CarSession.ANDROID_AUTO_PACKAGE);
             boolean automotive = name.equals("com.android.car.media") || name.equals("com.android.car.carlauncher");
             if (CarSession.verifiedCarHost(context, name, uid, companion, automotive)) return;
         }
