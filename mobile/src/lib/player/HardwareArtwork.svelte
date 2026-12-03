@@ -16,6 +16,7 @@
 		stamp,
 		onseek,
 		onpreview,
+		ontoggle,
 		children
 	}: {
 		mechanism: Exclude<Section['artworkStyle'], 'cover' | undefined>;
@@ -28,7 +29,8 @@
 		stamp: (time: number) => string;
 		onseek: (time: number) => void;
 		onpreview: (time: number | null) => void;
-		children: Snippet;
+		ontoggle?: () => void;
+		children: Snippet<[onimage?: (image: HTMLImageElement) => void]>;
 	} = $props();
 
 	function seek(seconds: number) {
@@ -55,26 +57,26 @@
 	{/key}
 {/snippet}
 
-{#snippet spindle()}<span class="spindle">{@render children()}</span>{/snippet}
+{#snippet spindle()}<span class="spindle">{@render children(undefined)}</span>{/snippet}
 
 <div class="artwork" data-part="hardware-artwork" data-finish={finish} data-mechanism={mechanism}>
 	{#if mechanism === 'record'}
 		<div class="wheel-well">{@render seekDial(spindle)}</div>
+	{:else if mechanism === 'turntable'}
+		<div class="turntable-assembly">
+			{#key trackKey}
+				<Turntable {playing} {position} {duration} {stamp} {onpreview} onseek={seek} {ontoggle} {children} />
+			{/key}
+		</div>
 	{:else}
-		<div class="assembly" class:turntable={mechanism === 'turntable'}>
-			{#if mechanism === 'turntable'}
-				<Turntable {playing} progress={duration > 0 ? position / duration : 0}
-					>{@render children()}</Turntable
-				>
-			{:else}
-				<div class="cassette" class:playing>
-					<span class="cassette-screw first" aria-hidden="true"></span>
-					<span class="cassette-screw last" aria-hidden="true"></span>
-					<span class="reel" aria-hidden="true"><span></span></span>
-					<div class="cassette-label">{@render children()}</div>
-					<span class="reel" aria-hidden="true"><span></span></span>
-				</div>
-			{/if}
+		<div class="assembly">
+			<div class="cassette" class:playing>
+				<span class="cassette-screw first" aria-hidden="true"></span>
+				<span class="cassette-screw last" aria-hidden="true"></span>
+				<span class="reel" aria-hidden="true"><span></span></span>
+				<div class="cassette-label">{@render children(undefined)}</div>
+				<span class="reel" aria-hidden="true"><span></span></span>
+			</div>
 			<div class="seek-controls">{@render seekDial()}</div>
 		</div>
 	{/if}
@@ -111,7 +113,7 @@
 		position: relative;
 		width: min(94cqw, 148cqh);
 	}
-	.assembly.turntable {
+	.turntable-assembly {
 		width: min(96cqw, 96cqh);
 	}
 	.seek-controls {

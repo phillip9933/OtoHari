@@ -472,9 +472,16 @@
 		</button>
 	{/if}
 {/snippet}
-{#snippet coverArt(seed: string)}
-	{#if editor}<img class="sample-art" alt={uiText('Album artwork')} src={sampleArt} />
-	{:else}<Cover {session} path={art} {seed} />{/if}
+{#snippet coverArt(seed: string, onimage?: (image: HTMLImageElement) => void)}
+	{#if editor}<img
+			class="sample-art"
+			alt={uiText('Album artwork')}
+			src={sampleArt}
+			onload={(event) => {
+				if (event.currentTarget instanceof HTMLImageElement) onimage?.(event.currentTarget);
+			}}
+		/>
+	{:else}<Cover {session} path={art} {seed} {onimage} />{/if}
 {/snippet}
 {#snippet chooseVisualizerButton()}
 	<button class="art-choice-access" onclick={() => openSheet('artwork-choice')}>
@@ -629,8 +636,12 @@
 							{stamp}
 							onpreview={(p) => (preview = p)}
 							onseek={(p) => action(() => player.seek(p))}
-							>{@render coverArt(track.album || track.id)}</HardwareArtwork
+							ontoggle={editor ? undefined : () => action(player.toggle)}
 						>
+							{#snippet children(onimage?: (image: HTMLImageElement) => void)}
+								{@render coverArt(track.album || track.id, onimage)}
+							{/snippet}
+						</HardwareArtwork>
 					{:else}{@render coverArt(track.album || track.id)}{/if}
 					{#if !editor && !transient && !artworkLyrics}
 						{@render chooseVisualizerButton()}
