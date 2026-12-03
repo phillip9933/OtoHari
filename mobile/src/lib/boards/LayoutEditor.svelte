@@ -11,7 +11,14 @@
 	import FilterSectionDialog from './FilterSectionDialog.svelte';
 	import { filterSummary, type FilterSection } from './filteredSections';
 	import { ArrowUp, ArrowDown, Minus, Plus, SlidersHorizontal } from '@lucide/svelte';
-	import { available, defaults, sectionTitle, type Board, type Section } from './layout';
+	import {
+		available,
+		defaults,
+		sectionTitle,
+		yearReviewWidget,
+		type Board,
+		type Section
+	} from './layout';
 	let {
 		board,
 		stock = false,
@@ -30,6 +37,7 @@
 		onback: () => void;
 	} = $props();
 	function editable(section: Section): Section {
+		if (section.id === yearReviewWidget.id) return { ...section, display: undefined };
 		return { ...section, display: boardDisplay(section.id, section.display, section.filter?.kind) };
 	}
 	let draft = $state<Section[]>(untrack(() => sections.map(editable)));

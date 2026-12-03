@@ -510,7 +510,12 @@
 		await openSharedSong();
 		if (restoreError) report(restoreError);
 	}
-	async function start(tracks: PlayerTrack[], index: number, continuation?: LibraryContinuation) {
+	async function start(
+		tracks: PlayerTrack[],
+		index: number,
+		continuation?: LibraryContinuation,
+		presentation: 'player' | 'current' = 'player'
+	) {
 		const account = session;
 		if (!account) return;
 		const originVisit = catalogVisit,
@@ -528,9 +533,11 @@
 				queueScope = origin;
 				rememberQueueSource(account, origin, tracks);
 				issue = '';
-				openPanel('player', false, originVisit === catalogVisit ? offset : undefined);
+				if (presentation === 'player')
+					openPanel('player', false, originVisit === catalogVisit ? offset : undefined);
 			}
 		} catch (error) {
+			if (presentation === 'current') throw error;
 			report(error);
 		}
 	}

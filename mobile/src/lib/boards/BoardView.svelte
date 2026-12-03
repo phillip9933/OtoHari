@@ -33,11 +33,13 @@
 	import PreviewViewport from './PreviewViewport.svelte';
 	import HomePins from './HomePins.svelte';
 	import MixBuilder from '../catalog/MixBuilder.svelte';
+	import YearCard from '../year/YearCard.svelte';
 	import {
 		accountId,
 		boardNames,
 		loadLayout,
 		sectionTitle,
+		yearReviewWidget,
 		saveLayout,
 		type Board,
 		type Section
@@ -219,17 +221,19 @@
 			live = false;
 		};
 	});
-	function scroll(y: number) {
+	let returnFocus: HTMLElement | undefined;
+	function scroll(y: number, focus?: HTMLElement) {
 		revealScreen({
 			content: root,
 			restore: () => {
 				const main = root.closest('main');
 				main?.scrollTo(0, y);
-				main?.focus({ preventScroll: true });
+				(focus?.isConnected ? focus : main)?.focus({ preventScroll: true });
 			}
 		});
 	}
-	function enter(item: Section) {
+	function enter(item: Section, trigger?: HTMLElement) {
+		returnFocus = trigger;
 		offset = root.closest('main')?.scrollTop ?? 0;
 		expanded = item;
 		scroll(0);
@@ -247,7 +251,8 @@
 			return true;
 		}
 		expanded = null;
-		scroll(offset);
+		scroll(offset, returnFocus);
+		returnFocus = undefined;
 		return true;
 	}
 </script>
@@ -351,7 +356,21 @@
 					{#if session.userId}<button class="text-button" onclick={source.retryStorage}
 							>{uiText('Retry device library')}</button
 						>{/if}{/if}{/if}
-			{#if expanded}
+			{#if expanded?.id === yearReviewWidget.id}
+				{#await import('../year/YearStory.svelte')}
+					<p role="status">{uiText('Loading your year…')}</p>
+				{:then story}
+					<story.default
+						{session}
+						{active}
+						onplay={(tracks, index) => onplay(tracks, index, undefined, 'current')}
+						onclose={goBack}
+					/>
+				{:catch}
+					<p role="alert">{uiText('Could not load your recap.')}</p>
+					<button class="text-button" onclick={goBack}>{uiText('Back')}</button>
+				{/await}
+			{:else if expanded}
 				<div class="detailbar">
 					<button class="text-button" onclick={goBack}
 						><ArrowLeft size={17} /> {uiText('Back to')} {uiText(boardNames[board])}</button
@@ -461,20 +480,29 @@
 								data-widget={item.id}
 								aria-label={sectionTitle(item)}
 							>
-								<h2>
-									<button
-										aria-label={tr('Browse ' + sectionTitle(item), sectionTitle(item) + 'を表示')}
-										onclick={() => enter(item)}
-										><span>{sectionTitle(item)}</span><ChevronRight size={20} /></button
-									>
-								</h2>
-								{#if item.preview}<PreviewViewport section={item}
-										>{#snippet children(display)}{@render widget(
-												item,
-												false,
-												display
-											)}{/snippet}</PreviewViewport
-									>{/if}
+								{#if item.id === yearReviewWidget.id}
+									<YearCard
+										title={sectionTitle(item)}
+										preview={item.preview}
+										offline={deviceShelves}
+										onopen={(trigger) => enter(item, trigger)}
+									/>
+								{:else}
+									<h2>
+										<button
+											aria-label={tr('Browse ' + sectionTitle(item), sectionTitle(item) + 'を表示')}
+											onclick={() => enter(item)}
+											><span>{sectionTitle(item)}</span><ChevronRight size={20} /></button
+										>
+									</h2>
+									{#if item.preview}<PreviewViewport section={item}
+											>{#snippet children(display)}{@render widget(
+													item,
+													false,
+													display
+												)}{/snippet}</PreviewViewport
+										>{/if}
+								{/if}
 							</section>
 						{/each}
 					{/if}

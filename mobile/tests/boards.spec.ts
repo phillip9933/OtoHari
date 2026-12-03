@@ -103,6 +103,67 @@ test('a listener can change a previously hidden shelf on this device independent
 	await expect(visible).not.toBeChecked();
 	expect(writes).toEqual([]);
 });
+test('Your Year is optional on each board and only opens when the listener chooses it', async ({
+	page
+}) => {
+	await fixture(page);
+	const recapRequests: string[] = [];
+	const webWrites: string[] = [];
+	page.on('request', (request) => {
+		const path = new URL(request.url()).pathname;
+		if (/\/year-in-review(?:\/|$)|\/wrapped\//.test(path)) recapRequests.push(path);
+		if (path.endsWith('/me/section-prefs') && request.method() !== 'GET')
+			webWrites.push(request.method());
+	});
+	await page.route(server + '/api/v3/me/section-prefs', (route) =>
+		route.fulfill({
+			json: {
+				pages: {
+					home: [],
+					discover: [
+						{ key: 'weekly_set', enabled: true, available: true },
+						{ key: 'your-year', enabled: false, available: true }
+					]
+				}
+			}
+		})
+	);
+	const card = page.getByRole('region', { name: 'Your Year', exact: true });
+	const play = card.getByRole('button', { name: /Play your recap/ });
+	await page.goto('/');
+	await login(page);
+	await expect(card).toHaveCount(0);
+	await button(page, 'Discover').click();
+	await expect(card).toHaveCount(0);
+	await edit(page, 'Discover');
+	await button(page, 'Add Your Year').click();
+	const row = page.locator('[data-section-id="discover-your-year"]');
+	await expect(row.getByLabel('Show a preview')).toBeChecked();
+	await expect(row.getByLabel('Preview rows')).toHaveCount(0);
+	await save(page);
+	await expect(play).toBeVisible();
+	await button(page, 'Home').click();
+	await expect(card).toHaveCount(0);
+	await addToHome(page, 'Your Year');
+	await expect(play).toBeVisible();
+	await edit(page, 'Home');
+	await button(page, 'Remove Your Year').click();
+	await save(page);
+	await expect(card).toHaveCount(0);
+	await page.reload();
+	await login(page);
+	await button(page, 'Discover').click();
+	await expect(play).toBeVisible();
+	expect(recapRequests).toEqual([]);
+	expect(webWrites).toEqual([]);
+	await play.click();
+	await expect(play).toBeHidden();
+	// Escape runs the same App.back() entry point as the native Android back button,
+	// including the board fallback while the optional story chunk is still loading.
+	await page.keyboard.press('Escape');
+	await expect(play).toBeFocused();
+});
+
 test('a listener arranges sections independently and keeps the layout after signing in again', async ({
 	page
 }) => {

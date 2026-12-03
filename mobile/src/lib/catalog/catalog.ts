@@ -11,7 +11,8 @@ export type CatalogTab = 'home' | 'library' | 'discover' | 'search' | 'requests'
 export type OnPlay = (
 	tracks: PlayerTrack[],
 	index: number,
-	continuation?: LibraryContinuation
+	continuation?: LibraryContinuation,
+	presentation?: 'player' | 'current'
 ) => Promise<void> | void;
 export type Edition = Schema['AlbumEditionItem'];
 export type RequestItem = Schema['RequestItem'];
