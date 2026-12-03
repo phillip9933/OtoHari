@@ -25,24 +25,31 @@
 		const account = session,
 			listener = owner;
 		let request: AbortController | undefined;
-		const check = async () => {
-			if (document.hidden || request) return;
+		let midnight: number;
+		function refreshVisible() {
+			window.clearTimeout(midnight);
+			request?.abort();
+			if (document.hidden) return;
 			const controller = new AbortController();
 			request = controller;
-			try {
-				const latest = await getHomeRecap(account, listener, controller.signal);
-				if (!controller.signal.aborted) offer = latest;
-			} catch {
-				if (!controller.signal.aborted) offer = null;
-			} finally {
-				request = undefined;
-			}
-		};
-		void check();
-		document.addEventListener('visibilitychange', check);
+			void getHomeRecap(account, listener, controller.signal).then(
+				(latest) => {
+					if (!controller.signal.aborted) offer = latest;
+				},
+				() => {
+					if (!controller.signal.aborted) offer = null;
+				}
+			);
+			const now = new Date();
+			const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+			midnight = window.setTimeout(refreshVisible, Math.max(1, tomorrow.getTime() - now.getTime()));
+		}
+		refreshVisible();
+		document.addEventListener('visibilitychange', refreshVisible);
 		return () => {
 			request?.abort();
-			document.removeEventListener('visibilitychange', check);
+			window.clearTimeout(midnight);
+			document.removeEventListener('visibilitychange', refreshVisible);
 		};
 	});
 </script>

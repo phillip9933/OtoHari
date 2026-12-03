@@ -100,6 +100,20 @@ export async function getYearReview(
 	};
 }
 
+/** A single visit to Your Year shares results across its story, archive and comparison. */
+export function yearReviewReader(session: Session) {
+	const saved = new Map<number, YearReview>();
+	return async (year: number, signal: AbortSignal) => {
+		signal.throwIfAborted();
+		const cached = saved.get(year);
+		if (cached) return cached;
+		const result = await getYearReview(session, year, signal);
+		signal.throwIfAborted();
+		saved.set(year, result);
+		return result;
+	};
+}
+
 export function reviewCover(row: YearReviewSong | YearReviewAlbum): string | undefined {
 	const album = 'album_id' in row ? row.album_id : row.id;
 	return cover(

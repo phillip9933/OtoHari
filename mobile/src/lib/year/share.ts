@@ -159,7 +159,7 @@ function poster(review: YearReview) {
 			const h = Math.round((plays / peak) * 388);
 			g.fillStyle = i % 2 ? '#7055a1' : '#9b75c6';
 			g.fillRect(x, 1628 - h, 50, h);
-			text(month.format(Date.UTC(2020, i)), x + 4, 1680, 29, 62, 650, ink);
+			text(month.format(Date.UTC(review.year, i, 15)), x + 4, 1680, 29, 62, 650, ink);
 		});
 		line(65, 1627, 950, '#a398a0');
 	} else {

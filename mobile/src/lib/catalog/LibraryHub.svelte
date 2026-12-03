@@ -13,6 +13,7 @@
 		ListFilter,
 		History,
 		CalendarPlus,
+		CalendarDays,
 		Download
 	} from '@lucide/svelte';
 	import type { Session } from '../connection';
@@ -87,6 +88,7 @@
 		root: HTMLElement;
 	let shortcut = $state<Section>();
 	let shortcuts = $state<Section[]>([]);
+	let recapTrigger = $state<HTMLButtonElement>();
 	$effect(() => {
 		if (current || !active) return;
 		const account = session;
@@ -125,7 +127,24 @@
 		current = c;
 		scroll(0);
 	}
+	function openRecaps(trigger: HTMLButtonElement) {
+		savedScroll = root.closest('main')?.scrollTop ?? 0;
+		recapTrigger = trigger;
+	}
+	async function closeRecaps() {
+		const trigger = recapTrigger;
+		recapTrigger = undefined;
+		await tick();
+		if (trigger?.isConnected && active && !recapTrigger) {
+			root.closest('main')?.scrollTo(0, savedScroll);
+			trigger.focus({ preventScroll: true });
+		}
+	}
 	export function goBack() {
+		if (recapTrigger) {
+			void closeRecaps();
+			return true;
+		}
 		if (!current) return false;
 		if (detail) {
 			detail = null;
@@ -153,7 +172,7 @@
 	}
 </script>
 
-<div bind:this={root}>
+<div bind:this={root} hidden={!!recapTrigger}>
 	{#if current === 'sections'}
 		<BoardView
 			onrootback={leave}
@@ -238,6 +257,11 @@
 				>
 				<LibraryAvailability inline value={availability} onchange={chooseAvailability} />
 			{/if}
+			<button onclick={(event) => openRecaps(event.currentTarget)}
+				><CalendarDays size={20} aria-hidden="true" />{uiText('Your Year')}<ChevronRight
+					size={16}
+				/></button
+			>
 			{#each shortcuts as section (section.id)}
 				{@const Icon = section.filter
 					? ListFilter
@@ -251,6 +275,24 @@
 		</div>
 	{/if}
 </div>
+
+{#if recapTrigger}
+	{#await import('../year/YearStory.svelte')}
+		<p role="status">{uiText('Loading your year…')}</p>
+		<button class="back" onclick={closeRecaps}><ChevronLeft size={18} />{uiText('Back')}</button>
+	{:then story}
+		<story.default
+			{session}
+			{active}
+			initialView="history"
+			onplay={(tracks, index) => onplay(tracks, index, undefined, 'current')}
+			onclose={closeRecaps}
+		/>
+	{:catch}
+		<p role="alert">{uiText('Could not load your recap.')}</p>
+		<button class="back" onclick={closeRecaps}><ChevronLeft size={18} />{uiText('Back')}</button>
+	{/await}
+{/if}
 
 <style>
 	.index-heading {
