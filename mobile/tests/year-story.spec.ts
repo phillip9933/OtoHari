@@ -31,7 +31,7 @@ const year = {
 	zone: 'Asia/Tokyo',
 	first_day: '2026-01-01',
 	last_day: '2026-12-03',
-	plays: songs.reduce((total, song) => total + song.plays, 0),
+	plays: 1987,
 	artists: 93,
 	listened_ms: 1_303_080_000,
 	days_played: 146,
@@ -149,7 +149,7 @@ async function fixture(page: Page, reviews: (typeof year)[] | null = [year, smal
 		return route.fulfill({ status: 404, json: { error: { code: 'NOT_FOUND' } } });
 	});
 	await localSignIn(page, server);
-	return { plays, writes, yearReads, savedPlaylist: () => playlist };
+	return { plays, writes, yearReads };
 }
 
 test('Your Year plays in place, swipes through ranked listening, saves to DN and shares a portrait PNG', async ({
@@ -208,8 +208,8 @@ test('Your Year plays in place, swipes through ranked listening, saves to DN and
 	await page.setViewportSize({ width: 390, height: 844 });
 	await next.click();
 	await expect(chapter('Keep the music')).toBeVisible();
-	await button(page, 'Create Top 100 playlist').click();
-	await expect(dialog.getByRole('status')).toContainText('Your top songs of 2026');
+	await button(page, 'Create recap playlist').click();
+	await expect(dialog.getByRole('status')).toContainText('Your Year 2026');
 	expect(writes).toEqual(['song-0', 'song-2', 'song-3', 'song-4', 'song-5']);
 	await page.evaluate(() =>
 		Object.defineProperty(navigator, 'canShare', { configurable: true, value: () => false })
@@ -228,8 +228,8 @@ test('Your Year plays in place, swipes through ranked listening, saves to DN and
 	await chooseOption(dialog.getByRole('combobox', { name: 'First year' }), '2025');
 	await expect(dialog.getByRole('row', { name: /Song plays/ }).getByRole('cell')).toHaveText([
 		'1',
-		'135',
-		/[−-]134/
+		'1,987',
+		/[−-]1,986/
 	]);
 	await page.keyboard.press('Escape');
 	await expect(chapter('Keep the music')).toBeVisible();
@@ -368,67 +368,6 @@ async function openHistory(page: Page) {
 	await button(page, 'Library').click();
 	await button(page, 'Your Year').click();
 	await expect(page.getByRole('heading', { name: 'Recap history' })).toBeVisible();
-}
-
-for (const returned of [103, 10]) {
-	test(`saving a past year's playlist when DN returns ${returned} ranked songs`, async ({
-		page
-	}) => {
-		// DN breaks ties within each group. Sorting by track ID would change this order.
-		const ranking = Array.from({ length: 103 }, (_, i) => ({
-			...songs[i % songs.length],
-			id: 'track-' + (103 - i),
-			name: 'Recording ' + (103 - i),
-			album_id: 'archive',
-			plays: Math.ceil((103 - i) / 3)
-		}));
-		const archived = {
-			...archiveYear(
-				2023,
-				ranking.reduce((total, song) => total + song.plays, 0)
-			),
-			zone: await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone),
-			top_songs: ranking.slice(0, returned)
-		};
-		const { writes, yearReads, savedPlaylist } = await fixture(page, [year, archived]);
-		await openHistory(page);
-		const reading = page.waitForRequest('**/api/v3/me/year-in-review/2023?*');
-		await button(page, 'View 2023 recap').click();
-		expect([...new URL((await reading).url()).searchParams]).toEqual([['zone', archived.zone]]);
-		const dialog = page.getByRole('dialog', { name: 'Your Year' });
-		const next = button(page, 'Next slide');
-		for (const heading of [
-			'Longest listening streak',
-			'Song plays',
-			'Your top songs',
-			'Your top artists',
-			'Your top album',
-			'Monthly listening',
-			'Keep the music'
-		]) {
-			await next.click();
-			await expect(dialog.getByRole('heading', { name: heading, exact: true })).toBeVisible();
-			if (heading === 'Your top songs') {
-				const entries = dialog.getByRole('listitem');
-				await expect(entries).toHaveCount(5);
-				await expect(entries.first()).toContainText(ranking[0].name);
-			}
-		}
-		expect(savedPlaylist()).toBeNull();
-		expect(writes).toEqual([]);
-		const full = returned >= 100;
-		if (!full) {
-			await expect(dialog.getByText(/only returns the top 10 songs/i)).toBeVisible();
-			await expect(button(page, 'Create Top 100 playlist')).toHaveCount(0);
-		}
-		await button(page, full ? 'Create Top 100 playlist' : 'Save 10 ranked songs').click();
-		await expect(button(page, 'Playlist saved')).toBeDisabled();
-		expect(yearReads).toEqual(['me/year-in-review/2023']);
-		expect(savedPlaylist()?.source_ref).toBe(
-			full ? 'otohari-year-top-100:2023' : 'otohari-year:2023'
-		);
-		expect(writes).toEqual(archived.top_songs.slice(0, 100).map((song) => song.id));
-	});
 }
 
 test('Library keeps past recaps after the Home banner is dismissed and browsing never starts the soundtrack', async ({
