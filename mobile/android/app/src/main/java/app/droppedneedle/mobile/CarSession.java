@@ -64,7 +64,7 @@ class CarSession implements MediaLibrarySession.Callback {
                 .build();
     }
 
-    private boolean mayBrowse(MediaSession session, MediaSession.ControllerInfo controller) {
+    boolean mayBrowse(MediaSession session, MediaSession.ControllerInfo controller) {
         return controller.getUid() == android.os.Process.myUid()
                 || verifiedCarHost(service, controller.getPackageName(), controller.getUid(),
                         session.isAutoCompanionController(controller), session.isAutomotiveController(controller));
@@ -85,9 +85,10 @@ class CarSession implements MediaLibrarySession.Callback {
     }
     @Override public ListenableFuture<LibraryResult<MediaItem>> onGetLibraryRoot(MediaLibrarySession session,
             MediaSession.ControllerInfo controller, @Nullable LibraryParams params) {
-        return Futures.immediateFuture(mayBrowse(session, controller)
-                ? LibraryResult.ofItem(CarLibrary.root().media(), params)
-                : LibraryResult.ofError(SessionError.ERROR_PERMISSION_DENIED));
+        if (!mayBrowse(session, controller))
+            return Futures.immediateFuture(LibraryResult.ofError(SessionError.ERROR_PERMISSION_DENIED));
+        service.restoreCarQueue();
+        return Futures.immediateFuture(LibraryResult.ofItem(CarLibrary.root().media(), params));
     }
     interface Query<T> { LibraryResult<T> read(CarLibrary catalog) throws Exception; }
     private <T> ListenableFuture<LibraryResult<T>> query(MediaLibrarySession session, MediaSession.ControllerInfo controller,

@@ -13,6 +13,7 @@ import androidx.media3.common.Player;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 import java.io.IOException;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
@@ -29,6 +30,7 @@ final class RoutedPlayer extends ForwardingSimpleBasePlayer {
     private final Runnable idleTimeout = () -> disconnect(true, "The paused cast expired.");
     private final PowerManager.WakeLock networkPlayback;
     private boolean idleTimer, stopAtTrackEnd;
+    private boolean waitingToPrepare;
     private long lastWake;
     private static final DeviceInfo REMOTE = new DeviceInfo.Builder(DeviceInfo.PLAYBACK_TYPE_REMOTE).build();
     private NetworkRenderer device;
@@ -57,6 +59,10 @@ final class RoutedPlayer extends ForwardingSimpleBasePlayer {
     }
 
     void pauseRemoteAtEnd(boolean enabled) { stopAtTrackEnd = enabled; }
+    void setPausedQueue(List<MediaItem> items, int index, long positionMs) {
+        waitingToPrepare = true;
+        setMediaItems(items, index, positionMs);
+    }
     Consumer<MediaItem> remoteAdvance;
     String destination() { return device == null ? "" : device.name; }
     String destinationKey() { return device == null ? "" : device.key; }
@@ -306,6 +312,11 @@ final class RoutedPlayer extends ForwardingSimpleBasePlayer {
 
     @Override protected State getState() {
         State base = super.getState();
+        // Media3 reports an idle player to Android Auto as STATE_NONE, which disables the card.
+        // Advertise the restored queue as paused and defer opening audio until playback is requested.
+        if (device == null && waitingToPrepare && base.playbackState == STATE_IDLE && base.playerError == null
+                && local.getMediaItemCount() > 0 && !base.playWhenReady)
+            return base.buildUpon().setPlaybackState(STATE_READY).build();
         if (device == null || local.getMediaItemCount() == 0) return base;
         return base.buildUpon().setDeviceInfo(REMOTE)
                 .setAvailableCommands(base.availableCommands.buildUpon()
@@ -323,7 +334,11 @@ final class RoutedPlayer extends ForwardingSimpleBasePlayer {
                 .build();
     }
     @Override protected ListenableFuture<?> handleSetPlayWhenReady(boolean play) {
-        if (device == null) { error = ""; return super.handleSetPlayWhenReady(play); }
+        if (device == null) {
+            if (play && waitingToPrepare) handlePrepare();
+            error = "";
+            return super.handleSetPlayWhenReady(play);
+        }
         long p = currentPosition();
         wanted = play;
         updatePower();
@@ -334,11 +349,13 @@ final class RoutedPlayer extends ForwardingSimpleBasePlayer {
         return Futures.immediateVoidFuture();
     }
     @Override protected ListenableFuture<?> handlePrepare() {
+        waitingToPrepare = false;
         if (device == null) return super.handlePrepare();
         syncTrack();
         return Futures.immediateVoidFuture();
     }
     @Override protected ListenableFuture<?> handleStop() {
+        waitingToPrepare = false;
         if (device == null) return super.handleStop();
         return handleSetPlayWhenReady(false);
     }

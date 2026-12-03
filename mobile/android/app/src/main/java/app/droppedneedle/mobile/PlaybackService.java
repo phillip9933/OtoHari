@@ -171,6 +171,7 @@ public final class PlaybackService extends MediaLibraryService {
     private String queueVersion = UUID.randomUUID().toString();
     private long generation;
     private SettableFuture<MediaSession.MediaItemsWithStartPosition> headsetPlay;
+    private boolean restoringCarQueue;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable checkpoint = this::checkpoint;
 
@@ -921,8 +922,27 @@ public final class PlaybackService extends MediaLibraryService {
         revision = savedRevision;
         return new MediaSession.MediaItemsWithStartPosition(checked, index, position);
     }
+    void restoreCarQueue() {
+        if (access != null || restoringCarQueue || headsetPlay != null || car.isSelecting()
+                || !HeadsetAccount.unlocked(this) || !SavedQueue.exists(this)) return;
+        long request = generation;
+        restoringCarQueue = true;
+        saved.forHeadset(this, (owner, record) -> {
+            restoringCarQueue = false;
+            if (request != generation || access != null || headsetPlay != null || car.isSelecting()
+                    || player.getMediaItemCount() != 0 || owner == null || record == null) return;
+            try {
+                Access next = new Access(this, owner.server.toString(), owner.token, owner.userId);
+                MediaSession.MediaItemsWithStartPosition restored = restoreArchive(next, record, true);
+                player.setPausedQueue(restored.mediaItems, restored.startIndex, restored.startPositionMs);
+            } catch (JSONException | IllegalArgumentException unavailable) {
+                Log.w("DNPlayback", "The saved queue is unavailable for the car session.");
+            }
+        });
+    }
+
     private ListenableFuture<MediaSession.MediaItemsWithStartPosition> resumeHeadset(MediaSession.ControllerInfo controller) {
-        if ((!controller.isTrusted() && controller.getUid() != android.os.Process.myUid())
+        if ((!controller.isTrusted() && !car.mayBrowse(session, controller))
                 || !HeadsetAccount.unlocked(this) || !SavedQueue.exists(this) || headsetPlay != null)
             return Futures.immediateFailedFuture(new IllegalStateException("No eligible playback session."));
         SettableFuture<MediaSession.MediaItemsWithStartPosition> result = SettableFuture.create();
@@ -980,7 +1000,7 @@ public final class PlaybackService extends MediaLibraryService {
                 try {
                     player.pause();
                     MediaSession.MediaItemsWithStartPosition restored = restoreArchive(next, record, false);
-                    player.setMediaItems(restored.mediaItems, restored.startIndex, restored.startPositionMs);
+                    player.setPausedQueue(restored.mediaItems, restored.startIndex, restored.startPositionMs);
                     // An older queue gets its verified owner only through a normal signed-in app restore.
                     if (!record.has("userId") && next.userId != null) save(true);
                     // Preparing a paused restoration would fetch audio before the listener presses play.

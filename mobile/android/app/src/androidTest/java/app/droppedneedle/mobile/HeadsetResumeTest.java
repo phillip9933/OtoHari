@@ -8,6 +8,8 @@ import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
+import android.media.MediaMetadata;
+import android.media.session.PlaybackState;
 import android.view.KeyEvent;
 import androidx.media3.common.Player;
 import androidx.media3.common.MediaItem;
@@ -245,6 +247,58 @@ public class HeadsetResumeTest {
         CompletableFuture<ListenableFuture<T>> pending = new CompletableFuture<>();
         instrument.runOnMainSync(() -> pending.complete(send.get()));
         return pending.get(3, TimeUnit.SECONDS).get(8, TimeUnit.SECONDS);
+    }
+    @Test public void legacyCarBrowserShowsPausedTrackAndCanResumeWithoutOpeningThePhoneApp() throws Exception {
+        login(SERVER, TOKEN, USER);
+        savedQueue(true);
+        retainTone();
+        CompletableFuture<android.media.session.MediaController> connected = new CompletableFuture<>();
+        android.media.browse.MediaBrowser[] browser = new android.media.browse.MediaBrowser[1];
+        instrument.runOnMainSync(() -> {
+            browser[0] = new android.media.browse.MediaBrowser(context, new ComponentName(context, PlaybackService.class),
+                    new android.media.browse.MediaBrowser.ConnectionCallback() {
+                        @Override public void onConnected() {
+                            connected.complete(new android.media.session.MediaController(context, browser[0].getSessionToken()));
+                        }
+                        @Override public void onConnectionFailed() {
+                            connected.completeExceptionally(new IllegalStateException("Car browser connection failed."));
+                        }
+                    }, null);
+            browser[0].connect();
+        });
+        try {
+            android.media.session.MediaController car = connected.get(5, TimeUnit.SECONDS);
+            CompletableFuture<PlaybackState> paused = new CompletableFuture<>();
+            CompletableFuture<PlaybackState> playing = new CompletableFuture<>();
+            class CarPlayback extends android.media.session.MediaController.Callback {
+                void check() {
+                    MediaMetadata metadata = car.getMetadata();
+                    PlaybackState state = car.getPlaybackState();
+                    if (state == null || metadata == null
+                            || !"Tone two".equals(metadata.getString(MediaMetadata.METADATA_KEY_TITLE))) return;
+                    if (state.getState() == PlaybackState.STATE_PAUSED) paused.complete(state);
+                    if (state.getState() == PlaybackState.STATE_PLAYING) playing.complete(state);
+                }
+                @Override public void onMetadataChanged(MediaMetadata metadata) { check(); }
+                @Override public void onPlaybackStateChanged(PlaybackState state) { check(); }
+            }
+            CarPlayback listener = new CarPlayback();
+            try {
+                instrument.runOnMainSync(() -> {
+                    car.registerCallback(listener);
+                    listener.check();
+                });
+                PlaybackState initial = paused.get(5, TimeUnit.SECONDS);
+                assertEquals(1600, initial.getPosition());
+                assertFalse("Connecting must not start playback", playing.isDone());
+                instrument.runOnMainSync(() -> car.getTransportControls().play());
+                assertTrue("Resumes at the saved cursor", playing.get(8, TimeUnit.SECONDS).getPosition() >= 1550);
+                awaitForegroundPlayback();
+            } finally { instrument.runOnMainSync(() -> {
+                car.unregisterCallback(listener);
+                if (playing.isDone()) car.getTransportControls().pause();
+            }); }
+        } finally { instrument.runOnMainSync(() -> browser[0].disconnect()); }
     }
     @Test public void carBrowserUsesOfflineSearchAndVoicePlaybackAndTheWidgetPausesIt() throws Exception {
         login(SERVER, TOKEN, USER);
