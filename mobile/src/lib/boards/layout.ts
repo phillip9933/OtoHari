@@ -73,9 +73,11 @@ export const boardNames = {
 	discover: 'Discover',
 	player: 'Now Playing'
 } as const;
+export const yearReviewWidget = { id: 'discover-your-year', label: 'Your Year' } as const;
 const widgets: readonly { id: string; label: string }[] = [
 	...libraryWidgets,
 	...discoveryWidgets,
+	yearReviewWidget,
 	...playerWidgets,
 	...playerFields
 ];

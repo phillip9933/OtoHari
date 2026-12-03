@@ -203,9 +203,10 @@ export async function readPlaylist(
 	return { playlist: observed as Playlist, rows, tracks, resolutionFailed, keepExisting };
 }
 
-export function createPlaylist(session: Session, name: string) {
+export function createPlaylist(session: Session, name: string, sourceRef?: string) {
 	return postJson<Schema['PlaylistDetail']>(session, path('/api/v3/playlists'), {
-		name
+		name,
+		source_ref: sourceRef
 	} satisfies Schema['CreatePlaylistBody']);
 }
 

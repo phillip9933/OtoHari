@@ -1,7 +1,7 @@
 import type { components } from '../../../../frontend/src/lib/api/v3/openapi';
 import { getJson, putJson, type Session } from '../connection';
 import { forgetDiscoveryPage } from '../catalog/discoveryWidgets';
-import { available, hasDeviceVisibility, inheritVisibility } from './layout';
+import { available, hasDeviceVisibility, inheritVisibility, yearReviewWidget } from './layout';
 import {
 	knownStockDiscover,
 	rememberDiscoverVersion,
@@ -23,6 +23,7 @@ const homeLibrary: Record<string, string> = {
 	'library-artists': 'library_artists'
 };
 function sharedSection(rows: Schema['SectionPrefItem'][] | undefined, id: string) {
+	if (id === yearReviewWidget.id) return undefined;
 	const key = id.startsWith('discover-') ? id.slice('discover-'.length) : homeLibrary[id];
 	return key ? rows?.find((row) => row.key === key) : undefined;
 }
