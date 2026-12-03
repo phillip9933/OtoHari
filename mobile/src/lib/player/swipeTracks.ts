@@ -14,7 +14,8 @@ export function swipeTracks(node: HTMLElement, skip: Skip | undefined) {
 		(event) => {
 			reset();
 			if (!skip || event.touches.length !== 1) return;
-			if (event.target instanceof Element && event.target.closest('[role="slider"], input')) return;
+			if (event.target instanceof Element && event.target.closest('button, [role="slider"], input'))
+				return;
 			const touch = event.touches[0];
 			const bounds = node.closest('[data-part="app"]')?.getBoundingClientRect();
 			if (
