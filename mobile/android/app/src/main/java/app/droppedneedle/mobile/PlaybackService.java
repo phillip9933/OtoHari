@@ -339,6 +339,7 @@ public final class PlaybackService extends MediaLibraryService {
             @Override public void later(Runnable task, long delay) { main.postDelayed(task, delay); }
             @Override public void cancel(Runnable task) { main.removeCallbacks(task); }
         }, http);
+        player.setQueueContinuation(this::canContinueQueue, this::continueQueue);
         fades = new PlaybackFades(this, local, () -> SmartFadeAudio.library(access, http),
                 () -> player.destination().isEmpty() && !sleep.active(), this::queueShuffled, sound);
         connectivity = getSystemService(ConnectivityManager.class);
@@ -568,6 +569,7 @@ public final class PlaybackService extends MediaLibraryService {
         repeatLibrary = pager.attached() && mode == Player.REPEAT_MODE_ALL;
         if (!repeatLibrary && !pager.hasNext()) pager.cancelAdvance();
         player.setRepeatMode(repeatLibrary ? Player.REPEAT_MODE_OFF : mode);
+        player.refreshQueueCommands();
     }
 
     private void detachWindow() {
@@ -1052,6 +1054,7 @@ public final class PlaybackService extends MediaLibraryService {
                 autoplay = enabled;
                 if (!enabled)
                     cancelRadio();
+                player.refreshQueueCommands();
             }
         }
         return prefs.getBoolean(key, false);
@@ -1165,6 +1168,15 @@ public final class PlaybackService extends MediaLibraryService {
                 });
             }
         });
+    }
+
+    private boolean canContinueQueue() {
+        return pager.hasNext() || repeatLibrary || autoplay && localPlayback.getRepeatMode() == Player.REPEAT_MODE_OFF;
+    }
+
+    private void continueQueue() {
+        if (pager.hasNext() || repeatLibrary) pager.end(true);
+        else startRadio();
     }
 
     private void restorePrevious() {
@@ -1328,10 +1340,7 @@ public final class PlaybackService extends MediaLibraryService {
                 player.seekToPrevious();
                 break;
             case "next":
-                if (pager.attached() && player.getCurrentMediaItemIndex() == count - 1 && (pager.hasNext() || repeatLibrary)) {
-                    pager.end(true);
-                } else if (autoplay && player.getCurrentMediaItemIndex() == count-1 && repeatMode() == Player.REPEAT_MODE_OFF) startRadio();
-                else player.seekToNextMediaItem();
+                player.seekToNextMediaItem();
                 break;
             case "seek":
                 pager.cancelAdvance();

@@ -16,6 +16,7 @@ import java.io.IOException;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 /** The media session and the app share the same queue and transport, including on a renderer. */
@@ -42,6 +43,8 @@ final class RoutedPlayer extends ForwardingSimpleBasePlayer {
     private int failures, intent;
     private String media = "", lastOwned = "", error = "";
     private Consumer<String> pendingConnect;
+    private BooleanSupplier hasQueueContinuation = () -> false;
+    private Runnable continueQueue = () -> {};
 
     RoutedPlayer(Context context, Player local, Sources sources) {
         super(local);
@@ -59,6 +62,12 @@ final class RoutedPlayer extends ForwardingSimpleBasePlayer {
     }
 
     void pauseRemoteAtEnd(boolean enabled) { stopAtTrackEnd = enabled; }
+    void setQueueContinuation(BooleanSupplier available, Runnable advance) {
+        hasQueueContinuation = available;
+        continueQueue = advance;
+    }
+    void refreshQueueCommands() { invalidateState(); }
+
     void setPausedQueue(List<MediaItem> items, int index, long positionMs) {
         waitingToPrepare = true;
         setMediaItems(items, index, positionMs);
@@ -312,6 +321,10 @@ final class RoutedPlayer extends ForwardingSimpleBasePlayer {
 
     @Override protected State getState() {
         State base = super.getState();
+        if (local.getMediaItemCount() > 0 && !local.hasNextMediaItem() && hasQueueContinuation.getAsBoolean()) {
+            base = base.buildUpon().setAvailableCommands(base.availableCommands.buildUpon()
+                    .addAll(COMMAND_SEEK_TO_NEXT, COMMAND_SEEK_TO_NEXT_MEDIA_ITEM).build()).build();
+        }
         // Media3 reports an idle player to Android Auto as STATE_NONE, which disables the card.
         // Advertise the restored queue as paused and defer opening audio until playback is requested.
         if (device == null && waitingToPrepare && base.playbackState == STATE_IDLE && base.playerError == null
@@ -360,6 +373,12 @@ final class RoutedPlayer extends ForwardingSimpleBasePlayer {
         return handleSetPlayWhenReady(false);
     }
     @Override protected ListenableFuture<?> handleSeek(int index, long ms, int seekCommand) {
+        // Media3 passes an unset index when a controller skips past the loaded timeline.
+        if (index == C.INDEX_UNSET && (seekCommand == COMMAND_SEEK_TO_NEXT || seekCommand == COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                && local.getMediaItemCount() > 0 && !local.isPlayingAd() && hasQueueContinuation.getAsBoolean()) {
+            continueQueue.run();
+            return Futures.immediateVoidFuture();
+        }
         if (device == null) return super.handleSeek(index, ms, seekCommand);
         if (index < 0 || index >= local.getMediaItemCount()) return Futures.immediateVoidFuture();
         long start = ms == C.TIME_UNSET ? 0 : Math.max(0, ms);

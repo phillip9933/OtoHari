@@ -6,6 +6,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
 import android.media.AudioManager;
+import android.media.session.MediaController;
+import android.media.session.PlaybackState;
 import android.os.IBinder;
 import android.os.SystemClock;
 import androidx.media3.common.Player;
@@ -343,6 +345,14 @@ public final class PlaybackInterruptionTest {
     }
 
     @Test public void libraryRefillReachesExoPlayerAndAnExplicitAppendPreservesDuplicates() throws Exception {
+        exerciseLibraryRefill(false);
+    }
+
+    @Test public void androidNextLoadsTheNextLibraryPageAndFollowsAutoplayAvailability() throws Exception {
+        exerciseLibraryRefill(true);
+    }
+
+    private void exerciseLibraryRefill(boolean skipFromSystemControls) throws Exception {
         Context app = instrumentation.getTargetContext();
         String address = "https://127.0.0.1:1";
         String listener = "library-" + java.util.UUID.randomUUID(), token = "queue-fixture";
@@ -409,16 +419,24 @@ public final class PlaybackInterruptionTest {
                                 if (source.isPlaying() && item != null && "s60".equals(item.mediaId)) heardNewTrack.set(true);
                             }
                         });
-                        playback.setQueue(address, token, listener, queue, 59, null, null, continuation);
+                        playback.setQueue(address, token, listener, queue, 59, null, null, continuation, 0,
+                                !skipFromSystemControls);
                     } catch (ReflectiveOperationException | org.json.JSONException error) { throw new AssertionError(error); }
                 });
-                assertTrue(requested.await(5, TimeUnit.SECONDS));
+                MediaController systemControls = new MediaController(app, playback.getSessions().get(0).getPlatformToken());
+                if (skipFromSystemControls) {
+                    await("Android exposes Next on the paused last track of a partial queue", () ->
+                            (systemControls.getPlaybackState().getActions() & PlaybackState.ACTION_SKIP_TO_NEXT) != 0);
+                    systemControls.getTransportControls().skipToNext();
+                }
+                assertTrue("Playback requested the next DN page", requested.await(5, TimeUnit.SECONDS));
                 assertEquals("Bearer " + token, request.get().header("Authorization"));
                 assertEquals("/api/v3/library/tracks", request.get().url().encodedPath());
                 assertEquals("random+ordered/seed&cursor=60", request.get().url().queryParameter("after"));
                 assertEquals("random", request.get().url().queryParameter("sort"));
-                await("First WAV reached the end while DN's next page is delayed", () ->
-                        player.getPlaybackState() == Player.STATE_ENDED && playback.snapshot().optBoolean("playing"));
+                if (!skipFromSystemControls)
+                    await("First WAV reached the end while DN's next page is delayed", () ->
+                            player.getPlaybackState() == Player.STATE_ENDED && playback.snapshot().optBoolean("playing"));
                 release.countDown();
                 await("A native page brought the next WAV to playing ExoPlayer", heardNewTrack::get);
                 CompletableFuture<org.json.JSONObject> encrypted = new CompletableFuture<>();
@@ -443,9 +461,23 @@ public final class PlaybackInterruptionTest {
                         assertTrue(playback.snapshot().isNull("libraryWindow"));
                     } catch (org.json.JSONException error) { throw new AssertionError(error); }
                 });
+                if (skipFromSystemControls) {
+                    instrumentation.runOnMainSync(() -> {
+                        playback.output().pause();
+                        playback.output().seekTo(playback.output().getMediaItemCount() - 1, 0);
+                    });
+                    await("Android hides Next at the end of the entire queue", () ->
+                            (systemControls.getPlaybackState().getActions() & PlaybackState.ACTION_SKIP_TO_NEXT) == 0);
+                    instrumentation.runOnMainSync(() -> playback.autoplaySetting(address, listener, true));
+                    await("Android exposes Next when queue autoplay is enabled", () ->
+                            (systemControls.getPlaybackState().getActions() & PlaybackState.ACTION_SKIP_TO_NEXT) != 0);
+                }
             } finally {
                 release.countDown();
-                if (playback != null) instrumentation.runOnMainSync(() -> playback.command("clear", -1, -1));
+                if (playback != null) instrumentation.runOnMainSync(() -> {
+                    playback.autoplaySetting(address, listener, false);
+                    playback.command("clear", -1, -1);
+                });
                 app.unbindService(binding);
             }
         } finally {
