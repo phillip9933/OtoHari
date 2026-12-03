@@ -1,4 +1,4 @@
-import { emptyAccountTheme, emptyTrackRating } from './fixtures/emptyBoardRead';
+import { emptyAccountRead, emptyTrackRating } from './fixtures/emptyBoardRead';
 import { minimizePlayer } from './fixtures/minimizePlayer';
 import { chooseOption } from './fixtures/inlineChoice';
 import { fileURLToPath } from 'node:url';
@@ -55,6 +55,7 @@ test('a listener explores DN charts and genres, follows an artist and plays libr
 		if (path === '/auth/login') return json({ token: 'listener-session' });
 		expect(req.headers().authorization).toBe('Bearer listener-session');
 		if (path === '/me') return json({ id: 'user', display_name: 'Listener' });
+		if (path === '/version' && req.method() === 'GET') return json({ version: 'v3.1.0' });
 		if (path === '/library/albums') return json({ items: [], next: null, total: 0 });
 		if (path.includes('artwork') || path.startsWith('/covers/'))
 			return route.fulfill({ status: 404 });
@@ -540,7 +541,7 @@ test('a listener explores DN charts and genres, follows an artist and plays libr
 				json: { error: { code: 'NOT_FOUND', message: 'Missing' } }
 			});
 		if (path === '/albums/' + group + '/editions') return json({ items: [] });
-		if ((await emptyTrackRating(route)) || (await emptyAccountTheme(route))) return;
+		if ((await emptyTrackRating(route)) || (await emptyAccountRead(route))) return;
 		throw new Error('Unexpected DroppedNeedle request ' + path);
 	});
 	await page.goto('/');

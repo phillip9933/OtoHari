@@ -27,14 +27,17 @@
 	} from './review';
 	import { chapterTitles, yearChapters, type Chapter } from './chapters';
 	import { shareYearReview } from './share';
+	import type { HomeRecap } from './yearIndex';
 	import YearChapter from './YearChapter.svelte';
 
 	let {
 		session,
 		active,
+		offer,
 		onplay,
 		onclose
-	}: { session: Session; active: boolean; onplay: OnPlay; onclose: () => void } = $props();
+	}: { session: Session; active: boolean; offer?: HomeRecap; onplay: OnPlay; onclose: () => void } =
+		$props();
 	let dialog: HTMLDialogElement;
 	let viewport = $state<HTMLElement>();
 	let years = $state.raw<YearSummary[]>([]);
@@ -72,15 +75,19 @@
 	$effect(() => {
 		const owner = session;
 		const request = new AbortController();
-		void attempt;
+		const opening = offer;
+		const retry = attempt;
 		year = undefined;
 		years = [];
 		status = 'loading';
-		void listReviewYears(owner, request.signal)
+		const index =
+			opening && !retry ? Promise.resolve(opening.years) : listReviewYears(owner, request.signal);
+		void index
 			.then((list) => {
 				if (request.signal.aborted) return;
 				years = list ?? [];
-				if (list?.length) year = list[0].year;
+				if (list?.length)
+					year = opening && list.some((s) => s.year === opening.year) ? opening.year : list[0].year;
 				else status = list ? 'empty' : 'unsupported';
 			})
 			.catch(() => {

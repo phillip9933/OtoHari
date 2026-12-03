@@ -62,17 +62,8 @@ const small = {
 const button = (page: Page, name: string | RegExp) =>
 	page.getByRole('button', { name, exact: typeof name === 'string' });
 
-async function fixture(page: Page) {
+async function fixture(page: Page, reviews: (typeof year)[] | null = [year, small]) {
 	await page.emulateMedia({ reducedMotion: 'reduce' });
-	await page.addInitScript((server) => {
-		localStorage.setItem(
-			'dn.mobile.boards.v2.' + JSON.stringify([server, 'listener']),
-			JSON.stringify({
-				layouts: { home: [{ id: 'discover-your-year', preview: true }] },
-				filters: []
-			})
-		);
-	}, server);
 	const plays: string[] = [],
 		writes: string[] = [],
 		yearReads: string[] = [];
@@ -98,12 +89,15 @@ async function fixture(page: Page) {
 				return ok({ token: 'test' });
 			case 'me':
 				return ok({ id: 'listener', display_name: 'Listener', role: 'user' });
+			case 'version':
+				return ok({ version: reviews ? 'v3.3.0' : 'v3.2.0' });
 			case 'me/year-in-review':
-				return ok({ years: [year, small] });
+				if (!reviews) return route.fulfill({ status: 404, json: { error: { code: 'NOT_FOUND' } } });
+				return ok({ years: reviews.map(({ year, state, plays }) => ({ year, state, plays })) });
 			case 'me/year-in-review/2025':
 			case 'me/year-in-review/2026':
 				yearReads.push(path);
-				return ok(path.endsWith('2025') ? small : year);
+				return ok(reviews?.find((review) => path.endsWith('/' + review.year)));
 			case 'library/tracks':
 				if (url.searchParams.get('album_id') === 'record')
 					return ok({
@@ -159,6 +153,7 @@ test('Your Year plays in place, swipes through ranked listening, saves to DN and
 	page
 }, testInfo) => {
 	const { plays, writes, yearReads } = await fixture(page);
+	await expect(button(page, /Play your recap/)).toBeVisible();
 	expect(yearReads).toEqual([]);
 	expect(plays).toEqual([]);
 	await button(page, /Play your recap/).click();
@@ -232,7 +227,7 @@ test('Your Year plays in place, swipes through ranked listening, saves to DN and
 	await expect(button(page, /Play your recap/)).toBeFocused();
 });
 
-test('a recap closed while loading never starts music; an older server explains availability', async ({
+test('a recap closed while loading returns to the Home banner without starting music', async ({
 	page
 }) => {
 	const { plays } = await fixture(page);
@@ -247,13 +242,7 @@ test('a recap closed while loading never starts music; an older server explains 
 	await started;
 	await page.evaluate(() => window.dispatchEvent(new CustomEvent('dn-back', { cancelable: true })));
 	resume();
-	await page.route('**/api/v3/me/year-in-review?*', (route) =>
-		route.fulfill({ status: 404, json: { error: { code: 'NOT_FOUND' } } })
-	);
-	await button(page, /Play your recap/).click();
-	await expect(
-		page.getByRole('heading', { name: 'Your Year needs DN 3.3 or later.' })
-	).toBeVisible();
+	await expect(button(page, /Play your recap/)).toBeFocused();
 	expect(plays).toEqual([]);
 });
 
@@ -274,3 +263,48 @@ test('the listener can pause music and advance or pause the slides independently
 	await expect(dialog.getByRole('heading', { name: 'Longest listening streak' })).toBeVisible();
 	await expect(button(page, 'Play soundtrack')).toBeVisible();
 });
+
+test('the Home banner opens the latest eligible year and returns after reconnecting', async ({
+	page
+}) => {
+	const { plays, yearReads } = await fixture(page, [
+		{ ...small, year: 2026 },
+		{ ...year, year: 2025, state: 'complete' }
+	]);
+	const banner = page.getByRole('region', { name: 'Your Year', exact: true });
+	await expect(banner).toContainText('2025');
+	await page.context().setOffline(true);
+	await expect(banner).toHaveCount(0);
+	await page.context().setOffline(false);
+	const play = button(page, /Play your recap/);
+	await expect(play).toBeVisible();
+	expect(yearReads).toEqual([]);
+	expect(plays).toEqual([]);
+	await play.click();
+	const dialog = page.getByRole('dialog', { name: 'Your Year' });
+	await expect(dialog.getByRole('heading', { name: 'Minutes of music' })).toBeVisible();
+	expect(yearReads).toEqual(['me/year-in-review/2025']);
+	await expect(button(page, 'Pause soundtrack')).toBeVisible();
+	await button(page, 'Close recap').click();
+	await expect(play).toBeFocused();
+});
+
+for (const [scenario, reviews] of [
+	['a server without recap support', null],
+	['an empty year index', []],
+	['only years below the recap threshold', [small]]
+] as const) {
+	test('Home stays quiet with ' + scenario, async ({ page }) => {
+		const availability = reviews
+			? page.waitForResponse(
+					(response) => new URL(response.url()).pathname === '/api/v3/me/year-in-review'
+				)
+			: null;
+		const { yearReads, plays } = await fixture(page, reviews && [...reviews]);
+		if (availability) await (await availability).finished();
+		await expect(button(page, 'Browse Recently added')).toBeVisible();
+		await expect(page.getByRole('region', { name: 'Your Year', exact: true })).toHaveCount(0);
+		expect(yearReads).toEqual([]);
+		expect(plays).toEqual([]);
+	});
+}

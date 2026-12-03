@@ -87,7 +87,7 @@ export function available(board: LayoutTarget, stock = false) {
 		(w) =>
 			supportedDiscoverId(w.id, stock) &&
 			(board === 'home'
-				? !w.id.startsWith('player-')
+				? w.id !== yearReviewWidget.id && !w.id.startsWith('player-')
 				: w.id.startsWith((board === 'player-wide' ? 'player' : board) + '-'))
 	);
 }

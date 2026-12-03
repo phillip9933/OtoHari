@@ -7,11 +7,9 @@ import { uiText } from '../i18n';
 import { accountId } from '../boards/layout';
 import type { PlayerTrack } from '../player';
 
-export interface YearSummary {
-	year: number;
-	plays: number;
-	state: 'complete' | 'in_progress' | 'too_few_plays';
-}
+import { validYear, validSummary, reviewPath, type YearSummary } from './yearIndex';
+export { listReviewYears, type YearSummary } from './yearIndex';
+
 interface Ranked {
 	name: string;
 	plays: number;
@@ -59,23 +57,9 @@ export interface YearReview extends YearSummary {
 	} | null;
 }
 
-const endpoint = '/api/v3/me/year-in-review';
 const rankedLimit = 10;
 const count = (value: number) => Number.isSafeInteger(value) && value >= 0;
-const validYear = (year: number) => Number.isInteger(year) && year >= 1 && year <= 9999;
 
-function zoneQuery() {
-	const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-	return zone ? '?' + new URLSearchParams({ zone }) : '';
-}
-function validSummary(item: YearSummary) {
-	return (
-		item &&
-		validYear(item.year) &&
-		count(item.plays) &&
-		['complete', 'in_progress', 'too_few_plays'].includes(item.state)
-	);
-}
 function ranked<T extends Ranked>(rows: T[], limit = rankedLimit) {
 	return Array.isArray(rows)
 		? rows
@@ -84,31 +68,13 @@ function ranked<T extends Ranked>(rows: T[], limit = rankedLimit) {
 		: [];
 }
 
-export async function listReviewYears(
-	session: Session,
-	signal?: AbortSignal
-): Promise<YearSummary[] | null> {
-	try {
-		const { years } = await getJson<{ years: YearSummary[] }>(
-			session,
-			endpoint + zoneQuery(),
-			signal
-		);
-		if (!Array.isArray(years)) throw Error(uiText('DN returned an incomplete recap.'));
-		return years.filter(validSummary);
-	} catch (cause) {
-		if (cause instanceof DnError && [404, 405, 501].includes(cause.status)) return null;
-		throw cause;
-	}
-}
-
 export async function getYearReview(
 	session: Session,
 	year: number,
 	signal?: AbortSignal
 ): Promise<YearReview> {
 	if (!validYear(year)) throw Error(uiText('Choose a valid recap year.'));
-	const review = await getJson<YearReview>(session, endpoint + '/' + year + zoneQuery(), signal);
+	const review = await getJson<YearReview>(session, reviewPath(year), signal);
 	if (
 		!validSummary(review) ||
 		review.year !== year ||
