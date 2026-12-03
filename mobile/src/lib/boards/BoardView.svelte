@@ -34,6 +34,8 @@
 	import HomePins from './HomePins.svelte';
 	import MixBuilder from '../catalog/MixBuilder.svelte';
 	import YearCard from '../year/YearCard.svelte';
+	import YearHomeBanner from '../year/YearHomeBanner.svelte';
+	import type { HomeRecap } from '../year/yearIndex';
 	import {
 		accountId,
 		boardNames,
@@ -106,6 +108,7 @@
 		scroll(0);
 	}
 	let expanded = $state<Section | null>(untrack(() => initialSection ?? null));
+	let openingRecap = $state.raw<HomeRecap>();
 	let root: HTMLElement;
 	let group = $state.raw<{ row: BrowseItem; section?: Section; device: boolean } | null>(null),
 		groupScroll = 0;
@@ -212,7 +215,8 @@
 			)
 				return;
 			sections = loadLayout(session.serverUrl, owner, board);
-			if (expanded) expanded = sections.find((s) => s.id === expanded?.id) ?? null;
+			if (expanded && !(board === 'home' && expanded.id === yearReviewWidget.id))
+				expanded = sections.find((s) => s.id === expanded?.id) ?? null;
 		}
 		window.addEventListener('dn-layout-change', changed);
 		return () => {
@@ -232,7 +236,8 @@
 			}
 		});
 	}
-	function enter(item: Section, trigger?: HTMLElement) {
+	function enter(item: Section, trigger?: HTMLElement, recap?: HomeRecap) {
+		openingRecap = recap;
 		returnFocus = trigger;
 		offset = root.closest('main')?.scrollTop ?? 0;
 		expanded = item;
@@ -251,6 +256,7 @@
 			return true;
 		}
 		expanded = null;
+		openingRecap = undefined;
 		scroll(offset, returnFocus);
 		returnFocus = undefined;
 		return true;
@@ -361,6 +367,7 @@
 					<p role="status">{uiText('Loading your year…')}</p>
 				{:then story}
 					<story.default
+						offer={openingRecap}
 						{session}
 						{active}
 						onplay={(tracks, index) => onplay(tracks, index, undefined, 'current')}
@@ -430,6 +437,17 @@
 								>{/if}
 						{/if}
 					{/snippet}
+					{#if owner && board === 'home' && !deviceShelves}
+						{#key JSON.stringify([session.serverUrl, owner])}
+							<YearHomeBanner
+								{session}
+								{owner}
+								active={active && !expanded && !group}
+								onopen={(offer, trigger) =>
+									enter({ id: yearReviewWidget.id, title: '', preview: true }, trigger, offer)}
+							/>
+						{/key}
+					{/if}
 					{#if owner && board === 'home'}<HomePins
 							onsmart={(rule) =>
 								openGroup(undefined, {

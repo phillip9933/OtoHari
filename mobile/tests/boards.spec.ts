@@ -2,10 +2,10 @@ import { chooseOption } from './fixtures/inlineChoice';
 import { expect, test, type Page } from '@playwright/test';
 const server = 'https://boards.example/dn';
 
-async function fixture(page: Page) {
+async function fixture(page: Page, address = server) {
 	let username = 'alex',
 		loginCount = 0;
-	await page.route(server + '/api/v3/**', async (route) => {
+	await page.route(address + '/api/v3/**', async (route) => {
 		const req = route.request(),
 			path = new URL(req.url()).pathname.slice('/dn/api/v3'.length);
 		const json = (data: unknown) => route.fulfill({ json: data });
@@ -33,8 +33,8 @@ async function fixture(page: Page) {
 		return route.fulfill({ status: 404, json: { error: { code: 'NOT_FOUND' } } });
 	});
 }
-async function login(page: Page, name = 'alex') {
-	await page.getByLabel('Server address').fill(server);
+async function login(page: Page, name = 'alex', address = server) {
+	await page.getByLabel('Server address').fill(address);
 	await page.getByRole('button', { name: 'Continue', exact: true }).click();
 	await page.getByLabel('Username').fill(name);
 	await page.getByLabel('Password', { exact: true }).fill('fixture');
@@ -103,18 +103,23 @@ test('a listener can change a previously hidden shelf on this device independent
 	await expect(visible).not.toBeChecked();
 	expect(writes).toEqual([]);
 });
-test('Your Year is optional on each board and only opens when the listener chooses it', async ({
+test('Your Year leads Home, can be dismissed and restored, and is separately optional on Discover', async ({
 	page
 }) => {
 	await fixture(page);
-	const recapRequests: string[] = [];
+	const yearReads: string[] = [];
+	let indexReads = 0;
 	const webWrites: string[] = [];
 	page.on('request', (request) => {
 		const path = new URL(request.url()).pathname;
-		if (/\/year-in-review(?:\/|$)|\/wrapped\//.test(path)) recapRequests.push(path);
+		if (path.endsWith('/me/year-in-review')) indexReads++;
+		if (/\/year-in-review\/|\/wrapped\/|\/stream\//.test(path)) yearReads.push(path);
 		if (path.endsWith('/me/section-prefs') && request.method() !== 'GET')
 			webWrites.push(request.method());
 	});
+	await page.route(server + '/api/v3/me/year-in-review?*', (route) =>
+		route.fulfill({ json: { years: [{ year: 2026, state: 'in_progress', plays: 150 }] } })
+	);
 	await page.route(server + '/api/v3/me/section-prefs', (route) =>
 		route.fulfill({
 			json: {
@@ -128,11 +133,40 @@ test('Your Year is optional on each board and only opens when the listener choos
 			}
 		})
 	);
+	// Layouts saved by the original opt-in version can contain a copy of Your Year anywhere.
+	await page.addInitScript((server) => {
+		const key = 'dn.mobile.boards.v2.' + JSON.stringify([server, 'id-alex']);
+		if (!localStorage.getItem(key))
+			localStorage.setItem(
+				key,
+				JSON.stringify({
+					layouts: {
+						home: ['library-recently-added', 'discover-your-year', 'library-recently-played'].map(
+							(id) => ({ id, preview: true })
+						)
+					},
+					filters: []
+				})
+			);
+	}, server);
 	const card = page.getByRole('region', { name: 'Your Year', exact: true });
 	const play = card.getByRole('button', { name: /Play your recap/ });
 	await page.goto('/');
 	await login(page);
+	await expect(card).toHaveCount(1);
+	await expect(play).toBeVisible();
+	const shelf = page.getByRole('region', { name: 'Recently added', exact: true });
+	await expect(shelf).toBeVisible();
+	expect((await card.boundingBox())!.y).toBeLessThan((await shelf.boundingBox())!.y);
+	await page.screenshot({ path: test.info().outputPath('home-year-banner.png') });
+	await button(page, 'Discover').click();
+	await button(page, 'Home').click();
+	await expect(play).toBeVisible();
+	expect(indexReads).toBe(1);
+	await button(page, 'Dismiss Your Year banner').click();
 	await expect(card).toHaveCount(0);
+	await expect(shelf).toBeVisible();
+
 	await button(page, 'Discover').click();
 	await expect(card).toHaveCount(0);
 	await edit(page, 'Discover');
@@ -142,26 +176,68 @@ test('Your Year is optional on each board and only opens when the listener choos
 	await expect(row.getByLabel('Preview rows')).toHaveCount(0);
 	await save(page);
 	await expect(play).toBeVisible();
-	await button(page, 'Home').click();
-	await expect(card).toHaveCount(0);
-	await addToHome(page, 'Your Year');
-	await expect(play).toBeVisible();
-	await edit(page, 'Home');
-	await button(page, 'Remove Your Year').click();
-	await save(page);
-	await expect(card).toHaveCount(0);
+	await expect(button(page, 'Dismiss Your Year banner')).toHaveCount(0);
+
 	await page.reload();
 	await login(page);
+	await expect(shelf).toBeVisible();
+	await expect(card).toHaveCount(0);
+	await edit(page, 'Home');
+	await expect(button(page, 'Add Your Year')).toHaveCount(0);
+	await button(page, 'Restore Your Year banner').click();
+	await button(page, 'Cancel').click();
+	await button(page, 'Back').click();
+	await expect(play).toBeVisible();
+	await expect(card).toHaveCount(1);
+	expect(yearReads).toEqual([]);
+	expect(webWrites).toEqual([]);
+
 	await button(page, 'Discover').click();
 	await expect(play).toBeVisible();
-	expect(recapRequests).toEqual([]);
-	expect(webWrites).toEqual([]);
 	await play.click();
-	await expect(play).toBeHidden();
-	// Escape runs the same App.back() entry point as the native Android back button,
-	// including the board fallback while the optional story chunk is still loading.
+	await expect(page.getByRole('dialog', { name: 'Your Year' })).toBeVisible();
 	await page.keyboard.press('Escape');
 	await expect(play).toBeFocused();
+});
+
+test('a Home banner dismissal belongs to the listener, server and year', async ({ page }) => {
+	const other = 'https://other-boards.example/dn';
+	await fixture(page);
+	await fixture(page, other);
+	let eligibleYear = 2026;
+	for (const address of [server, other]) {
+		await page.route(address + '/api/v3/me/year-in-review?*', (route) =>
+			route.fulfill({
+				json: {
+					years: [
+						{ year: eligibleYear, state: 'complete', plays: 140 },
+						{ year: 2025, state: 'complete', plays: 81 }
+					]
+				}
+			})
+		);
+	}
+	const dismiss = button(page, 'Dismiss Your Year banner');
+	await page.goto('/');
+	await login(page);
+	await dismiss.click();
+	await expect(dismiss).toHaveCount(0);
+
+	await page.reload();
+	await login(page, 'blair');
+	await expect(dismiss).toBeVisible();
+	await page.reload();
+	await login(page, 'alex', other);
+	await expect(dismiss).toBeVisible();
+
+	await page.reload();
+	await login(page);
+	await expect(button(page, 'Browse Recently added')).toBeVisible();
+	await expect(dismiss).toHaveCount(0);
+	eligibleYear = 2027;
+	await page.reload();
+	await login(page);
+	await expect(dismiss).toBeVisible();
 });
 
 test('a listener arranges sections independently and keeps the layout after signing in again', async ({

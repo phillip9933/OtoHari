@@ -7,6 +7,7 @@
 	import { readBrowsePreferences, type CollectionEdits } from '../catalog/browsePreferences';
 	import type { Session } from '../connection';
 	import { tick, untrack } from 'svelte';
+	import { yearBannerPreference } from '../year/bannerPreference';
 	import { boardDisplay } from './display';
 	import FilterSectionDialog from './FilterSectionDialog.svelte';
 	import { filterSummary, type FilterSection } from './filteredSections';
@@ -48,6 +49,9 @@
 	let page = $state<Category>('Albums');
 	let pageEdits = $state<CollectionEdits>({});
 	const pageDisplay = $derived({ ...readBrowsePreferences(session, page), ...pageEdits[page] });
+	const yearBanner = $derived(yearBannerPreference(session.serverUrl, session.userId ?? ''));
+	let bannerRestored = $state(false);
+	let bannerStatus = $state<HTMLParagraphElement>();
 	let filter = $state('');
 	let error = $state('');
 	let list: HTMLOListElement;
@@ -79,6 +83,12 @@
 		row?.querySelector<HTMLButtonElement>('[aria-expanded]')?.focus({ preventScroll: true });
 		row?.scrollIntoView({ block: 'center' });
 	}
+	async function restoreYearBanner() {
+		yearBanner.restore();
+		bannerRestored = true;
+		await tick();
+		bannerStatus?.focus({ preventScroll: true });
+	}
 	function save() {
 		error = '';
 		try {
@@ -100,6 +110,17 @@
 	</div>
 	<h1>{uiText(pageTitles[board])}</h1>
 	<p>{uiText('Layout on this device')}</p>
+	{#if board === 'home'}
+		{#if $yearBanner > 0}
+			<button class="secondary" onclick={restoreYearBanner}
+				>{uiText('Restore Your Year banner')}</button
+			>
+		{:else if bannerRestored}
+			<p role="status" tabindex="-1" bind:this={bannerStatus}>
+				{uiText('Your Year banner restored.')}
+			</p>
+		{/if}
+	{/if}
 	{#if error}<p role="alert">{error}</p>{/if}
 	{#if board === 'library'}
 		<details

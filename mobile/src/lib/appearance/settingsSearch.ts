@@ -66,7 +66,7 @@ type Entry = Target & {
 };
 
 const keywords: Partial<Record<Page, string>> = {
-	home: 'pins pin to home sections shelves ホーム ピン',
+	home: 'pins pin to home sections shelves recap annual review ホーム ピン 振り返り',
 	library: 'filters sections shelves フィルター',
 	discover: 'sections shelves 表示',
 	player:
@@ -411,6 +411,10 @@ export function findSettings(
 				normalize
 			);
 			let terms = entry.terms ?? '';
+			if (entry.page === 'home') {
+				const restore = 'Restore Your Year banner';
+				terms += ' ' + [restore, japaneseText(restore), translate(restore)].join(' ');
+			}
 			if (entry.page === 'outputs')
 				terms += access.ios
 					? ' AirPlay speaker スピーカー'
