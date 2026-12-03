@@ -39,6 +39,31 @@ public class CarLauncherTest {
         assertFalse(CarSession.verifiedCarHost(app, app.getPackageName(), app.getApplicationInfo().uid, false, true));
     }
     private final HeadsetAccount owner = new HeadsetAccount(HttpUrl.get("https://car-fixture.invalid/music"), "fixture", "driver");
+    @Test public void smallRootTabLayoutsKeepDownloadsFavoritesAndPinsReachable() throws Exception {
+        HeadsetAccount account = new HeadsetAccount(owner.server, "fixture", "root-tabs");
+        CarHomePins pins = new CarHomePins(app, account);
+        CarLibrary.Read noNetwork = url -> { throw new AssertionError(url); };
+        try {
+            pins.replace(new JSONArray().put(new JSONObject().put("kind", "track").put("id", "one")
+                    .put("title", "Pinned track")));
+            CarLibrary online = new CarLibrary(app, account, noNetwork, false);
+            List<CarLibrary.Entry> tabs = online.rootChildren(4);
+            assertEquals(4, tabs.size());
+            assertEquals(app.getString(R.string.car_device), tabs.get(2).title);
+            CarLibrary.Entry more = tabs.get(3);
+            assertEquals(app.getString(R.string.car_more), online.item(more.id).title);
+            List<CarLibrary.Entry> overflow = online.children(more.id);
+            assertEquals(2, overflow.size());
+            assertEquals(app.getString(R.string.car_favorites), overflow.get(0).title);
+            assertEquals(app.getString(R.string.car_home_pins), overflow.get(1).title);
+            assertEquals(5, online.children(online.rootChildren(1).get(0).id).size());
+            assertEquals(5, online.rootChildren(6).size());
+            CarLibrary offline = new CarLibrary(app, account, noNetwork, true);
+            assertEquals(app.getString(R.string.car_home_pins), offline.children(more.id).get(0).title);
+            CarLibrary.Entry narrowMore = online.rootChildren(2).get(1);
+            assertEquals(app.getString(R.string.car_device), offline.children(narrowMore.id).get(0).title);
+        } finally { pins.replace(new JSONArray()); }
+    }
     @Test public void orderedHomePinsResolveTheSameMixAfterAndroidAutoReconnects() throws Exception {
         HeadsetAccount account = new HeadsetAccount(owner.server, "fixture", "pinned-fixture");
         CarHomePins pins = new CarHomePins(app, account);

@@ -907,7 +907,7 @@ public final class PlaybackService extends MediaLibraryService {
                 checked.size() - (extras == null ? 0 : extras.length())); }
         catch (JSONException badCursor) { window = null; }
         if (headset && (next.offline.offlineOnly() || StreamProfiles.active(this) == StreamProfiles.Path.OFFLINE)
-                && next.offline.playable(checked.get(index).localConfiguration.uri.toString()) == null)
+                && !next.offline.hasSavedAudio(checked.get(index).localConfiguration.uri.toString()))
             throw new IllegalArgumentException("The current song is unavailable offline.");
         remember(next, checked);
         attach(next);

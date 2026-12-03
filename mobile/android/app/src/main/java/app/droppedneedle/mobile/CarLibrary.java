@@ -131,19 +131,40 @@ final class CarLibrary {
         long from = (long)page * size;
         return from >= rows.size() ? Collections.emptyList() : rows.subList((int)from, (int)Math.min(rows.size(), from + size));
     }
+    private List<Entry> sections() throws JSONException {
+        List<Entry> sections = new ArrayList<>();
+        if (!local) sections.add(folder("library", null, null, context.getString(R.string.car_library)));
+        if (!local || smart.lists().length() > 0)
+            sections.add(folder("playlists", null, null, context.getString(R.string.car_playlists)));
+        sections.add(folder("device", null, null, context.getString(R.string.car_device)));
+        if (!local) sections.add(folder("favorites", null, null, context.getString(R.string.car_favorites)));
+        if (pins.list().length() > 0)
+            sections.add(folder("pins", null, null, context.getString(R.string.car_home_pins)));
+        return sections;
+    }
+
+    List<Entry> rootChildren(int limit) throws JSONException {
+        List<Entry> sections = sections();
+        if (sections.size() <= limit) return sections;
+        List<Entry> tabs = new ArrayList<>(sections.subList(0, limit - 1));
+        List<String> shown = new ArrayList<>();
+        for (Entry tab : tabs) shown.add(Uri.parse(tab.id).getLastPathSegment());
+        tabs.add(folder("sections", android.text.TextUtils.join(",", shown), null, context.getString(R.string.car_more)));
+        return tabs;
+    }
+
     List<Entry> children(String raw) throws IOException, JSONException {
-        if (ROOT.equals(raw)) {
-            List<Entry> root = new ArrayList<>();
-            if (!local) root.addAll(Arrays.asList(folder("library", null, null, context.getString(R.string.car_library)), folder("playlists", null, null, context.getString(R.string.car_playlists)),
-                    folder("favorites", null, null, context.getString(R.string.car_favorites))));
-            if (local && smart.lists().length() > 0) root.add(folder("playlists", null, null, context.getString(R.string.car_playlists)));
-            root.add(folder("device", null, null, context.getString(R.string.car_device)));
-            if (pins.list().length() > 0) root.add(folder("pins", null, null, context.getString(R.string.car_home_pins)));
-            return root;
-        }
+        if (ROOT.equals(raw)) return sections();
         Uri key = parse(raw);
         if (key.getQueryParameter("track") != null) return Collections.emptyList();
         String kind = key.getLastPathSegment(), value = key.getQueryParameter("value"), after = key.getQueryParameter("after");
+        if ("sections".equals(kind)) {
+            List<Entry> sections = sections();
+            List<String> shown = value == null ? Collections.emptyList() : Arrays.asList(value.split(","));
+            // A host can reopen this folder after switching offline or removing a pin.
+            sections.removeIf(section -> shown.contains(Uri.parse(section.id).getLastPathSegment()));
+            return sections;
+        }
         if ("pins".equals(kind) || "pin".equals(kind)) return pinnedChildren(kind, value, after, key);
         if ("library".equals(kind)) {
             List<Entry> shelves = new ArrayList<>(Arrays.asList(folder("albums", null, null, context.getString(R.string.car_albums)),
@@ -411,9 +432,9 @@ final class CarLibrary {
         String track = key.getQueryParameter("track");
         if (track == null) {
             String kind = key.getLastPathSegment();
-            if (!Arrays.asList("library","playlists","playlist","device","recent","album","artist","albums","artists","favorites","search","pins","pin","genre","smartLists","smart").contains(kind))
+            if (!Arrays.asList("library","playlists","playlist","device","recent","album","artist","albums","artists","favorites","search","pins","pin","genre","smartLists","smart","sections").contains(kind))
                 throw new IOException("Unknown shelf.");
-            return new Entry(raw, kind, "", null);
+            return new Entry(raw, "sections".equals(kind) ? context.getString(R.string.car_more) : kind, "", null);
         }
         Uri parent = shelf(key.getLastPathSegment(), key.getQueryParameter("value"), key.getQueryParameter("after"));
         for (Entry entry : children(parent.toString())) if (raw.equals(entry.id)) return entry;

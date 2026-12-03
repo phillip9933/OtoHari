@@ -402,6 +402,8 @@ final class OfflineStore {
     @Nullable
     File playable(String streamUrl) { return savedFile(streamUrl, true); }
 
+    boolean hasSavedAudio(String streamUrl) { return savedFile(streamUrl, false) != null; }
+
     String playbackOrigin(String streamUrl, File opened) {
         synchronized (LOCK) {
             String id = trackId(streamUrl);

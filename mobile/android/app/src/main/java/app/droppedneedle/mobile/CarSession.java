@@ -12,6 +12,7 @@ import androidx.media3.common.Player;
 import androidx.media3.session.LibraryResult;
 import androidx.media3.session.MediaLibraryService.LibraryParams;
 import androidx.media3.session.MediaLibraryService.MediaLibrarySession;
+import androidx.media3.session.MediaConstants;
 import androidx.media3.session.MediaSession;
 import androidx.media3.session.SessionError;
 import androidx.media3.session.SessionCommands;
@@ -27,13 +28,16 @@ import com.google.common.util.concurrent.SettableFuture;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.WeakHashMap;
 import java.util.concurrent.Executors;
 
 @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 class CarSession implements MediaLibrarySession.Callback {
+    private static final int DEFAULT_ROOT_TABS = 4;
     private final PlaybackService service;
     private final ListeningExecutorService io = MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor());
     private final Handler main = new Handler(Looper.getMainLooper());
+    private final WeakHashMap<MediaSession.ControllerInfo, Integer> rootLimits = new WeakHashMap<>();
     private volatile boolean closed;
     private int selecting;
     CarSession(PlaybackService service) { this.service = service; }
@@ -87,6 +91,9 @@ class CarSession implements MediaLibrarySession.Callback {
             MediaSession.ControllerInfo controller, @Nullable LibraryParams params) {
         if (!mayBrowse(session, controller))
             return Futures.immediateFuture(LibraryResult.ofError(SessionError.ERROR_PERMISSION_DENIED));
+        int requested = params == null ? DEFAULT_ROOT_TABS
+                : params.extras.getInt(MediaConstants.EXTRAS_KEY_ROOT_CHILDREN_LIMIT, DEFAULT_ROOT_TABS);
+        rootLimits.put(controller, requested > 0 ? requested : DEFAULT_ROOT_TABS);
         service.restoreCarQueue();
         return Futures.immediateFuture(LibraryResult.ofItem(CarLibrary.root().media(), params));
     }
@@ -116,7 +123,11 @@ class CarSession implements MediaLibrarySession.Callback {
     }
     @Override public ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> onGetChildren(MediaLibrarySession session,
             MediaSession.ControllerInfo controller, String parent, int page, int size, @Nullable LibraryParams params) {
-        return query(session, controller, c -> LibraryResult.ofItemList(media(c.children(parent), page, size), params));
+        int limit = rootLimits.getOrDefault(controller, DEFAULT_ROOT_TABS);
+        return query(session, controller, c -> {
+            List<CarLibrary.Entry> entries = CarLibrary.ROOT.equals(parent) ? c.rootChildren(limit) : c.children(parent);
+            return LibraryResult.ofItemList(media(entries, page, size), params);
+        });
     }
     @Override public ListenableFuture<LibraryResult<Void>> onSearch(MediaLibrarySession session, MediaSession.ControllerInfo controller,
             String term, @Nullable LibraryParams params) {
