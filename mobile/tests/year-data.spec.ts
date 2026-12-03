@@ -55,7 +55,7 @@ const review: YearReview = {
 	state: 'complete',
 	first_day: '2025-01-01',
 	last_day: '2025-12-31',
-	plays: 370,
+	plays: 120,
 	artists: 7,
 	days_played: 124,
 	listened_ms: 45_000_000,
@@ -67,7 +67,7 @@ const review: YearReview = {
 	busiest_day: null,
 	first_play: null,
 	top_albums: [],
-	top_songs: [song('one', 'album-a', 5), song(null, 'gone', 4), song('two', 'album-b', 3)],
+	top_songs: [song('one', 'album-a', 50), song(null, 'gone', 40), song('two', 'album-b', 30)],
 	top_artists: [{ id: 'artist', mbid: null, name: 'First Artist', plays: 70, art_missing: true }]
 };
 
@@ -144,12 +144,25 @@ test('recap tags and artist minutes use exact files and only the ranked plays', 
 		},
 		async () => {
 			expect(await getRecapInsights(session, review)).toEqual({
-				genres: [{ name: 'Acid Jazz', plays: 8 }],
-				artistMinutes: [{ name: 'First Artist', minutes: 13 }]
+				genres: [{ name: 'Acid Jazz', plays: 80 }],
+				artistMinutes: [{ name: 'First Artist', minutes: 130 }]
 			});
 			expect(queried.sort()).toEqual(['album-a', 'album-b']);
 		}
 	);
+});
+
+test('a Top 100 snapshot skips unavailable recordings and duplicate file IDs within the first 100 ranks', () => {
+	const songs = Array.from({ length: 101 }, (_, rank) =>
+		song('track-' + (rank + 1), 'album-a', 200 - rank)
+	);
+	songs[1].id = null;
+	songs[2].id = songs[0].id;
+	const top = yearApi.recapTracks({ ...review, top_songs: songs });
+	expect(top.map((track) => track.id)).toEqual([
+		'track-1',
+		...songs.slice(3, 100).map((s) => s.id)
+	]);
 });
 
 test('a recap playlist recovers lost create, append and rename responses without duplicates', async () => {
@@ -164,7 +177,9 @@ test('a recap playlist recovers lost create, append and rename responses without
 		is_redacted: false,
 		track_count: 0
 	};
-	const shared = { ...mine, id: 'someone-elses', source_ref: 'otohari-year:2025', is_owner: false };
+	const source = 'otohari-year-top-100:2025';
+	const legacy = { ...mine, id: 'my-old-recap', source_ref: 'otohari-year:2025', track_count: 10 };
+	const shared = { ...mine, id: 'someone-elses', source_ref: source, is_owner: false };
 	let ours: typeof mine | undefined;
 	let creates = 0,
 		adds = 0,
@@ -172,10 +187,10 @@ test('a recap playlist recovers lost create, append and rename responses without
 	await withServer(
 		(url, init) => {
 			if (init.method === 'GET')
-				return json({ playlists: [mine, shared, ...(ours ? [ours] : [])] });
+				return json({ playlists: [mine, legacy, shared, ...(ours ? [ours] : [])] });
 			const body = JSON.parse(String(init.body));
 			if (url.pathname.endsWith('/playlists')) {
-				expect(body.source_ref).toBe('otohari-year:2025');
+				expect(body.source_ref).toBe(source);
 				expect(body.is_public).toBeUndefined();
 				ours = { ...mine, id: 'owned', ...body };
 				creates++;
@@ -197,7 +212,7 @@ test('a recap playlist recovers lost create, append and rename responses without
 				await expect(saveRecapPlaylist(session, review)).rejects.toThrow(/lost/);
 			expect(
 				await Promise.all([saveRecapPlaylist(session, review), saveRecapPlaylist(session, review)])
-			).toEqual(Array(2).fill({ id: 'owned', name: 'Your Year 2025' }));
+			).toEqual(Array(2).fill({ id: 'owned', name: 'Your top songs of 2025' }));
 			expect([creates, adds, renames]).toEqual([1, 1, 1]);
 			expect(ours!.track_count).toBe(2);
 			expect(mine.track_count).toBe(0);
@@ -215,8 +230,8 @@ test('a recap playlist recovers lost create, append and rename responses without
 test('a second device cannot populate another pending draft or write into a shared draft', async () => {
 	const draft = {
 		id: 'pending',
-		name: 'Your Year 2025 [OH-12345678-abcd]',
-		source_ref: 'otohari-year:2025',
+		name: 'Your top songs of 2025 [OH-12345678-abcd]',
+		source_ref: 'otohari-year-top-100:2025',
 		is_owner: true,
 		is_redacted: false,
 		track_count: 0,
