@@ -1,7 +1,7 @@
 import { validGridRect } from './grid';
 import type { Section } from '../boards/layout';
 export const playerWidgets = [
-	{ id: 'player-artwork', label: 'Artwork', option: 'Use large artwork', enabled: true },
+	{ id: 'player-artwork', label: 'Artwork', option: '', enabled: true },
 	{ id: 'player-track', label: 'Track details', option: 'Show album title', enabled: true },
 	{
 		id: 'player-timeline',
@@ -227,7 +227,7 @@ export function playerOptions(item: Record<string, unknown>, strict = false): Pa
 		else if (key === 'recordCoverage' && (value === 'label' || value === 'full'))
 			options.recordCoverage = value;
 		else if (key === 'spinArtwork' && typeof value === 'boolean') options.spinArtwork = value;
-		else if (key === 'artworkFinish' && (value === 'silver' || value === 'graphite'))
+		else if (key === 'artworkFinish' && (value === 'silver' || value === 'graphite' || value === 'walnut'))
 			options.artworkFinish = value;
 		else if (key === 'artworkBehind' && typeof value === 'boolean')
 			options.artworkBehind = value;

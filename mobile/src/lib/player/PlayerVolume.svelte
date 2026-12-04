@@ -58,7 +58,7 @@
 	}
 </script>
 
-<div class="volume" class:rotary={section.rotary} data-part="player-volume">
+<div class="volume" class:rotary={section.rotary} style:--dial-limit={(section.iconSize ?? 48) + 'px'} data-part="player-volume">
 	{#if section.rotary}
 		<RotaryControl
 			label={uiText('Volume')}
@@ -98,7 +98,7 @@
 		font-variant-numeric: tabular-nums;
 	}
 	.volume.rotary {
-		--rotary-size: clamp(16px, min(100cqw, calc(100cqh - 1.1rem)), 48px);
+		--rotary-size: max(4px, min(100cqw, calc(100cqh - 1.1rem), var(--dial-limit)));
 	}
 	.volume :global(.knob-face) {
 		--knob-color: var(--player-key-face, #86939b);

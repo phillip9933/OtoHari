@@ -15,7 +15,7 @@
 	const artwork = [
 		['cover', 'Album cover', Image],
 		['cassette', 'Cassette deck', CassetteTape],
-		['record', 'Record deck', DiscAlbum],
+		['record', tr('Record jog wheel', 'レコードジョグホイール'), DiscAlbum],
 		['turntable', 'Turntable', Disc3]
 	] as const;
 	const keys = [
@@ -81,7 +81,7 @@
 	</details>
 	<details>
 		<summary
-			>{uiText('Artwork style')}<small
+			>{uiText('Style')}<small
 				>{uiText(artwork.find(([id]) => id === field.artworkStyle)?.[1] ?? 'Album cover')}</small
 			></summary
 		>
@@ -103,9 +103,8 @@
 							onchange={(e) =>
 								change({ artworkFinish: e.currentTarget.value as Section['artworkFinish'] })}
 						>
-							<option value="graphite">{uiText('Graphite')}</option><option value="silver"
-								>{uiText('Silver')}</option
-							>
+							<option value="graphite">{uiText('Graphite')}</option><option value="silver">{uiText('Silver')}</option>
+							<option value="walnut">{tr('Walnut', 'ウォールナット')}</option>
 						</select>
 					</InlineChoice>
 				</label>
@@ -133,7 +132,7 @@
 {#if hasIcon}
 	<details>
 		<summary
-			>{uiText('Button style')}<small
+			>{uiText('Style')}<small
 				>{uiText(keys.find(([id]) => id === field.buttonStyle)?.[1] ?? 'Outline')}</small
 			></summary
 		>
@@ -173,15 +172,33 @@
 	<details>
 		<summary>{tr('Button colors', 'ボタンの色')}</summary>
 		<div class="styles">
-			{#each [{ key: 'buttonColor', label: tr('Button face', 'ボタンの表面'), fallback: '#c4cdd1' }, { key: 'buttonIconColor', label: tr('Icon color', 'アイコンの色'), fallback: '#202a30' }] as color (color.key)}
+			{#each [{ key: 'buttonColor', label: tr('Button face', 'ボタンの表面') }, { key: 'buttonIconColor', label: tr('Icon color', 'アイコンの色') }] as color (color.key)}
 				{@const key = color.key as 'buttonColor' | 'buttonIconColor'}
 				{#if key !== 'buttonColor' || hasButtonFace}
-					<label>{color.label}<input type="color" value={field[key] ?? color.fallback}
-						onchange={(e) => change({ [key]: e.currentTarget.value })} /></label>
-					{#if field[key]}<button type="button" onclick={() => change({ [key]: undefined })}>{uiText('Reset')} {color.label.toLocaleLowerCase()}</button>{/if}
+					<fieldset class="palette"><legend>{color.label}</legend>
+						<div class="swatches">
+							<button type="button" aria-pressed={!field[key]} onclick={() => change({ [key]: undefined })}>{uiText('Auto')}</button>
+							{#each ['#eeeeea', '#bec8cc', '#505c62', '#8f5936', '#cba85f', '#171a1b'] as shade (shade)}
+								<button type="button" class="swatch" style:--shade={shade} aria-label={color.label + ' ' + shade}
+									aria-pressed={field[key] === shade} onclick={() => change({ [key]: shade })}></button>
+							{/each}
+						</div>
+						<label>{tr('Hex color', 'カラーコード')}<input type="text" aria-label={color.label}
+							placeholder="#RRGGBB" maxlength="7" value={field[key] ?? ''}
+							oninput={(e) => {
+								const value = e.currentTarget.value.trim();
+								if (!value || /^#[0-9a-f]{6}$/i.test(value)) change({ [key]: value.toLowerCase() || undefined });
+							}} onblur={(e) => { e.currentTarget.value = field[key] ?? ''; }} /></label>
+					</fieldset>
 				{/if}
 			{/each}
 		</div>
+	</details>
+{/if}
+{#if field.rotary && ['player-volume', 'player-timeline', 'player-seek'].includes(field.id)}
+	<details><summary>{tr('Knob size', 'ノブのサイズ')}<small>{field.iconSize ?? (field.id === 'player-volume' ? 48 : 38)} px</small></summary>
+		<label>{tr('Diameter (px)', '直径（px）')}<input type="number" min="12" max="64"
+			value={field.iconSize ?? (field.id === 'player-volume' ? 48 : 38)} onchange={(e) => change({ iconSize: number(e.currentTarget, 12, 64) })} /></label>
 	</details>
 {/if}
 {#if hasIcon}
@@ -272,22 +289,12 @@
 	</div>
 </details>
 <details>
-	<summary>{uiText('Label')}<small>{uiText(labelShown ? 'Show' : 'Hidden')}</small></summary>
-	<div class="styles">
-		<label
-			>{uiText('Label')}<InlineChoice
-				selected={labelShown ? 'show' : 'hidden'}
-				label={uiText('Label')}
-				><select
-					value={labelShown ? 'show' : 'hidden'}
-					onchange={(e) =>
-						change({ showLabel: e.currentTarget.value === 'show', labelName, title: '' })}
-					><option value="hidden">{uiText('Hidden')}</option><option value="show"
-						>{uiText('Show')}</option
-					></select
-				></InlineChoice
-			></label
-		>
+	<summary>{uiText('Label')}</summary>
+	<div class="styles label-settings">
+		<label class="check visibility"><input type="checkbox" role="switch" checked={labelShown}
+			onchange={(e) => change({ showLabel: e.currentTarget.checked, labelName, title: '' })} />
+			{tr('Show label', 'ラベルを表示')}</label>
+
 		{#if labelShown}
 			<label
 				>{uiText('Label name')}<input
@@ -319,28 +326,20 @@
 </details>
 {#if field.id === 'player-seek' || field.id === 'player-timeline'}
 	<details>
-		<summary>{uiText('Playback position')}</summary>
+		<summary>{uiText('Style')}</summary>
 		<div class="styles">
-			<label class="check"
-				><input
-					type="checkbox"
-					checked={!!field.rotary}
-					onchange={(e) => change({ rotary: e.currentTarget.checked })}
-				/>{uiText('Rotary seek control')}</label
-			>
-			<label
-				>{uiText('Seek bar style')}<InlineChoice selected={field.seekStyle ?? 'standard'}
-					><select
-						value={field.seekStyle ?? 'standard'}
-						onchange={(e) => change({ seekStyle: e.currentTarget.value as Section['seekStyle'] })}
-						><option value="standard">{uiText('Standard')}</option><option value="animated"
+			<label>{uiText('Seek bar style')}<InlineChoice selected={field.rotary ? 'rotary' : field.seekStyle ?? 'standard'}>
+				<select value={field.rotary ? 'rotary' : field.seekStyle ?? 'standard'}
+					onchange={(e) => change(e.currentTarget.value === 'rotary' ? { rotary: true }
+						: { rotary: false, seekStyle: e.currentTarget.value as Section['seekStyle'] })}>
+					<option value="rotary">{tr('Rotary knob', '回転ノブ')}</option><option value="standard">{uiText('Standard')}</option><option value="animated"
 							>{uiText('Animated')}</option
 						><option value="waveform">{uiText('Waveform')}</option>
 						<option value="fader">{tr('Fader', 'フェーダー')}</option></select
 					></InlineChoice
 				></label
 			>
-			{#if field.seekStyle === 'fader'}
+			{#if !field.rotary && field.seekStyle === 'fader'}
 				<label>
 					<span>{tr('Fader background opacity', 'フェーダー背景の不透明度')} · {field.faderOpacity ?? 100}%</span>
 					<input
@@ -368,17 +367,21 @@
 {/if}
 {#if field.id === 'player-volume'}
 	<details>
-		<summary>{tr('Volume control', '音量調整')}</summary>
+		<summary>{uiText('Style')}</summary>
 		<div class="styles">
-			<label class="check"><input type="checkbox" checked={field.rotary ?? false}
-				onchange={(e) => change({ rotary: e.currentTarget.checked })} />
-				{tr('Rotary knob', '回転ノブ')}
+			<label>{tr('Volume control', '音量調整')}
+				<InlineChoice selected={field.rotary ? 'rotary' : 'slider'}>
+					<select value={field.rotary ? 'rotary' : 'slider'} onchange={(e) => change({ rotary: e.currentTarget.value === 'rotary' })}>
+						<option value="slider">{tr('Slider', 'スライダー')}</option>
+						<option value="rotary">{tr('Rotary knob', '回転ノブ')}</option>
+					</select>
+				</InlineChoice>
 			</label>
 		</div>
 	</details>
 {/if}
 {#if field.id === 'player-lyrics'}<details>
-		<summary>{uiText('Lyrics display')}</summary>
+		<summary>{tr('Lyrics behavior', '歌詞の動作')}</summary>
 		<div class="styles">
 			<label
 				>{uiText('Lyrics display')}<InlineChoice selected={field.lyricsMode ?? 'artwork'}
@@ -534,4 +537,19 @@
 		width: 1.15rem;
 		flex: none;
 	}
+	.styles.label-settings { grid-template-columns: 1fr; overflow-anchor: none; }
+	.styles .visibility { align-self: start; }
+	.visibility input[role=switch] {
+		appearance: none; width: 2.45rem; height: 1.45rem; border-radius: 1rem; padding: 0;
+		border: 1px solid var(--line); background: var(--surface); position: relative;
+	}
+	.visibility input::after { content: ''; position: absolute; left: .15rem; top: .15rem;
+		width: 1rem; height: 1rem; background: var(--muted); border-radius: 50%; }
+	.visibility input:checked { background: var(--accent); }
+	.visibility input:checked::after { transform: translateX(1rem); background: var(--bg); }
+	.palette { min-width: 0; margin: 0; border: 1px solid var(--line); border-radius: .75rem; padding: .6rem; }
+	.swatches { display: flex; gap: .3rem; flex-wrap: wrap; margin-block: .3rem .6rem; }
+	.swatches button { min-width: 2rem; min-height: 2rem; border-radius: .5rem; border: 1px solid var(--line); }
+	.swatch { background: var(--shade); }
+	.swatches [aria-pressed='true'] { outline: 2px solid var(--accent); outline-offset: 1px; }
 </style>

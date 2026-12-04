@@ -50,7 +50,7 @@
 		onseek: (seconds: number) => void;
 	} = $props();
 	const clip = $props.id();
-	const style = $derived(section?.seekStyle ?? 'standard');
+	const style = $derived(rotary ? 'rotary' : section?.seekStyle ?? 'standard');
 	const identity = $derived(
 		JSON.stringify([session.serverUrl, session.userId, track.id, track.streamUrl])
 	);
@@ -119,7 +119,7 @@
 	data-part="playback-bar"
 	style:--fader-opacity={style === 'fader' ? (section?.faderOpacity ?? 100) + '%' : undefined}
 >
-	<div class="progress-inputs" class:rotary>
+	<div class="progress-inputs" class:rotary style:--dial-limit={(section?.iconSize ?? 38) + 'px'}>
 		{#if rotary}
 			{#key identity}
 				<RotaryControl
@@ -135,7 +135,7 @@
 					oncancel={() => scrub(null)}
 				/>
 			{/key}
-		{/if}
+		{:else}
 		<div class="rail">
 			<div class="drawing" aria-hidden="true">
 				<svg viewBox="0 0 224 24" preserveAspectRatio="none">
@@ -201,6 +201,7 @@
 				onpointercancel={() => scrub(null)}
 			/>
 		</div>
+		{/if}
 	</div>
 	{#if elapsed || length || remaining}<div class="times">
 			{#if elapsed}<time aria-label={uiText('Elapsed time')}>{stamp(now)}</time>{/if}
@@ -223,16 +224,16 @@
 	}
 	.progress-inputs.rotary {
 		display: grid;
-		grid-template-columns: auto minmax(0, 1fr);
+		justify-items: center;
 		column-gap: 0.65rem;
 		align-items: center;
-		--rotary-size: clamp(24px, 4.5dvh, 38px);
+		--rotary-size: var(--dial-limit);
 	}
 	.grid .progress-inputs.rotary {
-		--rotary-size: clamp(4px, calc(100cqh - 2 * var(--field-padding, 0px)), 38px);
+		--rotary-size: max(4px, min(100cqw, calc(100cqh - 2 * var(--field-padding, 0px)), var(--dial-limit)));
 	}
 	.grid:has(.times) .progress-inputs.rotary {
-		--rotary-size: clamp(4px, calc(100cqh - 2 * var(--field-padding, 0px) - 0.9rem), 38px);
+		--rotary-size: max(4px, min(100cqw, calc(100cqh - 2 * var(--field-padding, 0px) - 0.9rem), var(--dial-limit)));
 	}
 	.rail {
 		--thumb-size: 10px;

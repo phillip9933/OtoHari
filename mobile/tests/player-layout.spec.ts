@@ -311,7 +311,7 @@ test('Track Radio can be added to the player and starts from the current library
 	await removeField(page, 'Lyrics');
 	await addFeature(page, 'Track Radio');
 	await customize(page, 'Track Radio');
-	await openItemGroup(page, 'Button style');
+	await openItemGroup(page, 'Style');
 	await editorButton(page, 'Deck key').click();
 	await editorButton(page, 'Done').click();
 	const face = '[data-section-id=player-track-radio] [data-button-style=deck]';
@@ -572,7 +572,7 @@ test('a listener saves, cancels and restores the Now Playing grid independently 
 	await removeField(page, 'Artist');
 	await customize(page, 'Track title');
 	await openItemGroup(page, 'Label');
-	await chooseOption(page.getByRole('combobox', { name: 'Label', exact: true }), 'show');
+	await page.getByRole('switch', { name: 'Show label' }).check();
 	await page.getByLabel('Label name').fill('On the turntable');
 	await button('Done').click();
 	await addFeature(page, 'Up next');
@@ -766,9 +766,8 @@ test('older vertical layouts retain their settings and individual transport butt
 	await expect(player.locator('[data-section-id=player-track]')).not.toContainText('Railway');
 	const button = (name: string) => page.getByRole('button', { name, exact: true });
 	await button('Player settings').click();
-	await customize(page, 'Playback controls');
-	await openItemGroup(page, 'Item options');
-	await button('Split into individual controls').click();
+	await removeField(page, 'Playback controls');
+	for (const name of ['Previous track', 'Play or pause', 'Next track']) await addFeature(page, name);
 	await button('Save layout').click();
 	await expect(player).toBeVisible();
 	await page.setViewportSize({ width: 320, height: 694 });
@@ -892,7 +891,7 @@ test('a playback tile can fill its container or use a fixed icon and keep a cust
 	await openItemGroup(page, 'Icon size');
 	await chooseOption(page.getByLabel('Icon sizing'), 'fill');
 	await openItemGroup(page, 'Label');
-	await chooseOption(page.getByLabel('Label', { exact: true }), 'show');
+	await page.getByRole('switch', { name: 'Show label' }).check();
 	await page.getByLabel('Label name').fill('Listen');
 	await chooseOption(page.getByLabel('Label position'), 'above');
 	await button('Done').click();
@@ -1468,7 +1467,7 @@ test('a clean grid preview preserves the draft, editor scroll and keyboard focus
 	const preview = b('Preview current draft');
 	await customize(page, 'Track title');
 	await openItemGroup(page, 'Label');
-	await chooseOption(page.getByRole('combobox', { name: 'Label', exact: true }), 'show');
+	await page.getByRole('switch', { name: 'Show label' }).check();
 	await page.getByLabel('Label name').fill('Draft sleeve');
 	await b('Done').click();
 	const scroll = await page.locator('main').evaluate((el) => el.scrollTop);
@@ -1532,7 +1531,7 @@ test('the clean preview keeps every player tile and Back inside the screen in bo
 	const button = (name: string) => page.getByRole('button', { name, exact: true });
 	await openEditor(page);
 	await customize(page, 'Playback position');
-	await openItemGroup(page, 'Playback position');
+	await openItemGroup(page, 'Style');
 	await chooseOption(page.getByLabel('Seek bar style'), 'waveform');
 	await button('Done').click();
 	await button('Preview current draft').click();
@@ -2801,7 +2800,7 @@ test('a former hardware preset reaches the grid and an explicit cover selection 
 	await expect(key).toBeVisible();
 	await openEditor(page);
 	await customize(page, 'Artwork');
-	await openItemGroup(page, 'Artwork style');
+	await openItemGroup(page, 'Style');
 	await editorButton(page, 'Album cover').click();
 	await editorButton(page, 'Done').click();
 	await editorButton(page, 'Save layout').click();
@@ -2811,7 +2810,7 @@ test('a former hardware preset reaches the grid and an explicit cover selection 
 });
 
 for (const [style, label, finish] of [
-	['record', 'Record deck', 'silver'],
+	['record', 'Record jog wheel', 'silver'],
 	['cassette', 'Cassette deck', 'graphite'],
 	['turntable', 'Turntable', 'silver']
 ] as const) {
@@ -2825,7 +2824,7 @@ for (const [style, label, finish] of [
 			const artwork = '[data-part=hardware-artwork]';
 			await openEditor(page);
 			await customize(page, 'Artwork');
-			await openItemGroup(page, 'Artwork style');
+			await openItemGroup(page, 'Style');
 			await page.getByRole('dialog').getByRole('button', { name: label, exact: true }).click();
 			await chooseOption(page.getByRole('combobox', { name: 'Finish' }), finish);
 			if (style === 'turntable') {
@@ -2840,7 +2839,7 @@ for (const [style, label, finish] of [
 			}
 			await button('Done').click();
 			await customize(page, 'Play or pause');
-			await openItemGroup(page, 'Button style');
+			await openItemGroup(page, 'Style');
 			await button('Round key').click();
 			if (style === 'turntable') {
 				await openItemGroup(page, 'Button colors');
@@ -2850,23 +2849,26 @@ for (const [style, label, finish] of [
 			await button('Done').click();
 			if (style === 'turntable') {
 				await customize(page, 'Repeat');
-				await openItemGroup(page, 'Button style');
+				await openItemGroup(page, 'Style');
 				await button('Deck key').click();
 				await chooseOption(page.getByRole('combobox', { name: 'Button finish' }), 'bronze');
 				await button('Done').click();
 				await customize(page, 'Previous track');
-				await openItemGroup(page, 'Button style');
+				await openItemGroup(page, 'Style');
 				await button('Rectangular key · sharp corners').click();
 				await chooseOption(page.getByRole('combobox', { name: 'Button finish' }), 'piano-black');
 				await button('Done').click();
 				await customize(page, 'Playback position');
-				await openItemGroup(page, 'Playback position');
+				await openItemGroup(page, 'Style');
 				await page.getByRole('slider', { name: 'Fader background opacity' }).fill('0');
 				await button('Done').click();
 				await addFeature(page, 'Volume');
 				await customize(page, 'Volume');
-				await openItemGroup(page, 'Volume control');
-				await page.getByRole('checkbox', { name: 'Rotary knob' }).check();
+				await openItemGroup(page, 'Style');
+				await chooseOption(page.getByRole('combobox', { name: 'Volume control' }), 'slider');
+				await chooseOption(page.getByRole('combobox', { name: 'Volume control' }), 'rotary');
+				await openItemGroup(page, 'Knob size');
+				await page.getByLabel('Diameter (px)').fill('32');
 				await button('Done').click();
 			}
 			await button('Preview current draft').click();

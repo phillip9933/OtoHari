@@ -18,6 +18,7 @@
 	import PlayerView from '../PlayerView.svelte';
 	import PlayerItemPicker from './PlayerItemPicker.svelte';
 	import PlayerCellAppearance from './PlayerCellAppearance.svelte';
+	import PlayerLayoutPresets from './PlayerLayoutPresets.svelte';
 	import PlayerStyleTransfer from './PlayerStyleTransfer.svelte';
 	import { sampleSession } from './samplePlayer';
 	import {
@@ -25,9 +26,7 @@
 		isPlayerSlot,
 		isPlayerText,
 		nextTextId,
-		playerTokens,
-		splitAvailable,
-		splitPlayerSection
+		playerTokens
 	} from './composition';
 	import { playerWidgets } from './layout';
 	import {
@@ -47,12 +46,14 @@
 	import type { PlayerDraft } from './playerDraft';
 
 	let {
+		presetScope,
 		target,
 		recovery,
 		onback,
 		onsave,
 		onswitch
 	}: {
+		presetScope: string;
 		target: PlayerLayoutTarget;
 		recovery: PlayerDraft;
 		onback: () => void;
@@ -71,6 +72,11 @@
 	);
 	let field = $derived(items.find((s) => s.id === selected));
 	let panel = $state<'edit' | 'pick' | null>(null);
+	let presetsOpen = $state(false);
+	function loadLayout(itemsToLoad: Section[]) {
+		commit(editablePlayerGrid(itemsToLoad));
+		selected = items[0]?.id ?? '';
+	}
 	let preview = $state(false),
 		leaving = $state(false),
 		message = $state(''),
@@ -180,11 +186,22 @@
 		}
 		commit(next);
 	}
-	function inspect(from: HTMLElement) {
+	async function inspect(from: HTMLElement) {
 		anchor = from;
 		group = null;
 		message = '';
 		panel = 'edit';
+		await tick();
+		const tile = stage.querySelector<HTMLElement>('[data-grid-handle="move"][data-field-id="' + CSS.escape(selected) + '"]');
+		if (tile) {
+			const box = tile.getBoundingClientRect();
+			const view = stage.getBoundingClientRect();
+			stage.scrollBy({
+				top: box.top - view.top - 8,
+				left: Math.max(0, box.right - view.right) + Math.min(0, box.left - view.left),
+				behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
+			});
+		}
 	}
 	function closePanel() {
 		panel = null;
@@ -294,39 +311,6 @@
 	function remove() {
 		commit(items.filter((s) => s.id !== selected));
 		selected = items[0]?.id ?? '';
-		closePanel();
-		void focusSelected();
-	}
-	function splitGroup() {
-		if (!field) return;
-		const parts = splitPlayerSection(field).filter((part) => !items.some((s) => s.id === part.id));
-		if (!parts.length) {
-			message = tr(
-				'These controls are already on the grid.',
-				'これらの操作はすでに配置されています。'
-			);
-			return;
-		}
-		const { x, y, w, h } = field.grid;
-		const horizontal = w >= parts.length;
-		if (!horizontal && h < parts.length) {
-			message = tr(
-				'Enlarge the tile to fit the individual controls.',
-				'各操作が入るようにタイルを大きくしてください。'
-			);
-			return;
-		}
-		const length = horizontal ? w : h;
-		const placed = parts.map((part, i) => {
-			const start = Math.floor((i * length) / parts.length),
-				span = Math.floor(((i + 1) * length) / parts.length) - start;
-			return {
-				...part,
-				grid: horizontal ? { x: x + start, y, w: span, h } : { x, y: y + start, w, h: span }
-			};
-		});
-		commit(items.flatMap((s) => (s.id === selected ? placed : [s])));
-		selected = placed[0].id;
 		closePanel();
 		void focusSelected();
 	}
@@ -627,7 +611,7 @@
 			</div>
 		{/if}
 	{/snippet}
-	<div class="stage" bind:this={stage} use:fitDraft use:gridGesture={{ begin, move, end }}>
+	<div class="stage" class:pan-room={zoom > 1 || panel === 'edit'} bind:this={stage} use:fitDraft use:gridGesture={{ begin, move, end }}>
 		<div class="zoom-surface">
 			<PlayerView
 				session={sampleSession}
@@ -686,11 +670,12 @@
 				selected = 'player-toggle';
 			}}>{uiText('Restore default layout')}</button
 		>
+		<PlayerLayoutPresets scope={presetScope} {target} sections={draft} bind:open={presetsOpen} onload={loadLayout} />
 		<PlayerStyleTransfer
 			sections={draft}
 			onload={(s) => {
-				commit(editablePlayerGrid(s));
-				selected = items[0]?.id ?? '';
+				loadLayout(s);
+				presetsOpen = true;
 			}}
 		/>
 	</div>
@@ -753,7 +738,7 @@
 						{/each}
 					</div>
 				</details>
-				{#if isPlayerText(field.id) || playerWidgets.some((w) => w.id === field.id && w.option) || splitAvailable(field.id)}
+				{#if isPlayerText(field.id) || playerWidgets.some((w) => w.id === field.id && w.option)}
 					<details>
 						<summary>{uiText('Item options')}</summary>
 						{#if isPlayerText(field.id)}
@@ -780,9 +765,6 @@
 								/>{uiText(playerWidgets.find((w) => w.id === field?.id)?.option ?? '')}</label
 							>
 						{/if}
-						{#if splitAvailable(field.id)}<button class="panel-action" onclick={splitGroup}
-								>{tr('Split into individual controls', '個別の操作に分割')}</button
-							>{/if}
 					</details>
 				{/if}
 				{#if message}<p role="status">{message}</p>{/if}
@@ -859,7 +841,6 @@
 	.tools,
 	.saves,
 	.sheet-head > div,
-	.panel-action,
 	.preview-button {
 		display: flex;
 		align-items: center;
@@ -927,6 +908,7 @@
 		touch-action: pan-x pan-y;
 		--canvas-scale: calc(var(--draft-scale, 1) * var(--grid-zoom, 1));
 	}
+	.stage.pan-room::after { content: ''; display: block; height: 85%; pointer-events: none; }
 	.stage::-webkit-scrollbar {
 		display: none;
 	}
@@ -1080,10 +1062,14 @@
 		margin: 0;
 	}
 	.extras {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		align-items: start;
 		margin-top: 0.55rem;
 		border-top: 1px solid var(--line);
 		padding-top: 0.55rem;
 	}
+	.extras :global(details[open]), .extras :global([data-part=player-layout-sharing]) { grid-column: 1 / -1; }
 	.inspector,
 	.full-preview {
 		box-sizing: border-box;
@@ -1103,6 +1089,7 @@
 		border-radius: 1.25rem 1.25rem 0 0;
 		box-shadow: 0 -6px 28px #0004;
 	}
+	.inspector:has(.edit-head) { height: min(65dvh, 32rem); }
 	.inspector[open] {
 		display: flex;
 		flex-direction: column;
@@ -1170,13 +1157,6 @@
 		gap: 0.35rem;
 		margin-top: 0.45rem;
 	}
-	.panel-action {
-		width: 100%;
-		justify-content: space-between;
-		min-height: 2.5rem;
-		padding: 0.5rem 0.65rem;
-		text-align: start;
-	}
 	.tokens {
 		display: flex;
 		flex-wrap: wrap;
@@ -1218,11 +1198,6 @@
 	}
 	.inspector .coordinates {
 		grid-template-columns: 1fr 1fr;
-	}
-	.panel-action {
-		justify-content: center;
-		gap: 0.35rem;
-		margin-top: 0.45rem;
 	}
 	.remove {
 		display: inline-flex;
