@@ -76,7 +76,7 @@ Share a song link to OtoHari from the Android share sheet, or paste it into Sear
 
 For library albums, OtoHari uses the edition’s own artwork when DN reports it is available, then falls back to the release-group cover. Discover feedback and undo use the same account history as DN web. Older DN servers can still hide and restore albums.
 
-When supported by DN, Discover records the picks you actually see, open or sample. Samples use audio available from your DN library. Open **Account on DroppedNeedle → Listening → Discover history** to inspect ListenBrainz import status, restart an eligible import or open DN’s ZIP upload page. Forgetting Discover history asks for confirmation and applies to the whole account.
+When supported by DN, Discover records the picks you actually see, open or sample. Headphones beside a song or album outside your library open a provider sample when DN has one. Open an album to preview individual tracks. Drag the sample timeline to seek within the available clip, up to 30 seconds. Open **Account on DroppedNeedle → Listening → Discover history** to inspect ListenBrainz import status, restart an eligible import or open DN’s ZIP upload page. Forgetting Discover history asks for confirmation and applies to the whole account.
 
 Home, Discover and Library layout edits apply to this device. Under each section’s display options, you can hide it and keep its place for later. DN still controls which recommendations and account content it supplies. Opening the full new releases or concerts list marks it as seen for the account. Open **Concert cities** in the concerts list to manage cities and search radii for both clients. Change your account photo under **Settings → Account → Profile**.
 
@@ -96,7 +96,7 @@ The starter layout puts the cover above the title and artist, with a heart and *
 
 The item editor lets you set position and size in cells, padding in pixels, and alignment. Icons can fill their tile or use a fixed size. Actions can show a custom label above or below the icon. Track title, artist and album have separate line limits. Custom text accepts values such as `{artist} · {album}` or `{position}/{count}`.
 
-**Undo** and **Redo** step through the open draft. **Share player layout** lets you save a JSON file or copy its text. Importing a file shows its contents before you load it into the editor. Older row-based layouts open on the grid and keep playing in their original form until you save. File sharing works offline.
+**Undo** and **Redo** step through the open draft. **Layout library → Export** lets you share a layout as a QR image, JSON file or text. In **Import**, photograph a layout QR code, choose its image or open the JSON file. Review the elements, load the draft into the editor, then choose **Apply layout**. Large layouts can travel as files. Older row-based layouts open on the grid and keep playing in their original form until you save. File sharing works offline.
 
 Set the playback bar to a standard line, animated wave or the song’s measured waveform. Elapsed time, track length and time remaining can each be shown independently. On Android the waveform uses the saved file when available. Otherwise, choosing that style can read an additional stream using your Wi-Fi or cellular profile. The seek bar stays available if a waveform cannot be read. Add **Audio quality** to show the playing format and any reported sample rate, bit depth or bitrate. If only the library format is known, the readout identifies it as the source.
 

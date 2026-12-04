@@ -210,6 +210,7 @@
 		scope={artist.id + view + releaseType}
 	>
 		{#if view !== 'releases' && !artist.localOnly}<ArtistChart
+				{active}
 				{session}
 				{artist}
 				{view}
@@ -218,6 +219,7 @@
 			/>{:else if busy}<p role="status">{uiText('Loading releases…')}</p>
 		{:else}
 			{#if albums.length}<Albums
+					{active}
 					{session}
 					{albums}
 					{onopen}

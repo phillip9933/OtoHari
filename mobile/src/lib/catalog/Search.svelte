@@ -1,4 +1,5 @@
 <script lang="ts">
+	import CatalogSample from './CatalogSample.svelte';
 	import { tr, uiText, uiFormat } from '../i18n';
 	import { tick, untrack } from 'svelte';
 	import type { Session } from '../connection';
@@ -508,6 +509,7 @@
 					{...display}
 					category="Albums"
 					albumGallery
+					active={active && !detail}
 					items={albumRows}
 					open={(item) => {
 						if (item.album) {
@@ -516,21 +518,23 @@
 						}
 					}}
 				/>{/if}
-			{#if !playBuild && recordingRows.length}<h2>{uiText('Songs to request')}</h2>
+			{#if recordingRows.length}<h2>{uiText(playBuild ? 'Songs outside your library' : 'Songs to request')}</h2>
 				<BrowseEntries
 					{session}
 					{...display}
 					category="Tracks"
-					label={uiText('Songs to request')}
+					label={uiText(playBuild ? 'Songs outside your library' : 'Songs to request')}
 					items={recordingRows}
 				>
-					{#snippet endAction(idx: number)}{#if result}{@const row = result.recordings[idx]}<button
+					{#snippet endAction(idx: number)}{#if result}{@const row = result.recordings[idx]}
+						{#if row.song.artist_name}<CatalogSample {session} active={active && !detail} compact song={{title:row.song.track_title, artist:row.song.artist_name}}/>{/if}
+						{#if !playBuild}<button
 								class="icon-button"
 								aria-label={tr('Add to playlist', 'プレイリストに追加') +
 									' · ' +
 									row.song.track_title}
 								onclick={() => (recording = row.song)}><ListPlus size={17} /></button
-							><RequestSong {session} song={row.song} requested={row.requested} />{/if}{/snippet}
+							><RequestSong {session} song={row.song} requested={row.requested} />{/if}{/if}{/snippet}
 				</BrowseEntries>{/if}
 			{#if linkQuery && linkNotice(result.link)}<p role="status">{linkNotice(result.link)}</p>{/if}
 			{#if result.status}<p role="status">{providerNotice(result.status)}</p>

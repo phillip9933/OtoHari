@@ -6,7 +6,7 @@
 	import type { Album, OnPlay } from './catalog';
 	import type { DiscoverArtistRef } from './discovery';
 	import type { ShelfSong, WidgetResult } from './discoveryWidgets';
-	import DiscoverSample from './DiscoverSample.svelte';
+	import CatalogSample from './CatalogSample.svelte';
 	import LibraryRadio from './LibraryRadio.svelte';
 	let {
 		active = false,
@@ -43,6 +43,7 @@
 		pick?: string;
 		concertArtist?: DiscoverArtistRef;
 		song?: ShelfSong;
+		album?: Album;
 		radio?: { kind: 'artist' | 'album' | 'genre'; id: string };
 	};
 	const items = $derived.by(() => {
@@ -61,6 +62,7 @@
 				slots.push({
 					title: a.title,
 					subtitle: a.artist,
+					album: a,
 					detail: [
 						reasons.get(a.localId || a.group) || shelf.albumNotes?.get(a.localId || a.group || ''),
 						detail
@@ -137,7 +139,8 @@
 			observe={observePick(session, item.pick, active)}
 		>
 			{#snippet actions()}{#if item.song && item.song.artist}
-					{#key item.song}<DiscoverSample {session} {active} song={item.song} />{/key}
+					{#key item.song}<CatalogSample {session} {active} song={item.song} />{/key}
+				{:else if item.album?.artist && !item.album.localId && !item.album.inLibrary}{#key item.album}<CatalogSample {session} {active} album={item.album} />{/key}
 				{:else if item.concertArtist}{@const artist = item.concertArtist}<button
 						class="text-button"
 						onclick={() => onartist(artist)}>{artist.name}</button
