@@ -1005,6 +1005,47 @@ test('an older header keeps its control sizes and accessible inspector focus whe
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
+for (const rotary of [false, true]) {
+	test((rotary ? 'knob' : 'slider') + ' changes playback volume before release', async ({ page }) => {
+		const { defaultGridLayout } = await import('../src/lib/player/grid');
+		const sections = defaultGridLayout();
+		const tile = sections.find((item) => item.id === 'player-artwork')!;
+		Object.assign(tile, { id: 'player-volume', rotary, knobSize: 80 });
+		await page.addInitScript(({ key, sections }) => {
+			localStorage.setItem(key, JSON.stringify({ version: 3, sections }));
+			const original = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'volume')!;
+			Object.defineProperty(HTMLMediaElement.prototype, 'volume', {
+				...original,
+				set(this: HTMLMediaElement, value: number) {
+					original.set!.call(this, value);
+					document.documentElement.dataset.mediaLevel = String(this.volume);
+				}
+			});
+		}, { key: 'dn.mobile.layout.v1.' + JSON.stringify([server, 'alex', 'player']), sections });
+		await fixture(page);
+		await play(page);
+		const input = page.locator('[data-part=now-playing]').getByRole('slider', { name: 'Volume' });
+		await expect(input).toBeEnabled();
+		const box = (await input.boundingBox())!;
+		const point = (x: number, y: number) => page.mouse.move(box.x + x * box.width, box.y + y * box.height);
+		await point(0.9, 0.5);
+		await page.mouse.down();
+		await point(0.5, rotary ? 0.1 : 0.5);
+		const checkLevel = async () => {
+			const percent = Number(await input.inputValue());
+			expect(percent).toBeLessThan(95);
+			await expect.poll(() => page.locator('html').getAttribute('data-media-level')).toBe(String(percent / 100));
+			return percent;
+		};
+		const first = await checkLevel();
+		await point(0.1, 0.5);
+		const last = await checkLevel();
+		expect(last).toBeLessThan(first);
+		await page.mouse.up();
+		await expect(input).toHaveValue(String(last));
+	});
+}
+
 test('animated seek tapers into the buffered rail without a thumb and still seeks to both ends', async ({
 	page
 }) => {

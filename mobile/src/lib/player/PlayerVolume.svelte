@@ -15,6 +15,7 @@
 	let pending = $state(false);
 	let preview = $state<number | null>(null);
 	let revision = 0;
+	let queued: number | null = null;
 	const colors = $derived(controlColors(section));
 	const shown = $derived(sample ? 70 : (preview ?? Math.round(volume * 100)));
 
@@ -43,17 +44,29 @@
 		};
 	});
 
+	// Keep only the newest drag position while the output applies the previous one.
 	async function change(percent: number) {
-		if (sample || !adjustable || pending) return;
+		if (sample || !adjustable || percent === (preview ?? Math.round(volume * 100))) return;
 		revision++;
+		preview = percent;
+		queued = percent;
+		if (pending) return;
 		pending = true;
 		try {
-			const result = await player.volume(percent / 100);
-			volume = result.volume;
-			adjustable = result.adjustable;
+			while (queued !== null) {
+				const next = queued;
+				queued = null;
+				const result = await player.volume(next / 100);
+				volume = result.volume;
+				adjustable = result.adjustable;
+				if (!adjustable) break;
+				// Limit native and remote volume writes to 20 per second.
+				await new Promise<void>((resolve) => setTimeout(resolve, 50));
+			}
 		} catch (error) {
 			onerror(error);
 		} finally {
+			queued = null;
 			pending = false;
 			preview = null;
 		}
@@ -71,18 +84,16 @@
 			value={shown}
 			disabled={sample || !adjustable}
 			haptics={sample ? 'off' : (section.buttonHaptics ?? 'soft')}
-			onpreview={(value) => (preview = value)}
+			onpreview={change}
 			oncommit={change}
-			oncancel={() => (preview = null)}
 		/>
 	{:else}
 		<input type="range" min="0" max="100" value={shown}
 			aria-label={uiText('Volume')}
 			aria-valuetext={shown + '%'}
 			disabled={sample || !adjustable}
-			oninput={(event) => (preview = event.currentTarget.valueAsNumber)}
-			onchange={(event) => void change(event.currentTarget.valueAsNumber)}
-			onpointercancel={() => (preview = null)} />
+			oninput={(event) => void change(event.currentTarget.valueAsNumber)}
+			onchange={(event) => void change(event.currentTarget.valueAsNumber)} />
 	{/if}
 	{#if sample || adjustable}
 		<span>{shown}%</span>
