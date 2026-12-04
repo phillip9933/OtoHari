@@ -2869,6 +2869,12 @@ for (const [style, label, finish] of [
 				.toBeGreaterThan(0);
 			const transport = live.locator('[data-section-id=player-toggle]');
 			await expect(transport.locator('[data-button-style=round]')).toBeVisible();
+			if (style !== 'turntable') {
+				await expect(transport.locator('.glyph')).toHaveCSS(
+					'background-image',
+					/rgb\(67, 81, 87\) 55%/
+				);
+			}
 			await expect(
 				live.locator('[data-section-id=player-next] [data-button-style=round]')
 			).toHaveCount(0);
@@ -2876,15 +2882,24 @@ for (const [style, label, finish] of [
 			if (style === 'turntable') {
 				const vinyl = art.locator('[data-part=turntable-vinyl]');
 				await expect(live).toHaveAttribute('data-player-finish', 'walnut');
-				await expect(live).toHaveCSS('--bg', '#37231a');
+				await expect(live).toHaveCSS('--bg', '#412a1f');
 				await expect(live.locator('[data-section-id=player-artwork]')).toHaveClass(/artwork-backdrop/);
 				await expect(transport.locator('.face')).toHaveAttribute('style', /--button-face: #b8c4c8/);
+				await expect(transport.locator('.glyph')).toHaveCSS(
+					'background-image',
+					/rgb\(184, 196, 200\) 55%/
+				);
 				const volume = live.getByRole('slider', { name: 'Volume' });
 				await volume.fill('68');
 				await expect(volume).toHaveValue('68');
 				await expect(vinyl.locator('img')).toBeVisible();
 				await expect(art.locator('.turntable')).toHaveAttribute('style', /--record-tint: #[a-f0-9]{6}/);
-				await art.getByRole('button', { name: 'Pause using tonearm' }).tap();
+				const tonearm = art.getByRole('button', { name: 'Pause using tonearm' });
+				expect(await tonearm.evaluate((button) => {
+					const face = button.querySelector('.arm-face')!;
+					return parseFloat(getComputedStyle(button).width) > parseFloat(getComputedStyle(face).width);
+				})).toBe(true);
+				await tonearm.tap();
 				await expect(vinyl).toHaveCSS('animation-play-state', 'paused');
 				await art.getByRole('button', { name: 'Play using tonearm' }).tap();
 				await expect(vinyl).toHaveCSS('animation-play-state', 'running');
