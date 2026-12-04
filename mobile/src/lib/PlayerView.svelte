@@ -610,7 +610,7 @@
 			{:else if section.id === 'player-artwork'}
 				<div
 					class="hero"
-					class:compact={!section.preview}
+					class:compact={!section.grid && !section.preview}
 					class:hardware-art={section.artworkStyle && section.artworkStyle !== 'cover'}
 					class:lyric-art={(artworkLyrics || artworkVisualizer) && !editor}
 					use:artworkPress={artGestures}

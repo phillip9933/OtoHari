@@ -117,8 +117,12 @@
 		position: relative;
 		width: min(94cqw, 148cqh);
 	}
-	:global([data-player-finish]:not([data-player-finish='theme'])) .artwork,
-	:global([data-player-finish]:not([data-player-finish='theme'])) .artwork :global(.turntable) {
+	:global([data-player-finish='graphite']) .artwork[data-finish='graphite'],
+	:global([data-player-finish='silver']) .artwork[data-finish='silver'],
+	:global([data-player-finish='walnut']) .artwork[data-finish='walnut'],
+	.artwork[data-finish='walnut'] :global(.turntable),
+	:global([data-player-finish='graphite']) .artwork[data-finish='graphite'] :global(.turntable),
+	:global([data-player-finish='silver']) .artwork[data-finish='silver'] :global(.turntable) {
 		background: none;
 	}
 	.turntable-assembly {
@@ -131,6 +135,9 @@
 	}
 	.cassette-label {
 		aspect-ratio: 1;
+	}
+	.artwork[data-finish='walnut'] {
+		background: url('./walnut-veneer.webp') center / cover;
 	}
 	.artwork[data-finish='silver'] {
 		--body-top: #c8ccc9;

@@ -89,7 +89,7 @@
 		>{needsStarter ? tr('Use starter grid', '新しいグリッドで開始') : uiText('Try again')}</button
 	><button class="text-button" onclick={onback}>{uiText('Back')}</button>
 {:else if board === 'player' && recovery}
-	<PlayerComposer {target} {recovery} {onback} onswitch={switchLayout} onsave={persist} />
+	<PlayerComposer presetScope={JSON.stringify([session.serverUrl, owner, target])} {target} {recovery} {onback} onswitch={switchLayout} onsave={persist} />
 {:else if board !== 'player' && owner}
 	<LayoutEditor {board} {stock} session={listener} {sections} {filters} {onback} onsave={save} />
 {:else}<p role="status">{uiText('Loading layout…')}</p>{/if}

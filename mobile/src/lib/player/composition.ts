@@ -172,9 +172,6 @@ const parts: Record<string, string[]> = {
 	'player-timeline': ['player-seek', 'player-elapsed', 'player-duration', 'player-remaining']
 };
 
-export function splitAvailable(id: string) {
-	return Object.hasOwn(parts, id);
-}
 export function splitPlayerSection(section: Section): Section[] {
 	const ids = parts[section.id];
 	if (!ids) return [section];
