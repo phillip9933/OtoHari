@@ -69,7 +69,7 @@ test('versioned player layout JSON round trips supported options and rejects mal
 
 test('artwork treatments and individual playback keys survive a portable layout round trip', () => {
 	const fields: Section[] = [
-		{ id: 'player-artwork', artworkStyle: 'turntable', artworkFinish: 'silver',
+		{ id: 'player-artwork', artworkStyle: 'turntable', artworkFinish: 'silver', recordCoverage: 'full', spinArtwork: false,
 			playerFinish: 'walnut', artworkBehind: true },
 		{ id: 'player-play', buttonStyle: 'rocker', buttonFinish: 'gold', buttonHaptics: 'off',
 			buttonColor: '#c4cdd1', buttonIconColor: '#202a30' },
@@ -87,6 +87,8 @@ test('artwork treatments and individual playback keys survive a portable layout 
 		'artworkFinish',
 		'playerFinish',
 		'artworkBehind',
+		'recordCoverage',
+		'spinArtwork',
 		'buttonColor',
 		'buttonIconColor',
 		'buttonStyle',

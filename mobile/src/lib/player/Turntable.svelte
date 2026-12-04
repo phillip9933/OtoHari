@@ -1,16 +1,21 @@
 <script lang="ts">
+	import type { Section } from '../boards/layout';
 	import type { Snippet } from 'svelte';
 	import { tr } from '../i18n';
 	import { readArtworkPalette } from './artworkPalette';
 
 	let {
 		playing,
+		recordCoverage = 'label',
+		spinArtwork = true,
 		position,
 		duration,
 		ontoggle,
 		children
 	}: {
 		playing: boolean;
+		recordCoverage?: Section['recordCoverage'];
+		spinArtwork?: boolean;
 		position: number;
 		duration: number;
 		ontoggle?: () => void;
@@ -24,7 +29,7 @@
 <div class="turntable" class:playing style:--record-tint={tint}>
 	<div class="stage" style:--arm-angle={armAngle + 'deg'}>
 		<div class="platter">
-			<div class="vinyl" class:playing data-part="turntable-vinyl">
+			<div class="vinyl" class:playing class:stationary={!spinArtwork} data-coverage={recordCoverage} data-part="turntable-vinyl">
 				<div class="sleeve">
 					{@render children((image) => (tint = readArtworkPalette(image)?.accent))}
 				</div>
@@ -121,7 +126,13 @@
 		box-shadow: inset 0 0 0 2px #2e3032;
 		animation: spin 1.8s linear infinite paused;
 	}
-	.vinyl.playing {
+	.vinyl.stationary {
+		animation: none;
+	}
+	.vinyl.stationary::after {
+		animation: spin 1.8s linear infinite paused;
+	}
+	.vinyl.playing, .vinyl.stationary.playing::after {
 		animation-play-state: running;
 	}
 	.sleeve {
@@ -129,6 +140,10 @@
 		inset: 2%;
 		border-radius: inherit;
 		overflow: hidden;
+	}
+	.vinyl[data-coverage='label'] .sleeve {
+		inset: 27%;
+		box-shadow: 0 0 0 1px #171919;
 	}
 	.sleeve :global(.cover),
 	.sleeve :global(img) {
@@ -143,8 +158,10 @@
 		inset: 0;
 		border-radius: inherit;
 		background:
+			radial-gradient(ellipse 3% 0.35% at 47% 75%, #a0a7a45c, transparent),
 			radial-gradient(circle, transparent 0 26%, #15171866 29%, #15171899 95%, #151718 100%),
 			repeating-radial-gradient(circle, transparent 0 7%, #080b0966 7.3% 8%, transparent 8.4% 13%);
+		mask-image: radial-gradient(circle closest-side, transparent 46%, black 47%);
 		box-shadow: inset 0 0 0 2px #2e3032;
 		pointer-events: none;
 	}
@@ -160,7 +177,7 @@
 			#f3f5ef1c 62%,
 			transparent 72%
 		);
-		mask-image: radial-gradient(circle closest-side, transparent 37%, black 38%);
+		mask-image: radial-gradient(circle closest-side, transparent 46%, black 47%);
 		pointer-events: none;
 	}
 	.spindle {
@@ -266,7 +283,7 @@
 		}
 	}
 	@media (prefers-reduced-motion: reduce) {
-		.vinyl {
+		.vinyl, .vinyl.stationary::after {
 			animation: none;
 		}
 		.arm,

@@ -190,6 +190,8 @@ export const playerOptionKeys = [
 	'iconMode',
 	'artworkStyle',
 	'artworkFinish',
+	'recordCoverage',
+	'spinArtwork',
 	'artworkBehind',
 	'playerFinish',
 	'buttonStyle',
@@ -222,6 +224,9 @@ export function playerOptions(item: Record<string, unknown>, strict = false): Pa
 			(value === 'cover' || value === 'cassette' || value === 'record' || value === 'turntable')
 		)
 			options.artworkStyle = value;
+		else if (key === 'recordCoverage' && (value === 'label' || value === 'full'))
+			options.recordCoverage = value;
+		else if (key === 'spinArtwork' && typeof value === 'boolean') options.spinArtwork = value;
 		else if (key === 'artworkFinish' && (value === 'silver' || value === 'graphite'))
 			options.artworkFinish = value;
 		else if (key === 'artworkBehind' && typeof value === 'boolean')
