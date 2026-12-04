@@ -43,9 +43,11 @@
 			disabled={!ontoggle}
 			onclick={ontoggle}
 		>
-			<span class="counterweight"></span>
-			<span class="shaft"></span>
-			<span class="cartridge"></span>
+			<span class="arm-face" aria-hidden="true">
+				<span class="counterweight"></span>
+				<span class="shaft"></span>
+				<span class="cartridge"></span>
+			</span>
 		</button>
 		<span class="power" class:playing aria-hidden="true"></span>
 	</div>
@@ -203,9 +205,16 @@
 		transform-origin: center top;
 		transition: transform 220ms ease-out;
 	}
+	.arm-face {
+		position: absolute;
+		inset: 0 auto 0 50%;
+		width: 6cqw;
+		transform: translateX(-50%);
+		pointer-events: none;
+	}
 	.counterweight {
 		position: absolute;
-		inset: -10% 27% auto;
+		inset: -10% 6% auto;
 		height: 14%;
 		border-radius: 25%;
 		background:
@@ -215,14 +224,14 @@
 	}
 	.shaft {
 		position: absolute;
-		inset: 3% 44% 8%;
+		inset: 3% 37% 8%;
 		border-radius: 0 0 40% 40%;
 		background: linear-gradient(90deg, #525f65, #dae2df 44%, #849092 72%, #30393d);
 		box-shadow: 1px 2px 4px #000b;
 	}
 	.cartridge {
 		position: absolute;
-		inset: auto 31% 1%;
+		inset: auto 12% 1%;
 		height: 13%;
 		border-radius: 24% 24% 13% 13%;
 		transform: rotate(-11deg);

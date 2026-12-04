@@ -131,9 +131,15 @@
 	.face[data-button-style='round'] .glyph {
 		box-sizing: border-box;
 		border: 1px solid #151d21;
-		color: var(--button-icon, var(--player-key-icon, #f2f5ed));
-		--key-mid: var(--button-face, var(--player-key-face, #434f54));
-		background: linear-gradient(155deg, color-mix(in srgb, var(--key-mid), white 24%), var(--key-mid) 58%, color-mix(in srgb, var(--key-mid), black 30%));
+		color: var(--button-icon, #f2f5ed);
+		--key-highlight: color-mix(in srgb, var(--button-face), white 24%);
+		--key-shadow: color-mix(in srgb, var(--button-face), black 30%);
+		background: linear-gradient(
+			155deg,
+			var(--key-highlight, #606c70),
+			var(--button-face, #333d42) 58%,
+			var(--key-shadow, #263137)
+		);
 		box-shadow:
 			inset 0 1px 1px #ffffff78,
 			inset 0 -2px 2px #0008,
@@ -144,7 +150,14 @@
 	}
 	.face[data-button-style='round'] .glyph {
 		border-radius: 50%;
-		background: radial-gradient(ellipse at 35% 20%, color-mix(in srgb, var(--key-mid), white 36%), var(--key-mid) 55%, color-mix(in srgb, var(--key-mid), black 40%) 92%);
+		--key-highlight: color-mix(in srgb, var(--button-face), white 36%);
+		--key-shadow: color-mix(in srgb, var(--button-face), black 40%);
+		background: radial-gradient(
+			ellipse at 35% 20%,
+			var(--key-highlight, #748388),
+			var(--button-face, #435157) 55%,
+			var(--key-shadow, #253037) 92%
+		);
 	}
 	.face:not([data-button-style='outline']) .glyph > :global(svg) {
 		inset: 20%;
@@ -152,8 +165,9 @@
 		height: 60%;
 	}
 	:global(button[aria-pressed='true']) .face:not([data-button-style='outline']) .glyph {
-		color: var(--button-icon, var(--player-key-icon, var(--accent)));
-		background: color-mix(in srgb, var(--key-mid), black 16%);
+		color: var(--button-icon, var(--accent));
+		--key-selected: color-mix(in srgb, var(--button-face), black 16%);
+		background: var(--key-selected, #283339);
 	}
 	:global(button:active) .face:not([data-button-style='outline']) .glyph {
 		transform: translateY(1px);

@@ -1302,7 +1302,6 @@
 	}
 	.now:where([data-player-finish]:not([data-player-finish='theme'])) {
 		--player-key-face: #c4cdd1;
-		--player-key-icon: #202a30;
 		--bg: #292f33;
 		--text: #f3f4f5;
 		--muted: #d0d8db;
@@ -1321,13 +1320,15 @@
 			linear-gradient(145deg, #d9e1e3, var(--bg));
 	}
 	.now[data-player-finish='walnut'] {
-		--bg: #37231a;
+		--bg: #412a1f;
 		--text: #fff1e0;
 		--muted: #ead3ba;
 		--accent: #ffdcaa;
-		background: repeating-radial-gradient(ellipse 135% 220% at -20% -80%, #180b0628 0px 1px, #ffca9a0c 2px 4px, transparent 5px 10px),
-			repeating-linear-gradient(95deg, #14090515 0 1px, transparent 3px 8px),
-			linear-gradient(140deg, #68452e, var(--bg));
+		background:
+			linear-gradient(145deg, #e2ac7522, transparent 48%, #170e0a30),
+			repeating-linear-gradient(89deg, #170d091f 0 1px, transparent 2px 5px, #d9ad7b0d 6px 7px, transparent 8px 13px),
+			repeating-linear-gradient(92deg, transparent 0 17px, #23140e20 20px 22px, transparent 27px 39px, #d9ad7b17 43px 44px, transparent 46px 63px),
+			linear-gradient(101deg, var(--bg), #5e3d2a 34%, #483025 63%, #5a3b2c 85%, var(--bg));
 	}
 	.performance .player-canvas {
 		height: calc(100% / var(--player-fit, 1));
