@@ -30,6 +30,6 @@ export function supportsButtonStyle(id: string) {
 export function buttonFeedback(section?: Section) {
 	return (
 		section?.buttonHaptics ??
-		(section?.buttonStyle === 'deck' || section?.buttonStyle === 'round' ? 'soft' : 'off')
+		(section?.buttonStyle && section.buttonStyle !== 'outline' ? 'soft' : 'off')
 	);
 }

@@ -191,6 +191,7 @@ export function splitPlayerSection(section: Section): Section[] {
 			...(id === 'player-seek'
 				? {
 						seekStyle: section.seekStyle,
+						faderOpacity: section.faderOpacity,
 						rotary: section.rotary,
 						buttonHaptics: section.buttonHaptics,
 						showElapsed: false,
@@ -221,6 +222,7 @@ export function splitPlayerSection(section: Section): Section[] {
 			...(section.id === 'player-transport' || section.id === 'player-modes'
 				? {
 						buttonStyle: section.buttonStyle,
+						buttonFinish: section.buttonFinish,
 						buttonHaptics: section.buttonHaptics,
 						buttonColor: section.buttonColor,
 						buttonIconColor: section.buttonIconColor

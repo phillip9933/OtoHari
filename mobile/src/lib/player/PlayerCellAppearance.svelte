@@ -21,8 +21,10 @@
 	const keys = [
 		['outline', 'Outline'],
 		['deck', 'Deck key'],
-		['round', 'Round key']
+		['round', 'Round key'],
+		['rocker', tr('Rectangular key', '長方形キー')]
 	] as const;
+	const hasButtonFace = $derived(!!field.buttonStyle && field.buttonStyle !== 'outline');
 	function number(input: HTMLInputElement, min: number, max: number) {
 		return Number.isFinite(input.valueAsNumber)
 			? Math.max(min, Math.min(max, input.valueAsNumber))
@@ -127,6 +129,24 @@
 				</button>
 			{/each}
 		</div>
+		{#if hasButtonFace}
+			<div class="styles">
+				<label>
+					{tr('Button finish', 'ボタンの仕上げ')}
+					<InlineChoice selected={field.buttonFinish ?? ''}>
+						<select value={field.buttonFinish ?? ''} onchange={(e) =>
+							change({ buttonFinish: (e.currentTarget.value || undefined) as Section['buttonFinish'] })}>
+							<option value="">{tr('Original', 'オリジナル')}</option>
+							<option value="silver">{tr('Brushed silver', 'ヘアラインシルバー')}</option>
+							<option value="graphite">{tr('Graphite', 'グラファイト')}</option>
+							<option value="bronze">{tr('Bronze', 'ブロンズ')}</option>
+							<option value="gold">{tr('Gold', 'ゴールド')}</option>
+							<option value="black">{tr('Black', 'ブラック')}</option>
+						</select>
+					</InlineChoice>
+				</label>
+			</div>
+		{/if}
 		{@render haptics()}
 	</details>
 {/if}
@@ -136,7 +156,7 @@
 		<div class="styles">
 			{#each [{ key: 'buttonColor', label: tr('Button face', 'ボタンの表面'), fallback: '#c4cdd1' }, { key: 'buttonIconColor', label: tr('Icon color', 'アイコンの色'), fallback: '#202a30' }] as color (color.key)}
 				{@const key = color.key as 'buttonColor' | 'buttonIconColor'}
-				{#if key !== 'buttonColor' || field.buttonStyle === 'deck' || field.buttonStyle === 'round'}
+				{#if key !== 'buttonColor' || hasButtonFace}
 					<label>{color.label}<input type="color" value={field[key] ?? color.fallback}
 						onchange={(e) => change({ [key]: e.currentTarget.value })} /></label>
 					{#if field[key]}<button type="button" onclick={() => change({ [key]: undefined })}>{uiText('Reset')} {color.label.toLocaleLowerCase()}</button>{/if}
@@ -301,6 +321,19 @@
 					></InlineChoice
 				></label
 			>
+			{#if field.seekStyle === 'fader'}
+				<label>
+					<span>{tr('Fader background opacity', 'フェーダー背景の不透明度')} · {field.faderOpacity ?? 100}%</span>
+					<input
+						aria-label={tr('Fader background opacity', 'フェーダー背景の不透明度')}
+						type="range"
+						min="0"
+						max="100"
+						value={field.faderOpacity ?? 100}
+						onchange={(e) => change({ faderOpacity: e.currentTarget.valueAsNumber })}
+					/>
+				</label>
+			{/if}
 			{#each [['showElapsed', 'Elapsed time'], ['showDuration', 'Total time'], ['showRemaining', 'Remaining time']] as [key, label] (key)}
 				{@const property = key as 'showElapsed' | 'showDuration' | 'showRemaining'}<label
 					class="check"
@@ -432,7 +465,8 @@
 		height: 1.45rem;
 	}
 	.key-sample[data-key='deck'],
-	.key-sample[data-key='round'] {
+	.key-sample[data-key='round'],
+	.key-sample[data-key='rocker'] {
 		border: 1px solid var(--line);
 		border-radius: 0.27rem;
 		background: linear-gradient(var(--surface), var(--bg));
@@ -443,6 +477,11 @@
 	.key-sample[data-key='round'] {
 		width: 1.45rem;
 		border-radius: 50%;
+	}
+	.key-sample[data-key='rocker'] {
+		width: 2rem;
+		height: 1.2rem;
+		border-radius: 0.18rem;
 	}
 
 	.styles {

@@ -2847,6 +2847,20 @@ for (const [style, label, finish] of [
 			}
 			await button('Done').click();
 			if (style === 'turntable') {
+				await customize(page, 'Repeat');
+				await openItemGroup(page, 'Button style');
+				await button('Deck key').click();
+				await chooseOption(page.getByRole('combobox', { name: 'Button finish' }), 'bronze');
+				await button('Done').click();
+				await customize(page, 'Previous track');
+				await openItemGroup(page, 'Button style');
+				await button('Rectangular key').click();
+				await chooseOption(page.getByRole('combobox', { name: 'Button finish' }), 'black');
+				await button('Done').click();
+				await customize(page, 'Playback position');
+				await openItemGroup(page, 'Playback position');
+				await page.getByRole('slider', { name: 'Fader background opacity' }).fill('0');
+				await button('Done').click();
 				await addFeature(page, 'Volume');
 				await customize(page, 'Volume');
 				await openItemGroup(page, 'Volume control');
@@ -2889,6 +2903,20 @@ for (const [style, label, finish] of [
 					'background-image',
 					/rgb\(184, 196, 200\) 55%/
 				);
+				await expect(transport.locator('.glyph')).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 2)');
+				const repeat = live.locator('[data-section-id=player-repeat]').getByRole('button');
+				await expect(repeat.locator('.face')).toHaveAttribute('data-button-finish', 'bronze');
+				await expect(repeat.locator('.glyph')).toHaveCSS('transform', 'none');
+				await repeat.click();
+				await expect(repeat).toHaveAttribute('aria-pressed', 'true');
+				await expect(repeat.locator('.glyph')).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 2)');
+				await expect(live.locator('[data-section-id=player-previous] .face')).toHaveAttribute('data-button-style', 'rocker');
+				await expect(live.locator('[data-section-id=player-previous] .face')).toHaveAttribute('data-button-finish', 'black');
+				const volumeTile = live.locator('[data-section-id=player-volume]');
+				const canvas = await live.locator('[data-player-grid]').boundingBox();
+				const bounds = await volumeTile.boundingBox();
+				expect(bounds!.x + bounds!.width).toBeCloseTo(canvas!.x + canvas!.width, 0);
+				expect(bounds!.y + bounds!.height).toBeCloseTo(canvas!.y + canvas!.height, 0);
 				const volume = live.getByRole('slider', { name: 'Volume' });
 				await volume.fill('68');
 				await expect(volume).toHaveValue('68');
@@ -2918,7 +2946,9 @@ for (const [style, label, finish] of [
 				: art.getByRole('slider', { name: 'Seek dial' });
 			if (style === 'turntable') {
 				await expect(art.getByRole('slider')).toHaveCount(0);
-				await expect(live.locator('[data-seek-style=fader]')).toHaveCount(1);
+				const fader = live.locator('[data-seek-style=fader]');
+				await expect(fader).toHaveCount(1);
+				await expect(fader).toHaveCSS('--fader-opacity', '0%');
 				const size = await dial.boundingBox();
 				expect(size).not.toBeNull();
 				await dial.tap({ position: { x: size!.width * 0.7, y: size!.height / 2 } });

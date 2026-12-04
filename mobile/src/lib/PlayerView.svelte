@@ -405,6 +405,7 @@
 			size={36}
 			fill={pause || section?.icon !== 'play'}
 			playback={pause ? 'pause' : 'play'}
+			engaged={!dedicated && $store.playing}
 		/>
 	</button>
 {/snippet}

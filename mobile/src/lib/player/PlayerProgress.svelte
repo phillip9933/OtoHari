@@ -112,7 +112,13 @@
 	}
 </script>
 
-<div class="progress" class:grid={!!section?.grid} data-seek-style={style} data-part="playback-bar">
+<div
+	class="progress"
+	class:grid={!!section?.grid}
+	data-seek-style={style}
+	data-part="playback-bar"
+	style:--fader-opacity={style === 'fader' ? (section?.faderOpacity ?? 100) + '%' : undefined}
+>
 	<div class="progress-inputs" class:rotary>
 		{#if rotary}
 			{#key identity}
@@ -325,8 +331,11 @@
 		padding: 2px 7px;
 		border-radius: 6px;
 		color: #c9d4d8;
-		background: linear-gradient(#262e32, #171e22);
-		box-shadow: inset 0 1px 0 #ffffff40;
+		background: linear-gradient(
+			color-mix(in srgb, #262e32 var(--fader-opacity), transparent),
+			color-mix(in srgb, #171e22 var(--fader-opacity), transparent)
+		);
+		box-shadow: inset 0 1px 0 color-mix(in srgb, #ffffff40 var(--fader-opacity), transparent);
 	}
 	.progress[data-seek-style='fader'] .rail {
 		--thumb-size: 15px;
@@ -337,6 +346,14 @@
 		background: linear-gradient(90deg, #718087 0%, #c4cdd1 43%, #eef2f2 48% 54%, #84959c 63%);
 		box-shadow: 0 1px 3px #000b;
 	}
-	.progress[data-seek-style='fader'] .times { color: #e0e6e8; }
-	.progress[data-seek-style='fader'] .unplayed { stroke: #626f76; }
+	.progress[data-seek-style='fader'] .times {
+		color: color-mix(in srgb, #e0e6e8 var(--fader-opacity), var(--text));
+	}
+	.progress[data-seek-style='fader'] .unplayed {
+		stroke: color-mix(
+			in srgb,
+			#626f76 var(--fader-opacity),
+			color-mix(in srgb, var(--text) 43%, transparent)
+		);
+	}
 </style>

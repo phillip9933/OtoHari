@@ -61,10 +61,17 @@ export function isPlayerGrid(sections: Section[]): sections is GridSection[] {
 	);
 }
 
-export function emptyGridSpace(sections: readonly Section[], w = 1, h = 1): GridRect | undefined {
+export function emptyGridSpace(
+	sections: readonly Section[],
+	w = 1,
+	h = 1,
+	fromBottomRight = false
+): GridRect | undefined {
 	if (!validGridRect({ x: 0, y: 0, w, h })) return;
-	for (let y = 0; y <= GRID_ROWS - h; y++) {
-		for (let x = 0; x <= GRID_COLUMNS - w; x++) {
+	for (let row = 0; row <= GRID_ROWS - h; row++) {
+		for (let column = 0; column <= GRID_COLUMNS - w; column++) {
+			const x = fromBottomRight ? GRID_COLUMNS - w - column : column;
+			const y = fromBottomRight ? GRID_ROWS - h - row : row;
 			const box = { x, y, w, h };
 			if (gridFits(box, sections)) return box;
 		}

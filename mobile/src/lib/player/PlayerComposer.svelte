@@ -199,6 +199,14 @@
 		panel = 'pick';
 	}
 	function suggestedBox(id: string, fallback: GridRect): GridRect {
+		if (id === 'player-volume') {
+			const h = 4, y = GRID_ROWS - h;
+			for (const w of [5, 4, 3]) {
+				const corner = { x: GRID_COLUMNS - w, y, w, h };
+				if (gridFits(corner, items)) return corner;
+			}
+			return emptyGridSpace(items, 4, h, true) ?? emptyGridSpace(items, 3, h, true) ?? fallback;
+		}
 		let width = 6,
 			height = 4;
 		if (id === 'player-artwork') {
@@ -256,6 +264,7 @@
 				id: key,
 				title: '',
 				preview: playerWidgets.find((w) => w.id === id)?.enabled ?? true,
+				...(id === 'player-volume' ? { rotary: true } : {}),
 				grid: rect
 			}
 		]);
