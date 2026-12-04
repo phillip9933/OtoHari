@@ -1,5 +1,6 @@
+import { chooseOption } from './fixtures/inlineChoice';
 import { emptyBoardRead } from './fixtures/emptyBoardRead';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { playerCanvas, packPlayerCanvas, playerColumns } from '../src/lib/player/composition';
 
@@ -358,4 +359,28 @@ test('layout files round trip offline through review, cancellation and an explic
 		itemStyles: true,
 		sections: toPlayerGrid(layout)
 	});
+});
+
+test('a branded record player QR image reopens the same layout for review', async ({page}, testInfo) => {
+	const {share, output, input, load} = await openEditor(page);
+	const button = (name: string) => page.getByRole('button', {name, exact:true});
+	await button('Presets').click();
+	await chooseOption(page.getByLabel('Preset', {exact:true}), 'turntable');
+	await button('Load into editor').click();
+	await share();
+	const layout = JSON.parse(await output.inputValue());
+	expect(layout.sections.some((s: Section) => s.artworkStyle === 'turntable')).toBe(true);
+	await button('Layout QR code').click();
+	const image = page.getByRole('img', { name:'OtoHari layout QR code' });
+	await expect(image).toBeVisible();
+	const png = Buffer.from((await image.getAttribute('src'))!.split(',')[1], 'base64');
+	const artifact = testInfo.outputPath('OtoHari-record-player.png');
+	await writeFile(artifact, png);
+	await testInfo.attach('OtoHari-record-player.png', {path: artifact, contentType:'image/png'});
+	const displayed = await image.screenshot();
+	await button('Import').click();
+	await page.getByLabel('Layout QR image', {exact:true}).setInputFiles({name:'screenshot.png', mimeType:'image/png', buffer:displayed});
+	await expect(load).toBeVisible();
+	expect(JSON.parse(await input.inputValue())).toEqual(layout);
+	expect(await page.evaluate(key => localStorage.getItem(key),key)).toBeNull();
 });
