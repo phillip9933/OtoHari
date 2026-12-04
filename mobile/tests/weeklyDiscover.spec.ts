@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { silentWav } from './fixtures/silentWav';
 import { localSignIn } from './fixtures/localSignIn';
 import { emptyBoardRead } from './fixtures/emptyBoardRead';
 
@@ -20,6 +21,14 @@ test('a weekly pick saved on Home appears in Later, and Dig further uses the ser
 	let moreReads = 0;
 	let requestAttempts = 0;
 	let sampleReads = 0;
+	let albumLookups = 0;
+	const clipUrl = 'https://samples.example/june.wav';
+	let clipReads = 0;
+	await page.route(clipUrl, async route => {
+		clipReads++;
+		expect(route.request().headers().authorization).toBeUndefined();
+		await route.fulfill({contentType: 'audio/wav', body: silentWav(1)});
+	});
 	await page.addInitScript((server) => {
 		for (const [board, section] of [
 			['home', 'discover-weekly_set'],
@@ -79,6 +88,15 @@ test('a weekly pick saved on Home appears in Later, and Dig further uses the ser
 				)
 			});
 		}
+		if (path === 'discover/album-preview') {
+			albumLookups++;
+			expect(url.searchParams.get('artist')).toBe('Falls');
+			expect(url.searchParams.get('album')).toBe('June rain');
+			return route.fulfill({json: { tracks: [
+				{title: 'Missing clip', preview_url: null},
+				{title: 'June song', preview_url: clipUrl}
+			]}});
+		}
 		if (path === 'discover/picks/events') return route.fulfill({ status: 204 });
 		if (path === 'discover/later/' + id) {
 			if (request.method() === 'PUT') {
@@ -136,6 +154,11 @@ test('a weekly pick saved on Home appears in Later, and Dig further uses the ser
 	await localSignIn(page, server);
 	await page.getByRole('button', { name: 'Browse This week' }).click();
 	await expect(page.getByRole('paragraph').filter({ hasText: 'Next set' })).toContainText('2027');
+	const june = page.locator('[data-preview-item]:visible').filter({has: page.getByText('June rain', {exact: true})});
+	expect(albumLookups).toBe(0);
+	await june.getByRole('button', {name: 'Preview album'}).click();
+	await expect(june.getByLabel('Album sample')).toHaveAttribute('src', clipUrl);
+	await expect.poll(() => clipReads).toBeGreaterThan(0);
 	await page.getByLabel('Actions · June rain').click();
 	await page.getByRole('button', { name: 'Save for later' }).click();
 	await expect(page.getByRole('button', { name: 'Remove from Later' })).toBeVisible();
@@ -143,11 +166,12 @@ test('a weekly pick saved on Home appears in Later, and Dig further uses the ser
 	await expect(page.getByText('Blue morning', { exact: true })).toBeVisible();
 	await page.getByLabel('Actions · Blue morning').click();
 	expect(sampleReads).toBe(0);
-	await page.getByRole('button', { name: 'Preview album' }).click();
-	await expect(page.getByLabel('Album sample')).toBeVisible();
+	const blue = page.locator('[data-preview-item]').filter({has: page.getByText('Blue morning', {exact: true})});
+	await blue.getByRole('button', { name: 'Preview album' }).click();
+	await expect(blue.getByLabel('Album sample')).toBeVisible();
 	expect(sampleReads).toBe(1);
 	await page.getByLabel('Actions · Blue morning').click();
-	await expect(page.getByLabel('Album sample')).toHaveCount(0);
+	await expect(blue.getByLabel('Album sample')).toHaveCount(0);
 	await page.getByRole('button', { name: 'More picks' }).click();
 	const city = page
 		.locator('[data-preview-item]')

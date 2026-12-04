@@ -257,6 +257,9 @@
 						observe={observePick(session, album.group, active && id === 'discover-weekly_set')}
 					>
 						{#snippet actions()}
+							{#if !pick.inLibrary && album.artist && album.title}
+								<DiscoverSample {session} card={{ album, reason: pick.reason ?? '', artistId: pick.artistId }} {active} library={false} />
+							{/if}
 							{#if expanded && album.group && id !== 'discover-past_weeks'}
 								<details
 									ontoggle={(event) => {
