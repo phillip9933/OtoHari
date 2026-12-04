@@ -76,6 +76,8 @@
 		data-label-position={section?.labelPosition ?? 'below'}
 		data-player-icon={icon}
 		data-playback={playback}
+		style:--button-face={section?.buttonColor}
+		style:--button-icon={section?.buttonIconColor}
 	>
 		{#if Glyph}<span class="glyph" style:--glyph-size={glyphSize} aria-hidden="true">
 				<Glyph size="100%" fill={fill ? 'currentColor' : 'none'} />
@@ -115,6 +117,7 @@
 		max-width: 100%;
 		aspect-ratio: 1 / 1;
 		flex: 0 1 var(--glyph-size);
+		color: var(--button-icon, currentColor);
 	}
 	.glyph > :global(svg),
 	.state > :global(svg) {
@@ -128,8 +131,9 @@
 	.face[data-button-style='round'] .glyph {
 		box-sizing: border-box;
 		border: 1px solid #151d21;
-		color: #f2f5ed;
-		background: linear-gradient(155deg, #606c70, #333d42 58%, #263137);
+		color: var(--button-icon, var(--player-key-icon, #f2f5ed));
+		--key-mid: var(--button-face, var(--player-key-face, #434f54));
+		background: linear-gradient(155deg, color-mix(in srgb, var(--key-mid), white 24%), var(--key-mid) 58%, color-mix(in srgb, var(--key-mid), black 30%));
 		box-shadow:
 			inset 0 1px 1px #ffffff78,
 			inset 0 -2px 2px #0008,
@@ -140,7 +144,7 @@
 	}
 	.face[data-button-style='round'] .glyph {
 		border-radius: 50%;
-		background: radial-gradient(ellipse at 35% 20%, #748388, #435157 55%, #253037 92%);
+		background: radial-gradient(ellipse at 35% 20%, color-mix(in srgb, var(--key-mid), white 36%), var(--key-mid) 55%, color-mix(in srgb, var(--key-mid), black 40%) 92%);
 	}
 	.face:not([data-button-style='outline']) .glyph > :global(svg) {
 		inset: 20%;
@@ -148,8 +152,8 @@
 		height: 60%;
 	}
 	:global(button[aria-pressed='true']) .face:not([data-button-style='outline']) .glyph {
-		color: var(--accent);
-		background: #283339;
+		color: var(--button-icon, var(--player-key-icon, var(--accent)));
+		background: color-mix(in srgb, var(--key-mid), black 16%);
 	}
 	:global(button:active) .face:not([data-button-style='outline']) .glyph {
 		transform: translateY(1px);

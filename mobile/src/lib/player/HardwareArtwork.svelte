@@ -65,7 +65,7 @@
 	{:else if mechanism === 'turntable'}
 		<div class="turntable-assembly">
 			{#key trackKey}
-				<Turntable {playing} {position} {duration} {stamp} {onpreview} onseek={seek} {ontoggle} {children} />
+				<Turntable {playing} {position} {duration} {ontoggle} {children} />
 			{/key}
 		</div>
 	{:else}
@@ -112,6 +112,10 @@
 	.assembly {
 		position: relative;
 		width: min(94cqw, 148cqh);
+	}
+	:global([data-player-finish]:not([data-player-finish='theme'])) .artwork,
+	:global([data-player-finish]:not([data-player-finish='theme'])) .artwork :global(.turntable) {
+		background: none;
 	}
 	.turntable-assembly {
 		width: min(96cqw, 96cqh);

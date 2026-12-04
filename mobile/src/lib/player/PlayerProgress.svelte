@@ -320,4 +320,23 @@
 		color: var(--muted);
 		font-size: 0.7rem;
 	}
+	.progress[data-seek-style='fader'] {
+		box-sizing: border-box;
+		padding: 2px 7px;
+		border-radius: 6px;
+		color: #c9d4d8;
+		background: linear-gradient(#262e32, #171e22);
+		box-shadow: inset 0 1px 0 #ffffff40;
+	}
+	.progress[data-seek-style='fader'] .rail {
+		--thumb-size: 15px;
+	}
+	.progress[data-seek-style='fader'] .thumb {
+		height: min(19px, 100%);
+		border-radius: 3px;
+		background: linear-gradient(90deg, #718087 0%, #c4cdd1 43%, #eef2f2 48% 54%, #84959c 63%);
+		box-shadow: 0 1px 3px #000b;
+	}
+	.progress[data-seek-style='fader'] .times { color: #e0e6e8; }
+	.progress[data-seek-style='fader'] .unplayed { stroke: #626f76; }
 </style>

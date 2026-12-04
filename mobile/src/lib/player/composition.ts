@@ -219,7 +219,12 @@ export function splitPlayerSection(section: Section): Section[] {
 			iconSize: section.iconSize,
 			iconMode: section.iconMode,
 			...(section.id === 'player-transport' || section.id === 'player-modes'
-				? { buttonStyle: section.buttonStyle, buttonHaptics: section.buttonHaptics }
+				? {
+						buttonStyle: section.buttonStyle,
+						buttonHaptics: section.buttonHaptics,
+						buttonColor: section.buttonColor,
+						buttonIconColor: section.buttonIconColor
+					}
 				: {}),
 			showLabel: section.showLabel,
 			sameRow:

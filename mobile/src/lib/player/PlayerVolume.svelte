@@ -1,0 +1,108 @@
+<script lang="ts">
+	import { player } from '../player';
+	import { tr, uiText } from '../i18n';
+	import type { Section } from '../boards/layout';
+	import RotaryControl from './RotaryControl.svelte';
+
+	let {
+		section,
+		sample,
+		onerror
+	}: { section: Section; sample: boolean; onerror: (error: unknown) => void } = $props();
+	let volume = $state(1);
+	let adjustable = $state(false);
+	let pending = $state(false);
+	let preview = $state<number | null>(null);
+	let revision = 0;
+	const shown = $derived(sample ? 70 : (preview ?? Math.round(volume * 100)));
+
+	$effect(() => {
+		if (sample) return;
+		let active = true;
+		async function read() {
+			const requested = revision;
+			try {
+				const result = await player.volume();
+				if (active && requested === revision && !pending) {
+					volume = result.volume;
+					adjustable = result.adjustable;
+				}
+			} catch {
+				if (active && requested === revision && !pending) adjustable = false;
+			}
+		}
+		void read();
+		const check = setInterval(() => {
+			if (!document.hidden && !pending) void read();
+		}, 2000);
+		return () => {
+			active = false;
+			clearInterval(check);
+		};
+	});
+
+	async function change(percent: number) {
+		if (sample || !adjustable || pending) return;
+		revision++;
+		pending = true;
+		try {
+			const result = await player.volume(percent / 100);
+			volume = result.volume;
+			adjustable = result.adjustable;
+		} catch (error) {
+			onerror(error);
+		} finally {
+			pending = false;
+			preview = null;
+		}
+	}
+</script>
+
+<div class="volume" class:rotary={section.rotary} data-part="player-volume">
+	{#if section.rotary}
+		<RotaryControl
+			label={uiText('Volume')}
+			description={shown + '%'}
+			max={100}
+			step={1}
+			value={shown}
+			disabled={sample || !adjustable}
+			haptics={sample ? 'off' : section.buttonHaptics}
+			onpreview={(value) => (preview = value)}
+			oncommit={change}
+			oncancel={() => (preview = null)}
+		/>
+	{:else}
+		<input type="range" min="0" max="100" value={shown}
+			aria-label={uiText('Volume')}
+			aria-valuetext={shown + '%'}
+			disabled={sample || !adjustable}
+			oninput={(event) => (preview = event.currentTarget.valueAsNumber)}
+			onchange={(event) => void change(event.currentTarget.valueAsNumber)}
+			onpointercancel={() => (preview = null)} />
+	{/if}
+	{#if sample || adjustable}
+		<span>{shown}%</span>
+	{:else}
+		<span>{tr('Use output volume', '出力側で音量を調整')}</span>
+	{/if}
+</div>
+
+<style>
+	.volume {
+		display: grid;
+		width: 100%;
+		min-width: 0;
+		justify-items: center;
+		font-size: 0.75rem;
+		font-variant-numeric: tabular-nums;
+	}
+	.volume.rotary {
+		--rotary-size: clamp(16px, min(100cqw, calc(100cqh - 1.1rem)), 48px);
+	}
+	.volume :global(.knob-face) {
+		--knob-color: var(--player-key-face, #86939b);
+		background: conic-gradient(from 35deg, var(--knob-color), #54636b, var(--knob-color), #dae2e5, var(--knob-color));
+	}
+	input { width: 100%; margin: 0; accent-color: var(--accent); }
+</style>

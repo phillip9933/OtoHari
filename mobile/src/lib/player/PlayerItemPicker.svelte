@@ -33,7 +33,8 @@
 		TextCursor,
 		Timer,
 		Type,
-		UserRound
+		UserRound,
+		Volume2
 	} from '@lucide/svelte';
 	import { available, type Section } from '../boards/layout';
 	import { uiText } from '../i18n';
@@ -63,6 +64,7 @@
 		'track-radio': ['Playback', Radio],
 		repeat: ['Playback', Repeat],
 		seek: ['Playback', SlidersHorizontal],
+		volume: ['Playback', Volume2],
 		timeline: ['Playback', AudioLines],
 		transport: ['Playback', SkipForward],
 		modes: ['Playback', Repeat],

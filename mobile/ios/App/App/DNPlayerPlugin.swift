@@ -11,11 +11,17 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
     public let jsName = "DNPlayer"
     public let pluginMethods: [CAPPluginMethod] = ["getState", "setQueue", "storeSmartPage", "readSmartQueuePage", "command", "getTrackFade", "setTrackFade", "songTransition",
                                                    "getStreamNetwork", "setStreamProfiles", "restore", "waveform", "cancelWaveform", "playbackLevels", "autoplaySetting",
-                                                   "signalPath", "deckFeedback", "soundSettings", "getEqualizer", "setEqualizer", "setEqualizerOutput", "setMusicEqualizer", "widgetAction"].map {
+                                                   "signalPath", "deckFeedback", "soundSettings", "playbackVolume", "getEqualizer", "setEqualizer", "setEqualizerOutput", "setMusicEqualizer", "widgetAction"].map {
         CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise)
     }
 
     private var player = AVQueuePlayer()
+    private static let volumeKey = "dn.playbackVolume"
+    private var volume: Float = {
+        guard let stored = UserDefaults.standard.object(forKey: DNPlayerPlugin.volumeKey) as? NSNumber else { return 1 }
+        let value = stored.floatValue
+        return value.isFinite && (0...1).contains(value) ? value : 1
+    }()
     private let sound = PlayerSound()
     private let loudness = PlayerLoudness()
     private let widget = WidgetPublishing()
@@ -162,8 +168,9 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     private func applyFade() {
+        let level = player.isExternalPlaybackActive ? 1 : volume
         guard let item = player.currentItem, queue.indices.contains(index) else {
-            cancelMix(); player.volume = 1; return
+            cancelMix(); player.volume = level; return
         }
         let next = player.items().dropFirst().first
         let local = permitsLocalTransitions
@@ -214,11 +221,11 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
                 if let start = mix.start, incoming.timeControlStatus == .playing {
                     let progress = min(1, max(0, (at - start) / max(0.001, length - start)))
                     gain *= Float(cos(progress * .pi / 2))
-                    incoming.volume = Float(sin(progress * .pi / 2))
+                    incoming.volume = volume * Float(sin(progress * .pi / 2))
                 }
             }
         }
-        player.volume = gain
+        player.volume = level * gain
     }
 
     // Promote the already-playing queue. Its clock and decoded intro continue across the boundary.
@@ -239,7 +246,7 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
         player = incoming
         player.allowsExternalPlayback = true
         player.actionAtItemEnd = .advance
-        player.volume = 1
+        player.volume = volume
         keepIntro = item
         updateCurrentItem()
         observeTransport()
@@ -310,6 +317,22 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    @objc func playbackVolume(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            let adjustable = !self.player.isExternalPlaybackActive
+            if adjustable, let value = call.getDouble("volume") {
+                guard value.isFinite, (0...1).contains(value) else {
+                    call.reject("Choose a valid playback volume.")
+                    return
+                }
+                self.volume = Float(value)
+                UserDefaults.standard.set(self.volume, forKey: Self.volumeKey)
+                self.applyFade()
+            }
+            call.resolve(["volume": self.volume, "adjustable": adjustable])
+        }
+    }
+
     @objc func setTrackFade(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             let legacy = call.getInt("milliseconds") ?? 0
@@ -332,6 +355,9 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
     private weak var protectedIntro: AVPlayerItem?
     private func observeTransport() {
         observeFades()
+        observations.append(player.observe(\.isExternalPlaybackActive, options: [.new]) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.applyFade() }
+        })
         observations.append(player.observe(\.currentItem, options: [.new]) { [weak self] _, _ in
             DispatchQueue.main.async { self?.updateCurrentItem(); self?.sampleHistory(); self?.applyFade() }
         })

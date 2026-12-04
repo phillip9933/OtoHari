@@ -69,18 +69,26 @@ test('versioned player layout JSON round trips supported options and rejects mal
 
 test('artwork treatments and individual playback keys survive a portable layout round trip', () => {
 	const fields: Section[] = [
-		{ id: 'player-artwork', artworkStyle: 'turntable', artworkFinish: 'silver' },
-		{ id: 'player-play', buttonStyle: 'deck', buttonHaptics: 'off' },
+		{ id: 'player-artwork', artworkStyle: 'turntable', artworkFinish: 'silver',
+			playerFinish: 'walnut', artworkBehind: true },
+		{ id: 'player-play', buttonStyle: 'deck', buttonHaptics: 'off',
+			buttonColor: '#c4cdd1', buttonIconColor: '#202a30' },
 		{ id: 'player-pause', buttonStyle: 'round', buttonHaptics: 'firm' },
-		{ id: 'player-seek', rotary: true }
+		{ id: 'player-seek', seekStyle: 'fader' },
+		{ id: 'player-volume', rotary: true }
 	].map(
 		(item, y) => ({ ...item, title: '', preview: true, grid: { x: 0, y, w: 5, h: 1 } }) as Section
 	);
+	fields[0] = { ...fields[0], grid: { x: 0, y: 0, w: 5, h: 2 } };
 	const file = JSON.parse(exportPlayerStyle(fields));
 	expect(importPlayerStyle(JSON.stringify(file))).toEqual(fields);
 	for (const option of [
 		'artworkStyle',
 		'artworkFinish',
+		'playerFinish',
+		'artworkBehind',
+		'buttonColor',
+		'buttonIconColor',
 		'buttonStyle',
 		'buttonHaptics',
 		'rotary'

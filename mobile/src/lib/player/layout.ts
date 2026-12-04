@@ -46,6 +46,7 @@ export const playerFields = [
 	{ id: 'player-sleep', label: 'Sleep timer' },
 	...trackToolFields,
 	{ id: 'player-seek', label: 'Seek bar' },
+	{ id: 'player-volume', label: 'Volume' },
 	{ id: 'player-levels', label: 'Playback visualizer' },
 	{ id: 'player-track-radio', label: 'Track Radio' },
 	{ id: 'player-title', label: 'Track title' },
@@ -188,7 +189,11 @@ export const playerOptionKeys = [
 	'iconMode',
 	'artworkStyle',
 	'artworkFinish',
+	'artworkBehind',
+	'playerFinish',
 	'buttonStyle',
+	'buttonColor',
+	'buttonIconColor',
 	'buttonHaptics',
 	'rotary',
 	'stack',
@@ -217,6 +222,19 @@ export function playerOptions(item: Record<string, unknown>, strict = false): Pa
 			options.artworkStyle = value;
 		else if (key === 'artworkFinish' && (value === 'silver' || value === 'graphite'))
 			options.artworkFinish = value;
+		else if (key === 'artworkBehind' && typeof value === 'boolean')
+			options.artworkBehind = value;
+		else if (
+			key === 'playerFinish' &&
+			(value === 'theme' || value === 'graphite' || value === 'silver' || value === 'walnut')
+		)
+			options.playerFinish = value;
+		else if (
+			(key === 'buttonColor' || key === 'buttonIconColor') &&
+			typeof value === 'string' &&
+			/^#[a-f0-9]{6}$/i.test(value)
+		)
+			options[key] = value;
 		else if (
 			key === 'buttonStyle' &&
 			(value === 'outline' || value === 'deck' || value === 'round')
@@ -231,7 +249,7 @@ export function playerOptions(item: Record<string, unknown>, strict = false): Pa
 			options.labelPosition = value;
 		else if (
 			key === 'seekStyle' &&
-			(value === 'standard' || value === 'animated' || value === 'waveform')
+			(value === 'standard' || value === 'animated' || value === 'waveform' || value === 'fader')
 		)
 			options.seekStyle = value;
 		else if (key === 'lyricsMode' && (value === 'artwork' || value === 'sheet'))

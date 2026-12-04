@@ -32,7 +32,11 @@ export type Section = {
 	hidden?: boolean;
 	artworkStyle?: 'cover' | 'cassette' | 'turntable' | 'record';
 	artworkFinish?: 'graphite' | 'silver';
+	artworkBehind?: boolean;
+	playerFinish?: 'theme' | 'graphite' | 'silver' | 'walnut';
 	buttonStyle?: 'outline' | 'deck' | 'round';
+	buttonColor?: string;
+	buttonIconColor?: string;
 	buttonHaptics?: 'off' | 'soft' | 'firm';
 	rotary?: boolean;
 	grid?: GridRect;
@@ -50,7 +54,7 @@ export type Section = {
 	stack?: boolean;
 	labelName?: string;
 	labelPosition?: 'above' | 'below';
-	seekStyle?: 'standard' | 'animated' | 'waveform';
+	seekStyle?: 'standard' | 'animated' | 'waveform' | 'fader';
 	showElapsed?: boolean;
 	showDuration?: boolean;
 	showRemaining?: boolean;

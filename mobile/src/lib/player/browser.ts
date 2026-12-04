@@ -25,7 +25,11 @@ import { shuffleInPlace, shuffleLocally } from './shuffle';
 import { audioBlob } from './audioTransfer';
 
 export function browserPlayer(onbuffer?: (state: PlayerState) => void): PlaybackBridge {
+	const volumeKey = 'otohari.playback-volume';
+	const storedVolume = Number(localStorage.getItem(volumeKey) ?? 1);
+	let playbackVolume = Number.isFinite(storedVolume) && storedVolume >= 0 && storedVolume <= 1 ? storedVolume : 1;
 	let audio = new Audio();
+	audio.volume = playbackVolume;
 	function speed(element: HTMLAudioElement) {
 		element.defaultPlaybackRate = element.playbackRate = browserSpeed();
 	}
@@ -395,10 +399,11 @@ export function browserPlayer(onbuffer?: (state: PlayerState) => void): Playback
 					Math.min(1, (position - pair.mixStart) / Math.max(0.001, duration - pair.mixStart))
 				);
 				gain *= Math.cos(Math.PI * 0.5 * progress);
-				pair.media.volume = Math.sin(Math.PI * 0.5 * progress);
+				pair.media.volume = playbackVolume * Math.sin(Math.PI * 0.5 * progress);
 			}
 		}
-		if (audio.volume !== gain) audio.volume = gain;
+		const level = playbackVolume * gain;
+		if (audio.volume !== level) audio.volume = level;
 		if (audio.paused || audio.ended || !sourceBlob || duration <= 0) return;
 		const endWindow = next ? prepareWindow : fadeOut * scale;
 		if (position < fadeIn * scale || (endWindow && left <= endWindow)) {
@@ -707,6 +712,16 @@ export function browserPlayer(onbuffer?: (state: PlayerState) => void): Playback
 	}
 	attach(audio);
 	return {
+		async playbackVolume(options) {
+			if (options.volume !== undefined) {
+				if (!Number.isFinite(options.volume) || options.volume < 0 || options.volume > 1)
+					throw new Error('Choose a valid playback volume.');
+				playbackVolume = options.volume;
+				localStorage.setItem(volumeKey, String(playbackVolume));
+				fadeVolume();
+			}
+			return { volume: playbackVolume, adjustable: true };
+		},
 		async autoplaySetting(options) {
 			const key = preferenceKey(options.serverUrl, options.userId);
 			if (options.enabled !== undefined) {
