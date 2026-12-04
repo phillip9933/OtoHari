@@ -239,12 +239,12 @@ export function playerOptions(item: Record<string, unknown>, strict = false): Pa
 			options[key] = value;
 		else if (
 			key === 'buttonStyle' &&
-			(value === 'outline' || value === 'deck' || value === 'round' || value === 'rocker')
+			(value === 'outline' || value === 'deck' || value === 'round' || value === 'rocker' || value === 'square' || value === 'bar')
 		)
 			options.buttonStyle = value;
 		else if (
 			key === 'buttonFinish' &&
-			(value === 'silver' || value === 'graphite' || value === 'bronze' || value === 'gold' || value === 'black')
+			(value === 'silver' || value === 'graphite' || value === 'bronze' || value === 'gold' || value === 'black' || value === 'piano-black')
 		)
 			options.buttonFinish = value;
 		else if (key === 'buttonHaptics' && (value === 'soft' || value === 'firm' || value === 'off'))

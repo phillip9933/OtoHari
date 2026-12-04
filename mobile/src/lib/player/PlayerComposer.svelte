@@ -198,14 +198,20 @@
 		message = '';
 		panel = 'pick';
 	}
-	function suggestedBox(id: string, fallback: GridRect): GridRect {
+	function suggestedBox(id: string, fallback: GridRect, tiles: GridSection[]): GridRect {
 		if (id === 'player-volume') {
-			const h = 4, y = GRID_ROWS - h;
-			for (const w of [5, 4, 3]) {
-				const corner = { x: GRID_COLUMNS - w, y, w, h };
-				if (gridFits(corner, items)) return corner;
+			const h = 4;
+			const art = tiles.find((s) => s.id === 'player-artwork')?.grid;
+			const title = tiles.find((s) => s.id === 'player-title')?.grid;
+			const edge = art ? art.x + art.w : GRID_COLUMNS;
+			const bottom = art ? Math.min(art.y + art.h, title?.y ?? GRID_ROWS) : GRID_ROWS;
+			for (let y = Math.max(0, bottom - h); y <= GRID_ROWS - h; y++) {
+				for (const w of [5, 4, 3]) {
+					const corner = { x: edge - w, y, w, h };
+					if (gridFits(corner, tiles)) return corner;
+				}
 			}
-			return emptyGridSpace(items, 4, h, true) ?? emptyGridSpace(items, 3, h, true) ?? fallback;
+			return emptyGridSpace(tiles, 4, h, true) ?? emptyGridSpace(tiles, 3, h, true) ?? fallback;
 		}
 		let width = 6,
 			height = 4;
@@ -241,8 +247,8 @@
 		for (let h = height; h >= 1; h--) {
 			for (let w = width; w >= fallback.w; w--) {
 				const anchored = { ...fallback, w, h };
-				if (gridFits(anchored, items)) return anchored;
-				const free = emptyGridSpace(items, w, h);
+				if (gridFits(anchored, tiles)) return anchored;
+				const free = emptyGridSpace(tiles, w, h);
 				if (free) return free;
 			}
 		}
@@ -256,10 +262,15 @@
 			return;
 		}
 		if (!space) return;
-		const rect = suggestedBox(id, space);
+		// A knob on the turntable shares the artwork tile, just like other overlay controls.
+		const tiles = id === 'player-volume'
+			? items.map((s) => s.id === 'player-artwork' && s.artworkStyle === 'turntable'
+				? { ...s, artworkBehind: true } : s)
+			: items;
+		const rect = suggestedBox(id, space, tiles);
 		const key = isPlayerText(id) ? nextTextId(items) : id;
 		commit([
-			...items,
+			...tiles,
 			{
 				id: key,
 				title: '',

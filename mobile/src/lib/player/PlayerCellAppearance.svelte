@@ -22,7 +22,9 @@
 		['outline', 'Outline'],
 		['deck', 'Deck key'],
 		['round', 'Round key'],
-		['rocker', tr('Rectangular key', '長方形キー')]
+		['rocker', tr('Rectangular key', '長方形キー')],
+		['square', tr('Square key · sharp corners', '角型の正方形キー')],
+		['bar', tr('Rectangular key · sharp corners', '角型の長方形キー')]
 	] as const;
 	const hasButtonFace = $derived(!!field.buttonStyle && field.buttonStyle !== 'outline');
 	function number(input: HTMLInputElement, min: number, max: number) {
@@ -141,6 +143,7 @@
 							<option value="graphite">{tr('Graphite', 'グラファイト')}</option>
 							<option value="bronze">{tr('Bronze', 'ブロンズ')}</option>
 							<option value="gold">{tr('Gold', 'ゴールド')}</option>
+							<option value="piano-black">{tr('Piano black', 'ピアノブラック')}</option>
 							<option value="black">{tr('Black', 'ブラック')}</option>
 						</select>
 					</InlineChoice>
@@ -464,6 +467,8 @@
 		width: 1.7rem;
 		height: 1.45rem;
 	}
+	.key-sample[data-key='square'],
+	.key-sample[data-key='bar'],
 	.key-sample[data-key='deck'],
 	.key-sample[data-key='round'],
 	.key-sample[data-key='rocker'] {
@@ -478,11 +483,14 @@
 		width: 1.45rem;
 		border-radius: 50%;
 	}
+	.key-sample[data-key='bar'],
 	.key-sample[data-key='rocker'] {
 		width: 2rem;
 		height: 1.2rem;
 		border-radius: 0.18rem;
 	}
+
+	.key-sample:is([data-key=bar], [data-key=square]) { border-radius: 1px; }
 
 	.styles {
 		display: grid;

@@ -1309,27 +1309,24 @@
 		--accent: #e3eef1;
 		--heading: var(--text);
 		color: var(--text);
-		background: repeating-linear-gradient(0deg, #ffffff07 0 1px, transparent 1px 3px),
-			linear-gradient(145deg, #414950, var(--bg));
+		background: url('./player/satin-grain.webp'), radial-gradient(ellipse at 24% 8%, #454a4b, #292d30 72%, #202426);
+		background-blend-mode: soft-light, normal;
 	}
 	.now[data-player-finish='silver'] {
 		--bg: #9ca9ac;
 		--text: #141d23;
 		--muted: #273740;
 		--accent: #1d313b;
-		background: repeating-linear-gradient(0deg, #fff2 0 1px, transparent 1px 3px),
-			linear-gradient(145deg, #d9e1e3, var(--bg));
+		background: url('./player/satin-grain.webp'), linear-gradient(116deg, #aeb6b7, #d5d9d6 37%, #adb4b4 73%, #c5cbca);
+		background-blend-mode: soft-light, normal;
 	}
 	.now[data-player-finish='walnut'] {
 		--bg: #412a1f;
 		--text: #fff1e0;
 		--muted: #ead3ba;
 		--accent: #ffdcaa;
-		background:
-			linear-gradient(145deg, #e2ac7522, transparent 48%, #170e0a30),
-			repeating-linear-gradient(89deg, #170d091f 0 1px, transparent 2px 5px, #d9ad7b0d 6px 7px, transparent 8px 13px),
-			repeating-linear-gradient(92deg, transparent 0 17px, #23140e20 20px 22px, transparent 27px 39px, #d9ad7b17 43px 44px, transparent 46px 63px),
-			linear-gradient(101deg, var(--bg), #5e3d2a 34%, #483025 63%, #5a3b2c 85%, var(--bg));
+		background: linear-gradient(110deg, #f1cf9d0c, transparent 60%, #170c0728),
+			url('./player/walnut-veneer.webp') center / cover, var(--bg);
 	}
 	.performance .player-canvas {
 		height: calc(100% / var(--player-fit, 1));
