@@ -2854,8 +2854,8 @@ for (const [style, label, finish] of [
 				await button('Done').click();
 				await customize(page, 'Previous track');
 				await openItemGroup(page, 'Button style');
-				await button('Rectangular key').click();
-				await chooseOption(page.getByRole('combobox', { name: 'Button finish' }), 'black');
+				await button('Rectangular key · sharp corners').click();
+				await chooseOption(page.getByRole('combobox', { name: 'Button finish' }), 'piano-black');
 				await button('Done').click();
 				await customize(page, 'Playback position');
 				await openItemGroup(page, 'Playback position');
@@ -2910,13 +2910,14 @@ for (const [style, label, finish] of [
 				await repeat.click();
 				await expect(repeat).toHaveAttribute('aria-pressed', 'true');
 				await expect(repeat.locator('.glyph')).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 2)');
-				await expect(live.locator('[data-section-id=player-previous] .face')).toHaveAttribute('data-button-style', 'rocker');
-				await expect(live.locator('[data-section-id=player-previous] .face')).toHaveAttribute('data-button-finish', 'black');
+				await expect(live.locator('[data-section-id=player-previous] .face')).toHaveAttribute('data-button-style', 'bar');
+				await expect(live.locator('[data-section-id=player-previous] .face')).toHaveAttribute('data-button-finish', 'piano-black');
 				const volumeTile = live.locator('[data-section-id=player-volume]');
 				const canvas = await live.locator('[data-player-grid]').boundingBox();
 				const bounds = await volumeTile.boundingBox();
 				expect(bounds!.x + bounds!.width).toBeCloseTo(canvas!.x + canvas!.width, 0);
-				expect(bounds!.y + bounds!.height).toBeCloseTo(canvas!.y + canvas!.height, 0);
+				const titleBox = await live.locator('[data-section-id=player-title]').boundingBox();
+				expect(bounds!.y + bounds!.height).toBeCloseTo(titleBox!.y, 0);
 				const volume = live.getByRole('slider', { name: 'Volume' });
 				await volume.fill('68');
 				await expect(volume).toHaveValue('68');

@@ -168,7 +168,7 @@
 			var(--key-shadow, #253037) 92%
 		);
 	}
-	.face[data-button-style='rocker'] .glyph {
+	.face:is([data-button-style='rocker'], [data-button-style='bar']) .glyph {
 		aspect-ratio: 1.65;
 		border-radius: 12% / 20%;
 		background: linear-gradient(
@@ -178,15 +178,23 @@
 			var(--key-shadow, #192024) 83%
 		);
 	}
-	.face[data-button-finish]:is([data-button-style='deck'], [data-button-style='rocker']) .glyph {
-		background-image:
-			repeating-linear-gradient(0deg, #ffffff09 0 1px, #00000014 1px 2px, transparent 2px 4px),
-			linear-gradient(170deg, var(--key-highlight) 4%, var(--key-material) 22% 78%, var(--key-shadow) 85%);
+	.face:is([data-button-style='square'], [data-button-style='bar']) .glyph {
+		border-radius: 1px;
+	}
+	.face[data-button-finish]:not([data-button-style='outline']) .glyph {
+		background-image: url('./satin-grain.webp'),
+			linear-gradient(160deg, var(--key-highlight), var(--key-material) 56%, var(--key-shadow));
+		background-blend-mode: soft-light, normal;
 	}
 	.face[data-button-finish][data-button-style='round'] .glyph {
-		background-image:
-			repeating-radial-gradient(circle, #ffffff0c 0 1px, transparent 1px 2px),
-			conic-gradient(from 30deg, var(--key-material), var(--key-highlight), var(--key-shadow), var(--key-material), var(--key-highlight), var(--key-shadow), var(--key-material));
+		background-image: conic-gradient(from 28deg, var(--key-material),
+			var(--key-highlight) 18%, var(--key-material) 35%, var(--key-shadow) 48%,
+			var(--key-highlight) 68%, var(--key-material) 84%, var(--key-material));
+	}
+	.face[data-button-finish='piano-black'] { --finish-color: #090b0d; --finish-icon: #ecefee; }
+	.face[data-button-finish='piano-black']:not([data-button-style='outline']) .glyph {
+		background: linear-gradient(158deg, var(--key-highlight), var(--key-material) 42%,
+			var(--key-shadow) 45% 69%, var(--key-material) 91%, var(--key-highlight));
 	}
 	.face:not([data-button-style='outline']) .glyph > :global(svg) {
 		inset: 20%;

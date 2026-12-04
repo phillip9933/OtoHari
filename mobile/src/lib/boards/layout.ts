@@ -34,8 +34,8 @@ export type Section = {
 	artworkFinish?: 'graphite' | 'silver';
 	artworkBehind?: boolean;
 	playerFinish?: 'theme' | 'graphite' | 'silver' | 'walnut';
-	buttonStyle?: 'outline' | 'deck' | 'round' | 'rocker';
-	buttonFinish?: 'silver' | 'graphite' | 'bronze' | 'gold' | 'black';
+	buttonStyle?: 'outline' | 'deck' | 'round' | 'rocker' | 'square' | 'bar';
+	buttonFinish?: 'silver' | 'graphite' | 'bronze' | 'gold' | 'black' | 'piano-black';
 	buttonColor?: string;
 	buttonIconColor?: string;
 	buttonHaptics?: 'off' | 'soft' | 'firm';
