@@ -232,12 +232,12 @@ export function asTheme(selection: Selection): Theme {
 		) as Theme['colors']
 	};
 }
-type ArtworkColorScope = 'off' | 'player' | 'app';
+type ArtworkColorScope = 'off' | 'player' | 'app' | 'frosted';
 const scopeKey = 'dn.mobile.artworkColors.v1';
 function readArtworkScope(): ArtworkColorScope {
 	try {
 		const saved = localStorage.getItem(scopeKey);
-		if (saved === 'player' || saved === 'app') return saved;
+		if (saved === 'player' || saved === 'app' || saved === 'frosted') return saved;
 	} catch {
 		/* A device can disable persistent storage. */
 	}
@@ -245,7 +245,7 @@ function readArtworkScope(): ArtworkColorScope {
 }
 export const artworkColorScope = writable<ArtworkColorScope>(readArtworkScope());
 export function saveArtworkScope(value: string) {
-	if (value !== 'off' && value !== 'player' && value !== 'app') return;
+	if (value !== 'off' && value !== 'player' && value !== 'app' && value !== 'frosted') return;
 	artworkColorScope.set(value);
 	try {
 		localStorage.setItem(scopeKey, value);
