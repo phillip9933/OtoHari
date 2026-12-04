@@ -113,7 +113,7 @@
 		!related && (panel === 'player' || panel === 'queue') ? panel : 'base'
 	);
 	$effect(() => watchAccountTheme(session));
-	const followArtwork = $derived($artworkColorScope !== 'off');
+	const followArtwork = $derived($artworkColorScope === 'app' || $artworkColorScope === 'player');
 	let coverColors = $state.raw<ArtworkPalette>();
 	$effect(() => {
 		const account = session;

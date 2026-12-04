@@ -83,6 +83,8 @@
 	import AddToPlaylist from './catalog/AddToPlaylist.svelte';
 	import type { Session } from './connection';
 	import Cover from './catalog/Cover.svelte';
+	import { observeCover } from './catalog/coverRequests';
+	import { artworkColorScope } from './appearance/theme';
 	import PlayerLyrics from './PlayerLyrics.svelte';
 	let {
 		session,
@@ -253,6 +255,13 @@
 			? track.artworkUrl.slice(session.serverUrl.length)
 			: track?.artworkUrl
 	);
+	let glassCover = $state('');
+	$effect(() => {
+		glassCover = '';
+		if (!expanded || queueOpen || $artworkColorScope !== 'frosted' || finish !== 'theme') return;
+		if (editor) glassCover = sampleArt;
+		else if (art) return observeCover(session, art, (source) => (glassCover = source));
+	});
 	const stamp = (s: number) =>
 		Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
 	const fixedLayout = $derived(isPlayerGrid(sections));
@@ -877,6 +886,7 @@
 		class="now performance"
 		class:sample={composing}
 		class:grid-player={gridVisible}
+		class:frosted={!!glassCover}
 		class:wide-player={wideLayout}
 		class:queue-page={queueOpen}
 		class:empty-player={!track}
@@ -890,6 +900,10 @@
 					: 'now-playing'}
 		aria-label={previewOnly ? 'Now Playing layout preview' : 'Now playing'}
 	>
+		{#if glassCover}
+			<img class="glass-cover" src={glassCover} alt="" aria-hidden="true"
+				onerror={() => (glassCover = '')} />
+		{/if}
 		{#if queueOpen}
 			<header class="queue-header">
 				<button
@@ -1304,6 +1318,29 @@
 		min-height: 0;
 		overflow: hidden;
 	}
+	.now.frosted {
+		position: relative;
+		isolation: isolate;
+		--bg: #16151b;
+		--text: #fff;
+		--heading: var(--text);
+		--muted: #ece8ef;
+		--accent: #fff;
+		--on-accent: #16151b;
+		color: var(--text);
+		background: var(--bg);
+	}
+	.glass-cover {
+		position: absolute;
+		inset: -32px;
+		width: calc(100% + 64px);
+		height: calc(100% + 64px);
+		max-width: none;
+		object-fit: cover;
+		filter: blur(24px) brightness(0.40);
+		pointer-events: none;
+		z-index: -1;
+	}
 	.now:where([data-player-finish]:not([data-player-finish='theme'])) {
 		--player-key-face: #c4cdd1;
 		--bg: #292f33;
@@ -1476,7 +1513,7 @@
 	.hero.hardware-art {
 		aspect-ratio: 1;
 	}
-	.hero:not(.lyric-art):not(.hardware-art)::after {
+	.now:not(.frosted) .hero:not(.lyric-art):not(.hardware-art)::after {
 		content: '';
 		position: absolute;
 		inset: 58% 0 -1px;
