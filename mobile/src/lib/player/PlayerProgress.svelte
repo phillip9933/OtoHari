@@ -338,33 +338,39 @@
 		box-shadow: inset 0 1px 0 color-mix(in srgb, #ffffff40 var(--fader-opacity), transparent);
 	}
 	.progress[data-seek-style='fader'] .rail {
-		--thumb-size: 26px;
+		--thumb-size: 23px;
+		--slot-height: min(11px, 54%);
 		height: clamp(32px, 4.2dvh, 40px);
 	}
 	.progress[data-seek-style='fader'] .drawing::before {
 		content: '';
 		position: absolute;
-		inset: calc(50% - 3px) 0 auto;
-		height: 6px;
+		top: 50%;
+		inset-inline: calc(1px - var(--thumb-size) / 2);
+		height: var(--slot-height);
+		transform: translateY(-50%);
 		border-radius: 3px;
-		background: #191c1d;
-		box-shadow: inset 0 2px 2px #070908, 0 1px 0 #ffffff70;
+		background: linear-gradient(#191c1d, #101314 56%, #313638);
+		box-shadow: inset 0 2px 2px #050707b3, 0 1px 0 #ffffff55;
 	}
 	.progress[data-seek-style='fader'] .drawing::after {
 		content: '';
 		position: absolute;
-		inset: auto 0 calc(50% + 5px);
+		inset: auto 0 calc(50% + var(--slot-height) / 2 + 2px);
 		height: 3px;
 		background: repeating-linear-gradient(90deg, currentColor 0 1px, transparent 1px 5%);
 		opacity: .65;
 	}
 	.progress[data-seek-style='fader'] .drawing svg {
 		position: relative;
-		opacity: .45;
+		opacity: .55;
+	}
+	.progress[data-seek-style='fader'] .drawing .line {
+		stroke-width: 2px;
 	}
 	.progress[data-seek-style='fader'] .thumb {
 		box-sizing: border-box;
-		height: min(29px, 100%);
+		height: min(26px, 100%);
 		z-index: 1;
 		border: 1px solid #485051;
 		border-radius: 2px;
