@@ -2828,11 +2828,31 @@ for (const [style, label, finish] of [
 			await openItemGroup(page, 'Artwork style');
 			await page.getByRole('dialog').getByRole('button', { name: label, exact: true }).click();
 			await chooseOption(page.getByRole('combobox', { name: 'Finish' }), finish);
+			if (style === 'turntable') {
+				await openItemGroup(page, 'Player surface');
+				await chooseOption(page.getByRole('combobox', { name: 'Player finish' }), 'walnut');
+				await page.getByRole('checkbox', { name: 'Artwork behind controls' }).check();
+				await openItemGroup(page, 'Grid placement');
+				await page.getByLabel('Height in cells').fill('25');
+				await page.getByLabel('Height in cells').press('Tab');
+			}
 			await button('Done').click();
 			await customize(page, 'Play or pause');
 			await openItemGroup(page, 'Button style');
 			await button('Round key').click();
+			if (style === 'turntable') {
+				await openItemGroup(page, 'Button colors');
+				await page.getByLabel('Button face', { exact: true }).fill('#b8c4c8');
+				await page.getByLabel('Icon color', { exact: true }).fill('#18252b');
+			}
 			await button('Done').click();
+			if (style === 'turntable') {
+				await addFeature(page, 'Volume');
+				await customize(page, 'Volume');
+				await openItemGroup(page, 'Volume control');
+				await page.getByRole('checkbox', { name: 'Rotary knob' }).check();
+				await button('Done').click();
+			}
 			await button('Preview current draft').click();
 			await expect(page.locator('[data-part=draft-player]').locator(artwork)).toHaveAttribute(
 				'data-mechanism',
@@ -2855,6 +2875,13 @@ for (const [style, label, finish] of [
 			await transport.getByRole('button', { name: 'Play', exact: true }).click();
 			if (style === 'turntable') {
 				const vinyl = art.locator('[data-part=turntable-vinyl]');
+				await expect(live).toHaveAttribute('data-player-finish', 'walnut');
+				await expect(live).toHaveCSS('--bg', '#37231a');
+				await expect(live.locator('[data-section-id=player-artwork]')).toHaveClass(/artwork-backdrop/);
+				await expect(transport.locator('.face')).toHaveAttribute('style', /--button-face: #b8c4c8/);
+				const volume = live.getByRole('slider', { name: 'Volume' });
+				await volume.fill('68');
+				await expect(volume).toHaveValue('68');
 				await expect(vinyl.locator('img')).toBeVisible();
 				await expect(art.locator('.turntable')).toHaveAttribute('style', /--record-tint: #[a-f0-9]{6}/);
 				await art.getByRole('button', { name: 'Pause using tonearm' }).tap();
@@ -2871,8 +2898,12 @@ for (const [style, label, finish] of [
 				await expect(rotating).toHaveCSS('animation-name', 'none');
 			}
 			await transport.getByRole('button', { name: 'Pause', exact: true }).click();
-			const dial = art.getByRole('slider', { name: style === 'turntable' ? 'Seek fader' : 'Seek dial' });
+			const dial = style === 'turntable'
+				? live.getByRole('slider', { name: 'Playback position' })
+				: art.getByRole('slider', { name: 'Seek dial' });
 			if (style === 'turntable') {
+				await expect(art.getByRole('slider')).toHaveCount(0);
+				await expect(live.locator('[data-seek-style=fader]')).toHaveCount(1);
 				const size = await dial.boundingBox();
 				expect(size).not.toBeNull();
 				await dial.tap({ position: { x: size!.width * 0.7, y: size!.height / 2 } });

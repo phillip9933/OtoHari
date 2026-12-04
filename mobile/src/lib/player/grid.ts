@@ -33,25 +33,31 @@ export function upgradeV2GridRect(value: unknown): GridRect | undefined {
 	return validGridRect(rect) ? rect : undefined;
 }
 
-export function gridFits(box: GridRect, sections: readonly Section[], ignoreId?: string): boolean {
-	return (
-		validGridRect(box) &&
-		!sections.some(
-			({ id, grid }) =>
-				id !== ignoreId &&
-				grid &&
-				box.x < grid.x + grid.w &&
-				grid.x < box.x + box.w &&
-				box.y < grid.y + grid.h &&
-				grid.y < box.y + box.h
-		)
-	);
+export function isArtworkBackdrop(section: Section): boolean {
+	return section.id === 'player-artwork' && section.artworkBehind === true;
+}
+
+export function gridFits(box: GridRect, sections: readonly Section[], source?: Section): boolean {
+	if (!validGridRect(box)) return false;
+	if (source && isArtworkBackdrop(source)) return true;
+	return !sections.some((section) => {
+		const { id, grid } = section;
+		return (
+			id !== source?.id &&
+			!isArtworkBackdrop(section) &&
+			grid &&
+			box.x < grid.x + grid.w &&
+			grid.x < box.x + box.w &&
+			box.y < grid.y + grid.h &&
+			grid.y < box.y + box.h
+		);
+	});
 }
 
 export function isPlayerGrid(sections: Section[]): sections is GridSection[] {
 	return (
 		sections.length > 0 &&
-		sections.every((s, i) => validGridRect(s.grid) && gridFits(s.grid, sections.slice(0, i)))
+		sections.every((s, i) => validGridRect(s.grid) && gridFits(s.grid, sections.slice(0, i), s))
 	);
 }
 

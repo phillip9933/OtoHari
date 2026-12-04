@@ -24,10 +24,11 @@
 		Shuffle
 	} from '@lucide/svelte';
 	import { Capacitor } from '@capacitor/core';
-	import { GRID_COLUMNS, GRID_ROWS, WIDE_PLAYER_QUERY, isPlayerGrid } from './player/grid';
+	import { GRID_COLUMNS, GRID_ROWS, WIDE_PLAYER_QUERY, isPlayerGrid, isArtworkBackdrop } from './player/grid';
 	import { fitPlayer } from './player/fitPlayer';
 	import PlayerSheet from './player/PlayerSheet.svelte';
 	import PlayerProgress from './player/PlayerProgress.svelte';
+	import PlayerVolume from './player/PlayerVolume.svelte';
 	import HardwareArtwork from './player/HardwareArtwork.svelte';
 	import PlayerQuality from './player/PlayerQuality.svelte';
 	import SignalPath from './player/SignalPath.svelte';
@@ -138,9 +139,11 @@
 		'player-duration',
 		'player-remaining',
 		'player-quality',
+		'player-volume',
 		'player-queue-panel'
 	]);
 	const sections = $derived(editor?.sections ?? (wideLayout ? wide : portrait));
+	const finish = $derived(sections.find((section) => section.id === 'player-artwork')?.playerFinish ?? 'theme');
 	const store = $derived(editor ? samplePlayer : player);
 	$effect(() => {
 		if (!expanded || editor) return;
@@ -540,6 +543,7 @@
 		class="player-section"
 		class:editing-field={composing}
 		class:queue-tile={section.id === 'player-queue-panel'}
+		class:artwork-backdrop={isArtworkBackdrop(section)}
 		role={staticControl && !isPlayerSlot(section.id) ? 'img' : undefined}
 		aria-label={staticControl && !isPlayerSlot(section.id) ? sectionTitle(section) : undefined}
 		class:active-field={editor?.selected === section.id}
@@ -668,6 +672,8 @@
 							>{@render groupCredit('album', track.album)}</small
 						>{/if}
 				</div>
+			{:else if section.id === 'player-volume'}
+				<PlayerVolume {section} sample={!!editor || transient} {onerror} />
 			{:else if section.id === 'player-timeline' || section.id === 'player-seek'}
 				<PlayerProgress
 					bufferedRanges={$store.bufferedRanges}
@@ -870,6 +876,7 @@
 		class:wide-player={wideLayout}
 		class:queue-page={queueOpen}
 		class:empty-player={!track}
+		data-player-finish={queueOpen ? 'theme' : finish}
 		data-part={previewOnly
 			? 'draft-player'
 			: composing
@@ -1292,6 +1299,35 @@
 		flex: 1;
 		min-height: 0;
 		overflow: hidden;
+	}
+	.now:where([data-player-finish]:not([data-player-finish='theme'])) {
+		--player-key-face: #c4cdd1;
+		--player-key-icon: #202a30;
+		--bg: #292f33;
+		--text: #f3f4f5;
+		--muted: #d0d8db;
+		--accent: #e3eef1;
+		--heading: var(--text);
+		color: var(--text);
+		background: repeating-linear-gradient(0deg, #ffffff07 0 1px, transparent 1px 3px),
+			linear-gradient(145deg, #414950, var(--bg));
+	}
+	.now[data-player-finish='silver'] {
+		--bg: #9ca9ac;
+		--text: #141d23;
+		--muted: #273740;
+		--accent: #1d313b;
+		background: repeating-linear-gradient(0deg, #fff2 0 1px, transparent 1px 3px),
+			linear-gradient(145deg, #d9e1e3, var(--bg));
+	}
+	.now[data-player-finish='walnut'] {
+		--bg: #37231a;
+		--text: #fff1e0;
+		--muted: #ead3ba;
+		--accent: #ffdcaa;
+		background: repeating-radial-gradient(ellipse 135% 220% at -20% -80%, #180b0628 0px 1px, #ffca9a0c 2px 4px, transparent 5px 10px),
+			repeating-linear-gradient(95deg, #14090515 0 1px, transparent 3px 8px),
+			linear-gradient(140deg, #68452e, var(--bg));
 	}
 	.performance .player-canvas {
 		height: calc(100% / var(--player-fit, 1));
@@ -1985,6 +2021,12 @@
 		grid-template-columns: minmax(0, 1fr);
 		outline-offset: -1px;
 		border-radius: 0;
+	}
+	.fixed-grid:has(.artwork-backdrop) > .player-section:not(.artwork-backdrop) {
+		z-index: 1;
+	}
+	.fixed-grid > .artwork-backdrop {
+		z-index: 0;
 	}
 	.fixed-grid .content {
 		overflow: clip;

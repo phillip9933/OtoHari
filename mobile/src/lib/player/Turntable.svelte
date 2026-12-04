@@ -7,25 +7,18 @@
 		playing,
 		position,
 		duration,
-		stamp,
-		onpreview,
-		onseek,
 		ontoggle,
 		children
 	}: {
 		playing: boolean;
 		position: number;
 		duration: number;
-		stamp: (time: number) => string;
-		onpreview: (time: number | null) => void;
-		onseek: (time: number) => void;
 		ontoggle?: () => void;
 		children: Snippet<[(image: HTMLImageElement) => void]>;
 	} = $props();
 	let tint = $state<string>();
 	const progress = $derived(duration > 0 ? Math.max(0, Math.min(1, position / duration)) : 0);
 	const armAngle = $derived(16 + progress * 27);
-	const faderLabel = $derived(tr('Seek fader', '再生位置フェーダー'));
 </script>
 
 <div class="turntable" class:playing style:--record-tint={tint}>
@@ -56,32 +49,12 @@
 		</button>
 		<span class="power" class:playing aria-hidden="true"></span>
 	</div>
-	<div class="fader" style:--played={progress * 100 + '%'}>
-		<div class="fader-label">
-			<span>{tr('Position', '再生位置')}</span>
-			<span>{stamp(position)} / {stamp(duration)}</span>
-		</div>
-		<input
-			type="range"
-			min="0"
-			max={Math.max(0, duration)}
-			step="0.1"
-			value={progress * duration}
-			aria-label={faderLabel}
-			aria-valuetext={stamp(position) + ' / ' + stamp(duration)}
-			disabled={duration <= 0 || !ontoggle}
-			oninput={(event) => onpreview(event.currentTarget.valueAsNumber)}
-			onchange={(event) => onseek(event.currentTarget.valueAsNumber)}
-			onpointercancel={() => onpreview(null)}
-			onblur={() => onpreview(null)}
-		/>
-	</div>
 </div>
 
 <style>
 	.turntable {
 		display: grid;
-		grid-template-rows: minmax(0, 1fr) auto;
+		grid-template-rows: minmax(0, 1fr);
 		position: relative;
 		width: 100%;
 		aspect-ratio: 1;
@@ -277,54 +250,6 @@
 	.power.playing {
 		background: var(--light);
 		box-shadow: 0 0 6px var(--light);
-	}
-	.fader {
-		--fader-rail: linear-gradient(to right, var(--light) var(--played), #171d21 var(--played));
-		display: grid;
-		margin: 0 5.5% 3.5%;
-		padding: 2px 10px;
-		border: 1px solid #8c989b60;
-		border-radius: 0.45rem;
-		background: linear-gradient(#202629, #14191c);
-		box-shadow: inset 0 1px 3px #0008, 0 1px 0 #ffffff25;
-	}
-	.fader-label {
-		display: flex;
-		justify-content: space-between;
-		gap: 0.25rem;
-		color: #edf1ee;
-		font-size: clamp(0.55rem, 3.3cqh, 0.75rem);
-		font-variant-numeric: tabular-nums;
-	}
-	.fader input {
-		appearance: none;
-		width: 100%;
-		height: clamp(22px, 9cqh, 38px);
-		margin: 0;
-		border: none;
-		background: transparent;
-		touch-action: none;
-	}
-	.fader input::-webkit-slider-runnable-track {
-		height: 4px;
-		border-radius: 2px;
-		background: var(--fader-rail);
-		box-shadow: inset 0 1px 2px #0009, 0 0 0 1px #8e9ca15c;
-	}
-	.fader input::-webkit-slider-thumb {
-		appearance: none;
-		width: 18px;
-		height: 20px;
-		margin-top: -8px;
-		border: 1px solid #171e22;
-		border-radius: 3px;
-		background: linear-gradient(90deg, #637178 42%, #dfe6e1 45% 55%, #637178 58%);
-		box-shadow: 0 2px 3px #0009, inset 0 1px 0 #ffffff65;
-	}
-	@container (max-height: 165px) {
-		.fader-label {
-			display: none;
-		}
 	}
 	@keyframes spin {
 		to {

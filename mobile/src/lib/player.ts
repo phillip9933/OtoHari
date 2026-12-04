@@ -135,6 +135,7 @@ export type PlayerAction =
 	| 'retryLibraryWindow';
 type PlayerPoll = Omit<PlayerState, 'tracks'> & { tracks?: PlayerTrack[] };
 export interface PlaybackBridge {
+	playbackVolume(options: { volume?: number }): Promise<{ volume: number; adjustable: boolean }>;
 	autoplaySetting(
 		options: Pick<PlayerAccess, 'serverUrl' | 'userId'> & { enabled?: boolean }
 	): Promise<{ enabled: boolean }>;
@@ -423,6 +424,7 @@ export const player = {
 	},
 	autoplaySetting: (access: PlayerAccess, enabled?: boolean) =>
 		backend.autoplaySetting({ serverUrl: access.serverUrl, userId: access.userId, enabled }),
+	volume: (volume?: number) => backend.playbackVolume(volume === undefined ? {} : { volume }),
 	setPlaying: (playing: boolean) => command('setPlaying', Number(playing)),
 	restorePreviousQueue: () => command('restorePreviousQueue'),
 	setAutoplay: (enabled: boolean) => command('setAutoplay', Number(enabled)),

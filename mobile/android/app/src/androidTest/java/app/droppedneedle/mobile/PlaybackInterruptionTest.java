@@ -297,6 +297,15 @@ public final class PlaybackInterruptionTest {
                 await("The second source finishes its equal-power transition",
                         () -> player.getVolume() > .96f && player.getCurrentPosition() < 2600);
                 instrumentation.runOnMainSync(() -> {
+                    double previousVolume = playback.fades().volume(null);
+                    try {
+                        playback.fades().volume(.42);
+                        assertEquals(.42f, playback.fades().volume(null), .001f);
+                        assertTrue("The finishing crossfade is scaled by the playback volume",
+                                player.getVolume() >= .40f && player.getVolume() <= .42f);
+                    } finally {
+                        playback.fades().volume(previousVolume);
+                    }
                     assertEquals(1, transitions.get());
                     assertEquals(2, playback.snapshot().optJSONArray("tracks").length());
                     try { playback.setQueue(address, "fixture", user, queue, 0, null, null); }

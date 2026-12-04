@@ -37,6 +37,7 @@
 		defaultGridLayout,
 		emptyGridSpace,
 		gridFits,
+		isPlayerGrid,
 		editablePlayerGrid,
 		emptyPlayerTile,
 		type GridRect,
@@ -167,7 +168,17 @@
 	}
 	function modify(patch: Partial<Section>) {
 		if (!field) return;
-		commit(items.map((s) => (s.id === selected ? { ...s, ...patch } : s)));
+		const next = items.map((s) => {
+			if (s.id === selected) return { ...s, ...patch };
+			if (patch.artworkStyle === 'turntable' && !s.seekStyle &&
+				(s.id === 'player-timeline' || s.id === 'player-seek')) return { ...s, seekStyle: 'fader' as const };
+			return s;
+		});
+		if (!isPlayerGrid(next)) {
+			message = tr('Move overlapping controls before putting artwork in front.', 'アートワークと重なる操作を移動してください。');
+			return;
+		}
+		commit(next);
 	}
 	function inspect(from: HTMLElement) {
 		anchor = from;
@@ -318,14 +329,16 @@
 	function placed(id: string, rect: GridRect, swap: boolean): GridSection[] | undefined {
 		const source = items.find((s) => s.id === id);
 		if (!source) return;
-		if (gridFits(rect, items, id))
+		if (gridFits(rect, items, source))
 			return items.map((s) => (s === source ? { ...s, grid: rect } : s));
 		if (!swap || source.grid.w !== rect.w || source.grid.h !== rect.h) return;
 		const other = items.find((s) => s !== source && same(s.grid, rect));
-		if (other)
-			return items.map((s) =>
+		if (other) {
+			const next = items.map((s) =>
 				s === source ? { ...s, grid: rect } : s === other ? { ...s, grid: source.grid } : s
 			);
+			if (isPlayerGrid(next)) return next;
+		}
 	}
 	const occupied = () =>
 		tr('That space is occupied or outside the grid.', 'そこには配置できません。');

@@ -259,6 +259,15 @@ public final class DNPlayerPlugin extends Plugin {
     }
 
     @PluginMethod public void getState(PluginCall call) { execute(call, p -> call.resolve(p.snapshot(call.getString("knownQueue")))); }
+    @PluginMethod public void playbackVolume(PluginCall call) {
+        execute(call, p -> {
+            boolean adjustable = p.output().destination().isEmpty();
+            JSObject result = new JSObject();
+            result.put("volume", p.fades().volume(adjustable ? call.getDouble("volume") : null));
+            result.put("adjustable", adjustable);
+            call.resolve(result);
+        });
+    }
     @PluginMethod public void signalPath(PluginCall call) { execute(call, p -> call.resolve(p.signalPath())); }
 
     @PluginMethod public void playbackLevels(PluginCall call) {

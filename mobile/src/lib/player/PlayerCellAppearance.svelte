@@ -50,6 +50,32 @@
 
 {#if field.id === 'player-artwork'}
 	<details>
+		<summary>{tr('Player surface', 'プレーヤーの外観')}</summary>
+		<div class="styles">
+			<label>
+				{tr('Player finish', 'プレーヤーの仕上げ')}
+				<InlineChoice selected={field.playerFinish ?? 'theme'}>
+					<select value={field.playerFinish ?? 'theme'}
+						onchange={(e) => change({ playerFinish: e.currentTarget.value as Section['playerFinish'] })}>
+						<option value="theme">{uiText('Theme')}</option>
+						<option value="graphite">{tr('Graphite', 'グラファイト')}</option>
+						<option value="silver">{tr('Brushed silver', 'ヘアラインシルバー')}</option>
+						<option value="walnut">{tr('Walnut', 'ウォールナット')}</option>
+					</select>
+				</InlineChoice>
+			</label>
+			<label class="check">
+				<input type="checkbox" checked={field.artworkBehind ?? false}
+					onchange={(e) => {
+						const input = e.currentTarget;
+						change({ artworkBehind: input.checked });
+						input.checked = field.artworkBehind ?? false;
+					}} />
+				{tr('Artwork behind controls', '操作の背面にアートワークを表示')}
+			</label>
+		</div>
+	</details>
+	<details>
 		<summary
 			>{uiText('Artwork style')}<small
 				>{uiText(artwork.find(([id]) => id === field.artworkStyle)?.[1] ?? 'Album cover')}</small
@@ -102,6 +128,21 @@
 			{/each}
 		</div>
 		{@render haptics()}
+	</details>
+{/if}
+{#if hasIcon}
+	<details>
+		<summary>{tr('Button colors', 'ボタンの色')}</summary>
+		<div class="styles">
+			{#each [{ key: 'buttonColor', label: tr('Button face', 'ボタンの表面'), fallback: '#c4cdd1' }, { key: 'buttonIconColor', label: tr('Icon color', 'アイコンの色'), fallback: '#202a30' }] as color (color.key)}
+				{@const key = color.key as 'buttonColor' | 'buttonIconColor'}
+				{#if key !== 'buttonColor' || field.buttonStyle === 'deck' || field.buttonStyle === 'round'}
+					<label>{color.label}<input type="color" value={field[key] ?? color.fallback}
+						onchange={(e) => change({ [key]: e.currentTarget.value })} /></label>
+					{#if field[key]}<button type="button" onclick={() => change({ [key]: undefined })}>{uiText('Reset')} {color.label.toLocaleLowerCase()}</button>{/if}
+				{/if}
+			{/each}
+		</div>
 	</details>
 {/if}
 {#if hasIcon}
@@ -255,7 +296,8 @@
 						onchange={(e) => change({ seekStyle: e.currentTarget.value as Section['seekStyle'] })}
 						><option value="standard">{uiText('Standard')}</option><option value="animated"
 							>{uiText('Animated')}</option
-						><option value="waveform">{uiText('Waveform')}</option></select
+						><option value="waveform">{uiText('Waveform')}</option>
+						<option value="fader">{tr('Fader', 'フェーダー')}</option></select
 					></InlineChoice
 				></label
 			>
@@ -270,6 +312,17 @@
 				>{/each}
 		</div>
 		{#if field.rotary}{@render haptics()}{/if}
+	</details>
+{/if}
+{#if field.id === 'player-volume'}
+	<details>
+		<summary>{tr('Volume control', '音量調整')}</summary>
+		<div class="styles">
+			<label class="check"><input type="checkbox" checked={field.rotary ?? false}
+				onchange={(e) => change({ rotary: e.currentTarget.checked })} />
+				{tr('Rotary knob', '回転ノブ')}
+			</label>
+		</div>
 	</details>
 {/if}
 {#if field.id === 'player-lyrics'}<details>

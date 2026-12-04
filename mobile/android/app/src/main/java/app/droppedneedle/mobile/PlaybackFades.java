@@ -36,6 +36,7 @@ final class PlaybackFades implements Player.Listener {
     private SharedPreferences songRules;
     private String ownerKey;
     private int fadeIn, fadeOut, smartMaxMs;
+    private float playbackVolume;
     private boolean smart, advancing, closed, updating;
     private Boundary upcoming, mixing;
     private MediaItem gaplessIntro;
@@ -67,6 +68,8 @@ final class PlaybackFades implements Player.Listener {
         this.permitsMix = permitsMix;
         this.shuffledQueue = shuffledQueue;
         preferences = context.getSharedPreferences("dn_track_fades", Context.MODE_PRIVATE);
+        float savedVolume = preferences.getFloat("playbackVolume", 1f);
+        playbackVolume = Float.isFinite(savedVolume) && savedVolume >= 0 && savedVolume <= 1 ? savedVolume : 1f;
         int previous = allowed(preferences.getInt("milliseconds", 0));
         fadeIn = allowed(preferences.getInt("fadeInMs", previous));
         fadeOut = allowed(preferences.getInt("fadeOutMs", previous));
@@ -366,8 +369,20 @@ final class PlaybackFades implements Player.Listener {
     private void schedule(long ms) {
         main.postDelayed(update, Math.max(10, (long) (ms / player.getPlaybackParameters().speed)));
     }
-    private static void level(Player deck, float volume) {
+    private void level(Player deck, float factor) {
+        float volume = playbackVolume * factor;
         if (deck.getVolume() != volume) deck.setVolume(volume);
+    }
+
+    float volume(Double value) {
+        if (value != null) {
+            if (!Double.isFinite(value) || value < 0 || value > 1)
+                throw new IllegalArgumentException("Choose a valid playback volume.");
+            playbackVolume = value.floatValue();
+            preferences.edit().putFloat("playbackVolume", playbackVolume).apply();
+            refresh();
+        }
+        return playbackVolume;
     }
 
     void gainChanged() {
