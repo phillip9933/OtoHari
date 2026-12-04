@@ -72,6 +72,7 @@ export type Section = {
 	vAlign?: 'start' | 'center' | 'end';
 	icon?: string;
 	iconSize?: number;
+	knobStyle?: 'listening-room';
 	knobSize?: number;
 	showLabel?: boolean;
 	maxLines?: number;

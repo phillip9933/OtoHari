@@ -76,7 +76,7 @@ test('artwork treatments and individual playback keys survive a portable layout 
 			buttonColor: '#c4cdd1', buttonIconColor: '#202a30' },
 		{ id: 'player-pause', buttonStyle: 'round', buttonHaptics: 'firm' },
 		{ id: 'player-seek', seekStyle: 'fader', faderOpacity: 0, controlColorMode: 'theme' },
-		{ id: 'player-volume', rotary: true, knobSize: 140, iconMode: 'fill',
+		{ id: 'player-volume', rotary: true, knobStyle: 'listening-room', knobSize: 140, iconMode: 'fill',
 			controlColorMode: 'custom', controlFaceColor: '#171a1b', controlIndicatorColor: '#dddd22' }
 	].map(
 		(item, y) => ({ ...item, title: '', preview: true, grid: { x: 0, y, w: 5, h: 1 } }) as Section
@@ -100,6 +100,7 @@ test('artwork treatments and individual playback keys survive a portable layout 
 		'controlFaceColor',
 		'controlIndicatorColor',
 		'buttonHaptics',
+		'knobStyle',
 		'rotary'
 	]) {
 		const sections = [{ ...fields[0], [option]: 'unknown' }];

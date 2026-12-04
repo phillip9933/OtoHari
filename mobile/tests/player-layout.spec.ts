@@ -2933,6 +2933,7 @@ for (const [style, label, finish] of [
 				await openItemGroup(page, 'Style');
 				await chooseOption(page.getByRole('combobox', { name: 'Volume control' }), 'slider');
 				await chooseOption(page.getByRole('combobox', { name: 'Volume control' }), 'rotary');
+				await chooseOption(page.getByRole('combobox', { name: 'Knob appearance' }), 'listening-room');
 				await openItemGroup(page, 'Knob size');
 				await page.getByLabel('Diameter (px)').fill('32');
 				await button('Done').click();
@@ -2983,6 +2984,7 @@ for (const [style, label, finish] of [
 				await expect(live.locator('[data-section-id=player-previous] .face')).toHaveAttribute('data-button-style', 'bar');
 				await expect(live.locator('[data-section-id=player-previous] .face')).toHaveAttribute('data-button-finish', 'piano-black');
 				const volumeTile = live.locator('[data-section-id=player-volume]');
+				await expect(volumeTile.locator('[data-knob-style=listening-room] .scale circle')).toHaveCount(11);
 				const canvas = await live.locator('[data-player-grid]').boundingBox();
 				const bounds = await volumeTile.boundingBox();
 				expect(bounds!.x + bounds!.width).toBeCloseTo(canvas!.x + canvas!.width, 0);
@@ -3001,6 +3003,9 @@ for (const [style, label, finish] of [
 					const face = button.querySelector('.arm-face')!;
 					return parseFloat(getComputedStyle(button).width) > parseFloat(getComputedStyle(face).width);
 				})).toBe(true);
+				const angle = () => tonearm.evaluate(el => parseFloat(getComputedStyle(el).getPropertyValue('--arm-angle')));
+				const playingAngle = await angle();
+				await expect.poll(angle).toBeGreaterThan(playingAngle);
 				await tonearm.tap();
 				const grooveMotion = () => vinyl.evaluate((el) => getComputedStyle(el, '::after').animationPlayState);
 				await expect.poll(grooveMotion).toBe('paused');
@@ -3042,6 +3047,11 @@ for (const [style, label, finish] of [
 					Number(await live.getByRole('slider', { name: 'Playback position' }).inputValue())
 				)
 				.toBe(0);
+			if (style === 'turntable') {
+				await expect(art.locator('.stage')).toHaveCSS('--arm-angle', '9deg');
+				await dial.fill('60');
+				await expect(art.locator('.stage')).toHaveCSS('--arm-angle', '28deg');
+			}
 			await live.getByRole('button', { name: 'Lyrics', exact: true }).click();
 			await expect(live.getByText('First line', { exact: true })).toBeVisible();
 			await live.getByRole('button', { name: 'Lyrics', exact: true }).click();
