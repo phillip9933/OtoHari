@@ -2308,6 +2308,17 @@ test('the editor fits its actions above the navigation inset and scrolls on shor
 		expect(await bottom(library)).toBeLessThanOrEqual(375 - 48);
 		await library.tap();
 		await expect(page.getByRole('group', { name: 'Layout library actions' })).toBeVisible();
+		// Older Android WebViews receive the navigation inset from Capacitor.
+		await page.evaluate(() => document.documentElement.style.setProperty('--safe-area-inset-bottom', '66px'));
+		const preset = page.getByRole('combobox', { name: 'Preset', exact: true });
+		await preset.tap();
+		const menu = page.getByRole('listbox', { name: 'Preset' });
+		const last = menu.getByRole('option').last();
+		await last.scrollIntoViewIfNeeded();
+		expect(await bottom(menu)).toBeLessThanOrEqual(375 - 66);
+		expect(await bottom(last)).toBeLessThanOrEqual(375 - 66);
+		await last.tap();
+		await expect(preset).toHaveAttribute('data-value', 'turntable');
 	} finally {
 		await device.detach();
 	}
@@ -2831,6 +2842,9 @@ for (const [style, label, finish] of [
 			await page.getByRole('dialog').getByRole('button', { name: label, exact: true }).click();
 			await chooseOption(page.getByRole('combobox', { name: 'Finish', exact: true }), finish);
 			if (style === 'turntable') {
+				const speed = page.getByRole('combobox', { name: 'Record speed' });
+				await expect(speed).toHaveAttribute('data-value', 'lp');
+				await chooseOption(speed, 'single');
 				await chooseOption(page.getByRole('combobox', { name: 'Record artwork' }), 'full');
 				await page.getByLabel('Spin artwork with record').uncheck();
 				await expect(page.getByText('Player surface', {exact:true})).toHaveCount(0);
@@ -2928,6 +2942,7 @@ for (const [style, label, finish] of [
 				const volume = live.getByRole('slider', { name: 'Volume' });
 				await volume.fill('68');
 				await expect(volume).toHaveValue('68');
+				expect(await vinyl.evaluate(el => parseFloat(getComputedStyle(el, '::after').animationDuration))).toBeCloseTo(60 / 45, 4);
 				await expect(vinyl).toHaveAttribute('data-coverage', 'full');
 				await expect(vinyl).toHaveCSS('animation-name', 'none');
 				await expect(vinyl.locator('img')).toBeVisible();

@@ -427,6 +427,8 @@ test('volume knobs switch between a fixed diameter above 64px and filling the ti
 	const { button, key } = await startComposer(page, [{ ...item('volume', 0, 0, 25, 24), rotary: true }]);
 	const dial = tile(page, 'volume').locator('[data-part=rotary-control]');
 	const dialog = await inspect(page, 'Volume');
+	await dialog.locator('summary', { hasText: /^Style$/ }).click();
+	await chooseOption(dialog.getByRole('combobox', { name: 'Knob click feedback' }), 'firm');
 	await dialog.locator('summary', { hasText: 'Knob size' }).click();
 	await dialog.getByLabel('Diameter (px)').fill('96');
 	await dialog.getByLabel('Diameter (px)').press('Tab');
@@ -437,5 +439,5 @@ test('volume knobs switch between a fixed diameter above 64px and filling the ti
 	await button('Done').click();
 	await button('Apply layout').click();
 	expect(await page.evaluate(k => JSON.parse(localStorage.getItem(k)!).sections[0], key))
-		.toMatchObject({iconMode: 'fill', knobSize: 96});
+		.toMatchObject({iconMode: 'fill', knobSize: 96, buttonHaptics: 'firm'});
 });

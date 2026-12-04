@@ -10,6 +10,7 @@
 		finish = 'graphite',
 		recordCoverage,
 		spinArtwork,
+		recordSpeed,
 		haptics = 'soft',
 		trackKey,
 		playing,
@@ -25,6 +26,7 @@
 		finish?: Section['artworkFinish'];
 		recordCoverage?: Section['recordCoverage'];
 		spinArtwork?: boolean;
+		recordSpeed?: Section['recordSpeed'];
 		haptics?: Section['buttonHaptics'];
 		trackKey: string;
 		playing: boolean;
@@ -69,7 +71,7 @@
 	{:else if mechanism === 'turntable'}
 		<div class="turntable-assembly">
 			{#key trackKey}
-				<Turntable {recordCoverage} {spinArtwork} {playing} {position} {duration} {ontoggle} {children} />
+				<Turntable {recordCoverage} {spinArtwork} {recordSpeed} {playing} {position} {duration} {ontoggle} {children} />
 			{/key}
 		</div>
 	{:else}

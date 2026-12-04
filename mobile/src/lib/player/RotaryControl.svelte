@@ -36,12 +36,10 @@
 	const rotation = $derived((max > 0 ? clamp(value / max, 1) : 0) * sweep);
 	const angle = $derived(rotation - sweep / 2);
 
-	let lastFeedback = -Infinity;
+	// A quarter turn crosses six physical detents regardless of a track's duration.
+	const detentDegrees = 15;
 	function tick() {
-		const now = performance.now();
-		if (haptics === 'off' || now - lastFeedback < 45) return;
-		lastFeedback = now;
-		deckFeedback(haptics, 'dial');
+		if (haptics !== 'off') deckFeedback(haptics, 'dial');
 	}
 
 	function pointerAngle(event: PointerEvent, input: HTMLInputElement) {
@@ -64,7 +62,7 @@
 			angle: at,
 			rotation,
 			start: value,
-			lastTick: Math.floor(rotation / 12)
+			lastTick: Math.round(rotation / detentDegrees)
 		};
 	}
 
@@ -75,7 +73,7 @@
 		const delta = ((at - drag.angle + 540) % 360) - 180;
 		drag.angle = at;
 		drag.rotation = clamp(drag.rotation + delta, sweep);
-		const notch = Math.floor(drag.rotation / 12);
+		const notch = Math.round(drag.rotation / detentDegrees);
 		if (notch !== drag.lastTick) {
 			drag.lastTick = notch;
 			tick();
@@ -138,7 +136,7 @@
 		place-items: center;
 		position: relative;
 		border-radius: 50%;
-		background: repeating-conic-gradient(from 223deg, #c5ba9f 0deg 2deg, transparent 2deg 16.7deg)
+		background: repeating-conic-gradient(from 223deg, #c5ba9f 0deg 2deg, transparent 2deg 15deg)
 			50% 50% / 100% 100%;
 	}
 	.knob:not(.wheel)::after {

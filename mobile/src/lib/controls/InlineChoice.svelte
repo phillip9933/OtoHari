@@ -8,6 +8,7 @@
 	const id = $props.id();
 	let host: HTMLSpanElement;
 	let trigger: HTMLButtonElement;
+	let safeArea = $state<HTMLSpanElement>();
 	let menu = $state<HTMLSpanElement>();
 	let source: HTMLSelectElement | undefined;
 	let expanded = $state(false);
@@ -168,32 +169,38 @@
 		});
 	}
 	function positionMenu() {
-		if (!expanded || !menu) return;
+		if (!expanded || !menu || !safeArea) return;
 		const rect = trigger.getBoundingClientRect();
 		const viewport = window.visualViewport;
-		const left = viewport?.offsetLeft ?? 0,
-			top = viewport?.offsetTop ?? 0;
-		const width = viewport?.width ?? window.innerWidth,
-			height = viewport?.height ?? window.innerHeight;
-		const maxBottom = top + height - 6;
-		const below = Math.max(0, maxBottom - rect.bottom - 4);
-		const above = Math.max(0, rect.top - top - 10);
-		const up = below < Math.min(menu.scrollHeight + 2, 240) && above > below;
-		menu.style.width = Math.min(Math.max(rect.width, 152), width - 12) + 'px';
+		const edges = getComputedStyle(safeArea);
+		// The keyboard shrinks the visual viewport. System bars inset the layout viewport.
+		const left = Math.max(viewport?.offsetLeft ?? 0, parseFloat(edges.left)) + 6;
+		const top = Math.max(viewport?.offsetTop ?? 0, parseFloat(edges.top)) + 6;
+		const right = Math.min((viewport?.offsetLeft ?? 0) + (viewport?.width ?? innerWidth),
+			innerWidth - parseFloat(edges.right)) - 6;
+		const bottom = Math.min((viewport?.offsetTop ?? 0) + (viewport?.height ?? innerHeight),
+			innerHeight - parseFloat(edges.bottom)) - 6;
+		const belowAnchor = Math.max(top, rect.bottom + 4);
+		const aboveAnchor = Math.min(bottom, rect.top - 4);
+		const below = Math.max(0, bottom - belowAnchor);
+		const above = Math.max(0, aboveAnchor - top);
+		menu.style.width = Math.max(0, Math.min(Math.max(rect.width, 152), right - left)) + 'px';
+		const up = below < Math.min(menu.scrollHeight + 2, 288) && above > below;
 		menu.style.maxHeight = Math.min(288, up ? above : below) + 'px';
-		menu.style.left =
-			Math.max(left + 6, Math.min(rect.left, left + width - menu.offsetWidth - 6)) + 'px';
-		menu.style.top = (up ? rect.top - 4 - menu.offsetHeight : rect.bottom + 4) + 'px';
+		menu.style.left = Math.max(left, Math.min(rect.left, right - menu.offsetWidth)) + 'px';
+		menu.style.top = (up ? aboveAnchor - menu.offsetHeight : belowAnchor) + 'px';
 	}
 	$effect(() => {
-		if (!expanded) return;
+		if (!expanded || !safeArea) return;
+		const observer = new ResizeObserver(positionMenu);
+		observer.observe(safeArea);
 		const events = new AbortController();
 		const options = { capture: true, signal: events.signal };
 		window.addEventListener('scroll', positionMenu, options);
 		window.addEventListener('resize', positionMenu, options);
 		window.visualViewport?.addEventListener('resize', positionMenu, options);
 		window.visualViewport?.addEventListener('scroll', positionMenu, options);
-		return () => events.abort();
+		return () => { observer.disconnect(); events.abort(); };
 	});
 	function scrollActive() {
 		const option = document.getElementById(id + '-option-' + active);
@@ -301,6 +308,7 @@
 		<span class="native" aria-hidden="true" inert>{@render children()}</span>
 	</span>
 	{#if expanded}
+		<span class="safe-area" aria-hidden="true" bind:this={safeArea}></span>
 		<span
 			bind:this={menu}
 			popover="manual"
@@ -395,6 +403,15 @@
 	}
 	.trigger[aria-expanded='true'] :global(svg) {
 		transform: rotate(180deg);
+	}
+	.safe-area {
+		position: fixed;
+		visibility: hidden;
+		pointer-events: none;
+		inset: max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px))
+			max(env(safe-area-inset-right, 0px), var(--safe-area-inset-right, 0px))
+			max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px))
+			max(env(safe-area-inset-left, 0px), var(--safe-area-inset-left, 0px));
 	}
 	.choices {
 		position: fixed;

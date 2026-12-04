@@ -67,7 +67,7 @@
 			step={1}
 			value={shown}
 			disabled={sample || !adjustable}
-			haptics={sample ? 'off' : section.buttonHaptics}
+			haptics={sample ? 'off' : (section.buttonHaptics ?? 'soft')}
 			onpreview={(value) => (preview = value)}
 			oncommit={change}
 			oncancel={() => (preview = null)}
