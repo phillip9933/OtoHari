@@ -2297,17 +2297,17 @@ test('the editor fits its actions above the navigation inset and scrolls on shor
 		await play(page);
 		await openEditor(page);
 		const main = page.locator('main');
-		const share = page.locator('[data-part="player-layout-sharing"] summary');
-		const bottom = (element: typeof share) =>
+		const library = page.getByRole('button', {name: 'Layout library', exact: true});
+		const bottom = (element: typeof library) =>
 			element.evaluate((el) => el.getBoundingClientRect().bottom);
 		expect(await main.evaluate((el) => el.scrollTop)).toBe(0);
-		expect(await bottom(share)).toBeLessThanOrEqual(891 - 48);
+		expect(await bottom(library)).toBeLessThanOrEqual(891 - 48);
 		expect(await bottom(main)).toBeLessThanOrEqual(891 - 48);
 		await page.setViewportSize({ width: 667, height: 375 });
-		await share.scrollIntoViewIfNeeded();
-		expect(await bottom(share)).toBeLessThanOrEqual(375 - 48);
-		await share.tap();
-		await expect(page.getByRole('group', { name: 'Layout transfer' })).toBeVisible();
+		await library.scrollIntoViewIfNeeded();
+		expect(await bottom(library)).toBeLessThanOrEqual(375 - 48);
+		await library.tap();
+		await expect(page.getByRole('group', { name: 'Layout library actions' })).toBeVisible();
 	} finally {
 		await device.detach();
 	}
