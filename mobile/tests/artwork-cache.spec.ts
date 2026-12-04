@@ -197,6 +197,25 @@ test('album artwork colors can follow the player or entire app and revert for mi
 	await page.reload();
 	await themes();
 	await expect(scope).toHaveAttribute('data-value', 'app');
+	await chooseOption(scope, 'frosted');
+	await page.reload();
+	await themes();
+	await expect(scope).toHaveAttribute('data-value', 'frosted');
+	await button(page, 'Back').click();
+	await button(page, 'Back').click();
+	await localSignIn(page, server);
+	await page.getByRole('button', { name: /Night train Harbour/i }).first().click();
+	await button(page, 'Play album').click();
+	const glass = player.locator('img.glass-cover');
+	await expect(glass).toBeVisible();
+	const front = player.locator('[data-section-id="player-artwork"] img');
+	await expect.poll(() => glass.getAttribute('src')).toBe(await front.getAttribute('src'));
+	await expect(glass).toHaveCSS('filter', /blur/);
+	await expect(front).toHaveCSS('filter', 'none');
+	await expect(root).toHaveCSS('--bg', base);
+	await player.getByRole('button', { name: 'Next track' }).click();
+	await expect(player.getByRole('heading', { name: 'Morning ride' })).toBeVisible();
+	await expect(glass).toHaveCount(0);
 });
 
 test('artist portraits retry while warming and use local artwork when DN has no photo', async ({

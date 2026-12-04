@@ -488,7 +488,7 @@ test('the Home header opens Settings at the right and direct dock shortcuts open
 	await touch.detach();
 });
 
-test('artwork and mini-player horizontal swipes change tracks while taps still open the player', async ({
+test('horizontal swipes on artwork, track titles and the mini-player skip while seeking stays on track', async ({
 	page
 }) => {
 	await connect(page, true, undefined, true);
@@ -505,6 +505,17 @@ test('artwork and mini-player horizontal swipes change tracks while taps still o
 	const box = (await art.boundingBox())!;
 	await swipe(touch, box.x + box.width * 0.65, box.y + box.height / 2, -85, 4);
 	await expect(now.getByText('Overtones', { exact: true }).first()).toBeVisible();
+	const titleBox = (await now.getByRole('button', { name: 'Track details for Overtones' }).boundingBox())!;
+	await swipe(touch, titleBox.x + 45, titleBox.y + titleBox.height / 2, 90, 3);
+	await expect(now.getByRole('heading', { name: 'Reflections' })).toBeVisible();
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	await swipe(touch, titleBox.x + 92, titleBox.y + titleBox.height / 2, -75, 2);
+	await expect(now.getByRole('heading', { name: 'Overtones' })).toBeVisible();
+	const seek = now.getByRole('slider', { name: 'Playback position' });
+	const seekBox = (await seek.boundingBox())!;
+	await swipe(touch, seekBox.x + seekBox.width / 2, seekBox.y + seekBox.height / 2, 70, 0);
+	await expect(now.getByRole('heading', { name: 'Overtones' })).toBeVisible();
+	await expect.poll(() => seek.inputValue().then(Number)).toBeGreaterThan(3);
 	await minimizePlayer(page);
 	const openMini = mini.getByRole('button', { name: 'Open player for Overtones' });
 	const b = (await openMini.boundingBox())!;

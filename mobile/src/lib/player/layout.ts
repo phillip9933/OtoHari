@@ -230,7 +230,7 @@ export function playerOptions(item: Record<string, unknown>, strict = false): Pa
 			options.recordCoverage = value;
 		else if (key === 'recordSpeed' && (value === 'lp' || value === 'single')) options.recordSpeed = value;
 		else if (key === 'spinArtwork' && typeof value === 'boolean') options.spinArtwork = value;
-		else if (key === 'artworkFinish' && (value === 'silver' || value === 'graphite' || value === 'walnut'))
+		else if (key === 'artworkFinish' && (value === 'theme' || value === 'silver' || value === 'graphite' || value === 'walnut'))
 			options.artworkFinish = value;
 		else if (key === 'artworkBehind' && typeof value === 'boolean')
 			options.artworkBehind = value;

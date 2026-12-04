@@ -43,6 +43,11 @@ test('stock Daily Mixes play a library recording by its file ID and keep unowned
 					}
 				}
 			});
+		if (path === '/discover/track-preview') {
+			expect(url.searchParams.get('track')).toBe('Weather');
+			expect(url.searchParams.get('artist')).toBe('Weather');
+			return route.fulfill({json: {preview_url: 'http://insecure.example/sample'}});
+		}
 		if (path === '/discover')
 			return route.fulfill({
 				json: {
@@ -116,6 +121,10 @@ test('stock Daily Mixes play a library recording by its file ID and keep unowned
 	const widget = page.locator('[data-feature="discover-daily_mixes"]:visible');
 	await widget.getByRole('button', { name: /State Lines and more/ }).click();
 	await expect(widget.getByRole('button', { name: /Weather.*View album/ })).toBeVisible();
+	const weather = widget.getByRole('listitem').filter({hasText: 'Weather'});
+	await weather.getByRole('button', {name: 'Preview track'}).click();
+	await expect(weather.getByRole('status')).toHaveText('No sample available for this selection.');
+	await expect(weather.locator('audio')).toHaveCount(0);
 	await widget
 		.getByRole('button', { name: /Horizon/ })
 		.nth(1)

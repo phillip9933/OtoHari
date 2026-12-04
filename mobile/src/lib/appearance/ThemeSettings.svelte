@@ -188,6 +188,7 @@
 				<option value="off">{uiText('Off')}</option>
 				<option value="player">{uiText('Now Playing only')}</option>
 				<option value="app">{uiText('Entire app')}</option>
+				<option value="frosted">{uiText('Frosted glass (Now Playing)')}</option>
 			</select></InlineChoice
 		>
 	</label>
