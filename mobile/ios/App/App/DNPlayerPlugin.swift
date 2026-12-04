@@ -55,7 +55,7 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
     private var repeatMode: RepeatMode = .off
     private var queueVersion = UUID().uuidString
     private var queue: [Track] = [] {
-        didSet { queueVersion = UUID().uuidString }
+        didSet { queueVersion = UUID().uuidString; scheduleCarQueueRefresh() }
     }
     private var order = PlayerQueueOrder() {
         didSet { queueVersion = UUID().uuidString }
@@ -1278,7 +1278,43 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
         return queue.indices.contains(index) ? queue[index].data["duration"] as? Double ?? 0 : 0
     }
 
+    struct CarTrack: Equatable {
+        let key: UUID
+        let title: String
+        let artist: String
+        let playing: Bool
+    }
+
+    var carQueueChanged: (() -> Void)?
+
+    private var carRefreshPending = false
+    private func scheduleCarQueueRefresh() {
+        guard carQueueChanged != nil, !carRefreshPending else { return }
+        carRefreshPending = true
+        DispatchQueue.main.async {
+            self.carRefreshPending = false
+            self.carQueueChanged?()
+        }
+    }
+
+    func carTracks(limit: Int) -> [CarTrack] {
+        guard queue.indices.contains(index) else { return [] }
+        return queue[index...].prefix(max(0, limit)).map { track in
+            let current = track.key == queue[index].key
+            return CarTrack(key: track.key, title: track.saved.title, artist: track.saved.artist,
+                            playing: current && intent.requested)
+        }
+    }
+
+    func playFromCar(_ key: UUID) throws -> Bool {
+        guard let target = queue.firstIndex(where: { $0.key == key }) else { return false }
+        if target != index { try select(target) }
+        else if !intent.requested { try resume() }
+        return true
+    }
+
     private func publishNowPlaying() {
+        scheduleCarQueueRefresh()
         let remote = MPRemoteCommandCenter.shared()
         remote.nextTrackCommand.isEnabled = nextIndex(automatic: false) != nil || continuation?.after != nil || (continuation != nil && repeatMode == .all)
         remote.previousTrackCommand.isEnabled = queue.indices.contains(index)

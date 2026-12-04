@@ -2,8 +2,12 @@ import UIKit
 import Capacitor
 
 final class PlayerViewController: CAPBridgeViewController {
+    // A car-first launch restores the same session and queue as opening the phone UI.
+    static let phone = PlayerViewController()
+    let player = DNPlayerPlugin()
+
     override func capacitorDidLoad() {
-        bridge?.registerPluginInstance(DNPlayerPlugin())
+        bridge?.registerPluginInstance(player)
         bridge?.registerPluginInstance(DNReadPlugin())
         bridge?.registerPluginInstance(DNOutputsPlugin())
         bridge?.registerPluginInstance(DNOfflinePlugin())
@@ -24,7 +28,11 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)
 
         if window == nil { window = UIWindow(windowScene: windowScene) }
-        if window?.rootViewController == nil { window?.rootViewController = PlayerViewController() }
+        if windowScene.traitCollection.userInterfaceIdiom == .phone {
+            window?.rootViewController = PlayerViewController.phone
+        } else if window?.rootViewController == nil {
+            window?.rootViewController = PlayerViewController()
+        }
         window?.makeKeyAndVisible()
     }
 

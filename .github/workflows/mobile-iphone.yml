@@ -135,6 +135,8 @@ jobs:
                       or profile.get('ProvisionsAllDevices') or not entitlements.get('beta-reports-active')
                       or profile['ExpirationDate'] <= datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)):
                   sys.exit('Use an unexpired App Store Connect profile with the shared App Group for ' + identifier)
+              if source == 'app' and entitlements.get('com.apple.developer.carplay-audio') is not True:
+                  sys.exit('The OtoHari app profile must include the CarPlay audio entitlement.')
               if team is not None and team != profile['TeamIdentifier'][0]:
                   sys.exit('Both profiles must belong to the same team.')
               team = profile['TeamIdentifier'][0]

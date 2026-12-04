@@ -48,6 +48,7 @@
 		504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC3101FED79650016851F /* LaunchScreen.storyboard */; };
 		50B271D11FEDC1A000F3C39B /* public in Resources */ = {isa = PBXBuildFile; fileRef = 50B271D01FEDC1A000F3C39B /* public */; };
 		9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9582B6822FE993A50072D4E8 /* SceneDelegate.swift */; };
+		B3E91E392EF24AE198E80780 /* CarPlaySceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEB394D5D03C4D81B97CC38B /* CarPlaySceneDelegate.swift */; };
 		53A0B0C1585B7858744F109F /* SharedSongInbox.swift */ = {isa = PBXBuildFile; fileRef = DD611B0521E4D9C715EE7166 /* SharedSongInbox.swift */; };
 		24F0EE1495A9BAEA59606013 /* SharedSongInbox.swift */ = {isa = PBXBuildFile; fileRef = DD611B0521E4D9C715EE7166 /* SharedSongInbox.swift */; };
 		F25F0B9B6083659D3084243F /* ShareSongViewController.swift */ = {isa = PBXBuildFile; fileRef = D2A4D833734C22DA4E8C19D4 /* ShareSongViewController.swift */; };
@@ -100,6 +101,7 @@
 		504EC3131FED79650016851F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		50B271D01FEDC1A000F3C39B /* public */ = {isa = PBXFileReference; lastKnownFileType = folder; path = public; sourceTree = "<group>"; };
 		9582B6822FE993A50072D4E8 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
+		DEB394D5D03C4D81B97CC38B /* CarPlaySceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarPlaySceneDelegate.swift; sourceTree = "<group>"; };
 		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
 		DD611B0521E4D9C715EE7166 /* SharedSongInbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/SharedSongInbox.swift; sourceTree = SOURCE_ROOT; };
 		D2A4D833734C22DA4E8C19D4 /* ShareSongViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareSong/ShareSongViewController.swift; sourceTree = SOURCE_ROOT; };
@@ -178,6 +180,7 @@
 				BC40000A00000000000000A5 /* DNOfflinePlugin.swift */,
 				BC40000A00000000000000A6 /* OfflinePlaybackCapture.swift */,
 				9582B6822FE993A50072D4E8 /* SceneDelegate.swift */,
+				DEB394D5D03C4D81B97CC38B /* CarPlaySceneDelegate.swift */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				673EBF615F1BBA0A857BA384 /* PlayerQueueOrder.swift */,
 				550B407040981B698F624DFB /* PlayerSound.swift */,
@@ -321,6 +324,7 @@
 				BC40000B00000000000000A5 /* DNOfflinePlugin.swift in Sources */,
 				BC40000B00000000000000A6 /* OfflinePlaybackCapture.swift in Sources */,
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
+				B3E91E392EF24AE198E80780 /* CarPlaySceneDelegate.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -468,7 +472,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CODE_SIGN_ENTITLEMENTS = App/ShareSong.entitlements;
+				CODE_SIGN_ENTITLEMENTS = App/CarPlayAudio.entitlements;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.4;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -490,7 +494,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CODE_SIGN_ENTITLEMENTS = App/ShareSong.entitlements;
+				CODE_SIGN_ENTITLEMENTS = App/CarPlayAudio.entitlements;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.4;
 				LD_RUNPATH_SEARCH_PATHS = (
