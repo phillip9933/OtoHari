@@ -8,6 +8,8 @@
 	let {
 		mechanism,
 		finish = 'theme',
+		deckDesign,
+		armDesign,
 		recordCoverage,
 		spinArtwork,
 		recordSpeed,
@@ -24,6 +26,8 @@
 	}: {
 		mechanism: Exclude<Section['artworkStyle'], 'cover' | undefined>;
 		finish?: Section['artworkFinish'];
+		deckDesign?: Section['deckDesign'];
+		armDesign?: Section['armDesign'];
 		recordCoverage?: Section['recordCoverage'];
 		spinArtwork?: boolean;
 		recordSpeed?: Section['recordSpeed'];
@@ -71,7 +75,7 @@
 	{:else if mechanism === 'turntable'}
 		<div class="turntable-assembly">
 			{#key trackKey}
-				<Turntable {recordCoverage} {spinArtwork} {recordSpeed} {playing} {position} {duration} {ontoggle} {children} />
+				<Turntable {deckDesign} {armDesign} {recordCoverage} {spinArtwork} {recordSpeed} {playing} {position} {duration} {ontoggle} {children} />
 			{/key}
 		</div>
 	{:else}

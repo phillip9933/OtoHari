@@ -28,9 +28,12 @@ import {
 export type Board = 'home' | 'library' | 'discover';
 export type PlayerLayoutTarget = 'player' | 'player-wide';
 export type LayoutTarget = Board | PlayerLayoutTarget;
+export type TurntableDesign = 'classic' | 'listening-room';
 export type Section = {
 	hidden?: boolean;
 	artworkStyle?: 'cover' | 'cassette' | 'turntable' | 'record';
+	deckDesign?: TurntableDesign;
+	armDesign?: TurntableDesign;
 	recordCoverage?: 'label' | 'full';
 	spinArtwork?: boolean;
 	recordSpeed?: 'lp' | 'single';
