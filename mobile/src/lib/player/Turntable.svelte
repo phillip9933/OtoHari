@@ -256,6 +256,19 @@
 		background: linear-gradient(90deg, #1d2428, #576265 30%, #394349 58%, #222b31);
 		box-shadow: 1px 4px 4px #0008;
 	}
+	.cartridge::before {
+		content: '';
+		position: absolute;
+		left: 85%;
+		top: 29%;
+		width: 110%;
+		height: 24%;
+		border-bottom: max(1px, .48cqw) solid #c6ced0;
+		border-right: max(1px, .48cqw) solid #a1adb1;
+		border-radius: 0 0 65% 0;
+		transform: rotate(-14deg);
+		filter: drop-shadow(0 1px 1px #15191b);
+	}
 	.cartridge::after {
 		content: '';
 		position: absolute;

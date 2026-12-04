@@ -316,7 +316,7 @@ test('Track Radio can be added to the player and starts from the current library
 	await editorButton(page, 'Done').click();
 	const face = '[data-section-id=player-track-radio] [data-button-style=deck]';
 	await expect(page.locator('[data-part=sample-player]').locator(face)).toBeVisible();
-	await editorButton(page, 'Save layout').click();
+	await editorButton(page, 'Apply layout').click();
 	await expect(live.locator(face)).toBeVisible();
 	await live.getByRole('button', { name: 'Track Radio' }).click();
 	await expect(
@@ -455,7 +455,7 @@ for (const [surface, palette] of [
 			await expect(preview).toHaveCSS('background-image', 'none');
 			await checkArt(preview);
 			await editorButton(page, 'Back to editing').click();
-			await editorButton(page, 'Save layout').click();
+			await editorButton(page, 'Apply layout').click();
 			await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
 			await page
 				.getByRole('navigation', { name: 'Navigation shortcuts' })
@@ -576,13 +576,14 @@ test('a listener saves, cancels and restores the Now Playing grid independently 
 	await page.getByLabel('Label name').fill('On the turntable');
 	await button('Done').click();
 	await addFeature(page, 'Up next');
-	await button('Save layout').click();
+	await button('Apply layout').click();
 	await expect(player.locator('[data-section-id=player-up-next]')).toBeVisible();
 	await expect(player.getByText('On the turntable', { exact: true })).toBeVisible();
 	await expect(player.getByText('Railway', { exact: true })).toHaveCount(0);
 	await expect(art).toHaveCount(0);
 	await openEditor(page);
-	await button('Restore default layout').click();
+	await button('Layout library').click();
+	await button('Load into editor').click();
 	await button('Cancel').click();
 	await expect(player).toBeVisible();
 	await expect(art).toHaveCount(0);
@@ -593,8 +594,9 @@ test('a listener saves, cancels and restores the Now Playing grid independently 
 	await play(page, 'alex');
 	await expect(player.getByText('On the turntable', { exact: true })).toBeVisible();
 	await openEditor(page);
-	await button('Restore default layout').click();
-	await button('Save layout').click();
+	await button('Layout library').click();
+	await button('Load into editor').click();
+	await button('Apply layout').click();
 	await expect(art).toBeVisible();
 	await expect(player.getByText('On the turntable', { exact: true })).toHaveCount(0);
 });
@@ -612,15 +614,16 @@ test('clearing the grid keeps playback and queue reachable and the listener can 
 		await editorButton(page, 'Edit item').click();
 		await editorButton(page, 'Remove item').click();
 	}
-	await editorButton(page, 'Save layout').click();
+	await editorButton(page, 'Apply layout').click();
 	const player = page.locator('[data-part=now-playing]');
 	await expect(player.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
 	await player.getByRole('button', { name: 'Show play queue' }).click();
 	await expect(player.getByRole('heading', { name: 'Play queue' })).toBeVisible();
 	await player.getByRole('button', { name: 'Hide play queue' }).click();
 	await player.getByRole('button', { name: 'Player settings' }).click();
-	await editorButton(page, 'Restore default layout').click();
-	await editorButton(page, 'Save layout').click();
+	await editorButton(page, 'Layout library').click();
+	await editorButton(page, 'Load into editor').click();
+	await editorButton(page, 'Apply layout').click();
 	await expect(player.locator('[data-section-id=player-artwork]')).toBeVisible();
 });
 
@@ -722,7 +725,7 @@ test('a listener sizes independent metadata tiles and saves a live text template
 	await openItemGroup(page, 'Item options');
 	await page.getByLabel('Text template').fill('{position}/{count} · {title} — {duration}');
 	await button('Done').click();
-	await button('Save layout').click();
+	await button('Apply layout').click();
 	const artist = player.locator('[data-section-id=player-artist]'),
 		title = player.locator('[data-section-id=player-title]');
 	await expect(artist).toHaveText('The Lines');
@@ -768,7 +771,7 @@ test('older vertical layouts retain their settings and individual transport butt
 	await button('Player settings').click();
 	await removeField(page, 'Playback controls');
 	for (const name of ['Previous track', 'Play or pause', 'Next track']) await addFeature(page, name);
-	await button('Save layout').click();
+	await button('Apply layout').click();
 	await expect(player).toBeVisible();
 	await page.setViewportSize({ width: 320, height: 694 });
 	const controls = player.locator('[data-player-grid]');
@@ -803,7 +806,7 @@ test('independent queue, favorite and playlist fields control the current DN tra
 	await button('Done').click();
 	for (const name of ['Add to playlist', 'Offline download', 'Seek bar', 'Duration'])
 		await addFeature(page, name);
-	await button('Save layout').click();
+	await button('Apply layout').click();
 	const quality = region.locator('[data-section-id=player-quality] [data-part=audio-quality]');
 	await expect(quality).toContainText('PCM', { useInnerText: true });
 	await expect(quality).toHaveAttribute('title', 'Lossless · PCM · 16-bit · 8 kHz · 128 kbps');
@@ -900,7 +903,7 @@ test('a playback tile can fill its container or use a fixed icon and keep a cust
 	await expect(preview.locator('.caption')).toHaveText('Listen');
 	expect((await preview.locator('.glyph').boundingBox())!.height).toBeGreaterThan(original + 1);
 	await button('Back to editing').click();
-	await button('Save layout').click();
+	await button('Apply layout').click();
 	const live = page.locator('[data-part=now-playing] [data-section-id=player-toggle]');
 	await expect(live.locator('.caption')).toHaveText('Listen');
 	await expect(live.locator('.face')).toHaveAttribute('data-label-position', 'above');
@@ -983,7 +986,7 @@ test('an older header keeps its control sizes and accessible inspector focus whe
 	await expect(page.getByRole('dialog')).toBeVisible();
 	await page.keyboard.press('Escape');
 	await expect(button('Add item')).toBeFocused();
-	await button('Save layout').click();
+	await button('Apply layout').click();
 	for (const id of order)
 		await expect(live.locator('[data-player-grid] [data-section-id="' + id + '"]')).toBeVisible();
 	await geometry(live, 'player-close', 32);
@@ -1602,7 +1605,7 @@ test('old menu and Track tools layouts migrate to More actions without adding ei
 	await expect(picker.getByRole('button', { name: 'Track tools', exact: true })).toHaveCount(0);
 	await expect(picker.getByRole('button', { name: 'Navigation menu', exact: true })).toHaveCount(0);
 	await page.keyboard.press('Escape');
-	await b('Save layout').click();
+	await b('Apply layout').click();
 	const saved = await page.evaluate((k) => JSON.parse(localStorage.getItem(k)!).sections, key);
 	expect(saved.some((s: { id: string }) => s.id === 'player-more')).toBe(true);
 	expect(saved.some((s: { id: string }) => s.id === 'player-menu' || s.id === 'player-tools')).toBe(
@@ -2274,7 +2277,7 @@ test('the track title inspector shows the stored maximum lines when reopened', a
 	await chooseOption(lines, '8');
 	await expect(lines).toHaveText('8');
 	await editorButton(page, 'Done').click();
-	await editorButton(page, 'Save layout').click();
+	await editorButton(page, 'Apply layout').click();
 	await openEditor(page);
 	await customize(page, 'Track title');
 	await openItemGroup(page, 'Text formatting');
@@ -2803,7 +2806,7 @@ test('a former hardware preset reaches the grid and an explicit cover selection 
 	await openItemGroup(page, 'Style');
 	await editorButton(page, 'Album cover').click();
 	await editorButton(page, 'Done').click();
-	await editorButton(page, 'Save layout').click();
+	await editorButton(page, 'Apply layout').click();
 	await play(page);
 	await expect(art).toHaveCount(0);
 	await expect(key).toBeVisible();
@@ -2826,12 +2829,12 @@ for (const [style, label, finish] of [
 			await customize(page, 'Artwork');
 			await openItemGroup(page, 'Style');
 			await page.getByRole('dialog').getByRole('button', { name: label, exact: true }).click();
-			await chooseOption(page.getByRole('combobox', { name: 'Finish' }), finish);
+			await chooseOption(page.getByRole('combobox', { name: 'Finish', exact: true }), finish);
 			if (style === 'turntable') {
 				await chooseOption(page.getByRole('combobox', { name: 'Record artwork' }), 'full');
 				await page.getByLabel('Spin artwork with record').uncheck();
-				await openItemGroup(page, 'Player surface');
-				await chooseOption(page.getByRole('combobox', { name: 'Player finish' }), 'walnut');
+				await expect(page.getByText('Player surface', {exact:true})).toHaveCount(0);
+				await chooseOption(page.getByRole('combobox', { name: 'Background finish' }), 'walnut');
 				await page.getByRole('checkbox', { name: 'Artwork behind controls' }).check();
 				await openItemGroup(page, 'Grid placement');
 				await page.getByLabel('Height in cells').fill('25');
@@ -2877,7 +2880,7 @@ for (const [style, label, finish] of [
 				style
 			);
 			await button('Back to editing').click();
-			await button('Save layout').click();
+			await button('Apply layout').click();
 			const art = live.locator('[data-section-id=player-artwork]').locator(artwork);
 			await expect(art).toHaveAttribute('data-mechanism', style);
 			await expect(art).toHaveAttribute('data-finish', finish);
@@ -3028,7 +3031,7 @@ test('wide and portrait player layouts keep separate drafts and the queue panel 
 	await expect(preview.getByRole('button', { name: 'Open full play queue' })).toBeDisabled();
 	await page.getByRole('button', { name: 'Back to editing' }).click();
 
-	await editor.getByRole('button', { name: 'Save layout' }).click();
+	await editor.getByRole('button', { name: 'Apply layout' }).click();
 	if (!(await appPlayer.isVisible()))
 		await page.getByRole('button', { name: 'Open player for Night Train' }).click();
 	await expect(appPlayer.locator(ratingTile)).toBeVisible();

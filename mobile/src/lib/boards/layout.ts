@@ -68,6 +68,7 @@ export type Section = {
 	vAlign?: 'start' | 'center' | 'end';
 	icon?: string;
 	iconSize?: number;
+	knobSize?: number;
 	showLabel?: boolean;
 	maxLines?: number;
 	reserveLines?: boolean;

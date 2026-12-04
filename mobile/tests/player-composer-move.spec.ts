@@ -179,7 +179,7 @@ test('a held touch moves a tile and undo and redo restore its snapped coordinate
 	await button('Undo layout edit').click();
 	expect(await position(page, 'artist')).toEqual({ x: 0, y: 3, w: 4, h: 3 });
 	await button('Redo layout edit').click();
-	await button('Save layout').click();
+	await button('Apply layout').click();
 	const saved: Section[] = await page.evaluate(
 		(k) => JSON.parse(localStorage.getItem(k)!).sections,
 		key
@@ -263,7 +263,7 @@ for (const [device, viewport] of [
 ] as const) {
 	test('opening the portrait editor fits the ' + device + ' viewport', async ({ page }) => {
 		const { button } = await startComposer(page, [item('artwork', 0, 0, 24, 20)], viewport);
-		await expect(button('Save layout')).toBeInViewport();
+		await expect(button('Apply layout')).toBeInViewport();
 		await expect(button('Add item')).toBeInViewport();
 		const main = page.locator('main');
 		await expect
@@ -311,7 +311,7 @@ test('the quick sheets add individual playback controls and save their styling',
 	await d.getByRole('button', { name: /^Play(?: On grid)?$/ }).click();
 	await expect(button('Select Play')).toHaveCount(1);
 	expect(await position(page, 'next')).toEqual({ x: 6, y: 3, w: 6, h: 8 });
-	await button('Save layout').click();
+	await button('Apply layout').click();
 	const saved: Section[] = await page.evaluate(
 		(k) => JSON.parse(localStorage.getItem(k)!).sections,
 		key
@@ -346,7 +346,7 @@ test('seek times and lyrics settings round trip through save and custom text sur
 	await d.locator('summary').filter({ hasText: 'Lyrics behavior' }).click();
 	await chooseOption(d.getByLabel('Lyrics display'), 'sheet');
 	await button('Done').click();
-	await button('Save layout').click();
+	await button('Apply layout').click();
 	const saved: Section[] = await page.evaluate(
 		(k) => JSON.parse(localStorage.getItem(k)!).sections,
 		key
@@ -376,20 +376,26 @@ test('seek times and lyrics settings round trip through save and custom text sur
 
 test('named player presets keep independent drafts and survive an orientation switch', async ({ page }) => {
 	const { button } = await startComposer(page, [item('volume', 0, 35, 8, 5)]);
-	const presets = page.locator('details').filter({ has: page.locator('summary', { hasText: 'Layout presets' }) });
-	await presets.locator('summary').click();
+	const presets = page.getByRole('dialog');
+	await button('Layout library').click();
 	await presets.getByLabel('New preset name').fill('Bedside');
-	await button('Save as new preset').click();
+	await button('Save a copy').click();
 	const choice = presets.getByRole('combobox', { name: 'Preset', exact: true });
 	await chooseOption(choice, 'turntable');
-	await button('Load preset').click();
+	await button('Load into editor').click();
 	await expect(tile(page, 'artwork').locator('[data-mechanism=turntable]')).toBeAttached();
+	await button('Layout library').click();
+	await button('Export').click();
+	await chooseOption(presets.getByRole('combobox', {name:'Layout to export'}), 'Bedside');
+	const exported = JSON.parse(await presets.getByLabel('Layout JSON', {exact:true}).inputValue());
+	expect(exported.sections.map((field: Section) => field.id)).toEqual(['player-volume']);
+	await button('Presets').click();
 	await chooseOption(choice, 'saved:Bedside');
-	await button('Load preset').click();
+	await button('Load into editor').click();
 	await expect(tile(page, 'artwork')).toHaveCount(0);
 	await expect(tile(page, 'volume')).toBeAttached();
 	await button('Wide').click();
-	await presets.locator('summary').click();
+	await button('Layout library').click();
 	await choice.click();
 	await expect(page.getByRole('option', {name: 'Bedside'})).toHaveCount(0);
 });
@@ -415,4 +421,21 @@ test('editing a bottom knob brings it above the sheet and toggling its label kee
 	await button('Done').click();
 	await expect(knob.locator('input[type=range]')).toHaveCount(1);
 	await expect(knob.locator('[data-part=rotary-control]')).toHaveCSS('width', '24px');
+});
+
+test('volume knobs switch between a fixed diameter above 64px and filling the tile', async ({ page }) => {
+	const { button, key } = await startComposer(page, [{ ...item('volume', 0, 0, 25, 24), rotary: true }]);
+	const dial = tile(page, 'volume').locator('[data-part=rotary-control]');
+	const dialog = await inspect(page, 'Volume');
+	await dialog.locator('summary', { hasText: 'Knob size' }).click();
+	await dialog.getByLabel('Diameter (px)').fill('96');
+	await dialog.getByLabel('Diameter (px)').press('Tab');
+	await expect(dial).toHaveCSS('width', '96px');
+	await chooseOption(dialog.getByRole('combobox', {name: 'Knob sizing'}), 'fill');
+	await expect(dialog.getByLabel('Diameter (px)')).toHaveCount(0);
+	expect(await dial.evaluate(el => parseFloat(getComputedStyle(el).width))).toBeGreaterThan(96);
+	await button('Done').click();
+	await button('Apply layout').click();
+	expect(await page.evaluate(k => JSON.parse(localStorage.getItem(k)!).sections[0], key))
+		.toMatchObject({iconMode: 'fill', knobSize: 96});
 });
