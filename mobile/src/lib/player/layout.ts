@@ -193,6 +193,7 @@ export const playerOptionKeys = [
 	'artworkFinish',
 	'recordCoverage',
 	'spinArtwork',
+	'recordSpeed',
 	'artworkBehind',
 	'playerFinish',
 	'buttonStyle',
@@ -227,6 +228,7 @@ export function playerOptions(item: Record<string, unknown>, strict = false): Pa
 			options.artworkStyle = value;
 		else if (key === 'recordCoverage' && (value === 'label' || value === 'full'))
 			options.recordCoverage = value;
+		else if (key === 'recordSpeed' && (value === 'lp' || value === 'single')) options.recordSpeed = value;
 		else if (key === 'spinArtwork' && typeof value === 'boolean') options.spinArtwork = value;
 		else if (key === 'artworkFinish' && (value === 'silver' || value === 'graphite' || value === 'walnut'))
 			options.artworkFinish = value;

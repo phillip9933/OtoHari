@@ -538,18 +538,18 @@
 			<small>{uiText('Layout on this device')}</small>
 		</div>
 		<button
-			class="history"
+			class="history secondary"
 			aria-label={uiText('Undo layout edit')}
 			disabled={!past.length}
 			onclick={() => travel(false)}><Undo2 size={18} /></button
 		>
 		{#if future.length}<button
-				class="history"
+				class="history secondary"
 				aria-label={uiText('Redo layout edit')}
 				onclick={() => travel(true)}><Redo2 size={18} /></button
 			>{/if}
 		<button
-			class="preview-button"
+			class="preview-button secondary"
 			aria-label={uiText('Preview current draft')}
 			onclick={() => {
 				preview = true;
@@ -622,11 +622,11 @@
 		</div>
 	</div>
 	<div class="tools">
-		<button onclick={(e) => pick(e.currentTarget)}><Plus size={17} />{uiText('Add item')}</button>
-		<button disabled={!field} onclick={(e) => inspect(e.currentTarget)}
+		<button class="secondary" onclick={(e) => pick(e.currentTarget)}><Plus size={17} />{uiText('Add item')}</button>
+		<button class="secondary" disabled={!field} onclick={(e) => inspect(e.currentTarget)}
 			><Pencil size={15} />{uiText('Edit item')}</button
 		>
-		<div class="zoom-tools" role="group" aria-label={tr('Grid zoom', 'グリッドのズーム')}>
+		<div class="zoom-tools" data-surface="control" role="group" aria-label={tr('Grid zoom', 'グリッドのズーム')}>
 			<button
 				aria-label={tr('Zoom out', '縮小')}
 				disabled={zoom <= 1}
@@ -654,7 +654,7 @@
 				: uiText('Grid full · Resize or remove an item to make room.'))}
 	</p>
 	<div class="saves">
-		<button class="text-button" onclick={cancel}>{uiText('Cancel')}</button>
+		<button class="secondary" onclick={cancel}>{uiText('Cancel')}</button>
 		<button class="secondary" onclick={(event) => { anchor = event.currentTarget; panel = 'library'; }}>
 			{tr('Layout library', 'レイアウトライブラリ')}
 		</button>
@@ -690,10 +690,10 @@
 				<h3 id="grid-panel-title">
 					{panel === 'library' ? tr('Layout library', 'レイアウトライブラリ') : panel === 'pick' ? uiText('Add item') : field ? sectionTitle(field) : ''}
 				</h3>
-				{#if panel === 'edit'}<button class="text-button remove" onclick={remove}>
+				{#if panel === 'edit'}<button class="secondary remove" onclick={remove}>
 						<Trash2 size={16} />{uiText('Remove item')}
 					</button>{/if}
-				<button class="text-button" onclick={closePanel}>{uiText('Done')}</button>
+				<button class="secondary" onclick={closePanel}>{uiText('Done')}</button>
 			</div>
 		</div>
 		<div class="panel-body">
@@ -868,12 +868,9 @@
 		color: var(--heading, var(--text));
 	}
 	.history {
-		border: 0;
-		background: transparent;
 		min-width: 2.55rem;
 		min-height: 2.55rem;
 		padding: 0.3rem;
-		box-shadow: none;
 	}
 	.history:disabled {
 		opacity: 0.34;
@@ -1022,13 +1019,16 @@
 		gap: 0.45rem;
 		min-height: 2.6rem;
 	}
-	.tools > button:first-child {
-		background: color-mix(in srgb, var(--accent) 14%, var(--surface));
-		color: var(--accent);
+	.tools > button, .saves button { padding-inline: clamp(.35rem, 2vw, .9rem); }
+	.saves {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr);
 	}
 	.zoom-tools {
 		display: flex;
 		align-items: center;
+		border-radius: var(--radius);
+		background: var(--raised);
 	}
 	.zoom-tools button {
 		min-width: 2rem;
@@ -1037,6 +1037,8 @@
 		background: transparent;
 		box-shadow: none;
 	}
+	.zoom-tools button + button { border-inline-start: 1px solid var(--line); }
+
 	.zoom-level {
 		font-size: 0.76rem;
 		font-variant-numeric: tabular-nums;
@@ -1074,7 +1076,7 @@
 	}
 	.panel-body {
 		min-height: 0;
-		padding: 0 0.9rem max(0.9rem, env(safe-area-inset-bottom));
+		padding: 0 0.9rem calc(.9rem + max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px)));
 		overflow-y: auto;
 		overscroll-behavior: contain;
 	}

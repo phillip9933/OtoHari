@@ -34,11 +34,11 @@
 	}
 </script>
 
-{#snippet haptics()}
+{#snippet haptics(label = uiText('Haptic feedback'))}
 	<div class="styles">
 		<label
-			>{uiText('Haptic feedback')}
-			<InlineChoice label={uiText('Haptic feedback')} selected={feedback}>
+			>{label}
+			<InlineChoice {label} selected={feedback}>
 				<select
 					value={feedback}
 					onchange={(e) =>
@@ -108,6 +108,13 @@
 			</div>
 			{#if field.artworkStyle === 'turntable'}
 				<div class="styles">
+					<label>{tr('Record speed', 'レコード回転数')}
+						<InlineChoice selected={field.recordSpeed ?? 'lp'}>
+							<select value={field.recordSpeed ?? 'lp'} onchange={(e) => change({ recordSpeed: e.currentTarget.value as Section['recordSpeed'] })}>
+								<option value="lp">33⅓ RPM</option><option value="single">45 RPM</option>
+							</select>
+						</InlineChoice>
+					</label>
 					<label>{tr('Record artwork', 'レコードのアートワーク')}
 						<InlineChoice label={tr('Record artwork', 'レコードのアートワーク')} selected={field.recordCoverage ?? 'label'}>
 							<select value={field.recordCoverage ?? 'label'} onchange={(e) => change({ recordCoverage: e.currentTarget.value as Section['recordCoverage'] })}>
@@ -122,7 +129,7 @@
 					</label>
 				</div>
 			{/if}
-			{@render haptics()}
+			{#if field.artworkStyle !== 'turntable'}{@render haptics(tr('Knob click feedback', 'ノブのクリック感'))}{/if}
 		{/if}
 	</details>
 {/if}
@@ -372,7 +379,7 @@
 					/>{uiText(label)}</label
 				>{/each}
 		</div>
-		{#if field.rotary}{@render haptics()}{/if}
+		{#if field.rotary}{@render haptics(tr('Knob click feedback', 'ノブのクリック感'))}{/if}
 	</details>
 {/if}
 {#if field.id === 'player-volume'}
@@ -388,6 +395,7 @@
 				</InlineChoice>
 			</label>
 		</div>
+		{#if field.rotary}{@render haptics(tr('Knob click feedback', 'ノブのクリック感'))}{/if}
 	</details>
 {/if}
 {#if field.id === 'player-lyrics'}<details>

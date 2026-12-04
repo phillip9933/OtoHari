@@ -33,6 +33,7 @@ export type Section = {
 	artworkStyle?: 'cover' | 'cassette' | 'turntable' | 'record';
 	recordCoverage?: 'label' | 'full';
 	spinArtwork?: boolean;
+	recordSpeed?: 'lp' | 'single';
 	artworkFinish?: 'graphite' | 'silver' | 'walnut';
 	artworkBehind?: boolean;
 	playerFinish?: 'theme' | 'graphite' | 'silver' | 'walnut';

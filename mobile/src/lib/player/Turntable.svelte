@@ -8,6 +8,7 @@
 		playing,
 		recordCoverage = 'label',
 		spinArtwork = true,
+		recordSpeed = 'lp',
 		position,
 		duration,
 		ontoggle,
@@ -16,6 +17,7 @@
 		playing: boolean;
 		recordCoverage?: Section['recordCoverage'];
 		spinArtwork?: boolean;
+		recordSpeed?: Section['recordSpeed'];
 		position: number;
 		duration: number;
 		ontoggle?: () => void;
@@ -26,7 +28,7 @@
 	const armAngle = $derived(16 + progress * 27);
 </script>
 
-<div class="turntable" class:playing style:--record-tint={tint}>
+<div class="turntable" class:playing style:--record-tint={tint} style:--turn-period={recordSpeed === 'single' ? (60 / 45) + 's' : '1.8s'}>
 	<div class="stage" style:--arm-angle={armAngle + 'deg'}>
 		<div class="platter">
 			<div class="vinyl" class:playing class:stationary={!spinArtwork} data-coverage={recordCoverage} data-part="turntable-vinyl">
@@ -124,13 +126,13 @@
 		overflow: hidden;
 		background: radial-gradient(circle, #171a18, #2a2d2b 62%, #181a19 96%, #292c2a);
 		box-shadow: inset 0 0 0 2px #2e3032;
-		animation: spin 1.8s linear infinite paused;
+		animation: spin var(--turn-period) linear infinite paused;
 	}
 	.vinyl.stationary {
 		animation: none;
 	}
 	.vinyl.stationary::after {
-		animation: spin 1.8s linear infinite paused;
+		animation: spin var(--turn-period) linear infinite paused;
 	}
 	.vinyl.playing, .vinyl.stationary.playing::after {
 		animation-play-state: running;

@@ -175,10 +175,10 @@
 				>{tr('Load into editor', 'エディターに読み込む')}</button
 			>
 			{#if selected.startsWith('saved:')}
-				<button class="text-button" onclick={() => manage(false)}
+				<button class="secondary" onclick={() => manage(false)}
 					>{tr('Replace with current edits', '編集中の内容で上書き')}</button
 				>
-				<button class="text-button" onclick={() => manage(true)}
+				<button class="secondary" onclick={() => manage(true)}
 					>{tr('Remove saved preset', 'プリセットを削除')}</button
 				>
 			{/if}

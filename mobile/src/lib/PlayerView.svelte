@@ -635,6 +635,7 @@
 							finish={section.artworkFinish}
 							recordCoverage={section.recordCoverage}
 							spinArtwork={section.spinArtwork}
+							recordSpeed={section.recordSpeed}
 							haptics={editor ? 'off' : section.buttonHaptics}
 							{trackKey}
 							playing={$store.playing}
