@@ -338,7 +338,8 @@
 		box-shadow: inset 0 1px 0 color-mix(in srgb, #ffffff40 var(--fader-opacity), transparent);
 	}
 	.progress[data-seek-style='fader'] .rail {
-		--thumb-size: 21px;
+		--thumb-size: 26px;
+		height: clamp(32px, 4.2dvh, 40px);
 	}
 	.progress[data-seek-style='fader'] .drawing::before {
 		content: '';
@@ -362,13 +363,24 @@
 		opacity: .45;
 	}
 	.progress[data-seek-style='fader'] .thumb {
-		height: min(19px, 100%);
-		border-radius: 3px;
+		box-sizing: border-box;
+		height: min(29px, 100%);
 		z-index: 1;
-		border: 1px solid #302e28;
-		background: linear-gradient(90deg, transparent 43%, #332f28 45% 53%, transparent 55%),
-			linear-gradient(#f2ebd6, #c5bfac 22%, #aaa795 65%, #777668 86%, #c0b9a4);
-		box-shadow: 0 1px 3px #000b;
+		border: 1px solid #485051;
+		border-radius: 2px;
+		background: linear-gradient(90deg, #d9deda, #919b9d 9%, #687477 20%, #cbd1ce 37%,
+			#b8c1bf 61%, #414b4f 70%, #677276 83%, #cdd3d0 97%);
+		box-shadow: inset 0 1px #f0f3ed, inset 0 -1px #727c7c, 1px 2px 2px #11191b85;
+	}
+	.progress[data-seek-style='fader'] .thumb::before {
+		content: '';
+		position: absolute;
+		inset: 0 25% 2px;
+		transform: translateY(-1px);
+		border-radius: 1px;
+		background: linear-gradient(90deg, transparent 40%, #323a3e 43% 53%, #e1e6e2 58%, transparent 64%),
+			linear-gradient(125deg, #d4d9d6, #a1acaf 67%, #909a9d);
+		box-shadow: inset 1px 1px #f0f3edbb, inset -1px -1px #627075;
 	}
 	.progress[data-seek-style='fader'] .times {
 		color: color-mix(in srgb, #e0e6e8 var(--fader-opacity), var(--text));
