@@ -108,7 +108,7 @@ const controls: Entry[] = [
 		page: 'themes',
 		label: 'Album artwork colors',
 		anchor: 'theme-artwork',
-		terms: 'automatic dynamic background cover tint now playing 自動 背景 アートワーク'
+		terms: 'automatic dynamic background cover tint frosted glass blur now playing 自動 背景 アートワーク'
 	},
 	{
 		page: 'themes',

@@ -201,7 +201,7 @@
 		{#if data.bench !== undefined}
 			<ByEar {session} bench={data.bench} {display} {active} {refreshRevision} {onplay} />
 		{:else if data.mixes}
-			{#key session}<DiscoverMixes {session} mixes={data.mixes} {display} {onplay} {onopen} />{/key}
+			{#key session}<DiscoverMixes {active} {session} mixes={data.mixes} {display} {onplay} {onopen} />{/key}
 		{:else if expanded && id === 'discover-new_from_your_artists' && !data.notice}
 			{#if active}<DiscoverReleases {session} {display} {onopen} {refreshRevision} />{/if}
 		{:else if expanded && data.cards}{#key [session.serverUrl, session.userId, id].join('|')}<DiscoverDeck
@@ -220,6 +220,7 @@
 				names={rows.flatMap((s) => s.genres)}
 			/>
 		{:else if id === 'discover-radio_sections'}<RadioGuide
+				{active}
 				shelves={rows}
 				{display}
 				{session}

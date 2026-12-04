@@ -2,6 +2,7 @@
 	import { tr } from '../i18n';
 	import type { Session } from '../connection';
 	import type { Preview } from '../boards/display';
+	import DiscoverSample from './DiscoverSample.svelte';
 	import PreviewItem from '../boards/PreviewItem.svelte';
 	import { errorMessage, type Album, type OnPlay } from './catalog';
 	import { mixTrack, shelfAlbum, type DailyMix } from './discoverShelves';
@@ -9,12 +10,14 @@
 	let {
 		session,
 		mixes,
+		active,
 		display,
 		onplay,
 		onopen
 	}: {
 		session: Session;
 		mixes: DailyMix[];
+		active: boolean;
 		display: Preview;
 		onplay: OnPlay;
 		onopen: (album: Album) => void;
@@ -91,6 +94,7 @@
 							></button
 						>
 					{:else}<span>{row.title} · {row.artist_name}</span>{/if}
+					{#if row.artist_name && row.title}<DiscoverSample {session} {active} song={{ title: row.title, artist: row.artist_name }} />{/if}
 				</li>
 			{/each}
 		</ol>

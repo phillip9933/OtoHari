@@ -7,7 +7,7 @@
 
 	let {
 		mechanism,
-		finish = 'graphite',
+		finish = 'theme',
 		recordCoverage,
 		spinArtwork,
 		recordSpeed,
@@ -119,6 +119,8 @@
 		position: relative;
 		width: min(94cqw, 148cqh);
 	}
+	.artwork[data-finish='theme'],
+	.artwork[data-finish='theme'] :global(.turntable),
 	:global([data-player-finish='graphite']) .artwork[data-finish='graphite'],
 	:global([data-player-finish='silver']) .artwork[data-finish='silver'],
 	:global([data-player-finish='walnut']) .artwork[data-finish='walnut'],

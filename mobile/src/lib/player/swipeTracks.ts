@@ -14,7 +14,12 @@ export function swipeTracks(node: HTMLElement, skip: Skip | undefined) {
 		(event) => {
 			reset();
 			if (!skip || event.touches.length !== 1) return;
-			if (event.target instanceof Element && event.target.closest('button, [role="slider"], input'))
+			// A drag may begin on a tappable title or transport key. Sliders and
+			// scrollable lyrics/queues own their gestures from the first touch.
+			if (
+				event.target instanceof Element &&
+				event.target.closest('input, select, textarea, [role="slider"], [data-gesture-scroll]')
+			)
 				return;
 			const touch = event.touches[0];
 			const bounds = node.closest('[data-part="app"]')?.getBoundingClientRect();
@@ -62,6 +67,7 @@ export function swipeTracks(node: HTMLElement, skip: Skip | undefined) {
 	node.addEventListener('touchcancel', reset, passive);
 	return {
 		update(next: Skip | undefined) {
+			if (next === skip) return;
 			reset();
 			skip = next;
 		},

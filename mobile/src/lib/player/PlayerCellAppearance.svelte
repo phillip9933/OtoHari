@@ -94,12 +94,13 @@
 			<div class="styles">
 				<label
 					>{uiText('Finish')}
-					<InlineChoice label={uiText('Finish')} selected={field.artworkFinish ?? 'graphite'}>
+					<InlineChoice label={uiText('Finish')} selected={field.artworkFinish ?? 'theme'}>
 						<select
-							value={field.artworkFinish ?? 'graphite'}
+							value={field.artworkFinish ?? 'theme'}
 							onchange={(e) =>
 								change({ artworkFinish: e.currentTarget.value as Section['artworkFinish'] })}
 						>
+							<option value="theme">{tr('Match player surface', 'プレイヤーの背景に合わせる')}</option>
 							<option value="graphite">{uiText('Graphite')}</option><option value="silver">{uiText('Silver')}</option>
 							<option value="walnut">{tr('Walnut', 'ウォールナット')}</option>
 						</select>

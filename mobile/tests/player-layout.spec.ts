@@ -2840,6 +2840,14 @@ for (const [style, label, finish] of [
 			await customize(page, 'Artwork');
 			await openItemGroup(page, 'Style');
 			await page.getByRole('dialog').getByRole('button', { name: label, exact: true }).click();
+			if (style === 'turntable') {
+				const themed = page.locator('[data-part=sample-player]').locator(artwork);
+				await expect(themed).toHaveAttribute('data-finish', 'theme');
+				for (const surface of [themed, themed.locator('.turntable')]) {
+					await expect(surface).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+					await expect(surface).toHaveCSS('background-image', 'none');
+				}
+			}
 			await chooseOption(page.getByRole('combobox', { name: 'Finish', exact: true }), finish);
 			if (style === 'turntable') {
 				const speed = page.getByRole('combobox', { name: 'Record speed' });

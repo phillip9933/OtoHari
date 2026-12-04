@@ -34,7 +34,7 @@ export type Section = {
 	recordCoverage?: 'label' | 'full';
 	spinArtwork?: boolean;
 	recordSpeed?: 'lp' | 'single';
-	artworkFinish?: 'graphite' | 'silver' | 'walnut';
+	artworkFinish?: 'theme' | 'graphite' | 'silver' | 'walnut';
 	artworkBehind?: boolean;
 	playerFinish?: 'theme' | 'graphite' | 'silver' | 'walnut';
 	buttonStyle?: 'outline' | 'deck' | 'round' | 'rocker' | 'square' | 'bar';
