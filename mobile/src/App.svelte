@@ -62,7 +62,9 @@
 	} from './lib/catalog/launcherShortcuts';
 	import type { Category } from './lib/catalog/libraryBrowse';
 	import { watchAccountTheme } from './lib/appearance/accountTheme';
-	import { artworkColorScope, showArtworkPalette } from './lib/appearance/theme';
+	import GlassBackdrop from './lib/appearance/GlassBackdrop.svelte';
+	import { observeCover } from './lib/catalog/coverRequests';
+	import { artworkColorScope, glassPalette, showArtworkPalette } from './lib/appearance/theme';
 	import { watchArtworkPalette, type ArtworkPalette } from './lib/player/artworkPalette';
 	import Appearance from './lib/appearance/Appearance.svelte';
 	import brand from './assets/otohari-symbol.svg';
@@ -114,11 +116,15 @@
 	);
 	$effect(() => watchAccountTheme(session));
 	const followArtwork = $derived($artworkColorScope === 'app' || $artworkColorScope === 'player');
+	const glassApp = $derived($artworkColorScope === 'frosted-app');
+	let glassCover = $state('');
 	let coverColors = $state.raw<ArtworkPalette>();
 	$effect(() => {
 		const account = session;
 		coverColors = undefined;
-		if (!followArtwork || !account) return;
+		glassCover = '';
+		const useGlass = glassApp;
+		if (!account || (!followArtwork && !useGlass)) return;
 		let previous: string | undefined;
 		let stopCover: (() => void) | undefined;
 		const stopPlayer = player.subscribe((state) => {
@@ -129,7 +135,12 @@
 			const path = url?.startsWith(account.serverUrl + '/')
 				? url.slice(account.serverUrl.length)
 				: url;
-			stopCover = watchArtworkPalette(account, path, (colors) => (coverColors = colors));
+			if (useGlass) {
+				glassCover = '';
+				stopCover = path ? observeCover(account, path, (src) => (glassCover = src)) : undefined;
+			} else {
+				stopCover = watchArtworkPalette(account, path, (colors) => (coverColors = colors));
+			}
 		});
 		return () => {
 			stopPlayer();
@@ -139,7 +150,7 @@
 	$effect(() => {
 		const visible =
 			$artworkColorScope === 'app' || ($artworkColorScope === 'player' && surface !== 'base');
-		showArtworkPalette(visible ? coverColors : undefined);
+		showArtworkPalette(glassApp && glassCover ? glassPalette : visible ? coverColors : undefined);
 	});
 	const peekingCatalog = $derived(surface !== 'base' && pull.includes('base'));
 	const baseVisible = $derived(surface === 'base' || peekingCatalog);
@@ -631,9 +642,13 @@
 	bind:this={shell}
 	use:playerGestures={gestures}
 	class:pulling={!!pull.route}
+	class:glass-background={glassApp && !!glassCover}
 	style:--footer-height={footerHeight + 'px'}
 	style:--notice-height={(issue ? noticeHeight : 0) + 'px'}
 >
+	{#if glassApp && glassCover && baseVisible}
+		<GlassBackdrop src={glassCover} onerror={() => (glassCover = '')} />
+	{/if}
 	{#if baseVisible}
 		<header
 			class="mast"
@@ -782,6 +797,10 @@
 		max-width: 52rem;
 		margin: auto;
 		padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+	}
+	.shell.glass-background :global([data-part='album-page']) {
+		--album-wash: transparent;
+		background: transparent;
 	}
 	.panel-viewport {
 		display: contents;
