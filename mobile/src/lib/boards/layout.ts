@@ -34,7 +34,8 @@ export type Section = {
 	artworkFinish?: 'graphite' | 'silver';
 	artworkBehind?: boolean;
 	playerFinish?: 'theme' | 'graphite' | 'silver' | 'walnut';
-	buttonStyle?: 'outline' | 'deck' | 'round';
+	buttonStyle?: 'outline' | 'deck' | 'round' | 'rocker';
+	buttonFinish?: 'silver' | 'graphite' | 'bronze' | 'gold' | 'black';
 	buttonColor?: string;
 	buttonIconColor?: string;
 	buttonHaptics?: 'off' | 'soft' | 'firm';
@@ -55,6 +56,7 @@ export type Section = {
 	labelName?: string;
 	labelPosition?: 'above' | 'below';
 	seekStyle?: 'standard' | 'animated' | 'waveform' | 'fader';
+	faderOpacity?: number;
 	showElapsed?: boolean;
 	showDuration?: boolean;
 	showRemaining?: boolean;

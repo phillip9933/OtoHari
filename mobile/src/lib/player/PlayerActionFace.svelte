@@ -12,7 +12,8 @@
 		size = 24,
 		defaultLabel = false,
 		fill = false,
-		playback
+		playback,
+		engaged = false
 	}: {
 		section?: Section;
 		glyph: typeof Play;
@@ -21,6 +22,7 @@
 		defaultLabel?: boolean;
 		fill?: boolean;
 		playback?: 'play' | 'pause';
+		engaged?: boolean;
 	} = $props();
 	const icon = $derived(section?.icon ?? 'default');
 	const displayLabel = $derived(section?.showLabel ?? (icon === 'none' || defaultLabel));
@@ -72,6 +74,8 @@
 		class="face"
 		bind:this={face}
 		data-button-style={style}
+		data-button-finish={section?.buttonFinish}
+		data-key-engaged={engaged || undefined}
 		class:labeled={displayLabel}
 		data-label-position={section?.labelPosition ?? 'below'}
 		data-player-icon={icon}
@@ -127,17 +131,22 @@
 		width: 100%;
 		height: 100%;
 	}
-	.face[data-button-style='deck'] .glyph,
-	.face[data-button-style='round'] .glyph {
+	.face[data-button-finish='silver'] { --finish-color: #b9c5ca; --finish-icon: #18252c; }
+	.face[data-button-finish='graphite'] { --finish-color: #505c62; --finish-icon: #f2f5f6; }
+	.face[data-button-finish='bronze'] { --finish-color: #8f5936; --finish-icon: #fff1dd; }
+	.face[data-button-finish='gold'] { --finish-color: #cba85f; --finish-icon: #251a0a; }
+	.face[data-button-finish='black'] { --finish-color: #272b2d; --finish-icon: #eef2f4; }
+	.face:not([data-button-style='outline']) .glyph {
 		box-sizing: border-box;
 		border: 1px solid #151d21;
-		color: var(--button-icon, #f2f5ed);
-		--key-highlight: color-mix(in srgb, var(--button-face), white 24%);
-		--key-shadow: color-mix(in srgb, var(--button-face), black 30%);
+		color: var(--button-icon, var(--finish-icon, #f2f5ed));
+		--key-material: var(--button-face, var(--finish-color));
+		--key-highlight: color-mix(in srgb, var(--key-material), white 24%);
+		--key-shadow: color-mix(in srgb, var(--key-material), black 30%);
 		background: linear-gradient(
 			155deg,
 			var(--key-highlight, #606c70),
-			var(--button-face, #333d42) 58%,
+			var(--key-material, #333d42) 58%,
 			var(--key-shadow, #263137)
 		);
 		box-shadow:
@@ -150,28 +159,46 @@
 	}
 	.face[data-button-style='round'] .glyph {
 		border-radius: 50%;
-		--key-highlight: color-mix(in srgb, var(--button-face), white 36%);
-		--key-shadow: color-mix(in srgb, var(--button-face), black 40%);
+		--key-highlight: color-mix(in srgb, var(--key-material), white 36%);
+		--key-shadow: color-mix(in srgb, var(--key-material), black 40%);
 		background: radial-gradient(
 			ellipse at 35% 20%,
 			var(--key-highlight, #748388),
-			var(--button-face, #435157) 55%,
+			var(--key-material, #435157) 55%,
 			var(--key-shadow, #253037) 92%
 		);
+	}
+	.face[data-button-style='rocker'] .glyph {
+		aspect-ratio: 1.65;
+		border-radius: 12% / 20%;
+		background: linear-gradient(
+			180deg,
+			var(--key-highlight, #687278) 0 12%,
+			var(--key-material, #343d40) 16% 76%,
+			var(--key-shadow, #192024) 83%
+		);
+	}
+	.face[data-button-finish]:is([data-button-style='deck'], [data-button-style='rocker']) .glyph {
+		background-image:
+			repeating-linear-gradient(0deg, #ffffff09 0 1px, #00000014 1px 2px, transparent 2px 4px),
+			linear-gradient(170deg, var(--key-highlight) 4%, var(--key-material) 22% 78%, var(--key-shadow) 85%);
+	}
+	.face[data-button-finish][data-button-style='round'] .glyph {
+		background-image:
+			repeating-radial-gradient(circle, #ffffff0c 0 1px, transparent 1px 2px),
+			conic-gradient(from 30deg, var(--key-material), var(--key-highlight), var(--key-shadow), var(--key-material), var(--key-highlight), var(--key-shadow), var(--key-material));
 	}
 	.face:not([data-button-style='outline']) .glyph > :global(svg) {
 		inset: 20%;
 		width: 60%;
 		height: 60%;
 	}
-	:global(button[aria-pressed='true']) .face:not([data-button-style='outline']) .glyph {
-		color: var(--button-icon, var(--accent));
-		--key-selected: color-mix(in srgb, var(--button-face), black 16%);
-		background: var(--key-selected, #283339);
-	}
+	:global(button[aria-pressed='true']) .face:not([data-button-style='outline']) .glyph,
+	.face[data-key-engaged]:not([data-button-style='outline']) .glyph,
 	:global(button:active) .face:not([data-button-style='outline']) .glyph {
-		transform: translateY(1px);
-		box-shadow: inset 0 2px 3px #0009;
+		color: var(--button-icon, var(--finish-icon, var(--accent)));
+		transform: translateY(2px);
+		box-shadow: inset 0 2px 4px #000b, 0 0 0 1px #151d21;
 	}
 	.state {
 		position: absolute;

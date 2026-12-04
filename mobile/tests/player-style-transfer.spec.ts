@@ -71,10 +71,10 @@ test('artwork treatments and individual playback keys survive a portable layout 
 	const fields: Section[] = [
 		{ id: 'player-artwork', artworkStyle: 'turntable', artworkFinish: 'silver',
 			playerFinish: 'walnut', artworkBehind: true },
-		{ id: 'player-play', buttonStyle: 'deck', buttonHaptics: 'off',
+		{ id: 'player-play', buttonStyle: 'rocker', buttonFinish: 'gold', buttonHaptics: 'off',
 			buttonColor: '#c4cdd1', buttonIconColor: '#202a30' },
 		{ id: 'player-pause', buttonStyle: 'round', buttonHaptics: 'firm' },
-		{ id: 'player-seek', seekStyle: 'fader' },
+		{ id: 'player-seek', seekStyle: 'fader', faderOpacity: 0 },
 		{ id: 'player-volume', rotary: true }
 	].map(
 		(item, y) => ({ ...item, title: '', preview: true, grid: { x: 0, y, w: 5, h: 1 } }) as Section
@@ -90,6 +90,8 @@ test('artwork treatments and individual playback keys survive a portable layout 
 		'buttonColor',
 		'buttonIconColor',
 		'buttonStyle',
+		'buttonFinish',
+		'faderOpacity',
 		'buttonHaptics',
 		'rotary'
 	]) {

@@ -72,6 +72,7 @@ const bounds = {
 	gap: [0, 32],
 	padding: [0, 32],
 	iconSize: [12, 64],
+	faderOpacity: [0, 100],
 	maxLines: [0, 8]
 } as const;
 type Measurement = keyof typeof bounds;
@@ -192,6 +193,7 @@ export const playerOptionKeys = [
 	'artworkBehind',
 	'playerFinish',
 	'buttonStyle',
+	'buttonFinish',
 	'buttonColor',
 	'buttonIconColor',
 	'buttonHaptics',
@@ -237,9 +239,14 @@ export function playerOptions(item: Record<string, unknown>, strict = false): Pa
 			options[key] = value;
 		else if (
 			key === 'buttonStyle' &&
-			(value === 'outline' || value === 'deck' || value === 'round')
+			(value === 'outline' || value === 'deck' || value === 'round' || value === 'rocker')
 		)
 			options.buttonStyle = value;
+		else if (
+			key === 'buttonFinish' &&
+			(value === 'silver' || value === 'graphite' || value === 'bronze' || value === 'gold' || value === 'black')
+		)
+			options.buttonFinish = value;
 		else if (key === 'buttonHaptics' && (value === 'soft' || value === 'firm' || value === 'off'))
 			options.buttonHaptics = value;
 		else if (key === 'rotary' && typeof value === 'boolean') options.rotary = value;
