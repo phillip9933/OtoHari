@@ -577,5 +577,15 @@
 	"No listening history yet.": "Non ci sono ancora ascolti nella cronologia.",
 	"Could not load your recap.": "Impossibile caricare il tuo riepilogo.",
 	"Your full recap opens after 30 plays across 5 artists in a year.": "Il riepilogo completo si sblocca dopo 30 ascolti di almeno 5 artisti nell’arco di un anno.",
-	"Make the recap draft private before saving it.": "Rendi privata la bozza della playlist del riepilogo prima di salvarla."
+	"Make the recap draft private before saving it.": "Rendi privata la bozza della playlist del riepilogo prima di salvarla.",
+	"Control colors": "Colori del controllo",
+	"Hardware finish": "Finitura hardware",
+	"Follow theme": "Segui il tema",
+	"Custom": "Personalizzato",
+	"Knob face": "Superficie della manopola",
+	"Knob indicator": "Indicatore della manopola",
+	"Slider rail": "Guida del cursore",
+	"Slider indicator": "Indicatore del cursore",
+	"Choose AirPlay output": "Scegli uscita AirPlay",
+	"Tap the AirPlay button below to see available speakers.": "Tocca il pulsante AirPlay qui sotto per vedere gli altoparlanti disponibili."
 }

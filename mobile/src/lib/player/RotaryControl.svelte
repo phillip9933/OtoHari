@@ -155,17 +155,17 @@
 		place-items: center;
 		border: 1px solid #cbbd9d;
 		border-radius: 50%;
-		background: conic-gradient(#9a8e77, #e3d6b9, #777363, #d0c5a8, #9a8e77);
 		box-shadow:
 			0 2px 3px #0008,
 			inset 0 0 0 2px #30271b88;
 		transform: rotate(var(--needle-angle));
+		background: var(--control-dial-background, conic-gradient(#9a8e77, #e3d6b9, #777363, #d0c5a8, #9a8e77));
 	}
 	.knob-face .needle {
 		position: absolute;
 		inset: 6% 46% 69%;
 		border-radius: 4px;
-		background: #282316;
+		background: var(--control-indicator, #282316);
 	}
 	.knob input {
 		position: absolute;

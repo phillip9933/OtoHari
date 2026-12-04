@@ -577,5 +577,15 @@
 	"No listening history yet.": "Aucun historique d’écoute pour le moment.",
 	"Could not load your recap.": "Impossible de charger votre récap.",
 	"Your full recap opens after 30 plays across 5 artists in a year.": "Votre récap complet sera disponible après 30 écoutes d’au moins 5 artistes sur l’année.",
-	"Make the recap draft private before saving it.": "Rendez la playlist du récap privée avant de terminer l’enregistrement."
+	"Make the recap draft private before saving it.": "Rendez la playlist du récap privée avant de terminer l’enregistrement.",
+	"Control colors": "Couleurs de la commande",
+	"Hardware finish": "Finition matérielle",
+	"Follow theme": "Suivre le thème",
+	"Custom": "Personnalisé",
+	"Knob face": "Surface du bouton",
+	"Knob indicator": "Repère du bouton",
+	"Slider rail": "Piste du curseur",
+	"Slider indicator": "Indicateur du curseur",
+	"Choose AirPlay output": "Choisir la sortie AirPlay",
+	"Tap the AirPlay button below to see available speakers.": "Touchez le bouton AirPlay ci-dessous pour afficher les enceintes disponibles."
 }

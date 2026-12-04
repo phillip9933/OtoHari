@@ -105,4 +105,4 @@ export const nativePlayer = registerPlugin<
 >('DNPlayer');
 export const nativeOutput: OutputBridge = nativePlayer;
 export const nativeFades: FadeBridge = nativePlayer;
-export const airplay = registerPlugin<{ choose(): Promise<void> }>('DNOutputs');
+export const airplay = registerPlugin<{ choose(labels: { current: string; choose: string; hint: string }): Promise<void> }>('DNOutputs');

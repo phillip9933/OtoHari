@@ -1575,5 +1575,13 @@
 	"No listening history yet.": "再生履歴はまだありません。",
 	"Could not load your recap.": "振り返りを読み込めませんでした。",
 	"Your full recap opens after 30 plays across 5 artists in a year.": "その年に5組以上のアーティストの曲を合計30回以上再生すると、すべての振り返りを見られます。",
-	"Make the recap draft private before saving it.": "保存する前に、作成中の振り返りプレイリストを非公開にしてください。"
+	"Make the recap draft private before saving it.": "保存する前に、作成中の振り返りプレイリストを非公開にしてください。",
+	"Control colors": "コントロールの色",
+	"Hardware finish": "ハードウェア仕上げ",
+	"Follow theme": "テーマに合わせる",
+	"Knob face": "ノブの表面",
+	"Knob indicator": "ノブの目印",
+	"Slider rail": "スライダーのレール",
+	"Slider indicator": "スライダーの目印",
+	"Tap the AirPlay button below to see available speakers.": "下のAirPlayボタンをタップすると、利用可能なスピーカーが表示されます。"
 }

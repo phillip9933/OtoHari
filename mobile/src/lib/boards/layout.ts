@@ -39,6 +39,9 @@ export type Section = {
 	playerFinish?: 'theme' | 'graphite' | 'silver' | 'walnut';
 	buttonStyle?: 'outline' | 'deck' | 'round' | 'rocker' | 'square' | 'bar';
 	buttonFinish?: 'silver' | 'graphite' | 'bronze' | 'gold' | 'black' | 'piano-black';
+	controlColorMode?: 'theme' | 'custom';
+	controlFaceColor?: string;
+	controlIndicatorColor?: string;
 	buttonColor?: string;
 	buttonIconColor?: string;
 	buttonHaptics?: 'off' | 'soft' | 'firm';

@@ -577,5 +577,15 @@
 	"No listening history yet.": "Todavía no hay historial de escucha.",
 	"Could not load your recap.": "No se ha podido cargar tu resumen.",
 	"Your full recap opens after 30 plays across 5 artists in a year.": "El resumen completo se desbloquea tras 30 reproducciones de al menos 5 artistas en un año.",
-	"Make the recap draft private before saving it.": "Cambia la lista del resumen a privada antes de terminar de guardarla."
+	"Make the recap draft private before saving it.": "Cambia la lista del resumen a privada antes de terminar de guardarla.",
+	"Control colors": "Colores del control",
+	"Hardware finish": "Acabado físico",
+	"Follow theme": "Usar el tema",
+	"Custom": "Personalizado",
+	"Knob face": "Superficie del mando",
+	"Knob indicator": "Indicador del mando",
+	"Slider rail": "Pista del deslizador",
+	"Slider indicator": "Indicador del deslizador",
+	"Choose AirPlay output": "Elegir salida AirPlay",
+	"Tap the AirPlay button below to see available speakers.": "Toca el botón AirPlay de abajo para ver los altavoces disponibles."
 }

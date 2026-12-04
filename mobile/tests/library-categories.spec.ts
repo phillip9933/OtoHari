@@ -48,6 +48,10 @@ test('Library opens its five categories, shows a true count and switches between
 	await page.screenshot({ path: test.info().outputPath('library-artists.png') });
 	await b('Collection filters').click();
 	await b('Favorites only').click();
+	await b('Collection filters').click();
+	await expect(b('Collection filters')).toHaveAccessibleDescription('Favorites only');
+	await expect(b('Collection filters').locator('.favorite-badge')).toBeVisible();
+	await b('Collection filters').click();
 	await b('Settings').click();
 	await b('Back').click();
 	await expect(b('Favorites only')).toHaveAttribute('aria-pressed', 'true');

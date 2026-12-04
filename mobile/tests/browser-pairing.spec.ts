@@ -282,7 +282,7 @@ test.beforeEach(async ({ page, nativePlatform }) => {
 						return { id };
 					}
 					if (plugin === 'DNOutputs' && method === 'choose') {
-						sessionStorage.setItem('opened-airplay', '1');
+						sessionStorage.setItem('opened-airplay', JSON.stringify(opts));
 						return;
 					}
 					if (plugin === 'Browser') {
@@ -1170,8 +1170,12 @@ test.describe('iPhone integration', () => {
 		await button('Settings').click();
 		await button('Cast and audio output').click();
 		await expect
-			.poll(() => page.evaluate(() => sessionStorage.getItem('opened-airplay')))
-			.toBe('1');
+			.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem('opened-airplay') ?? 'null')))
+			.toEqual({
+				current: 'Current output',
+				choose: 'Choose AirPlay output',
+				hint: 'Tap the AirPlay button below to see available speakers.'
+			});
 		await page
 			.locator('nav.shortcuts')
 			.getByRole('button', { name: 'Library', exact: true })

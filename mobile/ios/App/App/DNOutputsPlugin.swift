@@ -4,23 +4,38 @@ import Capacitor
 import UIKit
 
 private final class OutputPicker: UIViewController, AVRoutePickerViewDelegate {
+    var currentLabel = "Current output"
+    var chooserLabel = "Choose AirPlay output"
+    var chooserHint = "Tap the AirPlay button below to see available speakers."
+
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "AirPlay"
+        title = chooserLabel
         view.backgroundColor = .systemBackground
         navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .done, target: self, action: #selector(close))
         let label = UILabel()
         label.font = .preferredFont(forTextStyle: .body)
         label.adjustsFontForContentSizeCategory = true
-        label.numberOfLines = 2
-        label.text = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portName).joined(separator: ", ")
+        label.numberOfLines = 0
+        label.textAlignment = .center
+        let routeName = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portName).joined(separator: ", ")
+        label.text = [currentLabel, routeName].filter { !$0.isEmpty }.joined(separator: " · ")
+        label.textColor = .secondaryLabel
+        let hint = UILabel()
+        hint.font = .preferredFont(forTextStyle: .headline)
+        hint.adjustsFontForContentSizeCategory = true
+        hint.textAlignment = .center
+        hint.numberOfLines = 0
+        hint.text = chooserHint
         let picker = AVRoutePickerView()
         picker.delegate = self
+        picker.backgroundColor = .secondarySystemBackground
+        picker.layer.cornerRadius = 14
         picker.prioritizesVideoDevices = false
         picker.activeTintColor = .systemBlue
-        let stack = UIStackView(arrangedSubviews: [label, picker])
+        let stack = UIStackView(arrangedSubviews: [label, hint, picker])
         stack.translatesAutoresizingMaskIntoConstraints = false
-        stack.axis = .horizontal
+        stack.axis = .vertical
         stack.alignment = .center
         stack.spacing = 12
         view.addSubview(stack)
@@ -28,8 +43,8 @@ private final class OutputPicker: UIViewController, AVRoutePickerViewDelegate {
             stack.centerYAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerYAnchor),
             stack.leadingAnchor.constraint(equalTo: view.layoutMarginsGuide.leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor),
-            picker.widthAnchor.constraint(equalToConstant: 48),
-            picker.heightAnchor.constraint(equalToConstant: 48)
+            picker.widthAnchor.constraint(equalToConstant: 60),
+            picker.heightAnchor.constraint(equalToConstant: 60)
         ])
     }
     func routePickerViewDidEndPresentingRoutes(_ routePickerView: AVRoutePickerView) { close() }
@@ -48,13 +63,14 @@ public final class DNOutputsPlugin: CAPPlugin, CAPBridgedPlugin {
                 call.reject("Close the current sheet to choose an audio output.")
                 return
             }
-            let nav = UINavigationController(rootViewController: OutputPicker())
+            let picker = OutputPicker()
+            picker.currentLabel = call.getString("current") ?? picker.currentLabel
+            picker.chooserLabel = call.getString("choose") ?? picker.chooserLabel
+            picker.chooserHint = call.getString("hint") ?? picker.chooserHint
+            let nav = UINavigationController(rootViewController: picker)
             nav.modalPresentationStyle = .pageSheet
             if let sheet = nav.sheetPresentationController {
-                sheet.detents = [.custom { context in
-                    let rowHeight = max(48, 2 * UIFont.preferredFont(forTextStyle: .body).lineHeight)
-                    return min(context.maximumDetentValue, rowHeight + 100)
-                }, .large()]
+                sheet.detents = [.medium(), .large()]
                 sheet.prefersGrabberVisible = true
             }
             vc.present(nav, animated: true) { call.resolve() }

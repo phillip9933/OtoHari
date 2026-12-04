@@ -200,6 +200,9 @@ export const playerOptionKeys = [
 	'buttonFinish',
 	'buttonColor',
 	'buttonIconColor',
+	'controlColorMode',
+	'controlFaceColor',
+	'controlIndicatorColor',
 	'buttonHaptics',
 	'rotary',
 	'stack',
@@ -239,8 +242,10 @@ export function playerOptions(item: Record<string, unknown>, strict = false): Pa
 			(value === 'theme' || value === 'graphite' || value === 'silver' || value === 'walnut')
 		)
 			options.playerFinish = value;
+		else if (key === 'controlColorMode' && (value === 'theme' || value === 'custom'))
+			options.controlColorMode = value;
 		else if (
-			(key === 'buttonColor' || key === 'buttonIconColor') &&
+			(key === 'buttonColor' || key === 'buttonIconColor' || key === 'controlFaceColor' || key === 'controlIndicatorColor') &&
 			typeof value === 'string' &&
 			/^#[a-f0-9]{6}$/i.test(value)
 		)

@@ -111,7 +111,11 @@
 			choosing = true;
 			error = '';
 			try {
-				await airplay.choose();
+				await airplay.choose({
+					current: uiText('Current output'),
+					choose: uiText('Choose AirPlay output'),
+					hint: uiText('Tap the AirPlay button below to see available speakers.')
+				});
 			} catch (e) {
 				error = e instanceof Error ? e.message : uiText('The output is unavailable.');
 				open = true;
