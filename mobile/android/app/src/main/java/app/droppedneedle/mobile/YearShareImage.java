@@ -35,7 +35,16 @@ final class YearShareImage {
     }
 
     static Intent prepare(Context context, int year, String png) throws IOException {
-        if (year < 1 || year > 9999 || png == null || png.length() > 4 * ((MAX_BYTES + 2) / 3)) {
+        if (year < 1 || year > 9999) throw new IOException("Invalid recap year.");
+        return prepare(context, "OtoHari-" + year, 1920, png);
+    }
+
+    static Intent layout(Context context, String png) throws IOException {
+        return prepare(context, "OtoHari-layout", 1080, png);
+    }
+
+    private static Intent prepare(Context context, String name, int height, String png) throws IOException {
+        if (png == null || png.length() > 4 * ((MAX_BYTES + 2) / 3)) {
             throw new IOException("Invalid recap image.");
         }
         byte[] bytes = Base64.decode(png, Base64.NO_WRAP);
@@ -43,7 +52,7 @@ final class YearShareImage {
         options.inJustDecodeBounds = true;
         if (bytes.length > MAX_BYTES) throw new IOException("Recap image is too large.");
         BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
-        if (!"image/png".equals(options.outMimeType) || options.outWidth != 1080 || options.outHeight != 1920) {
+        if (!"image/png".equals(options.outMimeType) || options.outWidth != 1080 || options.outHeight != height) {
             throw new IOException("Invalid recap image.");
         }
 
@@ -52,7 +61,6 @@ final class YearShareImage {
         prune(context);
         String[] entries = dir.list();
         if (entries == null || entries.length >= MAX_FILES) throw new IOException("Recap cache is full.");
-        String name = "OtoHari-" + year;
         File file = File.createTempFile(name + "-", ".png", dir);
         try {
             try (FileOutputStream output = new FileOutputStream(file)) {
@@ -61,7 +69,7 @@ final class YearShareImage {
             Uri uri = FileProvider.getUriForFile(context, context.getPackageName() + ".fileprovider", file, name + ".png");
             Intent send = new Intent(Intent.ACTION_SEND).setType("image/png");
             send.putExtra(Intent.EXTRA_STREAM, uri);
-            send.setClipData(ClipData.newRawUri("Your Year", uri));
+            send.setClipData(ClipData.newRawUri(name, uri));
             return send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         } catch (IOException | RuntimeException failure) {
             file.delete();

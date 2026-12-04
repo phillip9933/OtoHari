@@ -45,6 +45,15 @@ public final class DNPlaylistExportPlugin extends Plugin {
 
     @PluginMethod
     public synchronized void shareYearImage(PluginCall call) {
+        shareImage(call, false);
+    }
+
+    @PluginMethod
+    public synchronized void shareLayoutQr(PluginCall call) {
+        shareImage(call, true);
+    }
+
+    private void shareImage(PluginCall call, boolean layout) {
         if (picking || writing != null) {
             call.reject("Close the open picker and try again.");
             return;
@@ -52,7 +61,7 @@ public final class DNPlaylistExportPlugin extends Plugin {
         picking = true;
         io.execute(() -> {
             try {
-                Intent send = YearShareImage.prepare(getContext(), call.getInt("year", 0), call.getString("png"));
+                Intent send = layout ? YearShareImage.layout(getContext(), call.getString("png")) : YearShareImage.prepare(getContext(), call.getInt("year", 0), call.getString("png"));
                 getActivity().runOnUiThread(() -> {
                     try {
                         startActivityForResult(call, Intent.createChooser(send, null), "yearImageChooserClosed");
@@ -68,7 +77,7 @@ public final class DNPlaylistExportPlugin extends Plugin {
 
     private synchronized void rejectYearImage(PluginCall call) {
         picking = false;
-        call.reject("Could not open the share sheet for this recap.");
+        call.reject("Could not open the share sheet for this image.");
     }
 
     @ActivityCallback
