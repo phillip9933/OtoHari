@@ -10,6 +10,7 @@
 	import LibraryRadio from './LibraryRadio.svelte';
 
 	let {
+		active,
 		shelves,
 		display,
 		session,
@@ -19,6 +20,7 @@
 		onplaysong,
 		ongenre
 	}: {
+		active: boolean;
 		shelves: FeatureShelf[];
 		display: Preview;
 		session: Session;
@@ -93,6 +95,7 @@
 							: uiText(heading)}
 					</h3>
 					<DiscoveryPreview
+						{active}
 						{session}
 						display={full}
 						data={{ shelves: [content(current, field)] }}
