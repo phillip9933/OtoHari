@@ -52,6 +52,20 @@
 	</fieldset>
 {/snippet}
 
+{#snippet knobStyle()}
+	{#if field.rotary}
+		<label>{tr('Knob appearance', 'ノブの外観')}
+			<InlineChoice selected={field.knobStyle ?? 'original'}>
+				<select value={field.knobStyle ?? 'original'}
+					onchange={(e) => change({ knobStyle: e.currentTarget.value === 'listening-room' ? 'listening-room' : undefined })}>
+					<option value="original">{tr('Original', 'オリジナル')}</option>
+					<option value="listening-room">{tr('DN Listening Room', 'DN リスニングルーム')}</option>
+				</select>
+			</InlineChoice>
+		</label>
+	{/if}
+{/snippet}
+
 {#snippet controlColors()}
 	<div class="styles">
 		<label>{tr('Control colors', 'コントロールの色')}
@@ -379,6 +393,7 @@
 					></InlineChoice
 				></label
 			>
+			{@render knobStyle()}
 			{#if !field.rotary && field.seekStyle === 'fader'}
 				<label>
 					<span>{tr('Fader background opacity', 'フェーダー背景の不透明度')} · {field.faderOpacity ?? 100}%</span>
@@ -418,6 +433,7 @@
 					</select>
 				</InlineChoice>
 			</label>
+			{@render knobStyle()}
 		</div>
 		{@render controlColors()}
 		{#if field.rotary}{@render haptics(tr('Knob click feedback', 'ノブのクリック感'))}{/if}

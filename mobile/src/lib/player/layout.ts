@@ -205,6 +205,7 @@ export const playerOptionKeys = [
 	'controlIndicatorColor',
 	'buttonHaptics',
 	'rotary',
+	'knobStyle',
 	'stack',
 	'labelName',
 	'labelPosition',
@@ -232,6 +233,7 @@ export function playerOptions(item: Record<string, unknown>, strict = false): Pa
 		else if (key === 'recordCoverage' && (value === 'label' || value === 'full'))
 			options.recordCoverage = value;
 		else if (key === 'recordSpeed' && (value === 'lp' || value === 'single')) options.recordSpeed = value;
+		else if (key === 'knobStyle' && value === 'listening-room') options.knobStyle = value;
 		else if (key === 'spinArtwork' && typeof value === 'boolean') options.spinArtwork = value;
 		else if (key === 'artworkFinish' && (value === 'theme' || value === 'silver' || value === 'graphite' || value === 'walnut'))
 			options.artworkFinish = value;

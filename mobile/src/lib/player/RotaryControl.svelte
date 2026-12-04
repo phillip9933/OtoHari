@@ -12,6 +12,7 @@
 		onpreview,
 		oncommit,
 		oncancel,
+		knobStyle,
 		haptics = 'off',
 		face
 	}: {
@@ -24,6 +25,7 @@
 		onpreview?: (value: number) => void;
 		oncommit: (value: number) => void;
 		oncancel?: () => void;
+		knobStyle?: Section['knobStyle'];
 		haptics?: Section['buttonHaptics'];
 		face?: Snippet;
 	} = $props();
@@ -98,10 +100,18 @@
 <span
 	class="knob"
 	class:wheel={!!face}
+	data-knob-style={knobStyle}
 	style:--needle-angle={angle + 'deg'}
 	style:--knob-progress={rotation + 'deg'}
 	data-part="rotary-control"
 >
+	{#if knobStyle === 'listening-room'}
+		<svg class="scale" viewBox="0 0 100 100" aria-hidden="true">
+			{#each Array(11) as _, i (i)}
+				<circle cx="50" cy="5" r="2" transform={'rotate(' + (i * 27 - 135) + ' 50 50)'} />
+			{/each}
+		</svg>
+	{/if}
 	<span class="knob-face" aria-hidden="true">
 		{#if face}{@render face()}{/if}
 		<span class="needle"></span>
@@ -166,6 +176,34 @@
 		inset: 6% 46% 69%;
 		border-radius: 4px;
 		background: var(--control-indicator, #282316);
+	}
+	.knob[data-knob-style='listening-room'] {
+		--dial-body: var(--control-face, #2c302b);
+		--dial-mark: var(--control-indicator, var(--accent, #b6ed68));
+		background: none;
+	}
+	.knob[data-knob-style='listening-room']::after { content: none; }
+	.scale {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		fill: var(--dial-mark);
+	}
+	.knob[data-knob-style='listening-room'] .knob-face {
+		width: 76%;
+		border-color: #141713;
+		background:
+			radial-gradient(closest-side, transparent 63%, #0004 68%, transparent 71%),
+			radial-gradient(closest-side at 40% 35%, #ffffff15, transparent 90%) center / 70% 70% no-repeat,
+			radial-gradient(closest-side, var(--dial-body) 68%, transparent 72%),
+			repeating-conic-gradient(var(--dial-body) 0deg 3deg, #0b0d0b 4deg 6deg);
+		box-shadow: 0 2px 3px #0008, inset 0 0 0 1px #ffffff12;
+	}
+	.knob[data-knob-style='listening-room'] .needle {
+		inset: 8% 45% 66%;
+		background: var(--dial-mark);
+		box-shadow: 0 0 2px var(--dial-mark);
 	}
 	.knob input {
 		position: absolute;
