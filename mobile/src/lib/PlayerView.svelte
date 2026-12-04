@@ -299,7 +299,7 @@
 			$store.repeat === 'all' ||
 			($store.autoplay && $store.repeat === 'off')
 	);
-	const swipeAction = $derived(editor ? undefined : skip);
+	const swipeAction = $derived(editor ? undefined : swipeTrack);
 	const queueOffset = $derived(libraryWindow?.offset ?? 0);
 	const queueTracks = $derived($store.tracks);
 	const extraIndices = $derived(libraryWindow?.extras);
@@ -371,6 +371,13 @@
 	}
 	function action(call: () => Promise<void>) {
 		if (!editor) void call().catch(onerror);
+	}
+	function swipeTrack(direction: 'previous' | 'next') {
+		// Swiping back selects the preceding queue entry even late in a song.
+		if (direction === 'previous' && $store.index > 0) {
+			const previous = $store.index - 1;
+			action(() => player.skipTo(previous));
+		} else skip(direction);
 	}
 	function skip(direction: 'previous' | 'next') {
 		if (direction === 'previous' || canGoNext) action(player[direction]);
@@ -623,7 +630,6 @@
 					class:hardware-art={section.artworkStyle && section.artworkStyle !== 'cover'}
 					class:lyric-art={(artworkLyrics || artworkVisualizer) && !editor}
 					use:artworkPress={artGestures}
-					use:swipeTracks={sheet || artworkLyrics || artworkVisualizer ? undefined : swipeAction}
 				>
 					{#if artworkVisualizer && !editor}
 						<PlaybackLevels
@@ -884,6 +890,7 @@
 {#if expanded}
 	<section
 		class="now performance"
+		use:swipeTracks={track && !transient && !queueOpen && !sheet && !saveQueue ? swipeAction : undefined}
 		class:sample={composing}
 		class:grid-player={gridVisible}
 		class:frosted={!!glassCover}
