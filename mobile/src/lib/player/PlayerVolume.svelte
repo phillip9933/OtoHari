@@ -58,7 +58,7 @@
 	}
 </script>
 
-<div class="volume" class:rotary={section.rotary} style:--dial-limit={(section.iconSize ?? 48) + 'px'} data-part="player-volume">
+<div class="volume" class:rotary={section.rotary} style:--dial-limit={section.iconMode === 'fill' ? '100cqmin' : (section.knobSize ?? section.iconSize ?? 48) + 'px'} data-part="player-volume">
 	{#if section.rotary}
 		<RotaryControl
 			label={uiText('Volume')}

@@ -54,10 +54,22 @@
 
 {#if field.id === 'player-artwork'}
 	<details>
-		<summary>{tr('Player surface', 'プレーヤーの外観')}</summary>
+		<summary
+			>{uiText('Style')}<small
+				>{uiText(artwork.find(([id]) => id === field.artworkStyle)?.[1] ?? 'Album cover')}</small
+			></summary
+		>
+		<div class="variants artwork-styles" role="group" aria-label={uiText('Artwork style')}>
+			{#each artwork as [id, label, Icon] (id)}
+				<button
+					aria-pressed={(field.artworkStyle ?? 'cover') === id}
+					onclick={() => change({ artworkStyle: id })}><Icon size={22} /><span>{uiText(label)}</span></button
+				>
+			{/each}
+		</div>
 		<div class="styles">
 			<label>
-				{tr('Player finish', 'プレーヤーの仕上げ')}
+				{tr('Background finish', '背景の仕上げ')}
 				<InlineChoice selected={field.playerFinish ?? 'theme'}>
 					<select value={field.playerFinish ?? 'theme'}
 						onchange={(e) => change({ playerFinish: e.currentTarget.value as Section['playerFinish'] })}>
@@ -77,21 +89,6 @@
 					}} />
 				{tr('Artwork behind controls', '操作の背面にアートワークを表示')}
 			</label>
-		</div>
-	</details>
-	<details>
-		<summary
-			>{uiText('Style')}<small
-				>{uiText(artwork.find(([id]) => id === field.artworkStyle)?.[1] ?? 'Album cover')}</small
-			></summary
-		>
-		<div class="variants" role="group" aria-label={uiText('Artwork style')}>
-			{#each artwork as [id, label, Icon] (id)}
-				<button
-					aria-pressed={(field.artworkStyle ?? 'cover') === id}
-					onclick={() => change({ artworkStyle: id })}><Icon size={22} />{uiText(label)}</button
-				>
-			{/each}
 		</div>
 		{#if field.artworkStyle && field.artworkStyle !== 'cover'}
 			<div class="styles">
@@ -196,9 +193,22 @@
 	</details>
 {/if}
 {#if field.rotary && ['player-volume', 'player-timeline', 'player-seek'].includes(field.id)}
-	<details><summary>{tr('Knob size', 'ノブのサイズ')}<small>{field.iconSize ?? (field.id === 'player-volume' ? 48 : 38)} px</small></summary>
-		<label>{tr('Diameter (px)', '直径（px）')}<input type="number" min="12" max="64"
-			value={field.iconSize ?? (field.id === 'player-volume' ? 48 : 38)} onchange={(e) => change({ iconSize: number(e.currentTarget, 12, 64) })} /></label>
+	{@const diameter = field.knobSize ?? field.iconSize ?? (field.id === 'player-volume' ? 48 : 38)}
+	<details><summary>{tr('Knob size', 'ノブのサイズ')}<small>{field.iconMode === 'fill' ? tr('Fill tile', 'タイルに合わせる') : diameter + ' px'}</small></summary>
+		<div class="styles">
+			<label>{tr('Knob sizing', 'ノブのサイズ指定')}
+				<InlineChoice selected={field.iconMode ?? 'fixed'}>
+					<select value={field.iconMode ?? 'fixed'} onchange={(e) => change({ iconMode: e.currentTarget.value as Section['iconMode'] })}>
+						<option value="fixed">{tr('Fixed size', '固定サイズ')}</option>
+						<option value="fill">{tr('Fill tile', 'タイルに合わせる')}</option>
+					</select>
+				</InlineChoice>
+			</label>
+			{#if field.iconMode !== 'fill'}
+				<label>{tr('Diameter (px)', '直径（px）')}<input type="number" min="12" max="512"
+					value={diameter} onchange={(e) => change({ knobSize: number(e.currentTarget, 12, 512) })} /></label>
+			{/if}
+		</div>
 	</details>
 {/if}
 {#if hasIcon}
@@ -475,6 +485,14 @@
 	.variants button[aria-pressed='true'] {
 		border-color: var(--accent);
 		color: var(--accent);
+	}
+	.artwork-styles button {
+		display: grid;
+		grid-template-rows: 22px 1fr;
+		justify-items: center;
+		align-content: start;
+		align-items: start;
+		padding-top: .55rem;
 	}
 	.variants + .styles {
 		margin-top: 0.5rem;

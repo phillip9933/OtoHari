@@ -75,7 +75,7 @@ test('artwork treatments and individual playback keys survive a portable layout 
 			buttonColor: '#c4cdd1', buttonIconColor: '#202a30' },
 		{ id: 'player-pause', buttonStyle: 'round', buttonHaptics: 'firm' },
 		{ id: 'player-seek', seekStyle: 'fader', faderOpacity: 0 },
-		{ id: 'player-volume', rotary: true }
+		{ id: 'player-volume', rotary: true, knobSize: 140, iconMode: 'fill' }
 	].map(
 		(item, y) => ({ ...item, title: '', preview: true, grid: { x: 0, y, w: 5, h: 1 } }) as Section
 	);
@@ -208,14 +208,17 @@ async function openEditor(page: Page) {
 	await expect(page.getByRole('button', { name: 'Home', exact: true })).toBeVisible();
 	await page.getByRole('button', { name: 'Settings', exact: true }).click();
 	const edit = page.getByRole('button', { name: 'Now Playing layout' }),
-		share = page.getByText('Share player layout', { exact: true }),
+		share = async () => {
+			await page.getByRole('button', {name: 'Layout library'}).click();
+			await page.getByRole('button', {name: 'Export', exact: true}).click();
+		},
 		input = page.getByLabel('Shared layout JSON'),
-		output = page.getByLabel('Current layout JSON'),
+		output = page.getByLabel('Layout JSON', { exact: true }),
 		preview = page.getByRole('button', { name: 'Review imported layout', exact: true }),
 		load = page.getByRole('button', { name: 'Load into editor', exact: true });
 	await edit.click();
 	await expect(page.getByRole('button', { name: 'Save layout file' })).toHaveCount(0);
-	await share.click();
+	await share();
 	return { share, input, output, preview, load };
 }
 
@@ -268,18 +271,20 @@ test('a shared player layout previews first, preserves invalid drafts and saves 
 		await input.fill(exportPlayerStyle(layout));
 		await preview.click();
 		await load.click();
-		await page.getByRole('button', { name: 'Export', exact: true }).click();
+		await share();
 		const draft = importPlayerStyle(await output.inputValue());
 		expect(draft).toEqual(toPlayerGrid(layout));
 	}
 	await importDraft();
 	expect(await page.evaluate((k) => localStorage.getItem(k), key)).toBeNull();
+	await page.getByRole('button', {name:'Done', exact:true}).click();
 	await page.getByRole('button', { name: 'Cancel', exact: true }).click();
 	await page.getByRole('button', { name: 'Now Playing layout', exact: true }).click();
-	await share.click();
+	await share();
 	expect(await output.inputValue()).toBe(original);
 	await importDraft();
-	await page.getByRole('button', { name: 'Save layout', exact: true }).click();
+	await page.getByRole('button', {name:'Done', exact:true}).click();
+	await page.getByRole('button', { name: 'Apply layout', exact: true }).click();
 	const saved = await page.evaluate((k) => localStorage.getItem(k), key);
 	expect(JSON.parse(saved!)).toEqual({
 		version: 3,
@@ -322,7 +327,7 @@ test('layout files round trip offline through review, cancellation and an explic
 	await button('Import').click();
 	await choose(Buffer.from(draft));
 	await load.click();
-	await button('Export').click();
+	await share();
 	const exported = await output.inputValue();
 	const downloading = page.waitForEvent('download');
 	await button('Save layout file').click();
@@ -331,11 +336,12 @@ test('layout files round trip offline through review, cancellation and an explic
 	const bytes = await readFile((await download.path())!);
 	expect(bytes.toString('utf8')).toEqual(exported);
 	expect(importPlayerStyle(exported)).toEqual(toPlayerGrid(layout));
+	await button('Done').click();
 	await button('Cancel').click();
 	expect(await page.evaluate((k) => localStorage.getItem(k), key)).toBeNull();
 
 	await button('Now Playing layout').click();
-	await share.click();
+	await share();
 	await expect(output).toHaveValue(original);
 	await button('Import').click();
 	await choose(bytes);
@@ -345,7 +351,7 @@ test('layout files round trip offline through review, cancellation and an explic
 	).toBeVisible();
 	await load.click();
 	expect(await page.evaluate((k) => localStorage.getItem(k), key)).toBeNull();
-	await button('Save layout').click();
+	await button('Apply layout').click();
 	const saved = await page.evaluate((k) => localStorage.getItem(k), key);
 	expect(JSON.parse(saved!)).toEqual({
 		version: 3,

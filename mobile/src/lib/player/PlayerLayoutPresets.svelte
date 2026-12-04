@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { tr, uiText } from '../i18n';
 	import type { PlayerLayoutTarget, Section } from '../boards/layout';
+	import PlayerStyleTransfer from './PlayerStyleTransfer.svelte';
 	import InlineChoice from '../controls/InlineChoice.svelte';
 	import { defaultGridLayout } from './grid';
 	import { exportPlayerStyle, importPlayerStyle } from './playerStyle';
@@ -10,16 +11,21 @@
 		scope,
 		target,
 		sections,
-		onload,
-		open = $bindable(false)
+		onload
 	}: {
 		scope: string;
 		target: PlayerLayoutTarget;
 		sections: Section[];
 		onload: (items: Section[]) => void;
-		open?: boolean;
 	} = $props();
 	const prefix = $derived('otohari.player.presets.v1.' + scope + '.');
+	const tabs = [
+		['presets', 'Presets'],
+		['export', 'Export'],
+		['import', 'Import']
+	] as const;
+	let tab = $state<'presets' | 'export' | 'import'>('presets');
+	let exportName = $state('');
 	let names = $state<string[]>([]);
 	let name = $state('');
 	let selected = $state('classic');
@@ -103,7 +109,6 @@
 				}
 				onload(tiles);
 			}
-			status = uiText('Layout loaded into the editor. Save the layout to keep it.');
 		} catch {
 			status = tr('Could not load this preset.', 'このプリセットを読み込めませんでした。');
 		}
@@ -127,15 +132,35 @@
 	}
 </script>
 
-<details class="settings-disclosure" data-surface="panel" bind:open>
-	<summary>{tr('Layout presets', 'レイアウトプリセット')}</summary>
-	{#if open}
+<div class="library">
+	<div
+		class="settings-tabs"
+		role="group"
+		aria-label={tr('Layout library actions', 'ライブラリ操作')}
+	>
+		{#each tabs as [id, label] (id)}
+			<button
+				aria-pressed={tab === id}
+				onclick={() => {
+					tab = id;
+					status = '';
+				}}>{uiText(label)}</button
+			>
+		{/each}
+	</div>
+	{#if tab === 'presets'}
+		<p>
+			{tr(
+				'Load a preset to edit it. Apply layout makes your edits active on this screen.',
+				'プリセットを読み込んで編集できます。「レイアウトを適用」でこの画面に反映します。'
+			)}
+		</p>
 		<label
 			>{uiText('Preset')}
 			<InlineChoice {selected} label={uiText('Preset')}>
 				<select bind:value={selected} onchange={() => (status = '')}>
 					<optgroup label={tr('Built in', '標準')}>
-						<option value="classic">{uiText('Classic')}</option>
+						<option value="classic">{tr('Classic (default)', 'クラシック（標準）')}</option>
 						<option value="cassette">{tr('Cassette player', 'カセットプレーヤー')}</option>
 						<option value="turntable">{tr('Record player', 'レコードプレーヤー')}</option>
 					</optgroup>
@@ -146,10 +171,12 @@
 			</InlineChoice>
 		</label>
 		<div class="settings-actions">
-			<button class="secondary" onclick={load}>{tr('Load preset', 'プリセットを読み込む')}</button>
+			<button class="secondary" onclick={load}
+				>{tr('Load into editor', 'エディターに読み込む')}</button
+			>
 			{#if selected.startsWith('saved:')}
 				<button class="text-button" onclick={() => manage(false)}
-					>{tr('Update saved preset', 'プリセットを更新')}</button
+					>{tr('Replace with current edits', '編集中の内容で上書き')}</button
 				>
 				<button class="text-button" onclick={() => manage(true)}
 					>{tr('Remove saved preset', 'プリセットを削除')}</button
@@ -163,13 +190,52 @@
 			/></label
 		>
 		<button class="secondary" disabled={!name.trim()} onclick={save}
-			>{tr('Save as new preset', '新規プリセットとして保存')}</button
+			>{tr('Save a copy', 'コピーを保存')}</button
 		>
 		{#if status}<p role="status">{status}</p>{/if}
+	{:else}
+		{#if tab === 'export'}
+			<label
+				>{tr('Layout to export', 'エクスポートするレイアウト')}
+				<InlineChoice selected={exportName}>
+					<select bind:value={exportName}>
+						<option value="">{tr('Current edits', '編集中の内容')}</option>
+						<optgroup label={tr('Saved layouts', '保存したレイアウト')}>
+							{#each names as title (title)}<option value={title}>{title}</option>{/each}
+						</optgroup>
+					</select>
+				</InlineChoice>
+			</label>
+		{/if}
+		{#key tab + ':' + exportName}
+			<PlayerStyleTransfer
+				{sections}
+				mode={tab}
+				savedKey={exportName ? prefix + exportName : undefined}
+				{onload}
+			/>
+		{/key}
 	{/if}
-</details>
+</div>
 
 <style>
+	.library {
+		padding: 0.35rem 0 0.65rem;
+	}
+	.library p {
+		color: var(--muted);
+	}
+	.library .settings-tabs {
+		display: grid;
+		grid-template-columns: repeat(3, 1fr);
+	}
+	.library .settings-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.4rem;
+		margin-bottom: 1rem;
+	}
+
 	label {
 		display: grid;
 		gap: 0.35rem;

@@ -119,7 +119,7 @@
 	data-part="playback-bar"
 	style:--fader-opacity={style === 'fader' ? (section?.faderOpacity ?? 100) + '%' : undefined}
 >
-	<div class="progress-inputs" class:rotary style:--dial-limit={(section?.iconSize ?? 38) + 'px'}>
+	<div class="progress-inputs" class:rotary style:--dial-limit={section?.iconMode === 'fill' ? '100cqmin' : (section?.knobSize ?? section?.iconSize ?? 38) + 'px'}>
 		{#if rotary}
 			{#key identity}
 				<RotaryControl

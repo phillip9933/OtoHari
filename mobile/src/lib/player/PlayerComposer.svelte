@@ -19,7 +19,7 @@
 	import PlayerItemPicker from './PlayerItemPicker.svelte';
 	import PlayerCellAppearance from './PlayerCellAppearance.svelte';
 	import PlayerLayoutPresets from './PlayerLayoutPresets.svelte';
-	import PlayerStyleTransfer from './PlayerStyleTransfer.svelte';
+
 	import { sampleSession } from './samplePlayer';
 	import {
 		defaultPlayerText,
@@ -33,7 +33,6 @@
 		GRID_COLUMNS,
 		GRID_ROWS,
 		WIDE_PLAYER_QUERY,
-		defaultGridLayout,
 		emptyGridSpace,
 		gridFits,
 		isPlayerGrid,
@@ -71,8 +70,7 @@
 		untrack(() => items.find((s) => s.id === 'player-toggle')?.id ?? items[0]?.id ?? '')
 	);
 	let field = $derived(items.find((s) => s.id === selected));
-	let panel = $state<'edit' | 'pick' | null>(null);
-	let presetsOpen = $state(false);
+	let panel = $state<'edit' | 'pick' | 'library' | null>(null);
 	function loadLayout(itemsToLoad: Section[]) {
 		commit(editablePlayerGrid(itemsToLoad));
 		selected = items[0]?.id ?? '';
@@ -656,28 +654,11 @@
 				: uiText('Grid full · Resize or remove an item to make room.'))}
 	</p>
 	<div class="saves">
-		<button class="text-button" onclick={cancel}>{uiText('Cancel')}</button><button
-			class="primary"
-			onclick={save}
-			aria-label={uiText('Save layout')}><Check size={16} />{uiText('Save layout')}</button
-		>
-	</div>
-	<div class="extras">
-		<button
-			class="text-button"
-			onclick={() => {
-				commit(defaultGridLayout(target));
-				selected = 'player-toggle';
-			}}>{uiText('Restore default layout')}</button
-		>
-		<PlayerLayoutPresets scope={presetScope} {target} sections={draft} bind:open={presetsOpen} onload={loadLayout} />
-		<PlayerStyleTransfer
-			sections={draft}
-			onload={(s) => {
-				loadLayout(s);
-				presetsOpen = true;
-			}}
-		/>
+		<button class="text-button" onclick={cancel}>{uiText('Cancel')}</button>
+		<button class="secondary" onclick={(event) => { anchor = event.currentTarget; panel = 'library'; }}>
+			{tr('Layout library', 'レイアウトライブラリ')}
+		</button>
+		<button class="primary" onclick={save}><Check size={16} />{tr('Apply layout', 'レイアウトを適用')}</button>
 	</div>
 </div>
 
@@ -707,7 +688,7 @@
 			>
 			<div class:edit-head={panel === 'edit'}>
 				<h3 id="grid-panel-title">
-					{panel === 'pick' ? uiText('Add item') : field ? sectionTitle(field) : ''}
+					{panel === 'library' ? tr('Layout library', 'レイアウトライブラリ') : panel === 'pick' ? uiText('Add item') : field ? sectionTitle(field) : ''}
 				</h3>
 				{#if panel === 'edit'}<button class="text-button remove" onclick={remove}>
 						<Trash2 size={16} />{uiText('Remove item')}
@@ -716,7 +697,13 @@
 			</div>
 		</div>
 		<div class="panel-body">
-			{#if panel === 'pick'}
+			{#if panel === 'library'}
+				<PlayerLayoutPresets scope={presetScope} {target} sections={draft} onload={(sections) => {
+					loadLayout(sections);
+					closePanel();
+					message = tr('Loaded into editor. Choose Apply layout to use it.', '読み込みました。「レイアウトを適用」で使用できます。');
+				}} />
+			{:else if panel === 'pick'}
 				<PlayerItemPicker {items} {choose} hasSpace={!!space} />
 			{:else if field}
 				<PlayerCellAppearance {field} change={modify} />
@@ -1061,15 +1048,6 @@
 		font-size: 0.8rem;
 		margin: 0;
 	}
-	.extras {
-		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-		align-items: start;
-		margin-top: 0.55rem;
-		border-top: 1px solid var(--line);
-		padding-top: 0.55rem;
-	}
-	.extras :global(details[open]), .extras :global([data-part=player-layout-sharing]) { grid-column: 1 / -1; }
 	.inspector,
 	.full-preview {
 		box-sizing: border-box;

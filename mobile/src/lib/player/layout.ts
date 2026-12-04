@@ -6,7 +6,7 @@ export const playerWidgets = [
 	{
 		id: 'player-timeline',
 		label: 'Playback position',
-		option: 'Show elapsed and total time',
+		option: '',
 		enabled: true
 	},
 	{
@@ -72,6 +72,7 @@ const bounds = {
 	gap: [0, 32],
 	padding: [0, 32],
 	iconSize: [12, 64],
+	knobSize: [12, 512],
 	faderOpacity: [0, 100],
 	maxLines: [0, 8]
 } as const;

@@ -67,7 +67,7 @@ test('an interrupted player edit reopens for its DN account and server until sav
 	await remove(page);
 	await edit(page);
 	await expect(notice).toBeVisible();
-	await page.getByRole('button', { name: 'Save layout', exact: true }).click();
+	await page.getByRole('button', { name: 'Apply layout', exact: true }).click();
 	await expect(page.getByRole('heading', { name: 'Navigation', exact: true })).toBeVisible();
 	await edit(page);
 	await expect(rows).toHaveCount(initial - 1);
@@ -89,7 +89,7 @@ test('failed layout saves retain the recoverable draft and a newer saved layout 
 			write.call(this, k, v);
 		};
 	}, saved);
-	await page.getByRole('button', { name: 'Save layout', exact: true }).click();
+	await page.getByRole('button', { name: 'Apply layout', exact: true }).click();
 	await expect(page.getByRole('alert')).toContainText('Your edits are still here');
 	await edit(page);
 	await expect(page.getByText('Recovered your unsaved layout.')).toBeVisible();
@@ -138,7 +138,7 @@ test('unavailable draft storage leaves layout editing and explicit Save usable',
 	await expect(page.getByText(/could not keep a recovery copy/)).toHaveCount(0);
 	await remove(page);
 	await expect(page.getByText(/could not keep a recovery copy/)).toBeVisible();
-	await page.getByRole('button', { name: 'Save layout', exact: true }).click();
+	await page.getByRole('button', { name: 'Apply layout', exact: true }).click();
 	await expect(page.getByRole('heading', { name: 'Navigation', exact: true })).toBeVisible();
 	await edit(page);
 	await expect(rows).toHaveCount(initial - 1);
@@ -275,7 +275,7 @@ test('a 0.13.1 draft based on the implicit old default survives the compact foot
 	await expect(
 		sample.locator('[data-section-id=player-menu], [data-section-id=player-tools]')
 	).toHaveCount(0);
-	await page.getByRole('button', { name: 'Save layout', exact: true }).click();
+	await page.getByRole('button', { name: 'Apply layout', exact: true }).click();
 	const result = await page.evaluate(
 		(k) => JSON.parse(localStorage.getItem(k)!).sections as { id: string; title: string }[],
 		saved
@@ -329,7 +329,7 @@ test('an interrupted version 2 edit migrates with its saved grid and reopens at 
 	expect(await page.evaluate((key) => JSON.parse(localStorage.getItem(key)!), saved)).toEqual(
 		original
 	);
-	await page.getByRole('button', { name: 'Save layout', exact: true }).click();
+	await page.getByRole('button', { name: 'Apply layout', exact: true }).click();
 	await expect(page.getByRole('heading', { name: 'Navigation', exact: true })).toBeVisible();
 	const expected = {
 		version: 3,
@@ -341,7 +341,7 @@ test('an interrupted version 2 edit migrates with its saved grid and reopens at 
 	);
 	await edit(page);
 	await expect(page.getByText('Recovered your unsaved layout.')).toHaveCount(0);
-	await page.getByRole('button', { name: 'Save layout', exact: true }).click();
+	await page.getByRole('button', { name: 'Apply layout', exact: true }).click();
 	await expect(page.getByRole('heading', { name: 'Navigation', exact: true })).toBeVisible();
 	expect(await page.evaluate((key) => JSON.parse(localStorage.getItem(key)!), saved)).toEqual(
 		expected
