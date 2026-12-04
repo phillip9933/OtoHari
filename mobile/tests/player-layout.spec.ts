@@ -2864,6 +2864,50 @@ test('a former hardware preset reaches the grid and an explicit cover selection 
 	await expect(key).toBeVisible();
 });
 
+for (const armDesign of ['classic', 'listening-room'] as const) {
+	for (const coverage of ['label', 'full'] as const) {
+		test(armDesign + ' tonearm stays outside the label with ' + coverage + ' artwork', async ({ page }) => {
+			const { defaultGridLayout } = await import('../src/lib/player/grid');
+			const sections = defaultGridLayout();
+			const deckDesign = coverage === 'full' ? 'listening-room' : 'classic';
+			Object.assign(sections.find(s => s.id === 'player-artwork')!, {
+				artworkStyle: 'turntable', recordCoverage: coverage,
+				armDesign: armDesign === 'classic' ? undefined : armDesign,
+				deckDesign: deckDesign === 'classic' ? undefined : deckDesign
+			});
+			await page.addInitScript(({ key, sections }) =>
+				localStorage.setItem(key, JSON.stringify({ version: 3, sections })),
+				{ key: 'dn.mobile.layout.v1.' + JSON.stringify([server, 'alex', 'player']), sections });
+			await fixture(page, songs, true);
+			await play(page);
+			await page.emulateMedia({ reducedMotion: 'reduce' });
+			const live = page.locator('[data-part=now-playing]');
+			const deck = live.locator('.turntable');
+			await expect(deck).toHaveAttribute('data-arm', armDesign);
+			await expect(deck).toHaveAttribute('data-deck', deckDesign);
+			const dial = live.getByRole('slider', { name: 'Playback position' });
+			let lastRadius = Infinity;
+			for (const seconds of [0, 30, 60]) {
+				await dial.fill(String(seconds));
+				await expect(dial).toHaveValue(String(seconds));
+				const radius = await deck.evaluate(el => {
+					const platter = el.querySelector('.platter')!.getBoundingClientRect();
+					const record = el.querySelector<HTMLElement>('.vinyl')!;
+					const head = el.querySelector('.cartridge')!.getBoundingClientRect();
+					const cx = platter.left + platter.width / 2, cy = platter.top + platter.height / 2;
+					// Closest point of the entire cartridge's bounding box to the spindle.
+					const dx = Math.max(head.left - cx, 0, cx - head.right);
+					const dy = Math.max(head.top - cy, 0, cy - head.bottom);
+					return Math.hypot(dx, dy) / (record.offsetWidth / 2);
+				});
+				expect(radius).toBeLessThan(Math.min(1, lastRadius));
+				expect(radius).toBeGreaterThan(0.46);
+				lastRadius = radius;
+			}
+		});
+	}
+}
+
 for (const [style, label, finish] of [
 	['record', 'Record jog wheel', 'silver'],
 	['cassette', 'Cassette deck', 'graphite'],
@@ -2891,6 +2935,11 @@ for (const [style, label, finish] of [
 			}
 			await chooseOption(page.getByRole('combobox', { name: 'Finish', exact: true }), finish);
 			if (style === 'turntable') {
+				for (const name of ['Deck design', 'Tonearm design']) {
+					const control = page.getByRole('combobox', { name });
+					await expect(control).toHaveAttribute('data-value', 'classic');
+					await chooseOption(control, 'listening-room');
+				}
 				const speed = page.getByRole('combobox', { name: 'Record speed' });
 				await expect(speed).toHaveAttribute('data-value', 'lp');
 				await chooseOption(speed, 'single');
@@ -3050,7 +3099,7 @@ for (const [style, label, finish] of [
 			if (style === 'turntable') {
 				await expect(art.locator('.stage')).toHaveCSS('--arm-angle', '9deg');
 				await dial.fill('60');
-				await expect(art.locator('.stage')).toHaveCSS('--arm-angle', '28deg');
+				await expect(art.locator('.stage')).toHaveCSS('--arm-angle', '24deg');
 			}
 			await live.getByRole('button', { name: 'Lyrics', exact: true }).click();
 			await expect(live.getByText('First line', { exact: true })).toBeVisible();

@@ -651,6 +651,8 @@
 						<HardwareArtwork
 							mechanism={section.artworkStyle}
 							finish={section.artworkFinish}
+							deckDesign={section.deckDesign}
+							armDesign={section.armDesign}
 							recordCoverage={section.recordCoverage}
 							spinArtwork={section.spinArtwork}
 							recordSpeed={section.recordSpeed}

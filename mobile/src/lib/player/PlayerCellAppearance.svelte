@@ -159,6 +159,17 @@
 			</div>
 			{#if field.artworkStyle === 'turntable'}
 				<div class="styles">
+					{#each ['deckDesign', 'armDesign'] as key (key)}
+						{@const design = key as 'deckDesign' | 'armDesign'}
+						<label>{design === 'deckDesign' ? tr('Deck design', 'デッキのデザイン') : tr('Tonearm design', 'トーンアームのデザイン')}
+							<InlineChoice selected={field[design] ?? 'classic'}>
+								<select value={field[design] ?? 'classic'} onchange={(e) => change({ [design]: e.currentTarget.value })}>
+									<option value="classic">{tr('Original', 'オリジナル')}</option>
+									<option value="listening-room">{tr('DN Listening Room', 'DN リスニングルーム')}</option>
+								</select>
+							</InlineChoice>
+						</label>
+					{/each}
 					<label>{tr('Record speed', 'レコード回転数')}
 						<InlineChoice selected={field.recordSpeed ?? 'lp'}>
 							<select value={field.recordSpeed ?? 'lp'} onchange={(e) => change({ recordSpeed: e.currentTarget.value as Section['recordSpeed'] })}>
