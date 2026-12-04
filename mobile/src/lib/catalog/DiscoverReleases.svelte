@@ -3,6 +3,7 @@
 	import { tr, uiText } from '../i18n';
 	import type { Session } from '../connection';
 	import type { Preview } from '../boards/display';
+	import CatalogSample from './CatalogSample.svelte';
 	import PreviewItem from '../boards/PreviewItem.svelte';
 	import { errorMessage, type Album } from './catalog';
 	import type { ShelfRelease } from './discoverShelves';
@@ -80,7 +81,8 @@
 			detail={[row.album.release_date, row.secondary_kind, row.reason].filter(Boolean).join(' · ')}
 			coverSeed={album.localId || album.group || album.title}
 			onclick={album.group || album.localId ? () => onopen(album) : undefined}
-		/>
+		>{#snippet actions()}{#if !album.localId && !album.inLibrary && album.artist}
+			<CatalogSample {session} active {album}/>{/if}{/snippet}</PreviewItem>
 	{/each}
 </div>
 {#if error}<p role="alert">{error}</p>{/if}

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { uiText } from '../i18n';
-	import { onDestroy } from 'svelte';
+	import SampleTransport from './SampleTransport.svelte';
+	import { onDestroy, tick } from 'svelte';
 	import { Headphones } from '@lucide/svelte';
 	import { readSmallResponse } from '../readSmallResponse';
 	import { apiAddress, type Session } from '../connection';
@@ -9,7 +10,7 @@
 	let src = $state(''),
 		busy = $state(false),
 		error = $state(''),
-		audio: HTMLAudioElement;
+		audio = $state<HTMLAudioElement>();
 	const controller = new AbortController();
 	async function listen() {
 		if (busy) return;
@@ -35,12 +36,9 @@
 				});
 				controller.signal.throwIfAborted();
 				src = URL.createObjectURL(blob);
-				audio.src = src;
+				await tick();
 			}
-			for (const other of audio.closest('dialog')?.querySelectorAll('audio') ?? []) {
-				if (other !== audio) other.pause();
-			}
-			await audio.play();
+			if (!controller.signal.aborted && !document.hidden) await audio?.play();
 		} catch (e) {
 			if (!controller.signal.aborted) error = errorMessage(e);
 		} finally {
@@ -54,25 +52,24 @@
 	});
 </script>
 
-<button class="text-button" disabled={busy} aria-label={'Preview ' + name} onclick={listen}
-	><Headphones size={16} aria-hidden="true" />{busy
-		? uiText('Loading preview…')
-		: uiText('Preview opening audio')}</button
->
-<audio
-	bind:this={audio}
-	controls
-	hidden={!src}
-	aria-label={'Audio preview of ' + name}
-	onerror={() => {
-		if (src) error = 'This file’s opening audio could not be played.';
-	}}
-></audio>
+{#if !src}<button
+		class="text-button"
+		disabled={busy}
+		aria-label={'Preview ' + name}
+		onclick={listen}
+		><Headphones size={16} aria-hidden="true" />{busy
+			? uiText('Loading preview…')
+			: uiText('Preview opening audio')}</button
+	>
+{:else}<SampleTransport
+		bind:audio
+		{src}
+		title={name}
+		label={'Audio preview of ' + name}
+		onerror={() => {
+			URL.revokeObjectURL(src);
+			src = '';
+			error = 'This file’s opening audio could not be played.';
+		}}
+	/>{/if}
 {#if error}<p role="alert">{error}</p>{/if}
-
-<style>
-	audio {
-		width: 100%;
-		max-width: 28rem;
-	}
-</style>

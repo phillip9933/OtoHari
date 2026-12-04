@@ -21,6 +21,7 @@ export type Album = {
 	artist: string;
 	year?: number | null;
 	localId?: string | null;
+	inLibrary?: boolean;
 	group?: string | null;
 	art?: string;
 	requested?: boolean;

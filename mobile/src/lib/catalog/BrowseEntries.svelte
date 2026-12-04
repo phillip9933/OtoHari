@@ -1,4 +1,5 @@
 <script lang="ts">
+	import CatalogSample from './CatalogSample.svelte';
 	import { tr, uiText } from '../i18n';
 	import { Tags, EllipsisVertical } from '@lucide/svelte';
 	import type { Session } from '../connection';
@@ -284,7 +285,9 @@
 					</button>{:else}<div class="item">{@render face()}</div>{/if}
 				{#if endAction}<div class="more recording-action">
 						{@render endAction(index)}
-					</div>{:else if item.track}
+					</div>{:else if item.album && !item.album.localId && !item.album.inLibrary && item.album.artist}
+					<div class="more"><CatalogSample {session} {active} compact album={item.album}/></div>
+				{:else if item.track}
 					<span class="more"
 						><TrackActions
 							{session}

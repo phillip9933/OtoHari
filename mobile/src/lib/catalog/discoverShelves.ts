@@ -33,6 +33,7 @@ export function shelfAlbum(row: AlbumRef): Album {
 	return {
 		group: row.musicbrainz_id,
 		localId: row.local_id,
+		inLibrary: row.in_library ?? undefined,
 		title: row.title,
 		artist: row.artist_name ?? '',
 		year: row.year,

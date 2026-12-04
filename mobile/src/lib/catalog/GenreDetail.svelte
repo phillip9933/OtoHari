@@ -7,12 +7,14 @@
 	import LibraryRadio from './LibraryRadio.svelte';
 	let {
 		session,
+		active = true,
 		name,
 		onopen,
 		onartist,
 		onplay
 	}: {
 		session: Session;
+		active?: boolean;
 		name: string;
 		onopen: (a: Album) => void;
 		onartist: (a: DiscoverArtistRef) => void;
@@ -55,6 +57,7 @@
 	</p>
 	<button class="secondary" onclick={() => retry++}>{uiText('Try again')}</button>
 {:else if result}{#each result.lists as shelf (shelf.title)}<DiscoverShelf
+			{active}
 			{shelf}
 			{session}
 			{onopen}

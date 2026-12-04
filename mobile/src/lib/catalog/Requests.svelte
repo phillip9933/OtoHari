@@ -1,4 +1,5 @@
 <script lang="ts">
+	import CatalogSample from './CatalogSample.svelte';
 	import { uiText, tr } from '../i18n';
 	import InlineChoice from '../controls/InlineChoice.svelte';
 	import { onMount } from 'svelte';
@@ -44,7 +45,7 @@
 		type Download,
 		type Viewer
 	} from './requestActions';
-	let { session, onopen }: { session: Session; onopen: (a: Album) => void } = $props();
+	let { session, onopen, foreground = true }: { foreground?: boolean; session: Session; onopen: (a: Album) => void } = $props();
 	type View = 'requests' | 'approvals' | 'downloads';
 	let view = $state<View>('requests'),
 		viewer = $state<Viewer | null>(null);
@@ -356,6 +357,10 @@
 					onopen={album ? () => onopen(album) : undefined}
 					onactions={options.length ? () => open(title, options) : undefined}
 				>
+					{#if r.status !== 'imported' && r.artist_name}
+						{#if r.track_title}<CatalogSample {session} active={foreground} compact song={{title:r.track_title, artist:r.artist_name}}/>
+						{:else if r.album_title}<CatalogSample {session} active={foreground} compact album={{title:r.album_title, artist:r.artist_name}}/>{/if}
+					{/if}
 					{#if r.progress != null && r.status === 'downloading'}{@render progress(
 							title,
 							r.progress
