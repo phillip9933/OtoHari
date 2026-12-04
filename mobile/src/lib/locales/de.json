@@ -577,5 +577,13 @@
 	"No listening history yet.": "Du hast noch keinen Hörverlauf.",
 	"Could not load your recap.": "Dein Rückblick konnte nicht geladen werden.",
 	"Your full recap opens after 30 plays across 5 artists in a year.": "Dein vollständiger Rückblick erscheint nach 30 Wiedergaben von mindestens 5 verschiedenen Künstlern in einem Jahr.",
-	"Make the recap draft private before saving it.": "Stelle den Playlist-Entwurf für deinen Rückblick vor dem Speichern auf privat."
+	"Make the recap draft private before saving it.": "Stelle den Playlist-Entwurf für deinen Rückblick vor dem Speichern auf privat.",
+	"Control colors": "Bedienelementfarben",
+	"Hardware finish": "Hardware-Oberfläche",
+	"Follow theme": "Design übernehmen",
+	"Custom": "Benutzerdefiniert",
+	"Knob face": "Knopffläche",
+	"Knob indicator": "Knopfmarkierung",
+	"Slider rail": "Schiebereglerbahn",
+	"Slider indicator": "Schiebereglermarkierung"
 }

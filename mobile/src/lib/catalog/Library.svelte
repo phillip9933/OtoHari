@@ -602,6 +602,7 @@
 	</p>{/if}
 
 <style>
+	.filters .icon-button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
 	.collection-actions {
 		display: flex;
 		flex-wrap: wrap;

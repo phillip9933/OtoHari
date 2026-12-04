@@ -34,6 +34,42 @@
 	}
 </script>
 
+{#snippet colorPalette(key: 'buttonColor' | 'buttonIconColor' | 'controlFaceColor' | 'controlIndicatorColor', label: string)}
+	<fieldset class="palette"><legend>{label}</legend>
+		<div class="swatches">
+			<button type="button" aria-pressed={!field[key]} onclick={() => change({ [key]: undefined })}>{uiText('Auto')}</button>
+			{#each ['#eeeeea', '#bec8cc', '#505c62', '#8f5936', '#cba85f', '#171a1b'] as shade (shade)}
+				<button type="button" class="swatch" style:--shade={shade} aria-label={label + ' ' + shade}
+					aria-pressed={field[key] === shade} onclick={() => change({ [key]: shade })}></button>
+			{/each}
+		</div>
+		<label>{tr('Hex color', 'カラーコード')}<input type="text" aria-label={label}
+			placeholder="#RRGGBB" maxlength="7" value={field[key] ?? ''}
+			oninput={(e) => {
+				const value = e.currentTarget.value.trim();
+				if (!value || /^#[0-9a-f]{6}$/i.test(value)) change({ [key]: value.toLowerCase() || undefined });
+			}} onblur={(e) => { e.currentTarget.value = field[key] ?? ''; }} /></label>
+	</fieldset>
+{/snippet}
+
+{#snippet controlColors()}
+	<div class="styles">
+		<label>{tr('Control colors', 'コントロールの色')}
+			<InlineChoice selected={field.controlColorMode ?? ''}>
+				<select value={field.controlColorMode ?? ''} onchange={(e) => change({ controlColorMode: (e.currentTarget.value || undefined) as Section['controlColorMode'] })}>
+					<option value="">{tr('Hardware finish', 'ハードウェア仕上げ')}</option>
+					<option value="theme">{tr('Follow theme', 'テーマに合わせる')}</option>
+					<option value="custom">{tr('Custom', 'カスタム')}</option>
+				</select>
+			</InlineChoice>
+		</label>
+		{#if field.controlColorMode === 'custom'}
+			{@render colorPalette('controlFaceColor', field.rotary ? tr('Knob face', 'ノブの表面') : tr('Slider rail', 'スライダーのレール'))}
+			{@render colorPalette('controlIndicatorColor', field.rotary ? tr('Knob indicator', 'ノブの目印') : tr('Slider indicator', 'スライダーの目印'))}
+		{/if}
+	</div>
+{/snippet}
+
 {#snippet haptics(label = uiText('Haptic feedback'))}
 	<div class="styles">
 		<label
@@ -180,21 +216,7 @@
 			{#each [{ key: 'buttonColor', label: tr('Button face', 'ボタンの表面') }, { key: 'buttonIconColor', label: tr('Icon color', 'アイコンの色') }] as color (color.key)}
 				{@const key = color.key as 'buttonColor' | 'buttonIconColor'}
 				{#if key !== 'buttonColor' || hasButtonFace}
-					<fieldset class="palette"><legend>{color.label}</legend>
-						<div class="swatches">
-							<button type="button" aria-pressed={!field[key]} onclick={() => change({ [key]: undefined })}>{uiText('Auto')}</button>
-							{#each ['#eeeeea', '#bec8cc', '#505c62', '#8f5936', '#cba85f', '#171a1b'] as shade (shade)}
-								<button type="button" class="swatch" style:--shade={shade} aria-label={color.label + ' ' + shade}
-									aria-pressed={field[key] === shade} onclick={() => change({ [key]: shade })}></button>
-							{/each}
-						</div>
-						<label>{tr('Hex color', 'カラーコード')}<input type="text" aria-label={color.label}
-							placeholder="#RRGGBB" maxlength="7" value={field[key] ?? ''}
-							oninput={(e) => {
-								const value = e.currentTarget.value.trim();
-								if (!value || /^#[0-9a-f]{6}$/i.test(value)) change({ [key]: value.toLowerCase() || undefined });
-							}} onblur={(e) => { e.currentTarget.value = field[key] ?? ''; }} /></label>
-					</fieldset>
+					{@render colorPalette(key, color.label)}
 				{/if}
 			{/each}
 		</div>
@@ -380,6 +402,7 @@
 					/>{uiText(label)}</label
 				>{/each}
 		</div>
+		{@render controlColors()}
 		{#if field.rotary}{@render haptics(tr('Knob click feedback', 'ノブのクリック感'))}{/if}
 	</details>
 {/if}
@@ -396,6 +419,7 @@
 				</InlineChoice>
 			</label>
 		</div>
+		{@render controlColors()}
 		{#if field.rotary}{@render haptics(tr('Knob click feedback', 'ノブのクリック感'))}{/if}
 	</details>
 {/if}

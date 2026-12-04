@@ -422,6 +422,11 @@ test('returning to an album in a scrolling smart playlist reuses its cover with 
 	});
 	await expect(first).toHaveCount(0);
 	await rows.evaluate((grid) => {
+		// A warm row must paint even before its next visibility callback.
+		const observe = IntersectionObserver.prototype.observe;
+		IntersectionObserver.prototype.observe = function (target) {
+			if (!target.matches('[data-part=cover]')) observe.call(this, target);
+		};
 		grid.closest('main')!.scrollTop = 0;
 	});
 	await expect(first.locator('img')).toBeVisible();

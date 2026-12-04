@@ -423,6 +423,32 @@ test('editing a bottom knob brings it above the sheet and toggling its label kee
 	await expect(knob.locator('[data-part=rotary-control]')).toHaveCSS('width', '24px');
 });
 
+test('volume colors preview live on a dial and persist when switching to a slider', async ({ page }) => {
+	const { button, key } = await startComposer(page, [{ ...item('volume', 0, 0, 25, 24), rotary: true }]);
+	const volume = tile(page, 'volume').locator('[data-part=player-volume]');
+	const dialog = await inspect(page, 'Volume');
+	await dialog.locator('summary', { hasText: /^Style$/ }).click();
+	const mode = dialog.getByRole('combobox', { name: 'Control colors' });
+	await chooseOption(mode, 'theme');
+	await volume.evaluate(el => {
+		el.style.setProperty('--text', '#171a1b');
+		el.style.setProperty('--bg', '#ddee22');
+	});
+	await expect(volume.locator('.needle')).toHaveCSS('background-color', 'rgb(221, 238, 34)');
+	await chooseOption(mode, 'custom');
+	await dialog.getByRole('textbox', { name: 'Knob face' }).fill('#242628');
+	await dialog.getByRole('textbox', { name: 'Knob indicator' }).fill('#12ab34');
+	await expect(volume.locator('.knob-face')).toHaveCSS('background-color', 'rgb(36, 38, 40)');
+	await expect(volume.locator('.needle')).toHaveCSS('background-color', 'rgb(18, 171, 52)');
+	await chooseOption(dialog.getByRole('combobox', { name: 'Volume control' }), 'slider');
+	await expect(dialog.getByRole('textbox', { name: 'Slider rail' })).toHaveValue('#242628');
+	await expect(volume.locator('input[type=range]')).toHaveCSS('appearance', 'none');
+	await button('Done').click();
+	await button('Apply layout').click();
+	expect(await page.evaluate(k => JSON.parse(localStorage.getItem(k)!).sections[0], key))
+		.toMatchObject({ rotary: false, controlColorMode: 'custom', controlFaceColor: '#242628', controlIndicatorColor: '#12ab34' });
+});
+
 test('volume knobs switch between a fixed diameter above 64px and filling the tile', async ({ page }) => {
 	const { button, key } = await startComposer(page, [{ ...item('volume', 0, 0, 25, 24), rotary: true }]);
 	const dial = tile(page, 'volume').locator('[data-part=rotary-control]');

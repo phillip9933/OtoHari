@@ -13,6 +13,7 @@
 		ChevronLeft,
 		Disc3,
 		Filter,
+		Heart,
 		Grid2X2,
 		List,
 		ListEnd,
@@ -126,6 +127,7 @@
 	const unit = $derived(category === 'Tracks' ? 'songs' : category.toLowerCase());
 	const searchLabel = $derived(tr('Search ' + category.toLowerCase(), uiText(category) + 'を検索'));
 	let settings = $derived(readBrowsePreferences(session, category));
+	const favoritesDescription = $props.id();
 	let filters = $state<BrowseFilters>(
 		untrack(() => ({
 			q: '',
@@ -733,10 +735,12 @@
 						onclick={() => run('end')}><ListEnd /></button
 					>
 					<button
+						class:favorites-active={filters.favorites}
+						aria-describedby={filters.favorites ? favoritesDescription : undefined}
 						aria-label={uiText('Collection filters')}
 						title={uiText('Collection filters')}
 						aria-expanded={panel === 'filters'}
-						onclick={() => toggle('filters')}><Filter /></button
+						onclick={() => toggle('filters')}><Filter />{#if filters.favorites}<span hidden id={favoritesDescription}>{uiText('Favorites only')}</span><span class="favorite-badge" aria-hidden="true"><Heart fill="currentColor" /></span>{/if}</button
 					>
 				</div>
 			{/if}
@@ -1026,6 +1030,25 @@
 		width: clamp(21px, 6vw, 26px);
 		height: auto;
 	}
+	.action-row .favorites-active {
+		position: relative;
+		background: var(--text);
+		color: var(--bg);
+	}
+	.favorite-badge {
+		position: absolute;
+		right: -2px;
+		bottom: -2px;
+		display: grid;
+		place-items: center;
+		width: 20px;
+		height: 20px;
+		border-radius: 50%;
+		background: var(--accent);
+		color: var(--on-accent);
+		border: 2px solid var(--bg);
+	}
+	.action-row button .favorite-badge :global(svg) { width: 12px; }
 	.action-row button[aria-expanded='true'] {
 		outline: 2px solid var(--text);
 		outline-offset: 2px;
