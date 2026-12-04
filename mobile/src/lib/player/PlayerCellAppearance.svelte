@@ -110,6 +110,22 @@
 					</InlineChoice>
 				</label>
 			</div>
+			{#if field.artworkStyle === 'turntable'}
+				<div class="styles">
+					<label>{tr('Record artwork', 'レコードのアートワーク')}
+						<InlineChoice label={tr('Record artwork', 'レコードのアートワーク')} selected={field.recordCoverage ?? 'label'}>
+							<select value={field.recordCoverage ?? 'label'} onchange={(e) => change({ recordCoverage: e.currentTarget.value as Section['recordCoverage'] })}>
+								<option value="label">{tr('Center label', '中央のラベル')}</option>
+								<option value="full">{tr('Full record', 'レコード全面')}</option>
+							</select>
+						</InlineChoice>
+					</label>
+					<label class="check"><input type="checkbox" checked={field.spinArtwork ?? true}
+						onchange={(e) => change({ spinArtwork: e.currentTarget.checked })} />
+						{tr('Spin artwork with record', 'レコードと一緒に回転')}
+					</label>
+				</div>
+			{/if}
 			{@render haptics()}
 		{/if}
 	</details>

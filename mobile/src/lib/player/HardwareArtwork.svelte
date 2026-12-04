@@ -8,6 +8,8 @@
 	let {
 		mechanism,
 		finish = 'graphite',
+		recordCoverage,
+		spinArtwork,
 		haptics = 'soft',
 		trackKey,
 		playing,
@@ -21,6 +23,8 @@
 	}: {
 		mechanism: Exclude<Section['artworkStyle'], 'cover' | undefined>;
 		finish?: Section['artworkFinish'];
+		recordCoverage?: Section['recordCoverage'];
+		spinArtwork?: boolean;
 		haptics?: Section['buttonHaptics'];
 		trackKey: string;
 		playing: boolean;
@@ -65,7 +69,7 @@
 	{:else if mechanism === 'turntable'}
 		<div class="turntable-assembly">
 			{#key trackKey}
-				<Turntable {playing} {position} {duration} {ontoggle} {children} />
+				<Turntable {recordCoverage} {spinArtwork} {playing} {position} {duration} {ontoggle} {children} />
 			{/key}
 		</div>
 	{:else}

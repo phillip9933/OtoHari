@@ -2829,6 +2829,8 @@ for (const [style, label, finish] of [
 			await page.getByRole('dialog').getByRole('button', { name: label, exact: true }).click();
 			await chooseOption(page.getByRole('combobox', { name: 'Finish' }), finish);
 			if (style === 'turntable') {
+				await chooseOption(page.getByRole('combobox', { name: 'Record artwork' }), 'full');
+				await page.getByLabel('Spin artwork with record').uncheck();
 				await openItemGroup(page, 'Player surface');
 				await chooseOption(page.getByRole('combobox', { name: 'Player finish' }), 'walnut');
 				await page.getByRole('checkbox', { name: 'Artwork behind controls' }).check();
@@ -2921,6 +2923,8 @@ for (const [style, label, finish] of [
 				const volume = live.getByRole('slider', { name: 'Volume' });
 				await volume.fill('68');
 				await expect(volume).toHaveValue('68');
+				await expect(vinyl).toHaveAttribute('data-coverage', 'full');
+				await expect(vinyl).toHaveCSS('animation-name', 'none');
 				await expect(vinyl.locator('img')).toBeVisible();
 				await expect(art.locator('.turntable')).toHaveAttribute('style', /--record-tint: #[a-f0-9]{6}/);
 				const tonearm = art.getByRole('button', { name: 'Pause using tonearm' });
@@ -2929,9 +2933,10 @@ for (const [style, label, finish] of [
 					return parseFloat(getComputedStyle(button).width) > parseFloat(getComputedStyle(face).width);
 				})).toBe(true);
 				await tonearm.tap();
-				await expect(vinyl).toHaveCSS('animation-play-state', 'paused');
+				const grooveMotion = () => vinyl.evaluate((el) => getComputedStyle(el, '::after').animationPlayState);
+				await expect.poll(grooveMotion).toBe('paused');
 				await art.getByRole('button', { name: 'Play using tonearm' }).tap();
-				await expect(vinyl).toHaveCSS('animation-play-state', 'running');
+				await expect.poll(grooveMotion).toBe('running');
 			}
 			if (style !== 'record') {
 				const rotating = art

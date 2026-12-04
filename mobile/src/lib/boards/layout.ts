@@ -31,6 +31,8 @@ export type LayoutTarget = Board | PlayerLayoutTarget;
 export type Section = {
 	hidden?: boolean;
 	artworkStyle?: 'cover' | 'cassette' | 'turntable' | 'record';
+	recordCoverage?: 'label' | 'full';
+	spinArtwork?: boolean;
 	artworkFinish?: 'graphite' | 'silver';
 	artworkBehind?: boolean;
 	playerFinish?: 'theme' | 'graphite' | 'silver' | 'walnut';

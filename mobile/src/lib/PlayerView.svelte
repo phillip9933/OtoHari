@@ -633,6 +633,8 @@
 						<HardwareArtwork
 							mechanism={section.artworkStyle}
 							finish={section.artworkFinish}
+							recordCoverage={section.recordCoverage}
+							spinArtwork={section.spinArtwork}
 							haptics={editor ? 'off' : section.buttonHaptics}
 							{trackKey}
 							playing={$store.playing}
