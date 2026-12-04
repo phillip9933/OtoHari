@@ -503,7 +503,26 @@ test('horizontal swipes on artwork, track titles and the mini-player skip while 
 	const art = now.locator('[data-section-id="player-artwork"] [data-part=cover]');
 	await art.scrollIntoViewIfNeeded();
 	const box = (await art.boundingBox())!;
-	await swipe(touch, box.x + box.width * 0.65, box.y + box.height / 2, -85, 4);
+	const start = { x: box.x + box.width * 0.65, y: box.y + box.height / 2 };
+	await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] });
+	await touch.send('Input.dispatchTouchEvent', {
+		type: 'touchMove', touchPoints: [{ x: start.x - 28, y: start.y }]
+	});
+	const frame = now.locator('.player-frame');
+	await expect(frame).toHaveCSS('transition-duration', '0s');
+	await expect(frame).toHaveCSS('translate', /^-/);
+	await expect(now.getByRole('heading', { name: 'Reflections' })).toBeVisible();
+	await touch.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+	await expect(frame).toHaveCSS('translate', 'none');
+	await expect(now.getByRole('heading', { name: 'Reflections' })).toBeVisible();
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] });
+	await touch.send('Input.dispatchTouchEvent', {
+		type: 'touchMove', touchPoints: [{ x: start.x - 85, y: start.y + 4 }]
+	});
+	await expect(frame).toHaveCSS('translate', 'none');
+	await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+	await page.emulateMedia({ reducedMotion: 'no-preference' });
 	await expect(now.getByText('Overtones', { exact: true }).first()).toBeVisible();
 	const titleBox = (await now.getByRole('button', { name: 'Track details for Overtones' }).boundingBox())!;
 	await swipe(touch, titleBox.x + 45, titleBox.y + titleBox.height / 2, 90, 3);
