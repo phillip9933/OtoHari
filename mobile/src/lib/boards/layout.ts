@@ -28,6 +28,7 @@ import {
 export type Board = 'home' | 'library' | 'discover';
 export type PlayerLayoutTarget = 'player' | 'player-wide';
 export type LayoutTarget = Board | PlayerLayoutTarget;
+export type RecordSpeed = number | 'ludicrous';
 export type TurntableDesign = 'classic' | 'listening-room';
 export type Section = {
 	hidden?: boolean;
@@ -36,7 +37,7 @@ export type Section = {
 	armDesign?: TurntableDesign;
 	recordCoverage?: 'label' | 'full';
 	spinArtwork?: boolean;
-	recordSpeed?: number;
+	recordSpeed?: RecordSpeed;
 	artworkFinish?: 'theme' | 'graphite' | 'silver' | 'walnut';
 	artworkBehind?: boolean;
 	playerFinish?: 'theme' | 'graphite' | 'silver' | 'walnut';

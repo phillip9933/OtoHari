@@ -242,6 +242,7 @@ export function playerOptions(item: Record<string, unknown>, strict = false): Pa
 			options.recordCoverage = value;
 		else if (key === 'recordSpeed' && (value === 'lp' || value === 'single'))
 			options.recordSpeed = value === 'single' ? 45 : defaultRecordRpm;
+		else if (key === 'recordSpeed' && value === 'ludicrous') options.recordSpeed = value;
 		else if (key === 'recordSpeed' && typeof value === 'number' && value >= minRecordRpm && value <= maxRecordRpm)
 			options.recordSpeed = value;
 		else if (key === 'knobStyle' && value === 'listening-room') options.knobStyle = value;
