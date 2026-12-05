@@ -37,7 +37,11 @@ public final class PlaybackInterruptionTest {
     private ServiceConnection connection(CountDownLatch connected) {
         return new ServiceConnection() {
             @Override public void onServiceConnected(ComponentName name, IBinder binder) {
-                playback = ((PlaybackService.LocalBinder) binder).service();
+                try {
+                    assertEquals("androidx.media3.session.IMediaSessionService", binder.getInterfaceDescriptor());
+                } catch (android.os.RemoteException failure) { throw new AssertionError(failure); }
+                playback = PlaybackService.running();
+                assertNotNull(playback);
                 player = (ExoPlayer) playback.output().local;
                 connected.countDown();
             }
@@ -53,7 +57,7 @@ public final class PlaybackInterruptionTest {
         AudioManager.OnAudioFocusChangeListener interruption = focus -> {};
         try (ActivityScenario<MainActivity> activity = ActivityScenario.launch(MainActivity.class)) {
             awaitAppReady(activity);
-            Intent intent = new Intent(app, PlaybackService.class).setAction(PlaybackService.LOCAL_BIND);
+            Intent intent = PlaybackService.bindIntent(app);
             assertTrue(app.bindService(intent, binding, Context.BIND_AUTO_CREATE));
             try {
                 assertTrue("Playback service connected", connected.await(10, TimeUnit.SECONDS));
@@ -130,7 +134,7 @@ public final class PlaybackInterruptionTest {
         }
         try (ActivityScenario<MainActivity> activity = ActivityScenario.launch(MainActivity.class)) {
             awaitAppReady(activity);
-            Intent intent = new Intent(app, PlaybackService.class).setAction(PlaybackService.LOCAL_BIND);
+            Intent intent = PlaybackService.bindIntent(app);
             assertTrue(app.bindService(intent, binding, Context.BIND_AUTO_CREATE));
             try {
                 assertTrue(connected.await(10, TimeUnit.SECONDS));
@@ -191,7 +195,7 @@ public final class PlaybackInterruptionTest {
         ServiceConnection binding = connection(connected);
         try (ActivityScenario<MainActivity> activity = ActivityScenario.launch(MainActivity.class)) {
             awaitAppReady(activity);
-            assertTrue(app.bindService(new Intent(app, PlaybackService.class).setAction(PlaybackService.LOCAL_BIND),
+            assertTrue(app.bindService(PlaybackService.bindIntent(app),
                     binding, Context.BIND_AUTO_CREATE));
             try {
                 assertTrue(connected.await(10, TimeUnit.SECONDS));
@@ -267,7 +271,7 @@ public final class PlaybackInterruptionTest {
         album.getJSONObject(1).put("albumId", "record").put("trackNumber", 2);
         try (ActivityScenario<MainActivity> activity = ActivityScenario.launch(MainActivity.class)) {
             awaitAppReady(activity);
-            assertTrue(app.bindService(new Intent(app, PlaybackService.class).setAction(PlaybackService.LOCAL_BIND),
+            assertTrue(app.bindService(PlaybackService.bindIntent(app),
                     binding, Context.BIND_AUTO_CREATE));
             try {
                 assertTrue(connected.await(10, TimeUnit.SECONDS));
@@ -406,7 +410,7 @@ public final class PlaybackInterruptionTest {
         ServiceConnection binding = connection(connected);
         try (ActivityScenario<MainActivity> activity = ActivityScenario.launch(MainActivity.class)) {
             awaitAppReady(activity);
-            Intent intent = new Intent(app, PlaybackService.class).setAction(PlaybackService.LOCAL_BIND);
+            Intent intent = PlaybackService.bindIntent(app);
             assertTrue(app.bindService(intent, binding, Context.BIND_AUTO_CREATE));
             try {
                 assertTrue(connected.await(10, TimeUnit.SECONDS));
@@ -566,7 +570,7 @@ public final class PlaybackInterruptionTest {
         try (ActivityScenario<MainActivity> activity = ActivityScenario.launch(MainActivity.class)) {
             awaitAppReady(activity);
             assertTrue(
-                    app.bindService(new Intent(app, PlaybackService.class).setAction(PlaybackService.LOCAL_BIND),
+                    app.bindService(PlaybackService.bindIntent(app),
                             binding, Context.BIND_AUTO_CREATE));
             try {
                 assertTrue(connected.await(10, TimeUnit.SECONDS));
@@ -643,7 +647,7 @@ public final class PlaybackInterruptionTest {
         try (ActivityScenario<MainActivity> activity = ActivityScenario.launch(MainActivity.class)) {
             awaitAppReady(activity);
             assertTrue(
-                    app.bindService(new Intent(app, PlaybackService.class).setAction(PlaybackService.LOCAL_BIND),
+                    app.bindService(PlaybackService.bindIntent(app),
                             binding, Context.BIND_AUTO_CREATE));
             try {
                 assertTrue(connected.await(10, TimeUnit.SECONDS));
@@ -654,7 +658,34 @@ public final class PlaybackInterruptionTest {
                         playback.setQueue(
                                 address, "timer-fixture", "A", replacement, 0, null, null, null, 0, false);
                         assertTrue(playback.snapshot().optBoolean("hasPreviousQueue"));
+
+                        java.lang.reflect.Field previous = PlaybackService.class.getDeclaredField("previousQueue");
+                        previous.setAccessible(true);
+                        org.json.JSONObject saved = (org.json.JSONObject) previous.get(playback);
+                        org.json.JSONObject invalid = new org.json.JSONObject(saved.toString()).put("index", -1);
+                        previous.set(playback, invalid);
+                        java.lang.reflect.Field problem = PlaybackService.class.getDeclaredField("radioProblem");
+                        problem.setAccessible(true);
+                        playback.command("setSleepMinutes", 15, -1);
+                        problem.set(playback, "Fixture autoplay status");
+                        long generation = playback.carGeneration();
+                        Object timer = playback.snapshot().get("sleepTimer");
+                        assertNotEquals(org.json.JSONObject.NULL, timer);
+
+                        assertThrows(IllegalArgumentException.class, () ->
+                                playback.command("restorePreviousQueue", 0, -1));
+                        assertEquals(generation, playback.carGeneration());
+                        assertSame(invalid, previous.get(playback));
+                        assertEquals("Fixture autoplay status", playback.snapshot().optString("autoplayProblem"));
+                        assertNotEquals(org.json.JSONObject.NULL, playback.snapshot().get("sleepTimer"));
+                        assertEquals(1, player.getMediaItemCount());
+                        assertEquals("Occurrence 0", player.getCurrentMediaItem().mediaMetadata.title);
+                        assertFalse(player.getPlayWhenReady());
+
+                        previous.set(playback, saved);
                         playback.command("restorePreviousQueue", 0, -1);
+                        assertFalse(playback.snapshot().has("autoplayProblem"));
+                        assertEquals(org.json.JSONObject.NULL, playback.snapshot().get("sleepTimer"));
                         assertEquals("s0", player.getCurrentMediaItem().mediaId);
                         assertEquals(2, player.getCurrentMediaItemIndex());
                         assertEquals(3500, player.getCurrentPosition());
@@ -663,7 +694,7 @@ public final class PlaybackInterruptionTest {
                         playback.setQueue(
                                 address, "timer-fixture", "B", replacement, 0, null, null, null, 0, false);
                         assertFalse(playback.snapshot().optBoolean("hasPreviousQueue"));
-                    } catch (org.json.JSONException error) {
+                    } catch (org.json.JSONException | ReflectiveOperationException error) {
                         throw new AssertionError(error);
                     }
                 });
@@ -709,7 +740,7 @@ public final class PlaybackInterruptionTest {
             ServiceConnection binding = connection(connected);
             try (ActivityScenario<MainActivity> activity = ActivityScenario.launch(MainActivity.class)) {
                 awaitAppReady(activity);
-                assertTrue(app.bindService(new Intent(app, PlaybackService.class).setAction(PlaybackService.LOCAL_BIND),
+                assertTrue(app.bindService(PlaybackService.bindIntent(app),
                         binding, Context.BIND_AUTO_CREATE));
                 try {
                     assertTrue(connected.await(10, TimeUnit.SECONDS));

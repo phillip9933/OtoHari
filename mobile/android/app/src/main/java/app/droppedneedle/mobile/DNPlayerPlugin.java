@@ -41,7 +41,7 @@ public final class DNPlayerPlugin extends Plugin {
 
     private final ServiceConnection connection = new ServiceConnection() {
         @Override public void onServiceConnected(ComponentName name, IBinder binder) {
-            service = ((PlaybackService.LocalBinder) binder).service();
+            service = PlaybackService.running();
             flush();
         }
         @Override public void onServiceDisconnected(ComponentName name) { service = null; }
@@ -79,7 +79,7 @@ public final class DNPlayerPlugin extends Plugin {
             if (service != null) { run.run(); return; }
             waiting.add(run);
             if (!bound) {
-                Intent intent = new Intent(getContext(), PlaybackService.class).setAction(PlaybackService.LOCAL_BIND);
+                Intent intent = PlaybackService.bindIntent(getContext());
                 bound = getContext().bindService(intent, connection, Context.BIND_AUTO_CREATE);
                 if (!bound) flush();
             }

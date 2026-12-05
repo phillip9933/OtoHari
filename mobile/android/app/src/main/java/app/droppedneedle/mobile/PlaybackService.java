@@ -12,9 +12,7 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.media.AudioManager;
-import android.os.Binder;
 import android.os.Build;
-import android.os.IBinder;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -63,10 +61,14 @@ import org.json.JSONObject;
 
 @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 public final class PlaybackService extends MediaLibraryService {
-    static final String LOCAL_BIND = "app.droppedneedle.mobile.LOCAL_PLAYER";
-    final class LocalBinder extends Binder {
-        PlaybackService service() { return PlaybackService.this; }
+    // The UI holds a normal Media3 binding and accesses the instance on the main thread.
+    private static PlaybackService running;
+
+    static Intent bindIntent(Context context) {
+        return new Intent(context, PlaybackService.class).setAction(MediaLibraryService.SERVICE_INTERFACE);
     }
+
+    @Nullable static PlaybackService running() { return running; }
 
     static final class Access implements OfflineDataSource.Library {
         final String artworkScope, artworkAuthority;
@@ -106,7 +108,6 @@ public final class PlaybackService extends MediaLibraryService {
         }
     }
 
-    private final LocalBinder binder = new LocalBinder();
     private volatile Access access;
     private RoutedPlayer player;
     private MediaLibrarySession session;
@@ -453,11 +454,7 @@ public final class PlaybackService extends MediaLibraryService {
                 .setBitmapLoader(new PlaybackArtwork(() -> access, http))
                 .build();
         addSession(session);
-    }
-
-    @Nullable @Override public IBinder onBind(@Nullable Intent intent) {
-        if (intent != null && LOCAL_BIND.equals(intent.getAction())) return binder;
-        return super.onBind(intent);
+        running = this;
     }
 
     @Override public int onStartCommand(@Nullable Intent intent, int flags, int startId) {
@@ -892,8 +889,12 @@ public final class PlaybackService extends MediaLibraryService {
                 account.token, account.offline);
     }
 
-    private MediaSession.MediaItemsWithStartPosition restoreArchive(Access next, JSONObject record, boolean headset)
-            throws JSONException {
+    private record QueueRestore(ArrayList<MediaItem> tracks, int index, long position, int repeat,
+                                String revision, LibraryWindow window, JSONArray extras,
+                                JSONArray shuffleOrder, JSONArray upNext, JSONArray heard,
+                                JSONObject previous, boolean playing) {}
+
+    private QueueRestore checkArchive(Access next, JSONObject record, boolean headset) throws JSONException {
         if (record.has("userId") && !java.util.Objects.equals(next.userId, record.optString("userId")))
             throw new JSONException("Invalid saved queue owner.");
         JSArray queue = new JSArray(record.getJSONArray("tracks").toString());
@@ -908,21 +909,29 @@ public final class PlaybackService extends MediaLibraryService {
         try { window = LibraryWindow.parse(record.optJSONObject("continuation"),
                 checked.size() - (extras == null ? 0 : extras.length())); }
         catch (JSONException badCursor) { window = null; }
-        if (headset && (next.offline.offlineOnly() || StreamProfiles.active(this) == StreamProfiles.Path.OFFLINE)
-                && !next.offline.hasSavedAudio(checked.get(index).localConfiguration.uri.toString()))
+        if (headset && (next.offline == null ||
+                (next.offline.offlineOnly() || StreamProfiles.active(this) == StreamProfiles.Path.OFFLINE)
+                        && !next.offline.hasSavedAudio(checked.get(index).localConfiguration.uri.toString())))
             throw new IllegalArgumentException("The current song is unavailable offline.");
-        remember(next, checked);
+        JSONArray savedHeard = record.optJSONArray("heard");
+        return new QueueRestore(checked, index, position, repeat, savedRevision, window, extras,
+                record.optJSONArray("shuffleOrder"), record.optJSONArray("upNext"),
+                savedHeard == null ? new JSONArray() : savedHeard, record.optJSONObject("previousQueue"),
+                record.optBoolean("playing"));
+    }
+
+    private MediaSession.MediaItemsWithStartPosition restoreArchive(Access next, QueueRestore restored) {
+        remember(next, restored.tracks());
         attach(next);
-        pager.attach(window, next.base, next.apiPath, next.token);
-        setRepeat(repeat);
-        order.restore(checked,record.optJSONArray("shuffleOrder"));
-        order.restorePending(checked, index, record.optJSONArray("upNext"));
-        order.restoreExtras(checked, window == null ? null : extras);
-        heard = record.optJSONArray("heard");
-        if (heard == null) heard = new org.json.JSONArray();
-        previousQueue = record.optJSONObject("previousQueue");
-        revision = savedRevision;
-        return new MediaSession.MediaItemsWithStartPosition(checked, index, position);
+        pager.attach(restored.window(), next.base, next.apiPath, next.token);
+        setRepeat(restored.repeat());
+        order.restore(restored.tracks(), restored.shuffleOrder());
+        order.restorePending(restored.tracks(), restored.index(), restored.upNext());
+        order.restoreExtras(restored.tracks(), restored.window() == null ? null : restored.extras());
+        heard = restored.heard();
+        previousQueue = restored.previous();
+        revision = restored.revision();
+        return new MediaSession.MediaItemsWithStartPosition(restored.tracks(), restored.index(), restored.position());
     }
     void restoreCarQueue() {
         if (access != null || restoringCarQueue || headsetPlay != null || car.isSelecting()
@@ -935,7 +944,7 @@ public final class PlaybackService extends MediaLibraryService {
                     || player.getMediaItemCount() != 0 || owner == null || record == null) return;
             try {
                 Access next = new Access(this, owner.server.toString(), owner.token, owner.userId);
-                MediaSession.MediaItemsWithStartPosition restored = restoreArchive(next, record, true);
+                MediaSession.MediaItemsWithStartPosition restored = restoreArchive(next, checkArchive(next, record, true));
                 player.setPausedQueue(restored.mediaItems, restored.startIndex, restored.startPositionMs);
             } catch (JSONException | IllegalArgumentException unavailable) {
                 Log.w("DNPlayback", "The saved queue is unavailable for the car session.");
@@ -956,7 +965,8 @@ public final class PlaybackService extends MediaLibraryService {
                 if (owner == null || record == null || !HeadsetAccount.unlocked(this) || player.getMediaItemCount() != 0)
                     throw new IllegalArgumentException("No eligible playback session.");
                 Access next = new Access(this, owner.server.toString(), owner.token, owner.userId);
-                result.set(restoreArchive(next, record, true));
+                QueueRestore restored = checkArchive(next, record, true);
+                if (!result.isCancelled()) result.set(restoreArchive(next, restored));
             } catch (JSONException | IllegalArgumentException unavailable) {
                 result.setException(new IllegalStateException("No eligible playback session."));
                 if (player.getMediaItemCount() == 0) player.pause();
@@ -995,19 +1005,18 @@ public final class PlaybackService extends MediaLibraryService {
         }
         saved.load(SavedQueue.key(next.base.toString(), next.token), record -> {
             if (version != generation) { superseded.run(); return; }
-            // A headset request can arrive while this signed-in restore is reading the old archive.
-            // Resolve it before another account's paused queue is placed on the player.
+            // The signed-in restore takes precedence over a pending headset request.
             cancelHeadset();
             if (record != null) {
                 try {
+                    QueueRestore checked = checkArchive(next, record, false);
                     player.pause();
-                    MediaSession.MediaItemsWithStartPosition restored = restoreArchive(next, record, false);
+                    MediaSession.MediaItemsWithStartPosition restored = restoreArchive(next, checked);
                     player.setPausedQueue(restored.mediaItems, restored.startIndex, restored.startPositionMs);
                     // An older queue gets its verified owner only through a normal signed-in app restore.
                     if (!record.has("userId") && next.userId != null) save(true);
                     // Preparing a paused restoration would fetch audio before the listener presses play.
                 } catch (JSONException | IllegalArgumentException e) {
-                    command("clear", -1, -1);
                     Log.w("DNPlayback", "The saved queue could not be restored.");
                 }
             }
@@ -1182,21 +1191,28 @@ public final class PlaybackService extends MediaLibraryService {
     private void restorePrevious() {
         if (access == null || previousQueue == null)
             return;
-        JSONObject current = archive(true), old = previousQueue;
+        QueueRestore checked;
+        try {
+            checked = checkArchive(access, previousQueue, false);
+        } catch (JSONException | IllegalArgumentException failure) {
+            throw new IllegalArgumentException("The previous queue could not be restored.", failure);
+        }
+        JSONObject current = archive(true);
+        generation++;
+        cancelHeadset();
+        cancelRadio();
         changingWindow = true;
         try {
-            MediaSession.MediaItemsWithStartPosition next = restoreArchive(access, old, false);
+            MediaSession.MediaItemsWithStartPosition next = restoreArchive(access, checked);
             previousQueue = current;
             sleep.cancel();
             player.pause();
             player.stop();
             player.setMediaItems(next.mediaItems, next.startIndex, next.startPositionMs);
-            if (old.optBoolean("playing")) {
+            if (checked.playing()) {
                 player.prepare();
                 player.play();
             }
-        } catch (JSONException failure) {
-            throw new IllegalArgumentException("The previous queue could not be restored.", failure);
         } finally {
             changingWindow = false;
         }
@@ -1208,6 +1224,7 @@ public final class PlaybackService extends MediaLibraryService {
 
     CompletableFuture<Boolean> command(String action, double value, int to) {
         CompletableFuture<Boolean> persisted = CompletableFuture.completedFuture(true);
+        if ("restorePreviousQueue".equals(action)) { restorePrevious(); return persisted; }
         cancelHeadset();
         sleep.check();
         int count = player.getMediaItemCount();
@@ -1224,7 +1241,6 @@ public final class PlaybackService extends MediaLibraryService {
             action = "toggle";
         }
         cancelRadio();
-        if ("restorePreviousQueue".equals(action)) { generation++; restorePrevious(); return persisted; }
         if ("clear".equals(action) || ("remove".equals(action) && count == 1 && item == 0)) {
             generation++;
             revision = null;
@@ -1555,6 +1571,7 @@ public final class PlaybackService extends MediaLibraryService {
     }
 
     @Override public void onDestroy() {
+        if (running == this) running = null;
         readAhead.close();
         if (connectivity != null) connectivity.unregisterNetworkCallback(playbackConnectivity);
         connectivity = null;
