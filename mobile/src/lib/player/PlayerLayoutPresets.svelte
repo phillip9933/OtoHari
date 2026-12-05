@@ -21,11 +21,13 @@
 	const prefix = $derived('otohari.player.presets.v1.' + scope + '.');
 	const tabs = [
 		['presets', 'Presets'],
+		['share', 'Share with QR code'],
 		['export', 'Export'],
 		['import', 'Import']
 	] as const;
-	let tab = $state<'presets' | 'export' | 'import'>('presets');
+	let tab = $state<(typeof tabs)[number][0]>('presets');
 	let exportName = $state('');
+	let shareName = $state('');
 	let names = $state<string[]>([]);
 	let name = $state('');
 	let selected = $state('classic');
@@ -142,6 +144,9 @@
 			<button
 				aria-pressed={tab === id}
 				onclick={() => {
+					if (id === 'share' && tab === 'presets') {
+						shareName = selected.startsWith('saved:') ? selected.slice(6) : '';
+					}
 					tab = id;
 					status = '';
 				}}>{uiText(label)}</button
@@ -194,11 +199,15 @@
 		>
 		{#if status}<p role="status">{status}</p>{/if}
 	{:else}
-		{#if tab === 'export'}
+		{@const sourceName = tab === 'share' ? shareName : exportName}
+		{#if tab !== 'import'}
 			<label
-				>{tr('Layout to export', 'エクスポートするレイアウト')}
-				<InlineChoice selected={exportName}>
-					<select bind:value={exportName}>
+				>{tab === 'share' ? uiText('Layout to share') : tr('Layout to export', 'エクスポートするレイアウト')}
+				<InlineChoice selected={sourceName}>
+					<select value={sourceName} onchange={(event) => {
+						if (tab === 'share') shareName = event.currentTarget.value;
+						else exportName = event.currentTarget.value;
+					}}>
 						<option value="">{tr('Current edits', '編集中の内容')}</option>
 						<optgroup label={tr('Saved layouts', '保存したレイアウト')}>
 							{#each names as title (title)}<option value={title}>{title}</option>{/each}
@@ -207,11 +216,11 @@
 				</InlineChoice>
 			</label>
 		{/if}
-		{#key tab + ':' + exportName}
+		{#key tab + ':' + sourceName}
 			<PlayerStyleTransfer
 				{sections}
 				mode={tab}
-				savedKey={exportName ? prefix + exportName : undefined}
+				savedKey={sourceName ? prefix + sourceName : undefined}
 				{onload}
 			/>
 		{/key}
@@ -227,7 +236,7 @@
 	}
 	.library .settings-tabs {
 		display: grid;
-		grid-template-columns: repeat(3, 1fr);
+		grid-template-columns: repeat(2, minmax(0, 1fr));
 	}
 	.library .settings-actions {
 		display: flex;
