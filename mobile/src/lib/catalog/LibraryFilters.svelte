@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { Heart } from '@lucide/svelte';
+	import BrowseRuleEditor from './BrowseRuleEditor.svelte';
+
 	import { uiText } from '../i18n';
 	import InlineChoice from '../controls/InlineChoice.svelte';
 	import { getJson, type Session } from '../connection';
@@ -77,11 +78,6 @@
 
 <div class="filters" role="group" aria-label={uiText('Collection filters')}>
 	<LibraryAvailability value={availability} onchange={chooseAvailability} />
-	{#if category === 'Tracks' || category === 'Albums' || category === 'Artists'}<button
-			class="secondary favorites-filter"
-			aria-pressed={filters.favorites}
-			onclick={() => change({ favorites: !filters.favorites })}><Heart size={18} fill={filters.favorites ? 'currentColor' : 'none'} />{uiText('Favorites only')}</button
-		>{/if}
 	{#if category === 'Tracks' || category === 'Albums'}
 		<details
 			ontoggle={(e) => {
@@ -150,14 +146,17 @@
 			</div>
 		</details>
 	{/if}
+	{#key filters.smart}<BrowseRuleEditor
+			{category}
+			value={filters.smart}
+			apply={(smart) => change({ smart })}
+		/>{/key}
 	{#if onsave}<button class="text-button" onclick={onsave}
 			>{uiText('Save filters as section')}</button
 		>{/if}
 </div>
 
 <style>
-	.favorites-filter { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; }
-	.favorites-filter[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
 	.filters,
 	.fields {
 		display: grid;

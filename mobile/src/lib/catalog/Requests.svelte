@@ -1,5 +1,6 @@
 <script lang="ts">
 	import CatalogSample from './CatalogSample.svelte';
+	import AppliedFilters from './AppliedFilters.svelte';
 	import { uiText, tr } from '../i18n';
 	import InlineChoice from '../controls/InlineChoice.svelte';
 	import { onMount } from 'svelte';
@@ -12,7 +13,6 @@
 	import RequestRecord from './RequestRecord.svelte';
 	import PlayerSheet from '../player/PlayerSheet.svelte';
 	import {
-		Check,
 		ChevronRight,
 		ExternalLink,
 		Eye,
@@ -70,6 +70,14 @@
 	let watchesOpen = $state(false);
 	let historyStatus = $state(''),
 		historySort = $state('');
+	const statusNames: Record<string, string> = {
+		imported: 'Imported',
+		incomplete: 'Incomplete',
+		failed: 'Failed',
+		cancelled: 'Cancelled',
+		rejected: 'Rejected',
+		reimportable: 'Can reimport'
+	};
 	let historyTotal = $state(0);
 	let shown = $state<Record<string, number>>({});
 	const downloadSections = $derived(downloadGroups(tasks));
@@ -410,10 +418,7 @@
 					<summary
 						><ListFilter size={18} aria-hidden="true" /><span
 							>{uiText('Filter and sort history')}</span
-						>{#if historyStatus || historySort}<Check
-								size={15}
-								aria-label={uiText('Filters applied')}
-							/>{/if}</summary
+						></summary
 					>
 					<div>
 						<label
@@ -425,16 +430,12 @@
 										updateHistory();
 									}}
 								>
-									<option value="">{uiText('All statuses')}</option><option value="imported"
-										>{uiText('Imported')}</option
-									><option value="incomplete">{uiText('Incomplete')}</option><option value="failed"
-										>{uiText('Failed')}</option
-									><option value="cancelled">{uiText('Cancelled')}</option><option value="rejected"
-										>{uiText('Rejected')}</option
-									>
-									{#if viewer?.role === 'admin'}<option value="reimportable"
-											>{uiText('Can reimport')}</option
-										>{/if}
+									<option value="">{uiText('All statuses')}</option
+									>{#each Object.entries(statusNames) as [status, label] (status)}
+										{#if status !== 'reimportable' || viewer?.role === 'admin'}<option
+												value={status}>{uiText(label)}</option
+											>{/if}
+									{/each}
 								</select></InlineChoice
 							></label
 						>
@@ -455,6 +456,12 @@
 						>
 					</div>
 				</details>
+				<AppliedFilters
+					labels={[
+						historyStatus && uiText(statusNames[historyStatus]),
+						historySort && uiText(historySort === 'oldest' ? 'Oldest first' : 'By status')
+					].filter(Boolean)}
+				/>
 				{#if history.length}{@render rows(history, 'history')}
 				{:else if !busy && !error}<p>
 						{historyStatus

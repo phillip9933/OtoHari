@@ -34,6 +34,8 @@
 	import Albums from './Albums.svelte';
 	import { prepareLibraryQueue, queueSizeCheck } from './libraryQueue';
 	import { prepareLibraryPlayback } from '../player/libraryWindow';
+	import AppliedFilters from './AppliedFilters.svelte';
+	import { ratingFormatLabels } from './browseRules';
 	import TrackList from './TrackList.svelte';
 	import { trackDuration } from './TrackRow.svelte';
 	const selectable = useLibrarySelection();
@@ -408,6 +410,12 @@
 			><Heart size={18} fill={favorites ? 'currentColor' : 'none'} /></button
 		>
 	</div>
+	<AppliedFilters
+		labels={[
+			...(favorites ? [uiText('Favorites only')] : []),
+			...ratingFormatLabels({ rating, ratingMode, formats, formatMode })
+		]}
+	/>
 	{#if kind !== 'artists'}
 		<details
 			class="advanced"
@@ -415,11 +423,7 @@
 				if (event.currentTarget.open && !formatRequest) formatRequest = 1;
 			}}
 		>
-			<summary
-				>{uiText('Rating and format')}{#if rating || formats.length}<span>
-						{uiText('· Filters applied')}</span
-					>{/if}</summary
-			>
+			<summary>{uiText('Rating and format')}</summary>
 			<div class="advanced-body">
 				<div class="rating">
 					<label
@@ -638,9 +642,7 @@
 		font-weight: 600;
 		cursor: pointer;
 	}
-	.advanced summary span {
-		font-weight: 400;
-	}
+
 	.advanced-body {
 		display: grid;
 		gap: 0.7rem;

@@ -1,8 +1,10 @@
+import type { BrowseRules } from './browseRules';
 import type { LibraryFilter } from '../boards/filteredSections';
 import type { PlayerTrack } from '../player';
 
 export type BrowseFilters = Omit<LibraryFilter, 'kind' | 'query'> & {
 	q: string;
+	smart?: BrowseRules;
 	order: 'asc' | 'desc';
 };
 export function requestFilters(f: BrowseFilters) {
