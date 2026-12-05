@@ -1,4 +1,4 @@
-import { uiText, tr } from '../i18n';
+import { uiText } from '../i18n';
 import type { BrowseItem, Category } from './libraryBrowse';
 import { foldSearchText, type BrowseFilters } from './trackFilters';
 import { availabilityLabels, type Availability } from '../offline/library';
@@ -22,7 +22,7 @@ const operators = {
 } as const;
 type Operator = keyof typeof operators;
 export type BrowseRule = { field: Field; op: Operator; value: string };
-export type BrowseRules = { match: 'all' | 'any'; rules: BrowseRule[] };
+export type BrowseRules = { match: 'all' | 'any'; rules: (BrowseRule | BrowseRules)[] };
 
 export const categoryFields: Record<Category, Field[]> = {
 	Tracks: ['title', 'artist', 'album', 'genre', 'year'],
@@ -37,8 +37,10 @@ export const numericField = (field: Field) => ['year', 'tracks', 'albums'].inclu
 export function ruleOperators(field: Field): Operator[] {
 	return numericField(field) ? ['is', 'atLeast', 'atMost'] : ['contains', 'is', 'isNot'];
 }
-export function matchesBrowseRules(item: BrowseItem, group: BrowseRules) {
-	function matches({ field, op, value }: BrowseRule) {
+export function matchesBrowseRules(item: BrowseItem, group: BrowseRules): boolean {
+	function matches(node: BrowseRule | BrowseRules): boolean {
+		if ('rules' in node) return matchesBrowseRules(item, node);
+		const { field, op, value } = node;
 		let actual: number | string | null | undefined;
 		switch (field) {
 			case 'title':
@@ -107,13 +109,20 @@ export function appliedBrowseLabels(f: BrowseFilters, availability: Availability
 		availability !== 'all' ? uiText(availabilityLabels[availability]) : '',
 		...ratingFormatLabels(f),
 		f.q.trim() ? uiText('Search') + ' “' + f.q.trim() + '”' : '',
-		rules?.rules
-			.map((r) => {
-				if (!numericField(r.field))
-					return fieldLabel(r.field) + ' ' + operatorLabel(r.op) + ' “' + r.value + '”';
-				const comparison = r.op === 'atLeast' ? '≥' : r.op === 'atMost' ? '≤' : '=';
-				return [fieldLabel(r.field), comparison, r.value].join(' ');
-			})
-			.join(rules.match === 'all' ? tr(' AND ', ' かつ ') : tr(' OR ', ' または '))
+		rules && browseRuleLabel(rules)
 	].filter((s): s is string => !!s);
+}
+
+export function browseRuleLabel(node: BrowseRule | BrowseRules): string {
+	if ('rules' in node)
+		return node.rules
+			.map((child) => {
+				const label = browseRuleLabel(child);
+				return 'rules' in child && child.rules.length > 1 ? '(' + label + ')' : label;
+			})
+			.join(' ' + uiText(node.match === 'all' ? 'AND' : 'OR') + ' ');
+	if (!numericField(node.field))
+		return fieldLabel(node.field) + ' ' + operatorLabel(node.op) + ' “' + node.value + '”';
+	const comparison = node.op === 'atLeast' ? '≥' : node.op === 'atMost' ? '≤' : '=';
+	return [fieldLabel(node.field), comparison, node.value].join(' ');
 }

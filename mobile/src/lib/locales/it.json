@@ -591,6 +591,8 @@
 	"Smart filters": "Filtri intelligenti",
 	"Remove rule": "Rimuovi regola",
 	"Match rules": "Combina regole",
+	"AND": "E",
+	"OR": "O",
 	"Match all of these": "Tutte le regole",
 	"Match any of these": "Almeno una regola",
 	"Field": "Campo",
@@ -612,5 +614,11 @@
 	"With": "Con",
 	"Without": "Senza",
 	"star": "stella",
-	"stars": "stelle"
+	"stars": "stelle",
+	"Filter options": "Opzioni filtro",
+	"More filters": "Altri filtri",
+	"Rule group": "Gruppo di regole",
+	"Remove group": "Rimuovi gruppo",
+	"Edit rule": "Modifica regola",
+	"Formats": "Formati"
 }

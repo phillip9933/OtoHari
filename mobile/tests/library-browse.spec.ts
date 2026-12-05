@@ -96,7 +96,7 @@ test('browse a library artist, open their album and keep a favorite across views
 	await page.getByRole('button', { name: 'Back to Library', exact: true }).click();
 	await page.getByRole('button', { name: 'Browse Albums', exact: true }).click();
 	await page.getByRole('button', { name: 'Collection filters' }).click();
-	await page.getByRole('button', { name: 'Favorites only' }).click();
+	await page.getByRole('switch', { name: 'Favorites only' }).check();
 	await expect(page.getByRole('button', { name: /Return Trip/ })).toBeVisible();
 	expect(favorite).toBe(true);
 });
@@ -179,9 +179,9 @@ test('rating and format filters preserve the server cursor and stay off previews
 	await expect(page.getByRole('button', { name: /Overture/ })).toBeVisible();
 	expect(formatReads).toBe(0);
 	await page.getByRole('button', { name: 'Collection filters' }).click();
-	await page.getByText('Rating and format', { exact: true }).click();
+	await page.getByRole('button', { name: '4 stars', exact: true }).click();
+	await page.getByRole('button', { name: 'More filters', exact: true }).click();
 	await page.getByRole('button', { name: 'Retry formats' }).click();
-	await chooseOption(page.getByLabel('Your rating'), '4');
 	await page.getByRole('checkbox', { name: 'FLAC' }).check();
 	await expect(page.getByRole('button', { name: /Session/ })).toBeVisible();
 	await page.getByRole('button', { name: 'More albums' }).click();
@@ -192,26 +192,25 @@ test('rating and format filters preserve the server cursor and stay off previews
 				u.includes('after=continue-4-flac') && u.includes('rating=4') && u.includes('formats=flac')
 		)
 	).toBe(true);
-	await page.getByRole('button', { name: 'Clear rating and format' }).click();
+	await page.getByRole('button', { name: 'Clear filters' }).click();
 	await expect(page.getByRole('button', { name: /Overture/ })).toBeVisible();
 	await page.getByRole('button', { name: 'Back to Library' }).click();
 	await page.getByRole('button', { name: 'Browse Tracks' }).click();
 	await page.getByRole('button', { name: 'Collection filters' }).click();
-	await page.getByText('Rating and format', { exact: true }).click();
+	await page.getByRole('button', { name: 'More filters', exact: true }).click();
 	await expect(page.getByRole('checkbox', { name: 'FLAC' })).toHaveCount(0);
 	await page.getByRole('checkbox', { name: 'ALAC' }).check();
 	await page.getByRole('checkbox', { name: 'WAV' }).check();
 	await chooseOption(page.getByLabel('Selected formats'), 'without');
-	await chooseOption(page.getByLabel('Your rating'), '2');
-	await chooseOption(page.getByLabel('Rating range'), 'at_most');
+	await page.getByRole('button', { name: 'Filter options', exact: true }).click();
+	await page.getByRole('button', { name: '2 stars', exact: true }).click();
+	await page.getByRole('button', { name: 'At most', exact: true }).click();
 	await expect(page.getByRole('button', { name: 'Play Open air', exact: true })).toBeVisible();
 	await page.getByRole('button', { name: 'Collection filters' }).click();
 	const applied = page.getByRole('list', { name: 'Filters applied' });
 	await expect(applied.getByText('At most 2 stars')).toBeVisible();
 	await expect(applied.getByText('Without ALAC, WAV')).toBeVisible();
-	await page.getByRole('button', { name: 'Collection filters' }).click();
-	await page.getByText('Rating and format', { exact: true }).click();
-	await page.getByRole('button', { name: 'Clear rating and format' }).click();
+	await page.getByRole('button', { name: 'Clear filters' }).click();
 	await expect(page.getByRole('button', { name: 'Play Silent lake', exact: true })).toBeVisible();
 	expect(lookups.at(-1)).not.toMatch(/formats=|rating=|after=/);
 });
@@ -244,6 +243,8 @@ test('quick filters and smart rules stay visible and match tracks beyond the fir
 					),
 					contentType: 'audio/wav'
 				});
+			case '/library/stats':
+				return send({ format_breakdown: { flac: 3 } });
 			case '/library/tracks':
 				return send(
 					url.searchParams.has('after')
@@ -264,34 +265,64 @@ test('quick filters and smart rules stay visible and match tracks beyond the fir
 	const button = (name: string) => page.getByRole('button', { name, exact: true });
 	await button('Library').click();
 	await button('Browse Tracks').click();
-	await button('Favorites only').click();
+	await button('Collection filters').click();
+	await page.screenshot({ path: test.info().outputPath('filter-options.png') });
+	await page.getByRole('switch', { name: 'Favorites only' }).check();
 	const summary = page.getByRole('list', { name: 'Filters applied' });
 	await expect(summary.getByText('Favorites only')).toBeVisible();
-	await button('4 stars & up').click();
+	await button('4 stars').click();
 	await expect(summary.getByText('At least 4 stars')).toBeVisible();
 	await button('Clear filters').click();
 	await expect(summary).toHaveCount(0);
-	await button('Collection filters').click();
 	const group = page.getByRole('group', { name: 'Smart filters' });
 	const fields = group.getByRole('combobox', { name: 'Field', exact: true });
-	const conditions = group.getByRole('combobox', { name: 'Condition', exact: true });
+	const conditions = group.getByRole('combobox', {
+		name: 'Condition',
+		exact: true
+	});
 	await button('Add rule').click();
 	await chooseOption(fields.nth(0), 'artist');
 	await group.getByLabel('Value', { exact: true }).nth(0).fill('sol');
 	await button('Add rule').click();
-	await chooseOption(fields.nth(1), 'year');
-	await chooseOption(conditions.nth(1), 'atLeast');
-	await group.getByLabel('Value', { exact: true }).nth(1).fill('2000');
+	await chooseOption(fields, 'year');
+	await chooseOption(conditions, 'atLeast');
+	await group.getByLabel('Value', { exact: true }).fill('2000');
 	await group.getByRole('button', { name: 'Apply', exact: true }).click();
 	await button('Collection filters').click();
 	await expect(button('Play Daybreak')).toBeVisible();
 	await expect(button('Play Northern Sky')).toHaveCount(0);
 	await expect(button('Play Homebound')).toHaveCount(0);
 	await expect(summary).toContainText('Artist contains “sol” AND Release year ≥ 2000');
-	await page.screenshot({ path: test.info().outputPath('active-smart-filters.png') });
+	await page.screenshot({
+		path: test.info().outputPath('active-smart-filters.png')
+	});
 	await button('Collection filters').click();
-	await chooseOption(group.getByRole('combobox', { name: 'Match rules' }), 'any');
-	await page.screenshot({ path: test.info().outputPath('smart-rule-editor.png') });
+	// Extend the all group with an alternative artist-or-name subgroup.
+	await button('Add group').click();
+	const nested = group.getByRole('group', { name: 'Rule group', exact: true });
+	await nested.getByLabel('Value', { exact: true }).fill('No match');
+	await nested.getByRole('button', { name: 'Add rule', exact: true }).click();
+	await chooseOption(nested.getByRole('combobox', { name: 'Field', exact: true }), 'artist');
+	await nested.getByLabel('Value', { exact: true }).fill('sol');
+	await button('More filters').click();
+	await button('Filter options').click();
+	await expect(nested.getByLabel('Value', { exact: true })).toHaveValue('sol');
+	await expect(nested.getByRole('button', { name: 'Match any of these' })).toHaveAttribute(
+		'aria-pressed',
+		'true'
+	);
+	await page.screenshot({
+		path: test.info().outputPath('smart-rule-editor.png')
+	});
+	await group.getByRole('button', { name: 'Apply', exact: true }).click();
+	await expect(summary).toContainText('AND (Name contains “No match” OR Artist contains “sol”)');
+	await expect(button('Play Northern Sky')).toHaveCount(0);
+	await expect(button('Play Daybreak')).toBeVisible();
+	await nested.getByRole('button', { name: 'Match all of these' }).click();
+	await group.getByRole('button', { name: 'Apply', exact: true }).click();
+	await expect(button('Play Daybreak')).toHaveCount(0);
+	await nested.getByRole('button', { name: 'Remove group' }).click();
+	await group.getByRole('button', { name: 'Match any of these' }).click();
 	await group.getByRole('button', { name: 'Apply', exact: true }).click();
 	await expect(button('Play Northern Sky')).toBeVisible();
 	await expect(button('Play Homebound')).toBeVisible();

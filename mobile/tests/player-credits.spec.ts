@@ -220,6 +220,7 @@ for (const ambiguous of [false, true])
 			const { reads, audio } = await fixture(page);
 			await seedDevice(page, ambiguous);
 			await button(page, 'Collection filters').click();
+			await button(page, 'More filters').click();
 			await chooseOption(page.getByLabel('Availability', { exact: true }), 'offline');
 			await button(page, 'Play Saved opener').click();
 			await expect(button(page, 'Open album Old record')).toBeVisible();
