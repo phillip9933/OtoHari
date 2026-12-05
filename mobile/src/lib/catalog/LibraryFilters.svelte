@@ -1,14 +1,14 @@
 <script lang="ts">
-	import { Heart, Star, SlidersHorizontal, ArrowLeft } from '@lucide/svelte';
+	import { Heart, Star } from '@lucide/svelte';
 	import BrowseRuleEditor from './BrowseRuleEditor.svelte';
 
 	import { uiText } from '../i18n';
-	import InlineChoice from '../controls/InlineChoice.svelte';
+	import { editableBrowseRules, splitBrowseRules, type BrowseRules } from './browseRules';
 	import { getJson, type Session } from '../connection';
 	import { errorMessage, path } from './catalog';
 	import type { Category, BrowseFilters } from './libraryBrowse';
 	import type { Availability } from '../offline/library';
-	import LibraryAvailability from './LibraryAvailability.svelte';
+
 	import type { components } from '../../../../frontend/src/lib/api/v3/openapi';
 	type S = components['schemas'];
 	let {
@@ -33,7 +33,12 @@
 		onsave?: () => void;
 	} = $props();
 	const ratingModes = ['at_least', 'at_most'] as const;
-	let more = $state(false);
+	const rules = $derived(editableBrowseRules(filters, availability));
+	function applyRules(draft?: BrowseRules) {
+		const { availability: scope, ...next } = splitBrowseRules(draft);
+		change(next);
+		if (scope !== availability) chooseAvailability(scope);
+	}
 	const rated = $derived(category === 'Tracks' || category === 'Albums');
 	let options = $state<string[]>([]),
 		error = $state(''),
@@ -81,49 +86,7 @@
 </script>
 
 <div class="filters" data-surface="panel" role="group" aria-label={uiText('Collection filters')}>
-	<div class="options" hidden={!more}>
-		<button class="text-button more" onclick={() => (more = false)}
-			><ArrowLeft size={17} />{uiText('Filter options')}</button
-		>
-		<h3>{uiText('More filters')}</h3>
-		<LibraryAvailability value={availability} onchange={chooseAvailability} />
-		{#if rated}
-			<div class="fields">
-				<strong>{uiText('Formats')}</strong>
-				{#if error}<p role="alert">{error}</p>
-					<button class="secondary" onclick={() => attempt++}>{uiText('Retry formats')}</button>
-				{:else if opening}<small>{uiText('Loading formats…')}</small
-					>{:else}{#each options as format (format)}<label class="check"
-							><input
-								type="checkbox"
-								checked={filters.formats.includes(format)}
-								onchange={(e) =>
-									change({
-										formats: e.currentTarget.checked
-											? [...filters.formats, format]
-											: filters.formats.filter((x) => x !== format)
-									})}
-							/>{format.toUpperCase()}</label
-						>{/each}{/if}
-				<label
-					>{uiText('Selected formats')}<InlineChoice selected={filters.formatMode}
-						><select
-							value={filters.formatMode}
-							onchange={(e) =>
-								change({ formatMode: e.currentTarget.value as BrowseFilters['formatMode'] })}
-							><option value="with">{uiText('With')}</option><option value="without"
-								>{uiText('Without')}</option
-							></select
-						></InlineChoice
-					></label
-				>
-			</div>
-		{/if}
-		{#if onsave}<button class="text-button more" onclick={onsave}
-				>{uiText('Save filters as section')}</button
-			>{/if}
-	</div>
-	<div class="options" hidden={more}>
+	<div class="options">
 		<h3>{uiText('Filter options')}</h3>
 		{#if rated || category === 'Artists'}
 			<label class="favorite"
@@ -165,28 +128,29 @@
 				{/if}
 			</div>
 		{/if}
-		{#key filters.smart}<BrowseRuleEditor
+		{#key JSON.stringify(rules)}<BrowseRuleEditor
 				{category}
-				value={filters.smart}
-				apply={(smart) => change({ smart })}
+				value={rules}
+				apply={applyRules}
+				formats={options}
+				formatError={error}
+				loadingFormats={opening}
+				loadFormats={() => {
+					if (!attempt || error) attempt++;
+				}}
 			/>{/key}
-		<button
-			class="text-button more"
-			onclick={() => {
-				more = true;
-				attempt++;
-			}}><SlidersHorizontal size={17} />{uiText('More filters')}</button
-		>
+		{#if onsave}<button class="text-button more" onclick={onsave}
+				>{uiText('Save filters as section')}</button
+			>{/if}
 	</div>
 </div>
 
 <style>
-	.options:not([hidden]) {
+	.options {
 		display: grid;
 		gap: 0.55rem;
 	}
-	.filters,
-	.fields {
+	.filters {
 		display: grid;
 		gap: 0.5rem;
 	}
@@ -286,11 +250,5 @@
 		display: grid;
 		min-width: 0;
 		gap: 0.2rem;
-	}
-	.check {
-		display: flex;
-		align-items: center;
-		min-height: 44px;
-		gap: 0.5rem;
 	}
 </style>

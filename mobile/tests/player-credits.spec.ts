@@ -211,6 +211,26 @@ async function seedDevice(page: Page, ambiguous: boolean) {
 	);
 }
 
+test('available offline can be combined with a catalog rule using any or all', async ({ page }) => {
+	await fixture(page);
+	await seedDevice(page, false);
+	await button(page, 'Collection filters').click();
+	await button(page, 'Add rule').click();
+	await chooseOption(page.getByLabel('Field', { exact: true }), 'availability');
+	await button(page, 'Add rule').click();
+	await chooseOption(page.getByLabel('Condition', { exact: true }), 'is');
+	await page.getByLabel('Value', { exact: true }).fill('Track 0');
+	await button(page, 'Match any of these').click();
+	await button(page, 'Apply').click();
+	await expect(button(page, 'Play Track 9')).toBeVisible();
+	await expect(button(page, 'Play Track 0')).toBeVisible();
+	await expect(button(page, 'Play Track 1')).toHaveCount(0);
+	await button(page, 'Match all of these').click();
+	await button(page, 'Apply').click();
+	await expect(button(page, 'Play Track 9')).toHaveCount(0);
+	await expect(button(page, 'Play Track 0')).toHaveCount(0);
+});
+
 for (const ambiguous of [false, true])
 	test(
 		'saved-only legacy credits ' +
@@ -220,8 +240,9 @@ for (const ambiguous of [false, true])
 			const { reads, audio } = await fixture(page);
 			await seedDevice(page, ambiguous);
 			await button(page, 'Collection filters').click();
-			await button(page, 'More filters').click();
-			await chooseOption(page.getByLabel('Availability', { exact: true }), 'offline');
+			await button(page, 'Add rule').click();
+			await chooseOption(page.getByLabel('Field', { exact: true }), 'availability');
+			await button(page, 'Apply').click();
 			await button(page, 'Play Saved opener').click();
 			await expect(button(page, 'Open album Old record')).toBeVisible();
 			const before = reads.filter((p) => p.startsWith('/library/'));

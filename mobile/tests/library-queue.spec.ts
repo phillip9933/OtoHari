@@ -89,8 +89,10 @@ for (const shuffle of [false, true]) {
 			await button(page, 'Collection filters').click();
 			await page.getByRole('switch', { name: 'Favorites only' }).check();
 			await button(page, '4 stars').click();
-			await button(page, 'More filters').click();
-			await page.getByRole('checkbox', { name: 'FLAC' }).check();
+			await button(page, 'Add rule').click();
+			await chooseOption(page.getByLabel('Field', { exact: true }), 'format');
+			await chooseOption(page.getByLabel('Audio format', { exact: true }), 'flac');
+			await button(page, 'Apply').click();
 			await button(page, shuffle ? 'Shuffle all' : 'Play all').click();
 			await expect.poll(() => played[0]).toBe('One');
 			expect(calls).toEqual(['first', 'opaque-seeded-cursor']);

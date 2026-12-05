@@ -1,8 +1,9 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { Plus, X, Pencil, FolderPlus } from '@lucide/svelte';
+	import { Plus, X, Pencil } from '@lucide/svelte';
 	import InlineChoice from '../controls/InlineChoice.svelte';
 	import { uiText } from '../i18n';
+	import { availabilityLabels, type Availability } from '../offline/library';
 	import type { Category } from './libraryBrowse';
 	import {
 		browseRuleLabel,
@@ -16,9 +17,21 @@
 	} from './browseRules';
 	let {
 		category,
+		formats,
+		loadingFormats,
+		formatError,
+		loadFormats,
 		value,
 		apply
-	}: { category: Category; value?: BrowseRules; apply: (rules?: BrowseRules) => void } = $props();
+	}: {
+		category: Category;
+		formats: string[];
+		loadingFormats: boolean;
+		formatError: string;
+		loadFormats: () => void;
+		value?: BrowseRules;
+		apply: (rules?: BrowseRules) => void;
+	} = $props();
 	let draft = $state<BrowseRules>(
 		untrack(() => (value ? $state.snapshot(value) : { match: 'all', rules: [] }))
 	);
@@ -41,17 +54,18 @@
 		group.rules.push(rule);
 		editing = group.rules[group.rules.length - 1] as BrowseRule;
 	}
-	function addGroup(parent: BrowseRules) {
-		parent.rules.push({ match: 'any', rules: [] });
-		addRule(parent.rules[parent.rules.length - 1] as BrowseRules);
-	}
 	function setField(rule: BrowseRule, field: BrowseRule['field']) {
-		Object.assign(rule, { field, op: ruleOperators(field)[0], value: '' });
+		Object.assign(rule, {
+			field,
+			op: ruleOperators(field)[0],
+			value: field === 'availability' ? 'offline' : ''
+		});
+		if (field === 'format') loadFormats();
 	}
 </script>
 
-{#snippet ruleGroup(group: BrowseRules, depth: number)}
-	{#if group.rules.length > 1 || depth > 0}
+{#snippet ruleGroup(group: BrowseRules)}
+	{#if group.rules.length > 0}
 		<div class="settings-tabs" role="group" aria-label={uiText('Match rules')}>
 			{#each matchModes as mode (mode)}
 				<button aria-pressed={group.match === mode} onclick={() => (group.match = mode)}>
@@ -61,9 +75,7 @@
 		</div>
 	{/if}
 	{#each group.rules as node, i (node)}
-		{#if i > 0}<small class="join"
-				>{uiText(group.match === 'all' ? 'AND' : 'OR')}</small
-			>{/if}
+		{#if i > 0}<small class="join">{uiText(group.match === 'all' ? 'AND' : 'OR')}</small>{/if}
 		{#if 'rules' in node}
 			<div class="nested" role="group" aria-label={uiText('Rule group')}>
 				<div class="group-heading">
@@ -74,7 +86,7 @@
 						onclick={() => group.rules.splice(i, 1)}><X size={16} /></button
 					>
 				</div>
-				{@render ruleGroup(node, depth + 1)}
+				{@render ruleGroup(node)}
 			</div>
 		{:else}
 			{@const rule = node}
@@ -92,26 +104,58 @@
 							</select></InlineChoice
 						></label
 					>
-					<label
-						>{uiText('Condition')}<InlineChoice selected={rule.op}
-							><select bind:value={rule.op}>
-								{#each ruleOperators(rule.field) as op (op)}<option value={op}
-										>{operatorLabel(op)}</option
-									>{/each}
-							</select></InlineChoice
-						></label
-					>
-					<label
-						>{uiText('Value')}<input
-							bind:value={rule.value}
-							maxlength="150"
-							inputmode={numericField(rule.field) ? 'numeric' : 'text'}
-						/></label
-					>
+					{#if rule.field !== 'availability'}<label
+							>{uiText('Condition')}<InlineChoice selected={rule.op}
+								><select bind:value={rule.op}>
+									{#each ruleOperators(rule.field) as op (op)}<option value={op}
+											>{operatorLabel(op)}</option
+										>{/each}
+								</select></InlineChoice
+							></label
+						>
+					{/if}
+					{#if rule.field === 'availability'}
+						<label
+							>{uiText('Availability')}<InlineChoice selected={rule.value}
+								><select bind:value={rule.value}>
+									{#each Object.keys(availabilityLabels).filter((k) => k !== 'all') as key (key)}<option
+											value={key}>{uiText(availabilityLabels[key as Availability])}</option
+										>{/each}
+								</select></InlineChoice
+							></label
+						>
+					{:else if rule.field === 'format'}
+						<label
+							>{uiText('Audio format')}<InlineChoice selected={rule.value}
+								><select bind:value={rule.value}>
+									<option value="">{uiText('Select')}</option>
+									{#each [...new Set( [...formats, ...(rule.value ? [rule.value] : [])] )] as format (format)}<option
+											value={format}>{format.toUpperCase()}</option
+										>{/each}
+								</select></InlineChoice
+							></label
+						>
+						{#if formatError}<p role="alert">{formatError}</p>
+							<button class="secondary" onclick={loadFormats}>{uiText('Retry formats')}</button>
+						{:else if loadingFormats}<small>{uiText('Loading formats…')}</small>
+						{:else if !formats.length}<small>{uiText('No audio formats found.')}</small>{/if}
+					{:else}<label
+							>{uiText('Value')}<input
+								bind:value={rule.value}
+								maxlength="150"
+								inputmode={numericField(rule.field) ? 'numeric' : 'text'}
+							/></label
+						>{/if}
 				</div>
 			{/if}
 			<div class="rule-row">
-				{#if editing !== rule}<button class="edit-rule" onclick={() => (editing = rule)}>
+				{#if editing !== rule}<button
+						class="edit-rule"
+						onclick={() => {
+							editing = rule;
+							if (rule.field === 'format') loadFormats();
+						}}
+					>
 						<span>{rule.value.trim() ? browseRuleLabel(rule) : uiText('Edit rule')}</span><Pencil
 							size={16}
 						/>
@@ -130,15 +174,12 @@
 		<button class="secondary" onclick={() => addRule(group)}
 			><Plus size={17} />{uiText('Add rule')}</button
 		>
-		{#if depth < 7}<button class="text-button" onclick={() => addGroup(group)}
-				><FolderPlus size={17} />{uiText('Add group')}</button
-			>{/if}
 	</div>
 {/snippet}
 
 <section aria-label={uiText('Smart filters')} role="group">
 	<h3>{uiText('Smart filters')}</h3>
-	{@render ruleGroup(draft, 0)}
+	{@render ruleGroup(draft)}
 	{#if dirty}<button
 			class="primary apply"
 			disabled={!valid}
