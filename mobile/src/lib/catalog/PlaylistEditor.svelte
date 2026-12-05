@@ -5,7 +5,7 @@
 	import type { Session } from '../connection';
 	import { libraryFilter, sorts } from '../boards/filteredSections';
 	import { ChevronRight, Plus, ListFilter } from '@lucide/svelte';
-	import { saveDnSmartPlaylist, deleteDnSmartPlaylist, dnSmartPlaylists, type DnSmartPlaylist } from './dnSmartPlaylists';
+	import { dnRatingRule, deviceRatingRule, saveDnSmartPlaylist, deleteDnSmartPlaylist, dnSmartPlaylists, type DnSmartPlaylist } from './dnSmartPlaylists';
 	import { createPlaylist, type Playlist } from './playlists';
 	import PlaylistDialog from './PlaylistDialog.svelte';
 	import PlaylistRuleEditor from './PlaylistRuleEditor.svelte';
@@ -37,7 +37,7 @@
 	let dnAvailable = $state(false), minRating = $state(untrack(() => dnInitial?.min_rating ?? 4));
 	$effect(() => {
 		dnAvailable = false;
-		if (initial || dnInitial || disconnected) return;
+		if (dnInitial || disconnected) return;
 		const job = new AbortController();
 		void dnSmartPlaylists(session, job.signal).then(lists => { if (!job.signal.aborted) dnAvailable = lists !== null; }).catch(() => {});
 		return () => job.abort();
@@ -166,6 +166,7 @@
 		}
 		if (screen === 'rule') screen = existing ? 'overview' : 'fields';
 		else if (screen === 'delete' && dnInitial) screen = 'dn';
+		else if (screen === 'dn' && !dnInitial) screen = 'overview';
 		else if (screen === 'fields' || screen === 'delete') screen = 'overview';
 		else if ((screen === 'overview' || screen === 'dn') && !initial && !dnInitial) screen = 'start';
 		else onclose();
@@ -192,8 +193,8 @@
 		busy = true;
 		error = '';
 		try {
-			if (screen === 'delete' && dnInitial) await deleteDnSmartPlaylist(session, dnInitial.id);
-			else if (screen === 'dn') await saveDnSmartPlaylist(session, name, minRating, dnInitial?.id);
+			if (screen === 'delete' && dnInitial) await deleteDnSmartPlaylist(session, dnInitial);
+			else if (screen === 'dn') await saveDnSmartPlaylist(session, name, minRating, dnInitial);
 			else await writeSmartPlaylist(session, screen === 'delete' ? null : currentRule(), initial);
 			oncreated();
 		} catch (e) {
@@ -204,6 +205,19 @@
 		} finally {
 			busy = false;
 		}
+	}
+	const threshold = $derived(dnRatingRule(rules));
+	const canShare = $derived((threshold !== undefined || (!initial && !rules.rules.length)) &&
+		sort === 'title' && order === 'asc' && limit === maxSmartTracks);
+	function scope(next: string) {
+		if (next === 'account' && canShare) {
+			minRating = threshold ?? 4;
+			screen = 'dn';
+		} else if (next === 'device') {
+			if (!initial) rules = deviceRatingRule(minRating);
+			screen = 'overview';
+		}
+		clearPreview();
 	}
 	let validLimit = $derived(
 		limit !== undefined && Number.isInteger(limit) && limit >= 1 && limit <= maxSmartTracks
@@ -241,6 +255,24 @@
 		disabled={busy || !name.trim() || !validLimit || !!pendingGroup}
 		onclick={submit}>{uiText('Save')}</button
 	>
+{/snippet}
+{#snippet location()}
+	{#if dnInitial}
+		<small>{uiText('Saved to your DN account')}</small>
+	{:else if dnAvailable}
+		<label>{uiText('Save to')}<InlineChoice selected={screen === 'dn' ? 'account' : 'device'}>
+			<select value={screen === 'dn' ? 'account' : 'device'} onchange={(e) => scope(e.currentTarget.value)}>
+				<option value="device">{uiText('This device')}</option>
+				<option value="account" disabled={!canShare}>{uiText('My DN account')}</option>
+			</select>
+		</InlineChoice></label>
+		{#if screen === 'dn'}
+			<small>{uiText('Private to your account. Changes appear on the web and your other devices.')}</small>
+			{#if initial}<small>{uiText('Creates a shared copy. The original stays on this device.')}</small>{/if}
+		{:else if !canShare}
+			<small>{uiText('DN supports one minimum rating, with default ordering and no custom limit.')}</small>
+		{/if}
+	{/if}
 {/snippet}
 {#key screen}
 	<PlaylistDialog
@@ -294,15 +326,13 @@
 							></span
 						></button
 					>
-					{#if dnAvailable}<button class="secondary" type="button" disabled={busy} onclick={() => { screen = 'dn'; error = ''; }}>
-						<ListFilter size={21} /><span>{uiText('DN rating playlist')}<small>{uiText('Available on devices connected to your DN account.')}</small></span>
-					</button>{/if}
 				</div>
 				<button class="text-button" type="button" disabled={busy} onclick={onclose}
 					>{uiText('Cancel')}</button
 				>
 			</form>
 		{:else if screen === 'dn'}
+			{@render location()}
 			<label>{uiText('Playlist name')}<input bind:value={name} disabled={busy} /></label>
 			<label>{uiText('Minimum rating')}<InlineChoice selected={String(minRating)}><select bind:value={minRating}>
 				{#each [1, 2, 3, 4, 5] as n}<option value={n}>{n} ★</option>{/each}
@@ -347,6 +377,7 @@
 				remove={existing ? () => removeItem(existing!) : undefined}
 			/>
 		{:else if screen === 'overview'}
+			{@render location()}
 			<label
 				>{uiText('Playlist name')}<input
 					bind:value={name}

@@ -18,19 +18,34 @@
 		admin ? (['home', 'discover', 'sidebar'] as const) : (['home', 'discover'] as const)
 	);
 	const rows = $derived(data?.pages[page] ?? []);
+	let read: AbortController | undefined;
 	async function load() {
+		if (busy) return;
+		const request = new AbortController();
+		read = request;
 		busy = true;
 		error = '';
 		try {
-			data = await getVisibility(session);
+			const latest = await getVisibility(session, request.signal);
+			if (!request.signal.aborted && !Object.keys(changes).length) data = latest;
 		} catch (e) {
-			error = errorMessage(e);
+			if (!request.signal.aborted) error = errorMessage(e);
 		} finally {
 			busy = false;
 		}
 	}
 	onMount(() => {
 		void load();
+		const refresh = () => {
+			if (!document.hidden && navigator.onLine && !Object.keys(changes).length) void load();
+		};
+		document.addEventListener('visibilitychange', refresh);
+		window.addEventListener('online', refresh);
+		return () => {
+			read?.abort();
+			document.removeEventListener('visibilitychange', refresh);
+			window.removeEventListener('online', refresh);
+		};
 	});
 	function toggle(row: S['SectionPrefItem']) {
 		const next = { ...changes };

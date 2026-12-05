@@ -3,7 +3,8 @@ import { DnError, getJson, mutateJson, postJson, type Session } from '../connect
 import { validLocalFileId } from '../offline/tracks';
 import type { PlayerTrack } from '../player';
 import { localSong } from './catalog';
-import { maxSmartTracks } from './smartRules';
+import { uiText } from '../i18n';
+import { maxSmartTracks, type RuleGroup } from './smartRules';
 
 type Track = components['schemas']['TrackView'];
 export interface DnSmartPlaylist {
@@ -12,6 +13,19 @@ export interface DnSmartPlaylist {
 	min_rating: number;
 }
 const endpoint = '/api/v3/smart-playlists';
+
+// DN 3.4 can round-trip one inclusive threshold. Keep unsupported rule trees intact.
+export function dnRatingRule(rules: RuleGroup): number | undefined {
+	if (rules.rules.length !== 1) return;
+	const rule = rules.rules[0];
+	if (!('field' in rule) || rule.field !== 'rating' || typeof rule.value !== 'number') return;
+	if (rule.op !== 'atLeast' && !(rule.op === 'is' && rule.value === 5)) return;
+	if (Number.isInteger(rule.value) && rule.value >= 1 && rule.value <= 5) return rule.value;
+}
+
+export function deviceRatingRule(minRating: number): RuleGroup {
+	return { match: 'all', rules: [{ field: 'rating', op: 'atLeast', value: minRating }] };
+}
 
 export async function dnSmartPlaylists(session: Session, signal: AbortSignal) {
 	try {
@@ -31,20 +45,53 @@ export async function dnSmartPlaylists(session: Session, signal: AbortSignal) {
 	}
 }
 
+function playlistChanged(): never {
+	window.dispatchEvent(new Event('dn-playlists-updated'));
+	throw Error(uiText('This playlist changed. Reopen it before saving your edits.'));
+}
+
+async function readBeforeEdit(session: Session, id: string) {
+	const url = endpoint + '/' + encodeURIComponent(id);
+	const current = await getJson<DnSmartPlaylist>(session, url);
+	// The API replaces a definition. Never send only a rating over a newer rule schema.
+	if (
+		current.id !== id ||
+		Object.keys(current).some((key) => !['id', 'name', 'min_rating'].includes(key))
+	)
+		throw Error(uiText('This playlist has changed. Reopen it in DroppedNeedle.'));
+	return { url, current };
+}
+
 export async function saveDnSmartPlaylist(
 	session: Session,
 	name: string,
 	minRating: number,
-	id?: string
+	original?: DnSmartPlaylist
 ) {
 	const input = { name: name.trim(), min_rating: minRating };
-	if (id) await mutateJson(session, endpoint + '/' + encodeURIComponent(id), 'PUT', input);
-	else await postJson(session, endpoint, input);
+	if (original) {
+		const { url, current } = await readBeforeEdit(session, original.id);
+		const renamed = input.name !== original.name;
+		const rerated = minRating !== original.min_rating;
+		if (
+			(renamed && current.name !== original.name && current.name !== input.name) ||
+			(rerated && current.min_rating !== original.min_rating && current.min_rating !== minRating)
+		)
+			playlistChanged();
+		if (renamed || rerated)
+			await mutateJson(session, url, 'PUT', {
+				name: renamed ? input.name : current.name,
+				min_rating: rerated ? minRating : current.min_rating
+			});
+	} else await postJson(session, endpoint, input);
 	window.dispatchEvent(new Event('dn-playlists-updated'));
 }
 
-export async function deleteDnSmartPlaylist(session: Session, id: string) {
-	await mutateJson(session, endpoint + '/' + encodeURIComponent(id), 'DELETE');
+export async function deleteDnSmartPlaylist(session: Session, original: DnSmartPlaylist) {
+	const { url, current } = await readBeforeEdit(session, original.id);
+	if (current.name !== original.name || current.min_rating !== original.min_rating)
+		playlistChanged();
+	await mutateJson(session, url, 'DELETE');
 	window.dispatchEvent(new Event('dn-playlists-updated'));
 }
 

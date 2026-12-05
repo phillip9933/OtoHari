@@ -633,5 +633,13 @@
 	"{count} distinct songs": "{count} brani diversi",
 	"Include imported ListenBrainz listens in Your Year": "Includi gli ascolti importati da ListenBrainz nel riepilogo annuale",
 	"Play {name}": "Riproduci {name}",
-	"Could not load DN rating playlists.": "Impossibile caricare le playlist DN per valutazione."
+	"Could not load DN rating playlists.": "Impossibile caricare le playlist DN per valutazione.",
+	"Save to": "Salva in",
+	"My DN account": "Il mio account DN",
+	"Saved to your DN account": "Salvata nel tuo account DN",
+	"Private to your account. Changes appear on the web and your other devices.": "Privata per il tuo account. Le modifiche appaiono sul web e sugli altri dispositivi.",
+	"Creates a shared copy. The original stays on this device.": "Crea una copia nel tuo account. L’originale resta su questo dispositivo.",
+	"DN supports one minimum rating, with default ordering and no custom limit.": "DN supporta una valutazione minima con ordine predefinito e senza limite personalizzato.",
+	"This playlist has changed. Reopen it in DroppedNeedle.": "Questa playlist è cambiata. Riaprila in DroppedNeedle.",
+	"This playlist changed. Reopen it before saving your edits.": "La playlist è cambiata. Riaprila prima di salvare."
 }

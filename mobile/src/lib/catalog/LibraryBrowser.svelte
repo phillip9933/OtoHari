@@ -365,6 +365,10 @@
 					if (active && visible) void results?.focusItem(id);
 				});
 			}
+			if (!wasActive && lastKey === definition && category === 'Playlists' && !disconnected) {
+				preserveLength = items.length;
+				lastKey = undefined;
+			}
 			wasActive = true;
 			if (lastKey === definition) {
 				pageRequest ??= new AbortController();

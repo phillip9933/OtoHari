@@ -505,11 +505,13 @@ test('DN 3.4 rating playlists save to the account and play matches across cursor
 	await playlists(page);
 	await button(page, 'New playlist').click();
 	const dialog = page.getByRole('dialog');
-	await dialog.getByRole('button', {name: /DN rating playlist/}).click();
+	await dialog.getByRole('button', { name: /Smart playlist/ }).click();
+	await chooseOption(dialog.getByLabel('Save to'), 'account');
 	await dialog.getByLabel('Playlist name').fill('Shared stars');
 	await chooseOption(dialog.getByLabel('Minimum rating'), '5');
 	await button(page, 'Create playlist').click();
 	await page.route(server + '/api/v3/smart-playlists/my-stars', route => {
+		if (route.request().method() === 'GET') return route.fulfill({ json: lists[0] });
 		if (route.request().method() === 'DELETE') {
 			lists.splice(0);
 			return route.fulfill({ status: 204 });
@@ -519,8 +521,11 @@ test('DN 3.4 rating playlists save to the account and play matches across cursor
 		return route.fulfill({ json: lists[0] });
 	});
 	await edit(page, 'Shared stars');
+	// A second client edits the threshold while this phone has a rename in progress.
+	lists[0].min_rating = 3;
 	await dialog.getByLabel('Playlist name').fill('Account stars');
 	await dialog.getByRole('button', { name: 'Save playlist' }).click();
+	await expect.poll(() => lists[0]).toEqual({id:'my-stars', name:'Account stars', min_rating:3});
 	await button(page, 'Account stars').click();
 	await expect(button(page, 'Play Opening')).toBeVisible();
 	await expect(button(page, 'Play Encore')).toBeVisible();
@@ -555,4 +560,59 @@ test('regular playlists remain visible while DN rating playlists are unavailable
 	await button(page, 'Retry').click();
 	await expect(button(page, 'Five stars')).toBeVisible();
 	await expect(page.getByText('Could not load DN rating playlists.')).toHaveCount(0);
+});
+
+test('sharing is opt-in and richer smart rules stay on the device', async ({page}) => {
+	await fixture(page);
+	let sharedWrites = 0;
+	await page.route(server + '/api/v3/smart-playlists', route => {
+		if (route.request().method() !== 'GET') sharedWrites++;
+		return route.fulfill({ json: [] });
+	});
+	await localSignIn(page, server);
+	await playlists(page);
+	await button(page, 'New playlist').click();
+	const dialog = page.getByRole('dialog');
+	await dialog.getByRole('button', {name:/Smart playlist/}).click();
+	await dialog.getByLabel('Playlist name').fill('Local favorites');
+	await ratingRule(dialog, 4, true);
+	await chooseOption(dialog.getByLabel('Save to'), 'account');
+	await expect(dialog.getByLabel('Minimum rating')).toContainText('4');
+	await chooseOption(dialog.getByLabel('Save to'), 'device');
+	await favoriteRule(dialog);
+	await dialog.getByLabel('Save to').click();
+	await expect(dialog.getByRole('option', {name:'My DN account'})).toBeDisabled();
+	await dialog.getByRole('option', {name:'This device'}).click();
+	await button(page, 'Create smart playlist').click();
+	await expect(button(page, 'Local favorites')).toBeVisible();
+	expect(sharedWrites).toBe(0);
+});
+
+test('a conflicting rename leaves the web edit intact and refreshes the library', async ({page}) => {
+	await fixture(page);
+	const list = {id:'s1', name:'Old title', min_rating:4};
+	let writes = 0;
+	await page.route(server + '/api/v3/smart-playlists', r => r.fulfill({json:[list]}));
+	await page.route(server + '/api/v3/smart-playlists/s1', r => {
+		if(r.request().method() !== 'GET') writes++;
+		return r.fulfill({json:list});
+	});
+	await localSignIn(page, server);
+	await playlists(page);
+	await edit(page, 'Old title');
+	const dialog = page.getByRole('dialog');
+	await dialog.getByLabel('Playlist name').fill('Phone title');
+	list.name = 'Web title';
+	await dialog.getByRole('button', {name:'Save playlist'}).click();
+	await expect(dialog.getByRole('alert')).toContainText('Reopen');
+	expect(writes).toBe(0);
+	await page.keyboard.press('Escape');
+	await expect(button(page, 'Web title')).toBeVisible();
+
+	await edit(page, 'Web title');
+	Object.assign(list, { rules: [{ field: 'genre', value: 'jazz' }] });
+	await dialog.getByLabel('Playlist name').fill('Another title');
+	await dialog.getByRole('button', {name:'Save playlist'}).click();
+	await expect(dialog.getByRole('alert')).toContainText('Reopen it in DroppedNeedle');
+	expect(writes).toBe(0);
 });
