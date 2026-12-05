@@ -152,9 +152,11 @@ On Android, pressing Play on a headset can resume your saved queue after the pla
 
 From **Library → Playlists → New playlist**, enter a name and choose **Smart playlist**. **Add rule** opens the field picker. Choose a field, its condition and a value. Tap an existing rule to edit it. Use **Add group** when several conditions belong together. For example, choose a five-star rating, then add a group set to **Match any** with two genre rules, Rock and Punk. A song qualifies when it has five stars and either genre.
 
-On DN 3.4, **Save to → My DN account** saves a private list you can edit in OtoHari or DN web. Choose a minimum star rating. DN supplies the track order and membership. When editing a compatible device list, saving to the account creates a shared copy and keeps the original on this device. Open the copy marked **DroppedNeedle** for future shared edits.
+On DN 3.4, **Playlist options → Sync with DroppedNeedle** saves a private list you can edit in OtoHari or DN web. Add a minimum rating rule to make sync available. DN supplies the track order and membership. When editing a compatible device list, saving to the account creates a shared copy and keeps the original on this device. Open the copy marked **DroppedNeedle** for future shared edits.
 
 Choose **This device** for combined rules, a custom sort or a track limit. **Playlist options** contains sorting and track count. New smart playlists can include up to 10,000 matching tracks. Existing lists keep their saved limit. A smaller cap such as 50 applies after the chosen sort. Shuffle plays those same matches in a fresh order. **Preview tracks** samples the result before you save. The first time you open a smart playlist, matches appear as DN returns them. The phone keeps the completed list for the next visit. After 15 minutes, opening it shows the saved tracks while DN checks for changes. Use **Refresh smart playlist** to check sooner. Changing its rules, sort or limit starts a new search. A pinned smart playlist opens the same list from Home. Offline playback uses available tracks on the device. Use **Play all** or **Shuffle all** to start a large playlist. Adding tracks to an existing queue still uses the mobile queue’s size limits.
+
+In **Library → Tracks → Collection filters**, choose **Save as smart playlist** to keep the current rules, search and sort order. Name the playlist, then save. You can edit those filters again from the playlist.
 
 ## Saved queues
 

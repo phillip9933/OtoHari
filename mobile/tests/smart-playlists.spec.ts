@@ -506,10 +506,11 @@ test('DN 3.4 rating playlists save to the account and play matches across cursor
 	await button(page, 'New playlist').click();
 	const dialog = page.getByRole('dialog');
 	await dialog.getByRole('button', { name: /Smart playlist/ }).click();
-	await chooseOption(dialog.getByLabel('Save to'), 'account');
 	await dialog.getByLabel('Playlist name').fill('Shared stars');
-	await chooseOption(dialog.getByLabel('Minimum rating'), '5');
-	await button(page, 'Create playlist').click();
+	await ratingRule(dialog, 5, true);
+	await playlistOptions(dialog);
+	await dialog.getByLabel('Sync with DroppedNeedle').check();
+	await button(page, 'Create smart playlist').click();
 	await page.route(server + '/api/v3/smart-playlists/my-stars', route => {
 		if (route.request().method() === 'GET') return route.fulfill({ json: lists[0] });
 		if (route.request().method() === 'DELETE') {
@@ -576,13 +577,12 @@ test('sharing is opt-in and richer smart rules stay on the device', async ({page
 	await dialog.getByRole('button', {name:/Smart playlist/}).click();
 	await dialog.getByLabel('Playlist name').fill('Local favorites');
 	await ratingRule(dialog, 4, true);
-	await chooseOption(dialog.getByLabel('Save to'), 'account');
-	await expect(dialog.getByLabel('Minimum rating')).toContainText('4');
-	await chooseOption(dialog.getByLabel('Save to'), 'device');
+	await playlistOptions(dialog);
+	await expect(dialog.getByLabel('Sync with DroppedNeedle')).not.toBeChecked();
+	await dialog.getByLabel('Sync with DroppedNeedle').check();
 	await favoriteRule(dialog);
-	await dialog.getByLabel('Save to').click();
-	await expect(dialog.getByRole('option', {name:'My DN account'})).toBeDisabled();
-	await dialog.getByRole('option', {name:'This device'}).click();
+	await expect(button(page, 'Create smart playlist')).toBeDisabled();
+	await button(page, 'Keep on this device').click();
 	await button(page, 'Create smart playlist').click();
 	await expect(button(page, 'Local favorites')).toBeVisible();
 	expect(sharedWrites).toBe(0);
@@ -615,4 +615,79 @@ test('a conflicting rename leaves the web edit intact and refreshes the library'
 	await dialog.getByRole('button', {name:'Save playlist'}).click();
 	await expect(dialog.getByRole('alert')).toContainText('Reopen it in DroppedNeedle');
 	expect(writes).toBe(0);
+});
+
+test('save a track filter as a live playlist and edit the same rules after reopening', async ({page}) => {
+	await fixture(page);
+	const songs = [
+		{id:'one', title:'Night Sky', artist_name:'Sol', year:1999},
+		{id:'two', title:'Daybreak', artist_name:'Luna', year:2020},
+		{id:'three', title:'Noon', artist_name:'Luna', year:1980}
+	];
+	await page.route(server + '/api/v3/library/tracks?**', route => {
+		const second = new URL(route.request().url()).searchParams.has('after');
+		return route.fulfill({json:{items:(second ? songs.slice(1) : songs.slice(0,1)).map(s => ({...s, art_missing:true})),
+			next:second ? null : 'next', total:songs.length}});
+	});
+	await localSignIn(page, server);
+	await button(page,'Library').click();
+	await button(page,'Browse Tracks').click();
+	await button(page,'Collection filters').click();
+	await button(page,'Add rule').click();
+	await chooseOption(page.getByLabel('Field', {exact:true}), 'artist');
+	await page.getByLabel('Value',{exact:true}).fill('luna');
+	await button(page,'Apply').click();
+	await button(page,'Save as smart playlist').click();
+	const dialog = page.getByRole('dialog');
+	await dialog.getByLabel('Playlist name').fill('From the track filter');
+	await expect(dialog.getByText(/Artist contains/).first()).toBeVisible();
+	await dialog.getByRole('button',{name:'Create smart playlist'}).click();
+	await expect(dialog).toHaveCount(0);
+	await expect(button(page,'Play Daybreak')).toBeVisible();
+	songs.push({id:'four', title:'Moonrise',artist_name:'Luna',year:2022});
+	await page.reload();
+	await localSignIn(page,server);
+	await playlists(page);
+	await button(page,'From the track filter').click();
+	await expect(button(page,'Play Moonrise')).toBeVisible();
+	await expect(button(page,'Play Night Sky')).toHaveCount(0);
+	await page.reload();
+	await localSignIn(page,server);
+	await playlists(page);
+	await edit(page,'From the track filter');
+	await expect(dialog.getByText(/Artist contains/).first()).toBeVisible();
+	await dialog.getByRole('button',{name:/Artist contains/}).click();
+	await dialog.getByLabel('Value',{exact:true}).fill('sol');
+	await expect(dialog.getByRole('button',{name:'Save playlist'})).toBeDisabled();
+	await dialog.getByRole('button',{name:'Apply',exact:true}).click();
+	await dialog.getByRole('button',{name:'Save playlist'}).click();
+	await button(page,'From the track filter').click();
+	await expect(button(page,'Play Night Sky')).toBeVisible();
+	await expect(button(page,'Play Moonrise')).toHaveCount(0);
+});
+
+test('a rating filter can opt into DN sync from playlist options', async ({page}) => {
+	await fixture(page);
+	const writes: unknown[] = [];
+	await page.route(server + '/api/v3/smart-playlists', route => {
+		if (route.request().method() === 'POST') {
+			const input = route.request().postDataJSON();
+			writes.push(input);
+			return route.fulfill({status:201, json:{id:'from-filter', ...input}});
+		}
+		return route.fulfill({json:[]});
+	});
+	await localSignIn(page, server);
+	await button(page,'Library').click();
+	await button(page,'Browse Tracks').click();
+	await button(page,'Collection filters').click();
+	await button(page,'4 stars').click();
+	await button(page,'Save as smart playlist').click();
+	const dialog = page.getByRole('dialog');
+	await dialog.getByLabel('Playlist name').fill('Four stars and up');
+	await expect(dialog.getByLabel('Sync with DroppedNeedle')).toBeHidden();
+	await playlistOptions(dialog);
+	await dialog.getByLabel('Sync with DroppedNeedle').check();
+	await dialog.getByRole('button',{name:'Create smart playlist'}).click();
+	await expect.poll(() => writes).toEqual([{name:'Four stars and up', min_rating:4}]);
 });

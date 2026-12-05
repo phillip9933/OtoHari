@@ -1634,5 +1634,8 @@
 	"Creates a shared copy. The original stays on this device.": "アカウントにコピーを作成します。元のリストはこの端末に残ります。",
 	"DN supports one minimum rating, with default ordering and no custom limit.": "DNは最低評価を1つ指定できます。並び順は標準で、曲数の上限は指定できません。",
 	"This playlist has changed. Reopen it in DroppedNeedle.": "このプレイリストは変更されています。DroppedNeedleで開き直してください。",
-	"This playlist changed. Reopen it before saving your edits.": "プレイリストが変更されています。保存する前に開き直してください。"
+	"This playlist changed. Reopen it before saving your edits.": "プレイリストが変更されています。保存する前に開き直してください。",
+	"Save as smart playlist": "スマートプレイリストとして保存",
+	"Sync with DroppedNeedle": "DroppedNeedleと同期",
+	"Keep on this device": "この端末に保存"
 }

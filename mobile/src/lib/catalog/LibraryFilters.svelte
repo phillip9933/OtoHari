@@ -20,6 +20,8 @@
 		chooseAvailability,
 		local = false,
 		localFormats = [],
+		pending = $bindable(false),
+		onplaylist,
 		onsave
 	}: {
 		session: Session;
@@ -31,6 +33,8 @@
 		local?: boolean;
 		localFormats?: string[];
 		onsave?: () => void;
+		onplaylist?: () => void;
+		pending?: boolean;
 	} = $props();
 	const ratingModes = ['at_least', 'at_most'] as const;
 	const rules = $derived(editableBrowseRules(filters, availability));
@@ -130,6 +134,7 @@
 		{/if}
 		{#key JSON.stringify(rules)}<BrowseRuleEditor
 				{category}
+				bind:pending
 				value={rules}
 				apply={applyRules}
 				formats={options}
@@ -139,6 +144,7 @@
 					if (!attempt || error) attempt++;
 				}}
 			/>{/key}
+		{#if onplaylist}<button class="text-button more" disabled={pending} onclick={onplaylist}>{uiText('Save as smart playlist')}</button>{/if}
 		{#if onsave}<button class="text-button more" onclick={onsave}
 				>{uiText('Save filters as section')}</button
 			>{/if}
