@@ -343,3 +343,30 @@ for (const older of [false, true]) {
 		}
 	);
 }
+
+test('DN 3.4 listeners can opt into imported recap plays independently of scrobbling', async ({ page }) => {
+	const server = 'https://new-account.example';
+	let include = false;
+	await page.route(server + '/api/v3/**', async r => {
+		const p = new URL(r.request().url()).pathname.slice('/api/v3/'.length);
+		if (p === 'auth/providers') return r.fulfill({json:{local:true,oidc:false}});
+		if (p === 'auth/login') return r.fulfill({json:{token:'fixture'}});
+		if (p === 'me') return r.fulfill({json:{id:'demo', display_name:'Listener', role:'user'}});
+		if (p === 'me/scrobble-preferences') {
+			if (r.request().method() === 'PUT') {
+				expect(r.request().postDataJSON()).toEqual({year_review_include_listens:true});
+				include = true;
+			}
+			return r.fulfill({json:{year_review_include_listens:include, now_playing_visibility:'offline'}});
+		}
+		if (await emptyBoardRead(r)) return;
+		return r.fulfill({status:404});
+	});
+	await openAccount(page, server);
+	await page.getByRole('button', {name:'Listening', exact:true}).click();
+	await expect(page.getByLabel('Discovery listening source')).toHaveCount(0);
+	await expect(page.getByLabel('Scrobble to Last.fm')).toBeVisible();
+	await page.getByLabel('Include imported ListenBrainz listens in Your Year').check();
+	await page.getByRole('button', {name:'Save preferences'}).click();
+	await expect.poll(() => include).toBe(true);
+});

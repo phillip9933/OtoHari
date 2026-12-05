@@ -5,6 +5,7 @@
 	import type { Session } from '../connection';
 	import { libraryFilter, sorts } from '../boards/filteredSections';
 	import { ChevronRight, Plus, ListFilter } from '@lucide/svelte';
+	import { saveDnSmartPlaylist, deleteDnSmartPlaylist, dnSmartPlaylists, type DnSmartPlaylist } from './dnSmartPlaylists';
 	import { createPlaylist, type Playlist } from './playlists';
 	import PlaylistDialog from './PlaylistDialog.svelte';
 	import PlaylistRuleEditor from './PlaylistRuleEditor.svelte';
@@ -19,6 +20,7 @@
 	let {
 		session,
 		initial,
+		dnInitial,
 		disconnected = false,
 		onblank,
 		oncreated,
@@ -26,14 +28,23 @@
 	}: {
 		session: Session;
 		initial?: SmartPlaylist;
+		dnInitial?: DnSmartPlaylist;
 		disconnected?: boolean;
 		onblank?: (playlist: Playlist) => void;
 		oncreated: () => void;
 		onclose: () => void;
 	} = $props();
-	type Screen = 'start' | 'overview' | 'fields' | 'rule' | 'delete';
-	let screen = $state<Screen>(untrack(() => (initial ? 'overview' : 'start')));
-	let name = $state(untrack(() => initial?.name ?? ''));
+	let dnAvailable = $state(false), minRating = $state(untrack(() => dnInitial?.min_rating ?? 4));
+	$effect(() => {
+		dnAvailable = false;
+		if (initial || dnInitial || disconnected) return;
+		const job = new AbortController();
+		void dnSmartPlaylists(session, job.signal).then(lists => { if (!job.signal.aborted) dnAvailable = lists !== null; }).catch(() => {});
+		return () => job.abort();
+	});
+	type Screen = 'start' | 'dn' | 'overview' | 'fields' | 'rule' | 'delete';
+	let screen = $state<Screen>(untrack(() => (dnInitial ? 'dn' : initial ? 'overview' : 'start')));
+	let name = $state(untrack(() => dnInitial?.name ?? initial?.name ?? ''));
 	let rules = $state<RuleGroup>(
 		untrack(() =>
 			initial
@@ -63,7 +74,7 @@
 					? tr(fieldName(draft.field) + ' rule', fieldName(draft.field) + 'の条件')
 					: screen === 'delete'
 						? tr('Delete smart playlist?', 'スマートプレイリストを削除しますか？')
-						: initial
+						: initial || dnInitial
 							? uiText('Edit smart playlist')
 							: tr('Smart playlist', 'スマートプレイリスト')
 	);
@@ -154,8 +165,9 @@
 			return;
 		}
 		if (screen === 'rule') screen = existing ? 'overview' : 'fields';
+		else if (screen === 'delete' && dnInitial) screen = 'dn';
 		else if (screen === 'fields' || screen === 'delete') screen = 'overview';
-		else if (screen === 'overview' && !initial) screen = 'start';
+		else if ((screen === 'overview' || screen === 'dn') && !initial && !dnInitial) screen = 'start';
 		else onclose();
 	}
 	async function blank() {
@@ -180,7 +192,9 @@
 		busy = true;
 		error = '';
 		try {
-			await writeSmartPlaylist(session, screen === 'delete' ? null : currentRule(), initial);
+			if (screen === 'delete' && dnInitial) await deleteDnSmartPlaylist(session, dnInitial.id);
+			else if (screen === 'dn') await saveDnSmartPlaylist(session, name, minRating, dnInitial?.id);
+			else await writeSmartPlaylist(session, screen === 'delete' ? null : currentRule(), initial);
 			oncreated();
 		} catch (e) {
 			error =
@@ -280,13 +294,23 @@
 							></span
 						></button
 					>
+					{#if dnAvailable}<button class="secondary" type="button" disabled={busy} onclick={() => { screen = 'dn'; error = ''; }}>
+						<ListFilter size={21} /><span>{uiText('DN rating playlist')}<small>{uiText('Available on devices connected to your DN account.')}</small></span>
+					</button>{/if}
 				</div>
 				<button class="text-button" type="button" disabled={busy} onclick={onclose}
 					>{uiText('Cancel')}</button
 				>
 			</form>
+		{:else if screen === 'dn'}
+			<label>{uiText('Playlist name')}<input bind:value={name} disabled={busy} /></label>
+			<label>{uiText('Minimum rating')}<InlineChoice selected={String(minRating)}><select bind:value={minRating}>
+				{#each [1, 2, 3, 4, 5] as n}<option value={n}>{n} ★</option>{/each}
+			</select></InlineChoice></label>
+			<button class="primary" disabled={busy || !name.trim()} onclick={submit}>{uiText(dnInitial ? 'Save playlist' : 'Create playlist')}</button>
+			{#if dnInitial}<button class="text-button" disabled={busy} onclick={() => screen = 'delete'}>{uiText('Delete playlist')}</button>{/if}
 		{:else if screen === 'delete'}
-			<p>{uiText('Delete “')}{initial?.name}{uiText('” from this device?')}</p>
+			<p>{uiText('Delete “')}{dnInitial?.name ?? initial?.name}{uiText(dnInitial ? '” from DroppedNeedle?' : '” from this device?')}</p>
 			<div class="actions">
 				<button class="secondary" disabled={busy} onclick={back}>{uiText('Cancel')}</button>
 				<button class="primary" disabled={busy} onclick={submit}>{uiText('Delete playlist')}</button

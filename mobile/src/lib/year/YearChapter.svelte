@@ -3,7 +3,7 @@
 	import type { Session } from '../connection';
 	import { uiText, uiFormat } from '../i18n';
 	import Cover from '../catalog/Cover.svelte';
-	import { chapterTitles, type Chapter } from './chapters';
+	import { chapterTitle, chapterTitles, type Chapter } from './chapters';
 	import { reviewCover, type RecapInsights, type YearReview } from './review';
 
 	let {
@@ -42,7 +42,7 @@
 		value === 1 ? uiText('1 play') : uiFormat('{count} plays', { count: number.format(value) });
 </script>
 
-<section inert={inactive} class="chapter {chapter}" aria-label={uiText(chapterTitles[chapter])}>
+<section inert={inactive} class="chapter {chapter}" aria-label={uiText(chapterTitle(chapter, review))}>
 	<div class="face">
 		{#if chapter === 'minutes'}
 			<div class="pressing" class:spinning={playing} aria-hidden="true"><i></i></div>
@@ -74,6 +74,7 @@
 			<div class="stat">
 				<h2>{uiText(chapterTitles.plays)}</h2>
 				<strong class="figure">{number.format(review.plays)}</strong>
+				{#if review.songs !== undefined}<p>{uiFormat('{count} distinct songs', { count: number.format(review.songs) })}</p>{/if}
 				<p>
 					{uiFormat('{days} listening days · {artists} artists', {
 						days: number.format(review.days_played),
@@ -97,14 +98,16 @@
 			<h2>{uiText(chapterTitles.artists)}</h2>
 			<ol class="lineup">
 				{#each review.top_artists.slice(0, 5) as artist, i (i)}
+					{@const minutes = typeof artist.listened_ms === 'number' && Number.isSafeInteger(artist.listened_ms) && artist.listened_ms >= 0
+						? Math.round(artist.listened_ms / 60000) : artistTimes.get(artist.name)}
 					<li>
 						<b>{String(i + 1).padStart(2, '0')}</b>
 						<div>
 							<strong>{artist.name}</strong>
 							<small
-								>{countLabel(artist.plays)}{#if artistTimes.has(artist.name)}
+								>{countLabel(artist.plays)}{#if minutes !== undefined}
 									· {uiFormat('{minutes} min', {
-										minutes: number.format(artistTimes.get(artist.name)!)
+										minutes: number.format(minutes)
 									})}{/if}</small
 							>
 						</div>
@@ -113,7 +116,7 @@
 			</ol>
 			{#if artistTimes.size}<p>{uiText('Minutes are estimates from your ranked songs.')}</p>{/if}
 		{:else if chapter === 'genres'}
-			<h2>{uiText(chapterTitles.genres)}</h2>
+			<h2>{uiText(chapterTitle(chapter, review))}</h2>
 			<ol class="genre-list">
 				{#each insights.genres.slice(0, 5) as genre (genre.name)}
 					<li>
@@ -148,6 +151,9 @@
 								count: number.format(review.busiest_month.plays)
 							})}
 				</p>
+			{/if}
+			{#if review.busiest_month && review.month_artists?.[review.busiest_month.month - 1]}
+				<p>{uiText('Top artist')} · {review.month_artists[review.busiest_month.month - 1]?.name}</p>
 			{/if}
 			<div class="months-chart" role="list" aria-label={uiText('Plays by month')}>
 				{#each review.months as plays, i (i)}

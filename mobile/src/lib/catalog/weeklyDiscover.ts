@@ -97,6 +97,7 @@ export type WeeklyPage = {
 	shortLine?: string | null;
 	updating?: boolean;
 	offSources?: string[];
+	sources?: ('listenbrainz' | 'lastfm')[];
 	week?: { answered: number; total: number; nextSet: string };
 };
 export const answerLabels: Record<Answer, string> = {
@@ -252,10 +253,11 @@ export async function readWeeklyPage(
 			};
 		}
 		case 'discover-told': {
-			const [feedback, tunings, stated] = await Promise.all([
+			const [feedback, tunings, stated, prefs] = await Promise.all([
 				getJson<{ items: Feedback[] }>(session, base + 'feedback', signal),
 				getJson<{ items: ServerTuning[] }>(session, base + 'tunings', signal),
-				getJson<{ items: StatedArtist[] }>(session, base + 'stated-artists', signal)
+				getJson<{ items: StatedArtist[] }>(session, base + 'stated-artists', signal),
+				getJson<{ primary_music_source?: string }>(session, '/api/v3/me/scrobble-preferences', signal).catch(() => undefined)
 			]);
 			const groups: DiscoverGroup[] = [];
 			if (stated.items.length)
@@ -284,6 +286,7 @@ export async function readWeeklyPage(
 			}
 			return {
 				groups,
+				sources: prefs?.primary_music_source ? ['lastfm', 'listenbrainz'] : ['listenbrainz'],
 				offSources: tunings.items
 					.filter((row) => row.kind === 'not_this_source')
 					.map((row) => row.target)

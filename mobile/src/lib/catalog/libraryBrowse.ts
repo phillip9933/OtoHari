@@ -1,7 +1,7 @@
 import type { components } from '../../../../frontend/src/lib/api/v3/openapi';
 import type { PlayerTrack } from '../player';
 import { tr, uiText } from '../i18n';
-import { getJson, type Session } from '../connection';
+import { DnError, getJson, type Session } from '../connection';
 import { albumTracks, localAlbum, localSong, path, type Album } from './catalog';
 import { playlistArtwork, playlists, readPlaylist, type Playlist } from './playlists';
 import { prepareLibraryQueue } from './libraryQueue';
@@ -14,6 +14,7 @@ import {
 } from './trackFilters';
 export { requestFilters, type BrowseFilters } from './trackFilters';
 import { rememberAlbumCounts } from './albumTrackCounts';
+import { dnSmartPlaylists, dnSmartTracks, type DnSmartPlaylist } from './dnSmartPlaylists';
 import { offlinePlaylists } from './playlistOffline';
 import { readLibraryGenres, tracksInGenre, displayTag } from './libraryGenres';
 
@@ -40,6 +41,7 @@ export type BrowseItem = {
 	artist?: Schema['ArtistView'];
 	playlist?: Playlist;
 	smart?: SmartPlaylist;
+	dnSmart?: DnSmartPlaylist;
 	track?: PlayerTrack;
 	genre?: string;
 	localTracks?: PlayerTrack[];
@@ -49,7 +51,7 @@ export type BrowseItem = {
 	year?: number;
 	added?: number;
 };
-export type BrowsePage = { items: BrowseItem[]; total?: number; next?: string | null };
+export type BrowsePage = { dnSmartUnavailable?: boolean; items: BrowseItem[]; total?: number; next?: string | null };
 function albumCount(count: number) {
 	if (!Number.isFinite(count)) return undefined;
 	return tr(count + (count === 1 ? ' album' : ' albums'), count.toLocaleString() + '枚のアルバム');
@@ -136,7 +138,7 @@ export function browseChoice(session: Session, item: BrowseItem) {
 	return {
 		id: item.id,
 		title: item.title,
-		smart: !!item.smart,
+		smart: !!(item.smart || item.dnSmart),
 		tracks: (signal: AbortSignal, forQueue: boolean) => resolveItem(session, item, signal, forQueue)
 	};
 }
@@ -158,6 +160,7 @@ export async function resolveItem(
 			forQueue
 		);
 	if (item.playlist) return (await readPlaylist(session, item.playlist, signal)).tracks;
+	if (item.dnSmart) return dnSmartTracks(session, item.dnSmart.id, signal);
 	if (item.smart) return smartPlaylistTracks(session, item.smart, signal, item.available);
 	if (item.genre !== undefined) return tracksInGenre(session, item.genre, signal, forQueue);
 	return [];
@@ -290,9 +293,10 @@ export async function browsePage(
 	pageSize?: number
 ): Promise<BrowsePage> {
 	if (snapshot?.items) return localPage(snapshot.items, after, pageSize);
+	let dnSmartUnavailable = false;
 	const present = (all: BrowseItem[]) => {
 		if (snapshot) snapshot.items = all;
-		return localPage(all, after, pageSize);
+		return { ...localPage(all, after, pageSize), dnSmartUnavailable };
 	};
 	if (filters.smart?.rules.length) {
 		const base = { ...filters, smart: undefined };
@@ -333,6 +337,7 @@ export async function browsePage(
 				source,
 				200
 			);
+			dnSmartUnavailable ||= !!page.dnSmartUnavailable;
 			for (const item of page.items) {
 				if (
 					matchesBrowseRules(item, filters.smart, (value) => {
@@ -414,11 +419,20 @@ export async function browsePage(
 			)
 		);
 	}
-	const [regular, smart] = await Promise.all([
+	const [regular, smart, serverLists] = await Promise.all([
 		available ? Promise.resolve([]) : playlists(session, signal),
-		readSmartPlaylists(session)
+		readSmartPlaylists(session),
+		available ? null : dnSmartPlaylists(session, signal).catch((error) => {
+			if (signal.aborted || (error instanceof DnError && error.status === 401)) throw error;
+			dnSmartUnavailable = true;
+			return null;
+		})
 	]);
 	const all: BrowseItem[] = regular.map(playlistItem);
+	for (const list of serverLists ?? []) {
+		all.push({ id: 'dn-smart:' + list.id, title: list.name, dnSmart: list,
+			get subtitle() { return uiText('Smart playlist · DroppedNeedle') + ' · ≥ ' + list.min_rating + ' ★'; } });
+	}
 	if (available) all.push(...offlinePlaylists(session, available));
 	for (const rule of smart) {
 		signal.throwIfAborted();

@@ -483,3 +483,76 @@ test('smart playlist artwork stays on the device and can be reset from the libra
 	await expect(button(page, 'Change playlist artwork').locator('img')).toHaveCount(0);
 	expect(env.playlistWrites).toEqual([]);
 });
+
+test('DN 3.4 rating playlists save to the account and play matches across cursor pages', async ({ page }) => {
+	await fixture(page);
+	const lists: { id: string; name: string; min_rating: number }[] = [];
+	await page.route(server + '/api/v3/smart-playlists', route => {
+		if (route.request().method() === 'POST') {
+			const input = route.request().postDataJSON();
+			expect(input).toEqual({ name: 'Shared stars', min_rating: 5 });
+			lists.push({ id: 'my-stars', ...input });
+			return route.fulfill({ status: 201, json: lists[0] });
+		}
+		return route.fulfill({ json: lists });
+	});
+	await page.route(server + '/api/v3/smart-playlists/my-stars/tracks?**', route => {
+		const second = new URL(route.request().url()).searchParams.get('cursor') === 'next + page';
+		return route.fulfill({ json: { items: [{ id: second ? 'b' : 'a', title: second ? 'Encore' : 'Opening',
+			artist_name: 'Band', art_missing: true }], next_cursor: second ? null : 'next + page' } });
+	});
+	await localSignIn(page, server);
+	await playlists(page);
+	await button(page, 'New playlist').click();
+	const dialog = page.getByRole('dialog');
+	await dialog.getByRole('button', {name: /DN rating playlist/}).click();
+	await dialog.getByLabel('Playlist name').fill('Shared stars');
+	await chooseOption(dialog.getByLabel('Minimum rating'), '5');
+	await button(page, 'Create playlist').click();
+	await page.route(server + '/api/v3/smart-playlists/my-stars', route => {
+		if (route.request().method() === 'DELETE') {
+			lists.splice(0);
+			return route.fulfill({ status: 204 });
+		}
+		expect(route.request().method()).toBe('PUT');
+		Object.assign(lists[0], route.request().postDataJSON());
+		return route.fulfill({ json: lists[0] });
+	});
+	await edit(page, 'Shared stars');
+	await dialog.getByLabel('Playlist name').fill('Account stars');
+	await dialog.getByRole('button', { name: 'Save playlist' }).click();
+	await button(page, 'Account stars').click();
+	await expect(button(page, 'Play Opening')).toBeVisible();
+	await expect(button(page, 'Play Encore')).toBeVisible();
+	await page.route(server + '/api/v3/stream/local/**', r => r.fulfill({ contentType: 'audio/wav', body: silentWav() }));
+	const audio = page.waitForResponse(r => r.url().includes('/stream/local/b') && r.ok());
+	await button(page, 'Play Encore').click();
+	await audio;
+	await page.reload();
+	await localSignIn(page, server);
+	await playlists(page);
+	await edit(page, 'Account stars');
+	await dialog.getByRole('button', {name: 'Delete playlist'}).click();
+	await expect(dialog).toContainText('from DroppedNeedle?');
+	await dialog.getByRole('button', {name: 'Delete playlist'}).click();
+	await expect(button(page, 'Account stars')).toHaveCount(0);
+});
+
+test('regular playlists remain visible while DN rating playlists are unavailable', async ({ page }) => {
+	await fixture(page);
+	await page.route(server + '/api/v3/playlists', route => route.fulfill({ json: { playlists: [
+		{ id: 'p1', name: 'Road trip', is_owner: true, is_redacted: false, cover_urls: [], track_count: 0 }
+	] } }));
+	let available = false;
+	await page.route(server + '/api/v3/smart-playlists', route => available
+		? route.fulfill({ json: [{ id: 's1', name: 'Five stars', min_rating: 5 }] })
+		: route.fulfill({ status: 503 }));
+	await localSignIn(page, server);
+	await playlists(page);
+	await expect(button(page, 'Road trip')).toBeVisible();
+	await expect(page.getByText('Could not load DN rating playlists.')).toBeVisible();
+	available = true;
+	await button(page, 'Retry').click();
+	await expect(button(page, 'Five stars')).toBeVisible();
+	await expect(page.getByText('Could not load DN rating playlists.')).toHaveCount(0);
+});

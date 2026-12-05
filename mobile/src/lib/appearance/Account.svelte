@@ -9,10 +9,12 @@
 	import { getJson, mutateJson, postJson, putJson, type Session } from '../connection';
 	import { path, errorMessage } from '../catalog/catalog';
 	type S = components['schemas'];
+	type ListeningPrefs = S['ScrobblePreferences'] & { year_review_include_listens?: boolean };
+	let yearListens = $state(false);
 	let { session }: { session: Session } = $props();
 	let view = $state<'Profile' | 'Listening' | 'Devices' | 'Services'>('Profile'),
 		profile = $state<S['ProfileResponse']>(),
-		prefs = $state<S['ScrobblePreferences']>(),
+		prefs = $state<ListeningPrefs>(),
 		devices = $state<S['SessionView'][]>([]);
 	let name = $state(''),
 		visibility = $state<S['NowPlayingVisibility']>('offline'),
@@ -52,12 +54,13 @@
 						email = p.email ?? '';
 					}
 				} else if (current === 'Listening') {
-					const p = await getJson<S['ScrobblePreferences']>(
+					const p = await getJson<ListeningPrefs>(
 						account,
 						path('/api/v3/me/scrobble-preferences')
 					);
 					if (active) {
 						prefs = p;
+						yearListens = p.year_review_include_listens === true;
 						source = p.primary_music_source ?? 'listenbrainz';
 						auto = !!p.auto_request_personal_mix;
 						navidrome = !!p.navidrome_handles_external_scrobbles;
@@ -99,8 +102,10 @@
 				name = p.display_name;
 				message = 'Display name saved.';
 			} else if (view === 'Listening' && prefs) {
-				const body: Partial<S['ScrobblePreferencesUpdate']> = {};
-				if (source !== (prefs.primary_music_source ?? 'listenbrainz'))
+				const body: Partial<S['ScrobblePreferencesUpdate']> & { year_review_include_listens?: boolean } = {};
+				if (typeof prefs.year_review_include_listens === 'boolean' && prefs.year_review_include_listens !== yearListens)
+					body.year_review_include_listens = yearListens;
+				if (prefs.primary_music_source && source !== prefs.primary_music_source)
 					body.primary_music_source = source;
 				if (auto !== !!prefs.auto_request_personal_mix) body.auto_request_personal_mix = auto;
 				if (navidrome !== !!prefs.navidrome_handles_external_scrobbles)
@@ -298,7 +303,7 @@
 				'Scrobble to ListenBrainz'
 			)}</label
 		>
-		<label
+		{#if prefs.primary_music_source}<label
 			>{uiText('Discovery listening source')}<InlineChoice selected={source}
 				><select bind:value={source}
 					><option value="listenbrainz">ListenBrainz</option><option value="lastfm">Last.fm</option
@@ -306,6 +311,10 @@
 				></InlineChoice
 			></label
 		>
+		{/if}
+		{#if typeof prefs.year_review_include_listens === 'boolean'}
+			<label class="check"><input type="checkbox" bind:checked={yearListens} />{uiText('Include imported ListenBrainz listens in Your Year')}</label>
+		{/if}
 		<label class="check"
 			><input type="checkbox" bind:checked={auto} />{uiText(
 				'Automatically request my personal mix'

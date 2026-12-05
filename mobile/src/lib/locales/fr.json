@@ -623,5 +623,15 @@
 	"Rule group": "Groupe de règles",
 	"Remove group": "Supprimer le groupe",
 	"Edit rule": "Modifier la règle",
-	"Formats": "Formats"
+	"Formats": "Formats",
+	"DN rating playlist": "Playlist DN par note",
+	"Available on devices connected to your DN account.": "Disponible sur les appareils connectés à votre compte DN.",
+	"Smart playlist · DroppedNeedle": "Playlist intelligente · DroppedNeedle",
+	"Minimum rating": "Note minimale",
+	"” from DroppedNeedle?": " » de DroppedNeedle ?",
+	"Your top genres": "Vos genres les plus écoutés",
+	"{count} distinct songs": "{count} titres différents",
+	"Include imported ListenBrainz listens in Your Year": "Inclure les écoutes importées de ListenBrainz dans votre rétrospective",
+	"Play {name}": "Écouter {name}",
+	"Could not load DN rating playlists.": "Impossible de charger les playlists DN par note."
 }
