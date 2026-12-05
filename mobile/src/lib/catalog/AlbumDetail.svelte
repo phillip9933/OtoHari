@@ -34,7 +34,8 @@
 	import { trackChoice } from './librarySelection.svelte';
 	import { detailInventory } from './detailInventory.svelte';
 	import DetailAvailability from './DetailAvailability.svelte';
-	import { matchesAvailability, type Availability } from '../offline/library';
+	import AppliedFilters from './AppliedFilters.svelte';
+	import { availabilityLabels, matchesAvailability, type Availability } from '../offline/library';
 	import { offlineSupported } from '../offline/media';
 	let {
 		album,
@@ -352,6 +353,9 @@
 					onclick={() => (filterOpen = !filterOpen)}><Filter size={17} /></button
 				>{/if}
 		</div>
+		<AppliedFilters
+			labels={availability === 'all' ? [] : [uiText(availabilityLabels[availability])]}
+		/>
 		{#if filterOpen}
 			<DetailAvailability
 				source={device}

@@ -387,6 +387,11 @@ test('request tabs, history filters and transfer groups expose their state', asy
 	await expect(history.getByText('No requests match this status.')).toBeVisible();
 	await chooseOption(history.getByLabel('History order'), 'oldest');
 	await expect.poll(() => calls.some((c) => c.includes('status=imported&sort=oldest'))).toBe(true);
+	await history.getByText('Filter and sort history').click();
+	const filters = history.getByRole('list', { name: 'Filters applied' });
+	await expect(filters.getByText('Imported')).toBeVisible();
+	await expect(filters.getByText('Oldest first')).toBeVisible();
+	await history.getByText('Filter and sort history').click();
 	await chooseOption(history.getByLabel('History status'), 'failed');
 	await expect(history.getByText('Missed train')).toBeVisible();
 	await choiceList(history.getByLabel('History status'));

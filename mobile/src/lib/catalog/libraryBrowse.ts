@@ -17,6 +17,7 @@ import { rememberAlbumCounts } from './albumTrackCounts';
 import { offlinePlaylists } from './playlistOffline';
 import { readLibraryGenres, tracksInGenre, displayTag } from './libraryGenres';
 
+import { matchesBrowseRules } from './browseRules';
 import { artistArtwork } from './artistArtwork';
 
 type Schema = components['schemas'];
@@ -281,6 +282,39 @@ export async function browsePage(
 		if (snapshot) snapshot.items = all;
 		return localPage(all, after, pageSize);
 	};
+	if (filters.smart?.rules.length) {
+		const base = { ...filters, smart: undefined };
+		const source: BrowseSnapshot = {};
+		const matches: BrowseItem[] = [];
+		const seen = new Set<string>();
+		const cursors = new Set<string>();
+		let cursor: string | null = null;
+		do {
+			signal.throwIfAborted();
+			const page = await browsePage(
+				session,
+				category,
+				base,
+				cursor,
+				signal,
+				available,
+				progress,
+				source,
+				200
+			);
+			for (const item of page.items) {
+				if (matchesBrowseRules(item, filters.smart) && !seen.has(item.id)) {
+					seen.add(item.id);
+					matches.push(item);
+				}
+			}
+			cursor = page.next ?? null;
+			if (cursor && cursors.has(cursor))
+				throw Error('The collection changed while loading. Try again.');
+			if (cursor) cursors.add(cursor);
+		} while (cursor);
+		return present(matches);
+	}
 	if (available && category !== 'Playlists')
 		return present(localBrowse(category, available, filters));
 	const params = { ...requestFilters(filters), limit: pageSize ?? 30, after: after ?? undefined };

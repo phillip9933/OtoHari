@@ -14,6 +14,7 @@
 		Disc3,
 		Filter,
 		Heart,
+		Star,
 		Grid2X2,
 		List,
 		ListEnd,
@@ -76,6 +77,8 @@
 	import { loadNearEnd } from './browseViewport';
 	import { tappedPlayback, type PageEnd } from './browsePlayback';
 	import { browseChoice, requestFilters, type BrowseSnapshot } from './libraryBrowse';
+	import AppliedFilters from './AppliedFilters.svelte';
+	import { appliedBrowseLabels } from './browseRules';
 	import LibraryFilters from './LibraryFilters.svelte';
 	import PlaylistEditor from './PlaylistEditor.svelte';
 	import PlaylistImport from './PlaylistImport.svelte';
@@ -127,7 +130,6 @@
 	const unit = $derived(category === 'Tracks' ? 'songs' : category.toLowerCase());
 	const searchLabel = $derived(tr('Search ' + category.toLowerCase(), uiText(category) + 'を検索'));
 	let settings = $derived(readBrowsePreferences(session, category));
-	const favoritesDescription = $props.id();
 	let filters = $state<BrowseFilters>(
 		untrack(() => ({
 			q: '',
@@ -140,6 +142,8 @@
 			order: settings.order
 		}))
 	);
+	const filterDescription = $props.id();
+	const appliedFilters = $derived(appliedBrowseLabels(filters, availability));
 	let connected = $state(navigator.onLine);
 	const device = detailInventory(
 		() => session,
@@ -248,6 +252,19 @@
 	}
 	function change(p: Partial<BrowseFilters>) {
 		filters = { ...filters, ...p };
+	}
+	function clearFilters() {
+		typed = '';
+		change({
+			q: '',
+			favorites: false,
+			rating: 0,
+			ratingMode: 'at_least',
+			formats: [],
+			formatMode: 'with',
+			smart: undefined
+		});
+		if (availability !== 'all') chooseAvailability('all');
 	}
 	function chooseSort(sort: string) {
 		const order =
@@ -517,6 +534,10 @@
 		returnItem = row.id;
 		if (row.track) {
 			cancelAction();
+			if (filters.smart) {
+				void run('play', row, true);
+				return;
+			}
 			try {
 				const tracks = (available && snapshot.items ? snapshot.items : items).map((i) => i.track!);
 				const batch = tappedPlayback(
@@ -541,7 +562,7 @@
 		else if (row.genre !== undefined && !row.localTracks) ondetail(row, [], false);
 		else void run('open', row);
 	}
-	async function run(action: Action, row?: BrowseItem) {
+	async function run(action: Action, row?: BrowseItem, fromList = false) {
 		if (busy) return;
 		const controller = new AbortController();
 		actionRequest = controller;
@@ -565,6 +586,27 @@
 		actionError = '';
 		progress = tr('Preparing tracks…', '曲を準備中…');
 		try {
+			if (
+				(!row || fromList) &&
+				filters.smart &&
+				category === 'Tracks' &&
+				snapshot.items?.length &&
+				(action === 'play' || action === 'shuffle')
+			) {
+				const tracks = snapshot.items.map((item) => item.track!);
+				const index = row ? tracks.findIndex((t) => t.id === row.track?.id) : 0;
+				const batch = await prepareSmartPlayback(
+					session,
+					tracks,
+					index,
+					action === 'shuffle',
+					signal
+				);
+				signal.throwIfAborted();
+				finish?.();
+				await onplay(batch.tracks, batch.index, batch.continuation);
+				return;
+			}
 			const query =
 				!available && (action === 'play' || action === 'shuffle')
 					? playbackFilter(category, filters, row)
@@ -586,7 +628,8 @@
 						signal,
 						available,
 						action === 'shuffle',
-						update
+						update,
+						snapshot
 					);
 			signal.throwIfAborted();
 			if (action === 'open') {
@@ -735,12 +778,15 @@
 						onclick={() => run('end')}><ListEnd /></button
 					>
 					<button
-						class:favorites-active={filters.favorites}
-						aria-describedby={filters.favorites ? favoritesDescription : undefined}
+						class:filters-active={!!appliedFilters.length}
+						aria-describedby={appliedFilters.length ? filterDescription : undefined}
 						aria-label={uiText('Collection filters')}
 						title={uiText('Collection filters')}
 						aria-expanded={panel === 'filters'}
-						onclick={() => toggle('filters')}><Filter />{#if filters.favorites}<span hidden id={favoritesDescription}>{uiText('Favorites only')}</span><span class="favorite-badge" aria-hidden="true"><Heart fill="currentColor" /></span>{/if}</button
+						onclick={() => toggle('filters')}
+						><Filter />{#if filters.favorites}<span class="favorite-badge" aria-hidden="true"
+								><Heart fill="currentColor" /></span
+							>{/if}</button
 					>
 				</div>
 			{/if}
@@ -755,6 +801,8 @@
 						/>{:else}<ArrowDown size={15} />{/if}</button
 				>
 				{#if category === 'Playlists'}<button
+						class:filters-active={!!appliedFilters.length}
+						aria-describedby={appliedFilters.length ? filterDescription : undefined}
 						aria-label={uiText('Collection filters')}
 						title={uiText('Collection filters')}
 						aria-expanded={panel === 'filters'}
@@ -788,6 +836,35 @@
 				>
 			</div>
 		</div>{/snippet}
+	<div class="quick">
+		{#if category === 'Tracks' || category === 'Albums' || category === 'Artists'}<button
+				class="secondary quick-filter"
+				aria-pressed={filters.favorites}
+				onclick={() => change({ favorites: !filters.favorites })}
+				><Heart size={18} fill={filters.favorites ? 'currentColor' : 'none'} />{uiText(
+					'Favorites only'
+				)}</button
+			>{/if}
+		{#if category === 'Tracks' || category === 'Albums'}
+			<button
+				class="secondary quick-filter"
+				aria-pressed={filters.rating === 4 && filters.ratingMode === 'at_least'}
+				onclick={() =>
+					change({
+						rating: filters.rating === 4 && filters.ratingMode === 'at_least' ? 0 : 4,
+						ratingMode: 'at_least'
+					})}><Star size={18} />{tr('4 stars & up', '星4つ以上')}</button
+			>
+		{/if}
+	</div>
+	{#if appliedFilters.length}<span hidden id={filterDescription}>{appliedFilters.join(', ')}</span
+		>{/if}
+	{#if appliedFilters.length}
+		<div class="filter-summary">
+			<AppliedFilters labels={appliedFilters} />
+			<button class="text-button" onclick={clearFilters}>{uiText('Clear filters')}</button>
+		</div>
+	{/if}
 	{#if panel === 'search'}
 		<div class="search">
 			<input
@@ -827,7 +904,7 @@
 			{chooseAvailability}
 			local={!!available}
 			{localFormats}
-			onsave={category !== 'Genres' && category !== 'Playlists'
+			onsave={!filters.smart && category !== 'Genres' && category !== 'Playlists'
 				? () => (savedFilter = libraryFilter({ ...filters, query: filters.q, kind }))
 				: undefined}
 		/>
@@ -960,6 +1037,31 @@
 	/>{/if}
 
 <style>
+	.filter-summary {
+		display: flex;
+		align-items: center;
+		gap: 0.2rem 0.75rem;
+		flex-wrap: wrap;
+	}
+	.quick {
+		display: flex;
+		gap: 0.45rem;
+		flex-wrap: wrap;
+	}
+	.quick:empty {
+		display: none;
+	}
+	.quick-filter {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 0.5rem;
+	}
+	.quick-filter[aria-pressed='true'] {
+		background: var(--accent);
+		color: var(--on-accent);
+	}
+
 	.alphabet {
 		--alphabet-rail-width: 28px;
 		display: grid;
@@ -1030,7 +1132,8 @@
 		width: clamp(21px, 6vw, 26px);
 		height: auto;
 	}
-	.action-row .favorites-active {
+	.action-row .filters-active,
+	.browse-tools button.filters-active {
 		position: relative;
 		background: var(--text);
 		color: var(--bg);
@@ -1048,7 +1151,9 @@
 		color: var(--on-accent);
 		border: 2px solid var(--bg);
 	}
-	.action-row button .favorite-badge :global(svg) { width: 12px; }
+	.action-row button .favorite-badge :global(svg) {
+		width: 12px;
+	}
 	.action-row button[aria-expanded='true'] {
 		outline: 2px solid var(--text);
 		outline-offset: 2px;
