@@ -2,6 +2,7 @@
 	import type { Section } from '../boards/layout';
 	import type { Snippet } from 'svelte';
 	import { tr } from '../i18n';
+	import { defaultRecordRpm } from './layout';
 	import { readArtworkPalette } from './artworkPalette';
 
 	let {
@@ -10,7 +11,7 @@
 		armDesign = 'classic',
 		recordCoverage = 'label',
 		spinArtwork = true,
-		recordSpeed = 'lp',
+		recordSpeed = defaultRecordRpm,
 		position,
 		duration,
 		ontoggle,
@@ -35,7 +36,7 @@
 	const armAngle = $derived(travel[0] + progress * (travel[1] - travel[0]));
 </script>
 
-<div class="turntable" data-deck={deckDesign} data-arm={armDesign} class:playing style:--record-tint={tint} style:--turn-period={recordSpeed === 'single' ? (60 / 45) + 's' : '1.8s'}>
+<div class="turntable" data-deck={deckDesign} data-arm={armDesign} class:playing style:--record-tint={tint} style:--turn-period={(60 / recordSpeed) + 's'}>
 	<div class="stage" style:--arm-angle={armAngle + 'deg'}>
 		<div class="platter">
 			<div class="vinyl" class:playing class:stationary={!spinArtwork} data-coverage={recordCoverage} data-part="turntable-vinyl">

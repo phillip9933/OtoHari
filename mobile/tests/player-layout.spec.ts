@@ -2941,9 +2941,13 @@ for (const [style, label, finish] of [
 					await expect(control).toHaveAttribute('data-value', 'classic');
 					await chooseOption(control, 'listening-room');
 				}
-				const speed = page.getByRole('combobox', { name: 'Record speed' });
-				await expect(speed).toHaveAttribute('data-value', 'lp');
-				await chooseOption(speed, 'single');
+				const speed = page.getByRole('spinbutton', { name: 'Record speed (RPM)' });
+				await expect(speed).toHaveValue('33.33');
+				await speed.fill('2');
+				await speed.press('Tab');
+				await expect(speed).toHaveValue('5');
+				await speed.fill('7.5');
+				await speed.press('Tab');
 				await chooseOption(page.getByRole('combobox', { name: 'Record artwork' }), 'full');
 				await page.getByLabel('Spin artwork with record').uncheck();
 				await expect(page.getByText('Player surface', {exact:true})).toHaveCount(0);
@@ -3043,7 +3047,7 @@ for (const [style, label, finish] of [
 				const volume = live.getByRole('slider', { name: 'Volume' });
 				await volume.fill('68');
 				await expect(volume).toHaveValue('68');
-				expect(await vinyl.evaluate(el => parseFloat(getComputedStyle(el, '::after').animationDuration))).toBeCloseTo(60 / 45, 4);
+				expect(await vinyl.evaluate(el => parseFloat(getComputedStyle(el, '::after').animationDuration))).toBeCloseTo(60 / 7.5, 4);
 				await expect(vinyl).toHaveAttribute('data-coverage', 'full');
 				await expect(vinyl).toHaveCSS('animation-name', 'none');
 				await expect(vinyl.locator('img')).toBeVisible();

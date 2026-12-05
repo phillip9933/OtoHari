@@ -5,13 +5,20 @@
 	import InlineChoice from '../controls/InlineChoice.svelte';
 	import type { Section } from '../boards/layout';
 	import { gridIconSize } from './grid';
-	import { defaultFieldLabel, supportsPlayerLines, isPlayerMetadata } from './layout';
+	import { defaultRecordRpm, minRecordRpm, maxRecordRpm, defaultFieldLabel, supportsPlayerLines, isPlayerMetadata } from './layout';
 	let { field, change }: { field: Section; change: (patch: Partial<Section>) => void } = $props();
 	const horizontal = $derived(field.align ?? (isPlayerMetadata(field.id) ? 'start' : 'center'));
 	const labelShown = $derived(!!field.title || (field.showLabel ?? defaultFieldLabel(field)));
 	const labelName = $derived(field.labelName?.trim() || field.title);
 	const hasIcon = $derived(supportsButtonStyle(field.id));
 	const feedback = $derived(hasIcon ? buttonFeedback(field) : (field.buttonHaptics ?? 'soft'));
+	const recordRpm = $derived(field.recordSpeed ?? defaultRecordRpm);
+	const displayRpm = $derived(recordRpm === defaultRecordRpm ? 33.33 : recordRpm);
+	function setRecordRpm(input: HTMLInputElement) {
+		const rpm = number(input, minRecordRpm, maxRecordRpm);
+		input.value = String(rpm ?? displayRpm);
+		if (rpm !== undefined && rpm !== displayRpm) change({ recordSpeed: rpm });
+	}
 	const artwork = [
 		['cover', 'Album cover', Image],
 		['cassette', 'Cassette deck', CassetteTape],
@@ -170,12 +177,9 @@
 							</InlineChoice>
 						</label>
 					{/each}
-					<label>{tr('Record speed', 'レコード回転数')}
-						<InlineChoice selected={field.recordSpeed ?? 'lp'}>
-							<select value={field.recordSpeed ?? 'lp'} onchange={(e) => change({ recordSpeed: e.currentTarget.value as Section['recordSpeed'] })}>
-								<option value="lp">33⅓ RPM</option><option value="single">45 RPM</option>
-							</select>
-						</InlineChoice>
+					<label>{uiText('Record speed (RPM)')}
+						<input type="number" inputmode="decimal" min={minRecordRpm} max={maxRecordRpm}
+							step="any" value={displayRpm} onchange={(event) => setRecordRpm(event.currentTarget)} />
 					</label>
 					<label>{tr('Record artwork', 'レコードのアートワーク')}
 						<InlineChoice label={tr('Record artwork', 'レコードのアートワーク')} selected={field.recordCoverage ?? 'label'}>

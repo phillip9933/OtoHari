@@ -36,7 +36,7 @@ export type Section = {
 	armDesign?: TurntableDesign;
 	recordCoverage?: 'label' | 'full';
 	spinArtwork?: boolean;
-	recordSpeed?: 'lp' | 'single';
+	recordSpeed?: number;
 	artworkFinish?: 'theme' | 'graphite' | 'silver' | 'walnut';
 	artworkBehind?: boolean;
 	playerFinish?: 'theme' | 'graphite' | 'silver' | 'walnut';
