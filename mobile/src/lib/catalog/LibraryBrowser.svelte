@@ -840,10 +840,16 @@
 		</div>{/snippet}
 	{#if appliedFilters.length}<span hidden id={filterDescription}>{appliedFilters.join(', ')}</span
 		>{/if}
-	{#if appliedFilters.length}
-		<div class="filter-summary">
-			<AppliedFilters labels={appliedFilters} />
-			<button class="text-button" onclick={clearFilters}>{uiText('Clear filters')}</button>
+	{#if panel === 'filters' || appliedFilters.length}
+		<div class="filter-summary" class:editing={panel === 'filters'}>
+			{#if appliedFilters.length}
+				<AppliedFilters labels={appliedFilters} singleLine={panel === 'filters'} />
+			{:else}
+				<span class="filter-placeholder">{uiText('No filters applied')}</span>
+			{/if}
+			<button class="text-button" disabled={!appliedFilters.length} onclick={clearFilters}
+				>{uiText('Clear filters')}</button
+			>
 		</div>
 	{/if}
 	{#if panel === 'search'}
@@ -1023,6 +1029,15 @@
 		align-items: center;
 		gap: 0.2rem 0.75rem;
 		flex-wrap: wrap;
+	}
+	.filter-summary.editing {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		min-height: 44px;
+	}
+	.filter-placeholder {
+		color: var(--muted);
+		font-size: 0.85rem;
 	}
 	.alphabet {
 		--alphabet-rail-width: 28px;

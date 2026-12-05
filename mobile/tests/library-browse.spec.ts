@@ -273,14 +273,30 @@ test('quick filters and smart rules stay visible and match tracks beyond the fir
 	await button('Library').click();
 	await button('Browse Tracks').click();
 	await button('Collection filters').click();
+	const placeholder = page.getByText('No filters applied', { exact: true });
+	const panel = page.getByRole('group', { name: 'Collection filters', exact: true });
+	const panelTop = () =>
+		panel.evaluate((el) => el.getBoundingClientRect().top + (el.closest('main')?.scrollTop ?? 0));
+	await page.setViewportSize({ width: 320, height: 720 });
+	await expect(placeholder).toBeVisible();
+	await expect(button('Clear filters')).toBeDisabled();
+	const initialTop = await panelTop();
 	await page.screenshot({ path: test.info().outputPath('filter-options.png') });
 	await page.getByRole('switch', { name: 'Favorites only' }).check();
 	const summary = page.getByRole('list', { name: 'Filters applied' });
 	await expect(summary.getByText('Favorites only')).toBeVisible();
+	await expect(placeholder).toHaveCount(0);
+	expect(await panelTop()).toBe(initialTop);
 	await button('4 stars').click();
 	await expect(summary.getByText('At least 4 stars')).toBeVisible();
+	expect(await panelTop()).toBe(initialTop);
 	await button('Clear filters').click();
 	await expect(summary).toHaveCount(0);
+	await expect(placeholder).toBeVisible();
+	expect(await panelTop()).toBe(initialTop);
+	await button('Collection filters').click();
+	await expect(placeholder).toHaveCount(0);
+	await button('Collection filters').click();
 	const group = page.getByRole('group', { name: 'Smart filters' });
 	const fields = group.getByRole('combobox', { name: 'Field', exact: true });
 	const conditions = group.getByRole('combobox', {
