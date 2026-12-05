@@ -1,10 +1,10 @@
 <script lang="ts">
 	import { uiText } from '../i18n';
-	let { labels }: { labels: string[] } = $props();
+	let { labels, singleLine = false }: { labels: string[]; singleLine?: boolean } = $props();
 </script>
 
 {#if labels.length}
-	<ul class="applied" aria-label={uiText('Filters applied')}>
+	<ul class="applied" class:single-line={singleLine} aria-label={uiText('Filters applied')}>
 		{#each labels as label, i (i)}<li>{label}</li>{/each}
 	</ul>
 {/if}
@@ -17,6 +17,17 @@
 		margin: 0.45rem 0;
 		padding: 0;
 		list-style: none;
+	}
+	.single-line {
+		flex-wrap: nowrap;
+		overflow-x: auto;
+		min-width: 0;
+		margin-block: 0;
+	}
+	.single-line li {
+		flex: none;
+		white-space: nowrap;
+		max-width: none;
 	}
 	li {
 		max-width: 100%;
