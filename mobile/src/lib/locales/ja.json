@@ -1591,6 +1591,8 @@
 	"Add rule": "条件を追加",
 	"Remove rule": "条件を削除",
 	"Match rules": "条件の組み合わせ",
+	"AND": "かつ",
+	"OR": "または",
 	"Match all of these": "すべての条件に一致",
 	"Match any of these": "いずれかの条件に一致",
 	"Field": "項目",
@@ -1604,5 +1606,10 @@
 	"Release year": "リリース年",
 	" AND ": " かつ ",
 	" OR ": " または ",
-	"Apply": "適用"
+	"Apply": "適用",
+	"Filter options": "フィルター設定",
+	"More filters": "その他のフィルター",
+	"Rule group": "条件グループ",
+	"Remove group": "グループを削除",
+	"Edit rule": "条件を編集"
 }

@@ -47,14 +47,14 @@ test('Library opens its five categories, shows a true count and switches between
 	await expect(b('North Shore')).toBeVisible();
 	await page.screenshot({ path: test.info().outputPath('library-artists.png') });
 	await b('Collection filters').click();
-	await b('Favorites only').click();
+	await page.getByRole('switch', { name: 'Favorites only' }).check();
 	await b('Collection filters').click();
 	await expect(b('Collection filters')).toHaveAccessibleDescription('Favorites only');
 	await expect(b('Collection filters').locator('.favorite-badge')).toBeVisible();
 	await b('Collection filters').click();
 	await b('Settings').click();
 	await b('Back').click();
-	await expect(b('Favorites only')).toHaveAttribute('aria-pressed', 'true');
+	await expect(page.getByRole('switch', { name: 'Favorites only' })).toBeChecked();
 	await expect(banner.getByRole('heading', { name: 'Artists', exact: true })).toBeVisible();
 	const items = page.locator('[data-part=category-items]');
 	await expect(items).toHaveAttribute('data-columns', '3');
@@ -470,6 +470,7 @@ test('offline categories retain their groups, playlist membership and classified
 	await expect(names).toHaveText(['Arrival', 'Night Passage', 'Final Light']);
 	await b('Back to Albums').click();
 	await b('Collection filters').click();
+	await b('More filters').click();
 	await chooseOption(page.getByLabel('Availability', { exact: true }), 'offline');
 	await expect(legend).toHaveText('Available offline');
 	await b('Back to Library').click();
@@ -489,6 +490,7 @@ test('offline categories retain their groups, playlist membership and classified
 	const filters = b('Collection filters');
 	await expect(filters).toBeInViewport();
 	await filters.click();
+	await b('More filters').click();
 	await expect(availability).toHaveAttribute('data-value', 'offline');
 	await availability.click();
 	await expect(page.getByRole('option')).toHaveCount(2);

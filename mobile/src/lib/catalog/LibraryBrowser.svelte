@@ -14,7 +14,6 @@
 		Disc3,
 		Filter,
 		Heart,
-		Star,
 		Grid2X2,
 		List,
 		ListEnd,
@@ -836,27 +835,6 @@
 				>
 			</div>
 		</div>{/snippet}
-	<div class="quick">
-		{#if category === 'Tracks' || category === 'Albums' || category === 'Artists'}<button
-				class="secondary quick-filter"
-				aria-pressed={filters.favorites}
-				onclick={() => change({ favorites: !filters.favorites })}
-				><Heart size={18} fill={filters.favorites ? 'currentColor' : 'none'} />{uiText(
-					'Favorites only'
-				)}</button
-			>{/if}
-		{#if category === 'Tracks' || category === 'Albums'}
-			<button
-				class="secondary quick-filter"
-				aria-pressed={filters.rating === 4 && filters.ratingMode === 'at_least'}
-				onclick={() =>
-					change({
-						rating: filters.rating === 4 && filters.ratingMode === 'at_least' ? 0 : 4,
-						ratingMode: 'at_least'
-					})}><Star size={18} />{tr('4 stars & up', '星4つ以上')}</button
-			>
-		{/if}
-	</div>
 	{#if appliedFilters.length}<span hidden id={filterDescription}>{appliedFilters.join(', ')}</span
 		>{/if}
 	{#if appliedFilters.length}
@@ -1043,25 +1021,6 @@
 		gap: 0.2rem 0.75rem;
 		flex-wrap: wrap;
 	}
-	.quick {
-		display: flex;
-		gap: 0.45rem;
-		flex-wrap: wrap;
-	}
-	.quick:empty {
-		display: none;
-	}
-	.quick-filter {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		gap: 0.5rem;
-	}
-	.quick-filter[aria-pressed='true'] {
-		background: var(--accent);
-		color: var(--on-accent);
-	}
-
 	.alphabet {
 		--alphabet-rail-width: 28px;
 		display: grid;
