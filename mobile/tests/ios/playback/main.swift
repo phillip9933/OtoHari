@@ -166,3 +166,28 @@ for delay: TimeInterval in [1, 2, 4] {
 precondition(reconnect.delay(for: play) == nil)
 precondition(reconnect.delay(for: following) == 1)
 print("Network playback failure classification and per-occurrence retry budgets passed.")
+
+struct QueuePriorityFixture: Decodable {
+    struct Addition: Decodable { let id: String; let placement: String }
+    let tracks: [String]
+    let additions: [Addition]
+    let queued: [String]
+    let upNext: [Int]
+}
+let priorityFile = URL(fileURLWithPath: "mobile/tests/fixtures/queue-priority.json")
+let priorityFixture = try JSONDecoder().decode(QueuePriorityFixture.self, from: Data(contentsOf: priorityFile))
+var fixtureKeys = priorityFixture.tracks.map { _ in UUID() }
+var fixtureIDs = Dictionary(uniqueKeysWithValues: zip(fixtureKeys, priorityFixture.tracks))
+var fixtureOrder = PlayerQueueOrder()
+for addition in priorityFixture.additions {
+    let index = fixtureOrder.insertion(addition.placement, in: fixtureKeys, current: 0)
+    let key = UUID()
+    fixtureOrder.inserted([key], after: fixtureKeys[index - 1], placement: addition.placement)
+    fixtureKeys.insert(key, at: index)
+    fixtureIDs[key] = addition.id
+}
+let persistedOrder = try JSONEncoder().encode(fixtureOrder.saved(fixtureKeys))
+let decodedOrder = try JSONDecoder().decode(PlayerQueueOrder.Saved.self, from: persistedOrder)
+let recoveredOrder = PlayerQueueOrder(decodedOrder, keys: fixtureKeys, current: 0).saved(fixtureKeys)
+precondition(fixtureKeys.compactMap { fixtureIDs[$0] } == priorityFixture.queued)
+precondition(recoveredOrder.priority == priorityFixture.upNext)
