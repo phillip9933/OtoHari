@@ -125,6 +125,11 @@ public class HeadsetResumeTest {
     @After public void cleanup() throws Exception {
         if (!fixture) return;
         logout();
+        // A system controller can still be bound after stopService. Clear this fixture's in-memory queue too.
+        instrument.runOnMainSync(() -> {
+            PlaybackService service = PlaybackService.running();
+            if (service != null) service.command("clear", -1, -1);
+        });
         context.stopService(new Intent(context, PlaybackService.class));
         archive.clear();
         written();
