@@ -157,7 +157,7 @@ test('album artwork colors can follow the player or entire app and revert for mi
 		await button(page, 'Themes').click();
 	};
 	const root = page.locator('html');
-	const scope = page.getByRole('combobox', { name: 'Album artwork colors' });
+	const scope = page.getByRole('combobox', { name: 'Album artwork background' });
 	const background = () =>
 		root.evaluate((el) => getComputedStyle(el).getPropertyValue('--bg').trim());
 	await localSignIn(page, server);
@@ -213,9 +213,34 @@ test('album artwork colors can follow the player or entire app and revert for mi
 	await expect(glass).toHaveCSS('filter', /blur/);
 	await expect(front).toHaveCSS('filter', 'none');
 	await expect(root).toHaveCSS('--bg', base);
+	const closePlayer = async () => {
+		await player.getByRole('button', { name: 'More actions', exact: true }).click();
+		await page.getByRole('dialog').getByRole('button', { name: 'Close player', exact: true }).click();
+	};
+	await closePlayer();
+	await themes();
+	const backdrop = page.locator('[data-part="app"] > img.glass-cover');
+	await expect(backdrop).toHaveCount(0);
+	await chooseOption(scope, 'frosted-app');
+	await expect(backdrop).toBeVisible();
+	await expect(backdrop).toHaveCSS('filter', /blur/);
+	await expect(root).toHaveCSS('color-scheme', 'dark');
+	await chooseOption(scope, 'off');
+	await expect(backdrop).toHaveCount(0);
+	await expect(root).toHaveCSS('--bg', base);
+	await chooseOption(scope, 'frosted-app');
+	await button(page, 'Back').click();
+	await button(page, 'Back').click();
+	await expect(backdrop).toBeVisible();
+	await expect(page.locator('[data-part="album-page"]')).toHaveCSS('background-image', 'none');
+	await button(page, 'Open player for Night ride').click();
+	await expect(glass).toBeVisible();
 	await player.getByRole('button', { name: 'Next track' }).click();
 	await expect(player.getByRole('heading', { name: 'Morning ride' })).toBeVisible();
 	await expect(glass).toHaveCount(0);
+	await closePlayer();
+	await expect(backdrop).toHaveCount(0);
+	await expect(root).toHaveCSS('--bg', base);
 });
 
 test('artist portraits retry while warming and use local artwork when DN has no photo', async ({
@@ -332,4 +357,52 @@ test('stopping an artist sync keeps the cache and stops further artist requests'
 	await expect(page.getByRole('status')).toContainText('Sync stopped.');
 	release();
 	expect(ids).toEqual(['first']);
+});
+
+test('returning to an album in a scrolling track list reuses its cover with disk caching off', async ({
+	page
+}) => {
+	await fixture(page);
+	let fetched = 0;
+	await page.route(server + '/api/v3/library/albums/solo/artwork?*', (route) => {
+		fetched++;
+		return route.fulfill({ path: file, contentType: 'image/webp' });
+	});
+	await page.route(server + '/api/v3/library/tracks?*', (route) => {
+		const items = Array.from({ length: 120 }, (_, i) => ({
+			id: 't' + i,
+			title: 'Song ' + String(i).padStart(3, '0'),
+			artist_name: 'Band',
+			album_id: i === 0 ? 'solo' : 'other',
+			album_title: i === 0 ? 'Night train' : 'Other',
+			art_missing: i !== 0,
+			cover_available: i === 0
+		}));
+		return route.fulfill({ json: { items, total: items.length, next: null } });
+	});
+	await localSignIn(page, server);
+	await options(page);
+	await chooseOption(page.getByLabel('Artwork cache limit'), '0');
+	await button(page, 'Back').click();
+	await button(page, 'Back').click();
+	await button(page, 'Library').click();
+	await button(page, 'Browse Tracks').click();
+	const rows = page.getByRole('list', { name: 'Tracks results' });
+	const first = rows.getByRole('listitem').filter({ hasText: 'Song 000' });
+	await expect(first.locator('img')).toBeVisible();
+	expect(fetched).toBe(1);
+	await rows.evaluate((grid) => {
+		grid.closest('main')!.scrollTop = grid.clientHeight;
+	});
+	await expect(first).toHaveCount(0);
+	await rows.evaluate((grid) => {
+		// A warm row must paint even before its next visibility callback.
+		const observe = IntersectionObserver.prototype.observe;
+		IntersectionObserver.prototype.observe = function (target) {
+			if (!target.matches('[data-part=cover]')) observe.call(this, target);
+		};
+		grid.closest('main')!.scrollTop = 0;
+	});
+	await expect(first.locator('img')).toBeVisible();
+	expect(fetched).toBe(1);
 });

@@ -262,6 +262,10 @@ test('each search scope remembers its list, grid width and spacing for the signe
 			queries++;
 			return json({ status: 'ok', results: artists });
 		}
+		if (path === '/discover/track-preview') {
+			expect(new URL(request.url()).searchParams.get('track')).toBe('Rail routes');
+			return json({preview_url:null});
+		}
 		if (path === '/requests/tracks') {
 			requested++;
 			expect(request.postDataJSON()).toMatchObject({ recording_mbid: 'remote-recording' });
@@ -302,6 +306,10 @@ test('each search scope remembers its list, grid width and spacing for the signe
 	expect(queries).toBe(before);
 	const remote = results('Songs to request'),
 		request = remote.getByRole('button', { name: 'Request song Rail routes' });
+	await remote.getByRole('button', {name:'Preview track · Rail routes'}).click();
+	const preview = page.getByRole('dialog', {name:'Preview track'});
+	await expect(preview.getByRole('status')).toHaveText('No sample available for this selection.');
+	await preview.getByRole('button', {name:'Close Preview track'}).click();
 	await request.click();
 	await expect(remote.getByRole('button', { name: 'Requested Rail routes' })).toBeDisabled();
 	expect(requested).toBe(1);

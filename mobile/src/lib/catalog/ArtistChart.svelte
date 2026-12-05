@@ -1,4 +1,5 @@
 <script lang="ts">
+	import CatalogSample from './CatalogSample.svelte';
 	import { uiText } from '../i18n';
 	import type { Session } from '../connection';
 	import { errorMessage, type Album, type OnPlay } from './catalog';
@@ -11,10 +12,12 @@
 		artist,
 		view,
 		onplay,
+		active = true,
 		onopen
 	}: {
 		session: Session;
 		artist: DiscoverArtistRef;
+		active?: boolean;
 		view: 'albums' | 'songs';
 		onplay: OnPlay;
 		onopen: (a: Album) => void;
@@ -51,6 +54,7 @@
 			{uiText('Loading chart…')}
 		</p>
 	{:else if result.list && (result.list.albums.length || result.list.unlinked.length)}<Albums
+			{active}
 			{session}
 			albums={result.list.albums}
 			{onopen}
@@ -64,6 +68,6 @@
 				artist={entry.song.artist_name}
 				position={i + 1}
 				onplay={index != null && tracks ? () => onplay(tracks, index) : undefined}
-			/>{/each}
+			/>{#if index == null && entry.song.artist_name}<CatalogSample {session} {active} compact song={{title:entry.song.title, artist:entry.song.artist_name}} />{/if}{/each}
 	{:else}<p>{result.notice || `No top ${view} found for this artist.`}</p>{/if}
 </section>

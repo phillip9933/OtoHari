@@ -41,6 +41,7 @@ export function addAlbum(list: Shelf, row: Schema['AlbumRef']) {
 	list.albums.push({
 		group,
 		localId,
+		inLibrary: row.in_library ?? undefined,
 		title: row.title,
 		artist: row.artist_name ?? '',
 		year: row.year,

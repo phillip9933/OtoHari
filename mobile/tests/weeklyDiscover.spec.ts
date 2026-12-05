@@ -168,7 +168,7 @@ test('a weekly pick saved on Home appears in Later, and Dig further uses the ser
 	expect(sampleReads).toBe(0);
 	const blue = page.locator('[data-preview-item]').filter({has: page.getByText('Blue morning', {exact: true})});
 	await blue.getByRole('button', { name: 'Preview album' }).click();
-	await expect(blue.getByLabel('Album sample')).toBeVisible();
+	await expect(blue.getByRole('button', {name:'Play sample',exact:true})).toBeVisible();
 	expect(sampleReads).toBe(1);
 	await page.getByLabel('Actions · Blue morning').click();
 	await expect(blue.getByLabel('Album sample')).toHaveCount(0);

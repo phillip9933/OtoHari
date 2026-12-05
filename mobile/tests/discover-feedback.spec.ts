@@ -142,7 +142,7 @@ test('Discover shares album and artist answers, seed tunings and undo with the s
 	await menu.click();
 	await button('Preview album').click();
 	const audio = page.getByLabel('Album sample');
-	await expect(audio).toBeVisible();
+	await expect(page.getByRole('button', {name:'Play sample',exact:true})).toBeVisible();
 	expect(observed.filter((r) => r.event === 'sampled')).toHaveLength(0);
 	await audio.evaluate(async (node: HTMLAudioElement) => {
 		node.muted = true;

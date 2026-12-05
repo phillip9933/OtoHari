@@ -1,5 +1,6 @@
+import { chooseOption } from './fixtures/inlineChoice';
 import { emptyBoardRead } from './fixtures/emptyBoardRead';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { playerCanvas, packPlayerCanvas, playerColumns } from '../src/lib/player/composition';
 
@@ -69,13 +70,14 @@ test('versioned player layout JSON round trips supported options and rejects mal
 
 test('artwork treatments and individual playback keys survive a portable layout round trip', () => {
 	const fields: Section[] = [
-		{ id: 'player-artwork', artworkStyle: 'turntable', artworkFinish: 'silver', recordCoverage: 'full', spinArtwork: false,
+		{ id: 'player-artwork', artworkStyle: 'turntable', deckDesign: 'classic', armDesign: 'listening-room', artworkFinish: 'silver', recordCoverage: 'full', spinArtwork: false,
 			playerFinish: 'walnut', artworkBehind: true },
 		{ id: 'player-play', buttonStyle: 'rocker', buttonFinish: 'gold', buttonHaptics: 'off',
 			buttonColor: '#c4cdd1', buttonIconColor: '#202a30' },
 		{ id: 'player-pause', buttonStyle: 'round', buttonHaptics: 'firm' },
-		{ id: 'player-seek', seekStyle: 'fader', faderOpacity: 0 },
-		{ id: 'player-volume', rotary: true, knobSize: 140, iconMode: 'fill' }
+		{ id: 'player-seek', seekStyle: 'fader', faderOpacity: 0, controlColorMode: 'theme' },
+		{ id: 'player-volume', rotary: true, knobStyle: 'listening-room', knobSize: 140, iconMode: 'fill',
+			controlColorMode: 'custom', controlFaceColor: '#171a1b', controlIndicatorColor: '#dddd22' }
 	].map(
 		(item, y) => ({ ...item, title: '', preview: true, grid: { x: 0, y, w: 5, h: 1 } }) as Section
 	);
@@ -84,6 +86,8 @@ test('artwork treatments and individual playback keys survive a portable layout 
 	expect(importPlayerStyle(JSON.stringify(file))).toEqual(fields);
 	for (const option of [
 		'artworkStyle',
+		'deckDesign',
+		'armDesign',
 		'artworkFinish',
 		'playerFinish',
 		'artworkBehind',
@@ -94,7 +98,11 @@ test('artwork treatments and individual playback keys survive a portable layout 
 		'buttonStyle',
 		'buttonFinish',
 		'faderOpacity',
+		'controlColorMode',
+		'controlFaceColor',
+		'controlIndicatorColor',
 		'buttonHaptics',
+		'knobStyle',
 		'rotary'
 	]) {
 		const sections = [{ ...fields[0], [option]: 'unknown' }];
@@ -358,4 +366,28 @@ test('layout files round trip offline through review, cancellation and an explic
 		itemStyles: true,
 		sections: toPlayerGrid(layout)
 	});
+});
+
+test('a branded record player QR image reopens the same layout for review', async ({page}, testInfo) => {
+	const {share, output, input, load} = await openEditor(page);
+	const button = (name: string) => page.getByRole('button', {name, exact:true});
+	await button('Presets').click();
+	await chooseOption(page.getByLabel('Preset', {exact:true}), 'turntable');
+	await button('Load into editor').click();
+	await share();
+	const layout = JSON.parse(await output.inputValue());
+	expect(layout.sections.some((s: Section) => s.artworkStyle === 'turntable')).toBe(true);
+	await button('Layout QR code').click();
+	const image = page.getByRole('img', { name:'OtoHari layout QR code' });
+	await expect(image).toBeVisible();
+	const png = Buffer.from((await image.getAttribute('src'))!.split(',')[1], 'base64');
+	const artifact = testInfo.outputPath('OtoHari-record-player.png');
+	await writeFile(artifact, png);
+	await testInfo.attach('OtoHari-record-player.png', {path: artifact, contentType:'image/png'});
+	const displayed = await image.screenshot();
+	await button('Import').click();
+	await page.getByLabel('Layout QR image', {exact:true}).setInputFiles({name:'screenshot.png', mimeType:'image/png', buffer:displayed});
+	await expect(load).toBeVisible();
+	expect(JSON.parse(await input.inputValue())).toEqual(layout);
+	expect(await page.evaluate(key => localStorage.getItem(key),key)).toBeNull();
 });

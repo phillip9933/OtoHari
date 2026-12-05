@@ -1,4 +1,5 @@
 <script lang="ts">
+	import CatalogSample from './CatalogSample.svelte';
 	import { tr, uiText, uiFormat } from '../i18n';
 	import { tick, untrack } from 'svelte';
 	import type { Session } from '../connection';
@@ -507,6 +508,7 @@
 					{...display}
 					category="Albums"
 					albumGallery
+					active={active && !detail}
 					items={albumRows}
 					open={(item) => {
 						if (item.album) {
@@ -523,7 +525,9 @@
 					label={uiText('Songs to request')}
 					items={recordingRows}
 				>
-					{#snippet endAction(idx: number)}{#if result}{@const row = result.recordings[idx]}<button
+					{#snippet endAction(idx: number)}{#if result}{@const row = result.recordings[idx]}
+						{#if row.song.artist_name}<CatalogSample {session} active={active && !detail} compact song={{title:row.song.track_title, artist:row.song.artist_name}}/>{/if}
+						<button
 								class="icon-button"
 								aria-label={tr('Add to playlist', 'プレイリストに追加') +
 									' · ' +

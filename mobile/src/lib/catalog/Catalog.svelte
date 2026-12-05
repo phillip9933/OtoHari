@@ -187,13 +187,14 @@
 					ongenre={openGenre}
 					bind:term
 				/>{/key}
-		{:else}<Requests {session} onopen={open} />{/if}
+		{:else}<Requests {session} foreground={active && !inside} onopen={open} />{/if}
 	</div>
 	{#if genre}<div hidden={!!(album || artist || localArtist)}>
 			<button class="text-button" onclick={back}
 				>{uiText('Back to')} {tab === 'search' ? uiText('search') : uiText('sections')}</button
 			>
 			{#key genre}<GenreDetail
+					active={active && !album && !artist && !localArtist}
 					{session}
 					name={genre}
 					onopen={open}

@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 @objc(DNPlaylistExportPlugin)
 public final class DNPlaylistExportPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
     public let identifier = "DNPlaylistExportPlugin", jsName = "DNPlaylistExport"
-    public let pluginMethods: [CAPPluginMethod] = ["prepare", "save", "discard", "saveLayout", "saveDiagnostics", "shareDiagnostics", "shareYearImage"].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
+    public let pluginMethods: [CAPPluginMethod] = ["prepare", "save", "discard", "saveLayout", "saveDiagnostics", "shareDiagnostics", "shareYearImage", "shareLayoutQr"].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
 
     private final class Save {
         let id: UUID, call: CAPPluginCall
@@ -88,28 +88,38 @@ public final class DNPlaylistExportPlugin: CAPPlugin, CAPBridgedPlugin, UIDocume
     }
 
     @objc func shareYearImage(_ call: CAPPluginCall) {
+        guard let year = call.getInt("year"), (1...9999).contains(year) else {
+            call.reject("Invalid recap year."); return
+        }
+        shareImage(call, name: "OtoHari-\(year).png", height: 1920)
+    }
+
+    @objc func shareLayoutQr(_ call: CAPPluginCall) {
+        shareImage(call, name: "OtoHari-layout.png", height: 1080)
+    }
+
+    private func shareImage(_ call: CAPPluginCall, name: String, height: Int) {
         DispatchQueue.main.async {
             let limit = 4 * 1024 * 1024
-            guard let year = call.getInt("year"), (1...9999).contains(year),
-                  let png = call.getString("png"), png.utf8.count <= 4 * ((limit + 2) / 3),
+            guard let png = call.getString("png"), png.utf8.count <= 4 * ((limit + 2) / 3),
                   let data = Data(base64Encoded: png), data.count <= limit,
                   let source = CGImageSourceCreateWithData(data as CFData, nil),
                   CGImageSourceGetType(source) as String? == UTType.png.identifier,
                   CGImageSourceGetCount(source) == 1,
                   let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
                   props[kCGImagePropertyPixelWidth] as? Int == 1080,
-                  props[kCGImagePropertyPixelHeight] as? Int == 1920 else {
-                call.reject("Could not read the recap image."); return
+                  props[kCGImagePropertyPixelHeight] as? Int == height else {
+                call.reject("Could not read the image."); return
             }
             let provider = NSItemProvider()
-            provider.suggestedName = "OtoHari-\(year).png"
+            provider.suggestedName = name
             provider.registerDataRepresentation(forTypeIdentifier: UTType.png.identifier, visibility: .all) { completion in
                 completion(data, nil)
                 return nil
             }
             let activity = UIActivityViewController(activityItemsConfiguration: UIActivityItemsConfiguration(itemProviders: [provider]))
             activity.completionWithItemsHandler = { _, completed, _, error in
-                if error != nil { call.reject("The recap could not be shared.") }
+                if error != nil { call.reject("The image could not be shared.") }
                 else { call.resolve(["outcome": completed ? "shared" : "cancelled"]) }
             }
             self.presentShare(activity, call: call)

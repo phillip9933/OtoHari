@@ -1,4 +1,5 @@
 <script lang="ts">
+	import CatalogSample from './CatalogSample.svelte';
 	import { tr, uiText } from '../i18n';
 	import WebDetail from './WebDetail.svelte';
 	import { onMount } from 'svelte';
@@ -323,7 +324,9 @@
 									position={position + 1}
 									onplay={playIndex === null ? undefined : () => onplay(shownTracks, playIndex)}
 								/>
-								{#if !editing && (requestState === 'requestable' || requestState === 'album_in_library')}
+								{#if !editing && !track}<div class="missing-actions">
+									{#if entry.artist_name}<CatalogSample {session} {active} compact song={{title:entry.track_name, artist:entry.artist_name}} />{/if}
+								{#if requestState === 'requestable' || requestState === 'album_in_library'}
 									<button
 										class="icon-button"
 										aria-label={tr(
@@ -334,6 +337,7 @@
 										><EllipsisVertical size={18} /></button
 									>
 								{/if}
+								</div>{/if}
 								{#if editing && current.can_edit}
 									<div class="tools">
 										{@render grip(position, entry.track_name, saving)}
@@ -470,6 +474,7 @@
 
 <style>
 	.actions,
+	.missing-actions {display:flex;align-items:center;}
 	.tools {
 		display: flex;
 		flex-wrap: wrap;
@@ -481,6 +486,7 @@
 		grid-template-columns: minmax(0, 1fr) auto;
 		align-items: center;
 	}
+	.missing-actions {display:flex;align-items:center;}
 	.tools {
 		flex-wrap: nowrap;
 		gap: 0;

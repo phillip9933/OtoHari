@@ -16,6 +16,7 @@
 
 <script lang="ts">
 	import { tr, uiText } from '../i18n';
+	import { controlColors } from './controlColors';
 	import RotaryControl from './RotaryControl.svelte';
 	import { untrack } from 'svelte';
 	import { prefersReducedMotion } from 'svelte/motion';
@@ -49,6 +50,7 @@
 		onpreview?: (seconds: number | null) => void;
 		onseek: (seconds: number) => void;
 	} = $props();
+	const colors = $derived(controlColors(section));
 	const clip = $props.id();
 	const style = $derived(rotary ? 'rotary' : section?.seekStyle ?? 'standard');
 	const identity = $derived(
@@ -113,7 +115,8 @@
 </script>
 
 <div
-	class="progress"
+	class="progress" class:colored={!!colors}
+	style:--control-face={colors?.face} style:--control-indicator={colors?.indicator}
 	class:grid={!!section?.grid}
 	data-seek-style={style}
 	data-part="playback-bar"
@@ -123,6 +126,7 @@
 		{#if rotary}
 			{#key identity}
 				<RotaryControl
+					knobStyle={section?.knobStyle}
 					haptics={sample ? 'off' : (section?.buttonHaptics ?? 'soft')}
 					label={tr('Seek dial', '再生位置ダイヤル')}
 					description={stamp(now) + ' / ' + stamp(duration)}
@@ -398,5 +402,23 @@
 			#626f76 var(--fader-opacity),
 			color-mix(in srgb, var(--text) 43%, transparent)
 		);
+	}
+	.progress.colored { --control-dial-background: var(--control-face); }
+	.progress.colored .unplayed { stroke: var(--control-face); }
+	.colored .buffered { stroke: color-mix(in srgb, var(--control-indicator) 45%, var(--control-face)); }
+	.colored .played {
+		stroke: var(--control-indicator);
+		filter: drop-shadow(0 1px 0 var(--control-face)) drop-shadow(0 -1px 0 var(--control-face));
+	}
+	.colored .thumb {
+		background: var(--control-indicator);
+		outline: 1px solid var(--control-face);
+	}
+	.progress.colored[data-seek-style='fader'] .drawing::before { background: var(--control-face); }
+	.progress.colored[data-seek-style='fader'] .thumb {
+		background: var(--control-indicator);
+	}
+	.progress.colored[data-seek-style='fader'] .thumb::before {
+		background: linear-gradient(90deg, transparent 43%, var(--control-face) 44% 53%, transparent 54%);
 	}
 </style>

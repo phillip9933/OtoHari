@@ -17,10 +17,12 @@ export type OnPlay = (
 export type Edition = Schema['AlbumEditionItem'];
 export type RequestItem = Schema['RequestItem'];
 export type Album = {
+	format?: string;
 	title: string;
 	artist: string;
 	year?: number | null;
 	localId?: string | null;
+	inLibrary?: boolean;
 	group?: string | null;
 	art?: string;
 	requested?: boolean;
@@ -123,6 +125,7 @@ export function localAlbum(a: Schema['AlbumView']): Album {
 		artist: a.artist_name,
 		year: a.year,
 		localId: a.id,
+		format: a.format ?? undefined,
 		group: a.release_group_mbid,
 		release: a.release_mbid,
 		favorite: a.favorite,

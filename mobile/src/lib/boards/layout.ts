@@ -28,9 +28,12 @@ import {
 export type Board = 'home' | 'library' | 'discover';
 export type PlayerLayoutTarget = 'player' | 'player-wide';
 export type LayoutTarget = Board | PlayerLayoutTarget;
+export type TurntableDesign = 'classic' | 'listening-room';
 export type Section = {
 	hidden?: boolean;
 	artworkStyle?: 'cover' | 'cassette' | 'turntable' | 'record';
+	deckDesign?: TurntableDesign;
+	armDesign?: TurntableDesign;
 	recordCoverage?: 'label' | 'full';
 	spinArtwork?: boolean;
 	recordSpeed?: 'lp' | 'single';
@@ -39,6 +42,9 @@ export type Section = {
 	playerFinish?: 'theme' | 'graphite' | 'silver' | 'walnut';
 	buttonStyle?: 'outline' | 'deck' | 'round' | 'rocker' | 'square' | 'bar';
 	buttonFinish?: 'silver' | 'graphite' | 'bronze' | 'gold' | 'black' | 'piano-black';
+	controlColorMode?: 'theme' | 'custom';
+	controlFaceColor?: string;
+	controlIndicatorColor?: string;
 	buttonColor?: string;
 	buttonIconColor?: string;
 	buttonHaptics?: 'off' | 'soft' | 'firm';
@@ -69,6 +75,7 @@ export type Section = {
 	vAlign?: 'start' | 'center' | 'end';
 	icon?: string;
 	iconSize?: number;
+	knobStyle?: 'listening-room';
 	knobSize?: number;
 	showLabel?: boolean;
 	maxLines?: number;

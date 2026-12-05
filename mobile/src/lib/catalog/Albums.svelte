@@ -9,11 +9,13 @@
 	const selectable = useLibrarySelection();
 	let {
 		session,
+		active = true,
 		albums,
 		strip = false,
 		onopen
 	}: {
 		session: Session;
+		active?: boolean;
 		albums: Album[];
 		strip?: boolean;
 		onopen: (album: Album) => void;
@@ -42,6 +44,7 @@
 	</div>
 {:else}
 	<BrowseEntries
+		{active}
 		{session}
 		{items}
 		category="Albums"

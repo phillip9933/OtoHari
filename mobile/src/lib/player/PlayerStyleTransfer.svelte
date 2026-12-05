@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { readLayoutQr } from './layoutQr';
+	import LayoutQr from './LayoutQr.svelte';
 	import { uiText } from '../i18n';
 	import { sectionTitle, type Section } from '../boards/layout';
 	import { readLayoutFile, saveLayoutFile } from './layoutFiles';
@@ -94,11 +96,13 @@
 	async function chooseFile(inputElement: HTMLInputElement) {
 		const file = inputElement.files?.[0];
 		inputElement.value = '';
-		if (!file) return;
+		if (file) await reviewFile(file, readLayoutFile);
+	}
+	async function reviewFile(file: File, read: (file: File) => Promise<string>) {
 		update('');
 		const ticket = operation;
 		try {
-			const text = await readLayoutFile(file);
+			const text = await read(file);
 			if (ticket !== operation) return;
 			input = text;
 			preview();
@@ -132,8 +136,10 @@
 				>
 				<button type="button" class="secondary" onclick={copy}>{uiText('Copy layout')}</button
 				><button type="button" class="text-button" onclick={select}>{uiText('Select text')}</button>
-			</div>{/if}
+			</div>
+			<LayoutQr text={exported.text} />{/if}
 	{:else}
+		<LayoutQr onimport={(file) => reviewFile(file, readLayoutQr)} />
 		<input
 			hidden
 			bind:this={chooser}

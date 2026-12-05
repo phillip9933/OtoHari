@@ -223,7 +223,7 @@ test('follows the DN theme, writes only a chosen mode and preserves a device ove
 	await expect(root).toHaveAttribute('data-theme', 'dark');
 	const shared = page.getByRole('group', { name: 'DroppedNeedle themes' });
 	await expect(shared.getByRole('button')).toHaveCount(4);
-	const art = page.getByRole('combobox', { name: 'Album artwork colors' });
+	const art = page.getByRole('combobox', { name: 'Album artwork background' });
 	const local = page.getByRole('group', { name: 'OtoHari themes' });
 	await expect(art).toBeVisible();
 	expect(await art.boundingBox()).not.toBeNull();

@@ -13,7 +13,7 @@
 	import { recordShelfMatches } from '../boards/shelfLibrary';
 	import type { Preview } from '../boards/display';
 	import { untrack, onMount } from 'svelte';
-	import { Heart, Play, Shuffle } from '@lucide/svelte';
+	import { Heart, Play, Shuffle, SlidersHorizontal } from '@lucide/svelte';
 	import type { components } from '../../../../frontend/src/lib/api/v3/openapi';
 	import { getJson, type Session } from '../connection';
 	import { loadNearEnd } from './browseViewport';
@@ -34,6 +34,8 @@
 	import Albums from './Albums.svelte';
 	import { prepareLibraryQueue, queueSizeCheck } from './libraryQueue';
 	import { prepareLibraryPlayback } from '../player/libraryWindow';
+	import AppliedFilters from './AppliedFilters.svelte';
+	import { ratingFormatLabels } from './browseRules';
 	import TrackList from './TrackList.svelte';
 	import { trackDuration } from './TrackRow.svelte';
 	const selectable = useLibrarySelection();
@@ -75,6 +77,7 @@
 		ratingMode = $state<Schema['RatingMode']>('at_least'),
 		formats = $state<string[]>([]),
 		formatMode = $state<Schema['FormatMode']>('with');
+	let showFilters = $state(false);
 	let formatRequest = $state(0),
 		availableFormats = $state<string[] | null>(null),
 		formatError = $state('');
@@ -408,76 +411,82 @@
 			><Heart size={18} fill={favorites ? 'currentColor' : 'none'} /></button
 		>
 	</div>
+	<AppliedFilters
+		labels={[
+			...(favorites ? [uiText('Favorites only')] : []),
+			...ratingFormatLabels({ rating, ratingMode, formats, formatMode })
+		]}
+	/>
 	{#if kind !== 'artists'}
-		<details
-			class="advanced"
-			ontoggle={(event) => {
-				if (event.currentTarget.open && !formatRequest) formatRequest = 1;
-			}}
-		>
-			<summary
-				>{uiText('Rating and format')}{#if rating || formats.length}<span>
-						{uiText('· Filters applied')}</span
-					>{/if}</summary
+		<div class="advanced">
+			<button
+				class="text-button"
+				aria-expanded={showFilters}
+				onclick={() => {
+					showFilters = !showFilters;
+					if (showFilters && !formatRequest) formatRequest = 1;
+				}}><SlidersHorizontal size={17} />{uiText('More filters')}</button
 			>
-			<div class="advanced-body">
-				<div class="rating">
-					<label
-						>{uiText('Your rating')}<InlineChoice selected={rating}
-							><select bind:value={rating}>
-								<option value={0}>{uiText('Any rating')}</option
-								>{#each [1, 2, 3, 4, 5] as stars (stars)}<option value={stars}
-										>{stars} {stars === 1 ? uiText('star') : uiText('stars')}</option
-									>{/each}
-							</select></InlineChoice
-						></label
-					>
-					{#if rating}<label
-							>{uiText('Rating range')}<InlineChoice selected={ratingMode}
-								><select bind:value={ratingMode}
-									><option value="at_least">{uiText('At least')}</option><option value="at_most"
-										>{uiText('At most')}</option
-									></select
-								></InlineChoice
+			{#if showFilters}
+				<div class="advanced-body">
+					<div class="rating">
+						<label
+							>{uiText('Your rating')}<InlineChoice selected={rating}
+								><select bind:value={rating}>
+									<option value={0}>{uiText('Any rating')}</option
+									>{#each [1, 2, 3, 4, 5] as stars (stars)}<option value={stars}
+											>{stars} {stars === 1 ? uiText('star') : uiText('stars')}</option
+										>{/each}
+								</select></InlineChoice
 							></label
-						>{/if}
-				</div>
-				<fieldset>
-					<legend
-						>{kind === 'albums' ? uiText('Primary audio format') : uiText('Audio format')}</legend
-					>
-					{#if formatError}<p role="alert">{formatError}</p>
-						<button class="text-button" onclick={() => formatRequest++}
-							>{uiText('Retry formats')}</button
 						>
-					{:else if !availableFormats}<p role="status">{uiText('Loading formats…')}</p>
-					{:else if !availableFormats.length}<p>{uiText('No audio formats found.')}</p>
-					{:else}
-						<div class="formats">
-							{#each availableFormats as format (format)}<label
-									><input
-										type="checkbox"
-										value={format}
-										bind:group={formats}
-									/>{format.toUpperCase()}</label
-								>{/each}
-						</div>
-						{#if formats.length}<label
-								>{uiText('Selected formats')}<InlineChoice selected={formatMode}
-									><select bind:value={formatMode}
-										><option value="with">{uiText('Include')}</option><option value="without"
-											>{uiText('Exclude')}</option
+						{#if rating}<label
+								>{uiText('Rating range')}<InlineChoice selected={ratingMode}
+									><select bind:value={ratingMode}
+										><option value="at_least">{uiText('At least')}</option><option value="at_most"
+											>{uiText('At most')}</option
 										></select
 									></InlineChoice
 								></label
 							>{/if}
-					{/if}
-				</fieldset>
-				{#if rating || formats.length}<button class="text-button" onclick={clearAdvanced}
-						>{uiText('Clear rating and format')}</button
-					>{/if}
-			</div>
-		</details>
+					</div>
+					<fieldset>
+						<legend
+							>{kind === 'albums' ? uiText('Primary audio format') : uiText('Audio format')}</legend
+						>
+						{#if formatError}<p role="alert">{formatError}</p>
+							<button class="text-button" onclick={() => formatRequest++}
+								>{uiText('Retry formats')}</button
+							>
+						{:else if !availableFormats}<p role="status">{uiText('Loading formats…')}</p>
+						{:else if !availableFormats.length}<p>{uiText('No audio formats found.')}</p>
+						{:else}
+							<div class="formats">
+								{#each availableFormats as format (format)}<label
+										><input
+											type="checkbox"
+											value={format}
+											bind:group={formats}
+										/>{format.toUpperCase()}</label
+									>{/each}
+							</div>
+							{#if formats.length}<label
+									>{uiText('Selected formats')}<InlineChoice selected={formatMode}
+										><select bind:value={formatMode}
+											><option value="with">{uiText('Include')}</option><option value="without"
+												>{uiText('Exclude')}</option
+											></select
+										></InlineChoice
+									></label
+								>{/if}
+						{/if}
+					</fieldset>
+					{#if rating || formats.length}<button class="text-button" onclick={clearAdvanced}
+							>{uiText('Clear rating and format')}</button
+						>{/if}
+				</div>
+			{/if}
+		</div>
 	{/if}
 	{#if onsavefilters}<button
 			class="text-button"
@@ -602,6 +611,10 @@
 	</p>{/if}
 
 <style>
+	.filters .icon-button[aria-pressed='true'] {
+		background: var(--accent);
+		color: var(--on-accent);
+	}
 	.collection-actions {
 		display: flex;
 		flex-wrap: wrap;
@@ -630,16 +643,17 @@
 	.advanced {
 		margin: 0 0 var(--gap);
 	}
-	.advanced summary {
+	.advanced > button {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.4rem;
 		width: fit-content;
 		min-height: 44px;
 		align-content: center;
 		font-weight: 600;
 		cursor: pointer;
 	}
-	.advanced summary span {
-		font-weight: 400;
-	}
+
 	.advanced-body {
 		display: grid;
 		gap: 0.7rem;

@@ -1,11 +1,14 @@
 <script lang="ts">
+	import { Heart, Star } from '@lucide/svelte';
+	import BrowseRuleEditor from './BrowseRuleEditor.svelte';
+
 	import { uiText } from '../i18n';
-	import InlineChoice from '../controls/InlineChoice.svelte';
+	import { editableBrowseRules, splitBrowseRules, type BrowseRules } from './browseRules';
 	import { getJson, type Session } from '../connection';
 	import { errorMessage, path } from './catalog';
 	import type { Category, BrowseFilters } from './libraryBrowse';
 	import type { Availability } from '../offline/library';
-	import LibraryAvailability from './LibraryAvailability.svelte';
+
 	import type { components } from '../../../../frontend/src/lib/api/v3/openapi';
 	type S = components['schemas'];
 	let {
@@ -29,6 +32,14 @@
 		localFormats?: string[];
 		onsave?: () => void;
 	} = $props();
+	const ratingModes = ['at_least', 'at_most'] as const;
+	const rules = $derived(editableBrowseRules(filters, availability));
+	function applyRules(draft?: BrowseRules) {
+		const { availability: scope, ...next } = splitBrowseRules(draft);
+		change(next);
+		if (scope !== availability) chooseAvailability(scope);
+	}
+	const rated = $derived(category === 'Tracks' || category === 'Albums');
 	let options = $state<string[]>([]),
 		error = $state(''),
 		attempt = $state(0),
@@ -74,117 +85,170 @@
 	});
 </script>
 
-<div class="filters" role="group" aria-label={uiText('Collection filters')}>
-	<LibraryAvailability value={availability} onchange={chooseAvailability} />
-	{#if category === 'Tracks' || category === 'Albums' || category === 'Artists'}<button
-			class="secondary"
-			aria-pressed={filters.favorites}
-			onclick={() => change({ favorites: !filters.favorites })}>{uiText('Favorites only')}</button
-		>{/if}
-	{#if category === 'Tracks' || category === 'Albums'}
-		<details
-			ontoggle={(e) => {
-				if (e.currentTarget.open) attempt++;
-			}}
-		>
-			<summary>{uiText('Rating and format')}</summary>
-			<div class="fields">
-				<label
-					>{uiText('Your rating')}<InlineChoice selected={filters.rating}
-						><select
-							value={filters.rating}
-							onchange={(e) => change({ rating: Number(e.currentTarget.value) })}
-							><option value="0">{uiText('Any rating')}</option
-							>{#each [1, 2, 3, 4, 5] as r (r)}<option value={r}
-									>{r} {r === 1 ? uiText('star') : uiText('stars')}</option
-								>{/each}</select
-						></InlineChoice
-					></label
-				>
-				<label
-					>{uiText('Rating range')}<InlineChoice selected={filters.ratingMode}
-						><select
-							value={filters.ratingMode}
-							onchange={(e) =>
-								change({ ratingMode: e.currentTarget.value as BrowseFilters['ratingMode'] })}
-							><option value="at_least">{uiText('At least')}</option><option value="at_most"
-								>{uiText('At most')}</option
-							></select
-						></InlineChoice
-					></label
-				>
-				{#if error}<p role="alert">{error}</p>
-					<button class="secondary" onclick={() => attempt++}>{uiText('Retry formats')}</button>
-				{:else if opening}<small>{uiText('Loading formats…')}</small
-					>{:else}{#each options as format (format)}<label class="check"
-							><input
-								type="checkbox"
-								checked={filters.formats.includes(format)}
-								onchange={(e) =>
-									change({
-										formats: e.currentTarget.checked
-											? [...filters.formats, format]
-											: filters.formats.filter((x) => x !== format)
-									})}
-							/>{format.toUpperCase()}</label
-						>{/each}{/if}
-				<label
-					>{uiText('Selected formats')}<InlineChoice selected={filters.formatMode}
-						><select
-							value={filters.formatMode}
-							onchange={(e) =>
-								change({ formatMode: e.currentTarget.value as BrowseFilters['formatMode'] })}
-							><option value="with">{uiText('With')}</option><option value="without"
-								>{uiText('Without')}</option
-							></select
-						></InlineChoice
-					></label
-				>
-				<button
-					class="text-button"
-					onclick={() =>
-						change({ rating: 0, ratingMode: 'at_least', formats: [], formatMode: 'with' })}
-					>{uiText('Clear rating and format')}</button
-				>
+<div class="filters" data-surface="panel" role="group" aria-label={uiText('Collection filters')}>
+	<div class="options">
+		<h3>{uiText('Filter options')}</h3>
+		{#if rated || category === 'Artists'}
+			<label class="favorite"
+				><span><Heart size={18} />{uiText('Favorites only')}</span>
+				<input
+					type="checkbox"
+					role="switch"
+					checked={filters.favorites}
+					onchange={(e) => change({ favorites: e.currentTarget.checked })}
+				/>
+			</label>
+		{/if}
+		{#if rated}
+			<div class="rating" role="group" aria-label={uiText('Your rating')}>
+				<strong>{uiText('Your rating')}</strong>
+				<div class="stars">
+					{#each [1, 2, 3, 4, 5] as n (n)}
+						<button
+							aria-label={n + ' ' + uiText(n === 1 ? 'star' : 'stars')}
+							aria-pressed={filters.rating === n}
+							onclick={() => change({ rating: filters.rating === n ? 0 : n })}
+							><Star size={20} fill={filters.rating >= n ? 'currentColor' : 'none'} /></button
+						>
+					{/each}
+				</div>
+				{#if filters.rating}
+					<div class="range" role="group" aria-label={uiText('Rating range')}>
+						<button class="reset-rating" onclick={() => change({ rating: 0 })}
+							>{uiText('Any rating')}</button
+						>
+						{#each ratingModes as mode (mode)}
+							<button
+								aria-pressed={filters.ratingMode === mode}
+								onclick={() => change({ ratingMode: mode })}
+								>{uiText(mode === 'at_least' ? 'At least' : 'At most')}</button
+							>
+						{/each}
+					</div>
+				{/if}
 			</div>
-		</details>
-	{/if}
-	{#if onsave}<button class="text-button" onclick={onsave}
-			>{uiText('Save filters as section')}</button
-		>{/if}
+		{/if}
+		{#key JSON.stringify(rules)}<BrowseRuleEditor
+				{category}
+				value={rules}
+				apply={applyRules}
+				formats={options}
+				formatError={error}
+				loadingFormats={opening}
+				loadFormats={() => {
+					if (!attempt || error) attempt++;
+				}}
+			/>{/key}
+		{#if onsave}<button class="text-button more" onclick={onsave}
+				>{uiText('Save filters as section')}</button
+			>{/if}
+	</div>
 </div>
 
 <style>
-	.filters,
-	.fields {
+	.options {
 		display: grid;
 		gap: 0.55rem;
 	}
 	.filters {
-		padding: var(--gap);
+		display: grid;
+		gap: 0.5rem;
+	}
+	.filters {
+		min-width: 0;
+		padding: 0.75rem var(--gap);
 		border: 1px solid var(--line);
 		border-radius: var(--radius);
 		background: var(--surface);
 	}
-	label {
-		display: grid;
-		gap: 0.15rem;
-		font-size: 0.87rem;
+	h3 {
+		margin: 0;
+		font-size: 1rem;
 	}
-	select {
-		min-width: 0;
-		width: 100%;
-	}
-	summary {
-		cursor: pointer;
-		min-height: 44px;
-		align-content: center;
-		font-weight: 600;
-	}
-	.check {
+	.favorite,
+	.favorite span,
+	.more,
+	.stars,
+	.range {
 		display: flex;
 		align-items: center;
-		gap: 0.45rem;
+		gap: 0.5rem;
+	}
+	.favorite {
+		justify-content: space-between;
+		min-height: 48px;
+	}
+	.favorite input {
+		appearance: none;
+		flex: none;
+		width: 2.55rem;
+		height: 1.5rem;
+		padding: 2px;
+		margin: 0;
+		border-radius: 1rem;
+		border: 1px solid var(--line);
+		background: var(--raised);
+		cursor: pointer;
+	}
+	.favorite input::before {
+		display: block;
+		content: '';
+		width: 1.05rem;
+		height: 1.05rem;
+		border-radius: 50%;
+		background: var(--muted);
+	}
+	.favorite input:checked {
+		background: var(--accent);
+	}
+	.favorite input:checked::before {
+		margin-inline-start: auto;
+		background: var(--on-accent);
+	}
+	.rating {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		flex-wrap: wrap;
+		gap: 0.25rem;
+	}
+	.rating strong {
+		font-weight: 500;
+	}
+	.stars,
+	.range {
+		gap: 0;
+		flex-wrap: wrap;
+	}
+	.stars button {
+		padding: 0.25rem;
+		min-width: 44px;
 		min-height: 44px;
+		color: var(--accent);
+	}
+	.range {
+		flex-basis: 100%;
+		justify-content: flex-end;
+	}
+	.reset-rating {
+		margin-inline-end: auto;
+	}
+	.range button {
+		font-size: 0.875rem;
+		padding: 0.3rem 0.6rem;
+		border-radius: var(--radius);
+		min-height: 44px;
+	}
+	.range button[aria-pressed='true'] {
+		color: var(--accent);
+		background: var(--raised);
+	}
+	.more {
+		justify-self: start;
+	}
+	label {
+		display: grid;
+		min-width: 0;
+		gap: 0.2rem;
 	}
 </style>

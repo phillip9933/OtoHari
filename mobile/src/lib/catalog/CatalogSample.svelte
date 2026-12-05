@@ -1,23 +1,36 @@
 <script module lang="ts">
 	let latestRequest: symbol | undefined;
-	let playingSample: HTMLAudioElement | undefined;
 </script>
 
 <script lang="ts">
+	import { Headphones } from '@lucide/svelte';
+	import PlayerSheet from '../player/PlayerSheet.svelte';
+	import SampleTransport from './SampleTransport.svelte';
+	import { safePreview, albumSamples } from './sampleUrls';
 	import { onDestroy, tick } from 'svelte';
-	import { get } from 'svelte/store';
 	import { apiAddress, DnError, getJson, type Session } from '../connection';
 	import { readSmallResponse } from '../readSmallResponse';
 	import { tr } from '../i18n';
-	import { player } from '../player';
 	import { path, errorMessage } from './catalog';
 	import { reportPick } from './discoverInteractions';
 	import type { DeckCard } from './discoveryWidgets';
 	import type { components } from '../../../../frontend/src/lib/api/v3/openapi';
 
-	let { session, card, song, active, library = true }: {
+	let {
+		session,
+		card,
+		song,
+		album,
+		clipUrl,
+		compact = false,
+		active,
+		library = true
+	}: {
 		session: Session;
 		card?: DeckCard;
+		album?: { title: string; artist: string };
+		clipUrl?: string;
+		compact?: boolean;
 		song?: { title: string; artist: string };
 		active: boolean;
 		library?: boolean;
@@ -27,42 +40,47 @@
 		busy = $state(false),
 		error = $state('');
 	let audio = $state<HTMLAudioElement>();
+	let opened = $state(false);
+	const action = $derived(
+		song ? tr('Preview track', '曲を試聴') : tr('Preview album', 'アルバムを試聴')
+	);
 	let reported = false;
 	let request: symbol | undefined;
 	const controller = new AbortController();
 	const missing = () =>
-		tr(
-			'No sample available for this selection.',
-			'この項目の試聴は利用できません。'
-		);
+		tr('No sample available for this selection.', 'この項目の試聴は利用できません。');
 	function stopSample() {
 		if (latestRequest === request) latestRequest = undefined;
 		audio?.pause();
 	}
 	$effect(() => {
-		if (!active) stopSample();
+		if (!active) {
+			stopSample();
+			opened = false;
+		}
 	});
 	onDestroy(() => {
 		controller.abort();
 		stopSample();
-		if (playingSample === audio) playingSample = undefined;
+
 		if (src.startsWith('blob:')) URL.revokeObjectURL(src);
 	});
 	async function providerSample() {
-		const target = song ?? card?.album;
+		const target = song ?? album ?? card?.album;
 		if (!target?.artist || !target.title) return;
 		const signal = controller.signal;
 		let clip;
-		if (song) {
+		if (clipUrl && safePreview(clipUrl)) {
+			clip = { title: target.title, url: clipUrl };
+		} else if (song) {
 			const result = await getJson<components['schemas']['TrackPreviewResponse']>(
-				session, path('/api/v3/discover/track-preview', {}, { artist: target.artist, track: target.title }), signal
+				session,
+				path('/api/v3/discover/track-preview', {}, { artist: target.artist, track: target.title }),
+				signal
 			);
 			clip = { title: result.title ?? target.title, url: result.preview_url };
 		} else {
-			const result = await getJson<components['schemas']['AlbumPreviewResponse']>(
-				session, path('/api/v3/discover/album-preview', {}, { artist: target.artist, album: target.title }), signal
-			);
-			const track = result.tracks?.find(track => safePreview(track.preview_url));
+			const [track] = await albumSamples(session, target, signal);
 			if (track) clip = { title: track.title, url: track.preview_url };
 		}
 		if (!clip || !safePreview(clip.url)) return;
@@ -73,15 +91,6 @@
 		if (request === latestRequest && active && !document.hidden && !signal.aborted) {
 			// A WebView can require another tap after the asynchronous lookup.
 			await audio?.play().catch(() => {});
-		}
-	}
-	function safePreview(value: unknown): value is string {
-		if (typeof value !== 'string') return false;
-		try {
-			const url = new URL(value);
-			return url.protocol === 'https:' && !url.username && !url.password;
-		} catch {
-			return false;
 		}
 	}
 	async function localSample(id: string) {
@@ -135,22 +144,34 @@
 		}
 	}
 	function started() {
-		if (!active || document.hidden) {
+		if (!active || document.hidden || !audio) {
 			stopSample();
 			return;
 		}
-		if (playingSample && playingSample !== audio) playingSample.pause();
-		playingSample = audio;
+
 		if (!reported && card?.album.group) {
 			reported = true;
 			void reportPick(session, card.album.group, 'sampled');
 		}
-		if (get(player).playing) void player.setPlaying(false).catch(() => {});
 	}
-	function limitSample() {
-		if (!audio || audio.currentTime < 30) return;
-		audio.pause();
-		audio.currentTime = 0;
+	function open() {
+		opened = true;
+		if (!src) void findSample();
+		else if (compact) {
+			request = latestRequest = Symbol();
+			void tick().then(() => {
+				if (request === latestRequest && active && opened) void audio?.play().catch(() => {});
+			});
+		}
+	}
+	function mediaError() {
+		error = missing();
+		if (src.startsWith('blob:')) URL.revokeObjectURL(src);
+		src = '';
+	}
+	function close() {
+		stopSample();
+		opened = false;
 	}
 </script>
 
@@ -159,33 +180,46 @@
 		if (document.hidden) stopSample();
 	}}
 />
-{#if src}
-	<span>{title}</span>
-	<audio
-		bind:this={audio}
-		controls
-		preload="none"
-		{src}
-		onplaying={started}
-		ontimeupdate={limitSample}
-		onerror={() => {
-			error = missing();
-			if (src.startsWith('https:')) src = '';
-		}}
-		aria-label={song ? tr('Track sample', '曲の試聴') : tr('Album sample', 'アルバムの試聴')}
-	></audio>
-{:else}
-	<button class="text-button" disabled={busy || !active} onclick={findSample}>{song ? tr('Preview track', '曲を試聴') : tr('Preview album', 'アルバムを試聴')}</button>
+{#snippet transport()}
+	{#if src}
+		<SampleTransport
+			bind:audio
+			{src}
+			{title}
+			label={song ? tr('Track sample', '曲の試聴') : tr('Album sample', 'アルバムの試聴')}
+			onplaying={started}
+			onintent={() => (request = latestRequest = Symbol())}
+			onerror={mediaError}
+		/>
+	{/if}
+	{#if busy && !src}<p role="status">{tr('Finding sample…', '試聴を検索中…')}</p>{/if}
+	{#if error}<p role="status">{error}</p>{/if}
+{/snippet}
+{#if compact || !src}
+	<button
+		class={compact ? 'icon-button' : 'text-button'}
+		disabled={busy || !active}
+		aria-label={compact ? action + ' · ' + (song ?? album)?.title : action}
+		onclick={open}
+	>
+		<Headphones size={17} />{#if !compact}{action}{/if}
+	</button>
 {/if}
-{#if error}<p role="status">{error}</p>{/if}
+{#if compact}
+	{#if opened && active}<PlayerSheet
+			title={action}
+			context={(song ?? album)?.artist}
+			onclose={close}
+		>
+			{@render transport()}
+		</PlayerSheet>{/if}
+{:else}{@render transport()}{/if}
 
 <style>
-	button {
+	.text-button {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.4rem;
 		min-height: 44px;
-		text-align: start;
-		border-bottom: 1px solid var(--line);
-	}
-	audio {
-		width: 100%;
 	}
 </style>
