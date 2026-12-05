@@ -49,6 +49,59 @@ public final class PlaybackInterruptionTest {
         };
     }
 
+    @Test public void sharedQueueCaseRestoresRepeatedPriorityTracks() throws Exception {
+        Context app = instrumentation.getTargetContext();
+        String address = "https://127.0.0.1:1";
+        org.json.JSONObject fixture;
+        try (java.io.InputStream asset = instrumentation.getContext().getAssets().open("queue-priority.json")) {
+            fixture = new org.json.JSONObject(new String(com.google.common.io.ByteStreams.toByteArray(asset), java.nio.charset.StandardCharsets.UTF_8));
+        }
+        CountDownLatch connected = new CountDownLatch(1);
+        ServiceConnection binding = connection(connected);
+        assertTrue(app.bindService(PlaybackService.bindIntent(app), binding, Context.BIND_AUTO_CREATE));
+        try {
+            assertTrue(connected.await(10, TimeUnit.SECONDS));
+            instrumentation.runOnMainSync(() -> {
+                try {
+                    org.json.JSONArray initial = fixture.getJSONArray("tracks");
+                    JSArray tracks = new JSArray();
+                    for (int i = 0; i < initial.length(); i++) tracks.put(fixtureTrack(address, initial.getString(i)));
+                    playback.setQueue(new PlaybackQueueRequest(address, "fixture", "fixture", tracks, 0,
+                            null, null, null, 0, false));
+                    org.json.JSONArray additions = fixture.getJSONArray("additions");
+                    for (int i = 0; i < additions.length(); i++) {
+                        org.json.JSONObject addition = additions.getJSONObject(i);
+                        JSArray picked = new JSArray();
+                        picked.put(fixtureTrack(address, addition.getString("id")));
+                        playback.setQueue(new PlaybackQueueRequest(address, "fixture", "fixture", picked, 0,
+                                addition.getString("placement"), null, null, 0, false));
+                    }
+                    JSArray replacement = new JSArray();
+                    replacement.put(fixtureTrack(address, "replacement"));
+                    playback.setQueue(new PlaybackQueueRequest(address, "fixture", "fixture", replacement, 0,
+                            null, null, null, 0, false));
+                    playback.command("restorePreviousQueue", 0, -1);
+                    JSObject state = playback.snapshot();
+                    org.json.JSONArray queued = state.getJSONArray("tracks");
+                    org.json.JSONArray ids = new org.json.JSONArray();
+                    for (int i = 0; i < queued.length(); i++) ids.put(queued.getJSONObject(i).getString("id"));
+                    assertEquals(fixture.getJSONArray("queued").toString(), ids.toString());
+                    assertEquals(fixture.getJSONArray("upNext").toString(), state.getJSONArray("upNext").toString());
+                    assertEquals(0, state.getInt("index"));
+                    assertFalse(state.getBoolean("playing"));
+                } catch (org.json.JSONException failure) { throw new AssertionError(failure); }
+            });
+        } finally {
+            if (playback != null) instrumentation.runOnMainSync(() -> playback.command("clear", -1, -1));
+            app.unbindService(binding);
+        }
+    }
+
+    private static JSObject fixtureTrack(String server, String id) {
+        return new JSObject().put("id", id).put("title", id).put("artist", "Fixture").put("album", "Fixture")
+                .put("streamUrl", server + "/api/v3/stream/local/" + id);
+    }
+
     @Test public void aTransientInterruptionPausesThePhonePlayerAndResumesTheSameTrack() throws Exception {
         Context app = instrumentation.getTargetContext();
         CountDownLatch connected = new CountDownLatch(1);

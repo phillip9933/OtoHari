@@ -31,6 +31,7 @@ android {
         main.java.srcDir(playBuild ? 'src/play/java' : 'src/direct/java')
         test.java.srcDir 'src/testSupport/java'
         androidTest.java.srcDir 'src/testSupport/java'
+        androidTest.assets.srcDir rootProject.file('../tests/fixtures')
         if (!playBuild) {
             test.java.srcDir 'src/directTest/java'
             androidTest.java.srcDir 'src/directAndroidTest/java'

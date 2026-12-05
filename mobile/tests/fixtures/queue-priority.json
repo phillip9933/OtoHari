@@ -1,0 +1,10 @@
+{
+	"tracks": ["a", "b", "c"],
+	"additions": [
+		{ "id": "a", "placement": "upNext" },
+		{ "id": "a", "placement": "upNext" },
+		{ "id": "c", "placement": "next" }
+	],
+	"queued": ["a", "c", "a", "a", "b", "c"],
+	"upNext": [1, 2, 3]
+}

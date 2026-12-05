@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { silentWav } from './fixtures/silentWav';
 import { resolve } from 'node:path';
+import priority from './fixtures/queue-priority.json' with { type: 'json' };
 import type { PlaybackBridge, PlayerTrack } from '../src/lib/player';
 
 declare global {
@@ -59,6 +60,49 @@ test.beforeEach(async ({ page }) => {
 		}));
 	}, server);
 });
+test('shared queue case preserves repeated priority tracks through replacement and restore', async ({
+	page
+}) => {
+	const restored = await page.evaluate(
+		async ({ account, fixture }) => {
+			const player = window.continuityPlayer;
+			const track = (id: string) => ({
+				...window.continuityTracks[0],
+				id,
+				title: id,
+				streamUrl: account.serverUrl + '/api/v3/stream/local/' + id
+			});
+			await player.setQueue({
+				...account,
+				tracks: fixture.tracks.map(track),
+				index: 0,
+				playing: false
+			});
+			for (const item of fixture.additions) {
+				await player.setQueue({
+					...account,
+					tracks: [track(item.id)],
+					index: 0,
+					playing: false,
+					placement: item.placement as 'upNext' | 'next'
+				});
+			}
+			await player.setQueue({
+				...account,
+				tracks: [track('replacement')],
+				index: 0,
+				playing: false
+			});
+			return player.command({ action: 'restorePreviousQueue' });
+		},
+		{ account: access, fixture: priority }
+	);
+	expect(restored.tracks.map((track) => track.id)).toEqual(priority.queued);
+	expect(restored.upNext).toEqual(priority.upNext);
+	expect(restored.index).toBe(0);
+	expect(restored.playing).toBe(false);
+});
+
 test('shuffle keeps the active occurrence and a paused replacement can restore its previous queue', async ({
 	page
 }) => {
