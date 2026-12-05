@@ -5,20 +5,14 @@
 	import InlineChoice from '../controls/InlineChoice.svelte';
 	import type { Section } from '../boards/layout';
 	import { gridIconSize } from './grid';
-	import { defaultRecordRpm, minRecordRpm, maxRecordRpm, defaultFieldLabel, supportsPlayerLines, isPlayerMetadata } from './layout';
+	import RecordSpeedWheel from './RecordSpeedWheel.svelte';
+	import { defaultRecordRpm, defaultFieldLabel, supportsPlayerLines, isPlayerMetadata } from './layout';
 	let { field, change }: { field: Section; change: (patch: Partial<Section>) => void } = $props();
 	const horizontal = $derived(field.align ?? (isPlayerMetadata(field.id) ? 'start' : 'center'));
 	const labelShown = $derived(!!field.title || (field.showLabel ?? defaultFieldLabel(field)));
 	const labelName = $derived(field.labelName?.trim() || field.title);
 	const hasIcon = $derived(supportsButtonStyle(field.id));
 	const feedback = $derived(hasIcon ? buttonFeedback(field) : (field.buttonHaptics ?? 'soft'));
-	const recordRpm = $derived(field.recordSpeed ?? defaultRecordRpm);
-	const displayRpm = $derived(recordRpm === defaultRecordRpm ? 33.33 : recordRpm);
-	function setRecordRpm(input: HTMLInputElement) {
-		const rpm = number(input, minRecordRpm, maxRecordRpm);
-		input.value = String(rpm ?? displayRpm);
-		if (rpm !== undefined && rpm !== displayRpm) change({ recordSpeed: rpm });
-	}
 	const artwork = [
 		['cover', 'Album cover', Image],
 		['cassette', 'Cassette deck', CassetteTape],
@@ -177,10 +171,7 @@
 							</InlineChoice>
 						</label>
 					{/each}
-					<label>{uiText('Record speed (RPM)')}
-						<input type="number" inputmode="decimal" min={minRecordRpm} max={maxRecordRpm}
-							step="any" value={displayRpm} onchange={(event) => setRecordRpm(event.currentTarget)} />
-					</label>
+					<RecordSpeedWheel value={field.recordSpeed ?? defaultRecordRpm} onchange={(recordSpeed) => change({ recordSpeed })} />
 					<label>{tr('Record artwork', 'レコードのアートワーク')}
 						<InlineChoice label={tr('Record artwork', 'レコードのアートワーク')} selected={field.recordCoverage ?? 'label'}>
 							<select value={field.recordCoverage ?? 'label'} onchange={(e) => change({ recordCoverage: e.currentTarget.value as Section['recordCoverage'] })}>

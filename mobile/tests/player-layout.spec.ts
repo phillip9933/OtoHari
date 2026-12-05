@@ -2941,13 +2941,27 @@ for (const [style, label, finish] of [
 					await expect(control).toHaveAttribute('data-value', 'classic');
 					await chooseOption(control, 'listening-room');
 				}
-				const speed = page.getByRole('spinbutton', { name: 'Record speed (RPM)' });
-				await expect(speed).toHaveValue('33.33');
-				await speed.fill('2');
-				await speed.press('Tab');
-				await expect(speed).toHaveValue('5');
-				await speed.fill('7.5');
-				await speed.press('Tab');
+				const speed = page.getByRole('listbox', { name: 'Record speed (RPM)' });
+				const currentSpeed = speed.getByRole('option', { selected: true });
+				await expect(currentSpeed).toHaveText('33⅓ RPM');
+				await speed.press('End');
+				await speed.press('ArrowUp');
+				await expect(currentSpeed).toHaveText('45 RPM');
+				await speed.scrollIntoViewIfNeeded();
+				const box = (await speed.boundingBox())!;
+				const touch = await page.context().newCDPSession(page);
+				const x = box.x + box.width / 2, y = box.y + box.height - 12;
+				await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+				for (const dy of [20, 45, 70]) {
+					await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y - dy }] });
+				}
+				await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+				await touch.detach();
+				await expect(currentSpeed).toHaveText('Ludicrous');
+				await speed.press('ArrowUp');
+				await expect(currentSpeed).toHaveText('45 RPM');
+				await speed.getByRole('option', { name: 'Ludicrous' }).tap();
+				await expect(currentSpeed).toHaveText('Ludicrous');
 				await chooseOption(page.getByRole('combobox', { name: 'Record artwork' }), 'full');
 				await page.getByLabel('Spin artwork with record').uncheck();
 				await expect(page.getByText('Player surface', {exact:true})).toHaveCount(0);
@@ -3047,7 +3061,7 @@ for (const [style, label, finish] of [
 				const volume = live.getByRole('slider', { name: 'Volume' });
 				await volume.fill('68');
 				await expect(volume).toHaveValue('68');
-				expect(await vinyl.evaluate(el => parseFloat(getComputedStyle(el, '::after').animationDuration))).toBeCloseTo(60 / 7.5, 4);
+				expect(await vinyl.evaluate(el => parseFloat(getComputedStyle(el, '::after').animationDuration))).toBeCloseTo(60 / 180, 4);
 				await expect(vinyl).toHaveAttribute('data-coverage', 'full');
 				await expect(vinyl).toHaveCSS('animation-name', 'none');
 				await expect(vinyl.locator('img')).toBeVisible();
@@ -3073,6 +3087,9 @@ for (const [style, label, finish] of [
 				await expect(rotating).toHaveCSS('animation-play-state', 'running');
 				await page.emulateMedia({ reducedMotion: 'reduce' });
 				await expect(rotating).toHaveCSS('animation-name', 'none');
+				if (style === 'turntable') {
+					expect(await rotating.evaluate(el => getComputedStyle(el, '::after').animationName)).toBe('none');
+				}
 			}
 			await transport.getByRole('button', { name: 'Pause', exact: true }).click();
 			const dial = style === 'turntable'

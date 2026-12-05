@@ -28,6 +28,7 @@
 		ontoggle?: () => void;
 		children: Snippet<[(image: HTMLImageElement) => void]>;
 	} = $props();
+	const rpm = $derived(recordSpeed === 'ludicrous' ? 180 : recordSpeed);
 	let tint = $state<string>();
 	const progress = $derived(duration > 0 ? Math.max(0, Math.min(1, position / duration)) : 0);
 	// The stylus is under the center of each cartridge. At the end of the sweep
@@ -36,7 +37,7 @@
 	const armAngle = $derived(travel[0] + progress * (travel[1] - travel[0]));
 </script>
 
-<div class="turntable" data-deck={deckDesign} data-arm={armDesign} class:playing style:--record-tint={tint} style:--turn-period={(60 / recordSpeed) + 's'}>
+<div class="turntable" data-deck={deckDesign} data-arm={armDesign} class:playing style:--record-tint={tint} style:--turn-period={(60 / rpm) + 's'}>
 	<div class="stage" style:--arm-angle={armAngle + 'deg'}>
 		<div class="platter">
 			<div class="vinyl" class:playing class:stationary={!spinArtwork} data-coverage={recordCoverage} data-part="turntable-vinyl">

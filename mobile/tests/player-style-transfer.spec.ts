@@ -16,7 +16,7 @@ test('shared turntable layouts preserve custom RPM and read older record speeds'
 	}
 	expect(readSpeed('lp')).toBe(100 / 3);
 	expect(readSpeed('single')).toBe(45);
-	for (const recordSpeed of [5, 7.5, 45]) {
+	for (const recordSpeed of [5, 7.5, 45, 'ludicrous'] as const) {
 		expect(importPlayerStyle(exportPlayerStyle([{ ...art, recordSpeed }]))[0].recordSpeed).toBe(recordSpeed);
 	}
 	for (const invalid of [0, 4.9, 46, '7.5']) expect(() => readSpeed(invalid)).toThrow();
@@ -391,13 +391,15 @@ test('a branded record player QR image reopens the same layout for review', asyn
 	await button('Select Artwork').click();
 	await button('Edit item').click();
 	await page.getByRole('dialog').locator('summary').filter({hasText: 'Style'}).click();
-	const speed = page.getByRole('spinbutton', {name: 'Record speed (RPM)'});
-	await speed.fill('5');
-	await speed.press('Tab');
+	const speed = page.getByRole('listbox', {name: 'Record speed (RPM)'});
+	await speed.press('Home');
+	await expect(speed.getByRole('option', {selected: true})).toHaveText('5 RPM');
+	await speed.press('End');
+	await expect(speed.getByRole('option', {selected: true})).toHaveText('Ludicrous');
 	await button('Done').click();
 	await share();
 	const layout = JSON.parse(await output.inputValue());
-	expect(layout.sections.some((s: Section) => s.artworkStyle === 'turntable' && s.recordSpeed === 5)).toBe(true);
+	expect(layout.sections.some((s: Section) => s.artworkStyle === 'turntable' && s.recordSpeed === 'ludicrous')).toBe(true);
 	await button('Presets').click();
 	await button('Share with QR code').click();
 	await expect(page.getByRole('combobox', {name:'Layout to share', exact:true})).toContainText('Current edits');
