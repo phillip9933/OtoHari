@@ -128,15 +128,26 @@ test('album artwork colors can follow the player or entire app and revert for mi
 	page
 }) => {
 	const { fetched } = await fixture(page);
+	const { defaultGridLayout } = await import('../src/lib/player/grid');
+	const sections = defaultGridLayout();
+	Object.assign(sections.find(s => s.id === 'player-rating')!, {
+		id: 'player-volume', rotary: true, controlColorMode: 'theme'
+	});
+	await page.addInitScript(({ key, sections }) =>
+		localStorage.setItem(key, JSON.stringify({ version: 3, sections })),
+		{ key: 'dn.mobile.layout.v1.' + JSON.stringify([server, 'listener', 'player']), sections });
+	await page.route(server + '/api/v3/library/albums/sunset/artwork*', route =>
+		route.fulfill({ path: fileURLToPath(new URL('../src/lib/player/walnut-veneer.webp', import.meta.url)), contentType: 'image/webp' }));
 	await page.route(server + '/api/v3/library/albums/match/night*', (route) =>
 		route.fulfill({
 			json: {
 				items: [
 					{ id: 'side-a', title: 'Night ride', cover_available: true },
-					{ id: 'side-b', title: 'Morning ride', art_missing: true }
+					{ id: 'side-b', title: 'Morning ride', art_missing: true },
+					{ id: 'side-c', title: 'Sunset ride', cover_available: true }
 				].map((track, index) => ({
 					...track,
-					album_id: 'night',
+					album_id: index === 2 ? 'sunset' : 'night',
 					release_group_mbid: '11111111-1111-4111-8111-111111111111',
 					album_title: 'Night train',
 					artist_name: 'Harbour',
@@ -144,7 +155,7 @@ test('album artwork colors can follow the player or entire app and revert for mi
 					track_number: index + 1,
 					duration_seconds: 60
 				})),
-				total: 2
+				total: 3
 			}
 		})
 	);
@@ -176,6 +187,7 @@ test('album artwork colors can follow the player or entire app and revert for mi
 	await expect(player.getByRole('heading', { name: 'Night ride' })).toBeVisible();
 	await expect.poll(background).not.toBe(base);
 	const artwork = await background();
+	const ink = await root.evaluate(el => getComputedStyle(el).getPropertyValue('--text').trim());
 	await player.getByRole('button', { name: 'More actions', exact: true }).click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Close player', exact: true }).click();
 	await expect(root).toHaveCSS('--bg', base);
@@ -211,6 +223,12 @@ test('album artwork colors can follow the player or entire app and revert for mi
 	const front = player.locator('[data-section-id="player-artwork"] img');
 	await expect.poll(() => glass.getAttribute('src')).toBe(await front.getAttribute('src'));
 	await expect(glass).toHaveCSS('filter', /blur/);
+	await expect(player).toHaveCSS('--artwork-control-face', ink);
+	await expect(player).toHaveCSS('--artwork-control-indicator', artwork);
+	const needle = player.locator('[data-part=player-volume] .needle');
+	await expect(needle).toBeVisible();
+	await expect(needle).toHaveCSS('--control-indicator', artwork);
+	const firstNeedleColor = await needle.evaluate(el => getComputedStyle(el).backgroundColor);
 	await expect(front).toHaveCSS('filter', 'none');
 	await expect(root).toHaveCSS('--bg', base);
 	const closePlayer = async () => {
@@ -238,6 +256,14 @@ test('album artwork colors can follow the player or entire app and revert for mi
 	await player.getByRole('button', { name: 'Next track' }).click();
 	await expect(player.getByRole('heading', { name: 'Morning ride' })).toBeVisible();
 	await expect(glass).toHaveCount(0);
+	await expect(player).toHaveCSS('--artwork-control-indicator', '');
+	await player.getByRole('button', { name: 'Next track' }).click();
+	await expect(player.getByRole('heading', { name: 'Sunset ride' })).toBeVisible();
+	await expect(glass).toBeVisible();
+	await expect(player).toHaveCSS('--artwork-control-indicator', /^#[a-f0-9]{6}$/i);
+	await expect(needle).not.toHaveCSS('background-color', firstNeedleColor);
+	await player.getByRole('button', { name: 'Previous track' }).click();
+	await expect(player.getByRole('heading', { name: 'Morning ride' })).toBeVisible();
 	await closePlayer();
 	await expect(backdrop).toHaveCount(0);
 	await expect(root).toHaveCSS('--bg', base);

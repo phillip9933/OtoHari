@@ -92,9 +92,9 @@
 		content: '';
 		position: absolute;
 		z-index: -1;
-		inset: -4% 0 -4% -5%;
+		inset: -4%;
 		background: radial-gradient(
-			circle at 46% 54%,
+			circle at center,
 			color-mix(in oklab, var(--record-tint, var(--light)) 46%, transparent),
 			transparent 69%
 		);
@@ -110,7 +110,7 @@
 		display: grid;
 		place-items: center;
 		top: 50%;
-		left: 45%;
+		left: 50%;
 		width: min(88cqw, 92cqh);
 		aspect-ratio: 1;
 		border-radius: 50%;
@@ -201,10 +201,12 @@
 			0 1px 2px #0009,
 			inset 0 0 0 1px #444f50;
 	}
-	.pivot {
+	.pivot, .arm {
 		position: absolute;
 		top: 13%;
-		left: 90%;
+		left: 95%;
+	}
+	.pivot {
 		width: 9%;
 		aspect-ratio: 1;
 		border-radius: 50%;
@@ -217,9 +219,6 @@
 			0 3px 6px #0008;
 	}
 	.arm {
-		position: absolute;
-		top: 13%;
-		left: 90%;
 		width: max(10%, min(44px, 15cqw));
 		min-height: 0;
 		height: 57%;
@@ -328,19 +327,19 @@
 		outline: 1px solid #131a143b;
 		outline-offset: 0.65cqw;
 	}
-	[data-arm='listening-room'] .pivot {
+	[data-arm='listening-room'] :is(.pivot, .arm) {
 		top: 11%;
-		left: 91%;
+		left: 96%;
+	}
+	[data-arm='listening-room'] .pivot {
 		background:
 			radial-gradient(circle, #141714 0 53%, #383d36 56% 88%, #1c211d 91%);
 	}
 	[data-arm='listening-room'] .arm {
-		top: 11%;
-		left: 91%;
 		height: 55%;
 	}
 	[data-arm='listening-room'] .counterweight {
-		inset: -18% 8% auto;
+		inset: -12% 8% auto;
 		background:
 			linear-gradient(120deg, #454b43, #292e29);
 		border: 1px solid #666d61;

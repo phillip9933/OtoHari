@@ -40,7 +40,7 @@ export type Section = {
 	recordSpeed?: RecordSpeed;
 	artworkFinish?: 'theme' | 'graphite' | 'silver' | 'walnut';
 	artworkBehind?: boolean;
-	playerFinish?: 'theme' | 'graphite' | 'silver' | 'walnut';
+	playerFinish?: 'theme' | 'frosted' | 'graphite' | 'silver' | 'walnut';
 	buttonStyle?: 'outline' | 'deck' | 'round' | 'rocker' | 'square' | 'bar';
 	buttonFinish?: 'silver' | 'graphite' | 'bronze' | 'gold' | 'black' | 'piano-black';
 	controlColorMode?: 'theme' | 'custom';

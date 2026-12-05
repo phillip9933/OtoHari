@@ -10,6 +10,8 @@ import { exportPlayerStyle, importPlayerStyle } from '../src/lib/player/playerSt
 
 test('shared turntable layouts preserve custom RPM and read older record speeds', () => {
 	const art: Section = { id: 'player-artwork', title: '', preview: true, artworkStyle: 'turntable' };
+	const glass = { ...art, playerFinish: 'frosted' } as const;
+	expect(importPlayerStyle(exportPlayerStyle([glass]))[0].playerFinish).toBe('frosted');
 	const file = JSON.parse(exportPlayerStyle([art]));
 	function readSpeed(recordSpeed: unknown) {
 		return importPlayerStyle(JSON.stringify({ ...file, sections: [{ ...art, recordSpeed }] }))[0].recordSpeed;
