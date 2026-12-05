@@ -7,6 +7,7 @@ import {
 	resolveItem,
 	type Category,
 	type BrowseItem,
+	type BrowseSnapshot,
 	type BrowseFilters
 } from './libraryBrowse';
 import { prepareLibraryQueue, queueSizeCheck } from './libraryQueue';
@@ -55,6 +56,7 @@ export function playbackFilter(
 		if (row.genre) return { genre: row.genre, sort: 'album', order: 'asc' };
 		return;
 	}
+	if (filters.smart) return;
 	if (category === 'Tracks') return requestFilters(filters);
 	// An album/artist favorite or search applies to that entity, not its individual tracks.
 	if (filters.q.trim() || filters.favorites || filters.rating || filters.formats.length) return;
@@ -71,9 +73,14 @@ export async function collectionTracks(
 	signal: AbortSignal,
 	available: PlayerTrack[] | undefined,
 	shuffle: boolean,
-	progress: (done: number, total: number) => void
+	progress: (done: number, total: number) => void,
+	snapshot: BrowseSnapshot = {}
 ) {
-	if (!available && (category === 'Tracks' || (category === 'Genres' && !filters.q.trim()))) {
+	if (
+		!filters.smart &&
+		!available &&
+		(category === 'Tracks' || (category === 'Genres' && !filters.q.trim()))
+	) {
 		const query = category === 'Tracks' ? requestFilters(filters) : { sort: 'album', order: 'asc' };
 		const tracks = await prepareLibraryQueue(
 			session,
@@ -92,7 +99,16 @@ export async function collectionTracks(
 	let cursor: string | null = null;
 	do {
 		signal.throwIfAborted();
-		const page = await browsePage(session, category, filters, cursor, signal, available);
+		const page = await browsePage(
+			session,
+			category,
+			filters,
+			cursor,
+			signal,
+			available,
+			undefined,
+			snapshot
+		);
 		for (const item of page.items) {
 			const group = await resolveItem(session, item, signal, true);
 			signal.throwIfAborted();

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { tr, uiText } from '../i18n';
 	import { EllipsisVertical } from '@lucide/svelte';
-	import DiscoverSample from './DiscoverSample.svelte';
+	import CatalogSample from './CatalogSample.svelte';
 	import { observePick, reportPick } from './discoverInteractions';
 	import PlaylistDialog from './PlaylistDialog.svelte';
 	import { onDestroy } from 'svelte';
@@ -303,7 +303,7 @@
 		}}
 	>
 		<div class="actions">
-			{#if card.album.group}<DiscoverSample {session} {card} {active} />{/if}
+			{#if card.album.group}<CatalogSample {session} {card} {active} />{/if}
 			{#if legacy}
 				{#if card.album.group && card.artistId}<button
 						disabled={busy}

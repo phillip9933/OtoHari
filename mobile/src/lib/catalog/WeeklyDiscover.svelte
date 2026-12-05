@@ -3,7 +3,7 @@
 	import { SvelteMap } from 'svelte/reactivity';
 	import type { Session } from '../connection';
 	import { tr, uiText } from '../i18n';
-	import DiscoverSample from './DiscoverSample.svelte';
+	import CatalogSample from './CatalogSample.svelte';
 	import WeeklyDiscoverArtists from './WeeklyDiscoverArtists.svelte';
 	import type { Preview } from '../boards/display';
 	import PreviewItem from '../boards/PreviewItem.svelte';
@@ -258,7 +258,7 @@
 					>
 						{#snippet actions()}
 							{#if !pick.inLibrary && album.artist && album.title}
-								<DiscoverSample {session} card={{ album, reason: pick.reason ?? '', artistId: pick.artistId }} {active} library={false} />
+								<CatalogSample {session} card={{ album, reason: pick.reason ?? '', artistId: pick.artistId }} {active} library={false} />
 							{/if}
 							{#if expanded && album.group && id !== 'discover-past_weeks'}
 								<details
@@ -273,7 +273,7 @@
 									>
 									<div class="actions">
 										{#if pick.inLibrary && sampleKey === (more ? 'more:' : 'week:') + discoverRowKey(row)}
-											<DiscoverSample
+											<CatalogSample
 												{session}
 												card={{ album, reason: pick.reason ?? '', artistId: pick.artistId }}
 												{active}

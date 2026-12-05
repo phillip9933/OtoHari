@@ -1,3 +1,5 @@
+import { localSignIn } from './fixtures/localSignIn';
+import { silentWav } from './fixtures/silentWav';
 import { chooseOption } from './fixtures/inlineChoice';
 import { emptyBoardRead } from './fixtures/emptyBoardRead';
 import { test, expect } from '@playwright/test';
@@ -32,6 +34,15 @@ test('the requested edition arrives and both local tracks play in disc order', a
 		requester_count: 0,
 		release_mbid: release
 	} as const;
+	const clip = 'https://licensed.example/preview.wav';
+	await page.route(clip, route => {
+		expect(route.request().headers().authorization).toBeUndefined();
+		const wav = silentWav(42);
+		const start = Number(/^bytes=(\d+)-/.exec(route.request().headers().range ?? '')?.[1] ?? 0);
+		return route.fulfill({status:206, contentType:'audio/wav',
+			headers:{'accept-ranges':'bytes','content-range': 'bytes ' + start + '-' + (wav.length-1) + '/' + wav.length}, body:wav.subarray(start)});
+
+	});
 	await page.route(api + '/**', async (route) => {
 		const req = route.request();
 		const url = new URL(req.url());
@@ -48,6 +59,11 @@ test('the requested edition arrives and both local tracks play in disc order', a
 		if (operation === '/me/section-prefs') return json({ pages: { home: [], discover: [] } });
 		if (operation === '/home') return json({ sections: [] });
 		if (operation === '/library/albums') return json({ items: [], total: 0, next: null });
+		if (operation === '/discover/track-preview') {
+			expect(url.searchParams.get('track')).toBe('Slow Motion');
+			return json({ preview_url: clip, title:'Slow Motion' });
+		}
+		if (operation === '/discover/album-preview') return json({tracks:[]});
 		if (operation === '/search')
 			return json({
 				albums: [
@@ -275,6 +291,20 @@ test('the requested edition arrives and both local tracks play in disc order', a
 	await page.getByRole('button', { name: album + ' ' + artist }).click();
 	await chooseOption(page.getByRole('combobox', { name: 'Edition' }), release);
 	await expect(page.getByText('Slow Motion')).toBeVisible();
+	await page.getByRole('button', {name:'Preview track · Slow Motion'}).click();
+	const sample = page.getByRole('dialog', {name:'Preview track'});
+	const seek = sample.getByRole('slider', {name:'Sample position'});
+	await expect(seek).toBeEnabled();
+	await expect(seek).toHaveAttribute('max','30');
+	const bounds = (await seek.boundingBox())!;
+	await seek.click({position:{x: Math.round(bounds.width / 2), y: Math.round(bounds.height / 2)}});
+	const position = await sample.locator('audio').evaluate((audio: HTMLAudioElement) => audio.currentTime);
+	expect(position).toBeGreaterThan(13);
+	expect(position).toBeLessThan(17);
+	expect(await sample.locator('audio').evaluate((audio: HTMLAudioElement) => audio.controls)).toBe(false);
+	await sample.getByRole('button', {name:'Close Preview track'}).click();
+	await expect(sample).toHaveCount(0);
+
 	await page.getByRole('button', { name: 'Request song Slow Motion' }).click();
 	await expect(page.getByText('Awaiting approval', { exact: true })).toBeVisible();
 	await page.getByRole('button', { name: 'Request album' }).click();
@@ -300,4 +330,42 @@ test('the requested edition arrives and both local tracks play in disc order', a
 	await page.keyboard.press('Escape');
 	await expect(page.getByRole('button', { name: 'Open player for Fading Light' })).toBeVisible();
 	expect(unknown).toEqual([]);
+});
+
+test('an unowned album without edition metadata previews its provider tracks in order', async ({page}) => {
+	const clip = 'https://preview.example/second.wav';
+	let clipReads = 0;
+	await page.route(clip, route => {
+		expect(route.request().headers().authorization).toBeUndefined();
+		clipReads++;
+		return route.fulfill({contentType:'audio/wav',body:silentWav(8)});
+	});
+	await page.route(api + '/**', async route => {
+		const path = new URL(route.request().url()).pathname.split('/api/v3/')[1];
+		const json = (data:unknown) => route.fulfill({json:data});
+		if (path === 'auth/providers') return json({local:true,oidc:false});
+		if (path === 'auth/login') return json({token:'fixture'});
+		if (path === 'me') return json({id:'listener',role:'user',display_name:'Listener'});
+		if (path === 'search') return json({albums:[{musicbrainz_id:group,title:album,artist}], artists:[], tracks:[]});
+		if (path === 'library/albums/match/' + group) return json({items:[],total:0});
+		if (path === 'albums/' + group + '/editions') return json({items:[]});
+		if (path === 'discover/album-preview') return json({tracks:[
+			{title:'First sample',artist_name:artist,position:1,preview_url:'https://preview.example/first.wav'},
+			{title:'Second sample',artist_name:artist,position:2,preview_url:clip}
+		]});
+		if (await emptyBoardRead(route)) return;
+		throw Error('Unexpected fixture request: ' + path);
+	});
+	await localSignIn(page, server);
+	await page.getByRole('navigation',{name:'Music'}).getByRole('button',{name:'Search'}).click();
+	await page.getByRole('searchbox').fill(album);
+	await page.getByRole('button',{name:album + ' ' + artist}).click();
+	const previews = page.getByRole('region',{name:'Track previews'});
+	await expect(previews.getByRole('button')).toHaveCount(2);
+	expect(clipReads).toBe(0);
+	await previews.getByRole('button',{name:'Preview track · Second sample'}).click();
+	const dialog = page.getByRole('dialog',{name:'Preview track'});
+	await expect(dialog.getByLabel('Track sample',{exact:true})).toHaveAttribute('src',clip);
+	await expect(dialog.getByText('Second sample',{exact:true})).toBeVisible();
+	await expect.poll(() => clipReads).toBeGreaterThan(0);
 });

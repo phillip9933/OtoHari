@@ -191,6 +191,8 @@ export const playerOptionKeys = [
 	'iconMode',
 	'artworkStyle',
 	'artworkFinish',
+	'deckDesign',
+	'armDesign',
 	'recordCoverage',
 	'spinArtwork',
 	'recordSpeed',
@@ -200,8 +202,12 @@ export const playerOptionKeys = [
 	'buttonFinish',
 	'buttonColor',
 	'buttonIconColor',
+	'controlColorMode',
+	'controlFaceColor',
+	'controlIndicatorColor',
 	'buttonHaptics',
 	'rotary',
+	'knobStyle',
 	'stack',
 	'labelName',
 	'labelPosition',
@@ -226,9 +232,12 @@ export function playerOptions(item: Record<string, unknown>, strict = false): Pa
 			(value === 'cover' || value === 'cassette' || value === 'record' || value === 'turntable')
 		)
 			options.artworkStyle = value;
+		else if ((key === 'deckDesign' || key === 'armDesign') && (value === 'classic' || value === 'listening-room'))
+			options[key] = value;
 		else if (key === 'recordCoverage' && (value === 'label' || value === 'full'))
 			options.recordCoverage = value;
 		else if (key === 'recordSpeed' && (value === 'lp' || value === 'single')) options.recordSpeed = value;
+		else if (key === 'knobStyle' && value === 'listening-room') options.knobStyle = value;
 		else if (key === 'spinArtwork' && typeof value === 'boolean') options.spinArtwork = value;
 		else if (key === 'artworkFinish' && (value === 'theme' || value === 'silver' || value === 'graphite' || value === 'walnut'))
 			options.artworkFinish = value;
@@ -239,8 +248,10 @@ export function playerOptions(item: Record<string, unknown>, strict = false): Pa
 			(value === 'theme' || value === 'graphite' || value === 'silver' || value === 'walnut')
 		)
 			options.playerFinish = value;
+		else if (key === 'controlColorMode' && (value === 'theme' || value === 'custom'))
+			options.controlColorMode = value;
 		else if (
-			(key === 'buttonColor' || key === 'buttonIconColor') &&
+			(key === 'buttonColor' || key === 'buttonIconColor' || key === 'controlFaceColor' || key === 'controlIndicatorColor') &&
 			typeof value === 'string' &&
 			/^#[a-f0-9]{6}$/i.test(value)
 		)

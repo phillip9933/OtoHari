@@ -189,6 +189,9 @@ export function splitPlayerSection(section: Section): Section[] {
 				? {
 						seekStyle: section.seekStyle,
 						faderOpacity: section.faderOpacity,
+						controlColorMode: section.controlColorMode,
+						controlFaceColor: section.controlFaceColor,
+						controlIndicatorColor: section.controlIndicatorColor,
 						rotary: section.rotary,
 						buttonHaptics: section.buttonHaptics,
 						showElapsed: false,

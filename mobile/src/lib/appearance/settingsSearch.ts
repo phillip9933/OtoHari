@@ -109,9 +109,9 @@ const formerNames: Partial<Record<Page, string>> = {
 const controls: Entry[] = [
 	{
 		page: 'themes',
-		label: 'Album artwork colors',
+		label: 'Album artwork background',
 		anchor: 'theme-artwork',
-		terms: 'automatic dynamic background cover tint frosted glass blur now playing 自動 背景 アートワーク'
+		terms: 'album artwork colors automatic dynamic background cover tint frosted glass blur now playing 自動 背景 アートワーク'
 	},
 	{
 		page: 'themes',

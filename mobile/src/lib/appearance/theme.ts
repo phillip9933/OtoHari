@@ -232,12 +232,20 @@ export function asTheme(selection: Selection): Theme {
 		) as Theme['colors']
 	};
 }
-type ArtworkColorScope = 'off' | 'player' | 'app' | 'frosted';
+const artworkScopes = ['off', 'player', 'app', 'frosted', 'frosted-app'] as const;
+type ArtworkColorScope = (typeof artworkScopes)[number];
+function isArtworkScope(value: string | null): value is ArtworkColorScope {
+	return artworkScopes.some((scope) => scope === value);
+}
+export const glassPalette: ArtworkPalette = {
+	background: '#16151b', surface: '#242329', raised: '#333139',
+	text: '#ffffff', muted: '#ece8ef', accent: '#ffffff', onAccent: '#16151b', line: '#817e87'
+};
 const scopeKey = 'dn.mobile.artworkColors.v1';
 function readArtworkScope(): ArtworkColorScope {
 	try {
 		const saved = localStorage.getItem(scopeKey);
-		if (saved === 'player' || saved === 'app' || saved === 'frosted') return saved;
+		if (isArtworkScope(saved)) return saved;
 	} catch {
 		/* A device can disable persistent storage. */
 	}
@@ -245,7 +253,7 @@ function readArtworkScope(): ArtworkColorScope {
 }
 export const artworkColorScope = writable<ArtworkColorScope>(readArtworkScope());
 export function saveArtworkScope(value: string) {
-	if (value !== 'off' && value !== 'player' && value !== 'app' && value !== 'frosted') return;
+	if (!isArtworkScope(value)) return;
 	artworkColorScope.set(value);
 	try {
 		localStorage.setItem(scopeKey, value);

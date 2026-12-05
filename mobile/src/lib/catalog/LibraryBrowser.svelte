@@ -13,6 +13,7 @@
 		ChevronLeft,
 		Disc3,
 		Filter,
+		Heart,
 		Grid2X2,
 		List,
 		ListEnd,
@@ -75,6 +76,8 @@
 	import { loadNearEnd } from './browseViewport';
 	import { tappedPlayback, type PageEnd } from './browsePlayback';
 	import { browseChoice, requestFilters, type BrowseSnapshot } from './libraryBrowse';
+	import AppliedFilters from './AppliedFilters.svelte';
+	import { availabilityRules, appliedBrowseLabels } from './browseRules';
 	import LibraryFilters from './LibraryFilters.svelte';
 	import PlaylistEditor from './PlaylistEditor.svelte';
 	import PlaylistImport from './PlaylistImport.svelte';
@@ -138,6 +141,8 @@
 			order: settings.order
 		}))
 	);
+	const filterDescription = $props.id();
+	const appliedFilters = $derived(appliedBrowseLabels(filters, availability));
 	let connected = $state(navigator.onLine);
 	const device = detailInventory(
 		() => session,
@@ -199,6 +204,7 @@
 		c: category,
 		a: session,
 		m: available,
+		i: availabilityRules(filters.smart).length ? inventory : undefined,
 		retry
 	});
 	let lastKey: typeof changeKey | undefined;
@@ -246,6 +252,19 @@
 	}
 	function change(p: Partial<BrowseFilters>) {
 		filters = { ...filters, ...p };
+	}
+	function clearFilters() {
+		typed = '';
+		change({
+			q: '',
+			favorites: false,
+			rating: 0,
+			ratingMode: 'at_least',
+			formats: [],
+			formatMode: 'with',
+			smart: undefined
+		});
+		if (availability !== 'all') chooseAvailability('all');
 	}
 	function chooseSort(sort: string) {
 		const order =
@@ -359,7 +378,7 @@
 			preserveLength = 0;
 			pages = [];
 			cursors.clear();
-			snapshot = {};
+			snapshot = { inventory: definition.i ?? undefined };
 			if (!prior) {
 				items = [];
 				total = undefined;
@@ -515,6 +534,10 @@
 		returnItem = row.id;
 		if (row.track) {
 			cancelAction();
+			if (filters.smart) {
+				void run('play', row, true);
+				return;
+			}
 			try {
 				const tracks = (available && snapshot.items ? snapshot.items : items).map((i) => i.track!);
 				const batch = tappedPlayback(
@@ -539,7 +562,7 @@
 		else if (row.genre !== undefined && !row.localTracks) ondetail(row, [], false);
 		else void run('open', row);
 	}
-	async function run(action: Action, row?: BrowseItem) {
+	async function run(action: Action, row?: BrowseItem, fromList = false) {
 		if (busy) return;
 		const controller = new AbortController();
 		actionRequest = controller;
@@ -563,6 +586,27 @@
 		actionError = '';
 		progress = tr('Preparing tracks…', '曲を準備中…');
 		try {
+			if (
+				(!row || fromList) &&
+				filters.smart &&
+				category === 'Tracks' &&
+				snapshot.items?.length &&
+				(action === 'play' || action === 'shuffle')
+			) {
+				const tracks = snapshot.items.map((item) => item.track!);
+				const index = row ? tracks.findIndex((t) => t.id === row.track?.id) : 0;
+				const batch = await prepareSmartPlayback(
+					session,
+					tracks,
+					index,
+					action === 'shuffle',
+					signal
+				);
+				signal.throwIfAborted();
+				finish?.();
+				await onplay(batch.tracks, batch.index, batch.continuation);
+				return;
+			}
 			const query =
 				!available && (action === 'play' || action === 'shuffle')
 					? playbackFilter(category, filters, row)
@@ -584,7 +628,8 @@
 						signal,
 						available,
 						action === 'shuffle',
-						update
+						update,
+						snapshot
 					);
 			signal.throwIfAborted();
 			if (action === 'open') {
@@ -733,10 +778,15 @@
 						onclick={() => run('end')}><ListEnd /></button
 					>
 					<button
+						class:filters-active={!!appliedFilters.length}
+						aria-describedby={appliedFilters.length ? filterDescription : undefined}
 						aria-label={uiText('Collection filters')}
 						title={uiText('Collection filters')}
 						aria-expanded={panel === 'filters'}
-						onclick={() => toggle('filters')}><Filter /></button
+						onclick={() => toggle('filters')}
+						><Filter />{#if filters.favorites}<span class="favorite-badge" aria-hidden="true"
+								><Heart fill="currentColor" /></span
+							>{/if}</button
 					>
 				</div>
 			{/if}
@@ -751,6 +801,8 @@
 						/>{:else}<ArrowDown size={15} />{/if}</button
 				>
 				{#if category === 'Playlists'}<button
+						class:filters-active={!!appliedFilters.length}
+						aria-describedby={appliedFilters.length ? filterDescription : undefined}
 						aria-label={uiText('Collection filters')}
 						title={uiText('Collection filters')}
 						aria-expanded={panel === 'filters'}
@@ -784,6 +836,20 @@
 				>
 			</div>
 		</div>{/snippet}
+	{#if appliedFilters.length}<span hidden id={filterDescription}>{appliedFilters.join(', ')}</span
+		>{/if}
+	{#if panel === 'filters' || appliedFilters.length}
+		<div class="filter-summary" class:editing={panel === 'filters'}>
+			{#if appliedFilters.length}
+				<AppliedFilters labels={appliedFilters} singleLine={panel === 'filters'} />
+			{:else}
+				<span class="filter-placeholder">{uiText('No filters applied')}</span>
+			{/if}
+			<button class="text-button" disabled={!appliedFilters.length} onclick={clearFilters}
+				>{uiText('Clear filters')}</button
+			>
+		</div>
+	{/if}
 	{#if panel === 'search'}
 		<div class="search">
 			<input
@@ -823,7 +889,7 @@
 			{chooseAvailability}
 			local={!!available}
 			{localFormats}
-			onsave={category !== 'Genres' && category !== 'Playlists'
+			onsave={!filters.smart && category !== 'Genres' && category !== 'Playlists'
 				? () => (savedFilter = libraryFilter({ ...filters, query: filters.q, kind }))
 				: undefined}
 		/>
@@ -956,6 +1022,21 @@
 	/>{/if}
 
 <style>
+	.filter-summary {
+		display: flex;
+		align-items: center;
+		gap: 0.2rem 0.75rem;
+		flex-wrap: wrap;
+	}
+	.filter-summary.editing {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		min-height: 44px;
+	}
+	.filter-placeholder {
+		color: var(--muted);
+		font-size: 0.85rem;
+	}
 	.alphabet {
 		--alphabet-rail-width: 28px;
 		display: grid;
@@ -1025,6 +1106,28 @@
 	.action-row button :global(svg) {
 		width: clamp(21px, 6vw, 26px);
 		height: auto;
+	}
+	.action-row .filters-active,
+	.browse-tools button.filters-active {
+		position: relative;
+		background: var(--text);
+		color: var(--bg);
+	}
+	.favorite-badge {
+		position: absolute;
+		right: -2px;
+		bottom: -2px;
+		display: grid;
+		place-items: center;
+		width: 20px;
+		height: 20px;
+		border-radius: 50%;
+		background: var(--accent);
+		color: var(--on-accent);
+		border: 2px solid var(--bg);
+	}
+	.action-row button .favorite-badge :global(svg) {
+		width: 12px;
 	}
 	.action-row button[aria-expanded='true'] {
 		outline: 2px solid var(--text);

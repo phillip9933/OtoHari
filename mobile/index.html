@@ -7,7 +7,14 @@
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self' https:; media-src 'self' blob: https:; object-src 'none'; base-uri 'none'; form-action 'none'">
     <link rel="icon" href="./favicon.ico">
     <link rel="apple-touch-icon" href="./apple-touch-icon.png">
+    <script src="/startup.js"></script>
     <title>OtoHari</title>
   </head>
-  <body><div id="app"></div><script type="module" src="/src/main.ts"></script></body>
+  <body>
+    <section id="startup-help" hidden style="margin:2rem auto;max-width:32rem;padding:1rem;background:#171917;color:white;font:16px/1.5 system-ui,sans-serif">
+      <h1>OtoHari couldn’t start</h1>
+      <p>Check for system and WebView updates on your device, then reopen OtoHari.</p>
+      <p id="startup-engine"></p>
+    </section>
+    <div id="app"></div><script type="module" src="/src/main.ts"></script></body>
 </html>

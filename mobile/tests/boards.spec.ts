@@ -700,7 +700,7 @@ test('a saved five-star filter can appear on both boards and shared edits commit
 	await button(page, 'Library').click();
 	await button(page, 'Show shelf view').click();
 	await button(page, 'Browse Tracks').click();
-	await page.getByText('Rating and format', { exact: true }).click();
+	await page.getByRole('button', { name: 'More filters', exact: true }).click();
 	await chooseOption(page.getByLabel('Your rating'), '5');
 	await button(page, 'Save filters as section').click();
 	let modal = page.getByRole('dialog');

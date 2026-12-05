@@ -1,4 +1,6 @@
 <script lang="ts">
+	import AlbumSamples from './AlbumSamples.svelte';
+	import CatalogSample from './CatalogSample.svelte';
 	import { tr, uiText } from '../i18n';
 	import InlineChoice from '../controls/InlineChoice.svelte';
 	import WebDetail from './WebDetail.svelte';
@@ -32,7 +34,8 @@
 	import { trackChoice } from './librarySelection.svelte';
 	import { detailInventory } from './detailInventory.svelte';
 	import DetailAvailability from './DetailAvailability.svelte';
-	import { matchesAvailability, type Availability } from '../offline/library';
+	import AppliedFilters from './AppliedFilters.svelte';
+	import { availabilityLabels, matchesAvailability, type Availability } from '../offline/library';
 	import { offlineSupported } from '../offline/media';
 	let {
 		album,
@@ -158,7 +161,7 @@
 				void readCopies(found, request.signal);
 			} else {
 				await readCopies(found, request.signal);
-				if (!request.signal.aborted && !copies && !playBuild && !album.requested && !album.imported)
+				if (!request.signal.aborted && !copies && !album.imported)
 					await loadChoices();
 			}
 		} catch (e) {
@@ -189,7 +192,7 @@
 		};
 	});
 	$effect(() => {
-		const id = selected,
+		const id = selected || (!tracks.length ? choices[0]?.release_mbid : undefined),
 			group = album.group,
 			account = session;
 		listed = null;
@@ -350,6 +353,9 @@
 					onclick={() => (filterOpen = !filterOpen)}><Filter size={17} /></button
 				>{/if}
 		</div>
+		<AppliedFilters
+			labels={availability === 'all' ? [] : [uiText(availabilityLabels[availability])]}
+		/>
 		{#if filterOpen}
 			<DetailAvailability
 				source={device}
@@ -395,7 +401,7 @@
 		<p role="status">{receipt || uiText('This album has been requested.')}</p>
 		<button class="primary" onclick={onrequests}>{uiText('View requests')}</button>
 	{:else if playBuild || !album.group}<p>{uiText('This album has no playable tracks.')}</p>{/if}
-	{#if album.group && ((showEditions && tracks.length > 0) || (!playBuild && !busy && !error && !tracks.length && !copies && !album.imported && !album.requested && !receipt))}
+	{#if album.group && ((showEditions && tracks.length > 0) || (!busy && !error && !tracks.length && !copies && !album.imported))}
 		{#if editionsError}<p role="alert">{uiText('Editions could not be loaded.')} {editionsError}</p>
 			<button class="secondary" disabled={loadingEditions || sending} onclick={loadChoices}
 				>{uiText('Reload editions')}</button
@@ -411,7 +417,7 @@
 				</select></InlineChoice
 			>
 		</label>
-		{#if !tracks.length}<button
+		{#if !tracks.length && !album.requested && !receipt && !playBuild}<button
 				class="primary"
 				disabled={sending || loadingEditions}
 				onclick={submit}>{sending ? uiText('Requesting…') : uiText('Request album')}</button
@@ -424,7 +430,10 @@
 				{#each listed.tracks as t (t)}<li>
 						<span>{t.disc_number > 1 ? t.disc_number + '.' : ''}{t.position}</span>
 						{t.title}
-						{#if !tracks.length && t.recording_id}<RequestSong
+						{#if !tracks.some(track => t.recording_id && track.recordingMbid ? track.recordingMbid === t.recording_id : track.title === t.title) && album.artist}
+							<CatalogSample {session} active={foreground} compact song={{ title:t.title, artist:album.artist }} />
+						{/if}
+						{#if !tracks.length && !album.requested && !receipt && !playBuild && t.recording_id}<RequestSong
 								{session}
 								song={{
 									recording_mbid: t.recording_id,
@@ -432,12 +441,15 @@
 									artist_name: album.artist,
 									album_title: album.title,
 									release_group_mbid: album.group,
-									release_mbid: selected,
+									release_mbid: selected || choices[0]?.release_mbid,
 									duration_seconds: t.length == null ? null : Math.round(t.length / 1000)
 								}}
 							/>{/if}
 					</li>{/each}
 			</ol>{/if}
+	{/if}
+	{#if !busy && !error && !tracks.length && !copies && !listBusy && album.artist && !listed?.tracks.length}
+		<AlbumSamples {session} {album} active={foreground}/>
 	{/if}
 </AlbumHero>
 

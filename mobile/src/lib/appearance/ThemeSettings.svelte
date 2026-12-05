@@ -178,21 +178,22 @@
 		</p>{/if}
 	<h2>{tr('OtoHari themes', 'OtoHari のテーマ')}</h2>
 	<label id="theme-artwork" class="artwork-setting artwork-colors">
-		<span><Palette size={20} aria-hidden="true" />{uiText('Album artwork colors')}</span>
-		<InlineChoice selected={$artworkColorScope} label={uiText('Album artwork colors')}
+		<span><Palette size={20} aria-hidden="true" />{uiText('Album artwork background')}</span>
+		<InlineChoice selected={$artworkColorScope} label={uiText('Album artwork background')}
 			><select
-				aria-label={uiText('Album artwork colors')}
+				aria-label={uiText('Album artwork background')}
 				value={$artworkColorScope}
 				onchange={(e) => saveArtworkScope(e.currentTarget.value)}
 			>
 				<option value="off">{uiText('Off')}</option>
-				<option value="player">{uiText('Now Playing only')}</option>
-				<option value="app">{uiText('Entire app')}</option>
+				<option value="player">{uiText('Cover colors (Now Playing)')}</option>
+				<option value="app">{uiText('Cover colors (entire app)')}</option>
 				<option value="frosted">{uiText('Frosted glass (Now Playing)')}</option>
+				<option value="frosted-app">{uiText('Frosted glass (entire app)')}</option>
 			</select></InlineChoice
 		>
 	</label>
-	<p>{uiText('Artwork colors and OtoHari themes apply only on this device.')}</p>
+	<p>{uiText('Artwork backgrounds and OtoHari themes apply only on this device.')}</p>
 	<div class="modes" role="group" aria-label={tr('OtoHari themes', 'OtoHari のテーマ')}>
 		{#each presets as theme (theme.name)}
 			<button

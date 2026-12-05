@@ -84,6 +84,7 @@
 	import type { Session } from './connection';
 	import Cover from './catalog/Cover.svelte';
 	import { observeCover } from './catalog/coverRequests';
+	import GlassBackdrop from './appearance/GlassBackdrop.svelte';
 	import { artworkColorScope } from './appearance/theme';
 	import PlayerLyrics from './PlayerLyrics.svelte';
 	let {
@@ -258,7 +259,9 @@
 	let glassCover = $state('');
 	$effect(() => {
 		glassCover = '';
-		if (!expanded || queueOpen || $artworkColorScope !== 'frosted' || finish !== 'theme') return;
+		const glass =
+			$artworkColorScope === 'frosted-app' || ($artworkColorScope === 'frosted' && !queueOpen);
+		if (!glass || !expanded || (!queueOpen && finish !== 'theme')) return;
 		if (editor) glassCover = sampleArt;
 		else if (art) return observeCover(session, art, (source) => (glassCover = source));
 	});
@@ -648,6 +651,8 @@
 						<HardwareArtwork
 							mechanism={section.artworkStyle}
 							finish={section.artworkFinish}
+							deckDesign={section.deckDesign}
+							armDesign={section.armDesign}
 							recordCoverage={section.recordCoverage}
 							spinArtwork={section.spinArtwork}
 							recordSpeed={section.recordSpeed}
@@ -908,8 +913,7 @@
 		aria-label={previewOnly ? 'Now Playing layout preview' : 'Now playing'}
 	>
 		{#if glassCover}
-			<img class="glass-cover" src={glassCover} alt="" aria-hidden="true"
-				onerror={() => (glassCover = '')} />
+			<GlassBackdrop src={glassCover} onerror={() => (glassCover = '')} />
 		{/if}
 		{#if queueOpen}
 			<header class="queue-header">
@@ -1325,6 +1329,15 @@
 		min-height: 0;
 		overflow: hidden;
 	}
+	@media (prefers-reduced-motion: no-preference) {
+		.now[data-part='now-playing'] .player-frame {
+			translate: var(--track-drag, none);
+			transition: translate 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+		}
+		.now:global([data-track-dragging]) .player-frame {
+			transition-duration: 0s;
+		}
+	}
 	.now.frosted {
 		position: relative;
 		isolation: isolate;
@@ -1337,17 +1350,7 @@
 		color: var(--text);
 		background: var(--bg);
 	}
-	.glass-cover {
-		position: absolute;
-		inset: -32px;
-		width: calc(100% + 64px);
-		height: calc(100% + 64px);
-		max-width: none;
-		object-fit: cover;
-		filter: blur(24px) brightness(0.40);
-		pointer-events: none;
-		z-index: -1;
-	}
+
 	.now:where([data-player-finish]:not([data-player-finish='theme'])) {
 		--player-key-face: #c4cdd1;
 		--bg: #292f33;

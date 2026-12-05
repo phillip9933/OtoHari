@@ -11,3 +11,4 @@ installChoiceDismissal();
 applyTheme(restoreTheme());
 applyInterface();
 mount(App, { target: document.getElementById('app')! });
+document.getElementById('startup-help')?.remove();

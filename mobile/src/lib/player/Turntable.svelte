@@ -6,6 +6,8 @@
 
 	let {
 		playing,
+		deckDesign = 'classic',
+		armDesign = 'classic',
 		recordCoverage = 'label',
 		spinArtwork = true,
 		recordSpeed = 'lp',
@@ -15,6 +17,8 @@
 		children
 	}: {
 		playing: boolean;
+		deckDesign?: Section['deckDesign'];
+		armDesign?: Section['armDesign'];
 		recordCoverage?: Section['recordCoverage'];
 		spinArtwork?: boolean;
 		recordSpeed?: Section['recordSpeed'];
@@ -25,10 +29,13 @@
 	} = $props();
 	let tint = $state<string>();
 	const progress = $derived(duration > 0 ? Math.max(0, Math.min(1, position / duration)) : 0);
-	const armAngle = $derived(16 + progress * 27);
+	// The stylus is under the center of each cartridge. At the end of the sweep
+	// it sits at 47% of the vinyl radius, just outside the label edge at 46%.
+	const travel = $derived(armDesign === 'listening-room' ? [9, 30.5] : [16, 32.8]);
+	const armAngle = $derived(travel[0] + progress * (travel[1] - travel[0]));
 </script>
 
-<div class="turntable" class:playing style:--record-tint={tint} style:--turn-period={recordSpeed === 'single' ? (60 / 45) + 's' : '1.8s'}>
+<div class="turntable" data-deck={deckDesign} data-arm={armDesign} class:playing style:--record-tint={tint} style:--turn-period={recordSpeed === 'single' ? (60 / 45) + 's' : '1.8s'}>
 	<div class="stage" style:--arm-angle={armAngle + 'deg'}>
 		<div class="platter">
 			<div class="vinyl" class:playing class:stationary={!spinArtwork} data-coverage={recordCoverage} data-part="turntable-vinyl">
@@ -222,7 +229,7 @@
 		cursor: pointer;
 		transform: translateX(-50%) rotate(var(--arm-angle));
 		transform-origin: center top;
-		transition: transform 220ms ease-out;
+		transition: transform 360ms linear;
 	}
 	.arm-face {
 		position: absolute;
@@ -291,6 +298,86 @@
 	.power.playing {
 		background: var(--light);
 		box-shadow: 0 0 6px var(--light);
+	}
+	[data-deck='listening-room'] .platter {
+		background:
+			radial-gradient(closest-side, #181b17 87%, transparent 88% 95%, #23271f 96%),
+			repeating-conic-gradient(
+				#575e50 0deg 0.55deg, #272c25 0.7deg 3deg
+			);
+	}
+	[data-deck='listening-room'] .vinyl::after {
+		background:
+			radial-gradient(ellipse 3% 0.35% at 47% 75%, #a0a7a45c, transparent),
+			radial-gradient(circle, transparent 0 26%, #15171866 29%, #15171899 95%, #151718 100%),
+			repeating-radial-gradient(circle closest-side, transparent 0 1.35%, #90998838 1.5% 1.9%, #06080566 2% 2.65%);
+	}
+	[data-deck='listening-room'] .spindle {
+		background: radial-gradient(circle at 40% 35%, #edf2ed, #777f75 46%, #242923 78%);
+		outline: 1px solid #141a1699;
+		outline-offset: 0.9cqw;
+	}
+	[data-deck='listening-room'] .spindle::before {
+		content: '';
+		position: absolute;
+		inset: -110%;
+		border-radius: 50%;
+		border: 1px solid #131a1455;
+		outline: 1px solid #131a143b;
+		outline-offset: 0.65cqw;
+	}
+	[data-arm='listening-room'] .pivot {
+		top: 11%;
+		left: 91%;
+		background:
+			radial-gradient(circle, #141714 0 53%, #383d36 56% 88%, #1c211d 91%);
+	}
+	[data-arm='listening-room'] .arm {
+		top: 11%;
+		left: 91%;
+		height: 55%;
+	}
+	[data-arm='listening-room'] .counterweight {
+		inset: -18% 8% auto;
+		background:
+			linear-gradient(120deg, #454b43, #292e29);
+		border: 1px solid #666d61;
+	}
+	[data-arm='listening-room'] .shaft {
+		inset: 0 39% 17%;
+	}
+	[data-arm='listening-room'] .arm-face::after {
+		content: '';
+		position: absolute;
+		left: 50%;
+		top: 0;
+		width: 51%;
+		aspect-ratio: 1;
+		transform: translate(-50%, -50%);
+		border-radius: 50%;
+		background: var(--dn-action, #b5e969);
+		box-shadow: 0 0 0 1px #1c211a;
+	}
+	[data-arm='listening-room'] .shaft::after {
+		content: '';
+		position: absolute;
+		top: 99%;
+		left: 0;
+		width: 100%;
+		height: 18%;
+		background: inherit;
+		transform-origin: top center;
+		transform: rotate(22deg);
+	}
+	[data-arm='listening-room'] .cartridge {
+		inset: auto 58% 0 -34%;
+		transform: rotate(22deg);
+		background: linear-gradient(110deg, #343a34, #161a17 65%);
+		outline: 1px solid #666d64;
+	}
+	[data-deck='listening-room'] .power.playing {
+		background: var(--dn-action, var(--light));
+		box-shadow: 0 0 6px var(--dn-action, var(--light));
 	}
 	@keyframes spin {
 		to {
