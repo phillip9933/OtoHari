@@ -17,7 +17,13 @@ import { rememberAlbumCounts } from './albumTrackCounts';
 import { offlinePlaylists } from './playlistOffline';
 import { readLibraryGenres, tracksInGenre, displayTag } from './libraryGenres';
 
-import { matchesBrowseRules } from './browseRules';
+import {
+	availableTracks,
+	matchesAvailability,
+	type OfflineInventory,
+	type Availability
+} from '../offline/library';
+import { availabilityRules, matchesBrowseRules } from './browseRules';
 import { artistArtwork } from './artistArtwork';
 
 type Schema = components['schemas'];
@@ -196,6 +202,12 @@ export function localAlbumKey(track: PlayerTrack) {
 		])
 	);
 }
+function deviceBrowseId(item: BrowseItem) {
+	if (item.album?.localId) return 'Albums:' + item.album.localId;
+	if (item.artist) return 'Artists:' + item.artist.id;
+	if (item.genre !== undefined) return 'Genres:' + item.genre.toLowerCase();
+	return item.id;
+}
 export type DeviceCollection = { category: 'Albums' | 'Playlists'; filters: BrowseFilters };
 export function localBrowse(
 	category: Category,
@@ -265,7 +277,7 @@ export function localPage(items: BrowseItem[], after?: string | null, size = 48)
 		next: end < items.length ? String(end) : null
 	};
 }
-export type BrowseSnapshot = { items?: BrowseItem[] };
+export type BrowseSnapshot = { items?: BrowseItem[]; inventory?: OfflineInventory };
 export async function browsePage(
 	session: Session,
 	category: Category,
@@ -288,6 +300,25 @@ export async function browsePage(
 		const matches: BrowseItem[] = [];
 		const seen = new Set<string>();
 		const cursors = new Set<string>();
+		const availabilitySets = new Map<string, Set<string>>();
+		for (const value of new Set(category === 'Tracks' ? [] : availabilityRules(filters.smart))) {
+			const tracks = snapshot?.inventory
+				? availableTracks(snapshot.inventory, value as Availability)
+				: [];
+			const local: BrowseSnapshot = {};
+			await browsePage(
+				session,
+				category,
+				{ ...base, q: '', favorites: false, rating: 0, formats: [] },
+				null,
+				signal,
+				tracks,
+				undefined,
+				local
+			);
+			availabilitySets.set(value, new Set(local.items?.map((item) => item.id)));
+		}
+
 		let cursor: string | null = null;
 		do {
 			signal.throwIfAborted();
@@ -303,7 +334,17 @@ export async function browsePage(
 				200
 			);
 			for (const item of page.items) {
-				if (matchesBrowseRules(item, filters.smart) && !seen.has(item.id)) {
+				if (
+					matchesBrowseRules(item, filters.smart, (value) => {
+						if (item.track)
+							return (
+								!!snapshot?.inventory &&
+								matchesAvailability(snapshot.inventory, item.track.id, value as Availability)
+							);
+						return availabilitySets.get(value)?.has(deviceBrowseId(item)) === true;
+					}) &&
+					!seen.has(item.id)
+				) {
 					seen.add(item.id);
 					matches.push(item);
 				}

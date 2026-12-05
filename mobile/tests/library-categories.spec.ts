@@ -470,8 +470,9 @@ test('offline categories retain their groups, playlist membership and classified
 	await expect(names).toHaveText(['Arrival', 'Night Passage', 'Final Light']);
 	await b('Back to Albums').click();
 	await b('Collection filters').click();
-	await b('More filters').click();
-	await chooseOption(page.getByLabel('Availability', { exact: true }), 'offline');
+	await b('Add rule').click();
+	await chooseOption(page.getByLabel('Field', { exact: true }), 'availability');
+	await b('Apply').click();
 	await expect(legend).toHaveText('Available offline');
 	await b('Back to Library').click();
 	const availability = page.getByLabel('Availability', { exact: true });
@@ -490,14 +491,12 @@ test('offline categories retain their groups, playlist membership and classified
 	const filters = b('Collection filters');
 	await expect(filters).toBeInViewport();
 	await filters.click();
-	await b('More filters').click();
+	await b('Available offline').click();
 	await expect(availability).toHaveAttribute('data-value', 'offline');
-	await availability.click();
-	await expect(page.getByRole('option')).toHaveCount(2);
-	await page.keyboard.press('Escape');
 	await expect(b('In rotation')).toBeVisible();
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
-	await chooseOption(page.getByLabel('Availability', { exact: true }), 'all');
+	await b('Remove rule').click();
+	await b('Apply').click();
 	await expect(page.getByRole('group', { name: 'Offline availability' })).toContainText(
 		'Available offline'
 	);

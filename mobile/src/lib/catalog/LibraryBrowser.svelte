@@ -77,7 +77,7 @@
 	import { tappedPlayback, type PageEnd } from './browsePlayback';
 	import { browseChoice, requestFilters, type BrowseSnapshot } from './libraryBrowse';
 	import AppliedFilters from './AppliedFilters.svelte';
-	import { appliedBrowseLabels } from './browseRules';
+	import { availabilityRules, appliedBrowseLabels } from './browseRules';
 	import LibraryFilters from './LibraryFilters.svelte';
 	import PlaylistEditor from './PlaylistEditor.svelte';
 	import PlaylistImport from './PlaylistImport.svelte';
@@ -204,6 +204,7 @@
 		c: category,
 		a: session,
 		m: available,
+		i: availabilityRules(filters.smart).length ? inventory : undefined,
 		retry
 	});
 	let lastKey: typeof changeKey | undefined;
@@ -377,7 +378,7 @@
 			preserveLength = 0;
 			pages = [];
 			cursors.clear();
-			snapshot = {};
+			snapshot = { inventory: definition.i ?? undefined };
 			if (!prior) {
 				items = [];
 				total = undefined;
