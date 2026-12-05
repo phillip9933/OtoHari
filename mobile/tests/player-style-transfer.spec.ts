@@ -377,7 +377,9 @@ test('a branded record player QR image reopens the same layout for review', asyn
 	await share();
 	const layout = JSON.parse(await output.inputValue());
 	expect(layout.sections.some((s: Section) => s.artworkStyle === 'turntable')).toBe(true);
-	await button('Layout QR code').click();
+	await button('Presets').click();
+	await button('Share with QR code').click();
+	await expect(page.getByRole('combobox', {name:'Layout to share', exact:true})).toContainText('Current edits');
 	const image = page.getByRole('img', { name:'OtoHari layout QR code' });
 	await expect(image).toBeVisible();
 	const png = Buffer.from((await image.getAttribute('src'))!.split(',')[1], 'base64');
