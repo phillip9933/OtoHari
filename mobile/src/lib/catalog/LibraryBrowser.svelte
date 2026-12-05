@@ -85,6 +85,7 @@
 	import AppliedFilters from './AppliedFilters.svelte';
 	import { availabilityRules, appliedBrowseLabels } from './browseRules';
 	import LibraryFilters from './LibraryFilters.svelte';
+	import type { TrackFilter } from './trackFilterPlaylist';
 	import PlaylistEditor from './PlaylistEditor.svelte';
 	import PlaylistImport from './PlaylistImport.svelte';
 	import AddToPlaylist from './AddToPlaylist.svelte';
@@ -189,6 +190,7 @@
 		error = $state(''),
 		retry = $state(0),
 		scan = $state('');
+	let playlistFilter = $state.raw<TrackFilter>();
 	let receipt = $state(''),
 		actionError = $state(''),
 		progress = $state(''),
@@ -899,6 +901,10 @@
 			{chooseAvailability}
 			local={!!available}
 			{localFormats}
+			onplaylist={category === 'Tracks' && appliedFilters.length ? () => {
+				playlistFilter = structuredClone($state.snapshot({ filters, availability }));
+				smart = 'new';
+			} : undefined}
 			onsave={!filters.smart && category !== 'Genres' && category !== 'Playlists'
 				? () => (savedFilter = libraryFilter({ ...filters, query: filters.q, kind }))
 				: undefined}
@@ -1016,6 +1022,7 @@
 	/>{/if}
 {#if smart}<PlaylistEditor
 		{session}
+		fromFilter={smart === 'new' ? playlistFilter : undefined}
 		initial={smart !== 'new' && !('min_rating' in smart) ? smart : undefined}
 		dnInitial={smart !== 'new' && 'min_rating' in smart ? smart : undefined}
 		{disconnected}
@@ -1024,9 +1031,10 @@
 			panel = '';
 			onplaylist(item);
 		}}
-		onclose={() => (smart = null)}
+		onclose={() => { smart = null; playlistFilter = undefined; }}
 		oncreated={() => {
 			smart = null;
+			playlistFilter = undefined;
 			retry++;
 		}}
 	/>{/if}

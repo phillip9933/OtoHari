@@ -643,5 +643,8 @@
 	"Creates a shared copy. The original stays on this device.": "Crea una copia nel tuo account. L’originale resta su questo dispositivo.",
 	"DN supports one minimum rating, with default ordering and no custom limit.": "DN supporta una valutazione minima con ordine predefinito e senza limite personalizzato.",
 	"This playlist has changed. Reopen it in DroppedNeedle.": "Questa playlist è cambiata. Riaprila in DroppedNeedle.",
-	"This playlist changed. Reopen it before saving your edits.": "La playlist è cambiata. Riaprila prima di salvare."
+	"This playlist changed. Reopen it before saving your edits.": "La playlist è cambiata. Riaprila prima di salvare.",
+	"Save as smart playlist": "Salva come playlist smart",
+	"Sync with DroppedNeedle": "Sincronizza con DroppedNeedle",
+	"Keep on this device": "Mantieni su questo dispositivo"
 }

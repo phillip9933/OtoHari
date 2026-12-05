@@ -23,10 +23,6 @@ export function dnRatingRule(rules: RuleGroup): number | undefined {
 	if (Number.isInteger(rule.value) && rule.value >= 1 && rule.value <= 5) return rule.value;
 }
 
-export function deviceRatingRule(minRating: number): RuleGroup {
-	return { match: 'all', rules: [{ field: 'rating', op: 'atLeast', value: minRating }] };
-}
-
 export async function dnSmartPlaylists(session: Session, signal: AbortSignal) {
 	try {
 		const rows = await getJson<DnSmartPlaylist[]>(session, endpoint, signal);
