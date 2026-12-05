@@ -1,4 +1,10 @@
 {
+	"Album flames use ListenBrainz counts. This setting also applies on DN web.": "Les flammes des albums utilisent les statistiques de ListenBrainz. Ce réglage s’applique aussi à DN sur le Web.",
+	"Popular track flames": "Flammes de popularité",
+	"Album standouts": "Titres phares de l’album",
+	"All flames": "Toutes les flammes",
+	"Widely played": "Très écouté",
+	"Album standout": "Titre phare de l’album",
 	"Ludicrous": "Vitesse folle",
 	"Record speed (RPM)": "Vitesse du disque (tr/min)",
 	"About": "À propos",

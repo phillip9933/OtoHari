@@ -580,3 +580,81 @@ test('held ranges work on album tracks, repeated playlist entries and songs save
 	await expect(offline.getByRole('group', { name: 'Selected offline songs' })).toHaveCount(0);
 	await touch.close();
 });
+
+test('album flames use DN listener counts and follow mobile and web appearance changes', async ({
+	page
+}) => {
+	await connect(page);
+	const ids = songs.map((_, index) => 'ab000000-0000-0000-0000-00000000000' + index);
+	let mode: string | undefined;
+	const writes: unknown[] = [];
+	const reads: string[][] = [];
+	await page.route('**/api/v3/me/appearance', (route) => {
+		if (route.request().method() === 'PUT') {
+			const body = route.request().postDataJSON();
+			writes.push(body);
+			mode = body.track_popularity_flames;
+		}
+		return route.fulfill({ json: { theme: 'dark', track_popularity_flames: mode } });
+	});
+	await page.route('**/api/v3/library/albums/match/paper?*', (route) =>
+		route.fulfill({
+			json: {
+				items: songs.map((t, i) => ({
+					id: t.id,
+					title: t.title,
+					album_id: album.id,
+					album_title: album.title,
+					artist_name: t.artist,
+					disc_number: 1,
+					track_number: i + 1,
+					recording_mbid: ids[i].toUpperCase()
+				})),
+				total: songs.length
+			}
+		})
+	);
+	await page.route('**/api/v3/albums/track-popularity', (route) => {
+		reads.push(route.request().postDataJSON().recording_mbids);
+		return route.fulfill({
+			json: {
+				recordings: Object.fromEntries(
+					ids.map((id, i) => [
+						id,
+						{ listens: [30000, 20000, 80, 40][i], listeners: [100, 12000, 15, 10][i] }
+					])
+				)
+			}
+		});
+	});
+	await button(page, 'Browse Albums').click();
+	await button(page, album.title).click();
+	const list = page.locator('[data-album-sheet=true]');
+	await expect(list.getByRole('button', { name: 'Play Dawn', exact: true })).toBeVisible();
+	const flames = list.locator('[data-popularity]');
+	await expect(flames).toHaveCount(0);
+	expect(reads).toEqual([]);
+	const refresh = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+	mode = 'all';
+	await refresh();
+	await expect(flames).toHaveCount(2);
+	expect(reads).toEqual([ids]);
+	await expect(list.getByRole('button', { name: 'Play Dawn' })).toHaveAccessibleDescription(
+		/Album standout/
+	);
+	await expect(list.getByRole('button', { name: 'Play Noon' })).toHaveAccessibleDescription(
+		/Widely played/
+	);
+	mode = 'standouts';
+	await refresh();
+	await expect(flames).toHaveCount(1);
+	expect(reads).toEqual([ids]);
+	await button(page, 'Settings').click();
+	await button(page, 'Themes').click();
+	await chooseOption(page.getByRole('combobox', { name: 'Popular track flames' }), 'off');
+	await expect.poll(() => writes).toEqual([{ track_popularity_flames: 'off' }]);
+	await button(page, 'Back').click();
+	await button(page, 'Back').click();
+	await expect(list).toBeVisible();
+	await expect(flames).toHaveCount(0);
+});

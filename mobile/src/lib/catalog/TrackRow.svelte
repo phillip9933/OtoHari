@@ -7,6 +7,8 @@
 <script lang="ts">
 	import { uiText } from '../i18n';
 	import { useLibrarySelection, type LibraryChoice } from './librarySelection.svelte';
+	import TrackFlame from './TrackFlame.svelte';
+	import type { TrackPopularityTier } from './trackPopularity';
 	import { Play } from '@lucide/svelte';
 	import { trackStatusLabels, trackStatusIcons, type TrackStatus } from './trackStatus';
 	const statusId = $props.id();
@@ -18,6 +20,8 @@
 		albumRow = false,
 		duration,
 		onplay,
+		showFlames = false,
+		popularity,
 		availability,
 		choice
 	}: {
@@ -28,6 +32,8 @@
 		duration?: number | null;
 		onplay?: () => void;
 		choice?: LibraryChoice;
+		showFlames?: boolean;
+		popularity?: TrackPopularityTier;
 		availability?: TrackStatus;
 	} = $props();
 </script>
@@ -37,10 +43,13 @@
 	use:selectable={choice}
 	disabled={!onplay}
 	onclick={onplay}
-	aria-describedby={availability ? statusId : undefined}
+	aria-describedby={[availability && statusId, popularity && statusId + '-flame']
+		.filter(Boolean)
+		.join(' ') || undefined}
 	aria-label={onplay ? 'Play ' + title : title + ', unavailable in your library'}
 >
 	<span class="index">{position}</span>
+	{#if showFlames}<TrackFlame id={statusId + '-flame'} tier={popularity} />{/if}
 	<span class="name"
 		><strong>{title}</strong><small
 			>{artist}{#if !onplay}

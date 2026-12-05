@@ -1,4 +1,10 @@
 {
+	"Album flames use ListenBrainz counts. This setting also applies on DN web.": "アルバムの炎マークは ListenBrainz の集計に基づきます。この設定は DN のウェブ版にも適用されます。",
+	"Popular track flames": "人気曲の炎マーク",
+	"Album standouts": "アルバムの注目曲",
+	"All flames": "すべての炎マーク",
+	"Widely played": "広く聴かれている曲",
+	"Album standout": "アルバムの注目曲",
 	"Ludicrous": "爆速",
 	"Record speed (RPM)": "レコード回転数（RPM）",
 	"Album sample": "アルバムの試聴",
