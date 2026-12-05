@@ -2885,6 +2885,10 @@ for (const armDesign of ['classic', 'listening-room'] as const) {
 			const deck = live.locator('.turntable');
 			await expect(deck).toHaveAttribute('data-arm', armDesign);
 			await expect(deck).toHaveAttribute('data-deck', deckDesign);
+			const stage = (await deck.locator('.stage').boundingBox())!;
+			const platter = (await deck.locator('.platter').boundingBox())!;
+			expect(Math.abs(platter.x + platter.width / 2 - stage.x - stage.width / 2)).toBeLessThan(1);
+			expect(Math.abs(platter.y + platter.height / 2 - stage.y - stage.height / 2)).toBeLessThan(1);
 			const dial = live.getByRole('slider', { name: 'Playback position' });
 			let lastRadius = Infinity;
 			for (const seconds of [0, 30, 60]) {
@@ -2902,7 +2906,12 @@ for (const armDesign of ['classic', 'listening-room'] as const) {
 				});
 				expect(radius).toBeLessThan(Math.min(1, lastRadius));
 				expect(radius).toBeGreaterThan(0.46);
-				if (seconds === 60) expect(radius).toBeLessThan(0.48);
+				if (seconds === 60) {
+					expect(radius).toBeLessThan(0.48);
+					const frame = (await live.locator('[data-part=hardware-artwork]').boundingBox())!;
+					const weight = (await deck.locator('.counterweight').boundingBox())!;
+					expect(weight.x + weight.width).toBeLessThanOrEqual(frame.x + frame.width);
+				}
 				lastRadius = radius;
 			}
 		});
@@ -2965,7 +2974,11 @@ for (const [style, label, finish] of [
 				await chooseOption(page.getByRole('combobox', { name: 'Record artwork' }), 'full');
 				await page.getByLabel('Spin artwork with record').uncheck();
 				await expect(page.getByText('Player surface', {exact:true})).toHaveCount(0);
-				await chooseOption(page.getByRole('combobox', { name: 'Background finish' }), 'walnut');
+				const background = page.getByRole('combobox', { name: 'Background finish' });
+				await chooseOption(background, 'frosted');
+				await expect(page.locator('[data-part=sample-player] img.glass-cover')).toBeVisible();
+				await chooseOption(background, 'walnut');
+				await expect(page.locator('[data-part=sample-player] img.glass-cover')).toHaveCount(0);
 				await page.getByRole('checkbox', { name: 'Artwork behind controls' }).check();
 				await openItemGroup(page, 'Grid placement');
 				await page.getByLabel('Height in cells').fill('25');

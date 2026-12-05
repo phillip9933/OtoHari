@@ -125,6 +125,7 @@
 					<select value={field.playerFinish ?? 'theme'}
 						onchange={(e) => change({ playerFinish: e.currentTarget.value as Section['playerFinish'] })}>
 						<option value="theme">{uiText('Theme')}</option>
+						<option value="frosted">{uiText('Frosted glass')}</option>
 						<option value="graphite">{tr('Graphite', 'グラファイト')}</option>
 						<option value="silver">{tr('Brushed silver', 'ヘアラインシルバー')}</option>
 						<option value="walnut">{tr('Walnut', 'ウォールナット')}</option>

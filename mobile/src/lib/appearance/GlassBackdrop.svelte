@@ -1,8 +1,8 @@
 <script lang="ts">
-	let { src, onerror }: { src: string; onerror: () => void } = $props();
+	let { src, onload, onerror }: { src: string; onload?: (image: HTMLImageElement) => void; onerror: () => void } = $props();
 </script>
 
-<img class="glass-cover" {src} alt="" aria-hidden="true" {onerror} />
+<img class="glass-cover" {src} alt="" aria-hidden="true" onload={(event) => onload?.(event.currentTarget as HTMLImageElement)} {onerror} />
 
 <style>
 	.glass-cover {

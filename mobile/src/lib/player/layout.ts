@@ -253,7 +253,7 @@ export function playerOptions(item: Record<string, unknown>, strict = false): Pa
 			options.artworkBehind = value;
 		else if (
 			key === 'playerFinish' &&
-			(value === 'theme' || value === 'graphite' || value === 'silver' || value === 'walnut')
+			(value === 'theme' || value === 'frosted' || value === 'graphite' || value === 'silver' || value === 'walnut')
 		)
 			options.playerFinish = value;
 		else if (key === 'controlColorMode' && (value === 'theme' || value === 'custom'))
