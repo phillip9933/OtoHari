@@ -29,9 +29,9 @@
 	} = $props();
 	let tint = $state<string>();
 	const progress = $derived(duration > 0 ? Math.max(0, Math.min(1, position / duration)) : 0);
-	// Both arms stop in the run-out groove, outside the 46%-diameter label,
-	// including when artwork covers the entire record.
-	const travel = $derived(armDesign === 'listening-room' ? [9, 24] : [16, 28]);
+	// The stylus is under the center of each cartridge. At the end of the sweep
+	// it sits at 47% of the vinyl radius, just outside the label edge at 46%.
+	const travel = $derived(armDesign === 'listening-room' ? [9, 30.5] : [16, 32.8]);
 	const armAngle = $derived(travel[0] + progress * (travel[1] - travel[0]));
 </script>
 
