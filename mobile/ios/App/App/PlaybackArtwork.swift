@@ -11,6 +11,31 @@ enum PlaybackArtworkLimits {
     }
 }
 
+enum PlaybackMediaURL {
+    static func apiPath(_ base: URLComponents) -> String {
+        var path = base.percentEncodedPath
+        while path.last == "/" { path.removeLast() }
+        return path + "/api/v3/"
+    }
+
+    static func checked(_ remote: URL?, against base: URLComponents?, prefix: String = "") -> URL? {
+        guard let remote, let base, let parts = URLComponents(url: remote, resolvingAgainstBaseURL: false),
+              let scheme = base.scheme, scheme == "https" || scheme == "http",
+              let host = base.host, !host.isEmpty,
+              base.user == nil, base.password == nil, base.query == nil, base.fragment == nil,
+              parts.scheme == scheme, parts.host?.lowercased() == host.lowercased(),
+              (parts.port ?? (scheme == "https" ? 443 : 80)) == (base.port ?? (scheme == "https" ? 443 : 80)),
+              parts.user == nil, parts.password == nil, parts.fragment == nil,
+              parts.percentEncodedPath.hasPrefix(apiPath(base) + prefix) else { return nil }
+        let safe = parts.percentEncodedPath.split(separator: "/").allSatisfy { segment in
+            guard let text = segment.removingPercentEncoding else { return false }
+            return text != "." && text != ".."
+                && text.rangeOfCharacter(from: CharacterSet(charactersIn: "%/\\").union(.controlCharacters)) == nil
+        }
+        return safe ? parts.url : nil
+    }
+}
+
 struct PlaybackArtworkPlan: Equatable, Sendable {
     enum Source: Equatable, Sendable { case dn, embedded }
     let server: String, user: String?, occurrence: UUID, remote: URL?, saved: URL?, networkRevision: Int?
@@ -20,20 +45,7 @@ struct PlaybackArtworkPlan: Equatable, Sendable {
         self.occurrence = occurrence
         self.networkRevision = online ? revision : nil
         self.saved = saved?.isFileURL == true ? saved : nil
-        guard online, let remote, let base = URLComponents(string: server),
-              let image = URLComponents(url: remote, resolvingAgainstBaseURL: false),
-              let scheme = base.scheme, scheme == "https" || scheme == "http", let host = base.host, !host.isEmpty, base.user == nil, base.password == nil,
-              base.query == nil, base.fragment == nil, image.scheme == scheme, image.host?.lowercased() == host.lowercased(),
-              (image.port ?? (scheme == "https" ? 443 : 80)) == (base.port ?? (scheme == "https" ? 443 : 80)), image.user == nil, image.password == nil, image.fragment == nil else {
-            self.remote = nil; return
-        }
-        var path = base.percentEncodedPath
-        while path.last == "/" { path.removeLast() }
-        let safe = image.percentEncodedPath.split(separator:"/").allSatisfy { segment in
-            guard let text = segment.removingPercentEncoding else { return false }
-            return text != "." && text != ".." && text.rangeOfCharacter(from: CharacterSet(charactersIn: "%/\\").union(.controlCharacters)) == nil
-        }
-        self.remote = safe && image.percentEncodedPath.hasPrefix(path + "/api/v3/") ? remote : nil
+        self.remote = online ? PlaybackMediaURL.checked(remote, against: URLComponents(string: server)) : nil
     }
     func resolve<Image>(_ received: Data?, access: PlaybackArtworkAccess, allowed: () -> Bool,
                         read: (URL, PlaybackArtworkAccess) -> Data?, decode: (Data, PlaybackArtworkAccess) -> Image?) -> (Image, Source)? {
