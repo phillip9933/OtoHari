@@ -635,5 +635,13 @@
 	"{count} distinct songs": "{count} verschiedene Titel",
 	"Include imported ListenBrainz listens in Your Year": "Importierte ListenBrainz-Wiedergaben im Jahresrückblick mitzählen",
 	"Play {name}": "{name} abspielen",
-	"Could not load DN rating playlists.": "DN-Bewertungsplaylists konnten nicht geladen werden."
+	"Could not load DN rating playlists.": "DN-Bewertungsplaylists konnten nicht geladen werden.",
+	"Save to": "Speichern in",
+	"My DN account": "Mein DN-Konto",
+	"Saved to your DN account": "In deinem DN-Konto gespeichert",
+	"Private to your account. Changes appear on the web and your other devices.": "Nur für dein Konto sichtbar. Änderungen erscheinen im Web und auf deinen anderen Geräten.",
+	"Creates a shared copy. The original stays on this device.": "Erstellt eine Kontokopie. Das Original bleibt auf diesem Gerät.",
+	"DN supports one minimum rating, with default ordering and no custom limit.": "DN unterstützt eine Mindestbewertung mit Standardreihenfolge und ohne eigenes Titellimit.",
+	"This playlist has changed. Reopen it in DroppedNeedle.": "Diese Playlist hat sich geändert. Öffne sie erneut in DroppedNeedle.",
+	"This playlist changed. Reopen it before saving your edits.": "Die Playlist wurde geändert. Öffne sie vor dem Speichern erneut."
 }

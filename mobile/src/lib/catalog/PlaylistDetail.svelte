@@ -126,18 +126,25 @@
 	export function getPlaybackAvailability() {
 		return filter === 'all' ? undefined : filter;
 	}
+	let read: AbortController | undefined;
 	async function load() {
+		read?.abort();
+		const request = new AbortController();
+		read = request;
 		busy = !detail;
 		error = '';
 		editError = '';
 		try {
-			detail = await readPlaylist(session, playlist);
+			const next = await readPlaylist(session, playlist, request.signal);
+			if (request.signal.aborted) return;
+			detail = next;
 			if (!detail.playlist.can_edit && !detail.playlist.can_delete) editing = false;
 		} catch (e) {
+			if (request.signal.aborted) return;
 			detail = undefined;
 			error = errorMessage(e);
 		} finally {
-			busy = false;
+			if (!request.signal.aborted) busy = false;
 		}
 	}
 	async function change(action: () => Promise<unknown>, deleted = false) {
@@ -172,6 +179,16 @@
 	}
 	onMount(() => {
 		void load();
+		const refresh = () => {
+			if (!document.hidden && active && navigator.onLine && !editing && !saving && !dialog) void load();
+		};
+		document.addEventListener('visibilitychange', refresh);
+		window.addEventListener('online', refresh);
+		return () => {
+			read?.abort();
+			document.removeEventListener('visibilitychange', refresh);
+			window.removeEventListener('online', refresh);
+		};
 	});
 </script>
 

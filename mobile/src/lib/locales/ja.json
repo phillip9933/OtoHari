@@ -1623,5 +1623,13 @@
 	"{count} distinct songs": "聴いた曲数：{count} 曲",
 	"Include imported ListenBrainz listens in Your Year": "ListenBrainz から取り込んだ再生履歴を年間まとめに含める",
 	"Play {name}": "{name} を再生",
-	"Could not load DN rating playlists.": "DN の評価別プレイリストを読み込めませんでした。"
+	"Could not load DN rating playlists.": "DN の評価別プレイリストを読み込めませんでした。",
+	"Save to": "保存先",
+	"My DN account": "自分のDNアカウント",
+	"Saved to your DN account": "DNアカウントに保存済み",
+	"Private to your account. Changes appear on the web and your other devices.": "自分だけが利用できます。変更はウェブと他の端末にも反映されます。",
+	"Creates a shared copy. The original stays on this device.": "アカウントにコピーを作成します。元のリストはこの端末に残ります。",
+	"DN supports one minimum rating, with default ordering and no custom limit.": "DNは最低評価を1つ指定できます。並び順は標準で、曲数の上限は指定できません。",
+	"This playlist has changed. Reopen it in DroppedNeedle.": "このプレイリストは変更されています。DroppedNeedleで開き直してください。",
+	"This playlist changed. Reopen it before saving your edits.": "プレイリストが変更されています。保存する前に開き直してください。"
 }

@@ -339,7 +339,10 @@
 	const rows = $derived(trackOccurrences(shown));
 	const eligible = $derived(new Set(rows.map((r) => r.id)));
 	onMount(() => {
-		const visibility = () => (shownDocument = !document.hidden);
+		const visibility = () => {
+			shownDocument = !document.hidden;
+			if (shownDocument && active && item.dnSmart && navigator.onLine) smartRevision++;
+		};
 		const network = () => (connected = navigator.onLine);
 		document.addEventListener('visibilitychange', visibility);
 		window.addEventListener('online', network);

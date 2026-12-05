@@ -107,6 +107,12 @@ test('listener changes server content visibility while preserving concurrent edi
 	await button(page, 'Back').click();
 	await button(page, 'Account-wide content visibility').click();
 	await expect(page.getByLabel('Offline')).toBeDisabled();
+	pages.home[0].enabled = false;
+	await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+	await expect(page.getByLabel('History')).not.toBeChecked();
+	pages.home[0].enabled = true;
+	await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+	await expect(page.getByLabel('History')).toBeChecked();
 	await page.getByLabel('History').uncheck();
 	pages.home[1].enabled = false;
 	await button(page, 'Save section preferences').click();

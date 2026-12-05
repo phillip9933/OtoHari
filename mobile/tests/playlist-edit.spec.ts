@@ -631,3 +631,14 @@ test('a server permission change while a playlist is open leaves its entries in 
 	await expect(rows.nth(2)).toHaveAttribute('data-entry', 'entry-2');
 	expect(state.writes).toEqual(['PATCH /playlists/shared/tracks/reorder']);
 });
+
+test('an open playlist picks up a web rename when the app returns to the foreground', async ({ page }) => {
+	const state = await connect(page);
+	await page.getByRole('button', { name: 'Library', exact: true }).click();
+	await page.getByRole('button', { name: 'Browse Playlists' }).click();
+	await page.getByRole('button', { name: 'My mix', exact: true }).click();
+	await expect(page.getByRole('heading', {name:'My mix'})).toBeVisible();
+	state.lists[0].name = 'Renamed on web';
+	await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+	await expect(page.getByRole('heading', {name:'Renamed on web'})).toBeVisible();
+});
