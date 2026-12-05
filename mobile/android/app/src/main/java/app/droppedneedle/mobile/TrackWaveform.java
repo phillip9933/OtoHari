@@ -61,7 +61,7 @@ final class TrackWaveform {
         worker.shutdown();
     }
 
-    void read(String request, File directory, PlaybackService.Access owner, Uri stream, double seconds,
+    void read(String request, File directory, PlaybackAccess owner, Uri stream, double seconds,
               OkHttpClient http, Consumer<JSObject> complete) {
         if (active != null) active.cancel();
         Job job = new Job(request);
@@ -105,10 +105,10 @@ final class TrackWaveform {
         });
     }
 
-    static Response open(Job job, PlaybackService.Access owner, Uri uri, OkHttpClient http, String range) throws IOException {
+    static Response open(Job job, PlaybackAccess owner, Uri uri, OkHttpClient http, String range) throws IOException {
         if (!owner.allowsOnlineMedia()) throw new IOException("Online media is unavailable.");
         Request.Builder builder = new Request.Builder().url(uri.toString())
-                .tag(PlaybackService.Access.class, owner).header("Authorization", "Bearer " + owner.token);
+                .tag(PlaybackAccess.class, owner).header("Authorization", "Bearer " + owner.token);
         if (range != null) builder.header("Range", range);
         Request request = builder.build();
         if (!owner.permits(request.url(), "stream/local/")) throw new IOException("Invalid track address.");
@@ -118,11 +118,11 @@ final class TrackWaveform {
         return job.network.execute();
     }
 
-    private static Response open(Job job, PlaybackService.Access owner, Uri uri, OkHttpClient http) throws IOException {
+    private static Response open(Job job, PlaybackAccess owner, Uri uri, OkHttpClient http) throws IOException {
         return open(job, owner, uri, http, null);
     }
 
-    private static void copy(Response response, File file, Job job, PlaybackService.Access owner) throws IOException {
+    private static void copy(Response response, File file, Job job, PlaybackAccess owner) throws IOException {
         if (!response.isSuccessful() || response.body() == null || response.body().contentLength() > MAX_DOWNLOAD)
             throw new IOException("Waveform audio unavailable.");
         try (InputStream in = response.body().byteStream(); FileOutputStream out = new FileOutputStream(file)) {

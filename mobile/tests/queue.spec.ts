@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { emptyBoardRead } from './fixtures/emptyBoardRead';
 import { expect, test } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
@@ -79,4 +80,23 @@ test('editing the queue keeps the current entry and repeat all wraps to the visi
 		.getByRole('button', { name: 'Next track', exact: true })
 		.click();
 	await expect.poll(() => played[3]).toBe('Second');
+});
+
+test('Android accepts the same playback command names as the mobile bridge', () => {
+	const typescript = readFileSync(new URL('../src/lib/player.ts', import.meta.url), 'utf8');
+	const java = readFileSync(
+		new URL(
+			'../android/app/src/main/java/app/droppedneedle/mobile/PlaybackCommand.java',
+			import.meta.url
+		),
+		'utf8'
+	);
+	const union = typescript.match(/export type PlayerAction =([^;]+);/)?.[1];
+	expect(union).toBeDefined();
+	const bridge = [...(union ?? '').matchAll(/'([a-zA-Z]+)'/g)].map((match) => match[1]).sort();
+	const android = [...java.matchAll(/^\s+[A-Z_]+\("([a-zA-Z]+)"\),$/gm)]
+		.map((match) => match[1])
+		.sort();
+	expect(bridge.length).toBeGreaterThan(0);
+	expect(android).toEqual(bridge);
 });

@@ -64,6 +64,39 @@ final class QueueOrder {
         return at;
     }
 
+    void clearUpcoming(Player player) {
+        int start = player.getCurrentMediaItemIndex() + 1;
+        int count = player.getMediaItemCount();
+        remove(player, start, count);
+        player.removeMediaItems(start, count);
+    }
+
+    void move(Player player, int from, int to) {
+        moving(player, from, to);
+        clear();
+        player.moveMediaItem(from, to);
+    }
+
+    void prioritize(Player player, int index) {
+        int target = insertion(player, "upNext");
+        MediaItem entry = player.getMediaItemAt(index);
+        boolean extra = isExtra(entry);
+        remove(player, index, index + 1);
+        if (index < target) target--;
+        List<MediaItem> picked = Collections.singletonList(entry);
+        insert(picked, player.getMediaItemAt(target > index ? target : target - 1));
+        mark(picked);
+        if (extra) markExtras(picked);
+        if (index != target) player.moveMediaItem(index, target);
+    }
+
+    void removeItem(Player player, int index) {
+        remove(player, index, index + 1);
+        if (index == player.getMediaItemCount() - 1 && index == player.getCurrentMediaItemIndex())
+            player.seekTo(index - 1, 0);
+        player.removeMediaItem(index);
+    }
+
     boolean consume(Player player) {
         if (upNext.isEmpty()) return false;
         int before = upNext.size();
@@ -72,7 +105,7 @@ final class QueueOrder {
         return upNext.size() != before;
     }
 
-    void moving(Player player, int from, int to) {
+    private void moving(Player player, int from, int to) {
         if (from == to) return;
         Object entry = key(player.getMediaItemAt(from));
         if (to > player.getCurrentMediaItemIndex() && upNext.contains(key(player.getMediaItemAt(to))))

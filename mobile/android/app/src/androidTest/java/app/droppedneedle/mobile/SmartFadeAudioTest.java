@@ -25,7 +25,7 @@ import static org.junit.Assert.*;
 public final class SmartFadeAudioTest {
     private final Instrumentation test = InstrumentationRegistry.getInstrumentation();
     private final String base = "https://edge.example/dn";
-    private final PlaybackService.Access owner = new PlaybackService.Access(test.getTargetContext(), base, "fixture", UUID.randomUUID().toString());
+    private final PlaybackAccess owner = new PlaybackAccess(test.getTargetContext(), base, "fixture", UUID.randomUUID().toString());
     private final Uri track = Uri.parse(base + "/api/v3/stream/local/first");
 
     private static byte[] pulses(int period) {
@@ -45,7 +45,7 @@ public final class SmartFadeAudioTest {
         AtomicInteger read = new AtomicInteger();
         OkHttpClient http = new OkHttpClient.Builder().addInterceptor(chain -> {
             assertEquals("Bearer fixture", chain.request().header("Authorization"));
-            assertSame(owner, chain.request().tag(PlaybackService.Access.class));
+            assertSame(owner, chain.request().tag(PlaybackAccess.class));
             String range = chain.request().header("Range");
             assertNotNull(range);
             byte[] data = chain.request().url().encodedPath().endsWith("slower") ? slower : music;

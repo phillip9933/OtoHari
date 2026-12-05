@@ -74,7 +74,7 @@ public final class PlaybackInterruptionTest {
                     try {
                         JSArray queue = new JSArray();
                         queue.put(track);
-                        playback.setQueue(address, "fixture", "fixture-listener", queue, 0, null, null);
+                        playback.setQueue(new PlaybackQueueRequest(address, "fixture", "fixture-listener", queue, 0, null, null));
                     } catch (org.json.JSONException error) {
                         throw new AssertionError(error);
                     }
@@ -141,7 +141,7 @@ public final class PlaybackInterruptionTest {
                 AtomicBoolean startedNext = new AtomicBoolean();
                 instrumentation.runOnMainSync(() -> {
                     try {
-                        playback.setQueue(address, "timer-test", listener, queue, 0, null, null);
+                        playback.setQueue(new PlaybackQueueRequest(address, "timer-test", listener, queue, 0, null, null));
                     } catch (org.json.JSONException error) { throw new AssertionError(error); }
                     playback.command("cycleRepeat", -1, -1);
                     assertEquals(2, playback.snapshot().optJSONArray("tracks").length());
@@ -201,13 +201,13 @@ public final class PlaybackInterruptionTest {
                 assertTrue(connected.await(10, TimeUnit.SECONDS));
                 instrumentation.runOnMainSync(() -> {
                     try {
-                        playback.setQueue(address, token, user, album, 0, null, null, null, 0, false);
+                        playback.setQueue(new PlaybackQueueRequest(address, token, user, album, 0, null, null, null, 0, false));
                         String before = playback.snapshot().getString("queueVersion");
                         JSObject tick = playback.snapshot(before);
                         assertFalse(tick.has("tracks"));
                         assertFalse(tick.has("upNext"));
                         assertEquals(0, tick.getInt("index"));
-                        playback.setQueue(address, token, user, picks, 0, "upNext", null);
+                        playback.setQueue(new PlaybackQueueRequest(address, token, user, picks, 0, "upNext", null));
                         JSObject changed = playback.snapshot(before);
                         assertEquals(4, changed.getJSONArray("tracks").length());
                         assertEquals("[1,2]", changed.getJSONArray("upNext").toString());
@@ -288,7 +288,7 @@ public final class PlaybackInterruptionTest {
                             }
                         }
                     });
-                    try { playback.setQueue(address, "fixture", user, queue, 0, null, null); }
+                    try { playback.setQueue(new PlaybackQueueRequest(address, "fixture", user, queue, 0, null, null)); }
                     catch (org.json.JSONException malformed) { throw new AssertionError(malformed); }
                 });
                 activity.moveToState(androidx.lifecycle.Lifecycle.State.CREATED);
@@ -312,7 +312,7 @@ public final class PlaybackInterruptionTest {
                     }
                     assertEquals(1, transitions.get());
                     assertEquals(2, playback.snapshot().optJSONArray("tracks").length());
-                    try { playback.setQueue(address, "fixture", user, queue, 0, null, null); }
+                    try { playback.setQueue(new PlaybackQueueRequest(address, "fixture", user, queue, 0, null, null)); }
                     catch (org.json.JSONException malformed) { throw new AssertionError(malformed); }
                     playback.command("sleepAfterTrack", 1, -1);
                 });
@@ -321,7 +321,7 @@ public final class PlaybackInterruptionTest {
                 assertEquals("Sleep prevented an early handoff", 1, transitions.get());
                 instrumentation.runOnMainSync(() -> {
                     playback.fades().configure(500, 8000, true, null);
-                    try { playback.setQueue(address, "fixture", user, album, 0, null, null); }
+                    try { playback.setQueue(new PlaybackQueueRequest(address, "fixture", user, album, 0, null, null)); }
                     catch (org.json.JSONException malformed) { throw new AssertionError(malformed); }
                 });
                 await("The album's outgoing tail keeps full level", () -> player.getCurrentMediaItemIndex() == 0
@@ -331,7 +331,7 @@ public final class PlaybackInterruptionTest {
                 assertTrue("Album tracks advance at the end", lastBoundary.get() > 3800);
                 instrumentation.runOnMainSync(() -> {
                     playback.fades().configure(0, 0, true, SmartFadePlan.DEFAULT_LIMIT_MS);
-                    try { playback.setQueue(address, "fixture", user, queue, 0, null, null); }
+                    try { playback.setQueue(new PlaybackQueueRequest(address, "fixture", user, queue, 0, null, null)); }
                     catch (org.json.JSONException malformed) { throw new AssertionError(malformed); }
                 });
                 await("Both decks are running before a manual seek", () -> player.getCurrentMediaItemIndex() == 1
@@ -339,7 +339,7 @@ public final class PlaybackInterruptionTest {
                 instrumentation.runOnMainSync(() -> playback.command("seek", 3, -1));
                 await("Seeking dismisses the outgoing tail", () -> player.getCurrentPosition() >= 3000 && player.getVolume() == 1);
                 instrumentation.runOnMainSync(() -> {
-                    try { playback.setQueue(address, "fixture", user, queue, 0, null, null); }
+                    try { playback.setQueue(new PlaybackQueueRequest(address, "fixture", user, queue, 0, null, null)); }
                     catch (org.json.JSONException malformed) { throw new AssertionError(malformed); }
                 });
                 await("The last queue is playing", () -> player.getCurrentMediaItemIndex() == 0 && player.getCurrentPosition() > 350);
@@ -432,8 +432,8 @@ public final class PlaybackInterruptionTest {
                                 if (source.isPlaying() && item != null && "s60".equals(item.mediaId)) heardNewTrack.set(true);
                             }
                         });
-                        playback.setQueue(address, token, listener, queue, 59, null, null, continuation, 0,
-                                !skipFromSystemControls);
+                        playback.setQueue(new PlaybackQueueRequest(address, token, listener, queue, 59, null, null, continuation, 0,
+                                !skipFromSystemControls));
                     } catch (ReflectiveOperationException | org.json.JSONException error) { throw new AssertionError(error); }
                 });
                 MediaController systemControls = new MediaController(app, playback.getSessions().get(0).getPlatformToken());
@@ -467,7 +467,7 @@ public final class PlaybackInterruptionTest {
                         assertFalse(state.optJSONObject("libraryWindow").optBoolean("more"));
                         assertEquals("s9", player.getMediaItemAt(0).mediaId);
                         JSArray one = new JSArray(); one.put(queue.getJSONObject(59));
-                        playback.setQueue(address, token, listener, one, 0, "end", null);
+                        playback.setQueue(new PlaybackQueueRequest(address, token, listener, one, 0, "end", null));
                         assertEquals(54, player.getMediaItemCount());
                         assertEquals("s59", player.getMediaItemAt(50).mediaId);
                         assertEquals("s59", player.getMediaItemAt(53).mediaId);
@@ -582,7 +582,7 @@ public final class PlaybackInterruptionTest {
                         originalPath.set((StreamProfiles.Path) path.get(playback));
                         path.set(playback, StreamProfiles.Path.WIFI);
                         playback.autoplaySetting(address, user, true);
-                        playback.setQueue(address, "fixture", user, first, 0, null, null);
+                        playback.setQueue(new PlaybackQueueRequest(address, "fixture", user, first, 0, null, null));
                     } catch (Exception e) {
                         throw new AssertionError(e);
                     }
@@ -653,21 +653,22 @@ public final class PlaybackInterruptionTest {
                 assertTrue(connected.await(10, TimeUnit.SECONDS));
                 instrumentation.runOnMainSync(() -> {
                     try {
-                        playback.setQueue(address, "timer-fixture", "A", tracks, 2, null, null, null, 3.5, false);
+                        playback.setQueue(new PlaybackQueueRequest(address, "timer-fixture", "A", tracks, 2, null, null, null, 3.5, false));
                         playback.command("shuffleUpcoming", 0, -1);
-                        playback.setQueue(
-                                address, "timer-fixture", "A", replacement, 0, null, null, null, 0, false);
+                        playback.setQueue(new PlaybackQueueRequest(
+                                address, "timer-fixture", "A", replacement, 0, null, null, null, 0, false));
                         assertTrue(playback.snapshot().optBoolean("hasPreviousQueue"));
 
-                        java.lang.reflect.Field previous = PlaybackService.class.getDeclaredField("previousQueue");
+                        java.lang.reflect.Field previous = PlaybackService.class.getDeclaredField("queueArchive");
                         previous.setAccessible(true);
-                        org.json.JSONObject saved = (org.json.JSONObject) previous.get(playback);
+                        PlaybackQueueArchive archive = (PlaybackQueueArchive) previous.get(playback);
+                        org.json.JSONObject saved = archive.previous();
                         org.json.JSONObject invalid = new org.json.JSONObject(saved.toString()).put("index", -1);
-                        previous.set(playback, invalid);
-                        java.lang.reflect.Field problem = PlaybackService.class.getDeclaredField("radioProblem");
-                        problem.setAccessible(true);
+                        archive.previous(invalid);
+                        java.lang.reflect.Field autoplay = PlaybackService.class.getDeclaredField("autoplay");
+                        autoplay.setAccessible(true);
                         playback.command("setSleepMinutes", 15, -1);
-                        problem.set(playback, "Fixture autoplay status");
+                        ((PlaybackAutoplay) autoplay.get(playback)).unavailable();
                         long generation = playback.carGeneration();
                         Object timer = playback.snapshot().get("sleepTimer");
                         assertNotEquals(org.json.JSONObject.NULL, timer);
@@ -675,14 +676,14 @@ public final class PlaybackInterruptionTest {
                         assertThrows(IllegalArgumentException.class, () ->
                                 playback.command("restorePreviousQueue", 0, -1));
                         assertEquals(generation, playback.carGeneration());
-                        assertSame(invalid, previous.get(playback));
-                        assertEquals("Fixture autoplay status", playback.snapshot().optString("autoplayProblem"));
+                        assertSame(invalid, archive.previous());
+                        assertEquals("Go online to continue with similar music.", playback.snapshot().optString("autoplayProblem"));
                         assertNotEquals(org.json.JSONObject.NULL, playback.snapshot().get("sleepTimer"));
                         assertEquals(1, player.getMediaItemCount());
                         assertEquals("Occurrence 0", player.getCurrentMediaItem().mediaMetadata.title);
                         assertFalse(player.getPlayWhenReady());
 
-                        previous.set(playback, saved);
+                        archive.previous(saved);
                         playback.command("restorePreviousQueue", 0, -1);
                         assertFalse(playback.snapshot().has("autoplayProblem"));
                         assertEquals(org.json.JSONObject.NULL, playback.snapshot().get("sleepTimer"));
@@ -691,8 +692,8 @@ public final class PlaybackInterruptionTest {
                         assertEquals(3500, player.getCurrentPosition());
                         assertFalse(player.getPlayWhenReady());
                         assertTrue(playback.snapshot().optBoolean("shuffled"));
-                        playback.setQueue(
-                                address, "timer-fixture", "B", replacement, 0, null, null, null, 0, false);
+                        playback.setQueue(new PlaybackQueueRequest(
+                                address, "timer-fixture", "B", replacement, 0, null, null, null, 0, false));
                         assertFalse(playback.snapshot().optBoolean("hasPreviousQueue"));
                     } catch (org.json.JSONException | ReflectiveOperationException error) {
                         throw new AssertionError(error);
@@ -746,8 +747,8 @@ public final class PlaybackInterruptionTest {
                     assertTrue(connected.await(10, TimeUnit.SECONDS));
                     instrumentation.runOnMainSync(() -> {
                         try {
-                            playback.setQueue(base, token, user, opening, 0, null, null,
-                                    LibraryWindow.smart(snapshot, 9600, 10000).state(), 0, true);
+                            playback.setQueue(new PlaybackQueueRequest(base, token, user, opening, 0, null, null,
+                                    LibraryWindow.smart(snapshot, 9600, 10000).state(), 0, true));
                         } catch (Exception error) { throw new AssertionError(error); }
                     });
                     await("Foreground playback started", () -> player.isPlaying());

@@ -24,11 +24,11 @@ final class SimilarMusic {
             {"replaygain_album_peak", "replayGainAlbumPeak"}};
     private static final Pattern MBID = Pattern.compile("[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}");
     private final OkHttpClient http;
-    private final PlaybackService.Access owner;
+    private final PlaybackAccess owner;
     private Call call;
     private boolean cancelled;
 
-    SimilarMusic(OkHttpClient http, PlaybackService.Access owner) {
+    SimilarMusic(OkHttpClient http, PlaybackAccess owner) {
         this.http = http;
         this.owner = owner;
     }
@@ -42,7 +42,7 @@ final class SimilarMusic {
     private JSONObject request(HttpUrl url, JSONObject body) throws IOException, JSONException {
         Request.Builder builder = new Request.Builder()
                                           .url(url)
-                                          .tag(PlaybackService.Access.class, owner)
+                                          .tag(PlaybackAccess.class, owner)
                                           .header("Authorization", "Bearer " + owner.token);
         if (body != null)
             builder.post(RequestBody.create(body.toString(), MediaType.get("application/json")));
