@@ -66,6 +66,7 @@
 	} from './browseActions';
 	import { prepareLibraryPlayback } from '../player/libraryWindow';
 	import { queueSizeCheck } from './libraryQueue';
+	import type { DnSmartPlaylist } from './dnSmartPlaylists';
 	import type { SmartPlaylist } from './smartPlaylists';
 	import SelectionHost from './SelectionHost.svelte';
 	import BrowseEntries from './BrowseEntries.svelte';
@@ -184,6 +185,7 @@
 		cursor = $state<string | null>(null),
 		loading = $state(true),
 		waitingMore = $state(false),
+		dnSmartUnavailable = $state(false),
 		error = $state(''),
 		retry = $state(0),
 		scan = $state('');
@@ -214,7 +216,7 @@
 	});
 	let lastKey: typeof changeKey | undefined;
 	let context = $state.raw<BrowseItem | null>(null),
-		smart = $state.raw<SmartPlaylist | 'new' | null>(null),
+		smart = $state.raw<DnSmartPlaylist | SmartPlaylist | 'new' | null>(null),
 		addTo = $state.raw<PlayerTrack[] | null>(null),
 		savedFilter = $state<LibraryFilter | null>(null);
 
@@ -387,6 +389,7 @@
 				cursor = null;
 			}
 			loading = true;
+			dnSmartUnavailable = false;
 			waitingMore = false;
 			error = '';
 			scan = '';
@@ -414,6 +417,7 @@
 				.then(
 					(page) => {
 						if (controller.signal.aborted) return;
+						dnSmartUnavailable = !!page.dnSmartUnavailable;
 						if (prior > page.items.length && snapshot.items) {
 							items = snapshot.items.slice(0, prior);
 							total = snapshot.items.length;
@@ -559,7 +563,7 @@
 		} else if (row.album) onopen(row.album);
 		else if (row.artist) onlocal(row.artist);
 		else if (row.playlist) onplaylist(row.playlist);
-		else if (row.smart)
+		else if (row.smart || row.dnSmart)
 			ondetail(row, [], disconnected, available ? { category: 'Playlists', filters } : undefined);
 		else if (row.genre !== undefined && !row.localTracks) ondetail(row, [], false);
 		else void run('open', row);
@@ -653,7 +657,7 @@
 						'選択した項目には再生可能な曲がありません。'
 					)
 				);
-			if (row?.smart && (action === 'play' || action === 'shuffle')) {
+			if ((row?.smart || row?.dnSmart) && (action === 'play' || action === 'shuffle')) {
 				const batch = await prepareSmartPlayback(session, tracks, 0, action === 'shuffle', signal);
 				signal.throwIfAborted();
 				finish?.();
@@ -932,6 +936,10 @@
 	{#if loading}<p class="notice" role="status">
 			{scan || tr('Loading ' + category.toLowerCase() + '…', uiText(category) + 'を読み込み中…')}
 		</p>{/if}
+	{#if dnSmartUnavailable}
+		<p role="status">{uiText('Could not load DN rating playlists.')}</p>
+		<button class="secondary" onclick={() => retry++}>{uiText('Retry')}</button>
+	{/if}
 	{#if error}<p role="alert">{error}</p>
 		<button class="secondary" onclick={() => (items.length && cursor ? more() : retry++)}
 			>{uiText('Retry')}</button
@@ -996,6 +1004,7 @@
 					if (context) void pin(context, remove);
 				}
 			: undefined}
+		editDn={(rule) => { smart = rule; context = null; }}
 		edit={(rule) => {
 			smart = rule;
 			context = null;
@@ -1003,7 +1012,8 @@
 	/>{/if}
 {#if smart}<PlaylistEditor
 		{session}
-		initial={smart === 'new' ? undefined : smart}
+		initial={smart !== 'new' && !('min_rating' in smart) ? smart : undefined}
+		dnInitial={smart !== 'new' && 'min_rating' in smart ? smart : undefined}
 		{disconnected}
 		onblank={(item) => {
 			smart = null;

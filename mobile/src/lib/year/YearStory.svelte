@@ -16,6 +16,7 @@
 	import type { OnPlay } from '../catalog/catalog';
 	import { uiText, uiFormat } from '../i18n';
 	import { player } from '../player';
+	import { playlists, readPlaylist, type Playlist } from '../catalog/playlists';
 	import {
 		yearReviewReader,
 		getRecapInsights,
@@ -26,7 +27,7 @@
 		type YearReview,
 		type YearSummary
 	} from './review';
-	import { chapterTitles, yearChapters, type Chapter } from './chapters';
+	import { chapterTitle, yearChapters, type Chapter } from './chapters';
 	import { shareYearReview } from './share';
 	import type { HomeRecap } from './yearIndex';
 	import YearChapter from './YearChapter.svelte';
@@ -72,6 +73,9 @@
 	let holding = $state(false);
 	let pending = $state<'save' | 'share' | null>(null);
 	let saved = $state('');
+	let needleDrop = $state.raw<Playlist>();
+	let findingRotation = $state(false);
+	let rotationRead: AbortController | undefined;
 	let notice = $state('');
 	let startingMusic = $state(false);
 	let soundtrack = $state(false);
@@ -131,6 +135,8 @@
 		void detailAttempt;
 		const request = new AbortController();
 		review = null;
+		needleDrop = undefined;
+		findingRotation = false;
 		insights = emptyInsights;
 		current = undefined;
 		automatic = false;
@@ -159,6 +165,15 @@
 					autoplayYear = undefined;
 					void startMusic(data);
 				}
+				if (data.top_genres !== undefined) {
+					findingRotation = true;
+					void playlists(owner, request.signal).then(lists => {
+						if (!request.signal.aborted) needleDrop = lists.find(list =>
+							list.is_owner && list.rotation?.idea === 'needle_drop' && list.rotation.year === data.year);
+					}).catch(() => {}).finally(() => {
+						if (!request.signal.aborted) findingRotation = false;
+					});
+				}
 				void getRecapInsights(owner, data, request.signal)
 					.then((value) => {
 						if (!request.signal.aborted) insights = value;
@@ -168,8 +183,29 @@
 			.catch(() => {
 				if (!request.signal.aborted) status = 'failed';
 			});
-		return () => request.abort();
+		return () => { request.abort(); rotationRead?.abort(); };
 	});
+
+	async function playNeedleDrop() {
+		const list = needleDrop;
+		if (!list || startingMusic) return;
+		const job = new AbortController();
+		rotationRead = job;
+		startingMusic = true;
+		notice = '';
+		try {
+			const { tracks } = await readPlaylist(session, list, job.signal);
+			job.signal.throwIfAborted();
+			if (!active || view !== 'story' || needleDrop?.id !== list.id) return;
+			if (!tracks.length) throw Error(uiText('No recap songs are available in your library.'));
+			await onplay(tracks, 0);
+			if (!job.signal.aborted) onclose();
+		} catch (error) {
+			if (!job.signal.aborted) notice = error instanceof Error ? error.message : uiText('Please try again.');
+		} finally {
+			if (!job.signal.aborted) startingMusic = false;
+		}
+	}
 
 	async function startMusic(data: YearReview) {
 		const queue = recapTracks(data);
@@ -366,11 +402,15 @@
 
 {#snippet actions()}
 	<div class="actions">
-		{#if tracks.length && review}
+		{#if needleDrop}
+			<button class="play-top" disabled={startingMusic} onclick={playNeedleDrop}>
+				<Play size={18} />{uiFormat('Play {name}', { name: needleDrop.name })}
+			</button>
+		{:else if tracks.length && review}
 			<button class="play-top" disabled={startingMusic} onclick={() => review && startMusic(review)}
 				><Play size={18} />{uiText('Play my top songs')}</button
 			>
-			<button disabled={!!pending || !!saved} onclick={() => finish('save')}
+			<button disabled={findingRotation || !!pending || !!saved} onclick={() => finish('save')}
 				><ListMusic size={18} />{saved
 					? uiText('Playlist saved')
 					: uiText('Create recap playlist')}</button
@@ -485,7 +525,7 @@
 					>
 					<span class="page-count" aria-live={automatic ? 'off' : 'polite'}
 						>{index + 1} / {chapters.length}<span class="sr">
-							· {uiText(chapterTitles[chapters[index]])}</span
+							· {uiText(chapterTitle(chapters[index], review))}</span
 						></span
 					>
 					{#if review.state === 'in_progress'}<span class="so-far">{uiText('Year so far')}</span

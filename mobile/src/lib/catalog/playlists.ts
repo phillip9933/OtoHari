@@ -11,7 +11,7 @@ import {
 } from './playlistOffline';
 
 type Schema = components['schemas'];
-export type Playlist = Schema['PlaylistSummary'] & { coverObservation?: string };
+export type Playlist = Schema['PlaylistSummary'] & { coverObservation?: string; rotation?: { idea: string; year?: number | null } | null };
 
 function observePlaylist<P extends Playlist>(p: P): P {
 	// DN exposes whole seconds. Two covers can share a revision while that second is current.

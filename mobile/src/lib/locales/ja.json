@@ -1613,5 +1613,15 @@
 	"More filters": "その他のフィルター",
 	"Rule group": "条件グループ",
 	"Remove group": "グループを削除",
-	"Edit rule": "条件を編集"
+	"Edit rule": "条件を編集",
+	"DN rating playlist": "DN の評価プレイリスト",
+	"Available on devices connected to your DN account.": "同じ DN アカウントの端末で使えます。",
+	"Smart playlist · DroppedNeedle": "スマートプレイリスト · DroppedNeedle",
+	"Minimum rating": "最低評価",
+	"” from DroppedNeedle?": "」を DroppedNeedle から削除しますか？",
+	"Your top genres": "よく聴いたジャンル",
+	"{count} distinct songs": "聴いた曲数：{count} 曲",
+	"Include imported ListenBrainz listens in Your Year": "ListenBrainz から取り込んだ再生履歴を年間まとめに含める",
+	"Play {name}": "{name} を再生",
+	"Could not load DN rating playlists.": "DN の評価別プレイリストを読み込めませんでした。"
 }

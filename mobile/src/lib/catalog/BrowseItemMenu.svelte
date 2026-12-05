@@ -7,6 +7,7 @@
 	import { tr, uiText } from '../i18n';
 	import { isPlaylistPinned, playlistShortcutLabel } from './launcherShortcuts';
 	import type { BrowseItem, Category } from './libraryBrowse';
+	import type { DnSmartPlaylist } from './dnSmartPlaylists';
 	import type { SmartPlaylist } from './smartPlaylists';
 	import { offlineSupported } from '../offline/media';
 	import PlaylistDialog from './PlaylistDialog.svelte';
@@ -23,6 +24,7 @@
 		onopen,
 		action,
 		onpin,
+		editDn,
 		edit
 	}: {
 		row: BrowseItem;
@@ -33,6 +35,7 @@
 		onopen: (row: BrowseItem) => void;
 		action: (type: BrowseAction, row: BrowseItem) => void;
 		onpin?: (remove: boolean) => void;
+		editDn?: (rule: DnSmartPlaylist) => void;
 		edit?: (rule: SmartPlaylist) => void;
 	} = $props();
 	let pinned = $state<boolean | undefined>();
@@ -80,6 +83,7 @@
 					>{uiText('Save offline')}</button
 				>{/if}
 		{/if}
+		{#if row.dnSmart && editDn && !offline}<button onclick={() => editDn?.(row.dnSmart!)}>{uiText('Edit smart playlist')}</button>{/if}
 		{#if row.smart && edit}<button onclick={() => edit?.(row.smart!)}
 				>{uiText('Edit smart playlist')}</button
 			>{/if}
@@ -87,7 +91,7 @@
 			<PlaylistCoverPicker {session} id={row.id} playlist={row.playlist} ondone={onclose} />
 		{/if}
 		<HomePinButton {session} compact pin={browsePin(row, category)} ondone={onclose} />
-		{#if category === 'Playlists' && onpin}<button
+		{#if category === 'Playlists' && onpin && !row.dnSmart}<button
 				disabled={pinned === undefined}
 				onclick={() => onpin?.(pinned === true)}>{playlistShortcutLabel(pinned === true)}</button
 			>{/if}

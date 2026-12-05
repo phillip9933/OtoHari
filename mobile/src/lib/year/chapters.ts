@@ -27,3 +27,7 @@ export const chapterTitles: Record<Chapter, string> = {
 	months: 'Monthly listening',
 	encore: 'Keep the music'
 };
+
+export function chapterTitle(chapter: Chapter, review: YearReview) {
+	return chapter === 'genres' && review.top_genres !== undefined ? 'Your top genres' : chapterTitles[chapter];
+}

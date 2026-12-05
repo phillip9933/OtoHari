@@ -239,3 +239,18 @@ test('a second device cannot populate another pending draft or write into a shar
 		}
 	);
 });
+
+test('DN 3.4 recap uses whole-year genres and artist times without library lookups', async () => {
+	const annual = { ...review, top_genres: [{ name: 'Soul', plays: 81 }], songs: 93,
+		top_artists: review.top_artists.map(a => ({ ...a, listened_ms: 7_200_000 })) };
+	await withServer(url => {
+		expect(url.pathname).toBe('/dn/api/v3/me/year-in-review/2025');
+		return json(annual);
+	}, async () => {
+		const data = await yearApi.getYearReview(session, 2025);
+		expect(data.songs).toBe(93);
+		expect(data.top_artists[0].listened_ms).toBe(7_200_000);
+		expect((await yearApi.getRecapInsights(session, data)).genres).toEqual(annual.top_genres);
+		expect((await yearApi.getRecapInsights(session, { ...data, top_genres: [] })).genres).toEqual([]);
+	});
+});
