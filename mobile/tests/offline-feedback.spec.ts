@@ -145,7 +145,7 @@ async function download(page: Page) {
 async function settings(page: Page) {
 	await button(page, 'Settings').click();
 	await button(page, 'Offline mode and playback cache').click();
-	await expect(page.getByRole('checkbox', { name: 'Offline mode', exact: true })).toBeEnabled();
+	await expect(page.getByRole('switch', { name: 'Offline mode', exact: true })).toBeEnabled();
 }
 async function shelf(page: Page) {
 	await button(page, 'Library').click();
@@ -201,7 +201,7 @@ test('airplane edits immediately qualify for a smart playlist and only the origi
 	await login(page, 'alice');
 	await download(page);
 	await settings(page);
-	await page.getByRole('checkbox', { name: 'Offline mode', exact: true }).check();
+	await page.getByRole('switch', { name: 'Offline mode', exact: true }).check();
 	await button(page, 'Back').click();
 	await button(page, 'Device storage').click();
 	await button(page, 'Open offline music').click();
@@ -234,7 +234,7 @@ test('airplane edits immediately qualify for a smart playlist and only the origi
 	]);
 	expect(JSON.stringify(queue)).not.toContain('test-secret');
 	await settings(page);
-	await page.getByRole('checkbox', { name: 'Offline mode', exact: true }).uncheck();
+	await page.getByRole('switch', { name: 'Offline mode', exact: true }).uncheck();
 	await expect
 		.poll(() => env.writes)
 		.toEqual([

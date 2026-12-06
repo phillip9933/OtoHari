@@ -275,7 +275,7 @@ async function missingReason(
 	if (pref.turned_off)
 		return 'This integration is disabled on the server. An administrator can enable it in DroppedNeedle settings.';
 	if (!pref.enabled)
-		return 'This section is disabled in DroppedNeedle. Enable it in Settings → Account-wide content visibility → Discover.';
+		return 'This section is disabled in DroppedNeedle. Enable it in Discover settings on DN web.';
 	if (!pref.available) {
 		if (pref.requires === 'lastfm' || pref.requires === 'listenbrainz')
 			return `Connect ${pref.requires === 'lastfm' ? 'Last.fm' : 'ListenBrainz'} in your DroppedNeedle profile under Scrobbling to enable this section.`;

@@ -1089,6 +1089,7 @@
 						<label
 							><input
 								type="checkbox"
+								role="switch"
 								checked={$store.autoplay}
 								onchange={(event) => action(() => player.setAutoplay(event.currentTarget.checked))}
 							/>

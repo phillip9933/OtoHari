@@ -1073,18 +1073,18 @@ test('a sustained player swipe survives a native playback-state refresh', async 
 
 test.describe('iPhone integration', () => {
 	test.use({ nativePlatform: 'ios' });
-	test('iPhone exposes handoff, queue extension and native audio preferences', async ({ page }) => {
+	test('iPhone exposes queue extension and native audio preferences', async ({ page }) => {
 		await page.addInitScript(() => sessionStorage.setItem('reconnected', '1'));
 		await deliverApproval(page);
 		await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
 		const button = (name: string) => page.getByRole('button', { name, exact: true });
 		await button('Settings').click();
-		await expect(button('Player handoff')).toBeVisible();
+		await expect(button('Player handoff')).toHaveCount(0);
 		await button('Sound').click();
 		await expect(page.getByRole('heading', { name: 'Frequency bands' })).toBeVisible();
 		await button('Back').click();
 		await button('Play queue').click();
-		await page.getByRole('checkbox', { name: 'Autoplay when the queue ends' }).check();
+		await page.getByRole('switch', { name: 'Autoplay when the queue ends' }).check();
 		await expect
 			.poll(() => page.evaluate(() => sessionStorage.getItem('iphone-autoplay')))
 			.toBe('true');
@@ -1111,6 +1111,13 @@ test.describe('iPhone integration', () => {
 		await button('Settings').click();
 		await button('Download preferences').click();
 		await expect(button('Stop keeping Dawn offline')).toBeVisible();
+		await button('Keep a collection offline').click();
+		const picker = page.getByRole('dialog', { name: 'Keep a collection offline' });
+		await picker.getByRole('searchbox', { name: 'Search collections' }).fill('night');
+		await picker.getByRole('button', { name: 'Night drive', exact: true }).click();
+		await expect(picker.getByRole('button', { name: 'Save', exact: true })).toBeEnabled();
+		await picker.getByRole('button', { name: 'Cancel', exact: true }).click();
+		await expect(picker).toHaveCount(0);
 		expect(await page.evaluate(() => sessionStorage.getItem('planned-members'))).toBeNull();
 		await page.evaluate(() => sessionStorage.setItem('pin-network', 'allowed'));
 		await button('Update automatic downloads').click();

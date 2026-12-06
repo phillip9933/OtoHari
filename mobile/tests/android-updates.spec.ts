@@ -202,15 +202,15 @@ test('Android update preferences survive leaving the screen and use the inline c
 	await openSettings(page);
 	const entry = page.getByRole('button', { name: /^App updates/ });
 	await entry.click({ timeout: 5000 });
-	await page.getByRole('checkbox', { name: 'Check automatically' }).uncheck();
-	await page.getByRole('checkbox', { name: 'Download automatically on Wi-Fi' }).check();
+	await page.getByRole('switch', { name: 'Check automatically' }).uncheck();
+	await page.getByRole('switch', { name: 'Download automatically on Wi-Fi' }).check();
 	const channel = page.getByRole('combobox', { name: 'Release channel' });
 	await chooseOption(channel, 'beta');
 	await page.getByRole('button', { name: 'Back', exact: true }).click();
 	await entry.click();
-	await expect(page.getByRole('checkbox', { name: 'Check automatically' })).not.toBeChecked();
+	await expect(page.getByRole('switch', { name: 'Check automatically' })).not.toBeChecked();
 	await expect(
-		page.getByRole('checkbox', { name: 'Download automatically on Wi-Fi' })
+		page.getByRole('switch', { name: 'Download automatically on Wi-Fi' })
 	).toBeChecked();
 	await expect(channel).toHaveAttribute('data-value', 'beta');
 });

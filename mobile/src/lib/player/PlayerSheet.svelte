@@ -13,6 +13,7 @@
 		busy = false,
 		fullScreen = false,
 		headerAction,
+		footer,
 		children
 	}: {
 		title: string;
@@ -24,6 +25,7 @@
 		busy?: boolean;
 		fullScreen?: boolean;
 		headerAction?: Snippet;
+		footer?: Snippet;
 		children: Snippet;
 	} = $props();
 	let dialog: HTMLDialogElement;
@@ -137,6 +139,7 @@
 	>
 		{@render children()}
 	</div>
+	{#if footer}<footer class="sheet-footer">{@render footer()}</footer>{/if}
 </dialog>
 
 <style>
@@ -245,6 +248,15 @@
 		overscroll-behavior: contain;
 		touch-action: pan-x pan-down pinch-zoom;
 		padding: 0.3rem 1.2rem 0.75rem;
+	}
+	.sheet-footer {
+		display: flex;
+		flex: none;
+		justify-content: flex-end;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+		padding: 0.6rem 1.2rem 0;
+		border-block-start: 1px solid var(--line);
 	}
 	.sheet-content.scrolled {
 		touch-action: pan-x pan-y pinch-zoom;

@@ -46,6 +46,7 @@
 		<label id="smart-fades"
 			><input
 				type="checkbox"
+				role="switch"
 				checked={fades.smart}
 				disabled={loadingFades || saving}
 				aria-describedby="smart-fades-help"

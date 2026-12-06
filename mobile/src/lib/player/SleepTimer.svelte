@@ -350,34 +350,6 @@
 	.finish {
 		min-height: 44px;
 	}
-	.finish input {
-		appearance: none;
-		position: relative;
-		width: 45px;
-		height: 26px;
-		border: 1px solid var(--muted);
-		border-radius: 20px;
-		background: var(--surface);
-		padding: 0;
-	}
-	.finish input::after {
-		content: '';
-		position: absolute;
-		top: 3px;
-		left: 3px;
-		width: 18px;
-		height: 18px;
-		border-radius: 50%;
-		background: var(--muted);
-	}
-	.finish input:checked {
-		background: var(--accent);
-		border-color: var(--accent);
-	}
-	.finish input:checked::after {
-		transform: translateX(19px);
-		background: var(--on-accent);
-	}
 	.actions {
 		justify-content: flex-end;
 		gap: 1rem;

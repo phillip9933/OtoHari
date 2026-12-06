@@ -18,7 +18,7 @@
 	import SelectionHost from './SelectionHost.svelte';
 	import Library from './Library.svelte';
 	import OwnedArtistAlbums from './OwnedArtistAlbums.svelte';
-	import { Play, UserRound } from '@lucide/svelte';
+	import { Play, Shuffle, UserRound } from '@lucide/svelte';
 	import { tr } from '../i18n';
 	let {
 		session,
@@ -78,12 +78,13 @@
 		void session;
 		void artist;
 		void active;
+		void view;
 		playError = '';
 		return () => {
 			playRequest?.abort();
 		};
 	});
-	async function play() {
+	async function play(shuffle: boolean) {
 		if (playRequest) return;
 		const job = new AbortController();
 		playRequest = job;
@@ -92,7 +93,7 @@
 		try {
 			const batch = await prepareLibraryPlayback(
 				session,
-				{ artist_id: artist.id, sort: 'album', order: 'asc' },
+				{ artist_id: artist.id, sort: shuffle ? 'random' : 'album', order: 'asc' },
 				job.signal
 			);
 			job.signal.throwIfAborted();
@@ -118,12 +119,6 @@
 		{onplay}
 	>
 		{#snippet actions()}
-			<button
-				class="primary"
-				aria-label={tr('Play artist', 'アーティストを再生')}
-				disabled={!!playRequest}
-				onclick={play}><Play size={17} />{uiText('Play')}</button
-			>
 			{#if current.favorite !== undefined}<Favorite
 					{session}
 					kind="artist"
@@ -132,6 +127,20 @@
 				/>{/if}
 		{/snippet}
 		{#snippet moreActions(close)}
+			<button
+				disabled={!!playRequest}
+				onclick={() => {
+					close();
+					void play(false);
+				}}><Play size={17} aria-hidden="true" />{uiText('Play all')}</button
+			>
+			<button
+				disabled={!!playRequest}
+				onclick={() => {
+					close();
+					void play(true);
+				}}><Shuffle size={17} aria-hidden="true" />{uiText('Shuffle all')}</button
+			>
 			{#if current.artist_mbid}
 				<button
 					onclick={() => {

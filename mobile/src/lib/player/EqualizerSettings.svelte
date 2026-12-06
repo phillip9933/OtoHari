@@ -139,6 +139,7 @@
 				<label class="toggle"
 					><input
 						type="checkbox"
+						role="switch"
 						checked={output.assigned}
 						disabled={busy}
 						onchange={(e) => assign(output.id, e.currentTarget.checked)}
@@ -149,6 +150,7 @@
 			<label class="toggle"
 				><input
 					type="checkbox"
+					role="switch"
 					aria-label={tr('Enable output EQ', '出力用EQを有効にする')}
 					checked={settings.enabled}
 					disabled={busy}

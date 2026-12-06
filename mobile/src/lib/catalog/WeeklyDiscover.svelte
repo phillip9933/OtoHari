@@ -399,6 +399,7 @@
 				<label
 					><input
 						type="checkbox"
+						role="switch"
 						checked={!page.offSources.includes(source)}
 						disabled={saving}
 						onchange={(event) => {

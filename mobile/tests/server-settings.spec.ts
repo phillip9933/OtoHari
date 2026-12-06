@@ -96,30 +96,25 @@ async function setup(page: Page, role: 'user' | 'admin', serverUrl = server) {
 	await button(page, 'Settings').click();
 	return { pages, getEdition: () => edition, getTypes: () => types, writes };
 }
-test('listener changes server content visibility while preserving concurrent edits and unavailable sections', async ({
+test('listener edits Home on this device and can reach DN web content settings', async ({
 	page
 }) => {
-	const { pages, writes } = await setup(page, 'user');
+	const { writes } = await setup(page, 'user');
 	await expect(button(page, 'Server diagnostics')).toHaveCount(0);
 	await button(page, 'Library statistics').click();
 	await expect(page.getByText('FLAC', { exact: true })).toBeVisible();
 	await expect(page.getByText('1 GiB', { exact: true })).toBeVisible();
 	await button(page, 'Back').click();
-	await button(page, 'Account-wide content visibility').click();
-	await expect(page.getByLabel('Offline')).toBeDisabled();
-	pages.home[0].enabled = false;
-	await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-	await expect(page.getByLabel('History')).not.toBeChecked();
-	pages.home[0].enabled = true;
-	await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-	await expect(page.getByLabel('History')).toBeChecked();
-	await page.getByLabel('History').uncheck();
-	pages.home[1].enabled = false;
-	await button(page, 'Save section preferences').click();
-	await expect(page.getByRole('status')).toHaveText('Section preferences saved.');
-	await expect(page.getByLabel('Other')).not.toBeChecked();
-	await expect((await choiceList(page.getByLabel('Page'))).getByRole('option')).toHaveCount(2);
+	await expect(button(page, 'Account-wide content visibility')).toHaveCount(0);
+	await button(page, 'Home layout').click();
+	await button(page, 'Customize Recently added').click();
+	const visible = page.getByRole('switch', { name: 'Show on this device' });
+	await expect(visible).toBeChecked();
+	await visible.uncheck();
+	await button(page, 'Save layout').click();
 	await button(page, 'Back').click();
+	await expect(button(page, 'Browse Recently added')).toHaveCount(0);
+	await button(page, 'Settings').click();
 	await expect(button(page, 'Edition preferences')).toHaveCount(0);
 	await button(page, 'Open in DN web app').click();
 	await expect(page.getByRole('link', { name: 'Backups' })).toHaveCount(0);
@@ -134,7 +129,7 @@ test('listener changes server content visibility while preserving concurrent edi
 		'href',
 		server + '/profile#account'
 	);
-	expect(writes).toEqual(['/me/section-prefs']);
+	expect(writes).toEqual([]);
 });
 test('admin edits release and edition preferences and can open each deployed web settings tab', async ({
 	page

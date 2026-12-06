@@ -37,6 +37,7 @@
 <label class="compact">
 	<input
 		type="checkbox"
+		role="switch"
 		checked={settings.compact}
 		onchange={(e) => onchange({ compact: e.currentTarget.checked })}
 	/>

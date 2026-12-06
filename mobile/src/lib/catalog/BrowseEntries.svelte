@@ -301,7 +301,7 @@
 							favorite={item.track.favorite}
 						/></span
 					>
-				{:else if menu && (category === 'Genres' || category === 'Playlists' || layout === 'list')}
+				{:else if menu && (category === 'Artists' || category === 'Genres' || category === 'Playlists' || layout === 'list')}
 					<button class="more icon" aria-label={moreLabel} onclick={() => menu?.(item)}
 						><EllipsisVertical size={18} /></button
 					>
@@ -475,6 +475,16 @@
 		border-radius: 50%;
 		color: var(--text);
 		background: var(--surface);
+	}
+	.grid .artist .more {
+		inset-block: 0 auto;
+		inset-inline-end: 0;
+	}
+	@container browse-cell (width < 4.5rem) {
+		.grid .artist .more {
+			position: static;
+			margin-inline: auto;
+		}
 	}
 	.grid .offline {
 		position: absolute;

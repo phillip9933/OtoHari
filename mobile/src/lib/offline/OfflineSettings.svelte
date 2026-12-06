@@ -222,6 +222,7 @@
 			><input
 				id="offline-mode"
 				type="checkbox"
+				role="switch"
 				aria-describedby="offline-mode-help"
 				checked={options.offlineOnly}
 				onchange={(e) => change({ ...options, offlineOnly: e.currentTarget.checked })}
@@ -242,6 +243,7 @@
 			><input
 				id="cache-played-songs"
 				type="checkbox"
+				role="switch"
 				checked={options.autoCache}
 				onchange={(e) => change({ ...options, autoCache: e.currentTarget.checked })}
 			/>{uiText('Cache songs during playback')}</label
@@ -276,6 +278,7 @@
 			<label
 				><input
 					type="checkbox"
+					role="switch"
 					checked={options.unmeteredOnly}
 					onchange={(e) => change({ ...options, unmeteredOnly: e.currentTarget.checked })}
 				/>{tr(
@@ -346,6 +349,7 @@
 			<label
 				><input
 					type="checkbox"
+					role="switch"
 					checked={options.completeDownloads ?? true}
 					onchange={(e) => change({ ...options, completeDownloads: e.currentTarget.checked })}
 				/>
@@ -358,6 +362,7 @@
 				<label
 					><input
 						type="checkbox"
+						role="switch"
 						checked={options.downloadWaveforms ?? false}
 						onchange={(e) => change({ ...options, downloadWaveforms: e.currentTarget.checked })}
 					/>
@@ -478,6 +483,7 @@
 				<label
 					><input
 						type="checkbox"
+						role="switch"
 						checked={options.notifyDownloads === true}
 						onchange={(e) => change({ ...options, notifyDownloads: e.currentTarget.checked })}
 					/>{tr(

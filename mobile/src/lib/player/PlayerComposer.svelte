@@ -747,6 +747,7 @@
 							<label class="check"
 								><input
 									type="checkbox"
+									role="switch"
 									checked={field.preview}
 									onchange={(e) => modify({ preview: e.currentTarget.checked })}
 								/>{uiText(playerWidgets.find((w) => w.id === field?.id)?.option ?? '')}</label

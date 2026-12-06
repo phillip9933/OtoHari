@@ -339,8 +339,8 @@ test('seek times and lyrics settings round trip through save and custom text sur
 	let d = await inspect(page, 'Playback position');
 	await d.locator('summary').filter({ hasText: /^Style$/ }).click();
 	await chooseOption(d.getByLabel('Seek bar style'), 'waveform');
-	await d.getByRole('checkbox', { name: 'Elapsed time', exact: true }).uncheck();
-	await d.getByRole('checkbox', { name: 'Remaining time', exact: true }).check();
+	await d.getByRole('switch', { name: 'Elapsed time', exact: true }).uncheck();
+	await d.getByRole('switch', { name: 'Remaining time', exact: true }).check();
 	await button('Done').click();
 	d = await inspect(page, 'Lyrics');
 	await d.locator('summary').filter({ hasText: 'Lyrics behavior' }).click();

@@ -175,7 +175,7 @@ test('selection syncs the full playlist in order, preserves manual copies and is
 	await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 	await expect.poll(() => copies(page)).toEqual(['automatic:new', 'automatic:s2', 'downloaded:s0']);
 	await switchSettingsPage(page, 'Offline mode and playback cache');
-	await page.getByRole('checkbox', { name: 'Offline mode', exact: true }).check();
+	await page.getByRole('switch', { name: 'Offline mode', exact: true }).check();
 	await switchSettingsPage(page, 'Download preferences');
 	await expect(page.getByLabel('Download source')).toBeEnabled();
 	await expect(syncButton(page)).toBeDisabled();
@@ -188,7 +188,7 @@ test('selection syncs the full playlist in order, preserves manual copies and is
 	await localSignIn(page, server, 'listener', 'Offline music');
 	await settings(page);
 	await switchSettingsPage(page, 'Offline mode and playback cache');
-	await expect(page.getByRole('checkbox', { name: 'Offline mode', exact: true })).toBeChecked();
+	await expect(page.getByRole('switch', { name: 'Offline mode', exact: true })).toBeChecked();
 	await switchSettingsPage(page, 'Download preferences');
 	await page.context().setOffline(true);
 	await expect(page.getByRole('combobox', { name: 'DN playlist', exact: true })).toHaveAttribute(

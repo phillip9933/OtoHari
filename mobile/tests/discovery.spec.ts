@@ -541,6 +541,7 @@ test('a listener explores DN charts and genres, follows an artist and plays libr
 				json: { error: { code: 'NOT_FOUND', message: 'Missing' } }
 			});
 		if (path === '/albums/' + group + '/editions') return json({ items: [] });
+		if (path === '/discover/album-preview') return json({ tracks: [] });
 		if ((await emptyTrackRating(route)) || (await emptyAccountRead(route))) return;
 		throw new Error('Unexpected DroppedNeedle request ' + path);
 	});
@@ -551,15 +552,27 @@ test('a listener explores DN charts and genres, follows an artist and plays libr
 	await page.getByLabel('Password', { exact: true }).fill('fixture');
 	await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 	const station = page.getByRole('button', { name: 'Crescent Trio', exact: true });
+	const nextStation = page.getByRole('button', { name: 'Blue', exact: true });
+	async function expectStationGap(above = station, below = nextStation) {
+		await expect.poll(async () => {
+			const [upper, lower] = await Promise.all([above.boundingBox(), below.boundingBox()]);
+			return upper && lower ? lower.y - (upper.y + upper.height) : null;
+		}).toBe(10);
+	}
 	await expect(station).toHaveAttribute('aria-expanded', 'false');
+	await expectStationGap();
 	await expect(page.getByText('Station album')).toHaveCount(0);
 	await station.click();
 	await expect(page.getByRole('heading', { name: 'Albums', exact: true })).toBeVisible();
+	const stationBody = page.getByRole('region', { name: 'Radio: Crescent Trio', exact: true });
+	await expectStationGap(station, stationBody);
+	await expectStationGap(stationBody, nextStation);
 	await expect(page.getByText('Station album')).toBeVisible();
 	await page.getByRole('button', { name: 'Blue', exact: true }).click();
 	await expect(page.getByText('Station album')).toHaveCount(0);
 	await expect(page.getByRole('button', { name: 'Play Station track' })).toBeVisible();
 	await page.getByRole('button', { name: 'Browse Radio stations' }).click();
+	await expectStationGap();
 	await station.click();
 	await expect(page.getByRole('button', { name: 'Play station', exact: true })).toBeVisible();
 	await page.getByRole('button', { name: 'Discover', exact: true }).click({ timeout: 4000 });

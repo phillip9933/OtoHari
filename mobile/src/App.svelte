@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { uiText, tr } from './lib/i18n';
-	import { onMount, tick, untrack } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { get } from 'svelte/store';
 	import { Capacitor } from '@capacitor/core';
 	import { App as NativeApp } from '@capacitor/app';
@@ -36,7 +36,7 @@
 	} from './lib/connection';
 	import type { LibraryContinuation } from './lib/player/libraryWindow';
 	import { player, type PlayerTrack } from './lib/player';
-	import { connectMobileDevice } from './lib/player/deviceLink';
+
 	import PlayerView from './lib/PlayerView.svelte';
 	import { PanelPull, type PlayerSurface } from './lib/player/panelPull.svelte';
 	import {
@@ -495,10 +495,6 @@
 			document.removeEventListener('visibilitychange', sync);
 		};
 	});
-	$effect(() => {
-		const owner = session;
-		if (owner) return untrack(() => connectMobileDevice(owner));
-	});
 	let widget: ReturnType<typeof widgetLinks> | undefined;
 	async function connected(next: Session) {
 		let restoreError: unknown;
@@ -908,6 +904,10 @@
 		min-height: 0;
 		overflow: auto;
 		overscroll-behavior: contain;
+	}
+	main:has(> .base-page:not([hidden]) :global([data-part='album-page'])) {
+		overflow-x: hidden;
+		overscroll-behavior-x: none;
 	}
 	main:focus {
 		outline: none;

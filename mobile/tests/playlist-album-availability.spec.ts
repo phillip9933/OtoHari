@@ -650,7 +650,7 @@ test('album flames use DN listener counts and follow mobile and web appearance c
 	await expect(flames).toHaveCount(1);
 	expect(reads).toEqual([ids]);
 	await button(page, 'Settings').click();
-	await button(page, 'Themes').click();
+	await button(page, 'Account on DroppedNeedle').click();
 	await chooseOption(page.getByRole('combobox', { name: 'Popular track flames' }), 'off');
 	await expect.poll(() => writes).toEqual([{ track_popularity_flames: 'off' }]);
 	await button(page, 'Back').click();

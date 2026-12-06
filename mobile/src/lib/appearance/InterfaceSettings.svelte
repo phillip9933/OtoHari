@@ -198,6 +198,7 @@
 					<label class="pick"
 						><input
 							type="checkbox"
+							role="switch"
 							checked={visible.includes(id)}
 							disabled={!visible.includes(id) && visible.length >= maxTabs}
 							onchange={() => toggle(id)}
@@ -236,6 +237,7 @@
 			<label class="mini-row"
 				><span>{uiText('Show cover artwork')}</span><input
 					type="checkbox"
+					role="switch"
 					checked={mini.artwork}
 					onchange={(e) => changeMini({ artwork: e.currentTarget.checked })}
 				/></label
@@ -258,6 +260,7 @@
 			<label class="mini-row"
 				><span>{uiText('Show track progress')}</span><input
 					type="checkbox"
+					role="switch"
 					checked={mini.progress}
 					onchange={(e) => changeMini({ progress: e.currentTarget.checked })}
 				/></label
@@ -308,12 +311,6 @@
 	}
 	.mini-row + .mini-row {
 		border-top: 1px solid var(--line);
-	}
-	.mini-row input {
-		width: 18px;
-		height: 18px;
-		accent-color: var(--accent);
-		flex: none;
 	}
 	.mini-row :global(.inline-choice) {
 		min-width: 0;
@@ -432,11 +429,6 @@
 		align-items: center;
 		gap: 0.6rem;
 		min-height: 48px;
-	}
-	.pick input {
-		width: 18px;
-		height: 18px;
-		accent-color: var(--accent);
 	}
 	.order {
 		min-width: 44px;

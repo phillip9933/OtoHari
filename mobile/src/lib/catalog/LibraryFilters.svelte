@@ -184,33 +184,6 @@
 		justify-content: space-between;
 		min-height: 48px;
 	}
-	.favorite input {
-		appearance: none;
-		flex: none;
-		width: 2.55rem;
-		height: 1.5rem;
-		padding: 2px;
-		margin: 0;
-		border-radius: 1rem;
-		border: 1px solid var(--line);
-		background: var(--raised);
-		cursor: pointer;
-	}
-	.favorite input::before {
-		display: block;
-		content: '';
-		width: 1.05rem;
-		height: 1.05rem;
-		border-radius: 50%;
-		background: var(--muted);
-	}
-	.favorite input:checked {
-		background: var(--accent);
-	}
-	.favorite input:checked::before {
-		margin-inline-start: auto;
-		background: var(--on-accent);
-	}
 	.rating {
 		display: flex;
 		align-items: center;
