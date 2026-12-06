@@ -11,7 +11,6 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     func templateApplicationScene(_ scene: CPTemplateApplicationScene, didConnect controller: CPInterfaceController) {
         self.controller = controller
         queue.emptyViewTitleVariants = ["No songs queued"]
-        queue.emptyViewSubtitleVariants = ["Choose music in OtoHari on your iPhone while parked."]
         controller.setRootTemplate(queue, animated: false, completion: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(connectPlayer),
             name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
@@ -22,12 +21,12 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         guard controller != nil, player == nil else { return }
         let phone = PlayerViewController.phone
         guard phone.isViewLoaded || UIApplication.shared.isProtectedDataAvailable else {
-            queue.emptyViewTitleVariants = ["Unlock your iPhone while parked"]
-            queue.emptyViewSubtitleVariants = ["OtoHari needs access to your saved sign-in."]
+            queue.emptyViewTitleVariants = ["Saved queue unavailable"]
+            queue.emptyViewSubtitleVariants = ["OtoHari can’t access your saved sign-in while the iPhone is locked."]
             return
         }
         queue.emptyViewTitleVariants = ["No songs queued"]
-        queue.emptyViewSubtitleVariants = ["Choose music in OtoHari on your iPhone while parked."]
+        queue.emptyViewSubtitleVariants = []
         phone.loadViewIfNeeded()
         player = phone.player
         phone.player.carQueueChanged = { [weak self] in self?.refresh() }
