@@ -24,6 +24,18 @@ abstract class NetworkRenderer {
             this.state = state; this.uri = uri; this.position = position; this.duration = duration;
         }
     }
+    /** Optional receiver volume, read and written on the player application thread. */
+    interface VolumeControl {
+        Volume readVolume();
+        void setLevel(double level) throws IOException;
+        void setMuted(boolean muted) throws IOException;
+        void watchVolume(Runnable listener);
+    }
+    record Volume(double level, boolean muted) {
+        int percent() { return (int) Math.round(level * 100); }
+    }
+    VolumeControl volumeControl() { return null; }
+
     abstract void load(String url, String mime, String title, String artist, String album) throws IOException;
     abstract void play() throws IOException;
     abstract void pause() throws IOException;

@@ -14,6 +14,7 @@ import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 import java.io.IOException;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.BooleanSupplier;
@@ -34,7 +35,17 @@ final class RoutedPlayer extends ForwardingSimpleBasePlayer {
     private boolean waitingToPrepare;
     private long lastWake;
     private static final DeviceInfo REMOTE = new DeviceInfo.Builder(DeviceInfo.PLAYBACK_TYPE_REMOTE).build();
+    private static final DeviceInfo ADJUSTABLE_REMOTE =
+            new DeviceInfo.Builder(DeviceInfo.PLAYBACK_TYPE_REMOTE).setMaxVolume(100).build();
+    private static final double CAST_VOLUME_STEP = 0.05;
     private NetworkRenderer device;
+    private NetworkRenderer.VolumeControl castVolumeControl;
+    private NetworkRenderer.Volume castVolume;
+    private boolean waitingForCastVolume;
+    private final Runnable recheckCastVolume = () -> {
+        waitingForCastVolume = false;
+        reportCastVolume();
+    };
     private CastRelay relay;
     private MediaItem item;
     private boolean working, wanted, ended, sawPlay, polling;
@@ -76,6 +87,7 @@ final class RoutedPlayer extends ForwardingSimpleBasePlayer {
     String destination() { return device == null ? "" : device.name; }
     String destinationKey() { return device == null ? "" : device.key; }
     int routeGeneration() { return connection; }
+    String volumeRoute() { return connection + (device == null ? ":local" : ":remote"); }
     String routeError() { return error; }
     private long currentPosition() {
         long value = position + (wanted && !working && !ended ? SystemClock.elapsedRealtime() - at : 0);
@@ -119,6 +131,7 @@ final class RoutedPlayer extends ForwardingSimpleBasePlayer {
                     wanted = play;
                     selection++;
                     anchor(start);
+                    attachCastVolume(selected);
                     if (local.getCurrentMediaItem() == null) finishConnect("");
                     else load(local.getCurrentMediaItem(), start);
                     updatePower();
@@ -144,6 +157,7 @@ final class RoutedPlayer extends ForwardingSimpleBasePlayer {
         String oldMedia = lastOwned;
         long resumeAt = currentPosition();
         device = null;
+        detachCastVolume();
         item = null;
         media = lastOwned = "";
         if (relay != null) relay.close();
@@ -319,6 +333,103 @@ final class RoutedPlayer extends ForwardingSimpleBasePlayer {
         invalidateState();
     }
 
+    private void attachCastVolume(NetworkRenderer selected) {
+        castVolumeControl = selected.volumeControl();
+        if (castVolumeControl == null) return;
+        castVolumeControl.watchVolume(() -> {
+            if (device == selected) reportCastVolume();
+        });
+        reportCastVolume();
+    }
+
+    private void detachCastVolume() {
+        main.removeCallbacks(recheckCastVolume);
+        waitingForCastVolume = false;
+        if (castVolumeControl != null) castVolumeControl.watchVolume(null);
+        castVolumeControl = null;
+        castVolume = null;
+    }
+
+    private void reportCastVolume() {
+        NetworkRenderer.Volume reported = castVolumeControl == null ? null : castVolumeControl.readVolume();
+        if (waitingForCastVolume && reported != null && castVolume != null
+                && (reported.percent() != castVolume.percent() || reported.muted() != castVolume.muted())) return;
+        main.removeCallbacks(recheckCastVolume);
+        waitingForCastVolume = false;
+        if (!Objects.equals(castVolume, reported)) {
+            castVolume = reported;
+            invalidateState();
+        }
+    }
+
+    private void expectCastVolume(NetworkRenderer.Volume requested) {
+        // The SDK reports receiver volume asynchronously. Repeated keys build on the latest
+        // requested level until the receiver confirms it or a delayed read reconciles it.
+        castVolume = requested;
+        waitingForCastVolume = true;
+        main.removeCallbacks(recheckCastVolume);
+        main.postDelayed(recheckCastVolume, 1000);
+        reportCastVolume();
+        invalidateState();
+    }
+
+    NetworkRenderer.Volume playbackCastVolume(Double requested) throws IOException {
+        if (!waitingForCastVolume) reportCastVolume();
+        if (requested != null) setCastVolume(requested);
+        return castVolume;
+    }
+
+    private void setCastVolume(double requested) throws IOException {
+        if (castVolumeControl == null || castVolume == null) return;
+        if (!Double.isFinite(requested)) throw new IOException("Invalid Cast volume.");
+        double level = Math.max(0, Math.min(1, requested));
+        if (Math.abs(castVolume.level() - level) < 0.0001) return;
+        NetworkRenderer.Volume next = new NetworkRenderer.Volume(level, castVolume.muted());
+        castVolumeControl.setLevel(level);
+        expectCastVolume(next);
+    }
+
+    private ListenableFuture<?> adjustCastVolume(double requested) {
+        try {
+            setCastVolume(requested);
+            return Futures.immediateVoidFuture();
+        } catch (IOException rejected) {
+            recheckCastVolume.run();
+            return Futures.immediateFailedFuture(rejected);
+        }
+    }
+
+    @Override protected ListenableFuture<?> handleSetDeviceVolume(int volume, int flags) {
+        return device == null ? super.handleSetDeviceVolume(volume, flags) : adjustCastVolume(volume / 100.0);
+    }
+
+    @Override protected ListenableFuture<?> handleIncreaseDeviceVolume(int flags) {
+        if (device == null) return super.handleIncreaseDeviceVolume(flags);
+        return castVolume == null ? Futures.immediateVoidFuture()
+                : adjustCastVolume(castVolume.level() + CAST_VOLUME_STEP);
+    }
+
+    @Override protected ListenableFuture<?> handleDecreaseDeviceVolume(int flags) {
+        if (device == null) return super.handleDecreaseDeviceVolume(flags);
+        return castVolume == null ? Futures.immediateVoidFuture()
+                : adjustCastVolume(castVolume.level() - CAST_VOLUME_STEP);
+    }
+
+    @Override protected ListenableFuture<?> handleSetDeviceMuted(boolean muted, int flags) {
+        if (device == null) return super.handleSetDeviceMuted(muted, flags);
+        if (castVolumeControl == null || castVolume == null || castVolume.muted() == muted)
+            return Futures.immediateVoidFuture();
+        try {
+            NetworkRenderer.Volume next = new NetworkRenderer.Volume(castVolume.level(), muted);
+            castVolumeControl.setMuted(muted);
+            expectCastVolume(next);
+            return Futures.immediateVoidFuture();
+        } catch (IOException rejected) {
+            recheckCastVolume.run();
+            return Futures.immediateFailedFuture(rejected);
+        }
+    }
+
     @Override protected State getState() {
         State base = super.getState();
         if (local.getMediaItemCount() > 0 && !local.hasNextMediaItem() && hasQueueContinuation.getAsBoolean()) {
@@ -330,13 +441,19 @@ final class RoutedPlayer extends ForwardingSimpleBasePlayer {
         if (device == null && waitingToPrepare && base.playbackState == STATE_IDLE && base.playerError == null
                 && local.getMediaItemCount() > 0 && !base.playWhenReady)
             return base.buildUpon().setPlaybackState(STATE_READY).build();
-        if (device == null || local.getMediaItemCount() == 0) return base;
-        return base.buildUpon().setDeviceInfo(REMOTE)
-                .setAvailableCommands(base.availableCommands.buildUpon()
-                        .add(COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM).add(COMMAND_SEEK_TO_MEDIA_ITEM)
-                        .remove(COMMAND_SET_VOLUME).remove(COMMAND_SET_DEVICE_VOLUME)
-                        .remove(COMMAND_ADJUST_DEVICE_VOLUME).remove(COMMAND_SET_DEVICE_VOLUME_WITH_FLAGS)
-                        .remove(COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS).build())
+        if (device == null) return base;
+        Commands.Builder commands = base.availableCommands.buildUpon()
+                .remove(COMMAND_SET_VOLUME).remove(COMMAND_SET_DEVICE_VOLUME)
+                .remove(COMMAND_ADJUST_DEVICE_VOLUME).remove(COMMAND_SET_DEVICE_VOLUME_WITH_FLAGS)
+                .remove(COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS);
+        if (castVolume != null) commands.addAll(COMMAND_GET_DEVICE_VOLUME, COMMAND_SET_DEVICE_VOLUME, COMMAND_ADJUST_DEVICE_VOLUME,
+                COMMAND_SET_DEVICE_VOLUME_WITH_FLAGS, COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS);
+        State.Builder routed = base.buildUpon()
+                .setDeviceInfo(castVolume == null ? REMOTE : ADJUSTABLE_REMOTE)
+                .setDeviceVolume(castVolume == null ? 0 : castVolume.percent())
+                .setIsDeviceMuted(castVolume != null && castVolume.muted());
+        if (local.getMediaItemCount() == 0) return routed.setAvailableCommands(commands.build()).build();
+        return routed.setAvailableCommands(commands.addAll(COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM, COMMAND_SEEK_TO_MEDIA_ITEM).build())
                 .setPlayWhenReady(wanted, PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
                 .setPlaybackState(working ? STATE_BUFFERING : ended ? STATE_ENDED : STATE_READY)
                 .setPlaybackSuppressionReason(PLAYBACK_SUPPRESSION_REASON_NONE)

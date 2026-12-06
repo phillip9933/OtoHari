@@ -16,6 +16,7 @@
 	let preview = $state<number | null>(null);
 	let revision = 0;
 	let queued: number | null = null;
+	let volumeRoute: string | undefined;
 	const colors = $derived(controlColors(section));
 	const shown = $derived(sample ? 70 : (preview ?? Math.round(volume * 100)));
 
@@ -29,6 +30,7 @@
 				if (active && requested === revision && !pending) {
 					volume = result.volume;
 					adjustable = result.adjustable;
+					volumeRoute = result.route;
 				}
 			} catch {
 				if (active && requested === revision && !pending) adjustable = false;
@@ -52,14 +54,16 @@
 		queued = percent;
 		if (pending) return;
 		pending = true;
+		const route = volumeRoute;
 		try {
 			while (queued !== null) {
 				const next = queued;
 				queued = null;
-				const result = await player.volume(next / 100);
+				const result = await player.volume(next / 100, route);
 				volume = result.volume;
 				adjustable = result.adjustable;
-				if (!adjustable) break;
+				volumeRoute = result.route;
+				if (!adjustable || result.route !== route) break;
 				// Limit native and remote volume writes to 20 per second.
 				await new Promise<void>((resolve) => setTimeout(resolve, 50));
 			}

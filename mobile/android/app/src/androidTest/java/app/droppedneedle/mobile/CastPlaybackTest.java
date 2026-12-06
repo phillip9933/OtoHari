@@ -3,16 +3,21 @@ package app.droppedneedle.mobile;
 import static org.junit.Assert.*;
 import android.app.Instrumentation;
 import android.content.Context;
+import android.media.AudioManager;
+import android.media.session.MediaController;
 import android.os.SystemClock;
 import androidx.media3.common.DeviceInfo;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
+import androidx.media3.common.Player;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.session.MediaSession;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import com.google.android.gms.cast.MediaLoadRequestData;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.concurrent.CompletableFuture;
@@ -71,6 +76,7 @@ public final class CastPlaybackTest {
                 String firstUrl = speaker.uri;
                 instrumentation.runOnMainSync(() -> {
                     assertEquals(DeviceInfo.PLAYBACK_TYPE_REMOTE, player.getDeviceInfo().playbackType);
+                    assertFalse(player.isCommandAvailable(Player.COMMAND_ADJUST_DEVICE_VOLUME));
                     player.seekTo(42000);
                 });
                 await("Seek reached speaker", () -> speaker.time.equals("0:00:42"));
@@ -100,6 +106,92 @@ public final class CastPlaybackTest {
                 if (player != null) instrumentation.runOnMainSync(() -> player.release());
             }
         } finally { sample.delete(); }
+    }
+
+    @Test public void castVolumeSharesReceiverStateBetweenTheAppAndAndroidMediaSession() throws Exception {
+        VolumeReceiver receiver = new VolumeReceiver();
+        CompletableFuture<String> connected = new CompletableFuture<>();
+        MediaSession[] mediaSession = new MediaSession[1];
+        try {
+            instrumentation.runOnMainSync(() -> {
+                ExoPlayer local = new ExoPlayer.Builder(context).build();
+                local.setVolume(0.6f);
+                player = new RoutedPlayer(context, local, item -> null);
+                mediaSession[0] = new MediaSession.Builder(context, player).build();
+                player.connect(receiver, connected::complete);
+            });
+            MediaController system = new MediaController(context, mediaSession[0].getPlatformToken());
+            assertEquals("", connected.get(8, TimeUnit.SECONDS));
+            await("Android exposes adjustable remote volume", () -> {
+                MediaController.PlaybackInfo info = system.getPlaybackInfo();
+                return info != null && info.getPlaybackType() == MediaController.PlaybackInfo.PLAYBACK_TYPE_REMOTE
+                        && info.getVolumeControl() == android.media.VolumeProvider.VOLUME_CONTROL_ABSOLUTE
+                        && info.getCurrentVolume() == 40;
+            });
+
+            // The media session handles these platform adjustments for the hardware volume keys.
+            system.adjustVolume(AudioManager.ADJUST_RAISE, 0);
+            system.adjustVolume(AudioManager.ADJUST_RAISE, 0);
+            await("Repeated key presses accumulate while the receiver response is pending",
+                    () -> receiver.commands == 2 && player.getDeviceVolume() == 50);
+            assertEquals(0.50, receiver.requestedLevel, 0.001);
+            instrumentation.runOnMainSync(() -> receiver.report(0.50, false));
+            system.adjustVolume(AudioManager.ADJUST_LOWER, 0);
+            await("Lower reaches the active receiver", () -> receiver.commands == 3 && player.getDeviceVolume() == 45);
+            assertEquals(0.45, receiver.requestedLevel, 0.001);
+            instrumentation.runOnMainSync(() -> receiver.report(0.45, false));
+
+            CompletableFuture<NetworkRenderer.Volume> knob = new CompletableFuture<>();
+            instrumentation.runOnMainSync(() -> {
+                try { knob.complete(player.playbackCastVolume(0.73)); }
+                catch (Exception error) { knob.completeExceptionally(error); }
+            });
+            assertEquals(73, knob.get(2, TimeUnit.SECONDS).percent());
+            assertEquals(0.73, receiver.requestedLevel, 0.001);
+            instrumentation.runOnMainSync(() -> receiver.report(0.73, false));
+            await("The system volume reflects the app slider", () -> system.getPlaybackInfo().getCurrentVolume() == 73);
+            instrumentation.runOnMainSync(() -> receiver.report(0.27, false));
+            await("A volume change from another Cast controller is shown locally",
+                    () -> player.getDeviceVolume() == 27 && system.getPlaybackInfo().getCurrentVolume() == 27);
+            instrumentation.runOnMainSync(() -> {
+                player.disconnect(false, "");
+                assertEquals(DeviceInfo.PLAYBACK_TYPE_LOCAL, player.getDeviceInfo().playbackType);
+                assertEquals(0.6f, player.local.getVolume(), 0.001);
+                assertNull(receiver.listener);
+            });
+        } finally {
+            instrumentation.runOnMainSync(() -> {
+                if (mediaSession[0] != null) mediaSession[0].release();
+                if (player != null) player.release();
+            });
+        }
+    }
+
+    private static final class VolumeReceiver extends NetworkRenderer implements NetworkRenderer.VolumeControl {
+        Runnable listener;
+        Volume volume = new Volume(0.40, false);
+        volatile double requestedLevel;
+        volatile int commands;
+
+        VolumeReceiver() {
+            super(InetAddress.getLoopbackAddress(), InetAddress.getLoopbackAddress(), "Fixture Cast", "cast:fixture");
+        }
+
+        @Override VolumeControl volumeControl() { return this; }
+        @Override public Volume readVolume() { return volume; }
+        @Override public void setLevel(double level) { requestedLevel = level; commands++; }
+        @Override public void setMuted(boolean muted) { report(volume.level(), muted); }
+        @Override public void watchVolume(Runnable next) { listener = next; }
+        void report(double level, boolean muted) {
+            volume = new Volume(level, muted);
+            if (listener != null) listener.run();
+        }
+        @Override void load(String url, String mime, String title, String artist, String album) {}
+        @Override void play() {}
+        @Override void pause() {}
+        @Override void seek(long ms) {}
+        @Override void stop() {}
+        @Override Reading read() { return new Reading("STOPPED", "", 0, 0); }
     }
 
     @Test public void googleDefaultReceiverLoadContainsOnlyPhoneMediaAndTrackMetadata() {

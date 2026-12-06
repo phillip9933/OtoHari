@@ -263,10 +263,25 @@ public final class DNPlayerPlugin extends Plugin {
     @PluginMethod public void getState(PluginCall call) { execute(call, p -> call.resolve(p.snapshot(call.getString("knownQueue")))); }
     @PluginMethod public void playbackVolume(PluginCall call) {
         execute(call, p -> {
-            boolean adjustable = p.output().destination().isEmpty();
+            RoutedPlayer output = p.output();
+            String route = output.volumeRoute();
+            // A queued slider write must not reach the phone or a different receiver after switching.
+            Double requested = route.equals(call.getString("route", route)) ? call.getDouble("volume") : null;
             JSObject result = new JSObject();
-            result.put("volume", p.fades().volume(adjustable ? call.getDouble("volume") : null));
-            result.put("adjustable", adjustable);
+            result.put("route", route);
+            if (output.destination().isEmpty()) {
+                result.put("volume", p.fades().volume(requested));
+                result.put("adjustable", true);
+            } else {
+                try {
+                    NetworkRenderer.Volume volume = output.playbackCastVolume(requested);
+                    result.put("volume", volume == null ? 0 : volume.level());
+                    result.put("adjustable", volume != null);
+                } catch (IOException error) {
+                    call.reject("Could not change the Chromecast volume.", error);
+                    return;
+                }
+            }
             call.resolve(result);
         });
     }
