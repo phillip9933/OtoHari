@@ -167,7 +167,6 @@
 			<BoardView
 				bind:this={boardView}
 				board={tab}
-				{onoffline}
 				{session}
 				active={active && !inside}
 				onopen={open}

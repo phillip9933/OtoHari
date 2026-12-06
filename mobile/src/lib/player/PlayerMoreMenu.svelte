@@ -11,9 +11,12 @@
 		Pencil,
 		Radio,
 		SlidersHorizontal,
+		Smartphone,
 		UserRound
 	} from '@lucide/svelte';
 	import { tr, uiText } from '../i18n';
+	import { Capacitor } from '@capacitor/core';
+	import { interfacePreferences, setInterface } from '../appearance/interface';
 	import type { Session } from '../connection';
 	import type { PlayerTrack, SleepTimerState } from '../player';
 	import { canSeedSoundMix } from '../catalog/soundMix';
@@ -110,6 +113,18 @@
 		<div class="rows">
 			{#if onsettings}<button onclick={onsettings}><Pencil />{uiText('Edit player layout')}</button
 				>{/if}
+			{#if Capacitor.isNativePlatform()}
+				<label class="screen-on">
+					<Smartphone aria-hidden="true" />
+					<span>{uiText('Keep screen on')}</span>
+					<input
+						type="checkbox"
+						role="switch"
+						checked={$interfacePreferences.keepScreenOn}
+						onchange={(event) => setInterface({ keepScreenOn: event.currentTarget.checked })}
+					/>
+				</label>
+			{/if}
 			<button onclick={oncollapse}><ChevronDown />{uiText('Close player')}</button>
 		</div>
 	</section>
@@ -167,7 +182,8 @@
 		display: none;
 	}
 	summary :global(svg),
-	.rows > :global(button > svg) {
+	.rows > :global(button > svg),
+	.screen-on > :global(svg) {
 		width: 20px;
 		height: 20px;
 		flex: none;
@@ -227,6 +243,17 @@
 	.rows :global(.face.labeled .caption) {
 		font: inherit;
 		color: inherit;
+	}
+	.screen-on {
+		display: flex;
+		align-items: center;
+		gap: var(--row-gap);
+		min-height: 46px;
+		padding: 0.45rem var(--row-padding);
+		cursor: pointer;
+	}
+	.screen-on span {
+		flex: 1;
 	}
 	.rows > :global(.stars) {
 		padding-inline: var(--row-padding);

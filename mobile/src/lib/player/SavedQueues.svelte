@@ -1,12 +1,13 @@
 <script lang="ts">
-	import { onDestroy } from 'svelte';
+	import { onDestroy, type Snippet } from 'svelte';
 	import type { Session } from '../connection';
+	import { ListVideo } from '@lucide/svelte';
 	import { tr } from '../i18n';
 	import { player } from '../player';
 	import { makeSavedQueue } from './savedQueueCapture';
 	import { listQueues, createQueue, renameQueue, removeQueue, loadQueue } from './deviceQueues';
 	import PlayerSheet from './PlayerSheet.svelte';
-	let { session }: { session: Session } = $props();
+	let { session, trigger }: { session: Session; trigger?: Snippet<[() => void]> } = $props();
 	let shown = $state(false),
 		busy = $state(false),
 		name = $state(''),
@@ -74,7 +75,13 @@
 	}
 </script>
 
-<button class="text-button" onclick={open}>{tr('Saved queues', '保存済みキュー')}</button>
+{#if trigger}
+	{@render trigger(open)}
+{:else}
+	<button class="secondary" onclick={open}
+		><ListVideo size={18} aria-hidden="true" />{tr('Saved queues', '保存済みキュー')}</button
+	>
+{/if}
 {#if shown}
 	<PlayerSheet title={tr('Saved queues', '保存済みキュー')} onclose={close}>
 		<p>{tr('Saved on this device', 'この端末に保存済み')}</p>

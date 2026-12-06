@@ -66,3 +66,77 @@ test('stock Discover upgrades saved placements in order and refreshes through th
 	expect(calls).toContain('GET /discover');
 	expect(calls).not.toContain('POST /discover/refresh');
 });
+
+test('Tracks and Discover work on a WebView without newer abort APIs', async ({ page }) => {
+	const server = 'https://old-webview.example';
+	const discoverReads: string[] = [];
+	await page.addInitScript(() => {
+		Reflect.deleteProperty(AbortSignal.prototype, 'throwIfAborted');
+		Reflect.deleteProperty(AbortSignal.prototype, 'reason');
+		Reflect.deleteProperty(AbortSignal, 'timeout');
+		Reflect.deleteProperty(AbortSignal, 'any');
+	});
+	await page.route(server + '/api/v3/**', async (route) => {
+		const { pathname } = new URL(route.request().url());
+		const json = (data: unknown) => route.fulfill({ json: data });
+		if (pathname === '/api/v3/auth/providers') return json({ local: true, oidc: false });
+		if (pathname === '/api/v3/auth/login') return json({ token: 'fixture' });
+		if (pathname === '/api/v3/me')
+			return json({ id: 'listener', display_name: 'Listener', role: 'user' });
+		if (pathname === '/api/v3/me/section-prefs')
+			return json({
+				pages: { home: [], discover: [{ key: 'weekly_set', enabled: true, available: true }] }
+			});
+		if (pathname === '/api/v3/library/tracks')
+			return json({
+				items: [
+					{
+						id: 'track-1',
+						title: 'Tablet test song',
+						artist_name: 'Fixture artist',
+						album_title: 'Fixture album',
+						art_missing: true
+					}
+				],
+				total: 1,
+				next: null
+			});
+		if (pathname.startsWith('/api/v3/discover')) discoverReads.push(pathname);
+		if (await emptyBoardRead(route)) return;
+		return route.fulfill({ status: 404, json: {} });
+	});
+
+	await localSignIn(page, server);
+	await page.getByRole('button', { name: 'Library', exact: true }).click();
+	await page.getByRole('button', { name: 'Browse Tracks', exact: true }).click();
+	await expect(page.getByRole('button', { name: 'Play Tablet test song' })).toBeVisible();
+
+	await page.getByRole('button', { name: 'Discover', exact: true }).click();
+	const refresh = page.getByRole('button', { name: 'Refresh recommendations' });
+	await expect(refresh).toBeVisible();
+	await expect.poll(() => discoverReads).toContain('/api/v3/discover');
+	discoverReads.length = 0;
+	await refresh.click();
+	await expect(page.getByText('Recommendations refreshed.')).toBeVisible();
+	expect(discoverReads).toContain('/api/v3/discover');
+
+	const cancellation = await page.evaluate(async () => {
+		function outcome(signal: AbortSignal) {
+			try {
+				signal.throwIfAborted();
+				return 'active';
+			} catch (error) {
+				return (error as DOMException).name;
+			}
+		}
+		const controller = new AbortController();
+		const before = outcome(controller.signal);
+		controller.abort();
+		const deadline = AbortSignal.timeout(0);
+		await new Promise<void>((resolve) =>
+			deadline.addEventListener('abort', () => resolve(), { once: true })
+		);
+		return [before, outcome(controller.signal), outcome(deadline)];
+	});
+	expect(cancellation).toEqual(['active', 'AbortError', 'TimeoutError']);
+});

@@ -242,7 +242,7 @@ test('keeps the previous palette on upgrade and saves new theme choices only on 
 	await expect(sheet).toHaveCSS('--muted', '#a9b8a8');
 });
 
-test('lists compatible current and saved DN palettes and applies them locally', async ({
+test('imports only the current DN profile theme on demand and saves it locally', async ({
 	page
 }) => {
 	const server = 'https://palette.example/dn',
@@ -269,21 +269,14 @@ test('lists compatible current and saved DN palettes and applies them locally', 
 		if (p === '/home') return json({ sections: [] });
 		if (p === '/me/section-prefs') return json({ pages: {} });
 		if (p === '/library/albums') return json({ items: [], next: null, total: 0 });
-		if (p === '/me/appearance' || p === '/me/appearance/css-saves') {
+		if (p === '/me/appearance') {
 			expect(req.method()).toBe('GET');
 			requests.push(p);
-			return json(
-				p.endsWith('css-saves')
-					? [
-							{
-								id: 7,
-								saved_at: 1764054000000,
-								css: ':root {--dn-title: #4a7; --color-success: #116644}'
-							},
-							{ id: 8, saved_at: 1764055000000, css: 'main button { text-indent: 1px }' }
-						]
-					: { theme: 'light', custom_css: { text: current, enabled: true }, stored: true, site: {} }
-			);
+			return json({ theme: 'light', custom_css: { text: current, enabled: true }, stored: true, site: {} });
+		}
+		if (p === '/me/appearance/css-saves') {
+			requests.push(p);
+			return json([{ id: 7, saved_at: 1764054000000, css: ':root {--dn-title: #4a7}' }]);
 		}
 		if (await emptyBoardRead(route)) return;
 		throw Error('Unexpected palette fixture endpoint ' + p);
@@ -297,18 +290,23 @@ test('lists compatible current and saved DN palettes and applies them locally', 
 	await expect(page.getByRole('button', { name: 'Home', exact: true })).toBeVisible();
 	await settings(page);
 	const styles = page.getByRole('group', { name: 'Device themes' });
-	await expect(styles.getByRole('button', { name: /^(Current DN style|DN style )/ })).toHaveCount(2);
+	const imported = styles.getByRole('button', { name: 'DN profile theme', exact: true });
+	await expect(imported).toHaveCount(0);
+	await expect(styles.getByRole('button', { name: /^(Current DN style|DN style )/ })).toHaveCount(0);
+	await expect.poll(() => requests).toEqual(['/me/appearance']);
 	const root = page.locator('html');
 	await expect(root).toHaveAttribute('data-theme', 'dark');
-	await styles.getByRole('button', { name: 'Current DN style', exact: true }).click();
+	await page.getByRole('button', { name: 'Import from DN profile', exact: true }).click();
+	await expect(imported).toHaveAttribute('aria-pressed', 'true');
 	await expect(root).toHaveCSS('--accent', '#0c2238');
 	await expect(root).toHaveCSS('--dn-action', '#78288c');
 	await expect(root).toHaveCSS('--radius', '8px');
 	await expect(root).toHaveCSS('--muted', '#636363');
-	await styles.getByRole('button', { name: /DN style .*#7$/ }).click();
-	await expect(root).toHaveCSS('--color-success', '#116644');
-	await expect(root).toHaveCSS('--heading', '#44aa77');
-	expect(requests).toEqual(['/me/appearance', '/me/appearance/css-saves']);
+	await styles.getByRole('button', { name: 'Midnight', exact: true }).click();
+	await expect(imported).toHaveAttribute('aria-pressed', 'false');
+	await imported.click();
+	expect(requests).toEqual(['/me/appearance', '/me/appearance']);
+	await expect(styles.getByRole('button', { name: /^(Current DN style|DN style )/ })).toHaveCount(0);
 	expect(foreign).toEqual([]);
 	await page.reload();
 	await page.getByLabel('Server address').fill(server);
@@ -316,8 +314,8 @@ test('lists compatible current and saved DN palettes and applies them locally', 
 	await page.getByLabel('Username', { exact: true }).fill('listener');
 	await page.getByLabel('Password', { exact: true }).fill('fixture');
 	await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-	await expect(root).toHaveCSS('--color-success', '#116644');
-	await expect(root).toHaveCSS('--heading', '#44aa77');
+	await expect(root).toHaveCSS('--accent', '#0c2238');
+	await expect(root).toHaveCSS('--dn-action', '#78288c');
 });
 
 test('settings search matches both languages, respects sign-in and remembers the device language', async ({

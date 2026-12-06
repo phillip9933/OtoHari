@@ -2,7 +2,7 @@ import type { components } from '../../../../frontend/src/lib/api/v3/openapi';
 import type { PlayerTrack } from '../player';
 import { tr, uiText } from '../i18n';
 import { DnError, getJson, type Session } from '../connection';
-import { albumTracks, localAlbum, localSong, path, type Album } from './catalog';
+import { albumTracks, localAlbum, localSong, path, type Album, type SearchBucket, type search } from './catalog';
 import { playlistArtwork, playlists, readPlaylist, type Playlist } from './playlists';
 import { prepareLibraryQueue } from './libraryQueue';
 import { readSmartPlaylists, smartPlaylistTracks, type SmartPlaylist } from './smartPlaylists';
@@ -454,4 +454,50 @@ export async function browsePage(
 		});
 	}
 	return present(sorted(all, filters));
+}
+
+// Library endpoints work on older DN servers and provide cursors without querying providers.
+export async function searchLibrary(
+	session: Session,
+	q: string,
+	scope: 'top' | SearchBucket,
+	start: number,
+	cursor: string | null,
+	signal: AbortSignal
+): Promise<Awaited<ReturnType<typeof search>> & { cursor: string | null }> {
+	function read(category: 'Albums' | 'Artists' | 'Tracks') {
+		return browsePage(session, category, {
+			q,
+			sort: defaultSort[category],
+			order: 'asc',
+			favorites: false,
+			rating: 0,
+			ratingMode: 'at_least',
+			formats: [],
+			formatMode: 'with'
+		}, cursor, signal, undefined, undefined, undefined, 24);
+	}
+	const [albums, artists, tracks] = await Promise.all([
+		scope === 'top' || scope === 'albums' ? read('Albums') : null,
+		scope === 'top' || scope === 'artists' ? read('Artists') : null,
+		scope === 'top' || scope === 'tracks' ? read('Tracks') : null
+	]);
+	const next = scope === 'top' ? null : (albums?.next ?? artists?.next ?? tracks?.next ?? null);
+	return {
+		albums: albums?.items.flatMap(({ album }) => album ? [album] : []) ?? [],
+		artists: artists?.items.flatMap(({ artist, art }) => artist ? [{
+			name: artist.name,
+			localId: artist.id,
+			mbid: artist.artist_mbid,
+			disambiguation: undefined,
+			artMissing: !art
+		}] : []) ?? [],
+		tracks: tracks?.items.flatMap(({ track }) => track ? [track] : []) ?? [],
+		recordings: [],
+		link: undefined,
+		status: undefined,
+		previous: Math.max(0, start - 1),
+		next: next && next !== cursor ? start + 1 : null,
+		cursor: next
+	};
 }

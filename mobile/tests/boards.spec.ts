@@ -267,13 +267,10 @@ test('a listener arranges sections independently and keeps the layout after sign
 	await expect(button(page, 'Browse Artists')).toBeVisible();
 	await expect(button(page, 'Home layout')).toHaveCount(0);
 	await button(page, 'Library').click();
-	await button(page, 'Show shelf view').click();
 	await expect(button(page, 'Browse Artists')).toBeVisible();
-	await edit(page, 'Library');
-	await button(page, 'Remove Artists').click();
-	await save(page);
-	await expect(button(page, 'Browse Artists')).toHaveCount(0);
-	await button(page, 'Browse Playlists').click();
+	await expect(button(page, 'Show shelf view')).toHaveCount(0);
+	await expect(page.getByText('Availability', { exact: true })).toHaveCount(0);
+	await expect(button(page, 'New filtered section')).toHaveCount(0);
 	await addToHome(page, 'Playlists');
 	await button(page, 'Home').click();
 	await expect
@@ -292,7 +289,6 @@ test('a listener arranges sections independently and keeps the layout after sign
 	await expect(button(page, 'Browse Artists')).toHaveCount(0);
 	await expect(button(page, 'Browse Recently played')).toBeVisible();
 	await button(page, 'Library').click();
-	await button(page, 'Show shelf view').click();
 	await expect(button(page, 'Browse Artists')).toBeVisible();
 });
 test('an empty layout remains editable and Discover selections can be shared with Home', async ({
@@ -450,31 +446,19 @@ test('Top picks and library entries honor the chosen columns and density on a 32
 	const discoverPicks = shelf('discover-top_picks');
 	await expect(discoverPicks.locator('[data-preview]')).toHaveAttribute('data-preview', 'grid');
 	await button(page, 'Library').click();
-	await button(page, 'Show shelf view').click();
-	await edit(page, 'Library');
-	await button(page, 'Customize Tracks').click();
-	await chooseOption(page.getByRole('combobox', { name: 'Display', exact: true }), 'grid');
-	await chooseOption(page.getByRole('combobox', { name: 'Columns', exact: true }), '2');
-	await save(page);
-	const artists = shelf('library-artists');
-	await artists.scrollIntoViewIfNeeded();
-	await expect(artists.getByRole('button', { name: 'Southerly 1 album' })).toBeVisible();
-	const songs = shelf('library-tracks');
-	await songs.scrollIntoViewIfNeeded();
-	await expect(songs.getByRole('button', { name: 'Play Song 1', exact: true })).toBeVisible();
-	await expect(songs.getByRole('button', { name: 'More options for Song 1' })).toBeVisible();
 	await button(page, 'Browse Tracks').click();
-	await expect(expanded).toHaveAttribute('data-preview', 'grid');
-	await expect(expanded.locator('[data-preview-item]')).toHaveCount(12);
-	await expect(expanded.getByLabel('Filter songs')).toBeVisible();
-	await expect(expanded.getByRole('button', { name: 'Play all', exact: true })).toBeVisible();
-	await expanded.getByRole('button', { name: 'More options for Song 1', exact: true }).click();
-	await expect(page.getByRole('button', { name: 'Add to queue', exact: true })).toBeVisible();
+	await button(page, 'Switch to grid view').click();
+	const songs = page.getByRole('list', { name: 'Tracks results' });
+	await expect(songs).toHaveAttribute('data-layout', 'grid');
+	await expect(songs.getByRole('button', { name: 'Play Song 1', exact: true })).toBeVisible();
+	await expect(songs.getByRole('button', { name: 'More options for Song 1', exact: true })).toBeVisible();
+	await expect(button(page, 'Play all')).toBeVisible();
+	await songs.getByRole('button', { name: 'More options for Song 1', exact: true }).click();
+	await expect(button(page, 'Add to queue').last()).toBeVisible();
 	await button(page, 'Close').click();
 	await button(page, 'Back to Library').click();
-	const playlists = shelf('library-playlists');
-	await playlists.scrollIntoViewIfNeeded();
-	await expect(playlists.getByRole('button', { name: /Travel days/ })).toBeVisible();
+	await button(page, 'Browse Playlists').click();
+	await expect(button(page, 'Travel days')).toBeVisible();
 	await page.reload();
 	await login(page);
 	await homePicks.scrollIntoViewIfNeeded();
@@ -698,19 +682,16 @@ test('a saved five-star filter can appear on both boards and shared edits commit
 	await page.goto('/');
 	await login(page);
 	await button(page, 'Library').click();
-	await button(page, 'Show shelf view').click();
 	await button(page, 'Browse Tracks').click();
-	await page.getByRole('button', { name: 'More filters', exact: true }).click();
-	await chooseOption(page.getByLabel('Your rating'), '5');
+	await button(page, 'Collection filters').click();
+	await page.getByRole('group', { name: 'Your rating' }).getByRole('button', { name: '5 stars' }).click();
 	await button(page, 'Save filters as section').click();
 	let modal = page.getByRole('dialog');
-	await expect(modal.getByLabel('Section rating', { exact: true })).toHaveAttribute(
-		'data-value',
-		'5'
-	);
+	await expect(modal.getByLabel('Section rating', { exact: true })).toHaveAttribute('data-value', '5');
 	await modal.getByLabel('Section name').fill('My five stars');
 	await modal.getByRole('button', { name: 'Create section' }).click();
-	await button(page, 'Browse My five stars').click();
+	await button(page, 'Back to Library').click();
+	await button(page, 'My five stars').click();
 	await expect(button(page, 'Play Five star song')).toBeVisible();
 	expect(urls.some((q) => q.includes('rating=5') && q.includes('rating_mode=at_least'))).toBe(true);
 	await button(page, 'Home').click();
@@ -759,7 +740,7 @@ test('a saved five-star filter can appear on both boards and shared edits commit
 	await expect(button(page, 'Browse Favorite artists')).toHaveCount(0);
 });
 
-test('selection applies playlist actions to chosen items across library shelves and individual playlist entries', async ({
+test('selection applies playlist actions to a selected library album and individual playlist entries', async ({
 	page
 }) => {
 	await fixture(page);
@@ -850,31 +831,20 @@ test('selection applies playlist actions to chosen items across library shelves 
 	await page.goto('/');
 	await login(page);
 	await button(page, 'Library').click();
-	await button(page, 'Show shelf view').click();
-	const board = page.locator('[data-board=library]');
-	await board
-		.locator('[data-widget=library-albums]')
-		.getByRole('button', { name: /Night train/ })
-		.scrollIntoViewIfNeeded();
-	await board
-		.locator('[data-widget=library-albums] [data-selectable]')
-		.filter({ hasText: 'Night train' })
-		.first()
-		.press('Shift+Space');
-	const songs = board.locator('[data-widget=library-tracks]');
-	await songs.scrollIntoViewIfNeeded();
-	await songs.getByRole('button', { name: 'Select Daybreak' }).click();
+	await button(page, 'Browse Albums').click();
+	await page.locator('[data-selectable]').filter({ hasText: 'Night train' }).first().press('Shift+Space');
 	const actions = page.getByRole('group', { name: 'Selection actions' });
-	await expect(actions.getByText('2 selected')).toBeVisible();
+	await expect(actions.getByText('1 selected')).toBeVisible();
 	await actions.getByRole('button', { name: 'Add to playlist' }).click();
 	let modal = page.getByRole('dialog');
-	await modal.getByRole('button', { name: 'Add 2 tracks' }).click();
+	await modal.getByRole('button', { name: 'Add track', exact: true }).click();
 	await modal.getByRole('button', { name: 'Done' }).click();
-	expect(writes).toEqual([['s1', 's2']]);
+	expect(writes).toEqual([['s1']]);
 	await page.keyboard.press('Escape');
 	await expect(actions).toHaveCount(0);
+	await button(page, 'Back to Library').click();
 	await button(page, 'Browse Playlists').click();
-	await page.getByRole('button', { name: /Road 3 tracks/ }).click();
+	await button(page, 'Road').click();
 	await page.locator('[data-selectable]:visible').first().press('Shift+Space');
 	await button(page, 'Select loaded').click();
 	await expect(actions.getByText('2 selected')).toBeVisible();

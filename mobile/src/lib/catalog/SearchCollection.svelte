@@ -3,6 +3,7 @@
 	import { ChevronRight, Tags } from '@lucide/svelte';
 	import type { Session } from '../connection';
 	import { errorMessage, type OnPlay } from './catalog';
+	import { readLibraryGenres } from './libraryGenres';
 	import { searchGenres } from './discoveryWidgets';
 	import { playlists, type Playlist } from './playlists';
 
@@ -13,6 +14,7 @@
 	let {
 		session,
 		display,
+		libraryOnly,
 		scope,
 		term,
 		onplay,
@@ -24,6 +26,7 @@
 	}: {
 		session: Session;
 		display: CollectionDisplay;
+		libraryOnly: boolean;
 		scope: 'genres' | 'playlists';
 		term: string;
 		onplay: OnPlay;
@@ -48,7 +51,8 @@
 	const rows = $derived(scope === 'genres' ? genreRows : playlistRows);
 	$effect(() => {
 		const account = session,
-			kind = scope;
+			kind = scope,
+			restrictGenres = kind === 'genres' && libraryOnly;
 		void retry;
 		if (!active) return;
 		const controller = new AbortController();
@@ -63,7 +67,9 @@
 					const found = await playlists(account, controller.signal);
 					if (current) lists = found;
 				} else {
-					const labels = await searchGenres(account, controller.signal);
+					const labels = restrictGenres
+						? (await readLibraryGenres(account, controller.signal)).flatMap(([genre]) => genre ? [genre] : [])
+						: await searchGenres(account, controller.signal);
 					if (current) genres = labels;
 				}
 			} catch (e) {
@@ -83,7 +89,7 @@
 	});
 </script>
 
-{#if scope === 'genres' && query && !matchingGenres.some((g) => g.toLocaleLowerCase() === query)}
+{#if scope === 'genres' && !libraryOnly && query && !matchingGenres.some((g) => g.toLocaleLowerCase() === query)}
 	<button class="item" onclick={() => ongenre(term.trim())}
 		><Tags size={18} /><span>{uiText('Browse “')}{term.trim()}{uiText('” as a genre')}</span
 		><ChevronRight size={17} /></button
@@ -109,7 +115,9 @@
 					category="Genres"
 					open={(row) => ongenre(row.title)}
 				/>{/if}
-			{#if !query && !genres.length}<p>{uiText('Enter a genre name to browse.')}</p>{/if}
+			{#if !genreRows.length}
+				<p>{query ? uiText('No matches.') : uiText('Enter a genre name to browse.')}</p>
+			{/if}
 		{:else if playlistRows.length}<BrowseEntries
 				{session}
 				{active}

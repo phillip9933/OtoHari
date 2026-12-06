@@ -1162,7 +1162,13 @@ for (const artwork of [true, false]) {
 							) => {
 								sessionStorage.setItem('meter-active', String(options.active));
 								if (!options.active || sessionStorage.getItem('remote')) return {};
-								return { left: 0.5, right: 0.25, bands: [0, 0, 0, 0, 230, 20, 0, 0] };
+								return {
+									left: 0.5,
+									right: 0.25,
+									bands: sessionStorage.getItem('boost-bass')
+										? [240, 55, 0, 0, 0, 0, 0, 0]
+										: [0, 0, 0, 0, 230, 20, 0, 0]
+								};
 							}
 						}
 					});
@@ -1214,16 +1220,36 @@ for (const artwork of [true, false]) {
 			await chooser.getByRole('button', { name: 'Close Artwork visualizer' }).click();
 			await expect(chooser).toHaveCount(0);
 			await expect(visual).toBeVisible();
+			const canvas = visual.locator('canvas');
+			const hasPainted = () => canvas.evaluate((el: HTMLCanvasElement) => {
+				const pixels = el.getContext('2d')!.getImageData(0, 0, el.width, el.height).data;
+				return pixels.some((value, index) => index % 4 === 3 && value > 120);
+			});
 			for (const label of ['Frequency spectrum', 'Mirrored bars']) {
 				await select(label);
+				await expect.poll(hasPainted).toBe(true);
 				await expect(panel.getByRole('meter')).toHaveCount(8);
 				await expect(panel.getByRole('meter', { name: '1–2k Hz' })).toHaveAttribute(
 					'aria-valuetext',
 					'-6 dBFS'
 				);
+				if (label === 'Frequency spectrum') {
+					function visibleBass() {
+						return canvas.evaluate((el: HTMLCanvasElement) => {
+							const pixels = el.getContext('2d')!
+								.getImageData(0, 0, Math.floor(el.width / 4), Math.floor(el.height / 2)).data;
+							return pixels.some((value, index) => index % 4 === 3 && value > 150);
+						});
+					}
+					expect(await visibleBass()).toBe(false);
+					await page.evaluate(() => sessionStorage.setItem('boost-bass', '1'));
+					await expect.poll(visibleBass).toBe(true);
+					await page.evaluate(() => sessionStorage.removeItem('boost-bass'));
+				}
 			}
 			for (const label of ['Radial spectrum', 'Aurora ribbons', 'Prism bloom', 'Level history']) {
 				await select(label);
+				await expect.poll(hasPainted).toBe(true);
 				await expect(panel.getByRole('img', { name: label })).toBeVisible();
 			}
 			await visual.tap();

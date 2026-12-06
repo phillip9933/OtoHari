@@ -224,7 +224,7 @@ export async function search(
 			art: cover(a.musicbrainz_id, a.id, a.art_missing),
 			requested: a.requested
 		}));
-	const tracks = result.tracks.flatMap((t) => {
+	const tracks: PlayerTrack[] = result.tracks.flatMap((t) => {
 		if (!t.track || !t.id) return [];
 		const d = t.track;
 		const art = cover(d.release_group_mbid, d.album_id, t.art_missing, d.cover_available === true);

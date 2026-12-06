@@ -125,6 +125,7 @@ export type InterfacePreferences = {
 	bar: 'docked' | 'floating';
 	tabs: Destination[];
 	motion: 'off' | 'quick' | 'gentle';
+	keepScreenOn: boolean;
 };
 const key = 'dn.mobile.interface.v2';
 const legacyKey = 'dn.mobile.interface.v1';
@@ -133,7 +134,8 @@ export const defaultInterface: InterfacePreferences = {
 	blur: 14,
 	bar: 'docked',
 	tabs: playBuild ? ['home', 'library', 'search', 'discover'] : ['home', 'library', 'search', 'discover', 'requests'],
-	motion: 'quick'
+	motion: 'quick',
+	keepScreenOn: false
 };
 function normalize(value: Partial<InterfacePreferences> | null): InterfacePreferences {
 	const valid = (id: unknown): id is Destination => destinations.some((d) => d.id === id);
@@ -147,7 +149,8 @@ function normalize(value: Partial<InterfacePreferences> | null): InterfacePrefer
 		tabs: Array.isArray(value?.tabs)
 			? [...new Set(value.tabs.filter(valid))].slice(0, maxTabs)
 			: [...defaultInterface.tabs],
-		motion: value?.motion === 'off' || value?.motion === 'gentle' ? value.motion : 'quick'
+		motion: value?.motion === 'off' || value?.motion === 'gentle' ? value.motion : 'quick',
+		keepScreenOn: value?.keepScreenOn === true
 	};
 }
 function restore() {

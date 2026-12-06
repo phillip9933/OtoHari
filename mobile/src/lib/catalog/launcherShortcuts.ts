@@ -15,6 +15,7 @@ import { accountId } from '../boards/layout';
 
 type Account = Pick<Session, 'serverUrl' | 'userId'>;
 const native = registerPlugin<{
+	setPlayerScreenOn(options: { enabled: boolean }): Promise<void>;
 	takeSharedSong(): Promise<{ text?: string }>;
 	takePlayerNotification(): Promise<{ open: boolean }>;
 	pinPlaylist(options: Account & { id: string; name: string }): Promise<void>;
@@ -23,6 +24,9 @@ const native = registerPlugin<{
 }>('DNLauncher');
 export const launcherShortcuts = Capacitor.getPlatform() === 'android';
 export const pendingShortcut = writable<{ session: Session; id: string } | null>(null);
+export function setPlayerScreenOn(enabled: boolean) {
+	return native.setPlayerScreenOn({ enabled });
+}
 export function takeSharedSong() {
 	return native.takeSharedSong();
 }

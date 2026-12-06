@@ -1,5 +1,4 @@
 <script lang="ts">
-	import SavedQueues from '../player/SavedQueues.svelte';
 	import { tr, uiText } from '../i18n';
 	import InlineChoice from '../controls/InlineChoice.svelte';
 	import CollectionDisplayFields from './CollectionDisplayFields.svelte';
@@ -755,7 +754,6 @@
 	{#snippet tools()}<div class="collection-controls">
 			{#if category === 'Playlists'}
 				<div class="playlist-actions">
-					{#key session}<SavedQueues {session} />{/key}
 					{#if !disconnected}<PlaylistImport {session} compact onimport={() => retry++} />{/if}
 					<button class="pill" onclick={() => (smart = 'new')}
 						><Plus size={20} />{uiText('New playlist')}</button

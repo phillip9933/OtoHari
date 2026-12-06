@@ -12,14 +12,6 @@ test('paste resolves only a song address, reports provider status and saves a mi
 	const queries: string[] = [],
 		writes: unknown[] = [];
 	const spotify = 'https://open.spotify.com/track/0VjIjW4GlUZAMYd2vXMi3b';
-	await page.addInitScript(
-		(value) =>
-			Object.defineProperty(navigator, 'clipboard', {
-				value: { readText: async () => value },
-				configurable: true
-			}),
-		'listen here ' + spotify + '?si=private'
-	);
 	await page.route(server + '/api/v3/**', async (route) => {
 		const request = route.request(),
 			url = new URL(request.url()),
@@ -76,7 +68,8 @@ test('paste resolves only a song address, reports provider status and saves a mi
 		.getByRole('group', { name: 'Search category' })
 		.getByRole('button', { name: 'Genres' })
 		.click();
-	await page.getByRole('button', { name: 'Paste a song link' }).click();
+	await expect(page.getByRole('button', { name: 'Paste a song link' })).toHaveCount(0);
+	await page.getByRole('searchbox', { name: 'Search music' }).fill('listen here ' + spotify + '?si=private');
 	await page.getByRole('button', { name: 'Add to playlist · Signal' }).click();
 	await page.getByRole('button', { name: 'Add track', exact: true }).click();
 	await expect(page.getByText('Added 1 track to My playlist.')).toBeVisible();

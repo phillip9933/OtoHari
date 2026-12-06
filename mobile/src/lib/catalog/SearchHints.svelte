@@ -26,6 +26,7 @@
 		editing,
 		active,
 		offline,
+		libraryOnly,
 		model,
 		onpick
 	}: {
@@ -35,6 +36,7 @@
 		editing: boolean;
 		active: boolean;
 		offline: boolean;
+		libraryOnly: boolean;
 		model?: DeviceSearchIndex;
 		onpick: (term: string, scope: SearchScope) => void;
 	} = $props();
@@ -113,7 +115,7 @@
 			!active ||
 			!editing ||
 			q.length < 2 ||
-			(!local && (category === 'genres' || category === 'playlists'))
+			(!local && (libraryOnly || category === 'genres' || category === 'playlists'))
 		)
 			return;
 		const controller = new AbortController();

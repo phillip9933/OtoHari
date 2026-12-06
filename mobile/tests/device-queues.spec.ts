@@ -25,7 +25,6 @@ async function stockRoutes(page: Page) {
 }
 async function openSheet(page: Page) {
 	await page.getByRole('button', { name: 'Library', exact: true }).click();
-	await page.getByRole('button', { name: 'Browse Playlists', exact: true }).click();
 	await page.getByRole('button', { name: 'Saved queues', exact: true }).click();
 	return page.getByRole('dialog', { name: 'Saved queues' });
 }
@@ -90,6 +89,10 @@ test('saves, restores, renames and deletes device queues across restarts on stoc
 }) => {
 	const requests = await stockRoutes(page);
 	await localSignIn(page, server);
+	await page.getByRole('button', { name: 'Library', exact: true }).click();
+	await page.getByRole('button', { name: 'Browse Playlists', exact: true }).click();
+	await expect(page.getByRole('button', { name: 'Saved queues', exact: true })).toHaveCount(0);
+	await page.getByRole('button', { name: 'Back to Library', exact: true }).click();
 	let dialog = await openSheet(page);
 	await expect(dialog.getByText('No saved queues yet.')).toBeVisible();
 	await seedQueue(page, 'Morning', 6);

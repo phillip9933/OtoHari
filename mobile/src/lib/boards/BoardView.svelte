@@ -7,8 +7,6 @@
 		ArrowLeft,
 		ChevronRight,
 		PanelsTopLeft,
-		Download,
-		ListFilterPlus,
 		RefreshCw
 	} from '@lucide/svelte';
 	import type { Session } from '../connection';
@@ -32,7 +30,6 @@
 	import type { Preview } from './display';
 	import PreviewViewport from './PreviewViewport.svelte';
 	import HomePins from './HomePins.svelte';
-	import MixBuilder from '../catalog/MixBuilder.svelte';
 	import YearCard from '../year/YearCard.svelte';
 	import YearHomeBanner from '../year/YearHomeBanner.svelte';
 	import type { HomeRecap } from '../year/yearIndex';
@@ -58,8 +55,7 @@
 		onplaylist,
 		onplay,
 		onrootback,
-		initialSection,
-		onoffline
+		initialSection
 	}: {
 		board: Board;
 		session: Session;
@@ -70,7 +66,6 @@
 		onlocal: (a: { id: string; name: string }) => void;
 		onplaylist: (p: Playlist) => void;
 		onplay: OnPlay;
-		onoffline?: () => void;
 		onrootback?: () => void;
 		initialSection?: Section;
 	} = $props();
@@ -104,8 +99,11 @@
 			{ before: [], after: [value] }
 		);
 		newFilter = null;
-		expanded = null;
-		scroll(0);
+		if (initialSection && onrootback) onrootback();
+		else {
+			expanded = null;
+			scroll(0);
+		}
 	}
 	let expanded = $state<Section | null>(untrack(() => initialSection ?? null));
 	let openingRecap = $state.raw<HomeRecap>();
@@ -401,42 +399,33 @@
 					</PreviewViewport>
 				</SelectionHost>
 			{/if}
-			<div hidden={!!expanded} data-home-feed={board === 'home' ? '' : undefined}>
-				{#if onrootback}<button class="text-button" onclick={onrootback}
-						><ArrowLeft size={17} />{uiText('Back to Library')}</button
-					>{/if}
+			{#if !initialSection}<div hidden={!!expanded} data-home-feed={board === 'home' ? '' : undefined}>
+				{#if board === 'discover'}
+					<div class="discover-heading">
+						<h1>{uiText('Discover')}</h1>
+						{#if !deviceShelves}
+							<button
+								class="text-button refresh"
+								aria-label={tr('Refresh recommendations', 'おすすめを更新')}
+								disabled={refreshing}
+								onclick={refreshDiscover}
+							><RefreshCw size={17} aria-hidden="true" />{tr('Refresh', '更新')}</button>
+						{/if}
+					</div>
+					{#if refreshing || refreshStatus}<span class="sr-only" role="status"
+							>{refreshing ? tr('Refreshing…', '更新中…') : refreshStatus}</span
+						>{/if}
+					{#if refreshError}<p role="alert">{refreshError}</p>{/if}
+				{/if}
 				<SelectionHost
 					{session}
 					{onplay}
 					active={active && !expanded && !group}
 					localOnly={deviceShelves}
-					enabled={board === 'library'}
+					enabled={false}
 					scope={board + (deviceShelves ? '/device' : '/dn')}
-					heading={uiText(boardNames[board])}
+					heading={board === 'discover' ? undefined : uiText(boardNames[board])}
 				>
-					{#snippet tools()}
-						{#if board === 'discover' && !deviceShelves}
-							<button
-								class="board-action secondary"
-								disabled={refreshing}
-								onclick={refreshDiscover}
-							>
-								<RefreshCw size={17} />{tr('Refresh recommendations', 'おすすめを更新')}
-							</button>
-							{#if refreshing || refreshStatus}<small role="status"
-									>{refreshing ? tr('Refreshing…', '更新中…') : refreshStatus}</small
-								>{/if}
-							{#if refreshError}<small role="alert">{refreshError}</small>{/if}
-						{/if}
-						{#if board === 'library'}
-							{#if owner}<button class="board-action secondary" onclick={() => (newFilter = {})}
-									><ListFilterPlus size={17} />{uiText('New filtered section')}</button
-								>{/if}
-							{#if onoffline}<button class="board-action secondary" onclick={onoffline}
-									><Download size={17} />{uiText('Offline music')}</button
-								>{/if}
-						{/if}
-					{/snippet}
 					{#if owner && board === 'home' && !deviceShelves}
 						{#key JSON.stringify([session.serverUrl, owner])}
 							<YearHomeBanner
@@ -472,13 +461,6 @@
 					{#if active && owner && board === 'discover' && !expanded && !deviceShelves && !group}
 						<DiscoverHistory {session} discover />
 					{/if}
-					{#if owner && board === 'discover'}<MixBuilder
-							{session}
-							{owner}
-							{onplay}
-							offline={deviceShelves}
-							available={tracks}
-						/>{/if}
 					{#if error}<p role="alert">{error}</p>
 						<button class="text-button" onclick={load}>{uiText('Try again')}</button>
 					{:else if !owner}<p role="status">{uiText('Loading layout…')}</p>
@@ -525,7 +507,7 @@
 						{/each}
 					{/if}
 				</SelectionHost>
-			</div>
+			</div>{/if}
 		</div>{/if}
 </div>
 
@@ -543,12 +525,22 @@
 		color: var(--muted);
 		font-size: 0.85rem;
 	}
-	.board-action {
-		display: inline-flex;
+	.discover-heading,
+	.refresh {
+		display: flex;
 		align-items: center;
-		min-height: 44px;
 		gap: 0.45rem;
-		padding: 0.35rem 0.7rem;
+	}
+	.discover-heading {
+		justify-content: space-between;
+		margin-block: 0.35rem 0.65rem;
+	}
+	.discover-heading h1 {
+		margin: 0;
+	}
+	.refresh {
+		min-height: 44px;
+		flex-shrink: 0;
 	}
 
 	.detailbar,

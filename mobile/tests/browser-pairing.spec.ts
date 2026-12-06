@@ -13,7 +13,7 @@ test.beforeEach(async ({ page }) => {
 			SecureStorage: ['internalGetItem', 'internalSetItem', 'internalRemoveItem'],
 			CapacitorHttp: ['request', 'get'],
 			DNRead: ['read', 'cancel'],
-			DNLauncher: ['takeSharedSong', 'takePlayerNotification', 'pinPlaylist', 'takePlaylist'],
+			DNLauncher: ['setPlayerScreenOn', 'takeSharedSong', 'takePlayerNotification', 'pinPlaylist', 'takePlaylist'],
 			DNOffline: [
 				'snapshot',
 				'options',
@@ -213,6 +213,10 @@ test.beforeEach(async ({ page }) => {
 						return { status: 404, type: 'application/json', data: '{}' };
 					}
 					if (plugin === 'DNLauncher') {
+						if (method === 'setPlayerScreenOn') {
+							sessionStorage.setItem('test-screen-on', String(opts.enabled));
+							return {};
+						}
 						if (method === 'takeSharedSong') {
 							const text = sessionStorage.getItem('shared-song');
 							sessionStorage.removeItem('shared-song');
@@ -945,6 +949,49 @@ test('changing servers cancels profile verification already in flight', async ({
 	expect(
 		await page.evaluate(() => sessionStorage.getItem('capacitor-storage_dn.mobile.session'))
 	).toBeNull();
+});
+
+test('the screen-on preference applies only on Now Playing and persists on the device', async ({
+	page
+}) => {
+	await page.addInitScript(() => {
+		sessionStorage.setItem('reconnected', '1');
+		sessionStorage.setItem('restored-song', 'Night service');
+	});
+	await deliverApproval(page);
+	const mini = page.getByRole('button', { name: 'Open player for Night service' });
+	const player = page.getByRole('region', { name: 'Now playing', exact: true });
+	const menu = page.getByRole('button', { name: 'More actions', exact: true });
+	const keep = page.getByRole('switch', { name: 'Keep screen on' });
+	const nativeFlag = () => page.evaluate(() => sessionStorage.getItem('test-screen-on'));
+
+	await mini.click();
+	await menu.click();
+	await expect(keep).not.toBeChecked();
+	expect(await nativeFlag()).toBeNull();
+	await keep.check();
+	await expect.poll(nativeFlag).toBe('true');
+
+	await page.keyboard.press('Escape');
+	await expect(keep).toBeHidden();
+	await player.getByRole('button', { name: /play queue/i }).click();
+	await expect(page.getByRole('heading', { name: 'Play queue' })).toBeVisible();
+	await expect.poll(nativeFlag).toBe('false');
+	await page.keyboard.press('Escape');
+	await expect(player).toBeVisible();
+	await expect.poll(nativeFlag).toBe('true');
+
+	await minimizePlayer(page);
+	await expect.poll(nativeFlag).toBe('false');
+	await page.reload();
+	await expect(mini).toBeVisible();
+	expect(await nativeFlag()).toBe('false');
+	await mini.click();
+	await expect.poll(nativeFlag).toBe('true');
+	await menu.click();
+	await expect(keep).toBeChecked();
+	await keep.uncheck();
+	await expect.poll(nativeFlag).toBe('false');
 });
 
 test('a sustained player swipe survives a native playback-state refresh', async ({ page }) => {

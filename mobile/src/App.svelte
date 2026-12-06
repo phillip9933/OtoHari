@@ -56,6 +56,7 @@
 	import {
 		launcherShortcuts,
 		pendingShortcut,
+		setPlayerScreenOn,
 		takeSharedSong,
 		takePlaylistShortcut,
 		takePlayerNotification
@@ -114,6 +115,16 @@
 	const surface = $derived<PlayerSurface>(
 		!related && (panel === 'player' || panel === 'queue') ? panel : 'base'
 	);
+	const keepPlayerScreenOn = $derived(
+		!loading && !!session && surface === 'player' && $interfacePreferences.keepScreenOn
+	);
+	$effect(() => {
+		if (!keepPlayerScreenOn || !Capacitor.isNativePlatform()) return;
+		void setPlayerScreenOn(true).catch(() => {});
+		return () => {
+			void setPlayerScreenOn(false).catch(() => {});
+		};
+	});
 	$effect(() => watchAccountTheme(session));
 	const followArtwork = $derived($artworkColorScope === 'app' || $artworkColorScope === 'player');
 	const glassApp = $derived($artworkColorScope === 'frosted-app');

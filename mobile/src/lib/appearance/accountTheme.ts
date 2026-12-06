@@ -19,10 +19,15 @@ type Appearance = components['schemas']['MyAppearance'] & {
 	track_popularity_flames?: TrackPopularityFlames;
 };
 const endpoint = '/api/v3/me/appearance';
+export function readAccountAppearance(session: Session, signal?: AbortSignal) {
+	return getJson<Appearance>(session, endpoint, signal);
+}
+export type ThemeCopy = 'custom' | 'profile';
 type AccountTheme = {
 	session: Session;
 	selection: Selection;
 	custom: Theme | null;
+	profile: Theme | null;
 	ready: boolean;
 	appearance?: Appearance;
 	error: string;
@@ -61,7 +66,7 @@ export async function refreshAccountTheme() {
 	if (!account || account.saving) return;
 	const call = ++revision;
 	try {
-		const appearance = await getJson<Appearance>(account.session, endpoint);
+		const appearance = await readAccountAppearance(account.session);
 		if (revision === call && current) publish({ ...current, appearance, error: '' });
 	} catch (cause) {
 		if (revision === call && current) publish({ ...current, error: present(cause) });
@@ -75,7 +80,17 @@ export function watchAccountTheme(session: Session | null) {
 	const epoch = ++revision;
 	const custom = savedCustom();
 	publish(
-		session ? { session, selection: device, custom, ready: false, error: '', saving: false } : null
+		session
+			? {
+					session,
+					selection: device,
+					custom,
+					profile: null,
+					ready: false,
+					error: '',
+					saving: false
+				}
+			: null
 	);
 	if (!session) return;
 	void accountId(session)
@@ -84,6 +99,7 @@ export function watchAccountTheme(session: Session | null) {
 			key = 'dn.mobile.account-theme.' + JSON.stringify([session.serverUrl, owner]);
 			let selection = device;
 			let localCustom = custom;
+			let profile: Theme | null = null;
 			try {
 				const stored = localStorage.getItem(key);
 				const cached = localStorage.getItem(key + '.last');
@@ -95,11 +111,13 @@ export function watchAccountTheme(session: Session | null) {
 						: (readSelection(localStorage.getItem(key + '.device')) ?? device);
 				const storedCustom = localStorage.getItem(key + '.custom');
 				if (storedCustom) localCustom = readTheme(storedCustom);
+				const storedProfile = localStorage.getItem(key + '.profile');
+				if (storedProfile) profile = readTheme(storedProfile);
 				if (followed && isMode(cached)) rememberDeviceTheme(selection);
 			} catch {
 				// Use the available local palette when browser storage is unavailable or invalid.
 			}
-			publish({ ...current, selection, custom: localCustom, ready: true });
+			publish({ ...current, selection, custom: localCustom, profile, ready: true });
 			applyTheme(selection);
 			void refreshAccountTheme();
 		})
@@ -136,11 +154,14 @@ export async function choosePopularityFlames(mode: string) {
 	}
 }
 
-export function chooseDeviceTheme(selection: Selection, imported = false) {
+export function chooseDeviceTheme(selection: Selection, copy?: ThemeCopy) {
 	if (!current?.ready || !key) return;
+	const next = { ...current, selection };
+	if (copy && selection.mode === 'custom') {
+		localStorage.setItem(key + '.' + copy, JSON.stringify(selection.theme));
+		next[copy] = selection.theme;
+	}
 	rememberDeviceTheme(selection);
-	const custom = imported && selection.mode === 'custom' ? selection.theme : current.custom;
-	if (imported && custom) localStorage.setItem(key + '.custom', JSON.stringify(custom));
 	applyTheme(selection);
-	publish({ ...current, selection, custom });
+	publish(next);
 }

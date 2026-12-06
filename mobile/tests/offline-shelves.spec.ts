@@ -233,8 +233,8 @@ test('offline custom shelves honor exact geometry and membership, play local mus
 	await shelf('Top picks for you').scrollIntoViewIfNeeded();
 	await expect(shelf('Top picks for you')).toContainText('Connect to DroppedNeedle');
 	await button(page, 'Library').click();
-	await button(page, 'Show shelf view').click();
-	await shelf('Albums').getByRole('button', { name: 'Neon', exact: true }).click();
+	await button(page, 'Browse Albums').click();
+	await page.getByRole('button', { name: /^Neon/ }).click();
 	await expect(page.getByRole('heading', { name: 'Neon', exact: true })).toBeVisible();
 	expect(network.blocked).toEqual([]);
 	network.setOffline(false);
@@ -242,9 +242,10 @@ test('offline custom shelves honor exact geometry and membership, play local mus
 	await seedOfflineMusic(page, server, 'listener', false, songs);
 	await expect(button(page, 'Play Glow')).toBeVisible();
 	expect(network.requests.length).toBe(before);
+	await page.keyboard.press('Escape');
 	await button(page, 'Back to Library').click();
+	await expect(button(page, 'Browse Albums')).toBeVisible();
 	await expect(page.getByText('Music on this device')).toHaveCount(0);
-	await expect(shelf('Favorite albums').getByText('Island', { exact: true })).toBeVisible();
 });
 
 test('Library genres is opt-in, reuses the local genre directory and opens the paged DN genre directly', async ({
@@ -256,7 +257,6 @@ test('Library genres is opt-in, reuses the local genre directory and opens the p
 	await seedOfflineMusic(page, server, 'listener', false, [songs[0]]);
 	await expect(button(page, 'Browse Library genres')).toHaveCount(0);
 	await button(page, 'Library').click();
-	await button(page, 'Show shelf view').click();
 	await expect(button(page, 'Browse Library genres')).toHaveCount(0);
 	expect(network.requests.filter((u) => u.searchParams.get('limit') === '500')).toHaveLength(0);
 	await button(page, 'Settings').click();

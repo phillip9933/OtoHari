@@ -172,6 +172,7 @@
 	"Jellyfin password": "Contraseña de Jellyfin",
 	"Jellyfin username": "Usuario de Jellyfin",
 	"Keep download": "Conservar la descarga",
+	"Keep screen on": "Mantener la pantalla encendida",
 	"Label": "Etiqueta",
 	"Language": "Idioma",
 	"Last played": "Última reproducción",
@@ -650,5 +651,12 @@
 	"This playlist changed. Reopen it before saving your edits.": "Esta lista ha cambiado. Vuelve a abrirla antes de guardar.",
 	"Save as smart playlist": "Guardar como lista inteligente",
 	"Sync with DroppedNeedle": "Sincronizar con DroppedNeedle",
-	"Keep on this device": "Mantener en este dispositivo"
+	"Keep on this device": "Mantener en este dispositivo",
+	"Import from DN profile": "Importar del perfil de DN",
+	"DN profile theme": "Tema del perfil de DN",
+	"Importing theme…": "Importando tema…",
+	"Your DN profile has no custom styling OtoHari can import.": "Tu perfil de DN no tiene estilos personalizados que OtoHari pueda importar.",
+	"Choose a theme in your DN profile first.": "Primero, elige un tema en tu perfil de DN.",
+	"Could not import your DN theme.": "No se pudo importar tu tema de DN.",
+	"Choose artists or albums to make a fresh mix of songs from your DN library.": "Elige artistas o álbumes para crear una mezcla nueva con canciones de tu biblioteca de DN."
 }
