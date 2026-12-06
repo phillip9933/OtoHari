@@ -677,10 +677,22 @@ test('Android keeps source, quality and read-ahead independent and requires a re
 	await switchSettingsPage(page, 'Download preferences');
 	await chooseOption(page.getByRole('combobox', { name: 'File format' }), 'opus');
 	await chooseOption(page.getByRole('combobox', { name: 'Download bitrate' }), '96');
-	await page.getByRole('button', { name: 'Keep a collection offline' }).click();
-	await chooseOption(page.getByRole('combobox', { name: 'Collection type' }), 'artist');
-	await page.getByRole('searchbox', { name: 'Find an artist' }).fill('Nor');
-	await page.getByRole('button', { name: 'Keep North offline', exact: true }).click();
+	const open = page.getByRole('button', { name: 'Keep a collection offline' });
+	const sheet = page.getByRole('dialog', { name: 'Keep a collection offline' });
+	const draft = () => sheet.getByRole('button', { name: 'North', exact: true });
+	await open.click();
+	await expect(sheet.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+	await chooseOption(sheet.getByRole('combobox', { name: 'Collection type' }), 'artist');
+	await sheet.getByRole('searchbox', { name: 'Find an artist' }).fill('Nor');
+	await draft().click();
+	await expect(draft()).toHaveAttribute('aria-pressed', 'true');
+	await expect(page.getByRole('button', { name: 'Stop keeping North offline' })).toHaveCount(0);
+	await sheet.getByRole('button', { name: 'Cancel', exact: true }).click();
+	await expect(sheet).toHaveCount(0);
+	await open.click();
+	await sheet.getByRole('searchbox', { name: 'Find an artist' }).fill('Nor');
+	await draft().click();
+	await sheet.getByRole('button', { name: 'Save', exact: true }).click();
 	await expect(page.getByRole('button', { name: 'Stop keeping North offline' })).toBeVisible();
 	const stored = await page.evaluate(() =>
 		JSON.parse(sessionStorage.getItem('offlineFixtureOptions') || '{}')

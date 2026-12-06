@@ -521,6 +521,7 @@
 
 	label {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: 0.45rem;
 		margin-block: 1rem;
 	}
@@ -542,6 +543,7 @@
 	li {
 		padding: 0.65rem 0.1rem;
 		border-bottom: 1px solid var(--line);
+		overflow-wrap: anywhere;
 	}
 	li span {
 		display: inline-block;

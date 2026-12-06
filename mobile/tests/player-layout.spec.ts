@@ -490,7 +490,7 @@ test('the queue editor restores the album order and saves similar music for the 
 	await expect(rows.nth(1)).toContainText('Day Train');
 	await expect(rows.nth(2)).toContainText('Late Train');
 	await page.getByRole('button', { name: 'Edit queue', exact: true }).click();
-	const autoplay = page.getByRole('checkbox', { name: 'Autoplay when the queue ends' });
+	const autoplay = page.getByRole('switch', { name: 'Autoplay when the queue ends' });
 	await expect(autoplay).not.toBeChecked();
 	await autoplay.check();
 	await expect(autoplay).toBeChecked();
@@ -2979,7 +2979,7 @@ for (const [style, label, finish] of [
 				await expect(page.locator('[data-part=sample-player] img.glass-cover')).toBeVisible();
 				await chooseOption(background, 'walnut');
 				await expect(page.locator('[data-part=sample-player] img.glass-cover')).toHaveCount(0);
-				await page.getByRole('checkbox', { name: 'Artwork behind controls' }).check();
+				await page.getByRole('switch', { name: 'Artwork behind controls' }).check();
 				await openItemGroup(page, 'Grid placement');
 				await page.getByLabel('Height in cells').fill('25');
 				await page.getByLabel('Height in cells').press('Tab');

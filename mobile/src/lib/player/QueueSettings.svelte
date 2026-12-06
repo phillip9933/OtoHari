@@ -30,6 +30,7 @@
 	<label>
 		<input
 			type="checkbox"
+			role="switch"
 			checked={enabled ?? false}
 			disabled={busy || enabled === undefined}
 			aria-describedby="queue-autoplay-help"

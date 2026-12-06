@@ -1,17 +1,14 @@
 import type { components } from '../../../../frontend/src/lib/api/v3/openapi';
-import { getJson, putJson, type Session } from '../connection';
-import { forgetDiscoveryPage } from '../catalog/discoveryWidgets';
+import { getJson, type Session } from '../connection';
 import { available, hasDeviceVisibility, inheritVisibility, yearReviewWidget } from './layout';
 import {
 	knownStockDiscover,
 	rememberDiscoverVersion,
 	stockDiscover
 } from '../catalog/discoverVersion';
-import { tr } from '../i18n';
 
 type Schema = components['schemas'];
 export type SectionPrefs = Schema['SectionPrefsResponse'];
-export type SectionPage = Schema['SectionPage'];
 const endpoint = '/api/v3/me/section-prefs';
 
 // Only map the same section on the same page. A Discover shelf pinned to Home
@@ -52,32 +49,4 @@ export async function prepareBoardLayout(
 		inheritVisibility(session.serverUrl, user, page, hidden);
 	}
 	return stock;
-}
-
-export async function saveVisibility(
-	session: Session,
-	page: SectionPage,
-	changes: Record<string, boolean>
-) {
-	// PUT replaces one page. Re-read it to preserve other clients' intervening edits,
-	// including unknown registry entries and service-gated preferences.
-	const latest = await getVisibility(session);
-	const current = latest.pages[page];
-	if (
-		!current ||
-		Object.keys(changes).some((key) => !current.some((row) => row.key === key && row.available))
-	)
-		throw Error(
-			tr(
-				'Some sections changed on DroppedNeedle. Reopen this editor to review them.',
-				'DroppedNeedleのセクションが変更されました。開き直して確認してください。'
-			)
-		);
-	const saved = await putJson<SectionPrefs>(session, endpoint, {
-		page,
-		sections: current.map((row) => ({ key: row.key, enabled: changes[row.key] ?? row.enabled }))
-	} satisfies Schema['SectionPrefsUpdate']);
-	const merged = { pages: { ...latest.pages, ...saved.pages } };
-	forgetDiscoveryPage(session);
-	return merged;
 }

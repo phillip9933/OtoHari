@@ -222,7 +222,7 @@ test('album display follows the listener into an artist’s releases, release fi
 		).toBe(columns);
 	}
 	await chooseOption(page.getByLabel('Grid columns'), '5');
-	await page.getByRole('checkbox', { name: 'Compact rows' }).check();
+	await page.getByRole('switch', { name: 'Compact rows' }).check();
 	const compactGap = await results.evaluate((list) => getComputedStyle(list).rowGap);
 	await b('Back to Library').tap();
 	await b('Browse Artists').tap();
@@ -280,13 +280,13 @@ test('Library layout settings update the open collection, preserve its sorting a
 	};
 	let details = await edit();
 	await chooseOption(details.getByLabel('Grid columns'), '4');
-	await details.getByRole('checkbox', { name: 'Compact rows' }).check();
+	await details.getByRole('switch', { name: 'Compact rows' }).check();
 	await b('Cancel').tap();
 	await b('Back').tap();
 	await expect(result).toHaveAttribute('data-columns', '2');
 	details = await edit();
 	await chooseOption(details.getByLabel('Grid columns'), '4');
-	await details.getByRole('checkbox', { name: 'Compact rows' }).check();
+	await details.getByRole('switch', { name: 'Compact rows' }).check();
 	await chooseOption(details.getByLabel('Library page'), 'Artists');
 	await chooseOption(details.getByLabel('Grid columns'), '1');
 	await page.evaluate(() => {
@@ -314,7 +314,7 @@ test('Library layout settings update the open collection, preserve its sorting a
 	await expect(result).toHaveAttribute('data-columns', '4');
 	await b('Collection options').tap();
 	await expect(page.getByLabel('Grid columns')).toHaveAttribute('data-value', '4');
-	await expect(page.getByRole('checkbox', { name: 'Compact rows' })).toBeChecked();
+	await expect(page.getByRole('switch', { name: 'Compact rows' })).toBeChecked();
 	await b('Back to Library').tap();
 	await b('Browse Artists').tap();
 	await expect(result).toHaveAttribute('data-columns', '1');
@@ -598,7 +598,7 @@ test('all five categories keep their own one-to-six-column grid and compact spac
 		results = page.locator('[data-part=category-items]:visible');
 	const display = page.getByRole('combobox', { name: 'Display', exact: true });
 	const columns = page.getByLabel('Grid columns');
-	const compact = page.getByRole('checkbox', { name: 'Compact rows' });
+	const compact = page.getByRole('switch', { name: 'Compact rows' });
 	const sizes = () =>
 		results.evaluate((el) => {
 			const css = getComputedStyle(el),

@@ -181,6 +181,7 @@
 		<label
 			><input
 				type="checkbox"
+				role="switch"
 				checked={snapshot.automaticChecks}
 				disabled={working}
 				onchange={(event) => {
@@ -192,6 +193,7 @@
 		<label
 			><input
 				type="checkbox"
+				role="switch"
 				checked={snapshot.wifiDownload}
 				disabled={working}
 				onchange={(event) => {

@@ -169,7 +169,7 @@
 	background: var(--dn-action);
 	color: var(--dn-action-content);
 }
-.settings-content input[type='checkbox'] {
+.settings-content input[type='checkbox']:not([role='switch']) {
 	width: 1.1rem;
 	height: 1.1rem;
 	margin: 0;
@@ -187,11 +187,17 @@
 	gap: 0.35rem;
 	min-inline-size: 0;
 }
-.settings-panel > label:has(> input[type='checkbox']) {
+.settings-panel > label:has(> input[type='checkbox']),
+.settings-content label:has(> input[role='switch']) {
 	display: flex;
 	align-items: center;
 	gap: 0.65rem;
 	min-height: 44px;
+}
+
+.settings-content label > input[role='switch'] {
+	order: 1;
+	margin-inline-start: auto;
 }
 
 html[data-material='solid']

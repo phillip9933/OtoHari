@@ -7,6 +7,7 @@ import { silentWav } from './fixtures/silentWav';
 test('an opted-in phone accepts a paused queue then sends its live position to a peer', async ({
 	page
 }) => {
+	test.fixme(true, 'Player handoff stays hidden until the protocol ships in upstream DN.');
 	type Schema = components['schemas'];
 	const server = 'https://library.example/dn',
 		remote = crypto.randomUUID(),
@@ -98,4 +99,38 @@ test('an opted-in phone accepts a paused queue then sends its live position to a
 	expect(sent?.position_ms).toBeCloseTo(14500, -1);
 	expect(sent?.playing).toBe(false);
 	expect(JSON.stringify(sent)).not.toMatch(/phone-session|https:|streamUrl/);
+});
+
+test('a previously opted-in phone hides handoff and makes no device-control requests', async ({
+	page
+}) => {
+	const server = 'https://library.example/dn';
+	const requests: string[] = [];
+	await page.addInitScript(
+		(url) =>
+			localStorage.setItem(
+				'dn.device-control.v1.' + JSON.stringify([url, 'listener']),
+				JSON.stringify({ enabled: true, name: 'Fixture phone' })
+			),
+		server
+	);
+	await page.route(server + '/api/v3/**', async (route) => {
+		const path = new URL(route.request().url()).pathname.replace('/dn/api/v3', '');
+		const json = (value: unknown) => route.fulfill({ json: value });
+		if (path === '/auth/providers') return json({ local: true, oidc: false });
+		if (path === '/auth/login') return json({ token: 'phone-session' });
+		if (path === '/me') return json({ id: 'listener', display_name: 'Listener', role: 'user' });
+		if (path.startsWith('/playback/devices/')) {
+			requests.push(path);
+			return route.fulfill({ status: 404 });
+		}
+		if (await emptyBoardRead(route)) return;
+		throw Error('Unexpected DN operation ' + path);
+	});
+	await localSignIn(page, server);
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	await expect(page.getByRole('button', { name: 'Player handoff' })).toHaveCount(0);
+	await page.getByRole('searchbox', { name: 'Search settings' }).fill('handoff');
+	await expect(page.getByText('No matching settings.')).toBeVisible();
+	expect(requests).toEqual([]);
 });

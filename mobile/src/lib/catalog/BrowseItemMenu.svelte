@@ -52,8 +52,11 @@
 		<button onclick={() => onopen(row)}
 			>{tr('Open ' + singular[category], uiText(category) + 'を開く')}</button
 		>
-		<button onclick={() => action('play', row)}>{uiText('Play')}</button><button
-			onclick={() => action('shuffle', row)}>{uiText('Shuffle')}</button
+		<button onclick={() => action('play', row)}
+			>{uiText(category === 'Artists' ? 'Play all' : 'Play')}</button
+		>
+		<button onclick={() => action('shuffle', row)}
+			>{uiText(category === 'Artists' ? 'Shuffle all' : 'Shuffle')}</button
 		>
 		<button onclick={() => action('next', row)}>{uiText('Play next')}</button>
 		{#if supportsUpNext}<button onclick={() => action('upNext', row)}

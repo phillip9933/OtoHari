@@ -20,13 +20,11 @@ const pages = {
 	fades: [playback, 'Track fades'],
 	sound: [playback, 'Sound'],
 	outputs: [playback, 'Cast and audio output'],
-	handoff: [playback, 'Player handoff'],
 	offline: [downloads, 'Offline mode and playback cache'],
 	downloads: [downloads, 'Download preferences'],
 	storage: [downloads, 'Device storage'],
 	stats: ['Library', 'Library statistics'],
 	account: ['Account', 'Account on DroppedNeedle'],
-	content: ['Account', 'Account-wide content visibility'],
 	history: ['Account', 'Offline listening history'],
 	language: ['App', 'App language'],
 	updates: ['App', 'App updates'],
@@ -66,17 +64,15 @@ type Entry = Target & {
 };
 
 const keywords: Partial<Record<Page, string>> = {
-	home: 'pins pin to home sections shelves recap annual review ホーム ピン 振り返り',
+	home: 'content visibility pins pin to home sections shelves recap annual review ホーム ピン 振り返り',
 	library: 'filters sections shelves フィルター',
 	discover: 'sections shelves 表示',
 	player:
 		'now playing style retro cassette tape deck turntable vinyl record rotary knobs haptic feedback faceplate カセット レコード つまみ composer grid buttons artwork rows columns lyrics portrait landscape tablet wide queue panel 歌詞 ボタン 配置 縦長 横長 タブレット ワイド キュー',
 	mini: 'cover progress previous next secondary text ミニプレーヤー',
 	themes: 'colors palette dark light midnight custom CSS テーマ 配色',
-	handoff: 'remote control device transfer 引き継ぎ',
 	account:
 		'profile username sessions devices connected services email scrobble last.fm listenbrainz import discover history privacy forget プロフィール 履歴 プライバシー 取り込み',
-	content: 'home discover web sidebar sections サイドバー',
 	tools: 'browser web tools administration ウェブ',
 	stats: 'statistics totals library 統計',
 	diagnostics: 'server workload jobs limits サーバー 診断',
@@ -103,7 +99,6 @@ const formerNames: Partial<Record<Page, string>> = {
 	offline: 'Offline and cache',
 	downloads: 'Offline and cache',
 	storage: 'Offline and cache',
-	content: 'Content preferences',
 	tools: 'Web tools'
 };
 const controls: Entry[] = [
@@ -361,7 +356,6 @@ function available(entry: Entry, access: Access) {
 	if (
 		(entry.accountOnly ||
 			page === 'mini' ||
-			page === 'handoff' ||
 			page === 'history' ||
 			page === 'troubleshooting') &&
 		!access.account
@@ -371,7 +365,7 @@ function available(entry: Entry, access: Access) {
 		return false;
 	if (page === 'updates' && (!access.android || playBuild)) return false;
 	if (page === 'outputs' && !access.android && !access.ios) return false;
-	if (access.ios && (page === 'handoff' || page === 'sound' || page === 'queue')) return false;
+	if (access.ios && (page === 'sound' || page === 'queue')) return false;
 	return true;
 }
 

@@ -202,6 +202,7 @@
 						<label class="check">
 							<input
 								type="checkbox"
+								role="switch"
 								checked={!item.hidden}
 								onchange={(event) => (item.hidden = !event.currentTarget.checked)}
 							/>
@@ -212,7 +213,7 @@
 								>{uiText('Edit filters')}</button
 							>{/if}
 						<label class="check"
-							><input type="checkbox" bind:checked={item.preview} />{uiText(
+							><input type="checkbox" role="switch" bind:checked={item.preview} />{uiText(
 								'Show a preview'
 							)}</label
 						>

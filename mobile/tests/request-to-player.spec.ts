@@ -1,6 +1,6 @@
 import { localSignIn } from './fixtures/localSignIn';
 import { silentWav } from './fixtures/silentWav';
-import { chooseOption } from './fixtures/inlineChoice';
+import { choiceList, chooseOption } from './fixtures/inlineChoice';
 import { emptyBoardRead } from './fixtures/emptyBoardRead';
 import { test, expect } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
@@ -334,6 +334,8 @@ test('the requested edition arrives and both local tracks play in disc order', a
 
 test('an unowned album without edition metadata previews its provider tracks in order', async ({page}) => {
 	const clip = 'https://preview.example/second.wav';
+	const longTitle = 'UninterruptedTitle'.repeat(12);
+	await page.setViewportSize({ width: 320, height: 600 });
 	let clipReads = 0;
 	await page.route(clip, route => {
 		expect(route.request().headers().authorization).toBeUndefined();
@@ -350,7 +352,7 @@ test('an unowned album without edition metadata previews its provider tracks in 
 		if (path === 'library/albums/match/' + group) return json({items:[],total:0});
 		if (path === 'albums/' + group + '/editions') return json({items:[]});
 		if (path === 'discover/album-preview') return json({tracks:[
-			{title:'First sample',artist_name:artist,position:1,preview_url:'https://preview.example/first.wav'},
+			{title:longTitle,artist_name:artist,position:1,preview_url:'https://preview.example/first.wav'},
 			{title:'Second sample',artist_name:artist,position:2,preview_url:clip}
 		]});
 		if (await emptyBoardRead(route)) return;
@@ -362,6 +364,7 @@ test('an unowned album without edition metadata previews its provider tracks in 
 	await page.getByRole('button',{name:album + ' ' + artist}).click();
 	const previews = page.getByRole('region',{name:'Track previews'});
 	await expect(previews.getByRole('button')).toHaveCount(2);
+	expect(await page.locator('main').evaluate((main) => main.scrollWidth - main.clientWidth)).toBe(0);
 	expect(clipReads).toBe(0);
 	await previews.getByRole('button',{name:'Preview track · Second sample'}).click();
 	const dialog = page.getByRole('dialog',{name:'Preview track'});
@@ -374,6 +377,8 @@ test('an unowned edition shows album standout flames and still opens when counts
 	page
 }) => {
 	const deluxe = 'df85ba6f-a9b4-4264-ba07-59c49eaa7fcd';
+	const longTitle = 'UninterruptedTitle'.repeat(12);
+	await page.setViewportSize({ width: 320, height: 600 });
 	const recordings = [1, 2, 3, 4].map((n) => '37000000-0000-0000-0000-00000000000' + n);
 	const requests: string[][] = [];
 	await page.route(api + '/**', async (route) => {
@@ -394,7 +399,7 @@ test('an unowned edition shows album standout flames and still opens when counts
 			return json({
 				items: [
 					{ release_mbid: release, title: 'Original' },
-					{ release_mbid: deluxe, title: 'Deluxe' }
+					{ release_mbid: deluxe, title: 'Deluxe ' + longTitle }
 				]
 			});
 		if (path.endsWith('/tracks') && path.includes('/editions/')) {
@@ -404,7 +409,7 @@ test('an unowned edition shows album standout flames and still opens when counts
 					disc_number: 1,
 					position: i + 1,
 					recording_id: id,
-					title: (original ? 'Original ' : 'Deluxe ') + (i + 1)
+					title: i === 1 ? longTitle : (original ? 'Original ' : 'Deluxe ') + (i + 1)
 				}))
 			});
 		}
@@ -425,9 +430,39 @@ test('an unowned edition shows album standout flames and still opens when counts
 	await page.getByRole('button', { name: album + ' ' + artist }).click();
 	const first = page.getByRole('listitem').filter({ hasText: 'Original 1' });
 	await expect(first.getByRole('img', { name: 'Album standout' })).toBeVisible();
-	await chooseOption(page.getByRole('combobox', { name: 'Edition' }), deluxe);
+	const main = page.locator('main');
+	expect(await main.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+	const scroll = await main.evaluate((el) => {
+		el.scrollTo({ left: el.scrollWidth, top: el.scrollHeight, behavior: 'instant' });
+		return { left: el.scrollLeft, top: el.scrollTop };
+	});
+	expect(scroll.left).toBe(0);
+	expect(scroll.top).toBeGreaterThan(0);
+	const picker = page.getByRole('combobox', { name: 'Edition' });
+	const menu = await choiceList(picker);
+	const bounds = (await menu.boundingBox())!;
+	const touch = await page.context().newCDPSession(page);
+	try {
+		const x = bounds.x + bounds.width * 0.8;
+		const y = bounds.y + bounds.height / 2;
+		await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+		for (let step = 1; step <= 8; step++) {
+			await touch.send('Input.dispatchTouchEvent', {
+				type: 'touchMove',
+				touchPoints: [{ x: x - (bounds.width * 0.6 * step) / 8, y }]
+			});
+		}
+		await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+	} finally {
+		await touch.detach();
+	}
+	await expect(menu).toBeVisible();
+	expect(await main.evaluate((el) => el.scrollLeft)).toBe(0);
+	expect(await menu.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+	await chooseOption(picker, deluxe);
 	const next = page.getByRole('listitem').filter({ hasText: 'Deluxe 1' });
 	await expect(next.getByRole('button', { name: 'Request song Deluxe 1' })).toBeVisible();
+	expect(await main.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
 	await expect.poll(() => requests).toEqual([recordings.slice(0, 2), recordings.slice(2)]);
 	await expect(page.locator('li [data-popularity]')).toHaveCount(0);
 });

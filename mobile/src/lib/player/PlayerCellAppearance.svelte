@@ -133,7 +133,7 @@
 				</InlineChoice>
 			</label>
 			<label class="check">
-				<input type="checkbox" checked={field.artworkBehind ?? false}
+				<input type="checkbox" role="switch" checked={field.artworkBehind ?? false}
 					onchange={(e) => {
 						const input = e.currentTarget;
 						change({ artworkBehind: input.checked });
@@ -181,7 +181,7 @@
 							</select>
 						</InlineChoice>
 					</label>
-					<label class="check"><input type="checkbox" checked={field.spinArtwork ?? true}
+					<label class="check"><input type="checkbox" role="switch" checked={field.spinArtwork ?? true}
 						onchange={(e) => change({ spinArtwork: e.currentTarget.checked })} />
 						{tr('Spin artwork with record', 'レコードと一緒に回転')}
 					</label>
@@ -419,6 +419,7 @@
 					class="check"
 					><input
 						type="checkbox"
+						role="switch"
 						checked={field[property] ?? property !== 'showRemaining'}
 						onchange={(e) => change({ [property]: e.currentTarget.checked })}
 					/>{uiText(label)}</label
@@ -498,6 +499,7 @@
 			<label class="check"
 				><input
 					type="checkbox"
+					role="switch"
 					checked={!!field.reserveLines}
 					disabled={!field.maxLines}
 					onchange={(e) => change({ reserveLines: e.currentTarget.checked })}
@@ -607,20 +609,8 @@
 		align-self: end;
 		min-height: 44px;
 	}
-	.styles .check input {
-		width: 1.15rem;
-		flex: none;
-	}
 	.styles.label-settings { grid-template-columns: 1fr; overflow-anchor: none; }
 	.styles .visibility { align-self: start; }
-	.visibility input[role=switch] {
-		appearance: none; width: 2.45rem; height: 1.45rem; border-radius: 1rem; padding: 0;
-		border: 1px solid var(--line); background: var(--surface); position: relative;
-	}
-	.visibility input::after { content: ''; position: absolute; left: .15rem; top: .15rem;
-		width: 1rem; height: 1rem; background: var(--muted); border-radius: 50%; }
-	.visibility input:checked { background: var(--accent); }
-	.visibility input:checked::after { transform: translateX(1rem); background: var(--bg); }
 	.palette { min-width: 0; margin: 0; border: 1px solid var(--line); border-radius: .75rem; padding: .6rem; }
 	.swatches { display: flex; gap: .3rem; flex-wrap: wrap; margin-block: .3rem .6rem; }
 	.swatches button { min-width: 2rem; min-height: 2rem; border-radius: .5rem; border: 1px solid var(--line); }

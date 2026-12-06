@@ -111,8 +111,8 @@
 		onclose={close}
 	>
 		<div class="menu-actions">
-			{#if !radioFirst}{@render radio(false)}{/if}
 			{#if moreActions}{@render moreActions(close)}{/if}
+			{#if !radioFirst}{@render radio(false)}{/if}
 			<HomePinButton
 				{session}
 				pin={pinnedTarget}

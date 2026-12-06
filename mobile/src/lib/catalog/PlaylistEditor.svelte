@@ -472,7 +472,7 @@
 							>{tr('Choose 1 to 10,000 tracks.', '1〜10,000曲の範囲で指定してください。')}</small
 						>{/if}{/if}
 				{#if dnAvailable && (canShare || sync)}
-					<label class="sync"><input type="checkbox" bind:checked={sync} />{uiText('Sync with DroppedNeedle')}</label>
+					<label class="sync"><input type="checkbox" role="switch" bind:checked={sync} />{uiText('Sync with DroppedNeedle')}</label>
 					{#if sync && canShare && initial}<small>{uiText('Creates a shared copy. The original stays on this device.')}</small>
 					{:else if sync && canShare}<small>{uiText('Private to your account. Changes appear on the web and your other devices.')}</small>{/if}
 				{/if}

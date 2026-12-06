@@ -57,66 +57,70 @@
 	const full = $derived({ ...display, limit: Infinity });
 </script>
 
-{#each Array.from({ length: rowCount }, (_, i) => i) as row (row)}
-	{@const stationsInRow = stations.slice(row * columns, (row + 1) * columns)}
-	{@const current = stationsInRow.find((s) => key(s) === selected)}
-	<div class="preview-items station-row">
-		{#each stationsInRow as station (key(station))}
-			<button
-				class="station"
-				class:chosen={selected === key(station)}
-				aria-expanded={selected === key(station)}
-				aria-controls={current === station ? instance + '-contents' : undefined}
-				onclick={() => (selected = selected === key(station) ? '' : key(station))}
-			>
-				<Radio size={20} aria-hidden="true" /><strong
-					>{station.title.replace(/^Radio:\s*/i, '') || uiText('Radio stations')}</strong
-				><ChevronDown size={16} aria-hidden="true" />
-			</button>
-		{/each}
-	</div>
-	{#if current}
-		<section class="station-body" id={instance + '-contents'} aria-label={current.title}>
-			{#if current.radio}<div class="actions">
-					<LibraryRadio
-						{session}
-						seedType={current.radio.kind}
-						seedId={current.radio.id}
-						seedTitle={current.title}
-						{onplay}
-					/>
-				</div>{/if}
-			{#if current.note}<p>{current.note}</p>{/if}
-			{#each groups as [field, heading] (field)}
-				{#if current[field].length}
-					<h3>
-						{heading === 'Other recommendations'
-							? tr('Other recommendations', 'その他のおすすめ')
-							: uiText(heading)}
-					</h3>
-					<DiscoveryPreview
-						{active}
-						{session}
-						display={full}
-						data={{ shelves: [content(current, field)] }}
-						{onopen}
-						{onartist}
-						{onplay}
-						{onplaysong}
-						{ongenre}
-					/>
-				{/if}
+<div class="station-list">
+	{#each Array.from({ length: rowCount }, (_, i) => i) as row (row)}
+		{@const stationsInRow = stations.slice(row * columns, (row + 1) * columns)}
+		{@const current = stationsInRow.find((s) => key(s) === selected)}
+		<div class="preview-items station-row">
+			{#each stationsInRow as station (key(station))}
+				<button
+					class="station"
+					class:chosen={selected === key(station)}
+					aria-expanded={selected === key(station)}
+					aria-controls={current === station ? instance + '-contents' : undefined}
+					onclick={() => (selected = selected === key(station) ? '' : key(station))}
+				>
+					<Radio size={20} aria-hidden="true" /><strong
+						>{station.title.replace(/^Radio:\s*/i, '') || uiText('Radio stations')}</strong
+					><ChevronDown size={16} aria-hidden="true" />
+				</button>
 			{/each}
-		</section>
-	{/if}
-{/each}
+		</div>
+		{#if current}
+			<section class="station-body" id={instance + '-contents'} aria-label={current.title}>
+				{#if current.radio}<div class="actions">
+						<LibraryRadio
+							{session}
+							seedType={current.radio.kind}
+							seedId={current.radio.id}
+							seedTitle={current.title}
+							{onplay}
+						/>
+					</div>{/if}
+				{#if current.note}<p>{current.note}</p>{/if}
+				{#each groups as [field, heading] (field)}
+					{#if current[field].length}
+						<h3>
+							{heading === 'Other recommendations'
+								? tr('Other recommendations', 'その他のおすすめ')
+								: uiText(heading)}
+						</h3>
+						<DiscoveryPreview
+							{active}
+							{session}
+							display={full}
+							data={{ shelves: [content(current, field)] }}
+							{onopen}
+							{onartist}
+							{onplay}
+							{onplaysong}
+							{ongenre}
+						/>
+					{/if}
+				{/each}
+			</section>
+		{/if}
+	{/each}
+</div>
 
 <style>
+	.station-list {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: var(--preview-gap);
+	}
 	.station-row {
 		container-type: inline-size;
-	}
-	.station-row + .station-row {
-		margin-top: var(--preview-gap);
 	}
 	.station {
 		container-type: inline-size;
@@ -151,7 +155,6 @@
 		transform: rotate(180deg);
 	}
 	.station-body {
-		margin-block: 0.35rem var(--gap);
 		padding-inline-start: var(--preview-padding);
 		border-inline-start: 2px solid var(--line);
 	}

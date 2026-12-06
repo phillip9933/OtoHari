@@ -34,7 +34,7 @@ test('settings search opens the named control and reveals sign out without chang
 		settingsGroup('Downloads & storage').getByRole('button', { name: 'Device storage' })
 	).toBeVisible();
 	await expect(
-		settingsGroup('Account').getByRole('button', { name: 'Account-wide content visibility' })
+		settingsGroup('Account').getByRole('button', { name: 'Account on DroppedNeedle' })
 	).toBeVisible();
 	await expect(
 		settingsGroup('Library').getByRole('button', { name: 'Library statistics' })

@@ -75,7 +75,7 @@ test('browse a library artist, open their album and keep a favorite across views
 	await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 	await page.getByRole('button', { name: 'Library', exact: true }).click();
 	await page.getByRole('button', { name: 'Browse Artists', exact: true }).click({ timeout: 2500 });
-	await page.getByRole('button', { name: /Night Train/ }).click();
+	await page.getByRole('button', { name: 'Night Train', exact: true }).click();
 	const art = page.locator('[data-part=local-artist-detail] [data-part=album-card]');
 	await expect(art).toHaveCount(2);
 	const touch = await touchRange(page);

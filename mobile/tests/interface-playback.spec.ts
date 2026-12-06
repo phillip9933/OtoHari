@@ -372,7 +372,7 @@ test('the Settings shortcuts keep every destination reachable when the dock is e
 	await page.getByRole('button', { name: 'Navigation bar and start screen', exact: true }).click();
 	await page.getByRole('button', { name: 'Floating', exact: true }).click();
 	await page.getByRole('button', { name: 'Move Library earlier' }).click();
-	await page.getByRole('checkbox', { name: 'Discover', exact: true }).uncheck();
+	await page.getByRole('switch', { name: 'Discover', exact: true }).uncheck();
 	await back(page, 'Settings');
 	await back(page, 'Home');
 	const nav = page.getByRole('navigation', { name: 'Music' });
@@ -387,7 +387,7 @@ test('the Settings shortcuts keep every destination reachable when the dock is e
 	await toggle.click();
 	await page.getByRole('button', { name: 'Navigation bar and start screen' }).click();
 	for (const id of ['Library', 'Home', 'Search', 'Requests'])
-		await page.getByRole('checkbox', { name: id, exact: true }).uncheck();
+		await page.getByRole('switch', { name: id, exact: true }).uncheck();
 	await back(page, 'Settings');
 	await back(page, 'Discover');
 	await expect(nav).toHaveCount(0);
@@ -457,9 +457,9 @@ test('the Home header opens Settings at the right and direct dock shortcuts open
 	await expect(page.getByRole('dialog')).toHaveCount(0);
 	await settings(page, 'Navigation bar and start screen');
 	for (const name of ['Discover', 'Requests'])
-		await page.getByRole('checkbox', { name, exact: true }).uncheck();
+		await page.getByRole('switch', { name, exact: true }).uncheck();
 	for (const name of ['Albums', 'Settings'])
-		await page.getByRole('checkbox', { name, exact: true }).check();
+		await page.getByRole('switch', { name, exact: true }).check();
 	await nav.getByRole('button', { name: 'Albums', exact: true }).click();
 	await expect(header.getByRole('heading', { name: 'Albums', exact: true })).toBeVisible();
 	await expect(nav.getByRole('button', { name: 'Albums' })).toHaveAttribute('aria-current', 'page');
@@ -617,7 +617,7 @@ test('DN conversion and local fades apply to playback through the normal album a
 		'data-value',
 		'2000'
 	);
-	await expect(page.getByRole('checkbox', { name: 'Smart fades' })).not.toBeChecked();
+	await expect(page.getByRole('switch', { name: 'Smart fades' })).not.toBeChecked();
 	const fallbacks = page.getByRole('group', { name: 'Fallback fades', exact: true });
 	await expect(fallbacks).toHaveCount(0);
 	await page.evaluate(() => {
@@ -630,10 +630,10 @@ test('DN conversion and local fades apply to playback through the normal album a
 			original.call(this, key, value);
 		};
 	});
-	await page.getByRole('checkbox', { name: 'Smart fades' }).click();
+	await page.getByRole('switch', { name: 'Smart fades' }).click();
 	await expect(page.getByRole('alert')).toContainText('Could not save fades');
-	await expect(page.getByRole('checkbox', { name: 'Smart fades' })).not.toBeChecked();
-	await page.getByRole('checkbox', { name: 'Smart fades' }).check();
+	await expect(page.getByRole('switch', { name: 'Smart fades' })).not.toBeChecked();
+	await page.getByRole('switch', { name: 'Smart fades' }).check();
 	await expect(fallbacks).toBeVisible();
 	const maximum = page.getByRole('combobox', { name: 'Maximum smart fade' });
 	await expect(maximum).toHaveAttribute('data-value', '8000');
@@ -663,10 +663,10 @@ test('DN conversion and local fades apply to playback through the normal album a
 	await back(page, 'Settings');
 	await page.getByRole('button', { name: 'Track fades', exact: true }).click();
 	await expect(page.getByLabel('Fade in', { exact: true })).toHaveAttribute('data-value', '500');
-	await expect(page.getByRole('checkbox', { name: 'Smart fades' })).toBeChecked();
+	await expect(page.getByRole('switch', { name: 'Smart fades' })).toBeChecked();
 	await expect(page.getByLabel('Fade out', { exact: true })).toHaveAttribute('data-value', '4000');
 	await expect(maximum).toHaveAttribute('data-value', '12000');
-	await page.getByRole('checkbox', { name: 'Smart fades' }).uncheck();
+	await page.getByRole('switch', { name: 'Smart fades' }).uncheck();
 	await expect(fallbacks).toHaveCount(0);
 	await expect(maximum).toHaveCount(0);
 	await expect(page.getByLabel('Fade out', { exact: true })).toHaveAttribute('data-value', '4000');

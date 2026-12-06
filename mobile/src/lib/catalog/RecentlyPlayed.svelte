@@ -128,7 +128,7 @@
 	<p role="status">{uiText('Loading recent plays…')}</p>
 {:else if disabled}<p>
 		{uiText(
-			'To see your recent plays, enable Recently Played under Settings → Account-wide content visibility → Home.'
+			'To see your recent plays, enable Recently Played in Home settings on DN web.'
 		)}
 	</p>
 {:else}<p>{uiText('No recent plays available from DroppedNeedle.')}</p>{/if}

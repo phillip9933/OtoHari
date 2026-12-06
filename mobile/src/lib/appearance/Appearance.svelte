@@ -20,7 +20,6 @@
 	import { nativeOffline, offlineSupported, preferredOffline } from '../offline/media';
 	import PlaybackSettings from '../player/PlaybackSettings.svelte';
 	import QueueSettings from '../player/QueueSettings.svelte';
-	import LinkedPlayers from '../../../../frontend/src/lib/features/player/components/LinkedPlayers.svelte';
 	import SoundSettings from '../player/SoundSettings.svelte';
 	import FadeSettings from '../player/FadeSettings.svelte';
 	import DeviceDiagnostics from '../offline/DeviceDiagnostics.svelte';
@@ -57,7 +56,6 @@
 	import ReleaseSettings from './ReleaseSettings.svelte';
 	import WebTools from './WebTools.svelte';
 	import Statistics from './Statistics.svelte';
-	import ServerSections from './ServerSections.svelte';
 	import pkg from '../../../package.json';
 	import playPrivacy from '../../../PRIVACY-PLAY.md?raw';
 	const playPrivacyUrl = 'https://github.com/phillip9933/OtoHari/blob/main/mobile/PRIVACY-PLAY.md';
@@ -364,7 +362,6 @@
 						{@render link('fades', SlidersHorizontal)}
 						{#if supportsPlayerPreferences}{@render link('sound', Volume2)}{/if}
 						<Outputs settingsEntry />
-						{#if session.userId && supportsPlayerPreferences}{@render link('handoff', Disc3)}{/if}
 					</div>
 					{#if offlineSupported}
 						{@render groupHeading('Downloads & storage')}
@@ -380,7 +377,6 @@
 					<div class="settings-list" data-surface="panel">
 						{@render link('account', UserRound)}
 						{#if playBuild}{@render accountDeletionLink()}{/if}
-						{@render link('content', SlidersHorizontal)}
 						{#if nativeOffline && session.userId}{@render link('history', ListMusic)}{/if}
 					</div>
 					<div class="session-info">
@@ -458,7 +454,6 @@
 					/>
 				{:else if page === 'fades' && session}<FadeSettings />
 				{:else if page === 'sound' && session && supportsPlayerPreferences}<SoundSettings />
-				{:else if page === 'handoff' && session}<LinkedPlayers />
 				{:else if page === 'themes'}<ThemeSettings {session} />
 				{:else if page === 'updates' && android && !playBuild}<UpdateSettings
 						snapshot={updateState}
@@ -466,7 +461,6 @@
 						onrefresh={() => updateFeed?.refresh()}
 					/>
 				{:else if page === 'account' && session}<Account {session} />
-				{:else if page === 'content' && session}<ServerSections {session} {admin} />
 				{:else if page === 'tools' && session}<WebTools {session} {admin} />
 				{:else if session && (page === 'stats' || (page === 'diagnostics' && admin))}<Statistics
 						{session}

@@ -33,6 +33,7 @@ test('a local artist links credited songs, paginated guest appearances and the D
 	let favorite = false,
 		useLastFm = false;
 	const read: string[] = [];
+	const playbackPages: string[] = [];
 	await context.route(server + artistPath, (route) =>
 		route.fulfill({ contentType: 'text/html', body: '<title>DN artist</title>' })
 	);
@@ -93,8 +94,15 @@ test('a local artist links credited songs, paginated guest appearances and the D
 			expect(url.searchParams.get('artist_id')).toBe(artistId);
 			read.push('songs');
 			const second = { ...song, id: 'encore', title: 'Encore', recording_mbid: 'second' };
-			if (url.searchParams.get('after')) return json({ items: [second], total: 2 });
-			return json({ items: [song], total: 2, next: 'next' });
+			const after = url.searchParams.get('after');
+			const sort = url.searchParams.get('sort');
+			if (url.searchParams.get('limit') === '200') {
+				expect(url.searchParams.get('order')).toBe('asc');
+				playbackPages.push(sort + ':' + (after ?? 'first'));
+			}
+			const order = sort === 'random' ? [second, song] : [song, second];
+			if (after) return json({ items: [order[1]], total: 2 });
+			return json({ items: [order[0]], total: 2, next: 'next' });
 		}
 		if (path === '/stream/local/guest-song' || path === '/stream/local/encore')
 			return route.fulfill({
@@ -115,6 +123,27 @@ test('a local artist links credited songs, paginated guest appearances and the D
 	await page.getByRole('button', { name: 'Library', exact: true }).click();
 	await page.getByRole('button', { name: 'Browse Artists', exact: true }).click();
 	await page.setViewportSize({ width: 320, height: 700 });
+	const showQueue = page.getByRole('button', { name: 'Show play queue', exact: true });
+	const hideQueue = page.getByRole('button', { name: 'Hide play queue', exact: true });
+	async function verifyPlayback(titles: string[]) {
+		await expect(page.getByRole('heading', { name: titles[0], exact: true })).toBeVisible();
+		await showQueue.click();
+		await expect(page.locator('[data-part="play-queue"] strong')).toHaveText(titles);
+		await hideQueue.click();
+		await minimizePlayer(page);
+	}
+	await page.getByRole('button', { name: 'More options for Guest Artist', exact: true }).click();
+	const rowMenu = page.getByRole('dialog', { name: 'Guest Artist', exact: true });
+	await expect(rowMenu.getByRole('button', { name: 'Shuffle all', exact: true })).toBeVisible();
+	await rowMenu.getByRole('button', { name: 'Play all', exact: true }).click();
+	await verifyPlayback(['After Hours', 'Encore']);
+	expect(playbackPages).toEqual(['album:first', 'album:next']);
+	read.length = 0;
+	await page.getByRole('button', { name: 'Switch to list view', exact: true }).click();
+	await page.getByRole('button', { name: 'More options for Guest Artist', exact: true }).click();
+	await expect(rowMenu.getByRole('button', { name: 'Play all', exact: true })).toBeVisible();
+	await expect(rowMenu.getByRole('button', { name: 'Shuffle all', exact: true })).toBeVisible();
+	await page.keyboard.press('Escape');
 	await page.getByRole('button', { name: 'Guest Artist', exact: true }).click();
 	await expect(page.getByRole('button', { name: 'Solo sessions Guest Artist' })).toBeVisible();
 	expect(read).toEqual(['albums']);
@@ -140,20 +169,13 @@ test('a local artist links credited songs, paginated guest appearances and the D
 	await expect(artistMenu).toBeFocused();
 	const header = page.locator('[data-part=local-artist-detail] [data-detail-header]');
 	await expect(header.getByRole('button', { name: 'Settings', exact: true })).toBeVisible();
-	const primary = (await header
-		.getByRole('button', { name: 'Play artist', exact: true })
-		.boundingBox())!;
-	const favoriteButton = (await header
-		.getByRole('button', { name: 'Remove artist from favorites' })
-		.boundingBox())!;
-	const overflow = (await artistMenu.boundingBox())!;
-	expect(Math.abs(primary.y - favoriteButton.y)).toBeLessThan(3);
-	expect(Math.abs(primary.y - overflow.y)).toBeLessThan(3);
-	expect(overflow.x).toBeGreaterThan(favoriteButton.x);
+	await expect(header.getByRole('button', { name: /^(Play|Shuffle) all$/ })).toHaveCount(0);
 	expect((await header.boundingBox())!.height).toBeLessThan(125);
-	await page.getByRole('button', { name: 'Play artist', exact: true }).click();
-	await expect(page.getByRole('heading', { name: 'After Hours', exact: true })).toBeVisible();
-	await minimizePlayer(page);
+	await artistMenu.click();
+	await expect(sheet.getByRole('button', { name: 'Play all', exact: true })).toBeVisible();
+	await sheet.getByRole('button', { name: 'Shuffle all', exact: true }).click();
+	await verifyPlayback(['Encore', 'After Hours']);
+	expect(playbackPages).toEqual(['album:first', 'album:next', 'random:first', 'random:next']);
 	const view = page.getByLabel('Artist library view');
 	await chooseOption(view, 'appearances');
 	await page
@@ -190,6 +212,8 @@ test('a local artist links credited songs, paginated guest appearances and the D
 	await expect(view).toHaveAttribute('data-value', 'appearances');
 	await expect(page.getByRole('button', { name: 'Night Duo Night Duo' })).toBeVisible();
 	await chooseOption(view, 'songs');
+	await expect(page.getByRole('button', { name: 'Play all', exact: true })).toHaveCount(1);
+	await expect(page.getByRole('button', { name: 'Shuffle all', exact: true })).toHaveCount(1);
 	const sort = page.getByRole('combobox', { name: 'Sort songs' }),
 		titles = page.locator('[data-part=track-list] .row strong');
 	await chooseOption(sort, 'popularity');

@@ -184,7 +184,7 @@
 				><input type="checkbox" value={t} bind:group={draft.avoid_types} />{releaseType(t)}</label
 			>{/each}
 		<label class="check"
-			><input type="checkbox" bind:checked={draft.manage_unconfirmed} />{uiText(
+			><input type="checkbox" role="switch" bind:checked={draft.manage_unconfirmed} />{uiText(
 				'Apply edition management to unconfirmed matches'
 			)}</label
 		>
