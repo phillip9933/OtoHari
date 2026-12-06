@@ -41,7 +41,7 @@ public final class DNPlayerPlugin extends Plugin {
 
     private final ServiceConnection connection = new ServiceConnection() {
         @Override public void onServiceConnected(ComponentName name, IBinder binder) {
-            service = ((PlaybackService.LocalBinder) binder).service();
+            service = PlaybackService.running();
             flush();
         }
         @Override public void onServiceDisconnected(ComponentName name) { service = null; }
@@ -79,7 +79,7 @@ public final class DNPlayerPlugin extends Plugin {
             if (service != null) { run.run(); return; }
             waiting.add(run);
             if (!bound) {
-                Intent intent = new Intent(getContext(), PlaybackService.class).setAction(PlaybackService.LOCAL_BIND);
+                Intent intent = PlaybackService.bindIntent(getContext());
                 bound = getContext().bindService(intent, connection, Context.BIND_AUTO_CREATE);
                 if (!bound) flush();
             }
@@ -140,10 +140,12 @@ public final class DNPlayerPlugin extends Plugin {
 
     @PluginMethod public void setQueue(PluginCall call) {
         execute(call, p -> {
-            p.setQueue(call.getString("serverUrl"), call.getString("token"), call.getString("userId"), call.getArray("tracks"),
-                    call.getInt("index", -1), call.getString("placement"), call.getObject("profiles"), call.getObject("continuation"),
+            p.setQueue(new PlaybackQueueRequest(
+                    call.getString("serverUrl"), call.getString("token"), call.getString("userId"),
+                    call.getArray("tracks"), call.getInt("index", -1), call.getString("placement"),
+                    call.getObject("profiles"), call.getObject("continuation"),
                     call.getDouble("positionSeconds", 0.0), call.getBoolean("playing", true),
-                    call.getArray("savedOrder"), call.getString("savedRepeat"), call.getArray("savedUpNext"));
+                    call.getArray("savedOrder"), call.getString("savedRepeat"), call.getArray("savedUpNext")));
             JSObject result = p.snapshot();
             p.afterWrite(() -> call.resolve(result));
         });

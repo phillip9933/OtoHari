@@ -26,7 +26,7 @@ final class QueueReadAhead {
     private boolean closed;
     record Entry(String id, Uri representation, JSONObject track) {}
     private static final class Job {
-        final PlaybackService.Access owner;
+        final PlaybackAccess owner;
         final StreamProfiles.Path path;
         final int rate;
         final long generation;
@@ -34,7 +34,7 @@ final class QueueReadAhead {
         final String currentId;
         volatile Call call;
         Future<?> task;
-        Job(PlaybackService.Access owner, StreamProfiles.Path path, int rate, List<Entry> entries, String currentId) {
+        Job(PlaybackAccess owner, StreamProfiles.Path path, int rate, List<Entry> entries, String currentId) {
             this.owner = owner;
             this.path = path;
             this.rate = rate;
@@ -45,7 +45,7 @@ final class QueueReadAhead {
     }
 
     @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
-    void update(Context context, @Nullable PlaybackService.Access owner, RoutedPlayer player, Call.Factory http) {
+    void update(Context context, @Nullable PlaybackAccess owner, RoutedPlayer player, Call.Factory http) {
         if (closed)
             return;
         StreamProfiles.Path path = StreamProfiles.active(context);
@@ -78,7 +78,7 @@ final class QueueReadAhead {
         }
         schedule(context, owner, path, store.ahead(path, true), entries, first == null ? "" : first.mediaId, http);
     }
-    void schedule(Context context, PlaybackService.Access owner, StreamProfiles.Path path, int rate,
+    void schedule(Context context, PlaybackAccess owner, StreamProfiles.Path path, int rate,
             List<Entry> entries, String currentId, Call.Factory http) {
         if (closed)
             return;
@@ -148,7 +148,7 @@ final class QueueReadAhead {
                          if (!current(context, job))
                              throw new IOException("Queue changed.");
                          Call call = http.newCall(
-                                 request.newBuilder().tag(PlaybackService.Access.class, job.owner).build());
+                                 request.newBuilder().tag(PlaybackAccess.class, job.owner).build());
                          job.call = call;
                          if (active != job)
                              call.cancel();

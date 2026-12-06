@@ -84,6 +84,7 @@
 	import type { Session } from './connection';
 	import Cover from './catalog/Cover.svelte';
 	import { observeCover } from './catalog/coverRequests';
+	import { readArtworkPalette, type ArtworkPalette } from './player/artworkPalette';
 	import GlassBackdrop from './appearance/GlassBackdrop.svelte';
 	import { artworkColorScope } from './appearance/theme';
 	import PlayerLyrics from './PlayerLyrics.svelte';
@@ -257,11 +258,24 @@
 			: track?.artworkUrl
 	);
 	let glassCover = $state('');
+	let glassColors = $state.raw<{ source: string; palette: ArtworkPalette }>();
+	const controlPalette = $derived(glassColors?.source === glassCover ? glassColors?.palette : undefined);
+	$effect(() => {
+		if (!glassCover) glassColors = undefined;
+	});
+	function sampleGlass(image: HTMLImageElement) {
+		const source = image.getAttribute('src');
+		if (!source || source !== glassCover) return;
+		const palette = readArtworkPalette(image);
+		glassColors = palette ? { source, palette } : undefined;
+	}
 	$effect(() => {
 		glassCover = '';
-		const glass =
-			$artworkColorScope === 'frosted-app' || ($artworkColorScope === 'frosted' && !queueOpen);
-		if (!glass || !expanded || (!queueOpen && finish !== 'theme')) return;
+		const scope = $artworkColorScope;
+		const glass = queueOpen
+			? scope === 'frosted-app'
+			: finish === 'frosted' || (finish === 'theme' && (scope === 'frosted' || scope === 'frosted-app'));
+		if (!expanded || !glass) return;
 		if (editor) glassCover = sampleArt;
 		else if (art) return observeCover(session, art, (source) => (glassCover = source));
 	});
@@ -899,6 +913,8 @@
 		class:sample={composing}
 		class:grid-player={gridVisible}
 		class:frosted={!!glassCover}
+		style:--artwork-control-face={controlPalette?.text}
+		style:--artwork-control-indicator={controlPalette?.background}
 		class:wide-player={wideLayout}
 		class:queue-page={queueOpen}
 		class:empty-player={!track}
@@ -913,7 +929,7 @@
 		aria-label={previewOnly ? 'Now Playing layout preview' : 'Now playing'}
 	>
 		{#if glassCover}
-			<GlassBackdrop src={glassCover} onerror={() => (glassCover = '')} />
+			<GlassBackdrop src={glassCover} onload={sampleGlass} onerror={() => (glassCover = '')} />
 		{/if}
 		{#if queueOpen}
 			<header class="queue-header">
@@ -1351,7 +1367,7 @@
 		background: var(--bg);
 	}
 
-	.now:where([data-player-finish]:not([data-player-finish='theme'])) {
+	.now:where([data-player-finish='graphite'], [data-player-finish='silver'], [data-player-finish='walnut']) {
 		--player-key-face: #c4cdd1;
 		--bg: #292f33;
 		--text: #f3f4f5;

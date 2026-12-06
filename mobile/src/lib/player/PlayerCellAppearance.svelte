@@ -5,7 +5,8 @@
 	import InlineChoice from '../controls/InlineChoice.svelte';
 	import type { Section } from '../boards/layout';
 	import { gridIconSize } from './grid';
-	import { defaultFieldLabel, supportsPlayerLines, isPlayerMetadata } from './layout';
+	import RecordSpeedWheel from './RecordSpeedWheel.svelte';
+	import { defaultRecordRpm, defaultFieldLabel, supportsPlayerLines, isPlayerMetadata } from './layout';
 	let { field, change }: { field: Section; change: (patch: Partial<Section>) => void } = $props();
 	const horizontal = $derived(field.align ?? (isPlayerMetadata(field.id) ? 'start' : 'center'));
 	const labelShown = $derived(!!field.title || (field.showLabel ?? defaultFieldLabel(field)));
@@ -124,6 +125,7 @@
 					<select value={field.playerFinish ?? 'theme'}
 						onchange={(e) => change({ playerFinish: e.currentTarget.value as Section['playerFinish'] })}>
 						<option value="theme">{uiText('Theme')}</option>
+						<option value="frosted">{uiText('Frosted glass')}</option>
 						<option value="graphite">{tr('Graphite', 'グラファイト')}</option>
 						<option value="silver">{tr('Brushed silver', 'ヘアラインシルバー')}</option>
 						<option value="walnut">{tr('Walnut', 'ウォールナット')}</option>
@@ -170,13 +172,7 @@
 							</InlineChoice>
 						</label>
 					{/each}
-					<label>{tr('Record speed', 'レコード回転数')}
-						<InlineChoice selected={field.recordSpeed ?? 'lp'}>
-							<select value={field.recordSpeed ?? 'lp'} onchange={(e) => change({ recordSpeed: e.currentTarget.value as Section['recordSpeed'] })}>
-								<option value="lp">33⅓ RPM</option><option value="single">45 RPM</option>
-							</select>
-						</InlineChoice>
-					</label>
+					<RecordSpeedWheel value={field.recordSpeed ?? defaultRecordRpm} onchange={(recordSpeed) => change({ recordSpeed })} />
 					<label>{tr('Record artwork', 'レコードのアートワーク')}
 						<InlineChoice label={tr('Record artwork', 'レコードのアートワーク')} selected={field.recordCoverage ?? 'label'}>
 							<select value={field.recordCoverage ?? 'label'} onchange={(e) => change({ recordCoverage: e.currentTarget.value as Section['recordCoverage'] })}>

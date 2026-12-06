@@ -5,8 +5,11 @@
 	import type { Session } from '../connection';
 	import { libraryFilter, sorts } from '../boards/filteredSections';
 	import { ChevronRight, Plus, ListFilter } from '@lucide/svelte';
+	import { dnRatingRule, saveDnSmartPlaylist, deleteDnSmartPlaylist, dnSmartPlaylists, type DnSmartPlaylist } from './dnSmartPlaylists';
 	import { createPlaylist, type Playlist } from './playlists';
 	import PlaylistDialog from './PlaylistDialog.svelte';
+	import LibraryFilters from './LibraryFilters.svelte';
+	import { sharedFilterRating, type TrackFilter } from './trackFilterPlaylist';
 	import PlaylistRuleEditor from './PlaylistRuleEditor.svelte';
 	import PlaylistRuleGroup from './PlaylistRuleGroup.svelte';
 	import { fields, fieldName, fieldSets, firstRule } from './ruleLabels';
@@ -19,6 +22,8 @@
 	let {
 		session,
 		initial,
+		dnInitial,
+		fromFilter,
 		disconnected = false,
 		onblank,
 		oncreated,
@@ -26,14 +31,24 @@
 	}: {
 		session: Session;
 		initial?: SmartPlaylist;
+		dnInitial?: DnSmartPlaylist;
+		fromFilter?: TrackFilter;
 		disconnected?: boolean;
 		onblank?: (playlist: Playlist) => void;
 		oncreated: () => void;
 		onclose: () => void;
 	} = $props();
-	type Screen = 'start' | 'overview' | 'fields' | 'rule' | 'delete';
-	let screen = $state<Screen>(untrack(() => (initial ? 'overview' : 'start')));
-	let name = $state(untrack(() => initial?.name ?? ''));
+	let dnAvailable = $state(false), minRating = $state(untrack(() => dnInitial?.min_rating ?? 4));
+	$effect(() => {
+		dnAvailable = false;
+		if (dnInitial || disconnected) return;
+		const job = new AbortController();
+		void dnSmartPlaylists(session, job.signal).then(lists => { if (!job.signal.aborted) dnAvailable = lists !== null; }).catch(() => {});
+		return () => job.abort();
+	});
+	type Screen = 'start' | 'dn' | 'overview' | 'fields' | 'rule' | 'delete';
+	let screen = $state<Screen>(untrack(() => (dnInitial ? 'dn' : initial || fromFilter ? 'overview' : 'start')));
+	let name = $state(untrack(() => dnInitial?.name ?? initial?.name ?? ''));
 	let rules = $state<RuleGroup>(
 		untrack(() =>
 			initial
@@ -41,8 +56,23 @@
 				: { match: 'all', rules: [] }
 		)
 	);
-	let sort = $state(untrack(() => initial?.sort ?? 'title'));
-	let order = $state<'asc' | 'desc'>(untrack(() => initial?.order ?? 'asc'));
+	let filterDraft = $state<TrackFilter | undefined>(untrack(() => {
+		const source = fromFilter ?? initial?.trackFilter;
+		return source && structuredClone($state.snapshot(source));
+	}));
+	let sync = $state(false);
+	let filterPending = $state(false);
+	let deviceFormats = $state<string[]>([]);
+	$effect(() => {
+		if (!disconnected || !filterDraft) return;
+		let active = true;
+		void offlineInventory(session).then((inventory) => {
+			if (active) deviceFormats = [...new Set(availableTracks(inventory).flatMap(t => t.format ? [t.format] : []))];
+		}).catch(() => {});
+		return () => { active = false; };
+	});
+	let sort = $state(untrack(() => initial?.sort ?? fromFilter?.filters.sort ?? 'title'));
+	let order = $state<'asc' | 'desc'>(untrack(() => initial?.order ?? fromFilter?.filters.order ?? 'asc'));
 	const limits = [50, 100, 250, 500, 1000, 2500, 5000, maxSmartTracks];
 	let limit = $state<number | undefined>(untrack(() => initial?.limit ?? maxSmartTracks));
 	let customLimit = $state(untrack(() => !limits.includes(limit ?? 0)));
@@ -63,7 +93,7 @@
 					? tr(fieldName(draft.field) + ' rule', fieldName(draft.field) + 'の条件')
 					: screen === 'delete'
 						? tr('Delete smart playlist?', 'スマートプレイリストを削除しますか？')
-						: initial
+						: initial || dnInitial
 							? uiText('Edit smart playlist')
 							: tr('Smart playlist', 'スマートプレイリスト')
 	);
@@ -80,7 +110,8 @@
 	}
 	onDestroy(() => request?.abort());
 	function currentRule(): SmartPlaylist {
-		return { ...libraryFilter(), id, name, sort, order, limit: limit ?? 0, rules };
+		return { ...libraryFilter(), id, name, sort, order, limit: limit ?? 0, rules,
+			trackFilter: filterDraft && { ...filterDraft, filters: { ...filterDraft.filters, sort, order } } };
 	}
 	async function previewTracks() {
 		clearPreview();
@@ -154,8 +185,9 @@
 			return;
 		}
 		if (screen === 'rule') screen = existing ? 'overview' : 'fields';
+		else if (screen === 'delete' && dnInitial) screen = 'dn';
 		else if (screen === 'fields' || screen === 'delete') screen = 'overview';
-		else if (screen === 'overview' && !initial) screen = 'start';
+		else if (screen === 'overview' && !initial && !dnInitial && !fromFilter) screen = 'start';
 		else onclose();
 	}
 	async function blank() {
@@ -176,11 +208,16 @@
 		}
 	}
 	async function submit() {
-		if (busy) return;
+		if (busy || filterPending) return;
 		busy = true;
 		error = '';
 		try {
-			await writeSmartPlaylist(session, screen === 'delete' ? null : currentRule(), initial);
+			if (screen === 'delete' && dnInitial) await deleteDnSmartPlaylist(session, dnInitial);
+			else if (screen === 'dn') await saveDnSmartPlaylist(session, name, minRating, dnInitial);
+			else if (screen === 'overview' && sync) {
+				if (!dnAvailable || !canShare || threshold === undefined) return;
+				await saveDnSmartPlaylist(session, name, threshold);
+			} else await writeSmartPlaylist(session, screen === 'delete' ? null : currentRule(), initial);
 			oncreated();
 		} catch (e) {
 			error =
@@ -191,6 +228,8 @@
 			busy = false;
 		}
 	}
+	const threshold = $derived(filterDraft ? sharedFilterRating(filterDraft) : dnRatingRule(rules));
+	const canShare = $derived(threshold !== undefined && sort === 'title' && order === 'asc' && limit === maxSmartTracks);
 	let validLimit = $derived(
 		limit !== undefined && Number.isInteger(limit) && limit >= 1 && limit <= maxSmartTracks
 	);
@@ -224,7 +263,7 @@
 	<button
 		class="text-button save"
 		aria-label={initial ? uiText('Save playlist') : uiText('Create smart playlist')}
-		disabled={busy || !name.trim() || !validLimit || !!pendingGroup}
+		disabled={busy || filterPending || !name.trim() || !validLimit || !!pendingGroup || (sync && (!dnAvailable || !canShare))}
 		onclick={submit}>{uiText('Save')}</button
 	>
 {/snippet}
@@ -285,8 +324,16 @@
 					>{uiText('Cancel')}</button
 				>
 			</form>
+		{:else if screen === 'dn'}
+			<small>{uiText('Saved to your DN account')}</small>
+			<label>{uiText('Playlist name')}<input bind:value={name} disabled={busy} /></label>
+			<label>{uiText('Minimum rating')}<InlineChoice selected={String(minRating)}><select bind:value={minRating}>
+				{#each [1, 2, 3, 4, 5] as n}<option value={n}>{n} ★</option>{/each}
+			</select></InlineChoice></label>
+			<button class="primary" disabled={busy || !name.trim()} onclick={submit}>{uiText(dnInitial ? 'Save playlist' : 'Create playlist')}</button>
+			{#if dnInitial}<button class="text-button" disabled={busy} onclick={() => screen = 'delete'}>{uiText('Delete playlist')}</button>{/if}
 		{:else if screen === 'delete'}
-			<p>{uiText('Delete “')}{initial?.name}{uiText('” from this device?')}</p>
+			<p>{uiText('Delete “')}{dnInitial?.name ?? initial?.name}{uiText(dnInitial ? '” from DroppedNeedle?' : '” from this device?')}</p>
 			<div class="actions">
 				<button class="secondary" disabled={busy} onclick={back}>{uiText('Cancel')}</button>
 				<button class="primary" disabled={busy} onclick={submit}>{uiText('Delete playlist')}</button
@@ -330,33 +377,41 @@
 					placeholder={uiText('Five-star songs')}
 				/></label
 			>
-			<h3>{tr('Rules', '条件')}</h3>
-			{#if !rules.rules.length}<p class="muted">
-					{tr(
-						'All library tracks match until you add a rule.',
-						'条件を追加するまではライブラリの全曲が対象です。'
-					)}
-				</p>{/if}
-			<PlaylistRuleGroup
-				group={rules}
-				{pick}
-				addGroup={(parent) => pick(parent, undefined, true)}
-				changeMode={(g, mode) => {
-					g.match = mode;
-					clearPreview();
-				}}
-				remove={(g) => (pendingGroup = g)}
-			/>
-			{#if pendingGroup}
-				<div class="confirm" role="group" aria-label={tr('Remove group', 'グループを削除')}>
-					<p>{tr('Remove this group and its rules?', 'このグループと条件を削除しますか？')}</p>
-					<button class="secondary" onclick={() => (pendingGroup = undefined)}
-						>{uiText('Cancel')}</button
-					>
-					<button class="secondary" onclick={() => removeItem(pendingGroup!)}
-						>{uiText('Remove')}</button
-					>
-				</div>
+			{#if filterDraft}
+				<label>{uiText('Search')}<input bind:value={filterDraft.filters.q} oninput={clearPreview} /></label>
+				<LibraryFilters {session} bind:pending={filterPending} category="Tracks" filters={filterDraft.filters} availability={filterDraft.availability}
+					change={(update) => { if (filterDraft) Object.assign(filterDraft.filters, update); clearPreview(); }}
+					chooseAvailability={(value) => { if (filterDraft) filterDraft.availability = value; clearPreview(); }}
+					local={disconnected} localFormats={deviceFormats} />
+			{:else}
+				<h3>{tr('Rules', '条件')}</h3>
+				{#if !rules.rules.length}<p class="muted">
+						{tr(
+							'All library tracks match until you add a rule.',
+							'条件を追加するまではライブラリの全曲が対象です。'
+						)}
+					</p>{/if}
+				<PlaylistRuleGroup
+					group={rules}
+					{pick}
+					addGroup={(parent) => pick(parent, undefined, true)}
+					changeMode={(g, mode) => {
+						g.match = mode;
+						clearPreview();
+					}}
+					remove={(g) => (pendingGroup = g)}
+				/>
+				{#if pendingGroup}
+					<div class="confirm" role="group" aria-label={tr('Remove group', 'グループを削除')}>
+						<p>{tr('Remove this group and its rules?', 'このグループと条件を削除しますか？')}</p>
+						<button class="secondary" onclick={() => (pendingGroup = undefined)}
+							>{uiText('Cancel')}</button
+						>
+						<button class="secondary" onclick={() => removeItem(pendingGroup!)}
+							>{uiText('Remove')}</button
+						>
+					</div>
+				{/if}
 			{/if}
 			<details class="options">
 				<summary
@@ -416,11 +471,19 @@
 					{#if !validLimit}<small role="alert"
 							>{tr('Choose 1 to 10,000 tracks.', '1〜10,000曲の範囲で指定してください。')}</small
 						>{/if}{/if}
-				<small>{tr('Rules are saved on this device.', '条件はこの端末に保存されます。')}</small>
+				{#if dnAvailable && (canShare || sync)}
+					<label class="sync"><input type="checkbox" bind:checked={sync} />{uiText('Sync with DroppedNeedle')}</label>
+					{#if sync && canShare && initial}<small>{uiText('Creates a shared copy. The original stays on this device.')}</small>
+					{:else if sync && canShare}<small>{uiText('Private to your account. Changes appear on the web and your other devices.')}</small>{/if}
+				{/if}
 			</details>
+			{#if sync && (!dnAvailable || !canShare)}
+				<p role="status">{uiText('DN supports one minimum rating, with default ordering and no custom limit.')}</p>
+				<button class="text-button" onclick={() => sync = false}>{uiText('Keep on this device')}</button>
+			{/if}
 			<button
 				class="secondary preview"
-				disabled={busy || previewing || !validLimit}
+				disabled={busy || filterPending || previewing || !validLimit}
 				onclick={previewTracks}>{tr('Preview matching tracks', '該当する曲をプレビュー')}</button
 			>
 			{#if previewing}<p role="status">{uiText('Loading…')}</p>{:else if sample}<section
@@ -447,6 +510,7 @@
 {/key}
 
 <style>
+	.options label.sync { display: flex; align-items: center; gap: .5rem; }
 	.kinds {
 		display: grid;
 		gap: 0.45rem;

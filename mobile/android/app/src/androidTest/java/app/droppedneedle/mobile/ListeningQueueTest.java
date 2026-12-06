@@ -341,8 +341,8 @@ public final class ListeningQueueTest {
                                                 .build();
                                     })
                                     .build();
-        PlaybackService.Access owner =
-                new PlaybackService.Access(app, "https://queue-test.invalid/prefix", "fixture", "radio-user");
+        PlaybackAccess owner =
+                new PlaybackAccess(app, "https://queue-test.invalid/prefix", "fixture", "radio-user");
         JSArray result = new SimilarMusic(http, owner).plan((JSArray) new JSArray().put(former), new JSONArray());
         assertEquals(1, result.length());
         assertEquals("new", result.getJSONObject(0).getString("id"));

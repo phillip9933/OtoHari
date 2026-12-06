@@ -83,7 +83,7 @@ public class OfflineRetentionTest {
         org.junit.Assume.assumeTrue(route == StreamProfiles.Path.WIFI || route == StreamProfiles.Path.CELLULAR);
         store.configure(
                 store.options().put("readAheadWifi", 2).put("readAheadCellular", 2).put("completeDownloads", false));
-        var access = new PlaybackService.Access(context, owner.server.toString(), owner.token, owner.userId);
+        var access = new PlaybackAccess(context, owner.server.toString(), owner.token, owner.userId);
         var profile = new JSONObject().put("format", "opus").put("rate", 96);
         access.profiles.set(profile, profile);
         var requested = new java.util.concurrent.CountDownLatch(1);
@@ -94,7 +94,7 @@ public class OfflineRetentionTest {
                            .addInterceptor(chain -> {
                                var req = chain.request();
                                assertEquals("Bearer " + owner.token, req.header("Authorization"));
-                               assertSame(access, req.tag(PlaybackService.Access.class));
+                               assertSame(access, req.tag(PlaybackAccess.class));
                                boolean raw = "raw".equals(req.url().queryParameter("format"));
                                if (!raw) {
                                    assertEquals("opus", req.url().queryParameter("format"));

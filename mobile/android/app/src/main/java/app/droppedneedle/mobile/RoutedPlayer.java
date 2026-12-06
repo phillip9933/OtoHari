@@ -107,7 +107,7 @@ final class RoutedPlayer extends ForwardingSimpleBasePlayer {
         pendingConnect = complete;
         control.execute(() -> {
             try {
-                CastRelay next = new CastRelay(selected.local, selected.peer);
+                CastRelay next = new CastRelay(selected.local, selected.peer, selected instanceof GoogleRenderer);
                 main.post(() -> {
                     if (connection != id) { next.close(); return; }
                     boolean play = local.getPlayWhenReady();

@@ -8,6 +8,22 @@ import { toPlayerGrid } from '../src/lib/player/grid';
 import type { Section } from '../src/lib/boards/layout';
 import { exportPlayerStyle, importPlayerStyle } from '../src/lib/player/playerStyle';
 
+test('shared turntable layouts preserve custom RPM and read older record speeds', () => {
+	const art: Section = { id: 'player-artwork', title: '', preview: true, artworkStyle: 'turntable' };
+	const glass = { ...art, playerFinish: 'frosted' } as const;
+	expect(importPlayerStyle(exportPlayerStyle([glass]))[0].playerFinish).toBe('frosted');
+	const file = JSON.parse(exportPlayerStyle([art]));
+	function readSpeed(recordSpeed: unknown) {
+		return importPlayerStyle(JSON.stringify({ ...file, sections: [{ ...art, recordSpeed }] }))[0].recordSpeed;
+	}
+	expect(readSpeed('lp')).toBe(100 / 3);
+	expect(readSpeed('single')).toBe(45);
+	for (const recordSpeed of [5, 7.5, 45, 'ludicrous'] as const) {
+		expect(importPlayerStyle(exportPlayerStyle([{ ...art, recordSpeed }]))[0].recordSpeed).toBe(recordSpeed);
+	}
+	for (const invalid of [0, 4.9, 46, '7.5']) expect(() => readSpeed(invalid)).toThrow();
+});
+
 const layout: Section[] = [
 	{
 		id: 'player-text-12',
@@ -374,10 +390,21 @@ test('a branded record player QR image reopens the same layout for review', asyn
 	await button('Presets').click();
 	await chooseOption(page.getByLabel('Preset', {exact:true}), 'turntable');
 	await button('Load into editor').click();
+	await button('Select Artwork').click();
+	await button('Edit item').click();
+	await page.getByRole('dialog').locator('summary').filter({hasText: 'Style'}).click();
+	const speed = page.getByRole('listbox', {name: 'Record speed (RPM)'});
+	await speed.press('Home');
+	await expect(speed.getByRole('option', {selected: true})).toHaveText('5 RPM');
+	await speed.press('End');
+	await expect(speed.getByRole('option', {selected: true})).toHaveText('Ludicrous');
+	await button('Done').click();
 	await share();
 	const layout = JSON.parse(await output.inputValue());
-	expect(layout.sections.some((s: Section) => s.artworkStyle === 'turntable')).toBe(true);
-	await button('Layout QR code').click();
+	expect(layout.sections.some((s: Section) => s.artworkStyle === 'turntable' && s.recordSpeed === 'ludicrous')).toBe(true);
+	await button('Presets').click();
+	await button('Share with QR code').click();
+	await expect(page.getByRole('combobox', {name:'Layout to share', exact:true})).toContainText('Current edits');
 	const image = page.getByRole('img', { name:'OtoHari layout QR code' });
 	await expect(image).toBeVisible();
 	const png = Buffer.from((await image.getAttribute('src'))!.split(',')[1], 'base64');

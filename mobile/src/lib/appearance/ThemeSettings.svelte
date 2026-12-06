@@ -9,6 +9,7 @@
 	import {
 		accountTheme,
 		chooseAccountTheme,
+		choosePopularityFlames,
 		refreshAccountTheme,
 		setAccountThemeFollow
 	} from './accountTheme';
@@ -240,6 +241,19 @@
 	</details>
 	{#if feedback}<p role="status">{feedback}</p>{/if}{#if error}<p role="alert">{error}</p>{/if}
 	{#if session}<h2>{uiText('DroppedNeedle account')}</h2>
+		{#if active?.appearance?.track_popularity_flames}
+			<label class="artwork-setting"><span>{uiText('Popular track flames')}</span>
+				<InlineChoice selected={active.appearance.track_popularity_flames} label={uiText('Popular track flames')}>
+					<select aria-label={uiText('Popular track flames')} disabled={saving} value={active.appearance.track_popularity_flames}
+						onchange={(e) => void choosePopularityFlames(e.currentTarget.value)}>
+						<option value="off">{uiText('Off')}</option>
+						<option value="standouts">{uiText('Album standouts')}</option>
+						<option value="all">{uiText('All flames')}</option>
+					</select>
+				</InlineChoice>
+			</label>
+			<p>{uiText('Album flames use ListenBrainz counts. This setting also applies on DN web.')}</p>
+		{/if}
 		{#if account !== undefined}<p>
 				{account
 					? 'Account theme: ' + labels[account] + '.'

@@ -34,12 +34,12 @@ public final class PlaybackArtworkTest {
     private static final String COVER = BASE + "/api/v3/library/albums/test/artwork";
     private final Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
 
-    private PlaybackService.Access account() {
+    private PlaybackAccess account() {
         String id = UUID.randomUUID().toString();
-        return new PlaybackService.Access(context, BASE, id, id);
+        return new PlaybackAccess(context, BASE, id, id);
     }
 
-    private static MediaMetadata track(PlaybackService.Access owner, String id, String cover) throws Exception {
+    private static MediaMetadata track(PlaybackAccess owner, String id, String cover) throws Exception {
         JSONObject track = new JSONObject().put("id", id).put("title", id)
                 .put("streamUrl", BASE + "/api/v3/stream/local/" + id).put("artworkUrl", cover);
         owner.metadata.put(id, track);
@@ -83,7 +83,7 @@ public final class PlaybackArtworkTest {
         return file.toByteArray();
     }
 
-    private static void save(PlaybackService.Access owner, String id, byte[] audio) throws Exception {
+    private static void save(PlaybackAccess owner, String id, byte[] audio) throws Exception {
         try (OfflineStore.Capture writer = owner.offline.begin(owner.metadata(id), false, audio.length)) {
             assertNotNull(writer);
             writer.write(audio, 0, audio.length);
@@ -96,7 +96,7 @@ public final class PlaybackArtworkTest {
     }
 
     @Test public void savedCoverWorksWithoutRemoteUrlAndDoesNotTouchEvictionOrder() throws Exception {
-        PlaybackService.Access owner = account();
+        PlaybackAccess owner = account();
         MediaMetadata tagged = track(owner, "tagged", "");
         MediaMetadata plain = track(owner, "plain", COVER);
         AtomicInteger requests = new AtomicInteger();
@@ -139,7 +139,7 @@ public final class PlaybackArtworkTest {
     }
 
     @Test public void onlineCarCoverUsesOnlyItsServersCoverEndpointAndNeverExposesTheBearerToTheHost() throws Exception {
-        PlaybackService.Access access = account();
+        PlaybackAccess access = account();
         HeadsetAccount login = new HeadsetAccount(access.base,access.token,access.userId);
         String path = "/api/v3/library/albums/test/artwork";
         android.net.Uri art = track(access,"fixture",BASE + path).artworkUri;
@@ -162,13 +162,13 @@ public final class PlaybackArtworkTest {
     }
 
     @Test public void fallbackHonorsOfflineModeAndRejectsAnotherAccountsCachedOrInFlightCover() throws Exception {
-        PlaybackService.Access first = account(), second = account();
-        AtomicReference<PlaybackService.Access> active = new AtomicReference<>(first);
+        PlaybackAccess first = account(), second = account();
+        AtomicReference<PlaybackAccess> active = new AtomicReference<>(first);
         AtomicInteger requests = new AtomicInteger();
         byte[] blue = picture(Color.BLUE), green = picture(Color.GREEN);
         OkHttpClient http = new OkHttpClient.Builder().addInterceptor(chain -> {
-            PlaybackService.Access owner = active.get();
-            assertEquals(owner, chain.request().tag(PlaybackService.Access.class));
+            PlaybackAccess owner = active.get();
+            assertEquals(owner, chain.request().tag(PlaybackAccess.class));
             assertEquals("Bearer " + owner.token, chain.request().header("Authorization"));
             assertEquals(COVER, chain.request().url().toString());
             if (requests.incrementAndGet() == 2) active.set(second);

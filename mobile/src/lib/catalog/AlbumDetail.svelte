@@ -1,4 +1,8 @@
 <script lang="ts">
+	import { accountTheme } from '../appearance/accountTheme';
+	import { albumFlames } from './albumFlames.svelte';
+	import TrackFlameLegend from './TrackFlameLegend.svelte';
+	import TrackFlame from './TrackFlame.svelte';
 	import AlbumSamples from './AlbumSamples.svelte';
 	import CatalogSample from './CatalogSample.svelte';
 	import { tr, uiText } from '../i18n';
@@ -71,6 +75,24 @@
 	let listed = $state<Awaited<ReturnType<typeof editionTracks>> | null>(null),
 		listError = $state(''),
 		listBusy = $state(false);
+	const flameMode = $derived(
+		$accountTheme?.session.userId === session.userId &&
+		$accountTheme?.session.serverUrl === session.serverUrl
+			? $accountTheme?.appearance?.track_popularity_flames
+			: undefined
+	);
+	const libraryFlames = albumFlames(
+		() => session,
+		() => tracks.map((track) => track.recordingMbid),
+		() => flameMode,
+		() => foreground && !busy && !error
+	);
+	const editionFlames = albumFlames(
+		() => session,
+		() => listed?.tracks.map((track) => track.recording_id) ?? [],
+		() => flameMode,
+		() => foreground && !listBusy && (!tracks.length || showEditions)
+	);
 	let active = true;
 	let read: AbortController | undefined;
 	let copies = $state.raw<CopyPicker>();
@@ -353,6 +375,7 @@
 					onclick={() => (filterOpen = !filterOpen)}><Filter size={17} /></button
 				>{/if}
 		</div>
+		{#if libraryFlames.tiers}<TrackFlameLegend mode={flameMode} />{/if}
 		<AppliedFilters
 			labels={availability === 'all' ? [] : [uiText(availabilityLabels[availability])]}
 		/>
@@ -377,6 +400,7 @@
 			<TrackList
 				{session}
 				tracks={shown}
+				popularity={libraryFlames.tiers}
 				positions={ordered.map((r) => r.track.trackNumber || r.position)}
 				showDiscs={multipleDiscs}
 				{device}
@@ -426,9 +450,13 @@
 		{#if listBusy}<p role="status">{uiText('Loading track list…')}</p>
 		{:else if listError}<p role="alert">{listError}</p>
 		{:else if listed?.tracks.length}<h2>{uiText('Tracks')}</h2>
+			{#if editionFlames.tiers}<TrackFlameLegend mode={flameMode} />{/if}
 			<ol>
-				{#each listed.tracks as t (t)}<li>
+				{#each listed.tracks as t (t)}
+					{@const tier = t.recording_id ? editionFlames.tiers?.[t.recording_id.toLowerCase()] : undefined}
+					<li>
 						<span>{t.disc_number > 1 ? t.disc_number + '.' : ''}{t.position}</span>
+						{#if editionFlames.tiers}<TrackFlame {tier} />{/if}
 						{t.title}
 						{#if !tracks.some(track => t.recording_id && track.recordingMbid ? track.recordingMbid === t.recording_id : track.title === t.title) && album.artist}
 							<CatalogSample {session} active={foreground} compact song={{ title:t.title, artist:album.artist }} />

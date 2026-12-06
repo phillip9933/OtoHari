@@ -35,7 +35,7 @@ final class SmartFadeAudio {
         return track == null ? 0 : Math.round(track.optDouble("duration", 0) * 1000);
     }
 
-    static Reader library(PlaybackService.Access owner, OkHttpClient http) {
+    static Reader library(PlaybackAccess owner, OkHttpClient http) {
         return (item, tail, limitMs, job) -> {
             if (owner == null || item.localConfiguration == null) throw new IOException("No playback account.");
             Uri uri = item.localConfiguration.uri;
@@ -47,7 +47,7 @@ final class SmartFadeAudio {
         };
     }
 
-    static Edge online(PlaybackService.Access owner, Uri uri, Uri selected, long duration, boolean tail,
+    static Edge online(PlaybackAccess owner, Uri uri, Uri selected, long duration, boolean tail,
                        int limitMs, OkHttpClient http, TrackWaveform.Job job) throws IOException {
         if (ConversionSource.requested(selected) && duration > 0) {
             if (duration <= 0 || duration > TrackWaveform.MAX_DURATION_US / 1000) throw new IOException("Track exceeds fade analysis limits.");
@@ -226,13 +226,13 @@ final class SmartFadeAudio {
     private static final class Ranges extends MediaDataSource {
         private static final int BLOCK = 128 * 1024;
         private static final Pattern RANGE = Pattern.compile("bytes (\\d+)-(\\d+)/(\\d+)");
-        private final PlaybackService.Access owner;
+        private final PlaybackAccess owner;
         private final Uri uri;
         private final OkHttpClient http;
         private final TrackWaveform.Job job;
         private byte[] bytes = new byte[0];
         private long offset, total = -1, used;
-        Ranges(PlaybackService.Access owner, Uri uri, OkHttpClient http, TrackWaveform.Job job) {
+        Ranges(PlaybackAccess owner, Uri uri, OkHttpClient http, TrackWaveform.Job job) {
             this.owner = owner; this.uri = uri; this.http = http; this.job = job;
         }
         private void fill(long position) throws IOException {
