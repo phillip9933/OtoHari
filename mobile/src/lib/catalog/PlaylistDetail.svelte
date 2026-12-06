@@ -209,16 +209,31 @@
 		<p role="alert">{uiText('Could not check for newly added files.')}</p>
 		<button class="secondary" onclick={load}>{uiText('Try again')}</button>
 	{/if}
-	<div class="actions">
-		<HomePinButton {session} pin={{ kind: 'playlist', id: current.id, title: current.name }} />
-		{#if detail.tracks.length}
+	{#if offlineSupported && session.userId}<DetailAvailability
+			source={device}
+			available={countOnDevice}
+			total={detail.tracks.length}
+			unavailable={detail.rows.length - detail.tracks.length}
+			{editing}
+			value={availability}
+			onchange={(v) => {
+				availability = v;
+				count = 50;
+			}}
+		/>{/if}
+	{#if detail.tracks.length}
+		<div class="actions playback-actions">
 			<button class="primary" disabled={!shownTracks.length} onclick={() => onplay(shownTracks, 0)}
 				><Play size={18} />{uiText('Play playlist')}</button
 			>
 			<button class="secondary" disabled={!shownTracks.length} onclick={shufflePlaylist}
 				><Shuffle size={18} />{uiText('Shuffle playlist')}</button
 			>
-		{/if}
+		</div>
+	{/if}
+	{#if playError}<p role="alert">{playError}</p>{/if}
+	<div class="actions">
+		<HomePinButton {session} pin={{ kind: 'playlist', id: current.id, title: current.name }} />
 		<button
 			class="secondary"
 			onclick={() => {
@@ -238,7 +253,6 @@
 			>
 		{/if}
 	</div>
-	{#if playError}<p role="alert">{playError}</p>{/if}
 	{#if exportStatus}<p role="status">{exportStatus}</p>{/if}
 	{#if editing}
 		<div class="actions">
@@ -286,18 +300,6 @@
 		<button class="text-button" onclick={requests.refresh}>{uiText('Try again')}</button>{/if}
 	{#if requests.receipt}<p role="status">{requests.receipt}</p>{/if}
 	{#if requests.actionError}<p role="alert">{requests.actionError}</p>{/if}
-	{#if offlineSupported && session.userId}<DetailAvailability
-			source={device}
-			available={countOnDevice}
-			total={detail.tracks.length}
-			unavailable={detail.rows.length - detail.tracks.length}
-			{editing}
-			value={availability}
-			onchange={(v) => {
-				availability = v;
-				count = 50;
-			}}
-		/>{/if}
 	{#if !visible.length && detail.tracks.length && device.inventory}<p>
 			{uiText('No tracks match this availability.')}
 		</p>{/if}
@@ -490,23 +492,31 @@
 	/>{/if}
 
 <style>
-	.actions,
-	.missing-actions {display:flex;align-items:center;}
-	.tools {
+	.actions {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 0.5rem;
+		gap: 0.6rem;
+	}
+	.actions > :global(button),
+	.missing-summary > button {
+		max-inline-size: 100%;
+		min-inline-size: 0;
+		overflow-wrap: anywhere;
+		text-align: center;
+	}
+	.playback-actions {
+		margin-bottom: 0.8rem;
 	}
 	.entry {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) auto;
 		align-items: center;
 	}
-	.missing-actions {display:flex;align-items:center;}
+	.missing-actions,
 	.tools {
-		flex-wrap: nowrap;
-		gap: 0;
+		display: flex;
+		align-items: center;
 	}
 	.request-status {
 		grid-column: 1/-1;

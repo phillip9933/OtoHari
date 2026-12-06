@@ -136,6 +136,49 @@ async function queue(page: Page) {
 	return page.locator('[data-part=play-queue]');
 }
 
+test('a regular playlist opened from a Home pin keeps its actions inside a narrow phone', async ({
+	page
+}) => {
+	await connect(page);
+	await page.setViewportSize({ width: 320, height: 650 });
+	await button(page, 'Browse Playlists').click();
+	await button(page, playlist.name).click();
+	await button(page, 'Pin to Home').click();
+	await button(page, 'Home').click();
+	const pins = page.getByRole('region', { name: 'Pinned to Home' });
+	await pins.getByRole('button', { name: /On repeat/ }).click();
+	await expect(page.getByRole('heading', { name: playlist.name })).toBeVisible();
+	const main = page.locator('main');
+	async function expectActionsToFit(names: string[]) {
+		for (const name of names) {
+			const action = button(page, name);
+			await expect(action).toBeVisible();
+			const bounds = (await action.boundingBox())!;
+			expect(bounds.x).toBeGreaterThanOrEqual(0);
+			expect(bounds.x + bounds.width).toBeLessThanOrEqual(320);
+		}
+		expect(await main.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+	}
+	await expectActionsToFit([
+		'Play playlist',
+		'Shuffle playlist',
+		'Unpin from Home',
+		'Export playlist',
+		'Edit playlist'
+	]);
+	await button(page, 'Edit playlist').click();
+	await expectActionsToFit(['Done editing', 'Rename', 'Share playlist', 'Delete playlist']);
+	await button(page, 'Done editing').click();
+	const scroll = await main.evaluate((el) => {
+		el.scrollTo(el.scrollWidth, el.scrollHeight);
+		return { left: el.scrollLeft, top: el.scrollTop };
+	});
+	expect(scroll.left).toBe(0);
+	expect(scroll.top).toBeGreaterThan(0);
+	await button(page, 'Back to Home').click();
+	await expect(pins).toBeVisible();
+});
+
 test('a fresh shuffle from the playlist, its menu or a selection survives closing the app and keeps repeated entries', async ({
 	context
 }) => {

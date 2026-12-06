@@ -256,7 +256,11 @@
 			{playlist}
 			{onplay}
 			onback={back}
-			backLabel={tab === 'search' ? 'Back to search' : undefined}
+			backLabel={tab === 'home'
+				? uiText('Back to') + ' ' + uiText('Home')
+				: tab === 'search'
+					? 'Back to search'
+					: undefined}
 		/>{/if}
 </section>
 
