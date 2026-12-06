@@ -1,3 +1,4 @@
+import { choosePlaylistAction, openPlaylistActions } from './fixtures/playlistActions';
 import { chooseOption } from './fixtures/inlineChoice';
 import { test, expect, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
@@ -88,7 +89,7 @@ async function openPlaylist(page: Page, who = 'listener') {
 }
 async function open(page: Page, who = 'listener') {
 	await openPlaylist(page, who);
-	await b(page, 'Export playlist').click();
+	await choosePlaylistAction(page, 'Export playlist');
 }
 async function fallback(page: Page) {
 	await page.addInitScript(() => {
@@ -161,8 +162,10 @@ test('a shared read-only listener downloads exact DN CSV and M3U8 with Unicode n
 }) => {
 	await fallback(page);
 	const api = await fixture(page);
-	await open(page);
-	await expect(b(page, 'Edit playlist')).toHaveCount(0);
+	await openPlaylist(page);
+	const actions = await openPlaylistActions(page);
+	await expect(actions.getByRole('button', { name: 'Edit playlist' })).toHaveCount(0);
+	await actions.getByRole('button', { name: 'Export playlist' }).click();
 	await chooseOption(dialog(page).getByLabel('File format'), 'csv');
 	await dialog(page).getByLabel('Path prefix (optional)').fill('  Music/雨/  ');
 	const download = page.waitForEvent('download');
@@ -172,7 +175,7 @@ test('a shared read-only listener downloads exact DN CSV and M3U8 with Unicode n
 	expect(await readFile((await file.path())!, 'utf8')).toBe(csv);
 	await expect(page.getByRole('status').filter({ hasText: '2 tracks skipped' })).toBeVisible();
 	expect(api.exports[0].searchParams.get('prefix')).toBe('Music/雨/');
-	await b(page, 'Export playlist').click();
+	await choosePlaylistAction(page, 'Export playlist');
 	await expect(dialog(page).getByLabel('Path prefix (optional)')).toHaveValue('Music/雨/');
 	await dialog(page).getByLabel('Path prefix (optional)').fill('');
 	const second = page.waitForEvent('download');
@@ -180,7 +183,7 @@ test('a shared read-only listener downloads exact DN CSV and M3U8 with Unicode n
 	expect(await readFile((await (await second).path())!, 'utf8')).toBe(m3u);
 	expect(api.exports[1].searchParams.has('prefix')).toBe(false);
 	await expect(page.getByRole('status').filter({ hasText: 'No tracks skipped.' })).toBeVisible();
-	await b(page, 'Export playlist').click();
+	await choosePlaylistAction(page, 'Export playlist');
 	await dialog(page).getByLabel('Path prefix (optional)').fill('Only this account/');
 	const saved = page.waitForEvent('download');
 	await b(page, 'Export file').click();
@@ -221,14 +224,16 @@ test('browser picker cancellation and a failed write never report success; retry
 		});
 	});
 	const api = await fixture(page, true);
-	await open(page);
-	await expect(b(page, 'Edit playlist')).toBeVisible();
+	await openPlaylist(page);
+	const actions = await openPlaylistActions(page);
+	await expect(actions.getByRole('button', { name: 'Edit playlist' })).toBeVisible();
+	await actions.getByRole('button', { name: 'Export playlist' }).click();
 	await page.evaluate(() => sessionStorage.setItem('result', 'cancel'));
 	await b(page, 'Export file').click();
 	await b(page, 'Choose destination').click();
 	await expect(dialog(page)).toHaveCount(0);
 	await expect(page.getByText(/^Saved /)).toHaveCount(0);
-	await b(page, 'Export playlist').click();
+	await choosePlaylistAction(page, 'Export playlist');
 	await page.evaluate(() => sessionStorage.setItem('result', 'fail'));
 	await b(page, 'Export file').click();
 	await b(page, 'Choose destination').click();
@@ -506,7 +511,7 @@ test('Android prepares via authenticated transport, passes only its handle and n
 			await expect(page.getByLabel('Server address')).toBeVisible();
 			break;
 		}
-		await b(page, 'Export playlist').click();
+		await choosePlaylistAction(page, 'Export playlist');
 	}
 	const calls = await page.evaluate(
 		() =>
@@ -565,7 +570,7 @@ test('cancelling while DN prepares a file discards the response and a later expo
 	await expect(dialog(page)).toHaveCount(0);
 	finish();
 	await expect(page.getByText(/^(Saved |Download started)/)).toHaveCount(0);
-	await b(page, 'Export playlist').click();
+	await choosePlaylistAction(page, 'Export playlist');
 	const result = page.waitForEvent('download');
 	await b(page, 'Export file').click();
 	await result;

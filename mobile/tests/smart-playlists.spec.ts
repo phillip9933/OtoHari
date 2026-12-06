@@ -1,3 +1,4 @@
+import { openPlaylistActions } from './fixtures/playlistActions';
 import {
 	openRule,
 	applyRule,
@@ -108,6 +109,25 @@ test('five-star jazz from a year range uses personal history before its limit, i
 	oldServer = true;
 	await button(page, 'Back in rotation').click();
 	await expect(button(page, 'Play Rediscovered')).toBeVisible();
+	await page.setViewportSize({ width: 320, height: 700 });
+	const controls = page.getByRole('group', { name: 'Playlist controls' });
+	await expect(controls.getByRole('button')).toHaveText(['Play', 'Shuffle', '', '']);
+	await expect(controls.getByRole('button').nth(2)).toHaveAccessibleName('Refresh smart playlist');
+	await expect(controls.getByRole('button').last()).toHaveAccessibleName('More playlist actions');
+	const boxes = await controls.getByRole('button').evaluateAll((elements) =>
+		elements.map((element) => {
+			const { x, y, width, height } = element.getBoundingClientRect();
+			return { right: x + width, center: y + height / 2 };
+		})
+	);
+	expect(Math.max(...boxes.map((box) => box.right))).toBeLessThanOrEqual(320);
+	expect(Math.max(...boxes.map((box) => box.center)) - Math.min(...boxes.map((box) => box.center))).toBeLessThan(2);
+	const actions = await openPlaylistActions(page);
+	await expect(actions.getByRole('button', { name: 'Pin to Home' })).toBeVisible();
+	await actions.getByRole('button', { name: 'Edit smart playlist' }).click();
+	await expect(page.getByRole('dialog', { name: 'Edit smart playlist' })).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(page.getByRole('dialog', { name: 'Edit smart playlist' })).toHaveCount(0);
 	await button(page, 'Refresh smart playlist').click();
 	await expect(page.getByRole('alert')).toContainText('Update your DN server');
 	await expect(button(page, 'Play Never played')).toBeVisible();

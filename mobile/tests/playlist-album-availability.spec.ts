@@ -1,3 +1,4 @@
+import { choosePlaylistAction, openPlaylistActions } from './fixtures/playlistActions';
 import { chooseOption } from './fixtures/inlineChoice';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { emptyBoardRead } from './fixtures/emptyBoardRead';
@@ -143,7 +144,7 @@ test('a regular playlist opened from a Home pin keeps its actions inside a narro
 	await page.setViewportSize({ width: 320, height: 650 });
 	await button(page, 'Browse Playlists').click();
 	await button(page, playlist.name).click();
-	await button(page, 'Pin to Home').click();
+	await choosePlaylistAction(page, 'Pin to Home');
 	await button(page, 'Home').click();
 	const pins = page.getByRole('region', { name: 'Pinned to Home' });
 	await pins.getByRole('button', { name: /On repeat/ }).click();
@@ -159,16 +160,20 @@ test('a regular playlist opened from a Home pin keeps its actions inside a narro
 		}
 		expect(await main.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
 	}
-	await expectActionsToFit([
-		'Play playlist',
-		'Shuffle playlist',
-		'Unpin from Home',
-		'Export playlist',
-		'Edit playlist'
-	]);
-	await button(page, 'Edit playlist').click();
-	await expectActionsToFit(['Done editing', 'Rename', 'Share playlist', 'Delete playlist']);
-	await button(page, 'Done editing').click();
+	await expectActionsToFit(['Play playlist', 'Shuffle playlist', 'More playlist actions']);
+	const row = page.getByRole('group', { name: 'Playlist controls' });
+	await expect(row.getByRole('button')).toHaveText(['Play', 'Shuffle', '']);
+	const boxes = await row.getByRole('button').evaluateAll((elements) =>
+		elements.map((element) => element.getBoundingClientRect().y + element.clientHeight / 2)
+	);
+	expect(Math.max(...boxes) - Math.min(...boxes)).toBeLessThan(2);
+	await expect(button(page, 'Export playlist')).toHaveCount(0);
+	const more = await openPlaylistActions(page);
+	for (const name of ['Unpin from Home', 'Export playlist', 'Edit playlist', 'Rename', 'Share playlist', 'Delete playlist'])
+		await expect(more.getByRole('button', { name, exact: true })).toBeVisible();
+	await more.getByRole('button', { name: 'Edit playlist', exact: true }).click();
+	await expect(page.getByText('Editing the full playlist order.')).toBeVisible();
+	await choosePlaylistAction(page, 'Done editing');
 	const scroll = await main.evaluate((el) => {
 		el.scrollTo(el.scrollWidth, el.scrollHeight);
 		return { left: el.scrollLeft, top: el.scrollTop };
@@ -457,7 +462,7 @@ test('playlist filtering keeps duplicate occurrences, their playable positions a
 	await button(page, 'Select loaded').click();
 	await expect(page.getByText('3 selected')).toBeVisible();
 	await button(page, 'Cancel selection').click();
-	await button(page, 'Edit playlist').click();
+	await choosePlaylistAction(page, 'Edit playlist');
 	await expect(rows).toHaveCount(5);
 	const grip = button(page, 'Reorder Dawn, position 5');
 	await grip.click();
@@ -466,7 +471,7 @@ test('playlist filtering keeps duplicate occurrences, their playable positions a
 	await move.getByRole('button', { name: 'Move track' }).click();
 	await expect(rows.nth(1)).toHaveAttribute('data-entry', 'e4');
 	expect(state.edits).toEqual([{ track_id: 'e4', new_position: 1 }]);
-	await button(page, 'Done editing').click();
+	await choosePlaylistAction(page, 'Done editing');
 	await expect(availability(page)).toHaveAttribute('data-value', 'offline');
 	await expect(rows).toHaveCount(3);
 	await rows.nth(1).getByRole('button', { name: 'Play Dawn', exact: true }).click();

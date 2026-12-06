@@ -4,7 +4,7 @@
 	import WebDetail from './WebDetail.svelte';
 	import { onMount } from 'svelte';
 	import HomePinButton from './HomePinButton.svelte';
-	import { ArrowLeft, Play, Shuffle, Trash2 } from '@lucide/svelte';
+	import { ArrowLeft, Check, Download, EllipsisVertical, ListPlus, Pencil, Share2, Trash2 } from '@lucide/svelte';
 	import { DnError, type Session } from '../connection';
 	import { errorMessage, type OnPlay } from './catalog';
 	import {
@@ -17,7 +17,6 @@
 		type Playlist
 	} from './playlists';
 	import { entryStatus, importStatus, playlistRequests } from './playlistRequests.svelte';
-	import { EllipsisVertical } from '@lucide/svelte';
 	import { loadNearEnd } from './browseViewport';
 	import { playlistShuffle } from './browseActions';
 	import SelectionHost from './SelectionHost.svelte';
@@ -28,9 +27,9 @@
 	import { matchesAvailability, type Availability } from '../offline/library';
 	import { offlineSupported } from '../offline/media';
 	import PlaylistHeading from './PlaylistHeading.svelte';
+	import PlaylistControls from './PlaylistControls.svelte';
 	import PlaylistDialog from './PlaylistDialog.svelte';
 	import PlaylistExport from './PlaylistExport.svelte';
-	import { Download } from '@lucide/svelte';
 	import ReorderList from '../controls/ReorderList.svelte';
 	import PlaylistNameForm from './PlaylistNameForm.svelte';
 	import PlaylistSharing from './PlaylistSharing.svelte';
@@ -221,70 +220,70 @@
 				count = 50;
 			}}
 		/>{/if}
-	{#if detail.tracks.length}
-		<div class="actions playback-actions">
-			<button class="primary" disabled={!shownTracks.length} onclick={() => onplay(shownTracks, 0)}
-				><Play size={18} />{uiText('Play playlist')}</button
-			>
-			<button class="secondary" disabled={!shownTracks.length} onclick={shufflePlaylist}
-				><Shuffle size={18} />{uiText('Shuffle playlist')}</button
-			>
-		</div>
-	{/if}
-	{#if playError}<p role="alert">{playError}</p>{/if}
-	<div class="actions">
-		<HomePinButton {session} pin={{ kind: 'playlist', id: current.id, title: current.name }} />
-		<button
-			class="secondary"
-			onclick={() => {
-				exportStatus = '';
-				dialog = 'export';
-			}}><Download size={17} />{uiText('Export playlist')}</button
-		>
-		{#if current.can_edit || current.can_delete}
-			<button
-				class="secondary"
-				disabled={saving}
-				aria-pressed={editing}
-				onclick={() => {
+	<PlaylistControls
+		title={current.name}
+		disabled={!shownTracks.length}
+		onplay={() => onplay(shownTracks, 0)}
+		onshuffle={shufflePlaylist}
+	>
+		{#snippet more(closeMenu)}
+			{#if current.can_edit || current.can_delete}
+				<button disabled={saving} onclick={() => {
 					editing = !editing;
 					editError = '';
-				}}>{editing ? uiText('Done editing') : uiText('Edit playlist')}</button
-			>
-		{/if}
-	</div>
-	{#if exportStatus}<p role="status">{exportStatus}</p>{/if}
-	{#if editing}
-		<div class="actions">
-			{#if current.is_owner}
-				<button class="text-button" disabled={saving} onclick={() => (dialog = 'rename')}
-					>{uiText('Rename')}</button
-				>
-				<button class="text-button" disabled={saving} onclick={() => (dialog = 'sharing')}
-					>{uiText('Share playlist')}</button
-				>
+					closeMenu();
+				}}>
+					{#if editing}<Check size={18} aria-hidden="true" />{:else}<Pencil size={18} aria-hidden="true" />{/if}
+					{uiText(editing ? 'Done editing' : 'Edit playlist')}
+				</button>
 			{/if}
-			{#if current.can_delete}<button
-					class="text-button"
-					disabled={saving}
-					onclick={() => (dialog = 'delete')}>{uiText('Delete playlist')}</button
-				>{/if}
-		</div>
-	{/if}
+			{#if current.is_owner}
+				<button disabled={saving} onclick={() => {
+					closeMenu();
+					dialog = 'rename';
+				}}><Pencil size={18} aria-hidden="true" />{uiText('Rename')}</button>
+				<button disabled={saving} onclick={() => {
+					closeMenu();
+					dialog = 'sharing';
+				}}><Share2 size={18} aria-hidden="true" />{uiText('Share playlist')}</button>
+			{/if}
+			<HomePinButton {session} compact pin={{ kind: 'playlist', id: current.id, title: current.name }} ondone={closeMenu} />
+			<button onclick={() => {
+				closeMenu();
+				exportStatus = '';
+				dialog = 'export';
+			}}><Download size={18} aria-hidden="true" />{uiText('Export playlist')}</button>
+			{#if requests.state?.requestable_albums}
+				{@const count = requests.state.requestable_albums}
+				<button disabled={requests.sending} onclick={() => {
+					closeMenu();
+					void requests.album();
+				}}><ListPlus size={18} aria-hidden="true" />{tr(
+					`Request missing albums (${count})`,
+					`不足しているアルバムをリクエスト（${count}）`
+				)}</button>
+			{/if}
+			<WebDetail
+				{session}
+				route={'/playlists/' + encodeURIComponent(current.id)}
+				label={uiText('Open playlist in web app')}
+				onopen={closeMenu}
+			/>
+			{#if current.can_delete}
+				<button disabled={saving} onclick={() => {
+					closeMenu();
+					dialog = 'delete';
+				}}><Trash2 size={18} aria-hidden="true" />{uiText('Delete playlist')}</button>
+			{/if}
+		{/snippet}
+	</PlaylistControls>
+	{#if playError}<p role="alert">{playError}</p>{/if}
+	{#if exportStatus}<p role="status">{exportStatus}</p>{/if}
 	{#if editError && !dialog}<p role="alert">{editError}</p>{/if}
 	{#if requests.state}
 		{@const info = requests.state}
-		{#if info.requestable_albums || info.no_album_songs || info.finding_albums || info.import}
+		{#if info.no_album_songs || info.finding_albums || info.import}
 			<div class="missing-summary">
-				{#if info.requestable_albums}<button
-						class="secondary"
-						disabled={requests.sending}
-						onclick={() => requests.album()}
-						><Download size={17} />{tr(
-							`Request missing albums (${info.requestable_albums})`,
-							`不足しているアルバムをリクエスト（${info.requestable_albums}）`
-						)}</button
-					>{/if}
 				{#if info.finding_albums}<small>{tr('Finding albums…', 'アルバムを検索中…')}</small>{/if}
 				{#if info.no_album_songs}<small
 						>{tr(
@@ -475,11 +474,6 @@
 	</PlaylistDialog>
 {/if}
 
-<WebDetail
-	{session}
-	route={'/playlists/' + encodeURIComponent(playlist.id)}
-	label={uiText('Open playlist in web app')}
-/>
 
 {#if dialog === 'export'}<PlaylistExport
 		{session}
@@ -498,15 +492,11 @@
 		align-items: center;
 		gap: 0.6rem;
 	}
-	.actions > :global(button),
-	.missing-summary > button {
+	.actions > button {
 		max-inline-size: 100%;
 		min-inline-size: 0;
 		overflow-wrap: anywhere;
 		text-align: center;
-	}
-	.playback-actions {
-		margin-bottom: 0.8rem;
 	}
 	.entry {
 		display: grid;

@@ -2,7 +2,7 @@
 	import { tr, uiText } from '../i18n';
 	import { onMount, onDestroy } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
-	import { Play, RefreshCw, Shuffle } from '@lucide/svelte';
+	import { ListFilter, Play, Shuffle } from '@lucide/svelte';
 	import type { Session } from '../connection';
 	import type { PlayerTrack } from '../player';
 	import { errorMessage, type OnPlay } from './catalog';
@@ -36,6 +36,8 @@
 	import HomePinButton from './HomePinButton.svelte';
 	import TrackActions from './TrackActions.svelte';
 	import PlaylistHeading from './PlaylistHeading.svelte';
+	import PlaylistControls from './PlaylistControls.svelte';
+	import PlaylistEditor from './PlaylistEditor.svelte';
 	import SelectionHost from './SelectionHost.svelte';
 	import BrowseEntries from './BrowseEntries.svelte';
 
@@ -66,7 +68,8 @@
 	} = $props();
 	let limit = $state(48),
 		error = $state(''),
-		busy = $state(false);
+		busy = $state(false),
+		editingSmart = $state(false);
 	let results = $state<BrowseEntries>(),
 		returnItem = '',
 		inBackground = false,
@@ -438,10 +441,27 @@
 				}}
 			/>
 		{:else}<p>{total.toLocaleString()} {total === 1 ? uiText('track') : uiText('tracks')}</p>{/if}
-		{#if isSmart && !deviceOnly}
-			<button class="text-button" disabled={smartChecking} onclick={() => smartRevision++}>
-				<RefreshCw size={16} />{tr('Refresh smart playlist', 'スマートプレイリストを更新')}
-			</button>
+		{#if isPlaylist}
+			<PlaylistControls
+				title={item.title}
+				playLabel="Play all"
+				shuffleLabel="Shuffle all"
+				disabled={busy || !shown.length}
+				onplay={() => void all(false)}
+				onshuffle={() => void all(true)}
+				onrefresh={isSmart && !deviceOnly ? () => smartRevision++ : undefined}
+				refreshing={smartChecking}
+			>
+				{#snippet more(closeMenu)}
+					{#if item.smart || (item.dnSmart && !deviceOnly)}
+						<button onclick={() => {
+							closeMenu();
+							editingSmart = true;
+						}}><ListFilter size={18} aria-hidden="true" />{uiText('Edit smart playlist')}</button>
+					{/if}
+					<HomePinButton {session} compact pin={browsePin(item, 'Playlists')} ondone={closeMenu} />
+				{/snippet}
+			</PlaylistControls>
 		{/if}
 		{#if smartLoading}<p role="status">
 				{tr('Finding matching tracks…', '条件に合う曲を検索中…')}
@@ -455,7 +475,7 @@
 			</div>
 		{/if}
 		{#if shown.length}
-			{#if !albumHeader && !deviceArtist}<div class="group-actions">
+			{#if !isPlaylist && !albumHeader && !deviceArtist}<div class="group-actions">
 					<button class="primary" disabled={busy} onclick={() => all(false)}
 						><Play size={17} />{uiText('Play all')}</button
 					><button class="secondary" disabled={busy} onclick={() => all(true)}
@@ -582,6 +602,20 @@
 	{@render contents()}
 {:else}
 	{@render contents()}
+{/if}
+
+{#if editingSmart}
+	<PlaylistEditor
+		{session}
+		initial={item.smart}
+		dnInitial={item.dnSmart}
+		disconnected={deviceOnly}
+		onclose={() => (editingSmart = false)}
+		oncreated={() => {
+			editingSmart = false;
+			onback?.();
+		}}
+	/>
 {/if}
 
 <style>
