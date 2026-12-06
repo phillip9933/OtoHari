@@ -25,9 +25,14 @@ def signature(bundle, identifier, version, build):
         (info["CFBundleShortVersionString"], info["CFBundleVersion"]) == (version, build),
         f"{identifier} does not match version {version} build {build}.",
     )
-    entitlements = plistlib.loads(
-        subprocess.check_output(["codesign", "-d", "--entitlements", "-", bundle])
+    signed = subprocess.check_output(
+        ["codesign", "--display", "--entitlements", "-", "--xml", bundle]
     )
+    normalized = subprocess.run(
+        ["plutil", "-convert", "xml1", "-o", "-", "-"],
+        input=signed, stdout=subprocess.PIPE, check=True,
+    )
+    entitlements = plistlib.loads(normalized.stdout)
     require(APP_GROUP in entitlements.get("com.apple.security.application-groups", []),
             f"The final signed {identifier} is missing the shared App Group.")
     team = entitlements.get("com.apple.developer.team-identifier")

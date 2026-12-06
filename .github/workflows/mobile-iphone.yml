@@ -80,7 +80,8 @@ jobs:
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$info")" = app.dnmusic.mobile
           /usr/libexec/PlistBuddy -c 'Print :ITSAppUsesNonExemptEncryption' "$info" >/dev/null
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            test "$GITHUB_REF_NAME" = "ios-v$version-build.$build"
+            # A retry tag keeps the original ref intact when CI stops before upload.
+            test "${GITHUB_REF_NAME%-retry.*}" = "ios-v$version-build.$build"
           fi
           ditto -c -k --keepParent "$archive" "$RUNNER_TEMP/iphone-archive.zip"
       - name: Save the device archive
@@ -198,8 +199,10 @@ jobs:
           ipas=("$RUNNER_TEMP"/export/*.ipa)
           test "${#ipas[@]}" -eq 1
           version=$(node -p "require('./package.json').version")
-          build="${GITHUB_REF_NAME#ios-v$version-build.}"
-          test "$GITHUB_REF_NAME" = "ios-v$version-build.$build"
+          release_ref="${GITHUB_REF_NAME%-retry.*}"
+          build="${release_ref#ios-v$version-build.}"
+          [[ "$build" =~ ^[0-9]+$ ]]
+          test "$release_ref" = "ios-v$version-build.$build"
           python3 scripts/verify-iphone-release-signature.py "${ipas[0]}" "$version" "$build"
           shasum -a 256 "${ipas[0]}" > "$RUNNER_TEMP/verified-ipa.sha256"
       - name: Upload the verified IPA to App Store Connect
