@@ -395,7 +395,7 @@
 	{#if expanded && page.offSources}
 		<fieldset>
 			<legend>{uiText('Recommendation sources')}</legend>
-			{#each ['lastfm', 'listenbrainz'] as source (source)}
+			{#each page.sources ?? [] as source (source)}
 				<label
 					><input
 						type="checkbox"
@@ -405,7 +405,7 @@
 							const enabled = event.currentTarget.checked;
 							event.currentTarget.checked = !enabled;
 							void write(() =>
-								setDiscoverSource(session, source === 'lastfm' ? 'lastfm' : 'listenbrainz', enabled)
+								setDiscoverSource(session, source, enabled)
 							);
 						}}
 					/>{source === 'lastfm' ? 'Last.fm' : 'ListenBrainz'}</label

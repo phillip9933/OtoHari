@@ -1,13 +1,12 @@
 <script lang="ts">
 	import { Capacitor } from '@capacitor/core';
-	import { Camera, ImagePlus, QrCode, Share2 } from '@lucide/svelte';
+	import { Camera, ImagePlus, Share2 } from '@lucide/svelte';
 	import { downloadFile, nativeDocuments } from '../documentFiles';
 	import { uiText } from '../i18n';
 	import { layoutQrImage } from './layoutQr';
 
 	let { text, onimport }: { text?: string; onimport?: (file: File) => Promise<void> } = $props();
-	let visible = $state(false),
-		busy = $state(false),
+	let busy = $state(false),
 		png = $state(''),
 		error = $state('');
 	let photo = $state<HTMLInputElement>(),
@@ -16,7 +15,7 @@
 	$effect(() => {
 		const layout = text;
 		png = error = '';
-		if (!visible || !layout) return;
+		if (!layout) return;
 		let current = true;
 		void layoutQrImage(layout).then(
 			(image) => {
@@ -67,10 +66,7 @@
 </script>
 
 {#if text}
-	<button class="secondary" aria-expanded={visible} onclick={() => (visible = !visible)}
-		><QrCode size={18} /> {uiText('Layout QR code')}</button
-	>
-	{#if visible && png}
+	{#if png}
 		<img src={png} alt={uiText('OtoHari layout QR code')} />
 		<button class="secondary" disabled={busy} onclick={share}
 			><Share2 size={18} /> {uiText('Share QR image')}</button

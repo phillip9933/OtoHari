@@ -15,7 +15,11 @@ import {
 	type Selection
 } from './theme';
 
-type Appearance = components['schemas']['MyAppearance'];
+import type { TrackPopularityFlames } from '../catalog/trackPopularity';
+
+type Appearance = components['schemas']['MyAppearance'] & {
+	track_popularity_flames?: TrackPopularityFlames;
+};
 const endpoint = '/api/v3/me/appearance';
 type AccountTheme = {
 	session: Session;
@@ -134,6 +138,25 @@ export function watchAccountTheme(session: Session | null) {
 		window.removeEventListener('online', refresh);
 		document.removeEventListener('visibilitychange', refresh);
 	};
+}
+
+export async function choosePopularityFlames(mode: string) {
+	const account = current;
+	if (!account?.appearance?.track_popularity_flames || !key || account.saving) return;
+	if (mode !== 'off' && mode !== 'standouts' && mode !== 'all') return;
+	const call = ++revision;
+	publish({ ...account, saving: true, error: '' });
+	try {
+		const appearance = await putJson<Appearance>(account.session, endpoint, {
+			track_popularity_flames: mode
+		});
+		if (revision !== call || !current) return;
+		const selection = current.follow ? { mode: modeOf(appearance) } : current.selection;
+		if (current.follow) applyTheme(selection);
+		publish({ ...current, appearance, selection, saving: false, error: '' });
+	} catch (e) {
+		if (revision === call && current) publish({ ...current, saving: false, error: present(e) });
+	}
 }
 
 export function setAccountThemeFollow(follow: boolean) {

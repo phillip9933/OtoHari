@@ -5,7 +5,7 @@ export function controlColors(section?: Section) {
 	if (!section?.controlColorMode) return;
 	const custom = section.controlColorMode === 'custom';
 	return {
-		face: (custom && section.controlFaceColor) || 'var(--text)',
-		indicator: (custom && section.controlIndicatorColor) || 'var(--bg)'
+		face: (custom && section.controlFaceColor) || 'var(--artwork-control-face, var(--text))',
+		indicator: (custom && section.controlIndicatorColor) || 'var(--artwork-control-indicator, var(--bg))'
 	};
 }

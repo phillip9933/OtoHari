@@ -20,6 +20,11 @@ precondition(plan(true, URL(string: server + "/api/v3/%2e%2e/other")).remote == 
 precondition(plan(false, nil, url).saved == nil)
 precondition(plan(true) != PlaybackArtworkPlan(server: server, user: "other", occurrence: occurrence, remote: url, saved: file, online: true))
 precondition(plan(true) != PlaybackArtworkPlan(server: server, user: "listener", occurrence: UUID(), remote: url, saved: file, online: true))
+let base = URLComponents(string: "https://fixture.invalid/Music%20Library/")!
+let stream = URL(string: "https://FIXTURE.invalid:443/Music%20Library/api/v3/stream/local/song?format=mp3")!
+precondition(PlaybackMediaURL.checked(stream, against: base, prefix: "stream/local/") == stream)
+precondition(PlaybackMediaURL.checked(stream, against: base, prefix: "library/albums/") == nil)
+precondition(PlaybackMediaURL.checked(URL(string: stream.absoluteString + "#fragment"), against: base) == nil)
 precondition(PlaybackArtworkLimits.dimensions(4096,4096) && !PlaybackArtworkLimits.dimensions(4096,4097))
 precondition(!PlaybackArtworkLimits.dimensions(8193,1) && !PlaybackArtworkLimits.dimensions(0,5))
 precondition(!PlaybackArtworkLimits.dimensions(Int.max,Int.max))

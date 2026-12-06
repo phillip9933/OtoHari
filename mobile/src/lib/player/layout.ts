@@ -1,5 +1,9 @@
 import { validGridRect } from './grid';
 import type { Section } from '../boards/layout';
+export const minRecordRpm = 5;
+export const maxRecordRpm = 45;
+export const defaultRecordRpm = 100 / 3;
+
 export const playerWidgets = [
 	{ id: 'player-artwork', label: 'Artwork', option: '', enabled: true },
 	{ id: 'player-track', label: 'Track details', option: 'Show album title', enabled: true },
@@ -236,7 +240,11 @@ export function playerOptions(item: Record<string, unknown>, strict = false): Pa
 			options[key] = value;
 		else if (key === 'recordCoverage' && (value === 'label' || value === 'full'))
 			options.recordCoverage = value;
-		else if (key === 'recordSpeed' && (value === 'lp' || value === 'single')) options.recordSpeed = value;
+		else if (key === 'recordSpeed' && (value === 'lp' || value === 'single'))
+			options.recordSpeed = value === 'single' ? 45 : defaultRecordRpm;
+		else if (key === 'recordSpeed' && value === 'ludicrous') options.recordSpeed = value;
+		else if (key === 'recordSpeed' && typeof value === 'number' && value >= minRecordRpm && value <= maxRecordRpm)
+			options.recordSpeed = value;
 		else if (key === 'knobStyle' && value === 'listening-room') options.knobStyle = value;
 		else if (key === 'spinArtwork' && typeof value === 'boolean') options.spinArtwork = value;
 		else if (key === 'artworkFinish' && (value === 'theme' || value === 'silver' || value === 'graphite' || value === 'walnut'))
@@ -245,7 +253,7 @@ export function playerOptions(item: Record<string, unknown>, strict = false): Pa
 			options.artworkBehind = value;
 		else if (
 			key === 'playerFinish' &&
-			(value === 'theme' || value === 'graphite' || value === 'silver' || value === 'walnut')
+			(value === 'theme' || value === 'frosted' || value === 'graphite' || value === 'silver' || value === 'walnut')
 		)
 			options.playerFinish = value;
 		else if (key === 'controlColorMode' && (value === 'theme' || value === 'custom'))

@@ -1770,27 +1770,25 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
                 call.reject("Choose a track from a connected DroppedNeedle library.")
                 return
             }
-            let path = base.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-            let api = (path.isEmpty ? "" : "/" + path) + "/api/v3/"
-            let defaultPort = base.scheme == "https" ? 443 : 80
-            func allowed(_ string: String?, prefix: String) -> URL? {
-                guard let string, let url = URL(string: string), url.scheme == base.scheme,
-                      url.host?.lowercased() == base.host?.lowercased(), (url.port ?? defaultPort) == (base.port ?? defaultPort),
-                      url.user == nil, url.password == nil, url.standardized.path.hasPrefix(api + prefix) else { return nil }
-                return url
-            }
+            let server = URLComponents(url: base, resolvingAgainstBaseURL: false)
             var checked: [Track] = []
             for track in tracks {
-                guard let stream = allowed(track["streamUrl"] as? String, prefix: "stream/local/") else {
+                guard let stream = PlaybackMediaURL.checked(
+                    (track["streamUrl"] as? String).flatMap { URL(string: $0) },
+                    against: server, prefix: "stream/local/"
+                ) else {
                     call.reject("Invalid DroppedNeedle stream.")
                     return
                 }
-                if let art = track["artworkUrl"] as? String, allowed(art, prefix: "") == nil {
-                    call.reject("Invalid DroppedNeedle artwork.")
-                    return
+                var data = track
+                if let art = track["artworkUrl"] as? String {
+                    guard let checkedArt = PlaybackMediaURL.checked(URL(string: art), against: server) else {
+                        call.reject("Invalid DroppedNeedle artwork.")
+                        return
+                    }
+                    data["artworkUrl"] = checkedArt.absoluteString
                 }
                 let canonical = StreamProfile.canonical(stream)
-                var data = track
                 data["streamUrl"] = canonical.absoluteString
                 guard let (saved, _) = try? DeviceOffline.track(data, base) else {
                     call.reject("Choose a song from this DroppedNeedle library."); return

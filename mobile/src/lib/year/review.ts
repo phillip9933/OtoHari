@@ -26,6 +26,7 @@ export interface YearReviewSong extends Ranked, CoverRef {
 	album_id: string | null;
 }
 export interface YearReviewArtist extends Ranked {
+	listened_ms?: number;
 	id: string | null;
 	mbid: string | null;
 	art_missing: boolean;
@@ -35,6 +36,9 @@ export interface YearReviewAlbum extends Ranked, CoverRef {
 	artist_name: string;
 }
 export interface YearReview extends YearSummary {
+	songs?: number;
+	top_genres?: Ranked[];
+	month_artists?: (YearReviewArtist | null)[];
 	zone: string;
 	first_day: string;
 	last_day: string;
@@ -58,7 +62,7 @@ export interface YearReview extends YearSummary {
 }
 
 const rankedLimit = 10;
-const count = (value: number) => Number.isSafeInteger(value) && value >= 0;
+const count = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 
 function ranked<T extends Ranked>(rows: T[], limit = rankedLimit) {
 	return Array.isArray(rows)
@@ -86,6 +90,11 @@ export async function getYearReview(
 	}
 	return {
 		...review,
+		songs: count(review.songs) ? review.songs : undefined,
+		top_genres: Array.isArray(review.top_genres) ? ranked(review.top_genres, 5) : undefined,
+		month_artists: Array.isArray(review.month_artists) && review.month_artists.length === 12
+			? review.month_artists.map(artist => artist && typeof artist.name === 'string' && count(artist.plays) ? artist : null)
+			: undefined,
 		top_songs: ranked(review.top_songs).filter((s) => typeof s.artist_name === 'string'),
 		top_artists: ranked(review.top_artists),
 		top_albums: ranked(review.top_albums).filter((a) => typeof a.artist_name === 'string'),
@@ -154,6 +163,9 @@ export async function getRecapInsights(
 	review: YearReview,
 	signal?: AbortSignal
 ): Promise<RecapInsights> {
+	// DN 3.4 ranks the full year's genres and supplies milliseconds on each artist row.
+	// An empty genre list is a result and must not trigger the older top-song estimate.
+	if (review.top_genres !== undefined) return { genres: review.top_genres, artistMinutes: [] };
 	const albums = new Map<string, YearReviewSong[]>();
 	for (const song of review.top_songs.slice(0, rankedLimit)) {
 		const id = song.album_id;

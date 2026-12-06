@@ -21,6 +21,7 @@
 		loadingFormats,
 		formatError,
 		loadFormats,
+		pending = $bindable(false),
 		value,
 		apply
 	}: {
@@ -30,6 +31,7 @@
 		formatError: string;
 		loadFormats: () => void;
 		value?: BrowseRules;
+		pending?: boolean;
 		apply: (rules?: BrowseRules) => void;
 	} = $props();
 	let draft = $state<BrowseRules>(
@@ -49,6 +51,7 @@
 	const dirty = $derived(
 		JSON.stringify(draft) !== JSON.stringify(value ?? { match: 'all', rules: [] })
 	);
+	$effect(() => { pending = dirty; });
 	function addRule(group: BrowseRules) {
 		const rule: BrowseRule = { field: 'title', op: 'contains', value: '' };
 		group.rules.push(rule);

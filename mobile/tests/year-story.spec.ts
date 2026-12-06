@@ -594,3 +594,37 @@ test('Home refreshes the banner at local midnight while the app stays open', asy
 	expect(yearReads).toEqual([]);
 	expect(plays).toEqual([]);
 });
+
+test('DN 3.4 shows annual totals and plays the matching Needle Drop rotation', async ({page}) => {
+	const full = {...year, songs: 318, top_genres: [{name: 'Soul', plays: 600}],
+		top_artists: year.top_artists.map(a => ({...a, listened_ms: 7_200_000}))};
+	const { plays, writes } = await fixture(page, [full, small]);
+	const list = {id: 'this-year', name: 'Needle Drop 2026', rotation: {idea: 'needle_drop', year: 2026},
+		is_owner: true, track_count: 100, is_redacted: false, cover_urls: []};
+	await page.route(server + '/api/v3/playlists', route => route.fulfill({ json: { playlists: [
+		{...list, id:'last-year', rotation: {...list.rotation, year: 2025}}, list
+	] } }));
+	await page.route(server + '/api/v3/playlists/this-year', route => route.fulfill({json: {...list,
+		tracks: Array.from({length:100}, (_, i) => ({id: 'entry-' + i, library_file_id: 'rotation-' + i,
+			track_name: 'Rotation ' + i, artist_name: 'Band', source_type: 'local'}))}}));
+	await button(page, /Play your recap/).click();
+	const dialog = page.getByRole('dialog', {name:'Your Year'});
+	const next = button(page, 'Next slide');
+	await expect(dialog.getByRole('heading', {name:'Minutes of music'})).toBeVisible();
+	await next.click();
+	await next.click();
+	await expect(dialog.getByText('318 distinct songs')).toBeVisible();
+	await next.click();
+	await next.click();
+	await expect(dialog.getByRole('listitem').first()).toContainText('120 min');
+	await next.click();
+	await expect(dialog.getByRole('heading', {name:'Your top genres'})).toBeVisible();
+	await expect(dialog.getByRole('listitem').first()).toContainText('Soul');
+	await next.click();
+	await next.click();
+	await next.click();
+	await button(page, 'Play Needle Drop 2026').click();
+	await expect.poll(() => plays).toContain('stream/local/rotation-0');
+	await expect(dialog).toHaveCount(0);
+	expect(writes).toEqual([]);
+});

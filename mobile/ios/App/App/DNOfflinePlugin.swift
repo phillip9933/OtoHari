@@ -141,12 +141,11 @@ final class DeviceOffline {
         track.streamUrl = "/api/v3/stream/local/" + encoded
         if let art = track.artworkUrl {
             let absolute = art.hasPrefix("/api/v3/") ? URL(string: base.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + art) : URL(string: art)
-            if let absolute, absolute.scheme == base.scheme, absolute.host?.lowercased() == base.host?.lowercased(),
-               (absolute.port ?? defaultPort) == (base.port ?? defaultPort), absolute.user == nil, absolute.password == nil,
-               absolute.standardized.path.hasPrefix(base.appendingPathComponent("api/v3").path + "/"),
-               let components = URLComponents(url: absolute, resolvingAgainstBaseURL: false),
-               let range = components.percentEncodedPath.range(of: "/api/v3/", options: .backwards) {
-                track.artworkUrl = String(components.percentEncodedPath[range.lowerBound...]) + "?size=500"
+            if let server = URLComponents(url: base, resolvingAgainstBaseURL: false),
+               let checked = PlaybackMediaURL.checked(absolute, against: server),
+               let path = URLComponents(url: checked, resolvingAgainstBaseURL: false)?.percentEncodedPath {
+                let suffix = path.dropFirst(PlaybackMediaURL.apiPath(server).count)
+                track.artworkUrl = "/api/v3/" + String(suffix) + "?size=500"
             } else { track.artworkUrl = nil }
         }
         return (track, endpoint)

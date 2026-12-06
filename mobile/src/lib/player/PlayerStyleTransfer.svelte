@@ -14,7 +14,7 @@
 		onload
 	}: {
 		sections: Section[];
-		mode: 'export' | 'import';
+		mode: 'export' | 'import' | 'share';
 		savedKey?: string;
 		onload: (sections: Section[]) => void;
 	} = $props();
@@ -27,7 +27,7 @@
 	let saving = $state(false);
 	let operation = 0;
 	const exported = $derived.by(() => {
-		if (mode !== 'export') return { text: '', error: '' };
+		if (mode === 'import') return { text: '', error: '' };
 		try {
 			const source = savedKey ? importPlayerStyle(localStorage.getItem(savedKey) ?? '') : sections;
 			return { text: exportPlayerStyle(source), error: '' };
@@ -120,7 +120,9 @@
 </script>
 
 <div data-part="player-layout-sharing">
-	{#if mode === 'export'}
+	{#if mode === 'share'}
+		{#if exported.error}<p role="alert">{exported.error}</p>{:else}<LayoutQr text={exported.text} />{/if}
+	{:else if mode === 'export'}
 		{#if exported.error}<p role="alert">{exported.error}</p>{:else}<label
 				>{uiText('Layout JSON')}<textarea
 					bind:this={output}
@@ -136,8 +138,7 @@
 				>
 				<button type="button" class="secondary" onclick={copy}>{uiText('Copy layout')}</button
 				><button type="button" class="text-button" onclick={select}>{uiText('Select text')}</button>
-			</div>
-			<LayoutQr text={exported.text} />{/if}
+			</div>{/if}
 	{:else}
 		<LayoutQr onimport={(file) => reviewFile(file, readLayoutQr)} />
 		<input

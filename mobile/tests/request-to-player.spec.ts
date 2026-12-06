@@ -369,3 +369,65 @@ test('an unowned album without edition metadata previews its provider tracks in 
 	await expect(dialog.getByText('Second sample',{exact:true})).toBeVisible();
 	await expect.poll(() => clipReads).toBeGreaterThan(0);
 });
+
+test('an unowned edition shows album standout flames and still opens when counts are unavailable', async ({
+	page
+}) => {
+	const deluxe = 'df85ba6f-a9b4-4264-ba07-59c49eaa7fcd';
+	const recordings = [1, 2, 3, 4].map((n) => '37000000-0000-0000-0000-00000000000' + n);
+	const requests: string[][] = [];
+	await page.route(api + '/**', async (route) => {
+		const path = new URL(route.request().url()).pathname.split('/api/v3/')[1];
+		const json = (data: unknown) => route.fulfill({ json: data });
+		if (path === 'auth/providers') return json({ local: true, oidc: false });
+		if (path === 'auth/login') return json({ token: 'fixture' });
+		if (path === 'me') return json({ id: 'listener', role: 'user', display_name: 'Listener' });
+		if (path === 'me/appearance') return json({ theme: 'dark', track_popularity_flames: 'all' });
+		if (path === 'search')
+			return json({
+				albums: [{ musicbrainz_id: group, title: album, artist }],
+				artists: [],
+				tracks: []
+			});
+		if (path === 'library/albums/match/' + group) return json({ items: [], total: 0 });
+		if (path === 'albums/' + group + '/editions')
+			return json({
+				items: [
+					{ release_mbid: release, title: 'Original' },
+					{ release_mbid: deluxe, title: 'Deluxe' }
+				]
+			});
+		if (path.endsWith('/tracks') && path.includes('/editions/')) {
+			const original = path.includes(release);
+			return json({
+				tracks: recordings.slice(original ? 0 : 2, original ? 2 : 4).map((id, i) => ({
+					disc_number: 1,
+					position: i + 1,
+					recording_id: id,
+					title: (original ? 'Original ' : 'Deluxe ') + (i + 1)
+				}))
+			});
+		}
+		if (path === 'albums/track-popularity') {
+			requests.push(route.request().postDataJSON().recording_mbids);
+			if (requests.at(-1)?.includes(recordings[2])) return route.fulfill({ status: 503 });
+			return json({ recordings: { [recordings[0]]: { listens: 80, listeners: 15 } } });
+		}
+		if (await emptyBoardRead(route)) return;
+		return route.fulfill({ status: 404 });
+	});
+	await localSignIn(page, server);
+	await page
+		.getByRole('navigation', { name: 'Music' })
+		.getByRole('button', { name: 'Search' })
+		.click();
+	await page.getByRole('searchbox').fill(album);
+	await page.getByRole('button', { name: album + ' ' + artist }).click();
+	const first = page.getByRole('listitem').filter({ hasText: 'Original 1' });
+	await expect(first.getByRole('img', { name: 'Album standout' })).toBeVisible();
+	await chooseOption(page.getByRole('combobox', { name: 'Edition' }), deluxe);
+	const next = page.getByRole('listitem').filter({ hasText: 'Deluxe 1' });
+	await expect(next.getByRole('button', { name: 'Request song Deluxe 1' })).toBeVisible();
+	await expect.poll(() => requests).toEqual([recordings.slice(0, 2), recordings.slice(2)]);
+	await expect(page.locator('li [data-popularity]')).toHaveCount(0);
+});

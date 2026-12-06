@@ -2,6 +2,7 @@
 	import type { Section } from '../boards/layout';
 	import type { Snippet } from 'svelte';
 	import { tr } from '../i18n';
+	import { defaultRecordRpm } from './layout';
 	import { readArtworkPalette } from './artworkPalette';
 
 	let {
@@ -10,7 +11,7 @@
 		armDesign = 'classic',
 		recordCoverage = 'label',
 		spinArtwork = true,
-		recordSpeed = 'lp',
+		recordSpeed = defaultRecordRpm,
 		position,
 		duration,
 		ontoggle,
@@ -27,6 +28,7 @@
 		ontoggle?: () => void;
 		children: Snippet<[(image: HTMLImageElement) => void]>;
 	} = $props();
+	const rpm = $derived(recordSpeed === 'ludicrous' ? 180 : recordSpeed);
 	let tint = $state<string>();
 	const progress = $derived(duration > 0 ? Math.max(0, Math.min(1, position / duration)) : 0);
 	// The stylus is under the center of each cartridge. At the end of the sweep
@@ -35,7 +37,7 @@
 	const armAngle = $derived(travel[0] + progress * (travel[1] - travel[0]));
 </script>
 
-<div class="turntable" data-deck={deckDesign} data-arm={armDesign} class:playing style:--record-tint={tint} style:--turn-period={recordSpeed === 'single' ? (60 / 45) + 's' : '1.8s'}>
+<div class="turntable" data-deck={deckDesign} data-arm={armDesign} class:playing style:--record-tint={tint} style:--turn-period={(60 / rpm) + 's'}>
 	<div class="stage" style:--arm-angle={armAngle + 'deg'}>
 		<div class="platter">
 			<div class="vinyl" class:playing class:stationary={!spinArtwork} data-coverage={recordCoverage} data-part="turntable-vinyl">
@@ -90,9 +92,9 @@
 		content: '';
 		position: absolute;
 		z-index: -1;
-		inset: -4% 0 -4% -5%;
+		inset: -4%;
 		background: radial-gradient(
-			circle at 46% 54%,
+			circle at center,
 			color-mix(in oklab, var(--record-tint, var(--light)) 46%, transparent),
 			transparent 69%
 		);
@@ -108,7 +110,7 @@
 		display: grid;
 		place-items: center;
 		top: 50%;
-		left: 45%;
+		left: 50%;
 		width: min(88cqw, 92cqh);
 		aspect-ratio: 1;
 		border-radius: 50%;
@@ -199,10 +201,12 @@
 			0 1px 2px #0009,
 			inset 0 0 0 1px #444f50;
 	}
-	.pivot {
+	.pivot, .arm {
 		position: absolute;
 		top: 13%;
-		left: 90%;
+		left: 95%;
+	}
+	.pivot {
 		width: 9%;
 		aspect-ratio: 1;
 		border-radius: 50%;
@@ -215,9 +219,6 @@
 			0 3px 6px #0008;
 	}
 	.arm {
-		position: absolute;
-		top: 13%;
-		left: 90%;
 		width: max(10%, min(44px, 15cqw));
 		min-height: 0;
 		height: 57%;
@@ -326,19 +327,19 @@
 		outline: 1px solid #131a143b;
 		outline-offset: 0.65cqw;
 	}
-	[data-arm='listening-room'] .pivot {
+	[data-arm='listening-room'] :is(.pivot, .arm) {
 		top: 11%;
-		left: 91%;
+		left: 96%;
+	}
+	[data-arm='listening-room'] .pivot {
 		background:
 			radial-gradient(circle, #141714 0 53%, #383d36 56% 88%, #1c211d 91%);
 	}
 	[data-arm='listening-room'] .arm {
-		top: 11%;
-		left: 91%;
 		height: 55%;
 	}
 	[data-arm='listening-room'] .counterweight {
-		inset: -18% 8% auto;
+		inset: -12% 8% auto;
 		background:
 			linear-gradient(120deg, #454b43, #292e29);
 		border: 1px solid #666d61;

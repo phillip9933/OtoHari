@@ -391,6 +391,10 @@ test('named player presets keep independent drafts and survive an orientation sw
 	expect(exported.sections.map((field: Section) => field.id)).toEqual(['player-volume']);
 	await button('Presets').click();
 	await chooseOption(choice, 'saved:Bedside');
+	await button('Share with QR code').click();
+	await expect(presets.getByRole('combobox', {name: 'Layout to share'})).toContainText('Bedside');
+	await expect(presets.getByRole('img', {name: 'OtoHari layout QR code'})).toBeVisible();
+	await button('Presets').click();
 	await button('Load into editor').click();
 	await expect(tile(page, 'artwork')).toHaveCount(0);
 	await expect(tile(page, 'volume')).toBeAttached();

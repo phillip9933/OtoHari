@@ -7,6 +7,7 @@ export async function emptyAccountRead(route: Route) {
 		case 'me/appearance':
 			await route.fulfill({ json: { theme: null, custom_css: null } });
 			return true;
+		case 'smart-playlists':
 		case 'me/year-in-review':
 			await route.fulfill({ status: 404, json: { error: { code: 'NOT_FOUND' } } });
 			return true;
