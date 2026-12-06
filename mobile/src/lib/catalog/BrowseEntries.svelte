@@ -30,6 +30,7 @@
 		localOnly = false,
 		cacheOnly = localOnly,
 		showOnlineOnly = false,
+		canSelect,
 		open,
 		endAction,
 		menu
@@ -49,6 +50,7 @@
 		localOnly?: boolean;
 		cacheOnly?: boolean;
 		showOnlineOnly?: boolean;
+		canSelect?: (item: BrowseItem) => boolean;
 		open?: (item: BrowseItem, index: number) => void;
 		endAction?: Snippet<[number]>;
 		menu?: (item: BrowseItem) => void;
@@ -280,7 +282,7 @@
 								: item.title}
 						aria-describedby={origins.length ? badgeId : undefined}
 						onclick={() => open?.(item, index)}
-						use:selectable={browseChoice(session, item)}
+						use:selectable={canSelect?.(item) === false ? undefined : browseChoice(session, item)}
 						>{@render face()}
 					</button>{:else}<div class="item">{@render face()}</div>{/if}
 				{#if endAction}<div class="more recording-action">

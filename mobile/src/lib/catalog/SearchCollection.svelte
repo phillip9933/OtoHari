@@ -2,18 +2,20 @@
 	import { uiText } from '../i18n';
 	import { ChevronRight, Tags } from '@lucide/svelte';
 	import type { Session } from '../connection';
-	import { errorMessage } from './catalog';
+	import { errorMessage, type OnPlay } from './catalog';
 	import { searchGenres } from './discoveryWidgets';
 	import { playlists, type Playlist } from './playlists';
 
-	import { playlistItem } from './libraryBrowse';
+	import { browseChoice, playlistItem } from './libraryBrowse';
 	import BrowseEntries from './BrowseEntries.svelte';
+	import SelectionHost from './SelectionHost.svelte';
 	import type { CollectionDisplay } from './browsePreferences';
 	let {
 		session,
 		display,
 		scope,
 		term,
+		onplay,
 		ongenre,
 		onplaylist,
 		active = true,
@@ -24,6 +26,7 @@
 		display: CollectionDisplay;
 		scope: 'genres' | 'playlists';
 		term: string;
+		onplay: OnPlay;
 		ongenre: (name: string) => void;
 		onplaylist: (p: Playlist) => void;
 		active?: boolean;
@@ -42,6 +45,7 @@
 		matchingGenres.map((name) => ({ id: 'genre:' + name, genre: name, title: name }))
 	);
 	const playlistRows = $derived(matchingLists.map(playlistItem));
+	const rows = $derived(scope === 'genres' ? genreRows : playlistRows);
 	$effect(() => {
 		const account = session,
 			kind = scope;
@@ -88,29 +92,39 @@
 {#if busy}<p role="status">{uiText('Loading')} {scope}…</p>
 {:else if error}<p role="alert">{error}</p>
 	<button class="secondary" onclick={() => retry++}>{uiText('Try again')}</button>
-{:else if scope === 'genres'}
-	{#if genreRows.length}<BrowseEntries
-			{session}
-			{active}
-			{...display}
-			items={genreRows}
-			category="Genres"
-			open={(row) => ongenre(row.title)}
-		/>{/if}
-	{#if !query && !genres.length}<p>{uiText('Enter a genre name to browse.')}</p>{/if}
-{:else if playlistRows.length}<BrowseEntries
+{:else}
+	<SelectionHost
 		{session}
+		{onplay}
 		{active}
-		{...display}
-		items={playlistRows}
-		category="Playlists"
-		open={(row) => {
-			if (row.playlist) onplaylist(row.playlist);
-		}}
-	/>
-{:else}<p>
-		{query ? uiText('No playlists match this search.') : uiText('No playlists available.')}
-	</p>{/if}
+		scope={JSON.stringify([scope, query, active])}
+		choices={() => rows.map((row) => browseChoice(session, row))}
+	>
+		{#if scope === 'genres'}
+			{#if genreRows.length}<BrowseEntries
+					{session}
+					{active}
+					{...display}
+					items={genreRows}
+					category="Genres"
+					open={(row) => ongenre(row.title)}
+				/>{/if}
+			{#if !query && !genres.length}<p>{uiText('Enter a genre name to browse.')}</p>{/if}
+		{:else if playlistRows.length}<BrowseEntries
+				{session}
+				{active}
+				{...display}
+				items={playlistRows}
+				category="Playlists"
+				open={(row) => {
+					if (row.playlist) onplaylist(row.playlist);
+				}}
+			/>
+		{:else}<p>
+				{query ? uiText('No playlists match this search.') : uiText('No playlists available.')}
+			</p>{/if}
+	</SelectionHost>
+{/if}
 
 <style>
 	.item {

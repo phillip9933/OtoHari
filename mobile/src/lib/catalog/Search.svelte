@@ -15,6 +15,7 @@
 	} from './browsePreferences';
 	import CollectionDisplayFields from './CollectionDisplayFields.svelte';
 	import BrowseEntries from './BrowseEntries.svelte';
+	import SelectionHost from './SelectionHost.svelte';
 	import { artistArtwork } from './artistArtwork';
 	import { ChevronLeft, SlidersHorizontal, ClipboardPaste, ListPlus } from '@lucide/svelte';
 	import { search, errorMessage, type Album, type OnPlay, type SearchScope } from './catalog';
@@ -100,6 +101,7 @@
 			id: 'artist:' + (a.localId || a.mbid),
 			title: a.name,
 			subtitle: a.disambiguation || undefined,
+			artist: a.localId ? { id: a.localId, name: a.name, artist_mbid: a.mbid } : undefined,
 			...artistArtwork(a.mbid, a.localId, a.artMissing)
 		})) ?? []
 	);
@@ -464,6 +466,7 @@
 				{session}
 				{scope}
 				{term}
+				onplay={playResult}
 				ongenre={(value) => {
 					remember();
 					ongenre(value);
@@ -480,44 +483,48 @@
 			<button class="secondary" onclick={() => retry++}>{uiText('Try again')}</button>
 		{:else if busy}<p role="status">{uiText('Searching…')}</p>
 		{:else if result}
-			{#if songRows.length}<h2>{uiText('Songs in your library')}</h2>
-				<BrowseEntries
-					{session}
-					{...display}
-					category="Tracks"
-					items={songRows}
-					open={(_, idx) => {
-						if (result) void playResult(result.tracks, idx);
-					}}
-				/>{/if}
-			{#if artistRows.length}<h2>{uiText('Artists')}</h2>
-				<BrowseEntries
-					{session}
-					{...display}
-					category="Artists"
-					items={artistRows}
-					open={(_, idx) => {
-						if (result) {
-							remember();
-							onartist(result.artists[idx]);
-						}
-					}}
-				/>{/if}
-			{#if albumRows.length}<h2>{uiText('Albums')}</h2>
-				<BrowseEntries
-					{session}
-					{...display}
-					category="Albums"
-					albumGallery
-					active={active && !detail}
-					items={albumRows}
-					open={(item) => {
-						if (item.album) {
-							remember();
-							onopen(item.album);
-						}
-					}}
-				/>{/if}
+			<SelectionHost {session} onplay={playResult} active={active && !detail}>
+				{#if songRows.length}<h2>{uiText('Songs in your library')}</h2>
+					<BrowseEntries
+						{session}
+						{...display}
+						category="Tracks"
+						items={songRows}
+						open={(_, idx) => {
+							if (result) void playResult(result.tracks, idx);
+						}}
+					/>{/if}
+				{#if artistRows.length}<h2>{uiText('Artists')}</h2>
+					<BrowseEntries
+						{session}
+						{...display}
+						category="Artists"
+						items={artistRows}
+						canSelect={(item) => !!item.artist}
+						open={(_, idx) => {
+							if (result) {
+								remember();
+								onartist(result.artists[idx]);
+							}
+						}}
+					/>{/if}
+				{#if albumRows.length}<h2>{uiText('Albums')}</h2>
+					<BrowseEntries
+						{session}
+						{...display}
+						category="Albums"
+						albumGallery
+						active={active && !detail}
+						items={albumRows}
+						canSelect={(item) => !!item.album?.localId}
+						open={(item) => {
+							if (item.album) {
+								remember();
+								onopen(item.album);
+							}
+						}}
+					/>{/if}
+			</SelectionHost>
 			{#if recordingRows.length}<h2>{uiText(playBuild ? 'Songs outside your library' : 'Songs to request')}</h2>
 				<BrowseEntries
 					{session}

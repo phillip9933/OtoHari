@@ -38,7 +38,8 @@ export type BrowseItem = {
 	art?: string;
 	covers?: string[];
 	album?: Album;
-	artist?: Schema['ArtistView'];
+	artist?: Pick<Schema['ArtistView'], 'id' | 'name' | 'artist_mbid'> &
+		Partial<Pick<Schema['ArtistView'], 'album_count'>>;
 	playlist?: Playlist;
 	smart?: SmartPlaylist;
 	dnSmart?: DnSmartPlaylist;
