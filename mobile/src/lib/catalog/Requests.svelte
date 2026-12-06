@@ -34,7 +34,9 @@
 	import {
 		approvals,
 		approvalBatches,
+		canReviewSearch,
 		type ApprovalCard,
+		requestDownload,
 		requestViewer,
 		requestActions,
 		taskActions,
@@ -67,6 +69,8 @@
 	let reviewing = $state<{ jobId: string; title: string; taskId?: string } | null>(null);
 	let held = $state<{ taskId?: string; title?: string } | null>(null);
 	let read: AbortController | null = null;
+	let reviewRead: AbortController | null = null;
+	let reviewLoading = $state('');
 	let watchesOpen = $state(false);
 	let historyStatus = $state(''),
 		historySort = $state('');
@@ -119,7 +123,7 @@
 			task.status === 'queued' &&
 			jobId &&
 			task.candidate_index == null &&
-			viewer?.id === task.user_id
+			canReviewSearch(viewer, task.user_id)
 		)
 			return { label: 'Review matches', open: () => (reviewing = { jobId, title }) };
 		const options = taskActions(
@@ -135,6 +139,36 @@
 			manualJobs[task.id]
 		);
 		return { actions: options.length ? () => open(title, options) : undefined };
+	}
+	async function reviewRequest(request: RequestItem, title: string) {
+		if (reviewRead || !request.task_id) return;
+		const controller = new AbortController();
+		reviewRead = controller;
+		reviewLoading = request.task_id;
+		actionError = '';
+		receipt = '';
+		try {
+			const task = await requestDownload(session, request, controller.signal);
+			if (controller.signal.aborted) return;
+			const row = task && downloadRow(task, title);
+			if (row?.open) row.open();
+			else {
+				actionError = tr(
+					'This request is no longer ready for review.',
+					'このリクエストは確認待ちではなくなりました。'
+				);
+				void refresh();
+			}
+		} catch (cause) {
+			if (!controller.signal.aborted) actionError = errorMessage(cause);
+		} finally {
+			if (reviewRead === controller) stopReviewRead();
+		}
+	}
+	function stopReviewRead() {
+		reviewRead?.abort();
+		reviewRead = null;
+		reviewLoading = '';
 	}
 	const serverTools = $derived([
 		{ label: 'Manage wanted watches', route: '/requests?tab=wanted' },
@@ -238,6 +272,7 @@
 	}
 	function switchView(next: View) {
 		if (next === view) return;
+		stopReviewRead();
 		view = next;
 		receipt = '';
 		actionError = '';
@@ -282,13 +317,15 @@
 		void profile();
 		void refresh();
 		const visible = () => {
-			if (!document.hidden && !busy && !menu && !reviewing && !held) void refresh();
+			if (!document.hidden && !busy && !menu && !reviewRead && !reviewing && !held)
+				void refresh();
 		};
 		const timer = setInterval(visible, 15000);
 		document.addEventListener('visibilitychange', visible);
 		return () => {
 			mounted = false;
 			read?.abort();
+			reviewRead?.abort();
 			version++;
 			clearInterval(timer);
 			document.removeEventListener('visibilitychange', visible);
@@ -365,6 +402,18 @@
 					onopen={album ? () => onopen(album) : undefined}
 					onactions={options.length ? () => open(title, options) : undefined}
 				>
+					{#if list === 'active' && (r.task_state || r.status) === 'awaiting_review' && r.task_id && album && canReviewSearch(viewer, r.user_id)}
+						<button
+							class="text-button request-review"
+							aria-label={uiText('Review') + ' ' + title}
+							aria-busy={reviewLoading === r.task_id}
+							disabled={!!reviewLoading}
+							onclick={() => reviewRequest(r, title)}
+						>
+							<Eye size={17} aria-hidden="true" />
+							{reviewLoading === r.task_id ? uiText('Loading…') : uiText('Review')}
+						</button>
+					{/if}
 					{#if r.status !== 'imported' && r.artist_name}
 						{#if r.track_title}<CatalogSample {session} active={foreground} compact song={{title:r.track_title, artist:r.artist_name}}/>
 						{:else if r.album_title}<CatalogSample {session} active={foreground} compact album={{title:r.album_title, artist:r.artist_name}}/>{/if}
@@ -722,6 +771,13 @@
 		list-style: none;
 		margin: 0;
 		padding: 0;
+	}
+	.request-review {
+		display: inline-flex;
+		align-items: center;
+		justify-self: start;
+		gap: 0.45rem;
+		min-height: 44px;
 	}
 	.pagination {
 		flex-wrap: wrap;
