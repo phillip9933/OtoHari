@@ -18,7 +18,9 @@ import okhttp3.Call;
 import okhttp3.Callback;
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
+import okhttp3.MediaType;
 import okhttp3.Request;
+import okhttp3.RequestBody;
 import okhttp3.Response;
 
 @CapacitorPlugin(name = "DNRead")
@@ -35,19 +37,36 @@ public class DNReadPlugin extends Plugin {
             HttpUrl base = HttpUrl.get(bridge.getString("server", ""));
             HttpUrl url = HttpUrl.get(bridge.getString("url", ""));
             String prefix = base.encodedPath().replaceFirst("/+$", "") + "/api/v3/";
-            if (token.isEmpty() || !base.username().isEmpty() || !base.password().isEmpty()
+            if (!token.matches("[!-~]*") || !base.username().isEmpty() || !base.password().isEmpty()
                 || base.query() != null || base.fragment() != null || !url.username().isEmpty()
                 || !url.password().isEmpty() || url.fragment() != null || !url.encodedPath().startsWith(prefix)
                 || !base.host().equals(url.host()) || base.port() != url.port() || !base.scheme().equals(url.scheme())
                 || url.encodedPath().toLowerCase(Locale.ROOT).matches(".*%(2e|2f|5c).*")) throw new IllegalArgumentException();
+            boolean json = kind.equals("json") || kind.equals("auth");
+            String method = bridge.getString("method", "GET");
+            String body = bridge.getString("body");
+            String requestType = bridge.getString("contentType", "application/json");
+            if ((!json && (token.isEmpty() || !"GET".equals(method) || body != null))
+                || !method.matches("GET|POST|PUT|PATCH|DELETE")
+                || ("GET".equals(method) && body != null)
+                || (!requestType.equals("application/json") && !(kind.equals("auth")
+                    && "POST".equals(method)
+                    && (url.encodedPath().equals(prefix + "auth/app-connect/token")
+                        || url.encodedPath().equals(prefix + "auth/app-connect/device"))
+                    && requestType.equals("application/x-www-form-urlencoded")))) throw new IllegalArgumentException();
             String accept;
             switch (kind) {
                 case "artwork": accept = "image/*"; break;
-                case "search": accept = "application/json"; break;
+                case "json":
+                case "auth": accept = "application/json"; break;
                 case "preview": accept = "audio/*, application/octet-stream"; break;
                 default: throw new IllegalArgumentException();
             }
-            Request.Builder request = new Request.Builder().url(url).header("Authorization", "Bearer " + token).header("Accept", accept);
+            Request.Builder request = new Request.Builder().url(url).header("Accept", accept);
+            if (!token.isEmpty()) request.header("Authorization", "Bearer " + token);
+            boolean requiresBody = method.equals("POST") || method.equals("PUT") || method.equals("PATCH");
+            request.method(method, body != null || requiresBody
+                ? RequestBody.create(body == null ? "" : body, body == null ? null : MediaType.get(requestType)) : null);
             if (kind.equals("preview")) request.header("Range", "bytes=0-2097151");
             Call call = HTTP.newCall(request.build());
             if (active.putIfAbsent(id, call) != null) throw new IllegalArgumentException();
@@ -61,15 +80,17 @@ public class DNReadPlugin extends Plugin {
                         String mime = response.header("Content-Type", "").split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
                         boolean ok = response.isSuccessful();
                         JSObject result = new JSObject().put("status", response.code()).put("type", mime);
-                        boolean warming = kind.equals("artwork") && response.code() == 202;
-                        if (!warming && (ok || mime.equals("application/json"))) {
-                            boolean text = !ok || kind.equals("search");
-                            int limit = !ok ? 32768 : kind.equals("preview") ? 2097152 : 8388608;
-                            if (ok && (response.code() != (kind.equals("preview") ? 206 : 200)
-                                || (kind.equals("artwork") && !mime.matches("image/(jpeg|png|webp|avif|gif)"))
-                                || (kind.equals("search") && !mime.equals("application/json"))
-                                || (kind.equals("preview") && !(mime.startsWith("audio/") || mime.matches("application/(octet-stream|ogg|flac)")))))
-                                throw new IOException();
+                        boolean jsonType = mime.matches("application/(json|[\\w.+-]+\\+json)");
+                        boolean noBody = kind.equals("artwork") && response.code() == 202
+                                || json && response.code() == 204;
+                        if (ok && !noBody && !json && (response.code() != (kind.equals("preview") ? 206 : 200)
+                            || (kind.equals("artwork") && !mime.matches("image/(jpeg|png|webp|avif|gif)"))
+                            || (kind.equals("preview") && !(mime.startsWith("audio/") || mime.matches("application/(octet-stream|ogg|flac)")))))
+                            throw new IOException();
+                        if (!noBody && (ok && !json || jsonType)) {
+                            boolean text = !ok || json;
+                            int limit = !ok ? 32768 : kind.equals("preview") ? 2097152
+                                    : kind.equals("auth") ? 262144 : 8388608;
                             if (response.body() == null || response.body().contentLength() > limit) throw new IOException();
                             byte[] bytes = readLimited(response.body().byteStream(), limit);
                             result.put("data", text ? new String(bytes, StandardCharsets.UTF_8) : Base64.encodeToString(bytes, Base64.NO_WRAP));

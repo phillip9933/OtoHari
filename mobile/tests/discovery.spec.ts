@@ -478,6 +478,8 @@ test('a listener explores DN charts and genres, follows an artist and plays libr
 				source: 'musicbrainz',
 				service_status: null
 			} satisfies Schema['ArtistReleases']);
+		if (path === '/artists/' + artist || path === '/artists/' + artist + '/extended')
+			return route.fulfill({ status: 404 });
 		if (path === '/following/artists')
 			return json({
 				artists: following
@@ -615,7 +617,8 @@ test('a listener explores DN charts and genres, follows an artist and plays libr
 	await page.getByRole('button', { name: artistName, exact: true }).click();
 	await page.getByRole('button', { name: 'Follow artist', exact: true }).click();
 	await expect(page.getByRole('button', { name: 'Unfollow artist', exact: true })).toBeVisible();
-	await page.getByRole('button', { name: 'Moonrise ' + artistName }).click();
+	await page.getByRole('list', { name: 'Albums results' })
+		.getByRole('button', { name: 'Moonrise ' + artistName }).click();
 	await expect(page.getByRole('heading', { name: 'Moonrise', exact: true })).toBeVisible();
 	await page.getByRole('button', { name: 'Back', exact: true }).click();
 	await expect(page.getByRole('button', { name: 'Unfollow artist', exact: true })).toBeVisible();

@@ -110,7 +110,7 @@
 		enter();
 		artist = item;
 	}
-	function openLocal(item: { id: string; name: string }) {
+	function openLocal(item: LocalArtist) {
 		enter();
 		localArtist = item;
 	}
@@ -182,8 +182,17 @@
 					{session}
 					onopen={open}
 					onartist={(a) => {
-						if (a.mbid) openArtist({ id: a.mbid, name: a.name });
-						else if (a.localId) openLocal({ id: a.localId, name: a.name });
+						if (a.mbid) {
+							openArtist({
+								id: a.mbid,
+								name: a.name,
+								localId: a.localId,
+								disambiguation: a.disambiguation,
+								typeInfo: a.typeInfo
+							});
+						} else if (a.localId) {
+							openLocal({ id: a.localId, name: a.name, disambiguation: a.disambiguation });
+						}
 					}}
 					{onplay}
 					onplaylist={openPlaylist}

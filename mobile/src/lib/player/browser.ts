@@ -20,7 +20,7 @@ import { identifyAudio, setBrowserWaveformSource } from './waveform';
 
 import { browserSpeed } from './sound';
 import { similarTracks, type HeardTrack } from './autoplay';
-import { albumSequence, smartOverlap } from './smartFades';
+import { albumSequence, smartFadeGain, smartOverlap } from './smartFades';
 import { shuffleInPlace, shuffleLocally } from './shuffle';
 
 import { audioBlob } from './audioTransfer';
@@ -395,12 +395,11 @@ export function browserPlayer(onbuffer?: (state: PlayerState) => void): Playback
 				});
 			}
 			if (pair.mixStart !== undefined && !pair.media.paused) {
-				const progress = Math.max(
-					0,
-					Math.min(1, (position - pair.mixStart) / Math.max(0.001, duration - pair.mixStart))
+				const incoming = smartFadeGain(
+					(position - pair.mixStart) / Math.max(0.001, duration - pair.mixStart)
 				);
-				gain *= Math.cos(Math.PI * 0.5 * progress);
-				pair.media.volume = playbackVolume * Math.sin(Math.PI * 0.5 * progress);
+				gain *= 1 - incoming;
+				pair.media.volume = playbackVolume * incoming;
 			}
 		}
 		const level = playbackVolume * gain;

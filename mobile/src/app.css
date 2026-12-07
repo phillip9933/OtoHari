@@ -8,10 +8,16 @@
 	box-sizing: border-box;
 }
 html {
+	--app-viewport-height: 100vh;
 	background: var(--bg, #090e0b);
 	color: var(--text, #f3f5ef);
 	font: 100%/1.5 var(--font, system-ui);
 	-webkit-text-size-adjust: 100%;
+}
+@supports (height: 100dvh) {
+	html {
+		--app-viewport-height: 100dvh;
+	}
 }
 body {
 	margin: 0;

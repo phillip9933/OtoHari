@@ -77,8 +77,17 @@
 	}
 </script>
 
-<div class="volume" class:colored={!!colors}
-	style:--control-face={colors?.face} style:--control-indicator={colors?.indicator} class:rotary={section.rotary} style:--dial-limit={section.iconMode === 'fill' ? '100cqmin' : (section.knobSize ?? section.iconSize ?? 48) + 'px'} data-part="player-volume">
+<div
+	class="volume"
+	class:colored={!!colors}
+	class:rotary={section.rotary}
+	style:--control-face={colors?.face}
+	style:--control-indicator={colors?.indicator}
+	style:--dial-limit={section.iconMode === 'fill'
+		? 'min(var(--player-tile-width, 100cqw), var(--player-tile-height, 100cqh))'
+		: (section.knobSize ?? section.iconSize ?? 48) + 'px'}
+	data-part="player-volume"
+>
 	{#if section.rotary}
 		<RotaryControl
 			knobStyle={section.knobStyle}
@@ -117,7 +126,7 @@
 		font-variant-numeric: tabular-nums;
 	}
 	.volume.rotary {
-		--rotary-size: max(4px, min(100cqw, calc(100cqh - 1.1rem), var(--dial-limit)));
+		--rotary-size: max(4px, min(var(--player-tile-width, 100cqw), calc(var(--player-tile-height, 100cqh) - 1.1rem), var(--dial-limit)));
 	}
 	.volume :global(.knob-face) {
 		--knob-color: var(--player-key-face, #86939b);

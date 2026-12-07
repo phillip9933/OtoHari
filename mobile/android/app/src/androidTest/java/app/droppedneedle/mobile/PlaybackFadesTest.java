@@ -4,6 +4,8 @@ import android.app.Instrumentation;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
@@ -157,6 +159,66 @@ public final class PlaybackFadesTest {
                 assertEquals(12000, fades[0].settings().optInt("smartMaxMs"));
                 assertEquals(1.0f, player[0].getVolume(), 0.001f);
             });
+        } finally {
+            test.runOnMainSync(() -> {
+                if (fades[0] != null) fades[0].release();
+                if (player[0] != null) player[0].release();
+            });
+            isolated.edit().clear().commit();
+        }
+    }
+
+    @Test public void aSeekCancelsTheOverlapWithoutApplyingLateReplayGain() throws Exception {
+        Instrumentation test = InstrumentationRegistry.getInstrumentation();
+        Context app = test.getTargetContext();
+        SharedPreferences isolated = app.getSharedPreferences("test_smart_fade_gain", Context.MODE_PRIVATE);
+        Context preferences = new ContextWrapper(app) {
+            @Override public SharedPreferences getSharedPreferences(String name, int mode) { return isolated; }
+        };
+        JSONObject first = new JSONObject().put("duration", 2).put("replayGainTrackDb", -3);
+        JSONObject next = new JSONObject().put("duration", 3).put("replayGainTrackDb", -6.0206);
+        CompletableFuture<Float> afterSeek = new CompletableFuture<>();
+        ExoPlayer[] player = new ExoPlayer[1];
+        PlaybackFades[] fades = new PlaybackFades[1];
+        try {
+            test.runOnMainSync(() -> {
+                ExoPlayer audio = player[0] = new ExoPlayer.Builder(app).build();
+                PlaybackSound sound = new PlaybackSound(preferences);
+                sound.configure(null, "track");
+                fades[0] = new PlaybackFades(preferences, audio, () -> (item, tail, limit, job) -> {
+                    SmartFadeAudio.Edge edge = new SmartFadeAudio.Edge(tail ? 2000 : 3000, 500, 0, tail);
+                    if (tail) edge.wave = OfflinePlaybackTest.wav();
+                    else Arrays.fill(edge.rms, .2f);
+                    return edge;
+                }, () -> true, () -> false, sound);
+                fades[0].configure(0, 0, true, null);
+                audio.addListener(new Player.Listener() {
+                    @Override public void onMediaItemTransition(MediaItem item, int reason) {
+                        if (audio.getCurrentMediaItemIndex() != 1) return;
+                        try {
+                            assertTrue(fades[0].automaticAdvance(item));
+                            assertEquals(.5f, sound.primary.factor, .001f);
+                            next.put("replayGainTrackDb", 0);
+                            fades[0].gainChanged();
+                            assertEquals(.5f, sound.primary.factor, .001f);
+                            new Handler(Looper.getMainLooper()).post(() -> {
+                                try {
+                                    audio.seekTo(1, 1000);
+                                    fades[0].refresh();
+                                    assertEquals(1f, audio.getVolume(), .001f);
+                                    afterSeek.complete(sound.primary.factor);
+                                } catch (Exception | AssertionError failure) { afterSeek.completeExceptionally(failure); }
+                            });
+                        } catch (Exception | AssertionError failure) { afterSeek.completeExceptionally(failure); }
+                    }
+                });
+                audio.setMediaSources(Arrays.asList(
+                        new SilenceMediaSource.Factory().setDurationUs(2_000_000).setTag(first).createMediaSource(),
+                        new SilenceMediaSource.Factory().setDurationUs(3_000_000).setTag(next).createMediaSource()));
+                audio.prepare();
+                audio.play();
+            });
+            assertEquals(.5f, afterSeek.get(8, TimeUnit.SECONDS), .001f);
         } finally {
             test.runOnMainSync(() -> {
                 if (fades[0] != null) fades[0].release();

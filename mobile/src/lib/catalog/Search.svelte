@@ -41,7 +41,7 @@
 		session: Session;
 		onopen: (a: Album) => void;
 		onplay: OnPlay;
-		onartist: (a: { name: string; localId?: string | null; mbid?: string | null }) => void;
+	onartist: (a: Awaited<ReturnType<typeof search>>['artists'][number]) => void;
 		ongenre: (name: string) => void;
 		onplaylist: (p: Playlist) => void;
 		term?: string;
@@ -59,7 +59,7 @@
 	const linkQuery = $derived(hasLink(term));
 	const address = $derived(songLink(term));
 	let libraryOnly = $state(false);
-	const libraryCursors = new Map<number, string>();
+	let libraryCursors: Partial<Record<number, string>> = {};
 	let scope = $state<SearchScope>('top'),
 		offset = $state(0);
 	let displayOpen = $state(false),
@@ -82,7 +82,7 @@
 		result?.artists.map((a) => ({
 			id: 'artist:' + (a.localId || a.mbid),
 			title: a.name,
-			subtitle: a.disambiguation || undefined,
+			subtitle: [a.disambiguation, a.typeInfo].filter(Boolean).join(' · ') || undefined,
 			artist: a.localId ? { id: a.localId, name: a.name, artist_mbid: a.mbid } : undefined,
 			...artistArtwork(a.mbid, a.localId, a.artMissing)
 		})) ?? []
@@ -227,7 +227,7 @@
 		);
 	}
 	function changedQuery() {
-		libraryCursors.clear();
+		libraryCursors = {};
 		offset = 0;
 		deviceLimit = 48;
 		pendingPosition = undefined;
@@ -294,11 +294,11 @@
 			try {
 				const bucket = kind as 'top' | 'albums' | 'artists' | 'tracks';
 				const found = spec.libraryOnly
-					? await searchLibrary(account, q, bucket, start, libraryCursors.get(start) ?? null, controller.signal)
+					? await searchLibrary(account, q, bucket, start, libraryCursors[start] ?? null, controller.signal)
 					: await search(account, q, bucket, start, controller.signal);
 				if (!controller.signal.aborted) {
 					if ('cursor' in found && typeof found.cursor === 'string' && found.next !== null)
-						libraryCursors.set(found.next, found.cursor);
+						libraryCursors[found.next] = found.cursor;
 					result = found;
 					completed = spec;
 				}
@@ -486,6 +486,7 @@
 						{session}
 						{...display}
 						category="Artists"
+						showArtistDetails
 						items={artistRows}
 						canSelect={(item) => !!item.artist}
 						open={(_, idx) => {

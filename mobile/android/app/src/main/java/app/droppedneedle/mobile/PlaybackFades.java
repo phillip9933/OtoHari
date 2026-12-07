@@ -40,13 +40,16 @@ final class PlaybackFades implements Player.Listener {
     private boolean smart, advancing, closed, updating;
     private Boundary upcoming, mixing;
     private MediaItem gaplessIntro;
+    private boolean holdCurrentGain;
 
     private static final class Boundary {
         final MediaItem from, to;
         TrackWaveform.Job job;
         ExoPlayer tail;
         final PlaybackSound.GainProcessor gain = new PlaybackSound.GainProcessor();
+        SmartFadePlan.Handoff handoff;
         int overlap, start;
+        long outgoingDuration;
         boolean measured;
         Boundary(MediaItem from, MediaItem to) { this.from = from; this.to = to; }
         void close() {
@@ -124,6 +127,8 @@ final class PlaybackFades implements Player.Listener {
         songRules = nextKey == null ? null : context.getSharedPreferences("dn_song_fades_" + nextKey, Context.MODE_PRIVATE);
         discardUpcoming();
         finishMix();
+        holdCurrentGain = false;
+        gainChanged();
     }
 
     private int songRule(MediaItem item) {
@@ -170,6 +175,7 @@ final class PlaybackFades implements Player.Listener {
 
     @Override public void onMediaItemTransition(@Nullable MediaItem item, int reason) {
         if (automaticAdvance(item)) { gaplessIntro = item; return; }
+        holdCurrentGain = false;
         boolean natural = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT;
         int index = player.getCurrentMediaItemIndex();
         boolean album = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && orderedAlbumBoundary(index - 1, index);
@@ -177,6 +183,7 @@ final class PlaybackFades implements Player.Listener {
                 ? item : null;
         discardUpcoming();
         finishMix();
+        gainChanged();
     }
 
     @Override public void onPositionDiscontinuity(Player.PositionInfo oldPosition, Player.PositionInfo newPosition, int reason) {
@@ -232,7 +239,8 @@ final class PlaybackFades implements Player.Listener {
                 job.check();
                 SmartFadeAudio.Edge incoming = reader.read(pair.to, false, limit, job);
                 job.check();
-                int overlap = SmartFadePlan.overlap(outgoing.rms, incoming.rms, outgoing.duration, incoming.duration, limit);
+                int overlap = SmartFadePlan.overlap(outgoing.rms, incoming.rms, outgoing.duration, incoming.duration,
+                        Math.min(limit, outgoing.windowMs));
                 main.post(() -> measured(pair, outgoing, overlap));
             } catch (IOException | RuntimeException ignored) {
                 // Independent fades continue when an edge cannot be measured.
@@ -244,12 +252,13 @@ final class PlaybackFades implements Player.Listener {
         if (closed || upcoming != pair || !permitsMix.getAsBoolean()) return;
         pair.job = null;
         pair.overlap = overlap;
+        pair.outgoingDuration = edge.duration;
         if (overlap == 0) {
             pair.measured = true;
         } else {
             try {
                 pair.start = edge.windowMs - overlap;
-                pair.gain.factor = sound.factor(pair.from);
+                pair.gain.factor = sound.primary.factor;
                 ExoPlayer tail = new ExoPlayer.Builder(context, PlaybackSound.renderers(context,pair.gain,null)).setAudioAttributes(AudioAttributes.DEFAULT, false).build();
                 pair.tail = tail;
                 if (player instanceof ExoPlayer) {
@@ -261,12 +270,12 @@ final class PlaybackFades implements Player.Listener {
                 tail.addListener(new Player.Listener() {
                     @Override public void onPlaybackStateChanged(int state) {
                         if (upcoming == pair && state == Player.STATE_READY) { pair.measured = true; refresh(); }
-                        if (mixing == pair && state == Player.STATE_ENDED) { finishMix(); refresh(); }
+                        if (mixing == pair && state == Player.STATE_ENDED) refresh();
                     }
                     @Override public void onPlayerError(PlaybackException error) {
                         if (upcoming == pair || mixing == pair) {
                             pair.measured = false;
-                            if (mixing == pair) finishMix(); else pair.close();
+                            pair.close();
                             refresh();
                         }
                     }
@@ -300,18 +309,9 @@ final class PlaybackFades implements Player.Listener {
                 && player.getPlayerError() == null && player.getPlaybackState() != Player.STATE_IDLE;
         long delay = Long.MAX_VALUE;
 
-        if (mixing != null) {
-            int previous = player.getPreviousMediaItemIndex();
-            if (!mayMix || !same(item, mixing.to) || previous == C.INDEX_UNSET
-                    || !same(player.getMediaItemAt(previous), mixing.from) || mixing.tail.getPlaybackState() == Player.STATE_ENDED) finishMix();
-            else {
-                ExoPlayer tail = mixing.tail;
-                tail.setPlaybackParameters(player.getPlaybackParameters());
-                double progress = Math.min(1, Math.max(0, (tail.getCurrentPosition() - mixing.start) / (double) mixing.overlap));
-                level(tail, (float) Math.cos(progress * Math.PI / 2));
-                level(player, (float) Math.sin(progress * Math.PI / 2));
-                if (progress >= 1) finishMix();
-            }
+        if (mixing != null && updateMix(item, position, mayMix)) {
+            if (player.isPlaying() || mixing.tail != null) schedule(24);
+            return;
         }
 
         int current = player.getCurrentMediaItemIndex();
@@ -328,29 +328,18 @@ final class PlaybackFades implements Player.Listener {
                 prepare(upcoming);
             } else delay = beforePrepare;
         }
-        if (mixing != null) { schedule(24); return; }
-
         int in = same(gaplessIntro, item) ? 0 : songEdge(rule, true, fadeIn);
         int out = album || upcoming != null && upcoming.measured ? 0 : songEdge(rule, false, fadeOut);
         if (upcoming != null && upcoming.measured && upcoming.overlap > 0 && player.isPlaying()) {
-            long beforeMix = duration - position - upcoming.overlap;
-            if (beforeMix > 0) delay = Math.min(delay, beforeMix);
-            else if (beforeMix >= -100) {
-                Boundary pair = upcoming;
-                upcoming = null;
-                mixing = pair;
-                advancing = true;
-                try {
-                    pair.tail.setPlaybackParameters(player.getPlaybackParameters());
-                    level(pair.tail, 1);
-                    pair.tail.play();
-                    level(player, 0);
-                    player.seekTo(next, 0);
-                } finally { advancing = false; }
-                main.post(update);
+            long beforeMix = upcoming.outgoingDuration - position - upcoming.overlap;
+            // The excerpt is timed against its decoded duration, which may differ from the active stream.
+            boolean aligned = Math.abs(upcoming.outgoingDuration - duration) <= SmartFadePlan.BIN_MS;
+            if (aligned && beforeMix > 0) delay = Math.min(delay, beforeMix);
+            else if (aligned && beforeMix >= -SmartFadePlan.BIN_MS) {
+                beginMix(upcoming, next, (int) -beforeMix);
                 return;
             } else {
-                // Seeking into the planned overlap must never replay the old tail.
+                // Skip an excerpt whose timing cannot be matched to the current position.
                 upcoming.measured = false;
                 upcoming.close();
                 out = songEdge(rule, false, fadeOut);
@@ -364,6 +353,55 @@ final class PlaybackFades implements Player.Listener {
             delay = Math.min(delay, beforeFade <= 0 ? 40 : beforeFade);
         }
         if (delay < Long.MAX_VALUE) schedule(delay);
+    }
+
+    private void beginMix(Boundary pair, int next, int elapsed) {
+        upcoming = null;
+        mixing = pair;
+        advancing = true;
+        try {
+            if (elapsed > 0) {
+                // Start the excerpt at the same audio position as the original stream.
+                pair.start += elapsed;
+                pair.overlap -= elapsed;
+                pair.tail.seekTo(pair.start);
+            }
+            pair.handoff = new SmartFadePlan.Handoff(pair.overlap);
+            pair.tail.setPlaybackParameters(player.getPlaybackParameters());
+            pair.gain.factor = sound.primary.factor;
+            level(player, 0);
+            sound.primary.factor = sound.factor(pair.to);
+            // Late metadata must not change the incoming track after it becomes audible.
+            holdCurrentGain = true;
+            player.seekTo(next, 0);
+            level(pair.tail, 1);
+            pair.tail.play();
+        } finally { advancing = false; }
+        main.post(update);
+    }
+
+    private boolean updateMix(@Nullable MediaItem item, long position, boolean mayMix) {
+        Boundary pair = mixing;
+        int previous = player.getPreviousMediaItemIndex();
+        if (!mayMix || !same(item, pair.to) || previous == C.INDEX_UNSET
+                || !same(player.getMediaItemAt(previous), pair.from)) {
+            finishMix();
+            return false;
+        }
+        if (pair.tail != null && pair.tail.getPlaybackState() == Player.STATE_ENDED) pair.close();
+        float incoming;
+        if (pair.tail == null) {
+            // A brief recovery starts at the held level when the incoming audio resumes.
+            incoming = pair.handoff.recover(position, player.isPlaying());
+        } else {
+            pair.tail.setPlaybackParameters(player.getPlaybackParameters());
+            incoming = pair.handoff.blend(pair.tail.getCurrentPosition() - pair.start, position, player.isPlaying());
+            level(pair.tail, 1 - incoming);
+        }
+        level(player, incoming);
+        if (incoming < 1) return true;
+        finishMix();
+        return false;
     }
 
     private void schedule(long ms) {
@@ -386,8 +424,14 @@ final class PlaybackFades implements Player.Listener {
     }
 
     void gainChanged() {
-        if (upcoming != null) upcoming.gain.factor = sound.factor(upcoming.from);
-        if (mixing != null) mixing.gain.factor = sound.factor(mixing.from);
+        if (!holdCurrentGain) sound.primary.factor = sound.factor(player.getCurrentMediaItem());
+        if (upcoming != null) upcoming.gain.factor = sound.primary.factor;
+    }
+
+    void gainModeChanged() {
+        sound.primary.factor = sound.factor(player.getCurrentMediaItem());
+        if (mixing != null && mixing.tail != null) mixing.gain.factor = sound.factor(mixing.from);
+        gainChanged();
     }
 
     void release() {

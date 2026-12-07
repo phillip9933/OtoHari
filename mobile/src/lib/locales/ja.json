@@ -192,7 +192,7 @@
 	"Beta": "ベータ版",
 	"Bit depth": "ビット深度",
 	"Bitrate": "ビットレート",
-	"Blend quiet endings and intros or match steady beats within the chosen maximum. Consecutive album tracks and songs with no suitable blend play straight through.": "選択した時間を上限に、静かな終わりと冒頭を重ねたり、一定のビートを合わせたりします。同じアルバムの連続した曲や、うまく重ねられない曲はそのまま再生します。",
+	"Blend quiet endings and intros up to the chosen maximum. Consecutive album tracks and songs with no suitable blend play straight through.": "選択した時間を上限に、曲の終わりと次の曲の冒頭の静かな部分を重ねます。同じアルバムの連続した曲や、うまく重ねられない曲はそのまま再生します。",
 	"Blur": "ぼかし",
 	"Blur strength": "ぼかしの強さ",
 	"Bottom": "下",

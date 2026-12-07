@@ -4,6 +4,10 @@ import static org.junit.Assert.*;
 
 import java.io.IOException;
 import java.util.ArrayDeque;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import okhttp3.Call;
 import okhttp3.Callback;
@@ -43,8 +47,29 @@ public class PlaybackLoudnessTest {
     }
     private Delayed select(String id) {
         Delayed call = new Delayed(PlaybackLoudness.request(server, id, "test-token"));
-        levels.select(id, () -> call, completions::add, updates::incrementAndGet);
+        levels.select(Collections.singleton(id), ignored -> call, completions::add, updates::incrementAndGet);
         return call;
+    }
+
+    @Test public void nextTrackStartsLoadingBeforeTheHandoffAndKeepsItsPendingRequest() throws Exception {
+        Map<String, Delayed> calls = new HashMap<>();
+        levels.select(Set.of("current", "next"), id -> {
+            Delayed call = new Delayed(PlaybackLoudness.request(server, id, "test-token"));
+            calls.put(id, call);
+            return call;
+        }, completions::add, updates::incrementAndGet);
+        calls.get("current").finish(200, TRACK);
+        completions.remove().run();
+        Delayed upcoming = calls.get("next");
+        levels.select(Collections.singleton("next"), id -> {
+            throw new AssertionError("An in-flight lookup must be reused when that song starts");
+        }, completions::add, updates::incrementAndGet);
+        assertFalse(upcoming.isCanceled());
+        upcoming.finish(200, TRACK);
+        completions.remove().run();
+        assertNotNull(levels.get("next"));
+        assertFalse(select("next").isExecuted());
+        assertEquals(2, updates.get());
     }
 
     @Test public void upstreamValuesWinFieldByFieldAndRespectOldPeakFallbacks() throws Exception {
@@ -88,7 +113,7 @@ public class PlaybackLoudnessTest {
             levels.reset();
         }
         Delayed call = select("song");
-        levels.select(null, () -> { throw new AssertionError(); }, completions::add, updates::incrementAndGet);
+        levels.select(Collections.emptySet(), ignored -> { throw new AssertionError(); }, completions::add, updates::incrementAndGet);
         call.finish(200, TRACK);
         completions.remove().run();
         assertTrue(call.isCanceled());

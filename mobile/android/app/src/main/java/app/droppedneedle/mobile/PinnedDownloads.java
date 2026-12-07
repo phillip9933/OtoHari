@@ -4,6 +4,7 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteFullException;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -77,13 +78,14 @@ final class PinnedDownloads {
         }
         int[] updated = {0};
         JSONObject confirmed = new JSONObject();
+        PinnedCatalog.Budget budget = new PinnedCatalog.Budget();
         Set<String> remaining = new HashSet<>(revisions.keySet());
         java.util.List<JSONObject> batch = new java.util.ArrayList<>();
-        PinnedCatalog catalog = new PinnedCatalog(owner.server,this::read, track -> {
+        PinnedCatalog catalog = new PinnedCatalog(owner.server,(url, post) -> read(url, post, budget), track -> {
             batch.add(track);
             remaining.remove(track.getString("id"));
             if (batch.size() == 100) updated[0] += refreshBatch(batch,revisions,observed,confirmed);
-        });
+        }, budget);
         // Small collections usually resolve in a handful of album pages. For larger libraries
         // one paginated pass avoids an individual request for every retained album.
         if (albums.size() <= 8) for (var album : albums.entrySet()) {
@@ -118,23 +120,38 @@ final class PinnedDownloads {
         return updated;
     }
     private Response request(Request request) throws IOException {
+        return request(request, 0);
+    }
+
+    private Response request(Request request, long timeoutNanos) throws IOException {
         check();
         current = http.newCall(request);
+        if (timeoutNanos > 0) {
+            long existing = current.timeout().timeoutNanos();
+            current.timeout().timeout(existing > 0 ? Math.min(existing, timeoutNanos) : timeoutNanos,
+                    java.util.concurrent.TimeUnit.NANOSECONDS);
+        }
         if (stopped.getAsBoolean())
             current.cancel();
         return current.execute();
     }
-    private JSONObject read(okhttp3.HttpUrl url, boolean post) throws IOException, JSONException {
+    private JSONObject read(okhttp3.HttpUrl url, boolean post, PinnedCatalog.Budget budget) throws IOException, JSONException {
         Request.Builder request = new Request.Builder().url(url).header("Authorization", "Bearer " + owner.token);
         if (post)
             request.post(RequestBody.create(null, new byte[0]));
-        try (Response response = request(request.build())) {
+        long max = Math.min(32L * 1024 * 1024, budget.bytesLeft());
+        try (Response response = request(request.build(), budget.remainingNanos())) {
             ResponseBody body = response.body();
-            long max = 32L * 1024 * 1024;
-            if (!response.isSuccessful() || body == null || body.contentLength() > max
-                    || body.source().request(max + 1))
+            if (!response.isSuccessful() || body == null)
                 throw new IOException("Could not read this collection from DN (HTTP " + response.code() + ").");
-            return new JSONObject(body.string());
+            if (body.contentLength() > max || body.source().request(max + 1))
+                throw new PinnedCatalog.LimitExceeded();
+            byte[] data = body.bytes();
+            budget.received(data.length);
+            return new JSONObject(new String(data, java.nio.charset.StandardCharsets.UTF_8));
+        } catch (java.io.InterruptedIOException timedOut) {
+            budget.remainingNanos();
+            throw timedOut;
         }
     }
 
@@ -174,7 +191,10 @@ final class PinnedDownloads {
             JSONArray pins = store.effectivePins();
             if (pins.length() == 0)
                 return report;
+            SQLiteDatabase.deleteDatabase(index);
+            PinnedCatalog.Budget budget = new PinnedCatalog.Budget();
             try (SQLiteDatabase db = SQLiteDatabase.openOrCreateDatabase(index, null)) {
+                db.setMaximumSize(32L * 1024 * 1024);
                 db.execSQL("CREATE TABLE IF NOT EXISTS tracks (id TEXT PRIMARY KEY, track TEXT NOT NULL)");
                 db.delete("tracks", null, null);
                 int unavailable = 0;
@@ -182,15 +202,18 @@ final class PinnedDownloads {
                     check();
                     JSONObject pin = pins.getJSONObject(i);
                     JSONArray membership = "playlist".equals(pin.getString("kind")) ? new JSONArray() : null;
-                    PinnedCatalog catalog = new PinnedCatalog(owner.server, this::read, row -> {
+                    PinnedCatalog catalog = new PinnedCatalog(owner.server, (url, post) -> read(url, post, budget), row -> {
+                        budget.remainingNanos();
                         String id = row.getString("id");
+                        String track = row.toString();
+                        if (track.length() > 64 * 1024) throw new PinnedCatalog.LimitExceeded();
                         ContentValues values = new ContentValues();
                         values.put("id", id);
-                        values.put("track", row.toString());
+                        values.put("track", track);
                         db.insertWithOnConflict("tracks", null, values, SQLiteDatabase.CONFLICT_IGNORE);
                         if (membership != null)
                             membership.put(id);
-                    });
+                    }, budget);
                     db.beginTransaction();
                     try {
                         try {
@@ -200,6 +223,8 @@ final class PinnedDownloads {
                                 store.playlistMembers(generation, pin.getString("id"),
                                         catalog.playlistName.isEmpty() ? pin.getString("name") : catalog.playlistName,
                                         membership);
+                        } catch (PinnedCatalog.LimitExceeded limit) {
+                            throw limit;
                         } catch (JSONException | IOException partial) {
                             check();
                             unavailable++;
@@ -209,6 +234,7 @@ final class PinnedDownloads {
                         db.endTransaction();
                     }
                 }
+                budget.remainingNanos();
                 check();
                 if (unavailable == 0)
                     store.prunePinned(generation, id -> {
@@ -286,6 +312,8 @@ final class PinnedDownloads {
                 }
                 return report.put("saved", saved);
             }
+        } catch (SQLiteFullException limit) {
+            throw new PinnedCatalog.LimitExceeded();
         } finally {
             try {
                 SQLiteDatabase.deleteDatabase(index);

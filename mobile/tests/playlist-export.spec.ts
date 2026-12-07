@@ -284,7 +284,7 @@ async function androidPlaylistBridge(page: Page) {
 			App: ['getLaunchUrl', 'addListener', 'removeListener'],
 			Browser: ['open'],
 			SecureStorage: ['internalGetItem', 'internalSetItem', 'internalRemoveItem'],
-			CapacitorHttp: ['request', 'get'],
+			DNRead: ['read', 'cancel'],
 			DNOffline: [
 				'options',
 				'snapshot',
@@ -380,17 +380,22 @@ async function androidPlaylistBridge(page: Page) {
 							error: null
 						};
 					}
-					if (plugin === 'CapacitorHttp') {
-						const response = await fetch(opts.url, {
-							method: opts.method,
-							headers: opts.headers as unknown as HeadersInit,
-							body: opts.data ? JSON.stringify(opts.data) : undefined
-						});
-						return {
-							data: await response.json(),
-							headers: { 'Content-Type': 'application/json' },
-							status: response.status
-						};
+					if (plugin === 'DNRead') {
+							if (method === 'cancel') return {};
+							const headers = new Headers();
+							if (typeof opts.token === 'string' && opts.token) headers.set('Authorization', 'Bearer ' + opts.token);
+							if (typeof opts.contentType === 'string') headers.set('Content-Type', opts.contentType);
+							const response = await fetch(String(opts.url), {
+								method: String(opts.method ?? 'GET'),
+								headers,
+								body: typeof opts.body === 'string' ? opts.body : undefined
+							});
+							const data = await response.text();
+							return {
+								status: response.status,
+								type: (response.headers.get('Content-Type') ?? '').split(';')[0],
+								data
+							};
 					}
 					if (plugin === 'DNPlaylistExport') {
 						audit.push({

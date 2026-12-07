@@ -39,7 +39,7 @@ export type BrowseItem = {
 	covers?: string[];
 	album?: Album;
 	artist?: Pick<Schema['ArtistView'], 'id' | 'name' | 'artist_mbid'> &
-		Partial<Pick<Schema['ArtistView'], 'album_count'>>;
+		Partial<Pick<Schema['ArtistView'], 'album_count' | 'disambiguation'>>;
 	playlist?: Playlist;
 	smart?: SmartPlaylist;
 	dnSmart?: DnSmartPlaylist;
@@ -489,7 +489,8 @@ export async function searchLibrary(
 			name: artist.name,
 			localId: artist.id,
 			mbid: artist.artist_mbid,
-			disambiguation: undefined,
+			disambiguation: artist.disambiguation,
+			typeInfo: undefined,
 			artMissing: !art
 		}] : []) ?? [],
 		tracks: tracks?.items.flatMap(({ track }) => track ? [track] : []) ?? [],

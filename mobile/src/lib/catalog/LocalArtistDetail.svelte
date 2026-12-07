@@ -2,7 +2,7 @@
 	import type { components } from '../../../../frontend/src/lib/api/v3/openapi';
 	type ArtistView = components['schemas']['ArtistView'];
 	export type LocalArtist = Pick<ArtistView, 'id' | 'name'> &
-		Partial<Pick<ArtistView, 'favorite' | 'artist_mbid' | 'album_count'>>;
+		Partial<Pick<ArtistView, 'favorite' | 'artist_mbid' | 'album_count' | 'disambiguation'>>;
 </script>
 
 <script lang="ts">
@@ -114,6 +114,7 @@
 		localId={current.id}
 		mbid={current.artist_mbid}
 		name={current.name}
+		subtitle={summary?.disambiguation?.trim() || artist.disambiguation?.trim()}
 		{onback}
 		{backLabel}
 		{onplay}

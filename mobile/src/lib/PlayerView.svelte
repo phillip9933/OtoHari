@@ -586,6 +586,8 @@
 			(section.grid ? (isPlayerMetadata(section.id) ? 'start' : 'center') : undefined)}
 		style:grid-column={section.grid ? section.grid.x + 1 + ' / span ' + section.grid.w : undefined}
 		style:grid-row={section.grid ? section.grid.y + 1 + ' / span ' + section.grid.h : undefined}
+		style:--tile-columns={section.grid?.w}
+		style:--tile-rows={section.grid?.h}
 		data-slot={isPlayerSlot(section.id) || undefined}
 		data-padding={section.padding}
 		style:--slot-height={section.minHeight === undefined ? undefined : section.minHeight + 'px'}
@@ -1332,7 +1334,7 @@
 		gap: var(--gap);
 	}
 	.now.performance {
-		height: var(--player-viewport-height, calc(100dvh - env(safe-area-inset-top)));
+		height: var(--player-viewport-height, calc(var(--app-viewport-height) - env(safe-area-inset-top, 0px)));
 		box-sizing: border-box;
 		display: flex;
 		flex-direction: column;
@@ -1399,7 +1401,7 @@
 		height: calc(100% / var(--player-fit, 1));
 		transform: scale(var(--player-fit, 1));
 		transform-origin: top center;
-		--player-row-space: min(var(--gap), 0.65dvh);
+		--player-row-space: min(var(--gap), calc(var(--app-viewport-height) * 0.0065));
 		gap: var(--player-row-space);
 		align-content: stretch;
 	}
@@ -1560,7 +1562,7 @@
 		justify-self: var(--cell-align, center);
 	}
 	:global(.preview-body) .performance {
-		height: var(--player-viewport-height, calc(100dvh - 56px));
+		height: var(--player-viewport-height, calc(var(--app-viewport-height) - 56px));
 	}
 
 	.field-caption {
@@ -1802,7 +1804,7 @@
 	}
 
 	.hero {
-		width: min(100%, 52dvh);
+		width: min(100%, calc(var(--app-viewport-height) * 0.52));
 		min-width: min(100%, 10rem);
 		margin-block: clamp(0.2rem, 2vh, 2rem);
 		margin-inline: var(--art-start, auto) var(--art-end, auto);
@@ -2068,7 +2070,7 @@
 		aspect-ratio: 1;
 		width: min(
 			100%,
-			max(0px, calc(100cqh - 2 * var(--field-padding, 0px) - var(--art-caption-space, 0px)))
+			max(0px, calc(var(--player-tile-height) - 2 * var(--field-padding, 0px) - var(--art-caption-space, 0px)))
 		);
 	}
 	.fixed-grid {
@@ -2080,13 +2082,22 @@
 		grid-template-rows: repeat(var(--grid-rows), minmax(0, 1fr));
 	}
 	.fixed-grid > .player-section {
+		--player-tile-width: calc(var(--player-grid-width, 100vw) / var(--grid-cols) * var(--tile-columns));
+		--player-tile-height: calc(var(--player-grid-height, var(--app-viewport-height)) / var(--grid-rows) * var(--tile-rows));
 		position: relative;
+		contain: size;
 		container-type: size;
 		min-width: 0;
 		min-height: 0;
 		grid-template-columns: minmax(0, 1fr);
 		outline-offset: -1px;
 		border-radius: 0;
+	}
+	@supports (height: 1cqh) and (container-type: size) {
+		.fixed-grid > .player-section {
+			--player-tile-width: 100cqw;
+			--player-tile-height: 100cqh;
+		}
 	}
 	.fixed-grid:has(.artwork-backdrop) > .player-section:not(.artwork-backdrop) {
 		z-index: 1;
@@ -2095,9 +2106,10 @@
 		z-index: 0;
 	}
 	.fixed-grid .content {
+		overflow: hidden;
 		overflow: clip;
 		padding: var(--field-padding, 0px);
-		max-height: 100cqh;
+		max-height: var(--player-tile-height);
 	}
 	.fixed-grid .field-controls :global(button) {
 		display: flex;
@@ -2105,7 +2117,7 @@
 		align-items: center;
 		padding: 0;
 		min-width: min(44px, 100%);
-		min-height: min(44px, calc(100cqh - 2 * var(--field-padding, 0px)));
+		min-height: min(44px, calc(var(--player-tile-height) - 2 * var(--field-padding, 0px)));
 		width: fit-content;
 		height: auto;
 		aspect-ratio: auto;
@@ -2115,7 +2127,7 @@
 		margin-block: 0;
 		width: 100%;
 		min-width: 0;
-		height: max(0px, calc(100cqh - 2 * var(--field-padding, 0px) - var(--art-caption-space, 0px)));
+		height: max(0px, calc(var(--player-tile-height) - 2 * var(--field-padding, 0px) - var(--art-caption-space, 0px)));
 	}
 	.fixed-grid .hero :global(.cover),
 	.fixed-grid .sample-art {
@@ -2151,7 +2163,7 @@
 	.fixed-grid .content :global(.stars button) {
 		display: grid;
 		place-items: center;
-		min-height: clamp(0px, calc(100cqh - 2 * var(--field-padding, 0px)), 44px);
+		min-height: clamp(0px, calc(var(--player-tile-height) - 2 * var(--field-padding, 0px)), 44px);
 		padding: 0;
 	}
 
@@ -2160,7 +2172,7 @@
 		min-block-size: 0;
 	}
 	.fixed-grid [data-section-id='player-title'] :global(.field-title) {
-		font-size: calc(clamp(1.19rem, 6.5cqw, 1.56rem) * var(--cell-scale));
+		font-size: calc(clamp(1.19rem, var(--player-tile-width) * 0.065, 1.56rem) * var(--cell-scale));
 		font-weight: 700;
 		letter-spacing: -0.035em;
 		line-height: 1.1;

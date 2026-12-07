@@ -41,7 +41,7 @@
 					: (explicitPlayerGlyph(icon) ?? glyph)
 	);
 	const gridRoom = $derived(
-		`max(0px,min(calc((100cqw - 2 * var(--field-padding, 0px)) / var(--grid-group-count, 1)), calc(100cqh - 2 * var(--field-padding, 0px) - ${displayLabel ? '1.6em' : '0px'})))`
+		`max(0px,min(calc((var(--player-tile-width, 100cqw) - 2 * var(--field-padding, 0px)) / var(--grid-group-count, 1)), calc(var(--player-tile-height, 100cqh) - 2 * var(--field-padding, 0px) - ${displayLabel ? '1.6em' : '0px'})))`
 	);
 	const style = $derived(section?.buttonStyle ?? 'outline');
 	const iconPixels = $derived(

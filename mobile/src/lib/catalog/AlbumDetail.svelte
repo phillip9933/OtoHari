@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { accountTheme } from '../appearance/accountTheme';
 	import { albumFlames } from './albumFlames.svelte';
+	import { albumRatings } from './albumRatings.svelte';
 	import TrackFlameLegend from './TrackFlameLegend.svelte';
 	import TrackFlame from './TrackFlame.svelte';
 	import AlbumSamples from './AlbumSamples.svelte';
@@ -9,7 +10,7 @@
 	import InlineChoice from '../controls/InlineChoice.svelte';
 	import WebDetail from './WebDetail.svelte';
 	import { onMount } from 'svelte';
-	import { ArrowDown, ArrowUp, Check, CloudDownload, Filter, Play, Shuffle } from '@lucide/svelte';
+	import { ArrowDown, ArrowUp, Check, CloudDownload, Filter, Play, Shuffle, Star } from '@lucide/svelte';
 	import { shuffled } from '../player/shuffle';
 	import { albumCopies, type CopyPicker } from './albumCopies';
 	import type { Session } from '../connection';
@@ -100,6 +101,19 @@
 		() => session,
 		() => foreground && !!tracks.length
 	);
+	const ratingPreference = 'dn.mobile.album.show-ratings';
+	let showRatings = $state(localStorage.getItem(ratingPreference) === 'true');
+	const trackIds = $derived(tracks.map((track) => track.id));
+	const ratingFor = albumRatings(
+		() => session,
+		() => trackIds,
+		() => showRatings && foreground && !busy && !error,
+		device
+	);
+	function toggleRatings() {
+		showRatings = !showRatings;
+		localStorage.setItem(ratingPreference, String(showRatings));
+	}
 	let availability = $state<Availability>('all');
 	let filterOpen = $state(false),
 		descending = $state(false),
@@ -367,6 +381,17 @@
 					/>{/if}
 			</button>
 			<span>{shown.length.toLocaleString()} {uiText(shown.length === 1 ? 'track' : 'tracks')}</span>
+			<button
+				class="rating-toggle"
+				class:active={showRatings}
+				aria-pressed={showRatings}
+				aria-label={tr('Show track ratings', '曲の評価を表示')}
+				title={tr('Show track ratings', '曲の評価を表示')}
+				onclick={toggleRatings}
+			>
+				<Star size={17} fill={showRatings ? 'currentColor' : 'none'} aria-hidden="true" />
+				<span>{tr('Ratings', '評価')}</span>
+			</button>
 			{#if offlineSupported && session.userId}<button
 					class="filter"
 					aria-expanded={filterOpen}
@@ -404,6 +429,7 @@
 				positions={ordered.map((r) => r.track.trackNumber || r.position)}
 				showDiscs={multipleDiscs}
 				{device}
+				ratingFor={showRatings ? ratingFor : undefined}
 				{onplay}
 				albumSheet
 			/>
@@ -491,11 +517,13 @@
 	.track-tools {
 		display: flex;
 		align-items: center;
+		flex-wrap: wrap;
 		gap: 0.35rem;
 		min-height: 44px;
 		color: var(--album-secondary);
 	}
 	.order,
+	.rating-toggle,
 	.filter {
 		min-height: 44px;
 		display: inline-flex;
@@ -512,9 +540,11 @@
 		font-size: 0.85rem;
 		font-variant-numeric: tabular-nums;
 	}
+	.rating-toggle,
 	.filter {
 		min-width: 44px;
 	}
+	.rating-toggle.active,
 	.filter.active {
 		color: var(--accent);
 	}

@@ -40,7 +40,7 @@ public final class SmartFadeAudioTest {
         return song;
     }
 
-    @Test public void rangesMeasureActualPulsesAndSkipDifferentTemposWithoutCaching() throws Exception {
+    @Test public void rangesMeasureActualPulsesAndSkipLoudEdgesWithoutCaching() throws Exception {
         byte[] music = pulses(5), slower = pulses(7);
         AtomicInteger read = new AtomicInteger();
         OkHttpClient http = new OkHttpClient.Builder().addInterceptor(chain -> {
@@ -60,7 +60,9 @@ public final class SmartFadeAudioTest {
         TrackWaveform.Job job = new TrackWaveform.Job("fixture");
         SmartFadeAudio.Edge tail = SmartFadeAudio.online(owner, track, track, 120000, true, SmartFadePlan.DEFAULT_LIMIT_MS, http, job);
         SmartFadeAudio.Edge head = SmartFadeAudio.online(owner, track, track, 120000, false, SmartFadePlan.DEFAULT_LIMIT_MS, http, job);
-        assertEquals(2000, SmartFadePlan.overlap(tail.rms, head.rms, tail.duration, head.duration, SmartFadePlan.DEFAULT_LIMIT_MS));
+        assertTrue(tail.rms[0] > .063f);
+        assertTrue(head.rms[1] > head.rms[0]);
+        assertEquals(0, SmartFadePlan.overlap(tail.rms, head.rms, tail.duration, head.duration, SmartFadePlan.DEFAULT_LIMIT_MS));
         assertTrue("Range reads must retrieve less than a whole song", read.get() < music.length);
         Uri other = Uri.parse(base + "/api/v3/stream/local/slower");
         SmartFadeAudio.Edge different = SmartFadeAudio.online(owner, other, other, 120000, false, SmartFadePlan.DEFAULT_LIMIT_MS, http, job);

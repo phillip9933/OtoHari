@@ -30,11 +30,11 @@
 	let deviceChoice = $state(restoreTheme()),
 		deviceCustom = $state(savedCustom()),
 		matchesLight = $state(false),
-		draft = $state(''),
 		error = $state(''),
 		feedback = $state('');
 	const active = $derived($accountTheme?.session === session ? $accountTheme : null);
 	const selected = $derived(active?.selection ?? deviceChoice);
+	let draft = $derived(JSON.stringify(asTheme(selected), null, 2));
 	const localCustom = $derived(active ? active.custom : deviceCustom);
 	const profile = $derived(active?.profile);
 	const ready = $derived(!session || active?.ready);
@@ -42,9 +42,6 @@
 	let importRequest: AbortController | undefined;
 	onDestroy(() => importRequest?.abort());
 
-	$effect(() => {
-		draft = JSON.stringify(asTheme(selected), null, 2);
-	});
 	onMount(() => {
 		const media = matchMedia('(prefers-color-scheme: light)');
 		const update = () => {
@@ -190,7 +187,7 @@
 				choose({ mode: 'custom', theme })
 			)}
 		{/each}
-		{#each otherLocal as theme}
+		{#each otherLocal as theme (theme)}
 			{@render option(theme.name, theme, !!chosenCustom && sameTheme(chosenCustom, theme), () =>
 				choose({ mode: 'custom', theme })
 			)}

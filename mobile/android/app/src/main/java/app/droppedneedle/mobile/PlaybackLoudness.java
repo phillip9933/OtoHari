@@ -2,11 +2,15 @@ package app.droppedneedle.mobile;
 
 import androidx.annotation.Nullable;
 import java.io.IOException;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.Objects;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
-import java.util.function.Supplier;
+import java.util.function.Function;
 import okhttp3.Call;
 import okhttp3.Callback;
 import okhttp3.HttpUrl;
@@ -16,12 +20,12 @@ import okhttp3.ResponseBody;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** The local player fetches loudness for its active song, independently of audio delivery. */
+/** Fetch loudness for the current and upcoming songs independently of audio delivery. */
 final class PlaybackLoudness {
     private static final int MAX_BYTES = 4096;
     private final LinkedHashMap<String, JSONObject> recent = new LinkedHashMap<>(16, 0.75f, true);
-    private Call pending;
-    private String selected;
+    private final Map<String, Call> pending = new HashMap<>();
+    private Set<String> selected = Collections.emptySet();
 
     @Nullable JSONObject get(String id) { return recent.get(id); }
 
@@ -32,19 +36,26 @@ final class PlaybackLoudness {
         return new Request.Builder().url(url).header("Authorization", "Bearer " + token).build();
     }
 
-    // select, reset and their completion run on the player thread. A canceled reply can never affect a new queue.
-    void select(@Nullable String id, Supplier<Call> open, Consumer<Runnable> post, Runnable changed) {
-        if (Objects.equals(id, selected)) return;
-        if (pending != null) pending.cancel();
-        pending = null;
-        selected = id;
-        if (id == null || recent.containsKey(id)) return;
-        Call call = open.get();
-        pending = call;
+    // Selection and completion run on the player thread. Keep an in-flight lookup when the next song advances.
+    void select(Set<String> ids, Function<String, Call> open, Consumer<Runnable> post, Runnable changed) {
+        Set<String> previous = selected;
+        selected = new HashSet<>(ids);
+        pending.entrySet().removeIf(entry -> {
+            if (selected.contains(entry.getKey())) return false;
+            entry.getValue().cancel();
+            return true;
+        });
+        for (String id : selected) {
+            if (!previous.contains(id) && !recent.containsKey(id)) load(id, open.apply(id), post, changed);
+        }
+    }
+
+    private void load(String id, Call call, Consumer<Runnable> post, Runnable changed) {
+        pending.put(id, call);
         call.timeout().timeout(5, TimeUnit.SECONDS);
         call.enqueue(new Callback() {
             @Override public void onFailure(Call unused, IOException unavailable) {
-                post.accept(() -> { if (pending == call) pending = null; });
+                post.accept(() -> pending.remove(id, call));
             }
             @Override public void onResponse(Call unused, Response response) {
                 JSONObject values = null;
@@ -57,8 +68,7 @@ final class PlaybackLoudness {
                 }
                 JSONObject levels = values;
                 post.accept(() -> {
-                    if (pending != call) return;
-                    pending = null;
+                    if (!pending.remove(id, call)) return;
                     if (levels == null || levels.length() == 0) return;
                     recent.put(id, levels);
                     if (recent.size() > 128) recent.remove(recent.keySet().iterator().next());
@@ -69,9 +79,9 @@ final class PlaybackLoudness {
     }
 
     void reset() {
-        if (pending != null) pending.cancel();
-        pending = null;
-        selected = null;
+        pending.values().forEach(Call::cancel);
+        pending.clear();
+        selected = Collections.emptySet();
         recent.clear();
     }
 

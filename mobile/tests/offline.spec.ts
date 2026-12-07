@@ -476,7 +476,7 @@ async function androidBridge(page: Page, pausedTrack = false) {
 		const methods: Record<string, string[]> = {
 			App: ['getLaunchUrl', 'addListener', 'removeListener'],
 			SecureStorage: ['internalGetItem', 'internalSetItem', 'internalRemoveItem'],
-			CapacitorHttp: ['request', 'get'],
+			DNRead: ['read', 'cancel'],
 			DNOffline: [
 				'options',
 				'snapshot',
@@ -534,17 +534,22 @@ async function androidBridge(page: Page, pausedTrack = false) {
 						if (method === 'internalRemoveItem') secure.delete(String(args.prefixedKey));
 						return { data: secure.get(String(args.prefixedKey)) ?? null, success: true };
 					}
-					if (plugin === 'CapacitorHttp') {
-						const res = await fetch(String(args.url), {
-							method: String(args.method || 'GET'),
-							headers: args.headers as HeadersInit,
-							body: args.data ? JSON.stringify(args.data) : undefined
-						});
-						return {
-							data: await res.json(),
-							headers: { 'Content-Type': 'application/json' },
-							status: res.status
-						};
+					if (plugin === 'DNRead') {
+							if (method === 'cancel') return {};
+							const headers = new Headers();
+							if (typeof args.token === 'string' && args.token) headers.set('Authorization', 'Bearer ' + args.token);
+							if (typeof args.contentType === 'string') headers.set('Content-Type', args.contentType);
+							const response = await fetch(String(args.url), {
+								method: String(args.method ?? 'GET'),
+								headers,
+								body: typeof args.body === 'string' ? args.body : undefined
+							});
+							const data = await response.text();
+							return {
+								status: response.status,
+								type: (response.headers.get('Content-Type') ?? '').split(';')[0],
+								data
+							};
 					}
 					if (plugin === 'DNOffline') {
 						if (method === 'refreshMetadata') return { updated: 4, unavailable: 1 };

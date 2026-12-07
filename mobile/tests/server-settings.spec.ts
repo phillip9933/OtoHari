@@ -1,4 +1,4 @@
-import { choiceList, chooseOption } from './fixtures/inlineChoice';
+import { chooseOption } from './fixtures/inlineChoice';
 import { emptyBoardRead } from './fixtures/emptyBoardRead';
 import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';

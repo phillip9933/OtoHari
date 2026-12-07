@@ -72,6 +72,24 @@ public final class PinnedCatalogTest {
         assertThrows(IOException.class, () -> incomplete.resolve(pin("playlist", "weekend")));
     }
     @Test
+    public void advertisedTotalsAreCheckedBeforeStagingAnyTrack() throws Exception {
+        PinnedCatalog catalog = new PinnedCatalog(base, (url, post) -> page(null, track("song")).put("total", 50_001),
+                row -> fail("A collection beyond the row ceiling must not stage tracks"));
+        assertThrows(PinnedCatalog.LimitExceeded.class, () -> catalog.resolve(pin("artist", "artist")));
+    }
+
+    @Test
+    public void pinnedCollectionsShareRequestRowAndByteBudgets() throws Exception {
+        PinnedCatalog.Budget budget = new PinnedCatalog.Budget();
+        for (int i = 0; i < 1024; i++) budget.page();
+        assertThrows(PinnedCatalog.LimitExceeded.class, budget::page);
+        budget.rows(50_000);
+        assertThrows(PinnedCatalog.LimitExceeded.class, () -> budget.rows(1));
+        budget.received(96L * 1024 * 1024);
+        assertThrows(PinnedCatalog.LimitExceeded.class, budget::bytesLeft);
+    }
+
+    @Test
     public void duplicatePinsAreNormalizedAndLegacyRecentAndFavoritesRemainActive() throws Exception {
         JSONObject artist = pin("artist", "same");
         JSONArray extra = new JSONArray().put(artist).put(artist).put(pin("playlist", "same"));

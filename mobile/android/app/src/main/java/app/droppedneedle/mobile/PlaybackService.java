@@ -48,6 +48,8 @@ import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.SettableFuture;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
@@ -141,6 +143,7 @@ public final class PlaybackService extends MediaLibraryService {
 
     @Override public void onCreate() {
         super.onCreate();
+        setMediaNotificationProvider(new PlaybackNotification(this));
         OkHttpClient http = PlaybackAccess.mediaClient(() -> access);
         playbackHttp = http;
         autoplay = new PlaybackAutoplay(this, main::post);
@@ -298,13 +301,11 @@ public final class PlaybackService extends MediaLibraryService {
             @Override public void onMediaItemTransition(@Nullable MediaItem item, int reason) {
                 missingAudio = null;
                 updateLoudness();
-                sound.primary.factor = sound.factor(item);
                 sleep.changedTrack(trackIdentity(item), reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
                         || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT || fades.automaticAdvance(item));
             }
             @Override public void onTracksChanged(androidx.media3.common.Tracks tracks) {
                 sound.remember(local.getCurrentMediaItem(),tracks);
-                sound.primary.factor = sound.factor(local.getCurrentMediaItem());
                 fades.gainChanged();
             }
             @Override public void onAudioSessionIdChanged(int id) { equalizer.setSession(id); }
@@ -317,7 +318,9 @@ public final class PlaybackService extends MediaLibraryService {
                 if (events.containsAny(Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_TIMELINE_CHANGED,
                         Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_REPEAT_MODE_CHANGED,
                         Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)) updateReadAhead();
-                if (events.containsAny(Player.EVENT_DEVICE_INFO_CHANGED, Player.EVENT_IS_PLAYING_CHANGED)) updateLoudness();
+                if (events.containsAny(Player.EVENT_DEVICE_INFO_CHANGED, Player.EVENT_IS_PLAYING_CHANGED,
+                        Player.EVENT_TIMELINE_CHANGED, Player.EVENT_REPEAT_MODE_CHANGED, Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED))
+                    updateLoudness();
                 sleep.check();
                 if (events.contains(Player.EVENT_TIMELINE_CHANGED)) queueArchive.invalidate();
                 if (!changingWindow && events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) consumePriority();
@@ -353,6 +356,11 @@ public final class PlaybackService extends MediaLibraryService {
     }
 
     @Override public int onStartCommand(@Nullable Intent intent, int flags, int startId) {
+        if (intent != null && intent.getAction() != null && !PlaybackNotification.consumesAuthorizedButton(intent)) {
+            if (!isPlaybackOngoing() && !player.isPlaying() && headsetPlay == null && !car.isSelecting())
+                stopSelfResult(startId);
+            return START_NOT_STICKY;
+        }
         // Media3 starts its own service when posting a playback notification. A quick stop can
         // deliver that actionless start to a replacement instance with no player to promote.
         if (Build.VERSION.SDK_INT >= 26 && intent != null && intent.getAction() == null
@@ -712,16 +720,20 @@ public final class PlaybackService extends MediaLibraryService {
 
     private void updateLoudness() {
         PlaybackAccess owner = access;
-        MediaItem item = owner == null ? null : localPlayback.getCurrentMediaItem();
-        String id = owner != null && owner.allowsOnlineMedia() && playbackNetwork != StreamProfiles.Path.OFFLINE
-                && player.destination().isEmpty() && !"off".equals(sound.replayGainMode())
-                && item != null && owner.metadata.containsKey(item.mediaId) && OfflineStore.validTrackId(item.mediaId)
-                ? item.mediaId : null;
-        sound.loudness.select(id, () -> playbackHttp.newCall(PlaybackLoudness.request(owner.base, id, owner.token)
-                .newBuilder().tag(PlaybackAccess.class, owner).build()), main::post, () -> {
-            sound.primary.factor = sound.factor(localPlayback.getCurrentMediaItem());
-            fades.gainChanged();
-        });
+        Set<String> ids = new HashSet<>(2);
+        if (owner != null && owner.allowsOnlineMedia() && playbackNetwork != StreamProfiles.Path.OFFLINE
+                && player.destination().isEmpty() && !"off".equals(sound.replayGainMode())) {
+            addLoudnessTrack(ids, owner, localPlayback.getCurrentMediaItem());
+            int next = localPlayback.getNextMediaItemIndex();
+            if (next != C.INDEX_UNSET) addLoudnessTrack(ids, owner, localPlayback.getMediaItemAt(next));
+        }
+        sound.loudness.select(ids, id -> playbackHttp.newCall(PlaybackLoudness.request(owner.base, id, owner.token)
+                .newBuilder().tag(PlaybackAccess.class, owner).build()), main::post, fades::gainChanged);
+    }
+
+    private static void addLoudnessTrack(Set<String> ids, PlaybackAccess owner, @Nullable MediaItem item) {
+        if (item != null && owner.metadata.containsKey(item.mediaId) && OfflineStore.validTrackId(item.mediaId))
+            ids.add(item.mediaId);
     }
     private void updateReadAhead() {
         if (player != null && playbackHttp != null) readAhead.update(this, access, player, playbackHttp);
@@ -846,8 +858,7 @@ public final class PlaybackService extends MediaLibraryService {
             localPlayback.setPlaybackSpeed(sound.speed());
         if (mode != null) {
             updateLoudness();
-            sound.primary.factor = sound.factor(localPlayback.getCurrentMediaItem());
-            fades.gainChanged();
+            fades.gainModeChanged();
         }
         return result;
     }

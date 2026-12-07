@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
+	import { SvelteSet } from 'svelte/reactivity';
 	import { uiText } from '../i18n';
 	import type { RecordSpeed } from '../boards/layout';
 	import { defaultRecordRpm, minRecordRpm, maxRecordRpm } from './layout';
@@ -8,7 +9,7 @@
 	const id = $props.id();
 	const whole = Array.from({ length: maxRecordRpm - minRecordRpm + 1 }, (_, i) => minRecordRpm + i);
 	const speeds = $derived.by((): RecordSpeed[] => {
-		const numbers = new Set([...whole, defaultRecordRpm]);
+		const numbers = new SvelteSet([...whole, defaultRecordRpm]);
 		if (typeof value === 'number') numbers.add(value);
 		return [...Array.from(numbers).sort((a, b) => a - b), 'ludicrous'];
 	});

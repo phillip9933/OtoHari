@@ -118,11 +118,14 @@
 	class="progress" class:colored={!!colors}
 	style:--control-face={colors?.face} style:--control-indicator={colors?.indicator}
 	class:grid={!!section?.grid}
+	class:timed={elapsed || length || remaining}
 	data-seek-style={style}
 	data-part="playback-bar"
 	style:--fader-opacity={style === 'fader' ? (section?.faderOpacity ?? 100) + '%' : undefined}
 >
-	<div class="progress-inputs" class:rotary style:--dial-limit={section?.iconMode === 'fill' ? '100cqmin' : (section?.knobSize ?? section?.iconSize ?? 38) + 'px'}>
+	<div class="progress-inputs" class:rotary style:--dial-limit={section?.iconMode === 'fill'
+		? 'min(var(--player-tile-width, 100cqw), var(--player-tile-height, 100cqh))'
+		: (section?.knobSize ?? section?.iconSize ?? 38) + 'px'}>
 		{#if rotary}
 			{#key identity}
 				<RotaryControl
@@ -234,20 +237,20 @@
 		--rotary-size: var(--dial-limit);
 	}
 	.grid .progress-inputs.rotary {
-		--rotary-size: max(4px, min(100cqw, calc(100cqh - 2 * var(--field-padding, 0px)), var(--dial-limit)));
+		--rotary-size: max(4px, min(var(--player-tile-width), calc(var(--player-tile-height) - 2 * var(--field-padding, 0px)), var(--dial-limit)));
 	}
-	.grid:has(.times) .progress-inputs.rotary {
-		--rotary-size: max(4px, min(100cqw, calc(100cqh - 2 * var(--field-padding, 0px) - 0.9rem), var(--dial-limit)));
+	.grid.timed .progress-inputs.rotary {
+		--rotary-size: max(4px, min(var(--player-tile-width), calc(var(--player-tile-height) - 2 * var(--field-padding, 0px) - 0.9rem), var(--dial-limit)));
 	}
 	.rail {
 		--thumb-size: 10px;
 		position: relative;
-		height: clamp(24px, 3.4dvh, 34px);
+		height: clamp(24px, calc(var(--app-viewport-height) * 0.034), 34px);
 		display: flex;
 		align-items: center;
 	}
-	.grid:has(.times) .rail {
-		max-height: max(4px, calc(100cqh - 2 * var(--field-padding, 0px) - 0.9rem));
+	.grid.timed .rail {
+		max-height: max(4px, calc(var(--player-tile-height) - 2 * var(--field-padding, 0px) - 0.9rem));
 	}
 	.rail:has(input:focus-visible) {
 		outline: 2px solid var(--accent);
@@ -345,7 +348,7 @@
 	.progress[data-seek-style='fader'] .rail {
 		--thumb-size: 23px;
 		--slot-height: min(11px, 54%);
-		height: clamp(32px, 4.2dvh, 40px);
+		height: clamp(32px, calc(var(--app-viewport-height) * 0.042), 40px);
 	}
 	.progress[data-seek-style='fader'] .drawing::before {
 		content: '';

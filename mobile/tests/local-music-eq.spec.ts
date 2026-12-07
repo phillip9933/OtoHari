@@ -12,7 +12,7 @@ test('a listener combines a local music preset with their output profile on stoc
 			App: ['getLaunchUrl', 'addListener', 'removeListener'],
 			Browser: ['open'],
 			SecureStorage: ['internalGetItem', 'internalRemoveItem', 'internalSetItem'],
-			CapacitorHttp: ['request', 'get'],
+			DNRead: ['read', 'cancel'],
 			DNOffline: [
 				'options',
 				'snapshot',
@@ -55,17 +55,22 @@ test('a listener combines a local music preset with their output profile on stoc
 					method: string,
 					opts: Record<string, unknown> = {}
 				) => {
-					if (plugin === 'CapacitorHttp') {
-						const result = await fetch(String(opts.url), {
-							method: String(opts.method ?? 'GET'),
-							headers: opts.headers as HeadersInit,
-							body: opts.data ? JSON.stringify(opts.data) : undefined
-						});
-						return {
-							data: await result.json(),
-							headers: { 'Content-Type': 'application/json' },
-							status: result.status
-						};
+					if (plugin === 'DNRead') {
+							if (method === 'cancel') return {};
+							const headers = new Headers();
+							if (typeof opts.token === 'string' && opts.token) headers.set('Authorization', 'Bearer ' + opts.token);
+							if (typeof opts.contentType === 'string') headers.set('Content-Type', opts.contentType);
+							const response = await fetch(String(opts.url), {
+								method: String(opts.method ?? 'GET'),
+								headers,
+								body: typeof opts.body === 'string' ? opts.body : undefined
+							});
+							const data = await response.text();
+							return {
+								status: response.status,
+								type: (response.headers.get('Content-Type') ?? '').split(';')[0],
+								data
+							};
 					}
 					if (plugin === 'SecureStorage') {
 						const key = 'fixture.secure.' + opts.prefixedKey;

@@ -3,7 +3,7 @@ import { silentWav } from './fixtures/silentWav';
 import { localSignIn } from './fixtures/localSignIn';
 import { emptyBoardRead } from './fixtures/emptyBoardRead';
 
-test('a weekly pick saved on Home appears in Later, and Dig further uses the server cursor', async ({
+test('weekly previews and Dig further keep their query parameters on an older WebView', async ({
 	page
 }) => {
 	const server = 'https://dn.example/music';
@@ -30,6 +30,7 @@ test('a weekly pick saved on Home appears in Later, and Dig further uses the ser
 		await route.fulfill({contentType: 'audio/wav', body: silentWav(1)});
 	});
 	await page.addInitScript((server) => {
+		Reflect.deleteProperty(URLSearchParams.prototype, 'size');
 		for (const [board, section] of [
 			['home', 'discover-weekly_set'],
 			['discover', 'discover-later']

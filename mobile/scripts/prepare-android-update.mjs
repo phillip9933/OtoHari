@@ -15,7 +15,8 @@ import {
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { downloadCandidate } from './verify-android-candidate.mjs';
 
 const maxBytes = 512 * 1024 * 1024;
 const canonical = 'phillip9933/OtoHari';
@@ -188,6 +189,28 @@ async function prepare(input, directory) {
 	const code = inspect(apk, tools, signer, version);
 	if (code !== configured)
 		throw Error('The APK version code must match mobile/android/app/build.gradle.');
+	const approvedCommit = process.env.DN_ANDROID_RELEASE_COMMIT;
+	const runId = process.env.DN_ANDROID_RELEASE_RUN_ID;
+	if (!approvedCommit || !runId)
+		throw Error(
+			'Set DN_ANDROID_RELEASE_COMMIT and DN_ANDROID_RELEASE_RUN_ID to the approved signing run.'
+		);
+	const verified = mkdtempSync(join(tmpdir(), 'otohari-provenance-'));
+	try {
+		const unsigned = await downloadCandidate(
+			runId,
+			approvedCommit,
+			verified,
+			'android-v' + version
+		);
+		execFileSync(
+			'python3',
+			[fileURLToPath(new URL('./verify-android-payload.py', import.meta.url)), unsigned, apk],
+			{ stdio: 'inherit' }
+		);
+	} finally {
+		rmSync(verified, { recursive: true, force: true });
+	}
 	const candidate = { version, code, digest: await sha256(apk) };
 	const destinations = releaseRepositories(version);
 	for (const repository of destinations) {

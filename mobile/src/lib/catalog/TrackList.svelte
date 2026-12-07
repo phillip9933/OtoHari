@@ -15,6 +15,7 @@
 		onplay,
 		device,
 		popularity,
+		ratingFor,
 		positions,
 		showDiscs = false,
 		albumSheet = false
@@ -23,6 +24,7 @@
 		showDiscs?: boolean;
 		device?: DetailInventory;
 		popularity?: TrackPopularityTiers;
+		ratingFor?: (id: string) => number | undefined;
 		positions?: number[];
 		session: Session;
 		tracks: (PlayerTrack & { favorite?: boolean })[];
@@ -69,6 +71,8 @@
 				title={track.title}
 				artist={track.artist}
 				duration={track.duration}
+				showRating={!!ratingFor}
+				rating={ratingFor?.(track.id)}
 				position={positions?.[index] ?? index + 1}
 				availability={inventory ? (inventory.byId.has(track.id) ? 'offline' : 'online') : undefined}
 				onplay={() => onplay(tracks, index)}

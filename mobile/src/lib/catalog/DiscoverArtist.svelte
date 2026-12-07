@@ -1,11 +1,12 @@
 <script lang="ts">
 	import { uiText, tr } from '../i18n';
+	import { tick } from 'svelte';
 
 	import InlineChoice from '../controls/InlineChoice.svelte';
 
 	import { UserRoundPlus, UserRoundCheck } from '@lucide/svelte';
 	import ArtistHeader from './ArtistHeader.svelte';
-	import type { Session } from '../connection';
+	import { getJson, type Session } from '../connection';
 	import {
 		artistReleases,
 		follow,
@@ -13,11 +14,12 @@
 		type DiscoverArtistRef,
 		type ReleaseType
 	} from './discovery';
-	import { errorMessage, type Album, type OnPlay } from './catalog';
+	import { errorMessage, path, type Album, type OnPlay } from './catalog';
 	import ArtistChart from './ArtistChart.svelte';
 	import { loadNearEnd } from './browseViewport';
 	import SelectionHost from './SelectionHost.svelte';
 	import Albums from './Albums.svelte';
+	import type { components } from '../../../../frontend/src/lib/api/v3/openapi';
 
 	let {
 		session,
@@ -37,6 +39,73 @@
 		active?: boolean;
 	} = $props();
 	let view = $state<'releases' | 'albums' | 'songs'>('releases');
+	let filters: HTMLDivElement;
+	async function showTopAlbums() {
+		view = 'albums';
+		await tick();
+		filters?.querySelector<HTMLButtonElement>('[role="combobox"]')?.focus();
+	}
+	let profile = $state<components['schemas']['ArtistInfo']>();
+	let biography = $state('');
+	let biographyExpanded = $state(false);
+	const biographyTeaser = $derived(
+		biography.length > 220
+			? biography.slice(0, 220).replace(/\s+\S*$/, '').trimEnd() + '…'
+			: biography
+	);
+	function regionName(code: string | null | undefined) {
+		if (!code || !/^[A-Z]{2}$/.test(code)) return;
+		return typeof Intl.DisplayNames === 'function'
+			? new Intl.DisplayNames(document.documentElement.lang || undefined, {
+					type: 'region',
+					fallback: 'code'
+				}).of(code)
+			: code;
+	}
+	const identity = $derived.by(() => {
+		const description = profile?.disambiguation?.trim() || artist.disambiguation?.trim();
+		const kind = profile?.type || artist.typeInfo;
+		const label =
+			kind === 'Group' ? tr('Band', 'バンド') : kind === 'Person' ? uiText('Artist') : kind;
+		const begin = profile?.life_span?.begin?.match(/^\d{4}/)?.[0];
+		const end = profile?.life_span?.end?.match(/^\d{4}/)?.[0];
+		const years = begin && end ? `${begin}–${end}` : undefined;
+		return [description, label, regionName(profile?.country), years].filter(Boolean).join(' · ');
+	});
+	const tags = $derived(
+		[...new Set(profile?.tags?.map((tag) => tag.trim()).filter(Boolean))].slice(0, 3)
+	);
+	$effect(() => {
+		const account = session;
+		const target = artist;
+		profile = undefined;
+		biography = '';
+		biographyExpanded = false;
+		if (target.localOnly) return;
+		const request = new AbortController();
+		const { signal } = request;
+		const params = { artist_mbid: target.id };
+		// Optional information must never delay the release list or surface provider outages there.
+		void getJson<components['schemas']['ArtistInfo']>(
+			account,
+			path('/api/v3/artists/{artist_mbid}', params),
+			signal
+		)
+			.then((info) => {
+				if (!signal.aborted) profile = info;
+			})
+			.catch(() => {});
+		void getJson<components['schemas']['ArtistExtendedInfo']>(
+			account,
+			path('/api/v3/artists/{artist_mbid}/extended', params),
+			signal
+		)
+			.then((info) => {
+				if (!signal.aborted) biography = info.description?.trim() ?? '';
+			})
+			.catch(() => {});
+		return () => request.abort();
+	});
 	let releaseType = $state<ReleaseType>('all');
 	let pageRequest: AbortController | undefined;
 	let refresh = $state(0),
@@ -158,7 +227,8 @@
 	<ArtistHeader
 		{session}
 		name={artist.name}
-		localId={artist.localOnly ? artist.id : undefined}
+		subtitle={identity}
+		localId={artist.localOnly ? artist.id : artist.localId}
 		mbid={artist.localOnly ? undefined : artist.id}
 		backLabel="Back"
 		{onback}
@@ -179,11 +249,35 @@
 				>{/if}
 		{/snippet}
 	</ArtistHeader>
+	{#if tags.length || biography}
+		<div class="artist-overview">
+			{#if tags.length}
+				<ul aria-label={tr('Artist tags', 'アーティストのタグ')}>
+					{#each tags as tag (tag)}<li>{tag}</li>{/each}
+				</ul>
+			{/if}
+			{#if biography}
+				<p>{biographyExpanded ? biography : biographyTeaser}</p>
+				{#if biographyTeaser !== biography}
+					<button
+						class="text-button"
+						aria-expanded={biographyExpanded}
+						onclick={() => (biographyExpanded = !biographyExpanded)}
+					>
+						{biographyExpanded ? tr('Show less', '閉じる') : tr('Read more', '続きを読む')}
+					</button>
+				{/if}
+			{/if}
+		</div>
+	{/if}
 	{#if followError}<p role="alert">{followError}</p>
 		{#if !status}<button class="secondary" onclick={() => followRefresh++}
 				>{uiText('Reload follow status')}</button
 			>{/if}{/if}
-	<div class="artist-filters">
+	{#if !artist.localOnly && view === 'releases'}
+		<ArtistChart {session} {artist} {active} {onopen} {onplay} view="albums" onviewall={showTopAlbums} />
+	{/if}
+	<div class="artist-filters" bind:this={filters}>
 		{#if !artist.localOnly}<InlineChoice selected={view} label={uiText('Artist view')}
 				><select bind:value={view}
 					><option value="releases">{uiText('Releases')}</option><option value="albums"
@@ -243,6 +337,36 @@
 </section>
 
 <style>
+	.artist-overview {
+		margin-block: 0.8rem 1rem;
+		color: var(--muted);
+		font-size: 0.94rem;
+		overflow-wrap: anywhere;
+	}
+	.artist-overview p {
+		max-width: 62ch;
+		margin: 0.5rem 0 0;
+		white-space: pre-line;
+	}
+	.artist-overview ul {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.35rem;
+		list-style: none;
+		padding: 0;
+		margin: 0;
+	}
+	.artist-overview li {
+		max-width: 100%;
+		padding: 0.12rem 0.55rem;
+		border: 1px solid var(--line);
+		border-radius: 1rem;
+		background: var(--surface);
+		font-size: 0.8rem;
+	}
+	.artist-overview .text-button {
+		min-height: 44px;
+	}
 	.artist-filters {
 		display: flex;
 		align-items: center;

@@ -21,6 +21,7 @@
 		layout,
 		columns,
 		albumGallery = false,
+		showArtistDetails = false,
 		numbered = false,
 		label,
 		compact = false,
@@ -41,6 +42,7 @@
 		layout: 'list' | 'grid';
 		columns: number;
 		albumGallery?: boolean;
+		showArtistDetails?: boolean;
 		numbered?: boolean;
 		label?: string;
 		compact?: boolean;
@@ -223,6 +225,9 @@
 		{#each mounted as { item, index } (item.id)}
 			{@const origins = status?.get(item.id) ?? []}
 			{@const badgeId = view + '-offline-' + index}
+			{@const artistDescription = category === 'Artists' && showArtistDetails && item.subtitle
+				? view + '-artist-' + index
+				: undefined}
 			{@const moreLabel = tr(
 				'More options for ' + item.title,
 				'「' + item.title + '」のその他の操作'
@@ -265,7 +270,9 @@
 					{/if}
 					<span class="meta"
 						><strong>{item.title}</strong
-						>{#if item.subtitle && !(category === 'Artists' && layout === 'grid')}<small
+						>{#if item.subtitle && (artistDescription || category !== 'Artists' || layout !== 'grid')}<small
+								id={artistDescription}
+								class:artist-description={!!artistDescription}
 								>{item.subtitle}</small
 							>{/if}</span
 					>
@@ -280,7 +287,7 @@
 							: albumGallery
 								? undefined
 								: item.title}
-						aria-describedby={origins.length ? badgeId : undefined}
+						aria-describedby={[artistDescription, origins.length ? badgeId : undefined].filter(Boolean).join(' ') || undefined}
 						onclick={() => open?.(item, index)}
 						use:selectable={canSelect?.(item) === false ? undefined : browseChoice(session, item)}
 						>{@render face()}
@@ -420,6 +427,14 @@
 		white-space: nowrap;
 		font-weight: 500;
 		line-height: 1.3;
+	}
+	.grid .artist-description {
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		white-space: normal;
+		overflow-wrap: anywhere;
 	}
 	.meta small {
 		color: var(--muted);

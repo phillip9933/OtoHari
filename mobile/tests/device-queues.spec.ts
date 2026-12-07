@@ -154,7 +154,7 @@ test('a 10,000-occurrence queue is staged in bounded pages before the live queue
 			App: ['addListener'],
 			Browser: ['open'],
 			SecureStorage: ['internalGetItem', 'internalSetItem', 'internalRemoveItem'],
-			CapacitorHttp: ['request', 'get'],
+			DNRead: ['read', 'cancel'],
 			DNOffline: ['options', 'snapshot', 'historySettings', 'addListener', 'removeListener'],
 			DNPlayer: [
 				'getState',
@@ -198,19 +198,23 @@ test('a 10,000-occurrence queue is staged in bounded pages before the live queue
 						if (method === 'internalSetItem') storage.set(k, String(o.data));
 						return { success: true, data: storage.get(k) ?? null };
 					}
-					if (plugin === 'CapacitorHttp') {
-						const response = await fetch(String(o.url), {
-							method: String(o.method ?? 'GET'),
-							headers: o.headers as HeadersInit,
-							body: o.data ? JSON.stringify(o.data) : undefined
-						});
-						const body = await response.text();
-						audit.max = Math.max(audit.max, new TextEncoder().encode(body).length);
-						return {
-							status: response.status,
-							headers: { 'content-type': 'application/json' },
-							data: body ? JSON.parse(body) : null
-						};
+					if (plugin === 'DNRead') {
+							if (method === 'cancel') return {};
+							const headers = new Headers();
+							if (typeof o.token === 'string' && o.token) headers.set('Authorization', 'Bearer ' + o.token);
+							if (typeof o.contentType === 'string') headers.set('Content-Type', o.contentType);
+							const response = await fetch(String(o.url), {
+								method: String(o.method ?? 'GET'),
+								headers,
+								body: typeof o.body === 'string' ? o.body : undefined
+							});
+							const data = await response.text();
+						audit.max = Math.max(audit.max, new TextEncoder().encode(data).length);
+							return {
+								status: response.status,
+								type: (response.headers.get('Content-Type') ?? '').split(';')[0],
+								data
+							};
 					}
 					if (plugin === 'DNOffline')
 						return method === 'snapshot'

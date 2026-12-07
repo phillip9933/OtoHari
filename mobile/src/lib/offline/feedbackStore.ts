@@ -17,12 +17,15 @@ const revisionKey = (scope: string) => 'dn.mobile.track-feedback-revision.' + sc
 export function libraryFeedbackRevision(session: OfflineAccount) {
 	return localStorage.getItem(revisionKey(feedbackScope(session)));
 }
+export const libraryFeedbackChanged = 'dn-library-feedback';
 export function changedLibraryFeedback(session: OfflineAccount) {
+	const scope = feedbackScope(session);
 	try {
-		localStorage.setItem(revisionKey(feedbackScope(session)), crypto.randomUUID());
+		localStorage.setItem(revisionKey(scope), crypto.randomUUID());
 	} catch {
 		// Completed playlist results still expire normally when storage is full.
 	}
+	window.dispatchEvent(new CustomEvent(libraryFeedbackChanged, { detail: scope }));
 }
 export const feedbackChanged = 'dn-track-feedback';
 export function notifyFeedback(record: FeedbackRecord, metadataChanged = false) {

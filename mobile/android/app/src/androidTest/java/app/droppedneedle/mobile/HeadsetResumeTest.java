@@ -238,6 +238,13 @@ public class HeadsetResumeTest {
         return new Intent(Intent.ACTION_MEDIA_BUTTON)
                 .putExtra(Intent.EXTRA_KEY_EVENT, new KeyEvent(KeyEvent.ACTION_DOWN, code));
     }
+    @Test public void playbackStartsRequireProofFromTheApplication() {
+        Intent inApp = button(KeyEvent.KEYCODE_MEDIA_PLAY);
+        assertFalse(PlaybackNotification.consumesAuthorizedButton(inApp));
+        PlaybackNotification.authorize(inApp);
+        assertTrue(PlaybackNotification.consumesAuthorizedButton(inApp));
+        assertFalse(PlaybackNotification.consumesAuthorizedButton(inApp));
+    }
     @Test public void lateNotificationStartStopsAnEmptyServiceWithoutResumingTheSavedQueue() throws Exception {
         assumeTrue(android.os.Build.VERSION.SDK_INT >= 26);
         login(SERVER, TOKEN, USER);

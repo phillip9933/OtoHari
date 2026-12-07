@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import postcss from 'postcss';
 import { legacyRowDefaults } from '../src/lib/player/layout';
 import { chooseOption } from './fixtures/inlineChoice';
 import { openEmptyPlayerFromSettings } from './fixtures/openEmptyPlayerFromSettings';
@@ -3169,6 +3170,64 @@ for (const [style, label, finish] of [
 		}
 	);
 }
+
+test('landscape playback fits the artwork, controls and queue on an older WebView', async ({ page }) => {
+	await page.route('**/assets/*.css', async (route) => {
+		const response = await route.fetch();
+		const sheet = postcss.parse(await response.text());
+		const modernUnit = /\d(?:dvh|cqh|cqw)\b/;
+		sheet.walkAtRules('supports', (rule) => {
+			if (modernUnit.test(rule.params)) rule.remove();
+		});
+		sheet.walkDecls((decl) => {
+			if (decl.prop === 'container-type' || modernUnit.test(decl.value)) decl.remove();
+		});
+		await route.fulfill({ response, body: sheet.toString() });
+	});
+	await page.addInitScript(() => {
+		const supports = CSS.supports.bind(CSS);
+		CSS.supports = (property: string, value?: string) => {
+			if (/\d(?:dvh|cqh|cqw)\b/.test(value ?? property)) return false;
+			return value === undefined ? supports(property) : supports(property, value);
+		};
+	});
+	const tracks = [...songs, ...Array.from({ length: 28 }, (_, index) => 'Tablet track ' + (index + 3))];
+	await fixture(page, tracks, true);
+	await localSignIn(page, server, 'alex');
+	await page.setViewportSize({ width: 1200, height: 720 });
+	await page.getByRole('button', { name: /Railway/ }).first().click();
+	await page.getByRole('button', { name: 'Play album' }).click();
+	const player = page.locator('[data-part=now-playing]');
+	const pause = player.getByRole('button', { name: 'Pause', exact: true });
+	const queue = player.getByRole('region', { name: 'Queue panel' });
+	await expect(pause).toBeInViewport({ ratio: 1 });
+	await expect(pause.locator('svg')).toBeInViewport({ ratio: 1 });
+	await expect(player.getByRole('slider', { name: 'Playback position' })).toBeInViewport({ ratio: 1 });
+	await expect(player.getByRole('heading', { name: 'Night Train' })).toBeInViewport({ ratio: 1 });
+	const art = player.locator('[data-section-id=player-artwork] img');
+	await expect(art).toBeInViewport({ ratio: 1 });
+	await expect
+		.poll(async () => {
+			const box = await art.boundingBox();
+			return box !== null && box.width > 150 && Math.abs(box.width - box.height) <= 1;
+		})
+		.toBe(true);
+	await expect(queue.getByRole('button', { name: 'Open full play queue' })).toBeInViewport({ ratio: 1 });
+	const queueList = queue.locator('[data-gesture-scroll]');
+	await expect
+		.poll(() => queueList.evaluate((element) => element.scrollHeight > element.clientHeight))
+		.toBe(true);
+	await queue.getByRole('button', { name: /Tablet track 23/ }).click();
+	await expect(queue.locator('[aria-current=true]')).toContainText('Tablet track 23');
+	await expect(player.getByRole('heading', { name: 'Tablet track 23' })).toBeInViewport({ ratio: 1 });
+	await expect(pause).toBeInViewport({ ratio: 1 });
+	await page.setViewportSize({ width: 390, height: 844 });
+	await expect(queue).toHaveCount(0);
+	await expect(pause).toBeInViewport({ ratio: 1 });
+	await page.setViewportSize({ width: 1200, height: 720 });
+	await expect(queue.locator('[aria-current=true]')).toContainText('Tablet track 23');
+	await expect(art).toBeInViewport({ ratio: 1 });
+});
 
 test('wide and portrait player layouts keep separate drafts and the queue panel follows the wide layout', async ({
 	page

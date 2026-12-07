@@ -722,7 +722,7 @@ for (const example of [
 		expected: 2,
 		limit: 2000
 	},
-	{ name: 'matching rhythmic edges', tail: 0, head: 0, album: false, pulse: 5, expected: 2.1 },
+	{ name: 'loud intros and endings with matching tempos', tail: 0, head: 0, album: false, pulse: 5, expected: 0 },
 	{ name: 'different rhythmic tempos', tail: 0, head: 0, album: false, pulse: 7, expected: 0 },
 	{ name: 'two loud edges', tail: 0, head: 0, album: false, expected: 0 },
 	{ name: 'consecutive album tracks', tail: 1.4, head: 1, album: true, expected: 0 }
@@ -778,6 +778,7 @@ for (const example of [
 		const overlap = samples.filter((s) => s.two);
 		if (example.expected) {
 			expect(6 - overlap[0].time).toBeCloseTo(example.expected, 0);
+			expect(Math.max(...overlap.map((sample) => sample.left + sample.right))).toBeLessThanOrEqual(1.001);
 			expect(
 				overlap.some(
 					(s) => s.left > 0.2 && s.left < 0.9 && s.right > 0.2 && s.right < 0.9 && s.nextTime > 0

@@ -11,9 +11,14 @@ test.beforeEach(async ({ page }) => {
 			App: ['getLaunchUrl', 'addListener', 'removeListener'],
 			Browser: ['open'],
 			SecureStorage: ['internalGetItem', 'internalSetItem', 'internalRemoveItem'],
-			CapacitorHttp: ['request', 'get'],
 			DNRead: ['read', 'cancel'],
-			DNLauncher: ['setPlayerScreenOn', 'takeSharedSong', 'takePlayerNotification', 'pinPlaylist', 'takePlaylist'],
+			DNLauncher: [
+				'setPlayerScreenOn',
+				'takeSharedSong',
+				'takePlayerNotification',
+				'pinPlaylist',
+				'takePlaylist'
+			],
 			DNOffline: [
 				'snapshot',
 				'options',
@@ -193,12 +198,15 @@ test.beforeEach(async ({ page }) => {
 						}
 						return;
 					}
-					if (plugin === 'DNRead') {
+					if (
+						plugin === 'DNRead' &&
+						(method === 'cancel' ||
+							opts.kind === 'artwork' ||
+							opts.kind === 'preview' ||
+							new URL(opts.url).searchParams.get('buckets') === 'tracks')
+					) {
 						if (method === 'cancel') return {};
-						if (
-							opts.kind === 'search' &&
-							new URL(opts.url).searchParams.get('buckets') === 'tracks'
-						)
+						if (opts.kind === 'json' && new URL(opts.url).searchParams.get('buckets') === 'tracks')
 							return {
 								status: 200,
 								type: 'application/json',
@@ -316,18 +324,87 @@ test.beforeEach(async ({ page }) => {
 							error: null
 						};
 					}
-					if (plugin === 'CapacitorHttp') {
+					if (plugin === 'DNRead') {
 						let data;
-						const stock = new URL(opts.url).hostname === 'stock.example';
-						if (opts.url.endsWith('/auth/providers'))
-							data = { local: stock, oidc: true, jellyfin: false, plex: false };
-						else if (opts.url === 'https://library.example/dn/api/v3/auth/app-connect/token') {
-							const launched = new URL(sessionStorage.getItem('browser-url')!);
-							const request = opts as unknown as {
-								disableRedirects: boolean;
-								headers: Record<string, string>;
+						const address = new URL(opts.url);
+						const stock = address.hostname === 'stock.example';
+						if (address.pathname.endsWith('/auth/providers'))
+							data = address.searchParams.get('client_id') === 'otohari' &&
+							sessionStorage.getItem('device-enabled') === 'otohari'
+								? {
+										local: true,
+										oidc: false,
+										jellyfin: false,
+										plex: false,
+										device_authorization: true
+									}
+								: { local: stock, oidc: true, jellyfin: false, plex: false };
+						else if (opts.url === 'https://library.example/dn/api/v3/auth/app-connect/device') {
+							const form = new URLSearchParams(opts.body);
+							if (
+								opts.method !== 'POST' ||
+								opts.token ||
+								opts.contentType !== 'application/x-www-form-urlencoded' ||
+								form.get('client_id') !== 'otohari'
+							)
+								throw Error('Invalid device grant request.');
+							const mode = sessionStorage.getItem('device-initiation');
+							if (mode === 'refused')
+								return {
+									status: 400,
+									type: 'application/json',
+									data: '{"error":"unauthorized_client"}'
+								};
+							data = {
+								device_code: 'synthetic-device-code',
+								user_code: 'LNMR-KTWD',
+								verification_uri: 'https://library.example/dn/connect/device',
+								verification_uri_complete:
+									mode === 'foreign'
+										? 'https://other.example/dn/connect/device'
+										: 'https://library.example/dn/connect/device?user_code=LNMR-KTWD',
+								expires_in: mode === 'short' ? 2 : 600,
+								interval: 5
 							};
-							const form = new URLSearchParams(opts.data);
+						} else if (
+							opts.url === 'https://library.example/dn/api/v3/auth/app-connect/token' &&
+							new URLSearchParams(opts.body).get('grant_type') ===
+								'urn:ietf:params:oauth:grant-type:device_code'
+						) {
+							const form = new URLSearchParams(opts.body);
+							if (
+								opts.method !== 'POST' ||
+								opts.token ||
+								opts.contentType !== 'application/x-www-form-urlencoded' ||
+								Array.from(form.keys()).sort().join() !== 'client_id,device_code,grant_type' ||
+								form.get('client_id') !== 'otohari' ||
+								form.get('device_code') !== 'synthetic-device-code'
+							)
+								throw Error('Invalid device token poll.');
+							sessionStorage.setItem(
+								'device-polls',
+								String(Number(sessionStorage.getItem('device-polls')) + 1)
+							);
+							if (sessionStorage.getItem('device-poll') === 'hold')
+								await new Promise<void>((resolve) =>
+									window.addEventListener('fixture-approve-device', () => resolve(), { once: true })
+								);
+							const status = sessionStorage.getItem('device-poll') ?? 'authorization_pending';
+							if (status === 'offline') throw Error('Server unreachable.');
+							if (status !== 'approved')
+								return {
+									status: 400,
+									type: 'application/json',
+									data: JSON.stringify({ error: status })
+								};
+							data = {
+								credential_kind: 'device_session',
+								token_type: 'Bearer',
+								access_token: 'synthetic-device-session'
+							};
+						} else if (opts.url === 'https://library.example/dn/api/v3/auth/app-connect/token') {
+							const launched = new URL(sessionStorage.getItem('browser-url')!);
+							const form = new URLSearchParams(opts.body);
 							const verifier = form.get('code_verifier') ?? '';
 							const digest = await crypto.subtle.digest(
 								'SHA-256',
@@ -339,8 +416,7 @@ test.beforeEach(async ({ page }) => {
 								.replace(/=+$/, '');
 							if (
 								opts.method !== 'POST' ||
-								request.disableRedirects !== true ||
-								request.headers['Content-Type'] !== 'application/x-www-form-urlencoded' ||
+								opts.contentType !== 'application/x-www-form-urlencoded' ||
 								form.get('grant_type') !== 'authorization_code' ||
 								form.get('code') !== 'x'.repeat(43) ||
 								form.get('redirect_uri') !== 'app.droppedneedle.mobile://connect' ||
@@ -355,8 +431,8 @@ test.beforeEach(async ({ page }) => {
 							if (trades > 1)
 								return {
 									status: 400,
-									headers: { 'Content-Type': 'application/json' },
-									data: { error: 'invalid_grant' }
+									type: 'application/json',
+									data: JSON.stringify({ error: 'invalid_grant' })
 								};
 							data = {
 								token_type: 'Bearer',
@@ -367,7 +443,7 @@ test.beforeEach(async ({ page }) => {
 							};
 						} else if (opts.url.endsWith('/me')) {
 							if (sessionStorage.getItem('proxy-denied'))
-								return { status: 401, headers: { 'Content-Type': 'text/html' }, data: '' };
+								return { status: 401, type: 'text/html', data: '' };
 							if (sessionStorage.getItem('hold-profile')) {
 								await new Promise<void>((resolve) => {
 									window.addEventListener('release-profile', () => resolve(), { once: true });
@@ -378,7 +454,7 @@ test.beforeEach(async ({ page }) => {
 						} else if (opts.url.endsWith('/auth/logout')) {
 							if (sessionStorage.getItem('logout-unconfirmed')) throw Error('Connection lost.');
 							sessionStorage.setItem('revoked-device', '1');
-							return { status: 204, headers: {}, data: null };
+							return { status: 204, type: '' };
 						} else if (opts.method === 'GET' && opts.url.endsWith('/me/appearance'))
 							data = { theme: null, custom_css: null };
 						else if (opts.url.endsWith('/me/section-prefs'))
@@ -412,7 +488,7 @@ test.beforeEach(async ({ page }) => {
 							};
 						else if (opts.url.includes('/library/albums')) data = { items: [], next: null };
 						else throw new Error('Unexpected test request.');
-						return { status: 200, headers: { 'Content-Type': 'application/json' }, data };
+						return { status: 200, type: 'application/json', data: JSON.stringify(data) };
 					}
 					throw new Error('Unexpected native call.');
 				}
@@ -442,6 +518,123 @@ test('Android offers stock App Connect, web access, and password sign-in for OID
 	await page.getByRole('button', { name: 'Use DroppedNeedle password' }).click();
 	await expect(page.getByLabel('DroppedNeedle username')).toBeVisible();
 	await expect(page.getByLabel('DroppedNeedle password')).toBeVisible();
+});
+
+async function beginDeviceSignIn(page: Page, mode = 'normal') {
+	await page.clock.install();
+	await page.goto('/');
+	await page.evaluate((mode) => {
+		sessionStorage.setItem('device-enabled', 'otohari');
+		sessionStorage.setItem('device-initiation', mode);
+	}, mode);
+	await page.getByLabel('Server address').fill('https://library.example/dn');
+	await page.getByRole('button', { name: 'Continue', exact: true }).click();
+	await page.getByRole('button', { name: 'Sign in with a code' }).click();
+}
+
+test('device approval uses the selected server and preserves the poll delay across relaunch', async ({
+	page
+}) => {
+	await beginDeviceSignIn(page);
+	await expect(page.getByText('LNMR-KTWD')).toBeVisible();
+	await page.getByRole('button', { name: 'Open approval page' }).click();
+	expect(await page.evaluate(() => sessionStorage.getItem('browser-url'))).toBe(
+		'https://library.example/dn/connect/device?user_code=LNMR-KTWD'
+	);
+	const polls = () => page.evaluate(() => Number(sessionStorage.getItem('device-polls')));
+	expect(await polls()).toBe(0);
+	await page.evaluate(() => sessionStorage.setItem('device-poll', 'slow_down'));
+	await page.clock.runFor(5_000);
+	await expect.poll(polls).toBe(1);
+	await page.evaluate(() => {
+		sessionStorage.setItem('device-poll', 'approved');
+		sessionStorage.setItem('reconnected', '1');
+		sessionStorage.setItem('launch-url', 'app.droppedneedle.mobile://connect?state=old');
+	});
+	await page.reload();
+	await expect(page.getByText('LNMR-KTWD')).toBeVisible();
+	await page.clock.runFor(5_000);
+	expect(await polls()).toBe(1);
+	await page.clock.runFor(6_000);
+	await expect(page.getByRole('button', { name: 'Open approval page' })).toHaveCount(0);
+	expect(await polls()).toBe(2);
+	await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
+});
+
+test('device denial clears the pending grant and stops polling', async ({ page }) => {
+	await beginDeviceSignIn(page);
+	await expect(page.getByText('LNMR-KTWD')).toBeVisible();
+	await page.evaluate(() => sessionStorage.setItem('device-poll', 'access_denied'));
+	await page.clock.runFor(5_000);
+	await expect(page.getByRole('alert')).toHaveText('Device sign-in was declined on your server.');
+	await expect(page.getByRole('button', { name: 'Sign in with a code' })).toBeVisible();
+	await page.clock.runFor(10_000);
+	expect(await page.evaluate(() => sessionStorage.getItem('device-polls'))).toBe('1');
+});
+
+test('device sign-in backs off after a lost connection and resumes when the server returns', async ({
+	page
+}) => {
+	await beginDeviceSignIn(page);
+	await expect(page.getByText('LNMR-KTWD')).toBeVisible();
+	await page.evaluate(() => sessionStorage.setItem('device-poll', 'offline'));
+	await page.clock.runFor(5_000);
+	const status = page.getByText('Trying to reconnect to your server…');
+	await expect(status).toBeVisible();
+	await page.evaluate(() => sessionStorage.removeItem('device-poll'));
+	await page.clock.runFor(5_000);
+	await expect(status).toBeVisible();
+	expect(await page.evaluate(() => sessionStorage.getItem('device-polls'))).toBe('1');
+	await page.clock.runFor(6_000);
+	await expect(status).toHaveCount(0);
+	expect(await page.evaluate(() => sessionStorage.getItem('device-polls'))).toBe('2');
+	await expect(page.getByText('LNMR-KTWD')).toBeVisible();
+});
+
+test('an expired device grant stops before making another request', async ({ page }) => {
+	await beginDeviceSignIn(page, 'short');
+	await expect(page.getByText('LNMR-KTWD')).toBeVisible();
+	await page.clock.runFor(3_000);
+	await expect(page.getByRole('alert')).toHaveText('This sign-in has expired. Start again.');
+	expect(await page.evaluate(() => sessionStorage.getItem('device-polls'))).toBeNull();
+});
+
+test('cancelling during a device poll revokes a late session', async ({ page }) => {
+	await beginDeviceSignIn(page);
+	await expect(page.getByText('LNMR-KTWD')).toBeVisible();
+	await page.evaluate(() => sessionStorage.setItem('device-poll', 'hold'));
+	await page.clock.runFor(5_000);
+	await expect.poll(() => page.evaluate(() => sessionStorage.getItem('device-polls'))).toBe('1');
+	await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+	await page.evaluate(() => {
+		sessionStorage.setItem('device-poll', 'approved');
+		window.dispatchEvent(new Event('fixture-approve-device'));
+	});
+	await expect.poll(() => page.evaluate(() => sessionStorage.getItem('revoked-device'))).toBe('1');
+	await expect(page.getByRole('button', { name: 'Sign in with a code' })).toBeVisible();
+});
+
+for (const [mode, error] of [
+	['foreign', 'Your server returned an invalid device sign-in response.'],
+	['refused', 'Your server refused device sign-in. Check its Connect Apps settings.']
+]) {
+	test(`device initiation does not open the browser after a ${mode} reply`, async ({ page }) => {
+		await beginDeviceSignIn(page, mode);
+		await expect(page.getByRole('alert')).toHaveText(error);
+		await expect(page.getByRole('button', { name: 'Open approval page' })).toHaveCount(0);
+		expect(await page.evaluate(() => sessionStorage.getItem('browser-url'))).toBeNull();
+	});
+}
+
+test('OtoHari keeps browser sign-in when device linking is enabled for a different client', async ({
+	page
+}) => {
+	await page.goto('/');
+	await page.evaluate(() => sessionStorage.setItem('device-enabled', 'television'));
+	await page.getByLabel('Server address').fill('https://library.example/dn');
+	await page.getByRole('button', { name: 'Continue', exact: true }).click();
+	await expect(page.getByRole('button', { name: 'Continue in browser' })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Sign in with a code' })).toHaveCount(0);
 });
 
 async function beginSignIn(page: Page) {

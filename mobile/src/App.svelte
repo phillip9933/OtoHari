@@ -798,7 +798,7 @@
 		position: relative;
 		isolation: isolate;
 		overflow: clip;
-		height: 100dvh;
+		height: var(--app-viewport-height);
 		display: flex;
 		flex-direction: column;
 		max-width: 52rem;

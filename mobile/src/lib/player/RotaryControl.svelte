@@ -107,8 +107,8 @@
 >
 	{#if knobStyle === 'listening-room'}
 		<svg class="scale" viewBox="0 0 100 100" aria-hidden="true">
-			{#each Array(11) as _, i (i)}
-				<circle cx="50" cy="5" r="2" transform={'rotate(' + (i * 27 - 135) + ' 50 50)'} />
+			{#each Array.from({ length: 11 }, (_, i) => i * 27 - 135) as tickAngle (tickAngle)}
+				<circle cx="50" cy="5" r="2" transform={'rotate(' + tickAngle + ' 50 50)'} />
 			{/each}
 		</svg>
 	{/if}

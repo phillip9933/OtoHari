@@ -159,7 +159,7 @@
 		width: min(100%, 36rem);
 		max-width: none;
 		margin: 0 auto;
-		max-height: calc(100dvh - max(1rem, env(safe-area-inset-top)));
+		max-height: calc(var(--app-viewport-height) - max(1rem, env(safe-area-inset-top, 0px)));
 		padding: 0 0 max(0.75rem, env(safe-area-inset-bottom));
 		overflow: hidden;
 		color: var(--text);
@@ -174,8 +174,8 @@
 		will-change: transform;
 	}
 	dialog.full {
-		height: calc(100dvh - env(safe-area-inset-top));
-		max-height: calc(100dvh - env(safe-area-inset-top));
+		height: calc(var(--app-viewport-height) - env(safe-area-inset-top, 0px));
+		max-height: calc(var(--app-viewport-height) - env(safe-area-inset-top, 0px));
 	}
 	dialog::backdrop {
 		background: color-mix(in srgb, var(--bg) 62%, transparent);

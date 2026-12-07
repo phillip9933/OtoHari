@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import okhttp3.HttpUrl;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -11,6 +12,47 @@ import org.json.JSONObject;
 
 /** Resolves a pinned collection against DN. Only a complete, consistent enumeration permits pruning. */
 final class PinnedCatalog {
+    static final class LimitExceeded extends IOException {
+        LimitExceeded() { super("This offline collection exceeds the sync limits. Existing downloads were kept."); }
+    }
+
+    static final class Budget {
+        private static final int MAX_ROWS = 50_000, MAX_PAGES = 1024;
+        private static final long MAX_BYTES = 96L * 1024 * 1024;
+        private final long started = System.nanoTime();
+        private int pages, rows;
+        private long bytes;
+
+        long remainingNanos() throws LimitExceeded {
+            long remaining = TimeUnit.MINUTES.toNanos(2) - (System.nanoTime() - started);
+            if (remaining <= 0) throw new LimitExceeded();
+            return remaining;
+        }
+
+        void page() throws LimitExceeded {
+            remainingNanos();
+            if (pages == MAX_PAGES) throw new LimitExceeded();
+            pages++;
+        }
+
+        void rows(int count) throws LimitExceeded {
+            remainingNanos();
+            if (count > MAX_ROWS - rows) throw new LimitExceeded();
+            rows += count;
+        }
+
+        long bytesLeft() throws LimitExceeded {
+            remainingNanos();
+            if (bytes >= MAX_BYTES) throw new LimitExceeded();
+            return MAX_BYTES - bytes;
+        }
+
+        void received(long count) throws LimitExceeded {
+            if (count > bytesLeft()) throw new LimitExceeded();
+            bytes += count;
+        }
+    }
+
     interface Read {
         JSONObject json(HttpUrl url, boolean post) throws IOException, JSONException;
     }
@@ -21,12 +63,21 @@ final class PinnedCatalog {
     private final String prefix;
     private final Read api;
     private final Sink save;
+    private final Budget budget;
     String playlistName;
     PinnedCatalog(HttpUrl base, Read api, Sink save) {
+        this(base, api, save, new Budget());
+    }
+    PinnedCatalog(HttpUrl base, Read api, Sink save, Budget budget) {
         this.base = base;
         this.prefix = base.encodedPath().replaceAll("/+$", "") + "/api/v3/";
         this.api = api;
         this.save = save;
+        this.budget = budget;
+    }
+    private JSONObject read(HttpUrl url, boolean post) throws IOException, JSONException {
+        budget.page();
+        return api.json(url, post);
     }
     private HttpUrl.Builder at(String path) {
         return base.newBuilder().encodedPath(prefix + path).query(null);
@@ -91,12 +142,13 @@ final class PinnedCatalog {
     void refreshTracks(JSONObject filters, Set<String> wanted) throws IOException, JSONException {
         pages("tracks", filters, 0, row -> {
             if (wanted.remove(id(row))) track(row);
-        }, wanted::isEmpty);
+        }, wanted::isEmpty, true);
     }
     private void pages(String group, JSONObject filters, int top, Sink sink) throws IOException, JSONException {
-        pages(group, filters, top, sink, () -> false);
+        pages(group, filters, top, sink, () -> false, false);
     }
-    private void pages(String group, JSONObject filters, int top, Sink sink, java.util.function.BooleanSupplier done) throws IOException, JSONException {
+    private void pages(String group, JSONObject filters, int top, Sink sink,
+            java.util.function.BooleanSupplier done, boolean allowPartial) throws IOException, JSONException {
         HttpUrl.Builder address =
                 at("library/" + group).addQueryParameter("limit", Integer.toString(top == 0 ? 100 : top));
         for (Iterator<String> keys = filters.keys(); keys.hasNext();) {
@@ -110,14 +162,17 @@ final class PinnedCatalog {
             address.removeAllQueryParameters("after");
             if (after != null)
                 address.addQueryParameter("after", after);
-            JSONObject page = api.json(address.build(), false);
+            JSONObject page = read(address.build(), false);
             int size = count(page, "total");
+            if (top == 0 && size > Budget.MAX_ROWS && !allowPartial)
+                throw new LimitExceeded();
             if (total != -1 && total != size)
                 throw incomplete();
             total = size;
             JSONArray items = page.getJSONArray("items");
             if (items.length() > (top == 0 ? 100 : top))
                 throw incomplete();
+            budget.rows(items.length());
             for (int i = 0; i < items.length(); i++) {
                 JSONObject row = items.getJSONObject(i);
                 if (!ids.add(id(row)))
@@ -129,6 +184,7 @@ final class PinnedCatalog {
             if (seen > total)
                 throw incomplete();
             after = page.isNull("next") ? null : required(page, "next");
+            if (after != null && after.length() > 4096) throw new LimitExceeded();
             if (after != null && (after.isEmpty() || items.length() == 0 || seen >= total || !cursors.add(after)))
                 throw incomplete();
             if (after == null && seen != total)
@@ -148,13 +204,14 @@ final class PinnedCatalog {
             }
         return match;
     }
-    private static JSONArray entries(JSONObject detail, String id) throws IOException, JSONException {
+    private JSONArray entries(JSONObject detail, String id) throws IOException, JSONException {
         if (!id.equals(required(detail, "id")) || !Boolean.FALSE.equals(detail.get("is_redacted"))
                 || !(detail.get("is_owner") instanceof Boolean))
             throw incomplete();
         JSONArray rows = detail.getJSONArray("tracks");
         if (count(detail, "track_count") != rows.length())
             throw incomplete();
+        budget.rows(rows.length());
         Set<String> ids = new HashSet<>();
         for (int i = 0; i < rows.length(); i++) {
             JSONObject row = rows.getJSONObject(i);
@@ -173,7 +230,7 @@ final class PinnedCatalog {
     }
     private void playlist(String id) throws JSONException, IOException {
         HttpUrl url = at("playlists").addPathSegment(id).build();
-        JSONObject detail = api.json(url, false);
+        JSONObject detail = read(url, false);
         JSONArray rows = entries(detail, id);
         playlistName = value(detail, "name");
         Set<String> unresolved = new HashSet<>(), linked = new HashSet<>();
@@ -185,14 +242,14 @@ final class PinnedCatalog {
         }
         if (detail.getBoolean("is_owner") && !unresolved.isEmpty()) {
             JSONObject result =
-                    api.json(url.newBuilder().addPathSegment("resolve-sources").build(), true).getJSONObject("sources");
+                    read(url.newBuilder().addPathSegment("resolve-sources").build(), true).getJSONObject("sources");
             for (int i = 0; i < rows.length(); i++) {
                 String rowId = rows.getJSONObject(i).getString("id");
                 if (local(result.getJSONArray(rowId)) && unresolved.contains(rowId))
                     linked.add(rowId);
             }
             if (!linked.isEmpty()) {
-                detail = api.json(url, false);
+                detail = read(url, false);
                 rows = entries(detail, id);
                 playlistName = value(detail, "name");
             }

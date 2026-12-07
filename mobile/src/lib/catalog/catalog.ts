@@ -44,7 +44,8 @@ export function path<T extends keyof paths>(
 	for (const [key, value] of Object.entries(query)) {
 		if (value !== undefined) search.set(key, String(value));
 	}
-	return search.size ? route + '?' + search : route;
+	const encoded = search.toString();
+	return encoded ? route + '?' + encoded : route;
 }
 
 // Some chart and search rows carry IDs without saying whether the album has its own art.
@@ -242,6 +243,7 @@ export async function search(
 			localId: a.id,
 			mbid: a.musicbrainz_id,
 			disambiguation: a.disambiguation,
+			typeInfo: a.type_info,
 			artMissing: a.art_missing
 		}));
 	const recordings = result.tracks.flatMap((t) =>

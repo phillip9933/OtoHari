@@ -1,4 +1,10 @@
 {
+	"Artist tags": "Tag dell’artista",
+	"Band": "Gruppo",
+	"Read more": "Leggi di più",
+	"Show less": "Mostra meno",
+	"See all": "Mostra tutto",
+	"Top albums": "Album popolari",
 	"Album flames use ListenBrainz counts. This setting also applies on DN web.": "Le fiamme degli album si basano sui dati di ascolto di ListenBrainz. Questa impostazione vale anche su DN web.",
 	"Popular track flames": "Fiamme di popolarità",
 	"Album standouts": "Brani di spicco",

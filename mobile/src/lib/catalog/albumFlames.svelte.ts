@@ -1,3 +1,4 @@
+import { SvelteSet } from 'svelte/reactivity';
 import { postJson, type Session } from '../connection';
 import {
 	popularityTiers,
@@ -15,7 +16,7 @@ export function albumFlames(
 ) {
 	const ids = $derived(
 		[
-			...new Set(recordings().flatMap((id) => (id && mbid.test(id) ? [id.toLowerCase()] : [])))
+			...new SvelteSet(recordings().flatMap((id) => (id && mbid.test(id) ? [id.toLowerCase()] : [])))
 		].sort()
 	);
 	const enabled = $derived(

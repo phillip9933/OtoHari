@@ -268,7 +268,15 @@ For Android, install JDK 21 and Android SDK Platform 36. Run `./gradlew assemble
 
 ### Prepare an Android GitHub release
 
-Set the mobile package version and Android `versionName` to the same version, and increase `versionCode` for every release, including betas. Push an `android-v<version>` tag at the release commit. The **Android release checks** workflow builds and tests that tag and saves the standalone unsigned APK as a workflow artifact. After the checks pass, download the artifact and sign the APK with the Android distribution identity. Publish the signed APK with its SHA-256 checksum. Android requires the same signing identity for in-place updates. Debug builds are for device testing.
+Set the mobile package version and Android `versionName` to the same version, and increase `versionCode` for every release, including betas. Merge the reviewed release commit to protected `main`. A release maintainer runs **Android release checks** manually on `main` and enters the full independently approved commit SHA. Push the `android-v<version>` tag at that same commit for publication. Restrict creation of release tags and changes to `main` to the repository's approved release process.
+
+On the signing machine, use GitHub CLI to retrieve and verify the artifact from that exact successful run. The verifier checks the repository, workflow, branch, approved SHA, and APK digest. Sign only the verified APK in the chosen output directory with the Android distribution identity.
+
+```sh
+node scripts/verify-android-candidate.mjs "$DN_ANDROID_RELEASE_RUN_ID" "$DN_ANDROID_RELEASE_COMMIT" verified-android
+```
+
+Release preparation uses the same two values to recheck CI provenance and compares the signed APK's contents with the verified unsigned APK. Python 3.11 or newer is required for this check. Publish the prepared APK and its SHA-256 checksum. Android requires the same signing identity for in-place updates. Debug builds are for device testing.
 
 From `mobile/`, set `ANDROID_HOME` to your SDK directory. Set `DN_ANDROID_RELEASE_CERT_SHA256` to the trusted public distribution certificate’s SHA-256 fingerprint from your release configuration. The stable and beta channels use the same signing identity. Then run the following with the signed APK and an output directory of your choice.
 

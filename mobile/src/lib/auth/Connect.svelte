@@ -15,7 +15,8 @@
 		type Session,
 		type LoginMethods
 	} from '../connection';
-	import { cancelPairing, openSignIn, watchSignIn } from './pairing';
+	import { cancelPairing, openSignIn, startDeviceSignIn, watchSignIn } from './pairing';
+	import { appConnectClient, type DeviceChallenge } from './deviceAuthorization';
 
 	let { onconnected }: { onconnected: (session: Session) => void } = $props();
 	let address = $state('');
@@ -25,6 +26,8 @@
 	let methods = $state<LoginMethods | null>(null);
 	let busy = $state(false);
 	let waiting = $state(false);
+	let deviceChallenge = $state<DeviceChallenge | null>(null);
+	let reconnecting = $state(false);
 	let approvedServer = $state('');
 	let checking = $state(false);
 	let handoff: ReturnType<typeof watchSignIn>;
@@ -36,11 +39,16 @@
 		[methods?.oidc && 'single sign-on (OIDC)', methods?.plex && 'Plex'].filter(Boolean).join(' or ')
 	);
 	const native = Capacitor.isNativePlatform();
+	const supportsDeviceSignIn = $derived(
+		native && !insecure && methods?.device_authorization === true
+	);
 	let submitLabel = $derived.by(() => {
 		if (busy || checking) return 'Connecting…';
 		if (approvedServer) return 'Retry connection';
+		if (deviceChallenge) return 'Open approval page';
 		if (!methods) return 'Continue';
 		if (method) return 'Sign in';
+		if (supportsDeviceSignIn) return 'Sign in with a code';
 		return waiting ? 'Restart browser sign-in' : 'Continue in browser';
 	});
 	function failure(cause: unknown) {
@@ -55,13 +63,20 @@
 				if (!retryable) {
 					approvedServer = '';
 					waiting = false;
+					deviceChallenge = null;
 				}
 				failure(cause);
 			},
 			(server) => {
 				address = approvedServer = server;
+				deviceChallenge = null;
 				checking = true;
 				error = '';
+			},
+			(server, details, retrying) => {
+				address = server;
+				if (!deviceChallenge || retrying !== undefined) reconnecting = retrying === true;
+				deviceChallenge = details;
 			}
 		);
 		let active = true;
@@ -86,12 +101,18 @@
 		try {
 			if (approvedServer) {
 				await handoff.retry();
+			} else if (deviceChallenge) {
+				await Browser.open({ url: deviceChallenge.verificationUrl });
 			} else if (!methods) {
 				address = serverAddress(address);
-				methods = await loginMethods(address, allowHttp);
+				methods = await loginMethods(
+					address,
+					allowHttp,
+					native && !insecure ? appConnectClient : undefined
+				);
 				localStorage.setItem('dn.lastServer', address);
 				method =
-					native && !insecure && browserProvider
+					supportsDeviceSignIn || (native && !insecure && browserProvider)
 						? null
 						: methods.local
 							? 'password'
@@ -106,6 +127,9 @@
 						: await usePassword(address, username, secret, method === 'jellyfin', allowHttp);
 				secret = '';
 				onconnected(session);
+			} else if (supportsDeviceSignIn) {
+				await startDeviceSignIn(address);
+				await handoff.retry();
 			} else {
 				await openSignIn(address);
 				waiting = true;
@@ -118,6 +142,7 @@
 	}
 	async function changeServer() {
 		await cancelPairing();
+		deviceChallenge = null;
 		approvedServer = '';
 		checking = false;
 		methods = null;
@@ -131,6 +156,11 @@
 		waiting = false;
 		method = value;
 		secret = '';
+		error = '';
+	}
+	async function cancelDeviceSignIn() {
+		await cancelPairing();
+		deviceChallenge = null;
 		error = '';
 	}
 </script>
@@ -162,8 +192,9 @@
 			<button
 				class="text-button"
 				onclick={() =>
-					Browser.open({ url: serverAddress(server) + '/profile#sessions' }).catch(failure)}
-				>{uiText('Manage server sessions')}</button
+					Browser.open({
+						url: serverAddress(server) + '/profile#sessions'
+					}).catch(failure)}>{uiText('Manage server sessions')}</button
 			>
 		</div>
 	{/each}
@@ -173,7 +204,11 @@
 			void submit();
 		}}
 	>
-		<h1>{methods || approvedServer ? uiText('Sign in') : uiText('Connect your server')}</h1>
+		<h1>
+			{methods || approvedServer || deviceChallenge
+				? uiText('Sign in')
+				: uiText('Connect your server')}
+		</h1>
 		{#if approvedServer}
 			<div class="server">
 				<span>{approvedServer}</span><button
@@ -185,10 +220,29 @@
 			<p>
 				{checking
 					? uiText('Connecting to your server…')
-					: uiText('Your browser sign-in is ready. Reconnect to your server to finish.')}
+					: uiText('Your sign-in is ready. Reconnect to your server to finish.')}
 			</p>
+		{:else if deviceChallenge}
+			<div class="server"><span>{address}</span></div>
+			<div class="device-code">
+				<p>{tr('Your sign-in code', 'サインインコード')}</p>
+				<strong>{deviceChallenge.userCode}</strong>
+			</div>
+			<p>
+				{tr(
+					'Open the approval page and enter the code if asked. Confirm the code matches before you approve, then return to OtoHari.',
+					'承認ページを開き、求められた場合はコードを入力してください。コードが一致することを確認してから承認し、OtoHariに戻ってください。'
+				)}
+			</p>
+			{#if reconnecting}
+				<p role="status">
+					{tr('Trying to reconnect to your server…', 'サーバーへの再接続を試みています…')}
+				</p>
+			{/if}
 		{:else if !methods}
-			<p>{uiText('OtoHari is an unofficial music player for DroppedNeedle.')}</p>
+			<p>
+				{uiText('OtoHari is an unofficial music player for DroppedNeedle.')}
+			</p>
 			<label
 				>{uiText('Server address')}<input
 					required
@@ -203,7 +257,9 @@
 				/></label
 			>
 			{#if insecure && playBuild}
-				<p>{tr('The Google Play version requires HTTPS.', 'Google Play版ではHTTPSが必要です。')}</p>
+				<p>
+					{tr('The Google Play version requires HTTPS.', 'Google Play版ではHTTPSが必要です。')}
+				</p>
 			{:else if insecure}
 				{@render httpWarning()}
 				<label class="http-consent">
@@ -277,6 +333,13 @@
 						'Use a DroppedNeedle v3 device session token. Music-app passwords work only with Subsonic and Jellyfin.'
 					)}
 				</p>
+			{:else if supportsDeviceSignIn}
+				<p>
+					{tr(
+						'Get a code, then approve OtoHari in your browser on this DroppedNeedle server.',
+						'コードを取得し、ブラウザーでこのDroppedNeedleサーバーを開いてOtoHariを承認してください。'
+					)}
+				</p>
 			{:else}
 				<p>
 					{waiting
@@ -294,24 +357,43 @@
 		{/if}
 		{#if error}<p role="alert">{error}</p>{/if}
 		<button class="primary" type="submit" disabled={busy || checking || (insecure && !allowHttp)}
-			>{uiText(submitLabel)}</button
+			>{submitLabel === 'Sign in with a code'
+				? tr('Sign in with a code', 'コードでサインイン')
+				: submitLabel === 'Open approval page'
+					? tr('Open approval page', '承認ページを開く')
+					: uiText(submitLabel)}</button
 		>
 	</form>
-	{#if methods && !approvedServer}
+	{#if deviceChallenge}
 		<div class="methods">
-			{#if native && !insecure && method}<button class="text-button" onclick={() => select(null)}
-					>{uiText('Use browser sign-in')}</button
+			<button class="text-button" disabled={busy} onclick={() => void cancelDeviceSignIn()}
+				>{uiText('Cancel')}</button
+			>
+		</div>
+	{:else if methods && !approvedServer}
+		<div class="methods">
+			{#if native && !insecure && method}<button
+					class="text-button"
+					disabled={busy}
+					onclick={() => select(null)}
+					>{supportsDeviceSignIn
+						? tr('Sign in with a code', 'コードでサインイン')
+						: uiText('Use browser sign-in')}</button
 				>{/if}
 			{#if methods.local && method !== 'password'}<button
 					class="text-button"
+					disabled={busy}
 					onclick={() => select('password')}>{uiText('Use DroppedNeedle password')}</button
 				>{/if}
 			{#if methods.jellyfin && method !== 'jellyfin'}<button
 					class="text-button"
+					disabled={busy}
 					onclick={() => select('jellyfin')}>{uiText('Use Jellyfin sign-in')}</button
 				>{/if}
-			{#if method !== 'token'}<button class="text-button" onclick={() => select('token')}
-					>{uiText('Use device session token')}</button
+			{#if method !== 'token'}<button
+					class="text-button"
+					disabled={busy}
+					onclick={() => select('token')}>{uiText('Use device session token')}</button
 				>{/if}
 			{#if browserProvider && !insecure}<button
 					class="text-button"
@@ -351,6 +433,19 @@
 		display: flex;
 		align-items: center;
 		gap: 0.6rem;
+	}
+	.device-code {
+		display: grid;
+		gap: 0.35rem;
+		padding: 0.8rem 1rem;
+		border-radius: 0.75rem;
+		background: var(--surface);
+	}
+	.device-code strong {
+		color: var(--accent);
+		font-size: 1.5rem;
+		letter-spacing: 0.12em;
+		overflow-wrap: anywhere;
 	}
 	form {
 		display: grid;

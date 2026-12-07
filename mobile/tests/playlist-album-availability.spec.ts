@@ -388,6 +388,54 @@ test('the album Download action saves every disc even when the current track fil
 	await expect(page.locator('[data-album-sheet=true] .row')).toHaveCount(4);
 });
 
+test('an optional album column shows account ratings and updates when a rating is edited', async ({
+	page
+}) => {
+	await connect(page);
+	let dawnRating = 4;
+	const requests: string[][] = [];
+	await page.route(server + '/api/v3/ratings/lookup', (route) => {
+		const { track_ids } = route.request().postDataJSON();
+		requests.push(track_ids);
+		return route.fulfill({
+			json: { artists: {}, albums: {}, tracks: dawnRating ? { 'file-0': dawnRating } : {} }
+		});
+	});
+	await page.route(server + '/api/v3/ratings/track/file-0', (route) => {
+		dawnRating = route.request().postDataJSON().rating;
+		return route.fulfill({ json: { rating: dawnRating, item_id: 'file-0', kind: 'track' } });
+	});
+	await button(page, 'Browse Albums').click();
+	await button(page, album.title).click();
+	const toggle = button(page, 'Show track ratings');
+	await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+	await expect(button(page, 'Play Dawn')).not.toHaveAccessibleDescription(/stars/);
+	expect(requests).toHaveLength(0);
+
+	await toggle.click();
+	await expect(button(page, 'Play Dawn')).toHaveAccessibleDescription(/4 out of 5 stars/);
+	await expect(button(page, 'Play Night')).toHaveAccessibleDescription(/Unrated/);
+	expect(await page.locator('main:visible').evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+	expect(requests).toEqual([songs.map((track) => track.id)]);
+	await button(page, 'More options for Dawn').click();
+	const rate = button(page, 'Rate 4 stars');
+	await expect(rate).toHaveAttribute('aria-pressed', 'true');
+	await rate.click();
+	await expect.poll(() => dawnRating).toBe(0);
+	await page.keyboard.press('Escape');
+	await expect(button(page, 'Play Dawn')).toHaveAccessibleDescription(/Unrated/);
+
+	await page.reload();
+	await localSignIn(page, server);
+	await button(page, 'Library').click();
+	await button(page, 'Browse Albums').click();
+	await button(page, album.title).click();
+	await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+	await expect(button(page, 'Play Dawn')).toHaveAccessibleDescription(/Unrated/);
+	await toggle.click();
+	await expect(button(page, 'Play Dawn')).not.toHaveAccessibleDescription(/Unrated/);
+});
+
 test('album details label every source, update without rereading DN and play only the selected matches', async ({
 	page
 }) => {

@@ -17,6 +17,7 @@
 	let {
 		session,
 		name,
+		subtitle,
 		localId,
 		mbid,
 		backLabel,
@@ -29,6 +30,7 @@
 	}: {
 		session: Session;
 		name: string;
+		subtitle?: string;
 		localId?: string | null;
 		mbid?: string | null;
 		backLabel: string;
@@ -87,6 +89,7 @@
 		</div>
 		<div class="name">
 			<h1>{name}</h1>
+			{#if subtitle}<small>{subtitle}</small>{/if}
 			{#if device}<small>{uiText('On this device')}</small>{/if}
 		</div>
 		<DetailSettings />
@@ -165,7 +168,11 @@
 		flex: 1;
 	}
 	.name small {
+		display: block;
+		margin-top: 0.2rem;
 		color: var(--muted);
+		line-height: 1.35;
+		overflow-wrap: anywhere;
 	}
 	.portrait {
 		width: clamp(2.75rem, 10vw, 3.25rem);

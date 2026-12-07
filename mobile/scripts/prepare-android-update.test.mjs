@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createHash } from 'node:crypto';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { verifyCandidate, verifyRun } from './verify-android-candidate.mjs';
 import {
 	checkPublishedVersion,
 	releaseRepositories,
@@ -45,4 +50,55 @@ test('a mirror retry can reuse only the original signed bytes for a published ve
 	assert.throws(() =>
 		checkPublishedVersion({ ...published, digest: 'b'.repeat(64) }, published, source)
 	);
+});
+
+test('signing provenance requires the approved GitHub main workflow and immutable commit', () => {
+	const approved = 'a'.repeat(40);
+	const repo = { full_name: 'phillip9933/OtoHari' };
+	const run = {
+		id: 42,
+		workflow_id: 7,
+		head_sha: approved,
+		head_branch: 'main',
+		event: 'workflow_dispatch',
+		status: 'completed',
+		conclusion: 'success',
+		repository: repo,
+		head_repository: repo
+	};
+	verifyRun(run, 7, approved, '42');
+	for (const fields of [
+		{ event: 'push' },
+		{ head_branch: 'candidate' },
+		{ head_sha: 'b'.repeat(40) },
+		{ status: 'in_progress' },
+		{ conclusion: 'failure' },
+		{ workflow_id: 8 },
+		{ head_repository: { full_name: 'another/OtoHari' } },
+		{ id: 43 }
+	])
+		assert.throws(() => verifyRun({ ...run, ...fields }, 7, approved, '42'));
+});
+
+test('the candidate check binds the file bytes to the approved source', async () => {
+	const dir = await mkdtemp(join(tmpdir(), 'otohari-provenance-test-'));
+	const approved = 'a'.repeat(40);
+	const apk = join(dir, 'app-release-unsigned.apk');
+	const bytes = Buffer.from('fixture');
+	try {
+		await writeFile(apk, bytes);
+		await writeFile(
+			join(dir, 'signing-candidate.json'),
+			JSON.stringify({
+				commit: approved,
+				sha256: createHash('sha256').update(bytes).digest('hex')
+			})
+		);
+		assert.equal(await verifyCandidate(dir, approved), apk);
+		await assert.rejects(verifyCandidate(dir, 'b'.repeat(40)));
+		await writeFile(apk, 'different fixture');
+		await assert.rejects(verifyCandidate(dir, approved));
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
 });

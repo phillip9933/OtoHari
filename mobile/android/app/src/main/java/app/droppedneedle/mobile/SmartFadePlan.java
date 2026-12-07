@@ -26,38 +26,41 @@ final class SmartFadePlan {
     static int overlap(float[] tail, float[] head, long outgoingMs, long incomingMs, int limitMs) {
         long limit = Math.min(limitMs, Math.min(outgoingMs, incomingMs) / 2);
         int ms = (int) Math.min(limit, quiet(tail) + quiet(head));
-        if (ms >= 400) return ms;
-        Pulses outgoing = Pulses.measure(tail, true), incoming = Pulses.measure(head, false);
-        if (outgoing == null || incoming == null
-                || Math.abs(outgoing.period - incoming.period) > .1 * Math.min(outgoing.period, incoming.period)) return 0;
-        for (int back = 4; back >= 2; back--) {
-            int aligned = (tail.length - outgoing.indices[outgoing.count - back] + incoming.indices[0]) * BIN_MS;
-            if (aligned >= 400 && aligned <= limit) return aligned;
-        }
-        return 0;
+        return ms >= 400 ? ms : 0;
     }
 
-    private static final class Pulses {
-        final int[] indices;
-        int count;
-        double period;
-        Pulses(int bins) { indices = new int[bins]; }
+    // Use 1 - incoming for the outgoing deck so the combined gains never exceed unity.
+    static float incomingGain(double progress) {
+        double t = Math.max(0, Math.min(1, progress));
+        return (float) (t * t * (3 - 2 * t));
+    }
 
-        static Pulses measure(float[] bins, boolean reversed) {
-            Pulses pulses = new Pulses(bins.length);
-            for (int i = 1; i < bins.length; i++) {
-                int index = reversed ? bins.length - 1 - i : i;
-                float level = bins[index], previous = bins[reversed ? index + 1 : index - 1];
-                if (level >= .09f && level - previous >= .035f && level >= previous * 1.45f
-                        && (pulses.count == 0 || i - pulses.indices[pulses.count - 1] >= 3))
-                    pulses.indices[pulses.count++] = i;
+    static final class Handoff {
+        private static final int RECOVERY_MS = 250;
+        private final int overlapMs;
+        private float gain, recoveryGain;
+        private long recoveryPosition = -1;
+
+        Handoff(int overlapMs) { this.overlapMs = overlapMs; }
+
+        float blend(long tailElapsed, long incomingPosition, boolean incomingPlaying) {
+            if (incomingPlaying) {
+                double elapsed = Math.min(tailElapsed, incomingPosition);
+                gain = Math.max(gain, incomingGain(elapsed / overlapMs));
             }
-            if (pulses.count < 5) return null;
-            pulses.period = (pulses.indices[pulses.count - 1] - pulses.indices[0]) / (double) (pulses.count - 1);
-            if (pulses.period < 3 || pulses.period > 10) return null;
-            for (int i = 1; i < pulses.count; i++)
-                if (Math.abs(pulses.indices[i] - pulses.indices[i - 1] - pulses.period) > 1) return null;
-            return pulses;
+            return gain;
+        }
+
+        float recover(long incomingPosition, boolean incomingPlaying) {
+            if (recoveryPosition < 0) {
+                recoveryPosition = incomingPosition;
+                recoveryGain = gain;
+            }
+            if (incomingPlaying) {
+                double elapsed = incomingPosition - recoveryPosition;
+                gain = Math.max(gain, recoveryGain + (1 - recoveryGain) * incomingGain(elapsed / RECOVERY_MS));
+            }
+            return gain;
         }
     }
 

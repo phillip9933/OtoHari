@@ -328,7 +328,7 @@
 			<small>{uiText('Saved to your DN account')}</small>
 			<label>{uiText('Playlist name')}<input bind:value={name} disabled={busy} /></label>
 			<label>{uiText('Minimum rating')}<InlineChoice selected={String(minRating)}><select bind:value={minRating}>
-				{#each [1, 2, 3, 4, 5] as n}<option value={n}>{n} ★</option>{/each}
+				{#each [1, 2, 3, 4, 5] as n (n)}<option value={n}>{n} ★</option>{/each}
 			</select></InlineChoice></label>
 			<button class="primary" disabled={busy || !name.trim()} onclick={submit}>{uiText(dnInitial ? 'Save playlist' : 'Create playlist')}</button>
 			{#if dnInitial}<button class="text-button" disabled={busy} onclick={() => screen = 'delete'}>{uiText('Delete playlist')}</button>{/if}
