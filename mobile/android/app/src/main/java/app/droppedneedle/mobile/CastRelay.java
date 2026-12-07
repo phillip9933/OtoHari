@@ -6,7 +6,6 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
@@ -23,6 +22,8 @@ import okhttp3.Call;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
+import okio.BufferedSink;
+import okio.Okio;
 
 /** A selected renderer can read the one track currently published to it from this interface. */
 final class CastRelay implements Closeable {
@@ -128,6 +129,8 @@ final class CastRelay implements Closeable {
     }
     private final ServerSocket server = new ServerSocket();
     private final InetAddress peer;
+    private final boolean browserReceiver;
+    private static final long WRITE_TIMEOUT_MS = 10_000;
     private final ThreadPoolExecutor handlers = new ThreadPoolExecutor(4, 4, 20, TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(2), new ThreadPoolExecutor.AbortPolicy());
     private final Set<Socket> clients = new HashSet<>();
@@ -138,8 +141,9 @@ final class CastRelay implements Closeable {
             + "\r\nAccess-Control-Allow-Headers: Range\r\nAccess-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges"
             + "\r\nAccess-Control-Allow-Private-Network: true";
 
-    CastRelay(InetAddress local, InetAddress peer) throws IOException {
+    CastRelay(InetAddress local, InetAddress peer, boolean browserReceiver) throws IOException {
         this.peer = peer;
+        this.browserReceiver = browserReceiver;
         server.bind(new InetSocketAddress(local, 0), 4);
         Thread listener = new Thread(this::listen, "dn-cast-listener");
         listener.setDaemon(true);
@@ -190,11 +194,18 @@ final class CastRelay implements Closeable {
         }
     }
 
+    static BufferedSink receiverSink(Socket socket, long timeoutMs) throws IOException {
+        BufferedSink out = Okio.buffer(Okio.sink(socket));
+        // The socket sink aborts a blocked write by closing this receiver's connection.
+        out.timeout().timeout(timeoutMs, TimeUnit.MILLISECONDS);
+        return out;
+    }
+
     private void serve(Socket socket) {
         try (Socket client = socket) {
             client.setSoTimeout(5000);
             BufferedInputStream in = new BufferedInputStream(client.getInputStream());
-            OutputStream out = client.getOutputStream();
+            BufferedSink out = receiverSink(client, WRITE_TIMEOUT_MS);
             String[] request = DlnaRenderer.line(in).split(" ", 3);
             Publication item = current;
             if (item == null || request.length != 3 || !item.path.equals(request[1])
@@ -214,8 +225,8 @@ final class CastRelay implements Closeable {
                 }
             }
             if (request[0].equals("OPTIONS")) {
-                out.write(("HTTP/1.1 204 No Content\r\nConnection: close\r\nContent-Length: 0" + CORS + "\r\n\r\n")
-                        .getBytes(StandardCharsets.US_ASCII));
+                if (!browserReceiver) { reject(out, 405); return; }
+                out.writeUtf8("HTTP/1.1 204 No Content\r\nConnection: close\r\nContent-Length: 0" + CORS + "\r\n\r\n").flush();
                 return;
             }
             boolean head = request[0].equals("HEAD");
@@ -232,8 +243,8 @@ final class CastRelay implements Closeable {
                             + (data.length >= 0 ? "\r\nContent-Length: " + data.length : "")
                             + (data.contentRange != null ? "\r\nContent-Range: " + data.contentRange : "")
                             + (data.ranges ? "\r\nAccept-Ranges: bytes" : "")
-                            + CORS + "\r\ntransferMode.dlna.org: Streaming\r\n\r\n";
-                    out.write(headers.getBytes(StandardCharsets.US_ASCII));
+                            + (browserReceiver ? CORS : "") + "\r\ntransferMode.dlna.org: Streaming\r\n\r\n";
+                    out.writeUtf8(headers).flush();
                     if (!head && data.status != 416 && data.input != null) {
                         byte[] buf = new byte[32768];
                         long left = data.length;
@@ -252,9 +263,8 @@ final class CastRelay implements Closeable {
         } finally { synchronized (this) { clients.remove(socket); } }
     }
 
-    private static void reject(OutputStream out, int code) throws IOException {
-        out.write(("HTTP/1.1 " + code + " Error\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
-                .getBytes(StandardCharsets.US_ASCII));
+    private static void reject(BufferedSink out, int code) throws IOException {
+        out.writeUtf8("HTTP/1.1 " + code + " Error\r\nConnection: close\r\nContent-Length: 0\r\n\r\n").flush();
     }
     @Override public void close() {
         if (!closed.compareAndSet(false, true)) return;

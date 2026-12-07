@@ -9,14 +9,12 @@
 		section,
 		timer,
 		sample = false,
-		queueControl = false,
 		open = $bindable(false),
 		hideTrigger = false
 	}: {
 		section?: Section;
 		timer?: SleepTimerState | null;
 		sample?: boolean;
-		queueControl?: boolean;
 		open?: boolean;
 		hideTrigger?: boolean;
 	} = $props();
@@ -106,8 +104,7 @@
 
 {#if !hideTrigger}<button
 		class="secondary sleep"
-		class:player-control={!!section || queueControl}
-		class:queue-control={queueControl}
+		class:player-control={!!section}
 		class:active={!!timer}
 		aria-label={uiText('Sleep timer')}
 		aria-haspopup="dialog"
@@ -224,10 +221,6 @@
 	}
 	.sleep.active {
 		color: var(--accent);
-	}
-	.queue-control {
-		flex-direction: column;
-		gap: 0.2rem;
 	}
 	.timer {
 		display: grid;
@@ -356,34 +349,6 @@
 	}
 	.finish {
 		min-height: 44px;
-	}
-	.finish input {
-		appearance: none;
-		position: relative;
-		width: 45px;
-		height: 26px;
-		border: 1px solid var(--muted);
-		border-radius: 20px;
-		background: var(--surface);
-		padding: 0;
-	}
-	.finish input::after {
-		content: '';
-		position: absolute;
-		top: 3px;
-		left: 3px;
-		width: 18px;
-		height: 18px;
-		border-radius: 50%;
-		background: var(--muted);
-	}
-	.finish input:checked {
-		background: var(--accent);
-		border-color: var(--accent);
-	}
-	.finish input:checked::after {
-		transform: translateX(19px);
-		background: var(--on-accent);
 	}
 	.actions {
 		justify-content: flex-end;

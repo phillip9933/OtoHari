@@ -22,24 +22,18 @@ import {
 const format = 'droppedneedle-player-layout';
 const keys = [
 	...playerOptionKeys,
+	...playerMeasurements,
 	'id',
 	'title',
 	'preview',
 	'sameRow',
-	'width',
 	'align',
 	'textSize',
 	'template',
-	'minHeight',
-	'gap',
 	'placement',
-	'contentWidth',
-	'padding',
 	'vAlign',
 	'icon',
-	'iconSize',
 	'showLabel',
-	'maxLines',
 	'reserveLines'
 ] as const satisfies readonly (keyof Section)[];
 const knownIds = new Set<string>([...playerFields, ...playerWidgets].map((item) => item.id));

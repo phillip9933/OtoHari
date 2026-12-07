@@ -1,8 +1,10 @@
-import type { Section } from '../boards/layout';
+import type { PlayerLayoutTarget, Section } from '../boards/layout';
 import { isPlayerSlot, playerCanvas, playerColumns } from './composition';
 
 export const GRID_COLUMNS = 30;
 export const GRID_ROWS = 40;
+export const WIDE_PLAYER_QUERY =
+	'(min-width: 640px) and (orientation: landscape), (min-width: 768px)';
 const LEGACY_GRID_COLUMNS = 15;
 const LEGACY_GRID_ROWS = 20;
 export type GridRect = { x: number; y: number; w: number; h: number };
@@ -31,32 +33,45 @@ export function upgradeV2GridRect(value: unknown): GridRect | undefined {
 	return validGridRect(rect) ? rect : undefined;
 }
 
-export function gridFits(box: GridRect, sections: readonly Section[], ignoreId?: string): boolean {
-	return (
-		validGridRect(box) &&
-		!sections.some(
-			({ id, grid }) =>
-				id !== ignoreId &&
-				grid &&
-				box.x < grid.x + grid.w &&
-				grid.x < box.x + box.w &&
-				box.y < grid.y + grid.h &&
-				grid.y < box.y + box.h
-		)
-	);
+export function isArtworkBackdrop(section: Section): boolean {
+	return section.id === 'player-artwork' && section.artworkBehind === true;
+}
+
+export function gridFits(box: GridRect, sections: readonly Section[], source?: Section): boolean {
+	if (!validGridRect(box)) return false;
+	if (source && isArtworkBackdrop(source)) return true;
+	return !sections.some((section) => {
+		const { id, grid } = section;
+		return (
+			id !== source?.id &&
+			!isArtworkBackdrop(section) &&
+			grid &&
+			box.x < grid.x + grid.w &&
+			grid.x < box.x + box.w &&
+			box.y < grid.y + grid.h &&
+			grid.y < box.y + box.h
+		);
+	});
 }
 
 export function isPlayerGrid(sections: Section[]): sections is GridSection[] {
 	return (
 		sections.length > 0 &&
-		sections.every((s, i) => validGridRect(s.grid) && gridFits(s.grid, sections.slice(0, i)))
+		sections.every((s, i) => validGridRect(s.grid) && gridFits(s.grid, sections.slice(0, i), s))
 	);
 }
 
-export function emptyGridSpace(sections: readonly Section[], w = 1, h = 1): GridRect | undefined {
+export function emptyGridSpace(
+	sections: readonly Section[],
+	w = 1,
+	h = 1,
+	fromBottomRight = false
+): GridRect | undefined {
 	if (!validGridRect({ x: 0, y: 0, w, h })) return;
-	for (let y = 0; y <= GRID_ROWS - h; y++) {
-		for (let x = 0; x <= GRID_COLUMNS - w; x++) {
+	for (let row = 0; row <= GRID_ROWS - h; row++) {
+		for (let column = 0; column <= GRID_COLUMNS - w; column++) {
+			const x = fromBottomRight ? GRID_COLUMNS - w - column : column;
+			const y = fromBottomRight ? GRID_ROWS - h - row : row;
 			const box = { x, y, w, h };
 			if (gridFits(box, sections)) return box;
 		}
@@ -64,11 +79,11 @@ export function emptyGridSpace(sections: readonly Section[], w = 1, h = 1): Grid
 }
 
 export function gridIconSize(id: string): number {
-	return id === 'player-toggle' ? 34 : 22;
+	return ['player-toggle', 'player-play', 'player-pause'].includes(id) ? 34 : 22;
 }
 
 // Inset the controls while letting the cover reach both sides of the player.
-export function defaultGridLayout(): GridSection[] {
+export function defaultGridLayout(target: PlayerLayoutTarget = 'player'): GridSection[] {
 	const tile = (
 		name: string,
 		x: number,
@@ -83,6 +98,22 @@ export function defaultGridLayout(): GridSection[] {
 		...options,
 		grid: { x, y, w, h }
 	});
+	if (target === 'player-wide')
+		return [
+			tile('close', 1, 0, 2, 5),
+			tile('artwork', 3, 1, 13, 21),
+			tile('title', 1, 22, 13, 3, { maxLines: 1 }),
+			tile('artist', 1, 25, 13, 3, { maxLines: 1 }),
+			tile('favorite', 14, 22, 3, 5),
+			tile('timeline', 1, 28, 16, 4),
+			tile('repeat', 1, 32, 3, 4, { iconSize: 18 }),
+			tile('previous', 4, 32, 3, 4, { iconSize: 26 }),
+			tile('toggle', 7, 32, 4, 4, { icon: 'play', iconSize: 34 }),
+			tile('next', 11, 32, 3, 4, { iconSize: 26 }),
+			tile('shuffle', 14, 32, 3, 4, { iconSize: 18 }),
+			...['lyrics', 'output', 'queue', 'more'].map((id, i) => tile(id, 1 + i * 4, 36, 4, 4)),
+			tile('queue-panel', 18, 1, 11, 38)
+		];
 	return [
 		tile('artwork', 0, 0, 30, 22),
 		tile('title', 2, 22, 19, 2, { maxLines: 1 }),

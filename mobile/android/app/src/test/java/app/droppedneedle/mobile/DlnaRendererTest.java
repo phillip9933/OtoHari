@@ -3,15 +3,19 @@ package app.droppedneedle.mobile;
 import static org.junit.Assert.*;
 import java.io.File;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
 import java.net.Socket;
 import java.net.URL;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Arrays;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import javax.net.SocketFactory;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
@@ -33,6 +37,21 @@ public final class DlnaRendererTest {
         try { return req.getResponseCode(); } finally { req.disconnect(); }
     }
 
+    @Test public void visibilityPreferencesUseReceiverIdentityAcrossSearches() throws Exception {
+        try (SyntheticSpeaker first = new SyntheticSpeaker(); SyntheticSpeaker second = new SyntheticSpeaker();
+             SyntheticSpeaker room = new SyntheticSpeaker("RINCON_ROOM123456");
+             SyntheticSpeaker movedRoom = new SyntheticSpeaker("RINCON_ROOM123456")) {
+            DlnaRenderer original = first.describe();
+            assertEquals(original.key, first.describe().key);
+            assertEquals(original.name, second.describe().name);
+            assertNotEquals(original.key, second.describe().key);
+            assertEquals(room.describe().key, movedRoom.describe().key);
+            assertNotEquals(room.describe().key, NetworkRenderer.visibilityKey("cast", room.sonosId));
+            assertEquals(Arrays.asList(original), DlnaDiscovery.uniqueOutputs(Arrays.asList(
+                    original, first.describe(), room.describe(), movedRoom.describe())));
+        }
+    }
+
     @Test public void selectedSpeakerReadsOnlyPublishedSongAndControlsTransport() throws Exception {
         byte[] song = "0123456789".getBytes(StandardCharsets.US_ASCII);
         OkHttpClient dn = new OkHttpClient.Builder().addInterceptor(chain -> {
@@ -49,7 +68,7 @@ public final class DlnaRendererTest {
         }).build();
         String last;
         try (SyntheticSpeaker speaker = new SyntheticSpeaker();
-             CastRelay relay = new CastRelay(speaker.loopback, speaker.loopback)) {
+             CastRelay relay = new CastRelay(speaker.loopback, speaker.loopback, false)) {
             DlnaRenderer target = speaker.describe();
             assertEquals("Test speaker", target.name);
             CastRelay.Publication first = relay.publish(CastRelay.fromDn(dn, "https://dn.example/api/v3/stream/local/first", "auth-token"));
@@ -85,7 +104,7 @@ public final class DlnaRendererTest {
 
     @Test public void rejectsOtherPeersAndOffDeviceControlUrls() throws Exception {
         try (SyntheticSpeaker speaker = new SyntheticSpeaker();
-             CastRelay relay = new CastRelay(speaker.loopback, speaker.loopback)) {
+             CastRelay relay = new CastRelay(speaker.loopback, speaker.loopback, false)) {
             InetAddress peer = InetAddress.getByName("127.0.0.2");
             assertThrows(IOException.class, () -> DlnaRenderer.describe(speaker.loopback, peer, SocketFactory.getDefault(),
                     "http://127.0.0.1/other"));
@@ -107,7 +126,7 @@ public final class DlnaRendererTest {
 
     @Test public void authGatewayPagesAreNeverPublishedOrServedToTheReceiver() throws Exception {
         InetAddress loopback = InetAddress.getByName("127.0.0.1");
-        try (CastRelay relay = new CastRelay(loopback, loopback)) {
+        try (CastRelay relay = new CastRelay(loopback, loopback, false)) {
             CastRelay.Source html = (range, head) -> new CastRelay.Media(200, "text/html", 8, null, false,
                     new java.io.ByteArrayInputStream("sign-in!".getBytes(StandardCharsets.US_ASCII)), null);
             assertThrows(IOException.class, () -> relay.publish(html));
@@ -115,12 +134,55 @@ public final class DlnaRendererTest {
                     ? new CastRelay.Media(200, "audio/mpeg", 8, null, false, null, null) : html.open(range, false)));
             HttpURLConnection request = (HttpURLConnection) new URL(url).openConnection(Proxy.NO_PROXY);
             try { assertEquals(502, request.getResponseCode()); } finally { request.disconnect(); }
-            HttpURLConnection cors = (HttpURLConnection) new URL(url).openConnection(Proxy.NO_PROXY);
-            cors.setRequestMethod("OPTIONS");
-            try {
-                assertEquals(204, cors.getResponseCode());
-                assertEquals("*", cors.getHeaderField("Access-Control-Allow-Origin"));
-            } finally { cors.disconnect(); }
+        }
+    }
+
+    @Test public void onlyBrowserReceiversGetCorsHeadersAndPreflight() throws Exception {
+        InetAddress loopback = InetAddress.getLoopbackAddress();
+        for (boolean browser : new boolean[]{true, false}) {
+            try (CastRelay relay = new CastRelay(loopback, loopback, browser)) {
+                URL url = new URL(relay.url(relay.publish((range, head) ->
+                        new CastRelay.Media(200, "audio/mpeg", 8, null, false, null, null))));
+                for (String method : new String[]{"HEAD", "OPTIONS"}) {
+                    HttpURLConnection request = (HttpURLConnection) url.openConnection(Proxy.NO_PROXY);
+                    request.setConnectTimeout(1000);
+                    request.setReadTimeout(1500);
+                    request.setRequestMethod(method);
+                    try {
+                        assertEquals(method.equals("HEAD") ? 200 : browser ? 204 : 405, request.getResponseCode());
+                        assertEquals(browser ? "*" : null, request.getHeaderField("Access-Control-Allow-Origin"));
+                        assertEquals(browser ? "true" : null, request.getHeaderField("Access-Control-Allow-Private-Network"));
+                    } finally { request.disconnect(); }
+                }
+            }
+        }
+    }
+
+    @Test public void aBlockedReceiverWriteTimesOutAndClosesTheSocket() throws Exception {
+        CountDownLatch closed = new CountDownLatch(1);
+        try (Socket receiver = new Socket() {
+            @Override public OutputStream getOutputStream() {
+                return new OutputStream() {
+                    @Override public void write(int value) throws IOException {
+                        try {
+                            if (!closed.await(2, TimeUnit.SECONDS)) throw new AssertionError("Write was not timed out");
+                        } catch (InterruptedException failure) {
+                            Thread.currentThread().interrupt();
+                            throw new IOException(failure);
+                        }
+                        throw new IOException("Socket closed");
+                    }
+                };
+            }
+
+            @Override public void close() throws IOException {
+                super.close();
+                closed.countDown();
+            }
+        }) {
+            assertThrows(SocketTimeoutException.class, () ->
+                    CastRelay.receiverSink(receiver, 60).writeUtf8("audio").flush());
+            assertTrue(receiver.isClosed());
         }
     }
 }

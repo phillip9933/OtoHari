@@ -36,7 +36,7 @@ test('the starter grid arranges artwork, rating, transport and utility actions',
 	expect(emptyGridSpace(layout, 2, 2)).toBeDefined();
 	const play = layout.find(({ id }) => id === 'player-toggle')!;
 	expect(gridFits(play.grid, layout)).toBe(false);
-	expect(gridFits(play.grid, layout, play.id)).toBe(true);
+	expect(gridFits(play.grid, layout, play)).toBe(true);
 	expect(toPlayerGrid(layout)).toEqual(layout);
 	expect(toPlayerGrid(layout)[0].grid).not.toBe(layout[0].grid);
 });

@@ -1,8 +1,8 @@
 import type { components } from '../../../../frontend/src/lib/api/v3/openapi';
 import type { PlayerTrack } from '../player';
 import { tr, uiText } from '../i18n';
-import { getJson, type Session } from '../connection';
-import { albumTracks, localAlbum, localSong, path, type Album } from './catalog';
+import { DnError, getJson, type Session } from '../connection';
+import { albumTracks, localAlbum, localSong, path, type Album, type SearchBucket, type search } from './catalog';
 import { playlistArtwork, playlists, readPlaylist, type Playlist } from './playlists';
 import { prepareLibraryQueue } from './libraryQueue';
 import { readSmartPlaylists, smartPlaylistTracks, type SmartPlaylist } from './smartPlaylists';
@@ -14,9 +14,17 @@ import {
 } from './trackFilters';
 export { requestFilters, type BrowseFilters } from './trackFilters';
 import { rememberAlbumCounts } from './albumTrackCounts';
+import { dnSmartPlaylists, dnSmartTracks, type DnSmartPlaylist } from './dnSmartPlaylists';
 import { offlinePlaylists } from './playlistOffline';
 import { readLibraryGenres, tracksInGenre, displayTag } from './libraryGenres';
 
+import {
+	availableTracks,
+	matchesAvailability,
+	type OfflineInventory,
+	type Availability
+} from '../offline/library';
+import { availabilityRules, matchesBrowseRules } from './browseRules';
 import { artistArtwork } from './artistArtwork';
 
 type Schema = components['schemas'];
@@ -30,9 +38,11 @@ export type BrowseItem = {
 	art?: string;
 	covers?: string[];
 	album?: Album;
-	artist?: Schema['ArtistView'];
+	artist?: Pick<Schema['ArtistView'], 'id' | 'name' | 'artist_mbid'> &
+		Partial<Pick<Schema['ArtistView'], 'album_count' | 'disambiguation'>>;
 	playlist?: Playlist;
 	smart?: SmartPlaylist;
+	dnSmart?: DnSmartPlaylist;
 	track?: PlayerTrack;
 	genre?: string;
 	localTracks?: PlayerTrack[];
@@ -42,7 +52,7 @@ export type BrowseItem = {
 	year?: number;
 	added?: number;
 };
-export type BrowsePage = { items: BrowseItem[]; total?: number; next?: string | null };
+export type BrowsePage = { dnSmartUnavailable?: boolean; items: BrowseItem[]; total?: number; next?: string | null };
 function albumCount(count: number) {
 	if (!Number.isFinite(count)) return undefined;
 	return tr(count + (count === 1 ? ' album' : ' albums'), count.toLocaleString() + '枚のアルバム');
@@ -129,7 +139,7 @@ export function browseChoice(session: Session, item: BrowseItem) {
 	return {
 		id: item.id,
 		title: item.title,
-		smart: !!item.smart,
+		smart: !!(item.smart || item.dnSmart),
 		tracks: (signal: AbortSignal, forQueue: boolean) => resolveItem(session, item, signal, forQueue)
 	};
 }
@@ -151,6 +161,7 @@ export async function resolveItem(
 			forQueue
 		);
 	if (item.playlist) return (await readPlaylist(session, item.playlist, signal)).tracks;
+	if (item.dnSmart) return dnSmartTracks(session, item.dnSmart.id, signal);
 	if (item.smart) return smartPlaylistTracks(session, item.smart, signal, item.available);
 	if (item.genre !== undefined) return tracksInGenre(session, item.genre, signal, forQueue);
 	return [];
@@ -194,6 +205,12 @@ export function localAlbumKey(track: PlayerTrack) {
 			track.albumArtist || track.artist || 'Unknown artist'
 		])
 	);
+}
+function deviceBrowseId(item: BrowseItem) {
+	if (item.album?.localId) return 'Albums:' + item.album.localId;
+	if (item.artist) return 'Artists:' + item.artist.id;
+	if (item.genre !== undefined) return 'Genres:' + item.genre.toLowerCase();
+	return item.id;
 }
 export type DeviceCollection = { category: 'Albums' | 'Playlists'; filters: BrowseFilters };
 export function localBrowse(
@@ -264,7 +281,7 @@ export function localPage(items: BrowseItem[], after?: string | null, size = 48)
 		next: end < items.length ? String(end) : null
 	};
 }
-export type BrowseSnapshot = { items?: BrowseItem[] };
+export type BrowseSnapshot = { items?: BrowseItem[]; inventory?: OfflineInventory };
 export async function browsePage(
 	session: Session,
 	category: Category,
@@ -277,10 +294,74 @@ export async function browsePage(
 	pageSize?: number
 ): Promise<BrowsePage> {
 	if (snapshot?.items) return localPage(snapshot.items, after, pageSize);
+	let dnSmartUnavailable = false;
 	const present = (all: BrowseItem[]) => {
 		if (snapshot) snapshot.items = all;
-		return localPage(all, after, pageSize);
+		return { ...localPage(all, after, pageSize), dnSmartUnavailable };
 	};
+	if (filters.smart?.rules.length) {
+		const base = { ...filters, smart: undefined };
+		const source: BrowseSnapshot = {};
+		const matches: BrowseItem[] = [];
+		const seen = new Set<string>();
+		const cursors = new Set<string>();
+		const availabilitySets = new Map<string, Set<string>>();
+		for (const value of new Set(category === 'Tracks' ? [] : availabilityRules(filters.smart))) {
+			const tracks = snapshot?.inventory
+				? availableTracks(snapshot.inventory, value as Availability)
+				: [];
+			const local: BrowseSnapshot = {};
+			await browsePage(
+				session,
+				category,
+				{ ...base, q: '', favorites: false, rating: 0, formats: [] },
+				null,
+				signal,
+				tracks,
+				undefined,
+				local
+			);
+			availabilitySets.set(value, new Set(local.items?.map((item) => item.id)));
+		}
+
+		let cursor: string | null = null;
+		do {
+			signal.throwIfAborted();
+			const page = await browsePage(
+				session,
+				category,
+				base,
+				cursor,
+				signal,
+				available,
+				progress,
+				source,
+				200
+			);
+			dnSmartUnavailable ||= !!page.dnSmartUnavailable;
+			for (const item of page.items) {
+				if (
+					matchesBrowseRules(item, filters.smart, (value) => {
+						if (item.track)
+							return (
+								!!snapshot?.inventory &&
+								matchesAvailability(snapshot.inventory, item.track.id, value as Availability)
+							);
+						return availabilitySets.get(value)?.has(deviceBrowseId(item)) === true;
+					}) &&
+					!seen.has(item.id)
+				) {
+					seen.add(item.id);
+					matches.push(item);
+				}
+			}
+			cursor = page.next ?? null;
+			if (cursor && cursors.has(cursor))
+				throw Error('The collection changed while loading. Try again.');
+			if (cursor) cursors.add(cursor);
+		} while (cursor);
+		return present(matches);
+	}
 	if (available && category !== 'Playlists')
 		return present(localBrowse(category, available, filters));
 	const params = { ...requestFilters(filters), limit: pageSize ?? 30, after: after ?? undefined };
@@ -339,11 +420,20 @@ export async function browsePage(
 			)
 		);
 	}
-	const [regular, smart] = await Promise.all([
+	const [regular, smart, serverLists] = await Promise.all([
 		available ? Promise.resolve([]) : playlists(session, signal),
-		readSmartPlaylists(session)
+		readSmartPlaylists(session),
+		available ? null : dnSmartPlaylists(session, signal).catch((error) => {
+			if (signal.aborted || (error instanceof DnError && error.status === 401)) throw error;
+			dnSmartUnavailable = true;
+			return null;
+		})
 	]);
 	const all: BrowseItem[] = regular.map(playlistItem);
+	for (const list of serverLists ?? []) {
+		all.push({ id: 'dn-smart:' + list.id, title: list.name, dnSmart: list,
+			get subtitle() { return uiText('Smart playlist · DroppedNeedle') + ' · ≥ ' + list.min_rating + ' ★'; } });
+	}
 	if (available) all.push(...offlinePlaylists(session, available));
 	for (const rule of smart) {
 		signal.throwIfAborted();
@@ -364,4 +454,51 @@ export async function browsePage(
 		});
 	}
 	return present(sorted(all, filters));
+}
+
+// Library endpoints work on older DN servers and provide cursors without querying providers.
+export async function searchLibrary(
+	session: Session,
+	q: string,
+	scope: 'top' | SearchBucket,
+	start: number,
+	cursor: string | null,
+	signal: AbortSignal
+): Promise<Awaited<ReturnType<typeof search>> & { cursor: string | null }> {
+	function read(category: 'Albums' | 'Artists' | 'Tracks') {
+		return browsePage(session, category, {
+			q,
+			sort: defaultSort[category],
+			order: 'asc',
+			favorites: false,
+			rating: 0,
+			ratingMode: 'at_least',
+			formats: [],
+			formatMode: 'with'
+		}, cursor, signal, undefined, undefined, undefined, 24);
+	}
+	const [albums, artists, tracks] = await Promise.all([
+		scope === 'top' || scope === 'albums' ? read('Albums') : null,
+		scope === 'top' || scope === 'artists' ? read('Artists') : null,
+		scope === 'top' || scope === 'tracks' ? read('Tracks') : null
+	]);
+	const next = scope === 'top' ? null : (albums?.next ?? artists?.next ?? tracks?.next ?? null);
+	return {
+		albums: albums?.items.flatMap(({ album }) => album ? [album] : []) ?? [],
+		artists: artists?.items.flatMap(({ artist, art }) => artist ? [{
+			name: artist.name,
+			localId: artist.id,
+			mbid: artist.artist_mbid,
+			disambiguation: artist.disambiguation,
+			typeInfo: undefined,
+			artMissing: !art
+		}] : []) ?? [],
+		tracks: tracks?.items.flatMap(({ track }) => track ? [track] : []) ?? [],
+		recordings: [],
+		link: undefined,
+		status: undefined,
+		previous: Math.max(0, start - 1),
+		next: next && next !== cursor ? start + 1 : null,
+		cursor: next
+	};
 }

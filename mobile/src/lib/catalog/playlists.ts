@@ -12,7 +12,7 @@ import {
 } from './playlistOffline';
 
 type Schema = components['schemas'];
-export type Playlist = Schema['PlaylistSummary'] & { coverObservation?: string };
+export type Playlist = Schema['PlaylistSummary'] & { coverObservation?: string; rotation?: { idea: string; year?: number | null } | null };
 
 function observePlaylist<P extends Playlist>(p: P): P {
 	// DN exposes whole seconds. Two covers can share a revision while that second is current.
@@ -204,9 +204,10 @@ export async function readPlaylist(
 	return { playlist: observed as Playlist, rows, tracks, resolutionFailed, keepExisting };
 }
 
-export function createPlaylist(session: Session, name: string) {
+export function createPlaylist(session: Session, name: string, sourceRef?: string) {
 	return postJson<Schema['PlaylistDetail']>(session, path('/api/v3/playlists'), {
-		name
+		name,
+		source_ref: sourceRef
 	} satisfies Schema['CreatePlaylistBody']);
 }
 

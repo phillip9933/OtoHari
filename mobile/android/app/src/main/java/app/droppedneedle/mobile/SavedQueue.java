@@ -27,6 +27,7 @@ import javax.crypto.Mac;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -127,7 +128,7 @@ final class SavedQueue {
             JSArray result;
             try {
                 HttpUrl base = server == null ? null : HttpUrl.parse(server);
-                if (base == null || !base.isHttps() || !base.username().isEmpty() || !base.password().isEmpty()
+                if (base == null || !base.username().isEmpty() || !base.password().isEmpty()
                         || base.encodedQuery() != null || base.encodedFragment() != null || userId == null
                         || userId.trim().isEmpty())
                     throw new IllegalArgumentException("Connect to a DroppedNeedle account to shuffle.");
@@ -234,16 +235,37 @@ final class SavedQueue {
         });
     }
     JSONObject inspect(SecretKey key) { return readQueue(key, false); }
+
+    private static void selectOfflineTrack(Context context, HeadsetAccount owner, JSONObject queue)
+            throws JSONException {
+        OfflineStore offline = OfflineStore.forUser(context, owner.server.toString(), owner.userId);
+        if (!offline.offlineOnly() && StreamProfiles.active(context) != StreamProfiles.Path.OFFLINE) return;
+        JSONArray tracks = queue.getJSONArray("tracks");
+        int current = queue.getInt("index");
+        if (current < 0 || current >= tracks.length()) return;
+        // Keep the saved position when possible. Otherwise look ahead in the queue, then wrap.
+        for (int step = 0; step < tracks.length(); step++) {
+            int index = (current + step) % tracks.length();
+            JSONObject track = tracks.optJSONObject(index);
+            if (track == null || !offline.hasSavedAudio(track.optString("streamUrl"))) continue;
+            if (index != current) queue.put("index", index).put("position", 0);
+            return;
+        }
+    }
+
     void forHeadset(Context context, BiConsumer<HeadsetAccount, JSONObject> callback) {
         storage.execute(() -> {
             try {
                 HeadsetAccount owner = HeadsetAccount.read(context);
                 JSONObject queue = owner == null ? null : inspect(key(owner.server.toString(), owner.token));
-                if (queue != null && owner.userId.equals(queue.opt("userId")) && owner.matches(HeadsetAccount.read(context))) {
-                    main.post(() -> callback.accept(owner, queue));
-                    return;
+                if (queue != null && owner.userId.equals(queue.opt("userId"))) {
+                    selectOfflineTrack(context, owner, queue);
+                    if (owner.matches(HeadsetAccount.read(context))) {
+                        main.post(() -> callback.accept(owner, queue));
+                        return;
+                    }
                 }
-            } catch (RuntimeException unavailable) {
+            } catch (JSONException | RuntimeException unavailable) {
                 // Credential-protected storage can become unavailable while the request is in flight.
             }
             main.post(() -> callback.accept(null, null));

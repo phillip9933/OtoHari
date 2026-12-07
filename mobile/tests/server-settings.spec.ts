@@ -1,10 +1,10 @@
-import { choiceList, chooseOption } from './fixtures/inlineChoice';
+import { chooseOption } from './fixtures/inlineChoice';
 import { emptyBoardRead } from './fixtures/emptyBoardRead';
 import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 const server = 'https://dn.example/music';
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
-async function setup(page: Page, role: 'user' | 'admin') {
+async function setup(page: Page, role: 'user' | 'admin', serverUrl = server) {
 	const pref = (key: string, enabled = true, available = true) => ({
 		key,
 		title: key,
@@ -30,7 +30,7 @@ async function setup(page: Page, role: 'user' | 'admin') {
 	};
 	let types = { primary_types: ['album'], secondary_types: ['studio'] };
 	const writes: string[] = [];
-	await page.route(server + '/api/v3/**', async (route) => {
+	await page.route(serverUrl + '/api/v3/**', async (route) => {
 		const req = route.request(),
 			p = new URL(req.url()).pathname.slice('/music/api/v3'.length),
 			json = (v: unknown) => route.fulfill({ json: v });
@@ -82,12 +82,12 @@ async function setup(page: Page, role: 'user' | 'admin') {
 		if (p === '/admin/queue-stats' && role === 'admin')
 			return json({ queues: [{ kind: 'identify', queued: 3, running: 1, failed: 0 }], jobs: [] });
 		if (p === '/admin/provider-stats' && role === 'admin') return json({ calls: [], limiters: [] });
-		if (p === '/version') return json({ version: 'test-server' });
+		if (p === '/version') return json({ version: 'v3.3.0' });
 		if (await emptyBoardRead(route)) return;
 		throw Error('Unexpected settings route ' + p);
 	});
 	await page.goto('/');
-	await page.getByLabel('Server address').fill(server);
+	await page.getByLabel('Server address').fill(serverUrl);
 	await button(page, 'Continue').click();
 	await page.getByLabel('Username').fill('test');
 	await page.getByLabel('Password', { exact: true }).fill('fixture');
@@ -96,24 +96,25 @@ async function setup(page: Page, role: 'user' | 'admin') {
 	await button(page, 'Settings').click();
 	return { pages, getEdition: () => edition, getTypes: () => types, writes };
 }
-test('listener changes server content visibility while preserving concurrent edits and unavailable sections', async ({
+test('listener edits Home on this device and can reach DN web content settings', async ({
 	page
 }) => {
-	const { pages, writes } = await setup(page, 'user');
+	const { writes } = await setup(page, 'user');
 	await expect(button(page, 'Server diagnostics')).toHaveCount(0);
 	await button(page, 'Library statistics').click();
 	await expect(page.getByText('FLAC', { exact: true })).toBeVisible();
 	await expect(page.getByText('1 GiB', { exact: true })).toBeVisible();
 	await button(page, 'Back').click();
-	await button(page, 'Account-wide content visibility').click();
-	await expect(page.getByLabel('Offline')).toBeDisabled();
-	await page.getByLabel('History').uncheck();
-	pages.home[1].enabled = false;
-	await button(page, 'Save section preferences').click();
-	await expect(page.getByRole('status')).toHaveText('Section preferences saved.');
-	await expect(page.getByLabel('Other')).not.toBeChecked();
-	await expect((await choiceList(page.getByLabel('Page'))).getByRole('option')).toHaveCount(2);
+	await expect(button(page, 'Account-wide content visibility')).toHaveCount(0);
+	await button(page, 'Home layout').click();
+	await button(page, 'Customize Recently added').click();
+	const visible = page.getByRole('switch', { name: 'Show on this device' });
+	await expect(visible).toBeChecked();
+	await visible.uncheck();
+	await button(page, 'Save layout').click();
 	await button(page, 'Back').click();
+	await expect(button(page, 'Browse Recently added')).toHaveCount(0);
+	await button(page, 'Settings').click();
 	await expect(button(page, 'Edition preferences')).toHaveCount(0);
 	await button(page, 'Open in DN web app').click();
 	await expect(page.getByRole('link', { name: 'Backups' })).toHaveCount(0);
@@ -128,7 +129,7 @@ test('listener changes server content visibility while preserving concurrent edi
 		'href',
 		server + '/profile#account'
 	);
-	expect(writes).toEqual(['/me/section-prefs']);
+	expect(writes).toEqual([]);
 });
 test('admin edits release and edition preferences and can open each deployed web settings tab', async ({
 	page
@@ -215,7 +216,7 @@ test('admin edits release and edition preferences and can open each deployed web
 	await expect(page.getByRole('link')).toHaveCount(0);
 	await button(page, 'Back').click();
 	await button(page, 'About').click();
-	await expect(page.getByText('test-server', { exact: true })).toBeVisible();
+	await expect(page.getByText('v3.3.0', { exact: true })).toBeVisible();
 });
 
 test('Japanese edition pickers and web disclosures use local labels and accept either search language', async ({
@@ -244,4 +245,43 @@ test('Japanese edition pickers and web disclosures use local labels and accept e
 	await expect(backups).toHaveCount(0);
 	await page.getByRole('searchbox', { name: 'ウェブツールを検索' }).fill('Backups');
 	await expect(backups).toHaveAttribute('href', server + '/settings?tab=backups');
+});
+
+test('About keeps versions together and wraps a long server address inside the card', async ({
+	page
+}) => {
+	const address = 'https://very-long-hostname-for-a-personal-music-library.example/music';
+	await setup(page, 'user', address);
+	await button(page, 'About').click();
+	const facts = page.locator('dl.settings-facts');
+	await expect(facts.getByText('v3.3.0', { exact: true })).toBeVisible();
+	await expect(facts.getByText(address, { exact: true })).toBeVisible();
+	for (const [width, size] of [
+		[393, 16],
+		[320, 24]
+	]) {
+		await page.setViewportSize({ width, height: 844 });
+		await page.evaluate((px) => {
+			document.documentElement.style.fontSize = px + 'px';
+		}, size);
+		const lines = await facts.locator('dd').evaluateAll((values) =>
+			values.map((value) => {
+				const range = document.createRange();
+				range.selectNodeContents(value);
+				return range.getClientRects().length;
+			})
+		);
+		expect(lines[0]).toBe(1);
+		expect(lines[1]).toBeGreaterThan(1);
+		const addressOnOwnLine = await facts
+			.getByText(address, { exact: true })
+			.evaluate(
+				(dd) =>
+					dd.getBoundingClientRect().top >=
+					dd.previousElementSibling!.getBoundingClientRect().bottom
+			);
+		expect(addressOnOwnLine).toBe(true);
+		expect(lines[2]).toBe(1);
+		expect(await facts.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+	}
 });

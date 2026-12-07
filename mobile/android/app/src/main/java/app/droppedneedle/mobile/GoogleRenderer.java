@@ -3,6 +3,7 @@ package app.droppedneedle.mobile;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
+import com.google.android.gms.cast.Cast;
 import com.google.android.gms.cast.CastDevice;
 import com.google.android.gms.cast.MediaInfo;
 import com.google.android.gms.cast.MediaLoadRequestData;
@@ -23,22 +24,28 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 /** Google Cast's default media receiver gets only the selected song's phone-hosted URI. */
-final class GoogleRenderer extends NetworkRenderer {
+final class GoogleRenderer extends NetworkRenderer implements NetworkRenderer.VolumeControl {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final SessionManager sessions;
     private final CastSession session;
     private final RemoteMediaClient client;
+    private Runnable volumeChanged;
+    private final Cast.Listener volumeListener = new Cast.Listener() {
+        @Override public void onVolumeChanged() {
+            if (volumeChanged != null) volumeChanged.run();
+        }
+    };
 
     static GoogleRenderer selected(Context ctx, SessionManager sessions, CastSession session) throws IOException {
         CastDevice device = session.getCastDevice();
         InetAddress peer = device == null ? null : device.getInetAddress();
-        if (!(peer instanceof Inet4Address) || session.getRemoteMediaClient() == null)
+        if (device == null || device.getDeviceId() == null || !(peer instanceof Inet4Address) || session.getRemoteMediaClient() == null)
             throw new IOException("Choose a Cast device on this Wi-Fi network with an IPv4 address.");
         DlnaDiscovery.Lan lan = DlnaDiscovery.networkFor(ctx, peer);
-        return new GoogleRenderer(lan.address.getAddress(), peer, device.getFriendlyName(), sessions, session);
+        return new GoogleRenderer(lan.address.getAddress(), peer, device.getFriendlyName(), visibilityKey("cast", device.getDeviceId()), sessions, session);
     }
-    private GoogleRenderer(InetAddress local, InetAddress peer, String name, SessionManager sessions, CastSession session) {
-        super(local, peer, name);
+    private GoogleRenderer(InetAddress local, InetAddress peer, String name, String key, SessionManager sessions, CastSession session) {
+        super(local, peer, name, key);
         this.sessions = sessions; this.session = session; client = session.getRemoteMediaClient();
     }
     private static <T> T await(CompletableFuture<T> result) throws IOException {
@@ -100,6 +107,47 @@ final class GoogleRenderer extends NetworkRenderer {
         });
         return await(result);
     }
+    @Override VolumeControl volumeControl() { return this; }
+
+    private boolean isCurrentSession() {
+        return session.isConnected() && sessions.getCurrentCastSession() == session;
+    }
+
+    @Override public Volume readVolume() {
+        try {
+            if (!isCurrentSession()) return null;
+            double level = session.getVolume();
+            if (!Double.isFinite(level) || level < 0 || level > 1) return null;
+            return new Volume(level, session.isMute());
+        } catch (IllegalStateException disconnected) {
+            return null;
+        }
+    }
+
+    @Override public void setLevel(double level) throws IOException {
+        try {
+            if (!isCurrentSession()) throw new IOException("Cast disconnected.");
+            session.setVolume(level);
+        } catch (IllegalStateException disconnected) {
+            throw new IOException("Cast disconnected.", disconnected);
+        }
+    }
+
+    @Override public void setMuted(boolean muted) throws IOException {
+        try {
+            if (!isCurrentSession()) throw new IOException("Cast disconnected.");
+            session.setMute(muted);
+        } catch (IllegalStateException disconnected) {
+            throw new IOException("Cast disconnected.", disconnected);
+        }
+    }
+
+    @Override public void watchVolume(Runnable listener) {
+        if (volumeChanged != null) session.removeCastListener(volumeListener);
+        volumeChanged = listener;
+        if (listener != null) session.addCastListener(volumeListener);
+    }
+
     @Override void leave() {
         main.post(() -> { if (sessions.getCurrentCastSession() == session) sessions.endCurrentSession(false); });
     }

@@ -2,6 +2,7 @@ package app.droppedneedle.mobile;
 
 import android.content.Context;
 import android.media.AudioDeviceInfo;
+import android.media.AudioFormat;
 import android.media.AudioRouting;
 import android.media.AudioTrack;
 import android.os.Build;
@@ -23,6 +24,9 @@ final class PlaybackEqualizer {
     private Equalizer effect;
     private AudioTrack routeTrack;
     private String outputId = "", outputName = "";
+    private String owner;
+    private int[] music;
+    private String musicPreset = "";
     private boolean closed;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final AudioRouting.OnRoutingChangedListener routeListener = source -> {
@@ -31,6 +35,53 @@ final class PlaybackEqualizer {
 
     PlaybackEqualizer(Context context) {
         preferences = context.getSharedPreferences("dn_playback_equalizer", Context.MODE_PRIVATE);
+    }
+
+    void account(String server, String user) {
+        String next = user == null || user.isEmpty() ? null : OfflineStore.digest(server.replaceAll("/+$", "") + "\n" + user);
+        if (java.util.Objects.equals(owner, next)) return;
+        owner = next;
+        music = null;
+        musicPreset = "";
+        if (owner != null) {
+            try {
+                JSONObject saved = new JSONObject(preferences.getString("music." + owner, "{}"));
+                if (saved.has("levels")) {
+                    music = musicBands(saved.getJSONArray("levels"));
+                    musicPreset = saved.getString("preset");
+                }
+            } catch (JSONException | IllegalArgumentException invalid) { music = null; musicPreset = ""; }
+        }
+        if (effect != null && effect.hasControl()) restore();
+        else if (music != null) attach();
+    }
+
+    private static int[] musicBands(JSONArray levels) throws JSONException {
+        if (levels == null || levels.length() != MusicCurve.BAND_COUNT) throw new IllegalArgumentException("Choose a music preset.");
+        int[] result = new int[levels.length()];
+        for (int i = 0; i < result.length; i++) {
+            result[i] = levels.getInt(i);
+            if (Math.abs((long)result[i]) > 1200) throw new IllegalArgumentException("Invalid music preset gain.");
+        }
+        return result;
+    }
+
+    JSObject configureMusic(String expected, String name, JSONArray levels) throws JSONException {
+        if (owner == null || !owner.equals(expected)) throw new IllegalArgumentException("The listener changed.");
+        if (name == null || name.length() > 64) throw new IllegalArgumentException("Choose a music preset.");
+        int[] next = name.isEmpty() ? null : musicBands(levels);
+        JSObject current = read();
+        if (!current.getBoolean("available")) return current;
+        JSONObject output = new JSONObject(preferences.getString(key("curve"), "{}"));
+        try { apply(output, preferences.getBoolean(key("enabled"), false), next); }
+        catch (RuntimeException e) { restore(); throw e; }
+        SharedPreferences.Editor edit = preferences.edit();
+        if (next == null) edit.remove("music." + owner);
+        else edit.putString("music." + owner, new JSONObject().put("preset", name).put("levels", levels).toString());
+        edit.apply();
+        music = next;
+        musicPreset = name;
+        return read();
     }
 
     void monitor(AudioTrack track) {
@@ -90,6 +141,15 @@ final class PlaybackEqualizer {
             if (device == null) return;
             int rate = track.getSampleRate();
             if (rate > 0) result.put("outputRate", rate);
+            int channels = track.getChannelCount();
+            if (channels > 0) result.put("outputChannels", channels);
+            switch (track.getAudioFormat()) {
+                case AudioFormat.ENCODING_PCM_8BIT: result.put("outputPcm", "8-bit"); break;
+                case AudioFormat.ENCODING_PCM_16BIT: result.put("outputPcm", "16-bit"); break;
+                case AudioFormat.ENCODING_PCM_24BIT_PACKED: result.put("outputPcm", "24-bit"); break;
+                case AudioFormat.ENCODING_PCM_32BIT: result.put("outputPcm", "32-bit"); break;
+                case AudioFormat.ENCODING_PCM_FLOAT: result.put("outputPcm", "float"); break;
+            }
             String name = device.getProductName() == null ? "" : device.getProductName().toString();
             if (!name.isEmpty()) result.put("destination", name);
             switch (device.getType()) {
@@ -117,7 +177,7 @@ final class PlaybackEqualizer {
         outputName = name;
         if (effect != null && effect.hasControl())
             restore();
-        else if (preferences.getBoolean(key("enabled"), false))
+        else if (music != null || preferences.getBoolean(key("enabled"), false))
             attach();
     }
     private boolean assigned() { return !outputId.isEmpty() && preferences.contains(outputId + ".curve"); }
@@ -158,7 +218,7 @@ final class PlaybackEqualizer {
         if (session == next) return;
         release();
         session = next;
-        if (preferences.getBoolean(key("enabled"), false)) attach();
+        if (music != null || preferences.getBoolean(key("enabled"), false)) attach();
     }
 
     void release() {
@@ -187,16 +247,23 @@ final class PlaybackEqualizer {
         effect = null;
     }
 
+    private void apply(JSONObject output, boolean enabled, int[] musicBands) {
+        int[] centers = new int[effect.getNumberOfBands()], bands = new int[centers.length];
+        for (short i = 0; i < centers.length; i++) {
+            centers[i] = effect.getCenterFreq(i);
+            bands[i] = output.optInt(Integer.toString(centers[i]), 0);
+        }
+        short[] range = effect.getBandLevelRange();
+        int[] desired = MusicCurve.mix(centers, bands, enabled, musicBands, range[0], range[1]);
+        for (short i = 0; i < desired.length; i++)
+            if (effect.getBandLevel(i) != desired[i]) effect.setBandLevel(i, (short) desired[i]);
+        if (effect.setEnabled(enabled || musicBands != null) != AudioEffect.SUCCESS)
+            throw new IllegalStateException("Could not switch the equalizer.");
+    }
+
     private void restore() {
         try {
-            JSONObject curve = new JSONObject(preferences.getString(key("curve"), "{}"));
-            short[] range = effect.getBandLevelRange();
-            for (short i = 0; i < effect.getNumberOfBands(); i++) {
-                int stored = curve.optInt(Integer.toString(effect.getCenterFreq(i)), 0);
-                effect.setBandLevel(i, (short) Math.max(range[0], Math.min(range[1], stored)));
-            }
-            if (effect.setEnabled(preferences.getBoolean(key("enabled"), false)) != AudioEffect.SUCCESS)
-                discardEffect();
+            apply(new JSONObject(preferences.getString(key("curve"), "{}")), preferences.getBoolean(key("enabled"), false), music);
         } catch (RuntimeException | JSONException error) {
             discardEffect();
         }
@@ -217,14 +284,21 @@ final class PlaybackEqualizer {
             short count = effect.getNumberOfBands();
             short[] range = effect.getBandLevelRange();
             if (count <= 0 || range[0] >= range[1]) return unavailable("This audio output has no adjustable bands.");
+            JSONObject editable = new JSONObject(preferences.getString(key("curve"), "{}"));
             JSArray centers = new JSArray(), levels = new JSArray();
             for (short i = 0; i < count; i++) {
                 centers.put(effect.getCenterFreq(i)); // milliHertz, as defined by the platform API
-                levels.put((int) effect.getBandLevel(i)); // milliBels
+                levels.put(editable.optInt(Integer.toString(effect.getCenterFreq(i)), 0));
             }
             JSObject result = new JSObject();
             result.put("available", true);
-            result.put("enabled", effect.getEnabled());
+            result.put("enabled", preferences.getBoolean(key("enabled"), false));
+            if (owner != null) {
+                JSObject profile = new JSObject();
+                profile.put("owner", owner);
+                profile.put("preset", musicPreset);
+                result.put("music", profile);
+            }
             result.put("centers", centers);
             result.put("levels", levels);
             result.put("minimum", (int) range[0]);
@@ -236,7 +310,7 @@ final class PlaybackEqualizer {
                 result.put("output",output);
             }
             return result;
-        } catch (RuntimeException error) {
+        } catch (RuntimeException | JSONException error) {
             discardEffect();
             return unavailable("The equalizer is unavailable on the current audio output.");
         }
@@ -252,8 +326,6 @@ final class PlaybackEqualizer {
         if (!current.getBoolean("available")) return current;
         short count = effect.getNumberOfBands();
         short[] range = effect.getBandLevelRange();
-        short[] before = new short[count], desired = new short[count];
-        boolean wasEnabled = effect.getEnabled();
         if (centers == null || levels == null || centers.length() != count || levels.length() != count)
             throw new IllegalArgumentException("The output bands changed.");
         JSONObject curve = new JSONObject();
@@ -261,16 +333,10 @@ final class PlaybackEqualizer {
             int center = effect.getCenterFreq(i), level = levels.getInt(i);
             if (centers.getInt(i) != center || level < range[0] || level > range[1])
                 throw new IllegalArgumentException("The output band range changed.");
-            before[i] = effect.getBandLevel(i);
-            desired[i] = (short) level;
             curve.put(Integer.toString(center), level);
         }
         try {
-            for (short i = 0; i < count; i++) {
-                if (desired[i] != before[i]) effect.setBandLevel(i, desired[i]);
-            }
-            if (enabled != wasEnabled && effect.setEnabled(enabled) != AudioEffect.SUCCESS)
-                throw new IllegalStateException("Could not switch the equalizer.");
+            apply(curve, enabled, music);
         } catch (RuntimeException error) {
             // Undo any partial band writes by restoring the last committed curve.
             if (effect != null && effect.hasControl()) restore();

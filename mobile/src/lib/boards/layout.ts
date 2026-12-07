@@ -1,8 +1,11 @@
+import { inheritPlayerLook } from '../player/playerLook';
 import { uiText } from '../i18n';
 import { isFilteredSection, libraryFilter, type FilterSection } from './filteredSections';
 import { boardDisplay, type BoardDisplay } from './display';
 import { getJson, type Session } from '../connection';
 import { discoveryWidgets, defaultDiscoveryWidgets } from '../catalog/discoveryWidgets';
+import { knownStockDiscover } from '../catalog/discoverVersion';
+import { migratedDiscoverId, stockDefaults, supportedDiscoverId } from './discoverLayout';
 import { libraryWidgets } from '../catalog/libraryWidgets';
 import {
 	defaultGridLayout,
@@ -23,8 +26,30 @@ import {
 } from '../player/layout';
 
 export type Board = 'home' | 'library' | 'discover';
-export type LayoutTarget = Board | 'player';
+export type PlayerLayoutTarget = 'player' | 'player-wide';
+export type LayoutTarget = Board | PlayerLayoutTarget;
+export type RecordSpeed = number | 'ludicrous';
+export type TurntableDesign = 'classic' | 'listening-room';
 export type Section = {
+	hidden?: boolean;
+	artworkStyle?: 'cover' | 'cassette' | 'turntable' | 'record';
+	deckDesign?: TurntableDesign;
+	armDesign?: TurntableDesign;
+	recordCoverage?: 'label' | 'full';
+	spinArtwork?: boolean;
+	recordSpeed?: RecordSpeed;
+	artworkFinish?: 'theme' | 'graphite' | 'silver' | 'walnut';
+	artworkBehind?: boolean;
+	playerFinish?: 'theme' | 'frosted' | 'graphite' | 'silver' | 'walnut';
+	buttonStyle?: 'outline' | 'deck' | 'round' | 'rocker' | 'square' | 'bar';
+	buttonFinish?: 'silver' | 'graphite' | 'bronze' | 'gold' | 'black' | 'piano-black';
+	controlColorMode?: 'theme' | 'custom';
+	controlFaceColor?: string;
+	controlIndicatorColor?: string;
+	buttonColor?: string;
+	buttonIconColor?: string;
+	buttonHaptics?: 'off' | 'soft' | 'firm';
+	rotary?: boolean;
 	grid?: GridRect;
 	iconMode?: 'fixed' | 'fill';
 	id: string;
@@ -40,7 +65,8 @@ export type Section = {
 	stack?: boolean;
 	labelName?: string;
 	labelPosition?: 'above' | 'below';
-	seekStyle?: 'standard' | 'animated' | 'waveform';
+	seekStyle?: 'standard' | 'animated' | 'waveform' | 'fader';
+	faderOpacity?: number;
 	showElapsed?: boolean;
 	showDuration?: boolean;
 	showRemaining?: boolean;
@@ -50,6 +76,8 @@ export type Section = {
 	vAlign?: 'start' | 'center' | 'end';
 	icon?: string;
 	iconSize?: number;
+	knobStyle?: 'listening-room';
+	knobSize?: number;
 	showLabel?: boolean;
 	maxLines?: number;
 	reserveLines?: boolean;
@@ -63,16 +91,22 @@ export const boardNames = {
 	discover: 'Discover',
 	player: 'Now Playing'
 } as const;
+export const yearReviewWidget = { id: 'discover-your-year', label: 'Your Year' } as const;
 const widgets: readonly { id: string; label: string }[] = [
 	...libraryWidgets,
 	...discoveryWidgets,
+	yearReviewWidget,
 	...playerWidgets,
 	...playerFields
 ];
 
-export function available(board: LayoutTarget) {
-	return widgets.filter((w) =>
-		board === 'home' ? !w.id.startsWith('player-') : w.id.startsWith(board + '-')
+export function available(board: LayoutTarget, stock = false) {
+	return widgets.filter(
+		(w) =>
+			supportedDiscoverId(w.id, stock) &&
+			(board === 'home'
+				? w.id !== yearReviewWidget.id && !w.id.startsWith('player-')
+				: w.id.startsWith((board === 'player-wide' ? 'player' : board) + '-'))
 	);
 }
 
@@ -89,14 +123,20 @@ export function sectionTitle(section: Section) {
 	);
 }
 
-export function defaults(board: LayoutTarget): Section[] {
-	if (board === 'player') return defaultGridLayout();
+export function defaults(board: LayoutTarget, stock = false): Section[] {
+	if (board === 'player' || board === 'player-wide') return defaultGridLayout(board);
 	const ids =
 		board === 'home'
-			? ['library-recently-added', 'library-recently-played', 'discover-top_picks']
+			? [
+					'library-recently-added',
+					'library-recently-played',
+					stock ? 'discover-weekly_set' : 'discover-top_picks'
+				]
 			: board === 'library'
 				? libraryWidgets.filter((w) => w.id !== 'library-genres').map((w) => w.id)
-				: defaultDiscoveryWidgets;
+				: stock
+					? stockDefaults
+					: defaultDiscoveryWidgets;
 	return ids.map((id) => ({
 		id,
 		title: '',
@@ -132,6 +172,7 @@ function boardsKey(server: string, user: string) {
 	return 'dn.mobile.boards.v2.' + JSON.stringify([server, user]);
 }
 type BoardStore = {
+	initialHidden?: Partial<Record<Board, string[]>>;
 	layouts: Partial<Record<Board, unknown[]>>;
 	filters: FilterSection[];
 };
@@ -148,6 +189,7 @@ function readBoards(server: string, user: string): BoardStore {
 			return empty;
 		return {
 			layouts: data.layouts,
+			initialHidden: data.initialHidden,
 			filters: data.filters
 				.filter(
 					(f: FilterSection) =>
@@ -171,31 +213,62 @@ export function savedSections(server: string, user: string) {
 	return readBoards(server, user).filters;
 }
 
-export function hasSavedPlayerLayout(server: string, user: string) {
-	return localStorage.getItem(key(server, user, 'player')) !== null;
+type SharedBoard = Extract<Board, 'home' | 'discover'>;
+
+export function hasDeviceVisibility(server: string, user: string, board: SharedBoard) {
+	return Array.isArray(readBoards(server, user).initialHidden?.[board]);
+}
+
+export function inheritVisibility(
+	server: string,
+	user: string,
+	board: SharedBoard,
+	hidden: string[]
+) {
+	const state = readBoards(server, user);
+	// An editor may have saved while the one-time read was in flight.
+	if (Array.isArray(state.initialHidden?.[board])) return;
+	state.initialHidden = { ...state.initialHidden, [board]: hidden };
+	localStorage.setItem(boardsKey(server, user), JSON.stringify(state));
+}
+
+export function hasSavedPlayerLayout(server: string, user: string, target: PlayerLayoutTarget) {
+	return localStorage.getItem(key(server, user, target)) !== null;
 }
 export function loadLayout(server: string, user: string, board: LayoutTarget): Section[] {
-	const boards = board === 'player' ? null : readBoards(server, user);
+	const player = board === 'player' || board === 'player-wide';
+	const stock = (board === 'home' || board === 'discover') && knownStockDiscover(server);
+	const boards = player ? null : readBoards(server, user);
+	const hidden = !player ? boards?.initialHidden?.[board] : undefined;
+	const inherited = new Set(Array.isArray(hidden) ? hidden : []);
+	const starter = () =>
+		player
+			? inheritPlayerLook(defaults(board), true)
+			: defaults(board, stock).map((s) => (inherited.has(s.id) ? { ...s, hidden: true } : s));
 	let legacyPlayerGrid = false;
-	let entries: unknown = board === 'player' ? null : boards?.layouts[board];
+	let itemStyles = false;
+	let entries: unknown = player ? null : boards?.layouts[board];
 	if (!Array.isArray(entries)) {
 		const raw = localStorage.getItem(key(server, user, board));
-		if (raw === null) return defaults(board);
+		if (raw === null) return starter();
 		try {
 			const stored = JSON.parse(raw);
-			legacyPlayerGrid = board === 'player' && Array.isArray(stored);
-			entries =
-				board === 'player' && stored?.version === PLAYER_GRID_VERSION ? stored.sections : stored;
+			legacyPlayerGrid = player && Array.isArray(stored);
+			itemStyles = stored?.itemStyles === true;
+			entries = player && stored?.version === PLAYER_GRID_VERSION ? stored.sections : stored;
 		} catch {
-			return defaults(board);
+			return starter();
 		}
 	}
-	if (!Array.isArray(entries)) return defaults(board);
-	const allowed = new Set(available(board).map((w) => w.id));
+	if (!Array.isArray(entries)) return starter();
+	const allowed = new Set(available(board, stock).map((w) => w.id));
 	const sections: Section[] = [];
 	const seen = new Set<string>();
-	for (const item of entries) {
-		if (!item || typeof item.id !== 'string' || seen.has(item.id)) continue;
+	for (const entry of entries) {
+		if (!entry || typeof entry.id !== 'string') continue;
+		const id = stock ? migratedDiscoverId(entry.id) : entry.id;
+		if (!id || seen.has(id)) continue;
+		const item = id === entry.id ? entry : { ...entry, id };
 		const filter =
 			board === 'home' || board === 'library'
 				? boards?.filters.find((f) => f.id === item.id)
@@ -204,7 +277,7 @@ export function loadLayout(server: string, user: string, board: LayoutTarget): S
 			!filter &&
 			!allowed.has(item.id) &&
 			!(
-				board === 'player' &&
+				player &&
 				(isPlayerText(item.id) ||
 					isPlayerSlot(item.id) ||
 					item.id === 'player-tools' ||
@@ -217,9 +290,10 @@ export function loadLayout(server: string, user: string, board: LayoutTarget): S
 			id: item.id,
 			title: typeof item.title === 'string' ? item.title.trim().slice(0, 64) : '',
 			...(filter ? { filter } : {}),
+			...(!player && (item.hidden === true || inherited.has(item.id)) ? { hidden: true } : {}),
 			preview: item.preview !== false
 		};
-		if (board === 'player') {
+		if (player) {
 			for (const measure of playerMeasurements) {
 				const value: unknown = item[measure];
 				if (validMeasurement(measure, value)) section[measure] = value;
@@ -249,12 +323,13 @@ export function loadLayout(server: string, user: string, board: LayoutTarget): S
 		}
 		sections.push(section);
 	}
-	if (board !== 'player') return sections;
+	if (!player) return sections;
 	// A partially written or hand-edited local layout can still supply usable field settings.
 	if (sections.some((section) => section.grid) && !isPlayerGrid(sections)) {
 		for (const section of sections) delete section.grid;
 	}
-	return expandLegacyTrack(sections);
+	const expanded = expandLegacyTrack(sections);
+	return itemStyles ? expanded : inheritPlayerLook(expanded, board === 'player');
 }
 
 export function saveLayout(
@@ -270,14 +345,13 @@ export function saveLayout(
 		return item;
 	});
 	let filtersChanged = false;
-	if (board === 'player') {
-		const stored = layout.some((s) => s.grid)
-			? { version: PLAYER_GRID_VERSION, sections: layout }
-			: layout;
+	if (board === 'player' || board === 'player-wide') {
+		const stored = { version: PLAYER_GRID_VERSION, itemStyles: true, sections: layout };
 		localStorage.setItem(key(server, user, board), JSON.stringify(stored));
 	} else {
 		const state = readBoards(server, user);
 		state.layouts[board] = layout;
+		state.initialHidden = { ...state.initialHidden, [board]: [] };
 		if (edits) {
 			// An open layout editor may predate changes to another saved section in another tab.
 			const previous = new Map(edits.before.map((f) => [f.id, JSON.stringify(f)]));

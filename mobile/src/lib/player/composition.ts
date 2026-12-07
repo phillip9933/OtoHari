@@ -172,9 +172,6 @@ const parts: Record<string, string[]> = {
 	'player-timeline': ['player-seek', 'player-elapsed', 'player-duration', 'player-remaining']
 };
 
-export function splitAvailable(id: string) {
-	return Object.hasOwn(parts, id);
-}
 export function splitPlayerSection(section: Section): Section[] {
 	const ids = parts[section.id];
 	if (!ids) return [section];
@@ -191,6 +188,12 @@ export function splitPlayerSection(section: Section): Section[] {
 			...(id === 'player-seek'
 				? {
 						seekStyle: section.seekStyle,
+						faderOpacity: section.faderOpacity,
+						controlColorMode: section.controlColorMode,
+						controlFaceColor: section.controlFaceColor,
+						controlIndicatorColor: section.controlIndicatorColor,
+						rotary: section.rotary,
+						buttonHaptics: section.buttonHaptics,
 						showElapsed: false,
 						showDuration: false,
 						showRemaining: false
@@ -215,6 +218,16 @@ export function splitPlayerSection(section: Section): Section[] {
 			maxLines: section.maxLines,
 			reserveLines: section.reserveLines,
 			iconSize: section.iconSize,
+			iconMode: section.iconMode,
+			...(section.id === 'player-transport' || section.id === 'player-modes'
+				? {
+						buttonStyle: section.buttonStyle,
+						buttonFinish: section.buttonFinish,
+						buttonHaptics: section.buttonHaptics,
+						buttonColor: section.buttonColor,
+						buttonIconColor: section.buttonIconColor
+					}
+				: {}),
 			showLabel: section.showLabel,
 			sameRow:
 				i === 0

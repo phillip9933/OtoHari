@@ -4,6 +4,7 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteException;
 import android.database.sqlite.SQLiteOpenHelper;
 import android.util.Base64;
 import java.io.File;
@@ -63,8 +64,12 @@ final class OfflineCompanions extends SQLiteOpenHelper {
         }
     }
     byte[] coverBytes(String path) {
+        // Streaming can ask for a cover before this listener has saved anything offline.
+        if (!new File(getDatabaseName()).isFile()) return null;
         try (Cursor row = getReadableDatabase().rawQuery("SELECT data FROM covers WHERE path=?", new String[] {path})) {
             return row.moveToFirst() ? row.getBlob(0) : null;
+        } catch (SQLiteException unavailable) {
+            return null;
         }
     }
 

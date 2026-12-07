@@ -92,8 +92,18 @@ test('a saved artist mix and a station can be pinned, reordered and used after r
 	});
 	await localSignIn(page, server);
 	await page.getByRole('button', { name: 'Discover', exact: true }).click();
+	await expect(page.getByRole('button', { name: 'Mix Builder', exact: true })).toHaveCount(0);
+	const discover = page.getByRole('heading', { name: 'Discover', exact: true });
+	await expect(discover.locator('..').getByRole('button', { name: 'Refresh recommendations' })).toBeVisible();
+	expect(await discover.evaluate((heading) => {
+		const title = heading.getBoundingClientRect();
+		const action = heading.parentElement!.querySelector('button')!.getBoundingClientRect();
+		return action.left >= title.right && action.top < title.bottom && action.bottom > title.top;
+	})).toBe(true);
+	await page.getByRole('button', { name: 'Library', exact: true }).click();
 	await page.getByRole('button', { name: 'Mix Builder', exact: true }).click();
 	const mix = page.getByRole('dialog', { name: 'Mix Builder' });
+	await expect(mix.getByText('Choose artists or albums to make a fresh mix of songs from your DN library.')).toBeVisible();
 	await mix.getByLabel('Find artists').fill('Aur');
 	await mix.getByRole('button', { name: 'Add Aurora', exact: true }).click();
 	await mix.getByRole('button', { name: 'Add Aurelia', exact: true }).click();
@@ -206,7 +216,7 @@ test('album mixes use release-group seeds and each listener has a separate set o
 	});
 	await localSignIn(page, server);
 	const b = (name: string) => page.getByRole('button', { name, exact: true });
-	await b('Discover').click();
+	await b('Library').click();
 	await b('Mix Builder').click();
 	const modal = page.getByRole('dialog', { name: 'Mix Builder' });
 	await chooseOption(modal.getByRole('combobox', { name: 'Build from' }), 'albums');

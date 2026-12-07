@@ -11,15 +11,18 @@ export type CatalogTab = 'home' | 'library' | 'discover' | 'search' | 'requests'
 export type OnPlay = (
 	tracks: PlayerTrack[],
 	index: number,
-	continuation?: LibraryContinuation
+	continuation?: LibraryContinuation,
+	presentation?: 'player' | 'current'
 ) => Promise<void> | void;
 export type Edition = Schema['AlbumEditionItem'];
 export type RequestItem = Schema['RequestItem'];
 export type Album = {
+	format?: string;
 	title: string;
 	artist: string;
 	year?: number | null;
 	localId?: string | null;
+	inLibrary?: boolean;
 	group?: string | null;
 	art?: string;
 	requested?: boolean;
@@ -41,7 +44,8 @@ export function path<T extends keyof paths>(
 	for (const [key, value] of Object.entries(query)) {
 		if (value !== undefined) search.set(key, String(value));
 	}
-	return search.size ? route + '?' + search : route;
+	const encoded = search.toString();
+	return encoded ? route + '?' + encoded : route;
 }
 
 // Some chart and search rows carry IDs without saying whether the album has its own art.
@@ -122,7 +126,9 @@ export function localAlbum(a: Schema['AlbumView']): Album {
 		artist: a.artist_name,
 		year: a.year,
 		localId: a.id,
+		format: a.format ?? undefined,
 		group: a.release_group_mbid,
+		release: a.release_mbid,
 		favorite: a.favorite,
 		art: cover(a.release_group_mbid, a.id, a.art_missing, a.cover_available === true)
 	};
@@ -219,7 +225,7 @@ export async function search(
 			art: cover(a.musicbrainz_id, a.id, a.art_missing),
 			requested: a.requested
 		}));
-	const tracks = result.tracks.flatMap((t) => {
+	const tracks: PlayerTrack[] = result.tracks.flatMap((t) => {
 		if (!t.track || !t.id) return [];
 		const d = t.track;
 		const art = cover(d.release_group_mbid, d.album_id, t.art_missing, d.cover_available === true);
@@ -237,6 +243,7 @@ export async function search(
 			localId: a.id,
 			mbid: a.musicbrainz_id,
 			disambiguation: a.disambiguation,
+			typeInfo: a.type_info,
 			artMissing: a.art_missing
 		}));
 	const recordings = result.tracks.flatMap((t) =>

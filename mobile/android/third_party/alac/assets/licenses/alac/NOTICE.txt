@@ -1,0 +1,14 @@
+OtoHari Android includes the AndroidX Media3 FFmpeg audio renderer from Media3
+1.8.0, copyright The Android Open Source Project, under the Apache License 2.0.
+
+The renderer dynamically links FFmpeg 9.1 (libavcodec, libavutil and
+libswresample) under the GNU Lesser General Public License version 2.1 or later.
+The build enables only the ALAC decoder.
+
+Corresponding FFmpeg source: https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
+SHA-256: 1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
+OtoHari build instructions and renderer source:
+https://github.com/phillip9933/OtoHari/tree/main/mobile/android/third_party/alac
+
+The LGPL permits replacing the shared libraries with compatible versions you
+build. See the linked build instructions and the included license for details.

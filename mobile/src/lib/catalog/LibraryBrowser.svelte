@@ -12,6 +12,7 @@
 		ChevronLeft,
 		Disc3,
 		Filter,
+		Heart,
 		Grid2X2,
 		List,
 		ListEnd,
@@ -64,6 +65,7 @@
 	import { prepareSmartPlayback } from '../player/smartPlayback';
 	import { prepareLibraryPlayback } from '../player/libraryWindow';
 	import { queueSizeCheck } from './libraryQueue';
+	import type { DnSmartPlaylist } from './dnSmartPlaylists';
 	import type { SmartPlaylist } from './smartPlaylists';
 	import SelectionHost from './SelectionHost.svelte';
 	import BrowseEntries from './BrowseEntries.svelte';
@@ -74,7 +76,10 @@
 	import { loadNearEnd } from './browseViewport';
 	import { tappedPlayback, type PageEnd } from './browsePlayback';
 	import { browseChoice, requestFilters, type BrowseSnapshot } from './libraryBrowse';
+	import AppliedFilters from './AppliedFilters.svelte';
+	import { availabilityRules, appliedBrowseLabels } from './browseRules';
 	import LibraryFilters from './LibraryFilters.svelte';
+	import type { TrackFilter } from './trackFilterPlaylist';
 	import PlaylistEditor from './PlaylistEditor.svelte';
 	import PlaylistImport from './PlaylistImport.svelte';
 	import AddToPlaylist from './AddToPlaylist.svelte';
@@ -137,6 +142,8 @@
 			order: settings.order
 		}))
 	);
+	const filterDescription = $props.id();
+	const appliedFilters = $derived(appliedBrowseLabels(filters, availability));
 	let connected = $state(navigator.onLine);
 	const device = detailInventory(
 		() => session,
@@ -173,9 +180,11 @@
 		cursor = $state<string | null>(null),
 		loading = $state(true),
 		waitingMore = $state(false),
+		dnSmartUnavailable = $state(false),
 		error = $state(''),
 		retry = $state(0),
 		scan = $state('');
+	let playlistFilter = $state.raw<TrackFilter>();
 	let receipt = $state(''),
 		actionError = $state(''),
 		progress = $state(''),
@@ -198,11 +207,12 @@
 		c: category,
 		a: session,
 		m: available,
+		i: availabilityRules(filters.smart).length ? inventory : undefined,
 		retry
 	});
 	let lastKey: typeof changeKey | undefined;
 	let context = $state.raw<BrowseItem | null>(null),
-		smart = $state.raw<SmartPlaylist | 'new' | null>(null),
+		smart = $state.raw<DnSmartPlaylist | SmartPlaylist | 'new' | null>(null),
 		addTo = $state.raw<PlayerTrack[] | null>(null),
 		savedFilter = $state<LibraryFilter | null>(null);
 
@@ -245,6 +255,19 @@
 	}
 	function change(p: Partial<BrowseFilters>) {
 		filters = { ...filters, ...p };
+	}
+	function clearFilters() {
+		typed = '';
+		change({
+			q: '',
+			favorites: false,
+			rating: 0,
+			ratingMode: 'at_least',
+			formats: [],
+			formatMode: 'with',
+			smart: undefined
+		});
+		if (availability !== 'all') chooseAvailability('all');
 	}
 	function chooseSort(sort: string) {
 		const order =
@@ -343,6 +366,10 @@
 					if (active && visible) void results?.focusItem(id);
 				});
 			}
+			if (!wasActive && lastKey === definition && category === 'Playlists' && !disconnected) {
+				preserveLength = items.length;
+				lastKey = undefined;
+			}
 			wasActive = true;
 			if (lastKey === definition) {
 				pageRequest ??= new AbortController();
@@ -358,13 +385,14 @@
 			preserveLength = 0;
 			pages = [];
 			cursors.clear();
-			snapshot = {};
+			snapshot = { inventory: definition.i ?? undefined };
 			if (!prior) {
 				items = [];
 				total = undefined;
 				cursor = null;
 			}
 			loading = true;
+			dnSmartUnavailable = false;
 			waitingMore = false;
 			error = '';
 			scan = '';
@@ -392,6 +420,7 @@
 				.then(
 					(page) => {
 						if (controller.signal.aborted) return;
+						dnSmartUnavailable = !!page.dnSmartUnavailable;
 						if (prior > page.items.length && snapshot.items) {
 							items = snapshot.items.slice(0, prior);
 							total = snapshot.items.length;
@@ -514,6 +543,10 @@
 		returnItem = row.id;
 		if (row.track) {
 			cancelAction();
+			if (filters.smart) {
+				void run('play', row, true);
+				return;
+			}
 			try {
 				const tracks = (available && snapshot.items ? snapshot.items : items).map((i) => i.track!);
 				const batch = tappedPlayback(
@@ -533,12 +566,12 @@
 		} else if (row.album) onopen(row.album);
 		else if (row.artist) onlocal(row.artist);
 		else if (row.playlist) onplaylist(row.playlist);
-		else if (row.smart)
+		else if (row.smart || row.dnSmart)
 			ondetail(row, [], disconnected, available ? { category: 'Playlists', filters } : undefined);
 		else if (row.genre !== undefined && !row.localTracks) ondetail(row, [], false);
 		else void run('open', row);
 	}
-	async function run(action: Action, row?: BrowseItem) {
+	async function run(action: Action, row?: BrowseItem, fromList = false) {
 		if (busy) return;
 		const controller = new AbortController();
 		actionRequest = controller;
@@ -562,6 +595,27 @@
 		actionError = '';
 		progress = tr('Preparing tracks…', '曲を準備中…');
 		try {
+			if (
+				(!row || fromList) &&
+				filters.smart &&
+				category === 'Tracks' &&
+				snapshot.items?.length &&
+				(action === 'play' || action === 'shuffle')
+			) {
+				const tracks = snapshot.items.map((item) => item.track!);
+				const index = row ? tracks.findIndex((t) => t.id === row.track?.id) : 0;
+				const batch = await prepareSmartPlayback(
+					session,
+					tracks,
+					index,
+					action === 'shuffle',
+					signal
+				);
+				signal.throwIfAborted();
+				finish?.();
+				await onplay(batch.tracks, batch.index, batch.continuation);
+				return;
+			}
 			const query =
 				!available && (action === 'play' || action === 'shuffle')
 					? playbackFilter(category, filters, row)
@@ -583,7 +637,8 @@
 						signal,
 						available,
 						action === 'shuffle',
-						update
+						update,
+						snapshot
 					);
 			signal.throwIfAborted();
 			if (action === 'open') {
@@ -605,7 +660,7 @@
 						'選択した項目には再生可能な曲がありません。'
 					)
 				);
-			if (row?.smart && (action === 'play' || action === 'shuffle')) {
+			if ((row?.smart || row?.dnSmart) && (action === 'play' || action === 'shuffle')) {
 				const batch = await prepareSmartPlayback(session, tracks, 0, action === 'shuffle', signal);
 				signal.throwIfAborted();
 				finish?.();
@@ -731,10 +786,15 @@
 						onclick={() => run('end')}><ListEnd /></button
 					>
 					<button
+						class:filters-active={!!appliedFilters.length}
+						aria-describedby={appliedFilters.length ? filterDescription : undefined}
 						aria-label={uiText('Collection filters')}
 						title={uiText('Collection filters')}
 						aria-expanded={panel === 'filters'}
-						onclick={() => toggle('filters')}><Filter /></button
+						onclick={() => toggle('filters')}
+						><Filter />{#if filters.favorites}<span class="favorite-badge" aria-hidden="true"
+								><Heart fill="currentColor" /></span
+							>{/if}</button
 					>
 				</div>
 			{/if}
@@ -749,6 +809,8 @@
 						/>{:else}<ArrowDown size={15} />{/if}</button
 				>
 				{#if category === 'Playlists'}<button
+						class:filters-active={!!appliedFilters.length}
+						aria-describedby={appliedFilters.length ? filterDescription : undefined}
 						aria-label={uiText('Collection filters')}
 						title={uiText('Collection filters')}
 						aria-expanded={panel === 'filters'}
@@ -782,6 +844,20 @@
 				>
 			</div>
 		</div>{/snippet}
+	{#if appliedFilters.length}<span hidden id={filterDescription}>{appliedFilters.join(', ')}</span
+		>{/if}
+	{#if panel === 'filters' || appliedFilters.length}
+		<div class="filter-summary" class:editing={panel === 'filters'}>
+			{#if appliedFilters.length}
+				<AppliedFilters labels={appliedFilters} singleLine={panel === 'filters'} />
+			{:else}
+				<span class="filter-placeholder">{uiText('No filters applied')}</span>
+			{/if}
+			<button class="text-button" disabled={!appliedFilters.length} onclick={clearFilters}
+				>{uiText('Clear filters')}</button
+			>
+		</div>
+	{/if}
 	{#if panel === 'search'}
 		<div class="search">
 			<input
@@ -821,7 +897,11 @@
 			{chooseAvailability}
 			local={!!available}
 			{localFormats}
-			onsave={category !== 'Genres' && category !== 'Playlists'
+			onplaylist={category === 'Tracks' && appliedFilters.length ? () => {
+				playlistFilter = structuredClone($state.snapshot({ filters, availability }));
+				smart = 'new';
+			} : undefined}
+			onsave={!filters.smart && category !== 'Genres' && category !== 'Playlists'
 				? () => (savedFilter = libraryFilter({ ...filters, query: filters.q, kind }))
 				: undefined}
 		/>
@@ -862,6 +942,10 @@
 	{#if loading}<p class="notice" role="status">
 			{scan || tr('Loading ' + category.toLowerCase() + '…', uiText(category) + 'を読み込み中…')}
 		</p>{/if}
+	{#if dnSmartUnavailable}
+		<p role="status">{uiText('Could not load DN rating playlists.')}</p>
+		<button class="secondary" onclick={() => retry++}>{uiText('Retry')}</button>
+	{/if}
 	{#if error}<p role="alert">{error}</p>
 		<button class="secondary" onclick={() => (items.length && cursor ? more() : retry++)}
 			>{uiText('Retry')}</button
@@ -926,6 +1010,7 @@
 					if (context) void pin(context);
 				}
 			: undefined}
+		editDn={(rule) => { smart = rule; context = null; }}
 		edit={(rule) => {
 			smart = rule;
 			context = null;
@@ -933,16 +1018,19 @@
 	/>{/if}
 {#if smart}<PlaylistEditor
 		{session}
-		initial={smart === 'new' ? undefined : smart}
+		fromFilter={smart === 'new' ? playlistFilter : undefined}
+		initial={smart !== 'new' && !('min_rating' in smart) ? smart : undefined}
+		dnInitial={smart !== 'new' && 'min_rating' in smart ? smart : undefined}
 		{disconnected}
 		onblank={(item) => {
 			smart = null;
 			panel = '';
 			onplaylist(item);
 		}}
-		onclose={() => (smart = null)}
+		onclose={() => { smart = null; playlistFilter = undefined; }}
 		oncreated={() => {
 			smart = null;
+			playlistFilter = undefined;
 			retry++;
 		}}
 	/>{/if}
@@ -954,6 +1042,21 @@
 	/>{/if}
 
 <style>
+	.filter-summary {
+		display: flex;
+		align-items: center;
+		gap: 0.2rem 0.75rem;
+		flex-wrap: wrap;
+	}
+	.filter-summary.editing {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		min-height: 44px;
+	}
+	.filter-placeholder {
+		color: var(--muted);
+		font-size: 0.85rem;
+	}
 	.alphabet {
 		--alphabet-rail-width: 28px;
 		display: grid;
@@ -1023,6 +1126,28 @@
 	.action-row button :global(svg) {
 		width: clamp(21px, 6vw, 26px);
 		height: auto;
+	}
+	.action-row .filters-active,
+	.browse-tools button.filters-active {
+		position: relative;
+		background: var(--text);
+		color: var(--bg);
+	}
+	.favorite-badge {
+		position: absolute;
+		right: -2px;
+		bottom: -2px;
+		display: grid;
+		place-items: center;
+		width: 20px;
+		height: 20px;
+		border-radius: 50%;
+		background: var(--accent);
+		color: var(--on-accent);
+		border: 2px solid var(--bg);
+	}
+	.action-row button .favorite-badge :global(svg) {
+		width: 12px;
 	}
 	.action-row button[aria-expanded='true'] {
 		outline: 2px solid var(--text);

@@ -117,8 +117,8 @@ test('an existing custom theme survives upgrade, switching presets, invalid impo
 	await expect(root).toHaveCSS('--gap', '20px');
 	await settings(page);
 	await page.getByRole('button', { name: 'Light', exact: true }).click();
-	await page.getByRole('button', { name: 'Use custom theme Quiet' }).click();
 	await page.getByText('Edit or share theme').click();
+	await page.getByRole('button', { name: 'Quiet', exact: true }).click();
 	const editor = page.getByLabel('Theme JSON');
 	expect(JSON.parse(await editor.inputValue())).toEqual(legacy);
 	const updated = { ...legacy, name: 'Reading', corners: 7 };
@@ -140,12 +140,11 @@ test('an existing custom theme survives upgrade, switching presets, invalid impo
 	await expect(root).toHaveCSS('--dn-action', updated.colors.accent);
 });
 
-test('follows the DN theme, writes only a chosen mode and preserves a device override', async ({
+test('keeps the previous palette on upgrade and saves new theme choices only on the device', async ({
 	page
 }) => {
 	const server = 'https://themes.example/music';
-	let mode = 'midnight',
-		fail = false;
+	let mode = 'midnight';
 	const writes: unknown[] = [];
 	await page.route(server + '/api/v3/**', async (route) => {
 		const req = route.request(),
@@ -178,17 +177,9 @@ test('follows the DN theme, writes only a chosen mode and preserves a device ove
 				],
 				total: 1
 			});
+		if (path === '/me/appearance/css-saves') return json([]);
 		if (path === '/me/appearance') {
-			if (fail)
-				return route.fulfill({
-					status: 503,
-					json: { error: { code: 'UNAVAILABLE', message: 'Appearance unavailable.' } }
-				});
-			if (req.method() === 'PUT') {
-				const body = req.postDataJSON();
-				writes.push(body);
-				mode = body.theme;
-			}
+			if (req.method() !== 'GET') writes.push(req.postDataJSON());
 			return json({
 				theme: mode,
 				custom_css: { css: 'body {color: red}' },
@@ -199,38 +190,44 @@ test('follows the DN theme, writes only a chosen mode and preserves a device ove
 		if (await emptyBoardRead(route)) return;
 		throw Error('Unexpected fixture route ' + path);
 	});
+	async function signIn() {
+		await page.getByLabel('Server address').fill(server);
+		await page.getByRole('button', { name: 'Continue', exact: true }).click();
+		await page.getByLabel('Username', { exact: true }).fill('listener');
+		await page.getByLabel('Password', { exact: true }).fill('fixture');
+		await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+		await expect(page.getByRole('button', { name: 'Home', exact: true })).toBeVisible();
+	}
+	await page.addInitScript((address) => {
+		const key = 'dn.mobile.account-theme.' + JSON.stringify([address, 'user']);
+		if (!sessionStorage.getItem('migrated-palette-fixture')) {
+			localStorage.setItem(key, 'account');
+			localStorage.setItem(key + '.last', 'midnight');
+			sessionStorage.setItem('migrated-palette-fixture', '1');
+		}
+	}, server);
 	await page.goto('/');
-	await page.getByLabel('Server address').fill(server);
-	await page.getByRole('button', { name: 'Continue', exact: true }).click();
-	await page.getByLabel('Username', { exact: true }).fill('listener');
-	await page.getByLabel('Password', { exact: true }).fill('fixture');
-	await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-	await expect(page.getByRole('button', { name: 'Home', exact: true })).toBeVisible();
+	await signIn();
 	await settings(page);
 	const root = page.locator('html');
-	await expect(page.getByText('Account theme: Midnight.')).toBeVisible();
 	await expect(root).toHaveAttribute('data-theme', 'midnight');
-	await expect(page.getByLabel('Follow account theme')).toBeChecked();
-	expect(writes).toEqual([]);
-	await page.getByRole('button', { name: 'Light', exact: true }).click();
-	await expect(page.getByText('Account theme: Light.')).toBeVisible();
-	await expect.poll(() => writes).toEqual([{ theme: 'light' }]);
+	await expect(page.getByLabel('Follow account theme')).toHaveCount(0);
+	const themes = page.getByRole('group', { name: 'Device themes' });
+	await expect(themes.getByRole('button')).toHaveCount(8);
+	await themes.getByRole('button', { name: 'Light', exact: true }).click();
+	await expect(root).toHaveAttribute('data-theme', 'light');
 	mode = 'dark';
 	await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-	await expect(root).toHaveAttribute('data-theme', 'dark');
-	await page.getByLabel('Follow account theme').uncheck();
-	await page.getByRole('button', { name: 'Midnight', exact: true }).click();
-	mode = 'light';
-	await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-	await expect(root).toHaveAttribute('data-theme', 'midnight');
-	await expect(page.getByText('Account theme: Light.')).toBeVisible();
-	expect(writes).toEqual([{ theme: 'light' }]);
-	fail = true;
+	await themes.getByRole('button', { name: 'Dusk', exact: true }).click();
+	await expect(themes.getByRole('button', { name: 'Dusk' })).toHaveAttribute('aria-pressed', 'true');
+	await expect(root).toHaveCSS('--bg', '#1c141f');
+	await page.reload();
+	await signIn();
+	await settings(page);
+	await expect(root).toHaveCSS('--accent', '#ffba9e');
 	await page.getByRole('button', { name: 'Dark', exact: true }).click();
-	await page.getByRole('button', { name: 'Save device theme to account' }).click();
-	await expect(page.getByText('Appearance unavailable.')).toBeVisible();
 	await expect(root).toHaveAttribute('data-theme', 'dark');
-	expect(mode).toBe('light');
+	expect(writes).toEqual([]);
 	await page.getByRole('button', { name: 'Back', exact: true }).click();
 	await page.getByRole('button', { name: 'Back', exact: true }).click();
 	await page.getByRole('button', { name: 'Night Press Listener' }).click();
@@ -245,7 +242,7 @@ test('follows the DN theme, writes only a chosen mode and preserves a device ove
 	await expect(sheet).toHaveCSS('--muted', '#a9b8a8');
 });
 
-test('preview and import only supported account CSS colors from a current or historical DN style', async ({
+test('imports only the current DN profile theme on demand and saves it locally', async ({
 	page
 }) => {
 	const server = 'https://palette.example/dn',
@@ -272,21 +269,14 @@ test('preview and import only supported account CSS colors from a current or his
 		if (p === '/home') return json({ sections: [] });
 		if (p === '/me/section-prefs') return json({ pages: {} });
 		if (p === '/library/albums') return json({ items: [], next: null, total: 0 });
-		if (p === '/me/appearance' || p === '/me/appearance/css-saves') {
+		if (p === '/me/appearance') {
 			expect(req.method()).toBe('GET');
 			requests.push(p);
-			return json(
-				p.endsWith('css-saves')
-					? [
-							{
-								id: 7,
-								saved_at: 1764054000000,
-								css: ':root {--dn-title: #4a7; --color-success: #116644}'
-							},
-							{ id: 8, saved_at: 1764055000000, css: 'main button { text-indent: 1px }' }
-						]
-					: { theme: 'light', custom_css: { text: current, enabled: true }, stored: true, site: {} }
-			);
+			return json({ theme: 'light', custom_css: { text: current, enabled: true }, stored: true, site: {} });
+		}
+		if (p === '/me/appearance/css-saves') {
+			requests.push(p);
+			return json([{ id: 7, saved_at: 1764054000000, css: ':root {--dn-title: #4a7}' }]);
 		}
 		if (await emptyBoardRead(route)) return;
 		throw Error('Unexpected palette fixture endpoint ' + p);
@@ -299,36 +289,24 @@ test('preview and import only supported account CSS colors from a current or his
 	await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 	await expect(page.getByRole('button', { name: 'Home', exact: true })).toBeVisible();
 	await settings(page);
-	await expect(page.getByText('Account theme: Light.')).toBeVisible();
-	expect(requests).toEqual(['/me/appearance']);
-	await page.getByText('Import colors from a web style', { exact: true }).click();
-	const panel = page
-		.locator('details')
-		.filter({ has: page.getByText('Import colors from a web style', { exact: true }) });
-	await expect(panel.getByText('4 compatible variables in the Light palette.')).toBeVisible();
-	await expect(panel.getByText('.web-only', { exact: true })).toBeVisible();
-	await expect(panel.getByText('@import', { exact: true })).toBeVisible();
-	await expect(panel.getByText('--color-error (unsupported value)', { exact: true })).toBeVisible();
-	await expect(
-		panel.getByText('Rules for other themes were excluded from this palette.')
-	).toBeVisible();
+	const styles = page.getByRole('group', { name: 'Device themes' });
+	const imported = styles.getByRole('button', { name: 'DN profile theme', exact: true });
+	await expect(imported).toHaveCount(0);
+	await expect(styles.getByRole('button', { name: /^(Current DN style|DN style )/ })).toHaveCount(0);
+	await expect.poll(() => requests).toEqual(['/me/appearance']);
 	const root = page.locator('html');
-	await expect(root).toHaveCSS('--accent', '#1e6a38');
-	await panel.getByRole('button', { name: 'Apply palette to this device' }).click();
+	await expect(root).toHaveAttribute('data-theme', 'dark');
+	await page.getByRole('button', { name: 'Import from DN profile', exact: true }).click();
+	await expect(imported).toHaveAttribute('aria-pressed', 'true');
 	await expect(root).toHaveCSS('--accent', '#0c2238');
 	await expect(root).toHaveCSS('--dn-action', '#78288c');
 	await expect(root).toHaveCSS('--radius', '8px');
 	await expect(root).toHaveCSS('--muted', '#636363');
-	await chooseOption(panel.getByLabel('Web style'), '8');
-	await expect(panel.getByText('No compatible palette variables found.')).toBeVisible();
-	await expect(panel.getByRole('button', { name: 'Apply palette to this device' })).toHaveCount(0);
-	await chooseOption(panel.getByLabel('Web style'), '7');
-	await chooseOption(panel.getByLabel('Palette to import'), 'midnight');
-	await expect(panel.getByText('2 compatible variables in the Midnight palette.')).toBeVisible();
-	await panel.getByRole('button', { name: 'Apply palette to this device' }).click();
-	await expect(root).toHaveCSS('--color-success', '#116644');
-	await expect(root).toHaveCSS('--heading', '#44aa77');
-	expect(requests).toEqual(['/me/appearance', '/me/appearance/css-saves']);
+	await styles.getByRole('button', { name: 'Midnight', exact: true }).click();
+	await expect(imported).toHaveAttribute('aria-pressed', 'false');
+	await imported.click();
+	expect(requests).toEqual(['/me/appearance', '/me/appearance']);
+	await expect(styles.getByRole('button', { name: /^(Current DN style|DN style )/ })).toHaveCount(0);
 	expect(foreign).toEqual([]);
 	await page.reload();
 	await page.getByLabel('Server address').fill(server);
@@ -336,8 +314,8 @@ test('preview and import only supported account CSS colors from a current or his
 	await page.getByLabel('Username', { exact: true }).fill('listener');
 	await page.getByLabel('Password', { exact: true }).fill('fixture');
 	await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-	await expect(root).toHaveCSS('--color-success', '#116644');
-	await expect(root).toHaveCSS('--heading', '#44aa77');
+	await expect(root).toHaveCSS('--accent', '#0c2238');
+	await expect(root).toHaveCSS('--dn-action', '#78288c');
 });
 
 test('settings search matches both languages, respects sign-in and remembers the device language', async ({
@@ -363,4 +341,85 @@ test('settings search matches both languages, respects sign-in and remembers the
 	await expect(
 		page.getByRole('heading', { name: 'ナビゲーションバー', exact: true })
 	).toBeInViewport();
+});
+
+for (const [code, settings, language, connect, search, lookup, followDevice] of [
+	[
+		'fr',
+		'Paramètres',
+		'Langue de l’application',
+		'Connecter votre serveur',
+		'Rechercher dans les paramètres',
+		'langue de',
+		'Langue de l’appareil'
+	],
+	[
+		'es',
+		'Ajustes',
+		'Idioma de la aplicación',
+		'Conecta tu servidor',
+		'Buscar en los ajustes',
+		'idioma de la aplicacion',
+		'Idioma del dispositivo'
+	],
+	[
+		'de',
+		'Einstellungen',
+		'App-Sprache',
+		'Server verbinden',
+		'Einstellungen durchsuchen',
+		'app-sprache',
+		'Gerätesprache'
+	],
+	[
+		'it',
+		'Impostazioni',
+		'Lingua dell’app',
+		'Collega il server',
+		'Cerca nelle impostazioni',
+		'lingua dell',
+		'Lingua del dispositivo'
+	]
+] as const) {
+	test(
+		'the ' + code + ' interface remembers language and finds localized settings',
+		async ({ page }) => {
+			const button = (name: string) => page.getByRole('button', { name, exact: true });
+			await page.goto('/');
+			await button('Settings').click();
+			await button('App language').click();
+			await chooseOption(page.getByRole('combobox', { name: 'App language' }), code);
+			await expect(page.locator('html')).toHaveAttribute('lang', code);
+			await expect(page.getByRole('heading', { name: language })).toBeVisible();
+			await page.reload();
+			await expect(page.getByRole('heading', { name: connect })).toBeVisible();
+			await button(settings).click();
+			await page.getByRole('searchbox', { name: search }).fill(lookup);
+			await button(language).click();
+			const choice = page.getByRole('combobox', { name: language });
+			await chooseOption(choice, { label: followDevice });
+			await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+			await expect(page.getByRole('heading', { name: 'App language' })).toBeVisible();
+		}
+	);
+}
+
+test('device language selects a supported regional preference and falls back to English', async ({
+	page
+}) => {
+	await page.addInitScript(() => {
+		Object.defineProperty(navigator, 'languages', {
+			configurable: true,
+			value: ['ko-KR', 'fr-CA']
+		});
+	});
+	await page.goto('/');
+	await expect(page.locator('html')).toHaveAttribute('lang', 'fr');
+	await expect(page.getByRole('heading', { name: 'Connecter votre serveur' })).toBeVisible();
+	await page.evaluate(() => {
+		Object.defineProperty(navigator, 'languages', { value: ['ko-KR'] });
+		window.dispatchEvent(new Event('languagechange'));
+	});
+	await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+	await expect(page.getByRole('heading', { name: 'Connect your server' })).toBeVisible();
 });

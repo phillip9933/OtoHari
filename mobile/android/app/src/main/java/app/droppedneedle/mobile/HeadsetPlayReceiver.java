@@ -15,7 +15,9 @@ public final class HeadsetPlayReceiver extends MediaButtonReceiver {
         if (event == null || event.getAction() != KeyEvent.ACTION_DOWN || event.getRepeatCount() != 0
                 || event.isCanceled()) return false;
         int key = event.getKeyCode();
-        return (key == KeyEvent.KEYCODE_MEDIA_PLAY || key == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+        boolean allowed = (key == KeyEvent.KEYCODE_MEDIA_PLAY || key == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
                 || key == KeyEvent.KEYCODE_HEADSETHOOK) && HeadsetAccount.unlocked(context) && SavedQueue.exists(context);
+        if (allowed) PlaybackNotification.authorize(intent);
+        return allowed;
     }
 }

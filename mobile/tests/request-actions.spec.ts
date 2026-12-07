@@ -57,12 +57,31 @@ function task(taskId: string, title: string, status: S['TaskStatus']): S['Downlo
 		held_for_review: false
 	};
 }
-async function connect(page: Page, role: S['Role']) {
+async function connect(page: Page, role: S['Role'], reviewVersion?: string) {
 	const calls: string[] = [];
 	let active = [
 		{ ...row(id, 'Shared train', 'downloading', 'track'), user_id: 'other', requester_count: 1 },
 		row(third, 'Warehouse', 'queued')
 	];
+	if (reviewVersion)
+		active.push(
+			{ ...row(id, 'My parked album', 'queued'), task_state: 'awaiting_review', task_id: 'choose' },
+			{
+				...row(second, 'Another parked album', 'queued', 'track'),
+				track_title: 'Another parked track',
+				track_release_group_mbid: id,
+				user_id: 'another-listener',
+				task_state: 'awaiting_review',
+				task_id: 'other'
+			},
+			{
+				...row(third, 'Stale parked track', 'queued', 'track'),
+				track_title: 'Stale parked track',
+				track_release_group_mbid: id,
+				task_state: 'awaiting_review',
+				task_id: 'missing'
+			}
+		);
 	let history = [row(second, 'Missed train', 'failed', 'track')];
 	let approvals = [
 		row(id, 'Junction', 'awaiting_approval', 'track'),
@@ -106,6 +125,7 @@ async function connect(page: Page, role: S['Role']) {
 		expect(req.headers().authorization).toBe('Bearer fixture');
 		calls.push(m + ' ' + path + url.search);
 		if (path === '/me') return json({ id: 'owner', display_name: 'Listener', role });
+		if (path === '/version' && reviewVersion) return json({ version: reviewVersion });
 		if (path === '/me/section-prefs') return json({ pages: { home: [], discover: [] } });
 		if (path === '/home') return json({ sections: [] });
 		if (path === '/library/albums') return json({ items: [], total: 0 });
@@ -134,7 +154,7 @@ async function connect(page: Page, role: S['Role']) {
 			return json({ status: 'searching', job_id: 'manual' } satisfies S['SearchAlbumResponse']);
 		}
 		const search = path.match(
-			/^\/downloads\/search\/(choose|watch|stop|manual)(?:\/(pick|dismiss|cancel))?$/
+			/^\/downloads\/search\/(choose|other|watch|stop|manual)(?:\/(pick|dismiss|cancel))?$/
 		);
 		if (search) {
 			const [, job, action] = search;
@@ -177,6 +197,7 @@ async function connect(page: Page, role: S['Role']) {
 			expect(m).toBe('POST');
 			expect([
 				['choose', 'pick'],
+				['other', 'pick'],
 				['watch', 'dismiss'],
 				['stop', 'cancel']
 			]).toContainEqual([job, action]);
@@ -356,6 +377,55 @@ test('a listener reviews matches, confirms a settings override, watches or cance
 	expect(calls).toContain('GET /held?task_id=held');
 });
 
+for (const { role, version, seesShared } of [
+	{ role: 'user', version: 'v3.4.0', seesShared: false },
+	{ role: 'admin', version: 'v3.2.0', seesShared: false },
+	{ role: 'admin', version: 'v3.4.0', seesShared: true }
+] as const) {
+	test(`active request review opens the exact parked search for ${role} on ${version}`, async ({
+		page
+	}) => {
+		const calls = await connect(page, role, version);
+		const own = page.getByRole('button', { name: 'Review My parked album' });
+		const shared = page.getByRole('button', { name: 'Review Another parked track' });
+		await expect(own).toBeVisible();
+		expect(calls.some((call) => call.startsWith('GET /downloads/tasks'))).toBe(false);
+		await own.click();
+		const modal = page.getByRole('dialog');
+		await expect(modal.getByRole('button', { name: /Night edition/ })).toBeVisible();
+		expect(calls).toContain('GET /downloads/search/choose');
+		expect(calls.find((call) => call.startsWith('GET /downloads/tasks'))).toContain(
+			'release_group_mbid=' + id
+		);
+		await modal.getByRole('button', { name: 'Close', exact: true }).click();
+
+		await page.getByRole('button', { name: 'Review Stale parked track' }).click();
+		await expect(page.getByRole('alert')).toContainText('no longer ready for review');
+		await expect(modal).toHaveCount(0);
+		expect(calls.filter((call) => call.startsWith('GET /downloads/search/'))).toEqual([
+			'GET /downloads/search/choose'
+		]);
+
+		if (seesShared) {
+			await shared.click();
+			await modal.getByRole('button', { name: /Night edition/ }).click();
+			expect(calls).toContain('GET /downloads/search/other');
+			expect(calls.some((call) => call.endsWith('/pick'))).toBe(false);
+			await modal.getByRole('button', { name: 'Download anyway' }).click();
+			await expect(page.getByText('Download started from your selection.')).toBeVisible();
+			expect(calls.filter((call) => call.endsWith('/pick'))).toEqual([
+				'POST /downloads/search/other/pick'
+			]);
+		} else {
+			await expect(shared).toHaveCount(0);
+		}
+		await page.getByRole('tab', { name: 'Downloads', exact: true }).click();
+		await expect(
+			page.getByRole('button', { name: 'Review matches for Matches choose' })
+		).toBeVisible();
+	});
+}
+
 test('administrators see links to the deployed upgrade, import, auto-download and quarantine pages', async ({
 	page
 }) => {
@@ -387,6 +457,11 @@ test('request tabs, history filters and transfer groups expose their state', asy
 	await expect(history.getByText('No requests match this status.')).toBeVisible();
 	await chooseOption(history.getByLabel('History order'), 'oldest');
 	await expect.poll(() => calls.some((c) => c.includes('status=imported&sort=oldest'))).toBe(true);
+	await history.getByText('Filter and sort history').click();
+	const filters = history.getByRole('list', { name: 'Filters applied' });
+	await expect(filters.getByText('Imported')).toBeVisible();
+	await expect(filters.getByText('Oldest first')).toBeVisible();
+	await history.getByText('Filter and sort history').click();
 	await chooseOption(history.getByLabel('History status'), 'failed');
 	await expect(history.getByText('Missed train')).toBeVisible();
 	await choiceList(history.getByLabel('History status'));

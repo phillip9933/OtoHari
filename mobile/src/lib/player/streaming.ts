@@ -107,8 +107,19 @@ export function streamAddress(address: string, quality: Quality) {
 }
 
 export const fadeLengths = [0, 500, 2000, 4000, 8000] as const;
-export type TrackFades = { fadeInMs: number; fadeOutMs: number; smart: boolean };
-export const defaultFades: TrackFades = { fadeInMs: 0, fadeOutMs: 0, smart: false };
+export const smartFadeLengths = [2000, 4000, 6000, 8000, 10000, 12000] as const;
+export type TrackFades = {
+	fadeInMs: number;
+	fadeOutMs: number;
+	smart: boolean;
+	smartMaxMs: number;
+};
+export const defaultFades: TrackFades = {
+	fadeInMs: 0,
+	fadeOutMs: 0,
+	smart: false,
+	smartMaxMs: 8000
+};
 const fadeKey = 'dn.mobile.track-fades.v2';
 function validFade(value: unknown) {
 	return fadeLengths.find((ms) => ms === value) ?? 0;
@@ -117,7 +128,8 @@ function normalizeFades(value: Partial<TrackFades> & { milliseconds?: number }):
 	return {
 		fadeInMs: validFade(value.fadeInMs ?? value.milliseconds),
 		fadeOutMs: validFade(value.fadeOutMs ?? value.milliseconds),
-		smart: value.smart === true
+		smart: value.smart === true,
+		smartMaxMs: smartFadeLengths.find((ms) => ms === value.smartMaxMs) ?? defaultFades.smartMaxMs
 	};
 }
 export function browserFade(): TrackFades {

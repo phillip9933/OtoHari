@@ -64,6 +64,22 @@ public final class PlaybackEqualizerTest {
             eq.route("headphones","Headphones");
             assertEquals("Headphones",eq.read().getString("preset"));
             assertEquals(0,eq.read().getJSONArray("levels").getInt(0));
+            eq.account("https://music.example/", "listener-a");
+            String owner = eq.read().getJSONObject("music").getString("owner");
+            JSONArray music = new JSONArray("[800,600,400,200,0,0,0,0,0,0]");
+            JSObject combined = eq.configureMusic(owner, "Bass Boost", music);
+            assertEquals("Bass Boost", combined.getJSONObject("music").getString("preset"));
+            assertEquals("Headphones", combined.getString("preset"));
+            assertEquals(0, combined.getJSONArray("levels").getInt(0));
+            eq.account("https://music.example", "listener-b");
+            assertEquals("", eq.read().getJSONObject("music").getString("preset"));
+            try {
+                eq.configureMusic(owner, "Bass Boost", music);
+                fail("A stale settings screen must not change another listener's EQ.");
+            } catch (IllegalArgumentException expected) {}
+            eq.account("https://music.example", "listener-a");
+            assertEquals("Bass Boost", eq.read().getJSONObject("music").getString("preset"));
+            eq.configureMusic(owner, "", new JSONArray());
             eq.assign("headphones",false);
             assertEquals(gain,eq.read().getJSONArray("levels").getInt(0));
             assertFalse(eq.configure(false, "", centers, levels).getBoolean("enabled"));

@@ -18,6 +18,7 @@ import androidx.media3.exoplayer.ExoPlayer;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.Collections;
@@ -231,6 +232,49 @@ public final class ConversionPlaybackTest {
             store.remove(new JSONArray().put("track"));
         }
     }
+    @Test
+    public void losslessRetryBypassesTheOriginalCacheAndDoesNotFallBackToItAgain() throws Exception {
+        JSONObject track = new JSONObject().put("id", "track").put("format", "alac")
+                .put("title", "Original audio fixture").put("artist", "Test artist").put("album", "Test album");
+        MediaItem original = new MediaItem.Builder().setMediaId("track").setUri(STREAM).setTag(track).build();
+        MediaItem retry = ConversionSource.audioRetry(original, "alac");
+        assertTrue(ConversionSource.isAudioRetry(retry));
+        assertSame(track, retry.localConfiguration.tag);
+        assertEquals(original.mediaId, retry.mediaId);
+        assertEquals("flac", retry.localConfiguration.uri.getQueryParameter("format"));
+        assertNull(retry.localConfiguration.uri.getQueryParameter("max_bitrate"));
+
+        byte[] originalBytes = OfflinePlaybackTest.wav();
+        OfflineStore store = OfflineStore.forUser(context, ADDRESS, UUID.randomUUID().toString());
+        try {
+            try (OfflineStore.Capture file = store.begin(track, true, originalBytes.length)) {
+                file.write(originalBytes, 0, originalBytes.length);
+                file.finish("audio/wav");
+            }
+            File saved = store.playable(STREAM);
+            assertNotNull(saved);
+            OfflineDataSource.Library library = new OfflineDataSource.Library() {
+                public OfflineStore store() { return store; }
+                public JSONObject metadata(String id) { return track; }
+            };
+            List<DataSpec> requests = new CopyOnWriteArrayList<>();
+            ConversionSource.Timeline timeline = new ConversionSource.Timeline(180_000_000, true);
+            DataSpec request = new DataSpec(retry.localConfiguration.uri);
+            OfflineDataSource source = new OfflineDataSource(library,
+                    () -> new Gateway("flac", originalBytes, requests, true, false), timeline);
+            try {
+                assertThrows(HttpDataSource.InvalidResponseCodeException.class, () -> source.open(request));
+                assertEquals(1, requests.size());
+                assertEquals("flac", requests.get(0).uri.getQueryParameter("format"));
+                assertEquals(saved, store.playable(STREAM));
+            } finally {
+                source.close();
+            }
+        } finally {
+            store.remove(new JSONArray().put("track"));
+        }
+    }
+
     private byte[] drain(DataSource source) throws IOException {
         try {
             ByteArrayOutputStream out = new ByteArrayOutputStream();

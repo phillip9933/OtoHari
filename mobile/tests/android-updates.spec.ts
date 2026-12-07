@@ -151,8 +151,8 @@ test('a signed-out listener downloads, retries and hands a verified update to An
 	await entry.click({ timeout: 5000 });
 	await expect(page.getByText('1.0.0', { exact: true })).toBeVisible();
 	await page.getByRole('button', { name: 'Check for updates' }).click();
-	await expect(page.getByRole('heading', { name: 'Version 2.0.0' })).toBeVisible();
-	await page.getByText('Release notes', { exact: true }).click();
+	await expect(page.getByRole('heading', { name: 'Available update 2.0.0' })).toBeVisible();
+	await page.getByText('Release notes for available update 2.0.0', { exact: true }).click();
 	await expect(
 		page.getByText('Playback fixes. <em>Release note</em>', { exact: true })
 	).toBeVisible();
@@ -202,15 +202,15 @@ test('Android update preferences survive leaving the screen and use the inline c
 	await openSettings(page);
 	const entry = page.getByRole('button', { name: /^App updates/ });
 	await entry.click({ timeout: 5000 });
-	await page.getByRole('checkbox', { name: 'Check automatically' }).uncheck();
-	await page.getByRole('checkbox', { name: 'Download automatically on Wi-Fi' }).check();
+	await page.getByRole('switch', { name: 'Check automatically' }).uncheck();
+	await page.getByRole('switch', { name: 'Download automatically on Wi-Fi' }).check();
 	const channel = page.getByRole('combobox', { name: 'Release channel' });
 	await chooseOption(channel, 'beta');
 	await page.getByRole('button', { name: 'Back', exact: true }).click();
 	await entry.click();
-	await expect(page.getByRole('checkbox', { name: 'Check automatically' })).not.toBeChecked();
+	await expect(page.getByRole('switch', { name: 'Check automatically' })).not.toBeChecked();
 	await expect(
-		page.getByRole('checkbox', { name: 'Download automatically on Wi-Fi' })
+		page.getByRole('switch', { name: 'Download automatically on Wi-Fi' })
 	).toBeChecked();
 	await expect(channel).toHaveAttribute('data-value', 'beta');
 });
@@ -229,4 +229,82 @@ test('older Android shows the minimum update version and the web settings hide A
 	await expect(web.getByRole('button', { name: 'About', exact: true })).toBeVisible();
 	await expect(web.getByRole('button', { name: /^App updates/ })).toHaveCount(0);
 	await web.close();
+});
+
+test('installed notes load on demand for the exact tag, render Markdown safely and reopen offline', async ({
+	page
+}) => {
+	await android(page);
+	const endpoint = 'https://api.github.com/repos/phillip9933/OtoHari/releases/tags/android-v1.0.0';
+	let requests = 0;
+	await page.route(endpoint, async (route) => {
+		requests++;
+		const headers = await route.request().allHeaders();
+		expect(headers.authorization).toBeUndefined();
+		expect(headers.cookie).toBeUndefined();
+		expect(headers.referer).toBeUndefined();
+		await route.fulfill({
+			json: {
+				tag_name: 'android-v1.0.0',
+				draft: false,
+				body: [
+					'## Music library',
+					'- **Playlist** artwork with `WebP`',
+					'- [Guide](https://example.com/guide)',
+					'- ![Cover](https://example.com/cover.png)',
+					'<b>Literal HTML</b>',
+					'[File](file:///example) [Unsafe](javascript:alert(1))'
+				].join('\n\n')
+			}
+		});
+	});
+	await openSettings(page);
+	const entry = page.getByRole('button', { name: /^App updates/ });
+	await entry.click();
+	const installed = page
+		.locator('details')
+		.filter({ has: page.getByText('Release notes for installed version 1.0.0', { exact: true }) });
+	expect(requests).toBe(0);
+	await installed.locator('summary').click();
+	await expect(installed.getByRole('heading', { name: 'Music library' })).toBeVisible();
+	await expect(installed.locator('li strong')).toHaveText('Playlist');
+	await expect(installed.locator('code')).toHaveText('WebP');
+	await expect(installed.getByRole('link')).toHaveCount(1);
+	await expect(installed.getByRole('link', { name: 'Guide' })).toHaveAttribute(
+		'href',
+		'https://example.com/guide'
+	);
+	await expect(installed.getByRole('link')).toHaveAttribute('rel', 'noopener noreferrer');
+	await expect(installed.locator('img,b')).toHaveCount(0);
+	await expect(installed.getByText('<b>Literal HTML</b>')).toBeVisible();
+	await page.getByRole('button', { name: 'Check for updates' }).click();
+	await page.getByText('Release notes for available update 2.0.0', { exact: true }).click();
+	await expect(installed.getByRole('heading', { name: 'Music library' })).toBeVisible();
+	await expect(
+		page.getByText('Playback fixes. <em>Release note</em>', { exact: true })
+	).toBeVisible();
+	await page.route(endpoint, (route) => route.abort());
+	await openSettings(page);
+	await entry.click();
+	await installed.locator('summary').click();
+	await expect(installed.getByRole('heading', { name: 'Music library' })).toBeVisible();
+	expect(requests).toBe(1);
+});
+
+test('installed release notes reject mismatched tags and let the listener retry a missing release', async ({
+	page
+}) => {
+	await android(page);
+	const endpoint = 'https://api.github.com/repos/phillip9933/OtoHari/releases/tags/android-v1.0.0';
+	await page.route(endpoint, (route) =>
+		route.fulfill({ json: { tag_name: 'android-v2.0.0', body: 'Wrong version' } })
+	);
+	await openSettings(page);
+	await page.getByRole('button', { name: /^App updates/ }).click();
+	await page.getByText('Release notes for installed version 1.0.0', { exact: true }).click();
+	await expect(page.getByText('Could not load release notes.')).toBeVisible();
+	await expect(page.getByText('Wrong version')).toHaveCount(0);
+	await page.route(endpoint, (route) => route.fulfill({ status: 404, body: '' }));
+	await page.getByRole('button', { name: 'Try again', exact: true }).click();
+	await expect(page.getByText('No release notes were published for this version.')).toBeVisible();
 });

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { TrackPopularityTiers } from './trackPopularity';
 	import { trackChoice } from './librarySelection.svelte';
 	import TrackActions from './TrackActions.svelte';
 	import type { Session } from '../connection';
@@ -13,6 +14,8 @@
 		tracks,
 		onplay,
 		device,
+		popularity,
+		ratingFor,
 		positions,
 		showDiscs = false,
 		albumSheet = false
@@ -20,6 +23,8 @@
 		albumSheet?: boolean;
 		showDiscs?: boolean;
 		device?: DetailInventory;
+		popularity?: TrackPopularityTiers;
+		ratingFor?: (id: string) => number | undefined;
 		positions?: number[];
 		session: Session;
 		tracks: (PlayerTrack & { favorite?: boolean })[];
@@ -58,10 +63,16 @@
 		<div class="row" class:album={albumSheet}>
 			<TrackRow
 				albumRow={albumSheet}
+				showFlames={!!popularity}
+				popularity={track.recordingMbid
+					? popularity?.[track.recordingMbid.toLowerCase()]
+					: undefined}
 				choice={trackChoice(track)}
 				title={track.title}
 				artist={track.artist}
 				duration={track.duration}
+				showRating={!!ratingFor}
+				rating={ratingFor?.(track.id)}
 				position={positions?.[index] ?? index + 1}
 				availability={inventory ? (inventory.byId.has(track.id) ? 'offline' : 'online') : undefined}
 				onplay={() => onplay(tracks, index)}

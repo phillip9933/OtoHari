@@ -162,21 +162,24 @@ final class PlaybackSound {
             @Override
             protected AudioSink buildAudioSink(Context app, boolean floatOutput, boolean playbackParams) {
                 DefaultAudioSink.Builder builder = new DefaultAudioSink.Builder(app)
+                                                           .setEnableFloatOutput(true)
                                                            .setEnableAudioTrackPlaybackParams(playbackParams)
                                                            .setAudioProcessors(new AudioProcessor[] {gain});
                 if (output != null)
                     builder.setAudioTrackProvider((config, attributes, id, trackContext) -> {
                         AudioTrack track = DefaultAudioSink.AudioTrackProvider.DEFAULT.getAudioTrack(
                                 config, attributes, id, trackContext);
-                        output.accept(track);
+                        if (track.getState() == AudioTrack.STATE_INITIALIZED) output.accept(track);
                         return track;
                     });
-                return builder.build();
+                AudioSink sink = new PrecisionAudioSink(builder.build(), gain);
+                return output == null ? sink : gain.meter.observe(sink);
             }
-        };
+        }.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON);
     }
 
     static final class GainProcessor extends BaseAudioProcessor {
+        final DecodedLevelMeter meter = new DecodedLevelMeter();
         volatile float factor = 1;
         @Override
         protected AudioFormat onConfigure(AudioFormat input) {

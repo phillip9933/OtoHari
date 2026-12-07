@@ -59,8 +59,9 @@ async function pcmLayout(blob: Blob): Promise<Layout | null> {
 	return null;
 }
 
-function positions(duration: number, shape: Shape) {
-	const count = shape === 'wave' ? 112 : Math.floor(Math.min(8, duration) / edgeStep + 1e-8);
+function positions(duration: number, shape: Shape, edgeSeconds: number) {
+	const count =
+		shape === 'wave' ? 112 : Math.floor(Math.min(edgeSeconds, duration) / edgeStep + 1e-8);
 	return Array.from({ length: count }, (_, i) =>
 		shape === 'wave'
 			? (i * duration) / count
@@ -87,13 +88,19 @@ function amplitude(view: DataView, i: number, layout: Layout) {
 			return view.getInt32(i, true) / 2147483648;
 	}
 }
-async function pcmLevels(blob: Blob, layout: Layout, shape: Shape, signal: AbortSignal) {
+async function pcmLevels(
+	blob: Blob,
+	layout: Layout,
+	shape: Shape,
+	signal: AbortSignal,
+	edgeSeconds: number
+) {
 	const duration = layout.frames / layout.rate;
 	if (!duration || duration > maxDuration) return null;
 	const levels = [];
 	const width = layout.bits / 8,
 		stride = layout.channels * width;
-	for (const time of positions(duration, shape)) {
+	for (const time of positions(duration, shape, edgeSeconds)) {
 		signal.throwIfAborted();
 		const frame = Math.round(time * layout.rate);
 		const frames = Math.min(
@@ -142,7 +149,7 @@ function mediaEvent(media: HTMLAudioElement, name: string, signal: AbortSignal) 
 		signal.addEventListener('abort', fail, { once: true });
 	});
 }
-async function streamedLevels(blob: Blob, shape: Shape, signal: AbortSignal) {
+async function streamedLevels(blob: Blob, shape: Shape, signal: AbortSignal, edgeSeconds: number) {
 	const media = document.createElement('audio');
 	const context = new AudioContext();
 	const url = URL.createObjectURL(blob);
@@ -188,7 +195,7 @@ async function streamedLevels(blob: Blob, shape: Shape, signal: AbortSignal) {
 		await media.play();
 		const samples = new Float32Array(analyser.fftSize),
 			levels = [];
-		for (const time of positions(duration, shape)) {
+		for (const time of positions(duration, shape, edgeSeconds)) {
 			signal.throwIfAborted();
 			if (Math.abs(media.currentTime - time) > 0.01) {
 				const moved = mediaEvent(media, 'seeked', signal);
@@ -217,7 +224,8 @@ export async function audioLevels(
 	blob: Blob,
 	shape: Shape,
 	duration: number | undefined,
-	signal: AbortSignal
+	signal: AbortSignal,
+	edgeSeconds = 8
 ) {
 	if (signal.aborted || !blob.size || blob.size > maxInput || (duration ?? 0) > maxDuration)
 		return null;
@@ -226,8 +234,8 @@ export async function audioLevels(
 		const layout = await pcmLayout(blob);
 		deadline.throwIfAborted();
 		return layout
-			? await pcmLevels(blob, layout, shape, deadline)
-			: await streamedLevels(blob, shape, deadline);
+			? await pcmLevels(blob, layout, shape, deadline, edgeSeconds)
+			: await streamedLevels(blob, shape, deadline, edgeSeconds);
 	} catch {
 		return null;
 	}

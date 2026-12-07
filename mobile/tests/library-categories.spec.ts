@@ -47,10 +47,14 @@ test('Library opens its five categories, shows a true count and switches between
 	await expect(b('North Shore')).toBeVisible();
 	await page.screenshot({ path: test.info().outputPath('library-artists.png') });
 	await b('Collection filters').click();
-	await b('Favorites only').click();
+	await page.getByRole('switch', { name: 'Favorites only' }).check();
+	await b('Collection filters').click();
+	await expect(b('Collection filters')).toHaveAccessibleDescription('Favorites only');
+	await expect(b('Collection filters').locator('.favorite-badge')).toBeVisible();
+	await b('Collection filters').click();
 	await b('Settings').click();
 	await b('Back').click();
-	await expect(b('Favorites only')).toHaveAttribute('aria-pressed', 'true');
+	await expect(page.getByRole('switch', { name: 'Favorites only' })).toBeChecked();
 	await expect(banner.getByRole('heading', { name: 'Artists', exact: true })).toBeVisible();
 	const items = page.locator('[data-part=category-items]');
 	await expect(items).toHaveAttribute('data-columns', '3');
@@ -62,7 +66,14 @@ test('Library opens its five categories, shows a true count and switches between
 	await expect(page.getByText('1 selected')).toBeVisible();
 	await b('Cancel selection').click();
 	await b('Back to Library').click();
-	await expect(b('Library sections')).toBeVisible();
+	await expect(b('Library sections')).toHaveCount(0);
+	await b('Recently added').click();
+	await expect(page.getByRole('heading', { name: 'Recently added', exact: true })).toBeVisible();
+	await b('Back to Library').click();
+	await expect(index).toBeVisible();
+	await b('Recently played').click();
+	await page.keyboard.press('Escape');
+	await expect(index).toBeVisible();
 });
 
 const fixtureServer = 'https://library-display.example';
@@ -211,7 +222,7 @@ test('album display follows the listener into an artist’s releases, release fi
 		).toBe(columns);
 	}
 	await chooseOption(page.getByLabel('Grid columns'), '5');
-	await page.getByRole('checkbox', { name: 'Compact rows' }).check();
+	await page.getByRole('switch', { name: 'Compact rows' }).check();
 	const compactGap = await results.evaluate((list) => getComputedStyle(list).rowGap);
 	await b('Back to Library').tap();
 	await b('Browse Artists').tap();
@@ -269,13 +280,13 @@ test('Library layout settings update the open collection, preserve its sorting a
 	};
 	let details = await edit();
 	await chooseOption(details.getByLabel('Grid columns'), '4');
-	await details.getByRole('checkbox', { name: 'Compact rows' }).check();
+	await details.getByRole('switch', { name: 'Compact rows' }).check();
 	await b('Cancel').tap();
 	await b('Back').tap();
 	await expect(result).toHaveAttribute('data-columns', '2');
 	details = await edit();
 	await chooseOption(details.getByLabel('Grid columns'), '4');
-	await details.getByRole('checkbox', { name: 'Compact rows' }).check();
+	await details.getByRole('switch', { name: 'Compact rows' }).check();
 	await chooseOption(details.getByLabel('Library page'), 'Artists');
 	await chooseOption(details.getByLabel('Grid columns'), '1');
 	await page.evaluate(() => {
@@ -303,7 +314,7 @@ test('Library layout settings update the open collection, preserve its sorting a
 	await expect(result).toHaveAttribute('data-columns', '4');
 	await b('Collection options').tap();
 	await expect(page.getByLabel('Grid columns')).toHaveAttribute('data-value', '4');
-	await expect(page.getByRole('checkbox', { name: 'Compact rows' })).toBeChecked();
+	await expect(page.getByRole('switch', { name: 'Compact rows' })).toBeChecked();
 	await b('Back to Library').tap();
 	await b('Browse Artists').tap();
 	await expect(result).toHaveAttribute('data-columns', '1');
@@ -459,7 +470,9 @@ test('offline categories retain their groups, playlist membership and classified
 	await expect(names).toHaveText(['Arrival', 'Night Passage', 'Final Light']);
 	await b('Back to Albums').click();
 	await b('Collection filters').click();
-	await chooseOption(page.getByLabel('Availability', { exact: true }), 'offline');
+	await b('Add rule').click();
+	await chooseOption(page.getByLabel('Field', { exact: true }), 'availability');
+	await b('Apply').click();
 	await expect(legend).toHaveText('Available offline');
 	await b('Back to Library').click();
 	const availability = page.getByLabel('Availability', { exact: true });
@@ -478,13 +491,12 @@ test('offline categories retain their groups, playlist membership and classified
 	const filters = b('Collection filters');
 	await expect(filters).toBeInViewport();
 	await filters.click();
+	await b('Available offline').click();
 	await expect(availability).toHaveAttribute('data-value', 'offline');
-	await availability.click();
-	await expect(page.getByRole('option')).toHaveCount(2);
-	await page.keyboard.press('Escape');
 	await expect(b('In rotation')).toBeVisible();
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
-	await chooseOption(page.getByLabel('Availability', { exact: true }), 'all');
+	await b('Remove rule').click();
+	await b('Apply').click();
 	await expect(page.getByRole('group', { name: 'Offline availability' })).toContainText(
 		'Available offline'
 	);
@@ -586,7 +598,7 @@ test('all five categories keep their own one-to-six-column grid and compact spac
 		results = page.locator('[data-part=category-items]:visible');
 	const display = page.getByRole('combobox', { name: 'Display', exact: true });
 	const columns = page.getByLabel('Grid columns');
-	const compact = page.getByRole('checkbox', { name: 'Compact rows' });
+	const compact = page.getByRole('switch', { name: 'Compact rows' });
 	const sizes = () =>
 		results.evaluate((el) => {
 			const css = getComputedStyle(el),

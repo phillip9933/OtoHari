@@ -10,26 +10,47 @@ export function transferMbid(value?: string | null) {
 	return value && mbid.test(value) ? value : undefined;
 }
 const bytes = new TextEncoder();
-export function transferableQueue(q: TransferQueue) {
+const boundedText = (value: unknown, max: number) =>
+	typeof value === 'string' && value.length <= max && bytes.encode(value).length <= max;
+const matches = (value: unknown, pattern: RegExp) =>
+	typeof value === 'string' && pattern.test(value);
+const optionalId = (value: unknown, pattern: RegExp) =>
+	value == null || value === '' || matches(value, pattern);
+
+export function transferableQueue(value: unknown): value is TransferQueue {
+	if (typeof value !== 'object' || value === null) return false;
+	const q = value as TransferQueue;
 	return (
+		Array.isArray(q.tracks) &&
+		q.tracks.length <= 2000 &&
 		Number.isInteger(q.index) &&
 		q.index >= 0 &&
 		q.index < q.tracks.length &&
-		q.tracks.length <= 2000 &&
+		typeof q.playing === 'boolean' &&
 		Number.isSafeInteger(q.position_ms) &&
 		q.position_ms >= 0 &&
 		q.position_ms <= 604800000 &&
 		q.tracks.every(
 			(t) =>
-				localId.test(t.id) &&
-				(!t.album_id || localId.test(t.album_id)) &&
-				(!t.artist_id || localId.test(t.artist_id)) &&
-				[t.title, t.album, t.artist].every(
-					(s) => typeof s === 'string' && bytes.encode(s).length <= 1024
+				typeof t === 'object' &&
+				t !== null &&
+				matches(t.id, localId) &&
+				optionalId(t.album_id, localId) &&
+				optionalId(t.artist_id, localId) &&
+				[t.artist_mbid, t.release_group_mbid, t.recording_mbid].every((id) =>
+					optionalId(id, mbid)
 				) &&
-				(!t.format || bytes.encode(t.format).length <= 64) &&
+				[t.title, t.album, t.artist].every((s) => boundedText(s, 1024)) &&
+				(t.format == null || boundedText(t.format, 64)) &&
 				(t.duration == null ||
-					(Number.isFinite(t.duration) && t.duration >= 0 && t.duration <= 604800))
+					(Number.isFinite(t.duration) && t.duration >= 0 && t.duration <= 604800)) &&
+				[t.disc_number, t.track_number].every((n) => n == null || Number.isSafeInteger(n)) &&
+				[
+					t.replaygain_track_gain,
+					t.replaygain_album_gain,
+					t.replaygain_track_peak,
+					t.replaygain_album_peak
+				].every((n) => n == null || Number.isFinite(n))
 		) &&
 		bytes.encode(JSON.stringify(q)).length <= 700000
 	);
@@ -106,8 +127,11 @@ async function poll() {
 				let result: Schemas['DeviceReceipt'] = { id: cmd.id };
 				try {
 					if (cmd.action === 'transfer') {
-						if (cmd.queue) await current.restore(cmd.queue);
-						else {
+						if (cmd.queue != null) {
+							if (!transferableQueue(cmd.queue))
+								throw Error('The incoming playback queue is invalid or too large.');
+							await current.restore(cmd.queue);
+						} else {
 							const queue = current.capture();
 							if (!transferableQueue(queue))
 								throw Error(

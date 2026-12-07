@@ -16,9 +16,6 @@ export const labels: Record<Mode, string> = {
 };
 declare const __DN_WEB_PALETTES__: Record<Palette, Record<string, string>>;
 const palettes = __DN_WEB_PALETTES__;
-export function albumSheetColor(mode: Palette) {
-	return palettes[mode]['--dn-paper'];
-}
 export const roleKeys = [
 	'--dn-title',
 	'--dn-action',
@@ -86,7 +83,43 @@ export const paper: Theme = {
 		line: '#a89d89'
 	}
 };
-export const presets = [studio, paper];
+const ocean: Theme = {
+	version: 1,
+	name: 'Ocean',
+	base: 'midnight',
+	corners: 12,
+	spacing: 16,
+	typeface: 'sans',
+	colors: {
+		bg: '#0c1522',
+		surface: '#142437',
+		raised: '#1e344b',
+		text: '#ecf7ff',
+		muted: '#aabbcf',
+		accent: '#8bdaf9',
+		'on-accent': '#092333',
+		line: '#657f95'
+	}
+};
+const dusk: Theme = {
+	version: 1,
+	name: 'Dusk',
+	base: 'midnight',
+	corners: 12,
+	spacing: 16,
+	typeface: 'sans',
+	colors: {
+		bg: '#1c141f',
+		surface: '#2a2030',
+		raised: '#392b42',
+		text: '#fff3f8',
+		muted: '#c7b4c9',
+		accent: '#ffba9e',
+		'on-accent': '#341d24',
+		line: '#8a728d'
+	}
+};
+export const presets = [studio, paper, ocean, dusk];
 
 export function readTheme(json: string): Theme {
 	if (json.length > 4096) throw Error('Use a theme smaller than 4 KB.');
@@ -196,12 +229,20 @@ export function asTheme(selection: Selection): Theme {
 		) as Theme['colors']
 	};
 }
-type ArtworkColorScope = 'off' | 'player' | 'app';
+const artworkScopes = ['off', 'player', 'app', 'frosted', 'frosted-app'] as const;
+type ArtworkColorScope = (typeof artworkScopes)[number];
+function isArtworkScope(value: string | null): value is ArtworkColorScope {
+	return artworkScopes.some((scope) => scope === value);
+}
+export const glassPalette: ArtworkPalette = {
+	background: '#16151b', surface: '#242329', raised: '#333139',
+	text: '#ffffff', muted: '#ece8ef', accent: '#ffffff', onAccent: '#16151b', line: '#817e87'
+};
 const scopeKey = 'dn.mobile.artworkColors.v1';
 function readArtworkScope(): ArtworkColorScope {
 	try {
 		const saved = localStorage.getItem(scopeKey);
-		if (saved === 'player' || saved === 'app') return saved;
+		if (isArtworkScope(saved)) return saved;
 	} catch {
 		/* A device can disable persistent storage. */
 	}
@@ -209,7 +250,7 @@ function readArtworkScope(): ArtworkColorScope {
 }
 export const artworkColorScope = writable<ArtworkColorScope>(readArtworkScope());
 export function saveArtworkScope(value: string) {
-	if (value !== 'off' && value !== 'player' && value !== 'app') return;
+	if (!isArtworkScope(value)) return;
 	artworkColorScope.set(value);
 	try {
 		localStorage.setItem(scopeKey, value);

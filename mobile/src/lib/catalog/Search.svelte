@@ -1,4 +1,5 @@
 <script lang="ts">
+	import CatalogSample from './CatalogSample.svelte';
 	import { tr, uiText, uiFormat } from '../i18n';
 	import { tick, untrack } from 'svelte';
 	import type { Session } from '../connection';
@@ -6,7 +7,7 @@
 	import { DeviceSearchIndex, deviceScopes } from './deviceSearch';
 	import DeviceSearchResults from './DeviceSearchResults.svelte';
 	import LibraryGroup from './LibraryGroup.svelte';
-	import { albumItem, trackItem, type BrowseItem, type Category } from './libraryBrowse';
+	import { albumItem, searchLibrary, trackItem, type BrowseItem, type Category } from './libraryBrowse';
 	import {
 		readSearchDisplay,
 		saveSearchDisplay,
@@ -14,8 +15,9 @@
 	} from './browsePreferences';
 	import CollectionDisplayFields from './CollectionDisplayFields.svelte';
 	import BrowseEntries from './BrowseEntries.svelte';
+	import SelectionHost from './SelectionHost.svelte';
 	import { artistArtwork } from './artistArtwork';
-	import { ChevronLeft, SlidersHorizontal, ClipboardPaste, ListPlus } from '@lucide/svelte';
+	import { ChevronLeft, SlidersHorizontal, ListPlus } from '@lucide/svelte';
 	import { search, errorMessage, type Album, type OnPlay, type SearchScope } from './catalog';
 	import type { Playlist } from './playlists';
 	import SearchCollection from './SearchCollection.svelte';
@@ -24,6 +26,7 @@
 	import { hasLink, songLink, providerNotice, linkNotice } from './songLinks';
 	import type { components } from '../../../../frontend/src/lib/api/v3/openapi';
 	import RequestSong from './RequestSong.svelte';
+	import { playBuild } from '../distribution';
 	import { trackDuration } from './TrackRow.svelte';
 	let {
 		session,
@@ -38,7 +41,7 @@
 		session: Session;
 		onopen: (a: Album) => void;
 		onplay: OnPlay;
-		onartist: (a: { name: string; localId?: string | null; mbid?: string | null }) => void;
+	onartist: (a: Awaited<ReturnType<typeof search>>['artists'][number]) => void;
 		ongenre: (name: string) => void;
 		onplaylist: (p: Playlist) => void;
 		term?: string;
@@ -53,28 +56,10 @@
 		{ id: 'playlists', label: 'Playlists' }
 	] as const;
 	let recording = $state<components['schemas']['TrackIntake']>();
-	let pasteIssue = $state('');
 	const linkQuery = $derived(hasLink(term));
 	const address = $derived(songLink(term));
-	async function paste() {
-		try {
-			const text = await navigator.clipboard.readText();
-			const link = songLink(text);
-			if (!link) {
-				pasteIssue = tr('Copy a song link first.', '先に曲のリンクをコピーしてください。');
-				return;
-			}
-			term = link;
-			changedQuery();
-			editing = false;
-			pasteIssue = '';
-		} catch {
-			pasteIssue = tr(
-				'Paste the link directly into the search field.',
-				'検索欄にリンクを直接貼り付けてください。'
-			);
-		}
-	}
+	let libraryOnly = $state(false);
+	let libraryCursors: Partial<Record<number, string>> = {};
 	let scope = $state<SearchScope>('top'),
 		offset = $state(0);
 	let displayOpen = $state(false),
@@ -97,7 +82,8 @@
 		result?.artists.map((a) => ({
 			id: 'artist:' + (a.localId || a.mbid),
 			title: a.name,
-			subtitle: a.disambiguation || undefined,
+			subtitle: [a.disambiguation, a.typeInfo].filter(Boolean).join(' · ') || undefined,
+			artist: a.localId ? { id: a.localId, name: a.name, artist_mbid: a.mbid } : undefined,
 			...artistArtwork(a.mbid, a.localId, a.artMissing)
 		})) ?? []
 	);
@@ -169,6 +155,7 @@
 		q: address ?? term.trim(),
 		kind: linkQuery ? 'top' : scope,
 		start: offset,
+		libraryOnly,
 		retry
 	});
 	let completed: typeof query | undefined;
@@ -240,6 +227,7 @@
 		);
 	}
 	function changedQuery() {
+		libraryCursors = {};
 		offset = 0;
 		deviceLimit = 48;
 		pendingPosition = undefined;
@@ -295,7 +283,7 @@
 		result = null;
 		error = '';
 		const searchable =
-			(!linkQuery || !!address) && q.length >= 2 && kind !== 'genres' && kind !== 'playlists';
+			(!linkQuery || (!!address && !spec.libraryOnly)) && q.length >= 2 && kind !== 'genres' && kind !== 'playlists';
 		busy = searchable;
 		if (!searchable) {
 			if (kind !== 'genres' && kind !== 'playlists') untrack(restore);
@@ -304,14 +292,13 @@
 		const controller = new AbortController();
 		const timer = setTimeout(async () => {
 			try {
-				const found = await search(
-					account,
-					q,
-					kind as 'top' | 'albums' | 'artists' | 'tracks',
-					start,
-					controller.signal
-				);
+				const bucket = kind as 'top' | 'albums' | 'artists' | 'tracks';
+				const found = spec.libraryOnly
+					? await searchLibrary(account, q, bucket, start, libraryCursors[start] ?? null, controller.signal)
+					: await search(account, q, bucket, start, controller.signal);
 				if (!controller.signal.aborted) {
+					if ('cursor' in found && typeof found.cursor === 'string' && found.next !== null)
+						libraryCursors[found.next] = found.cursor;
 					result = found;
 					completed = spec;
 				}
@@ -336,22 +323,16 @@
 	<div hidden={!!detail}>
 		<div class="search-header">
 			<h1>{uiText('Search')}</h1>
-			<button
-				class="text-button display-button"
-				aria-label={tr('Search display', '検索結果の表示設定')}
-				aria-expanded={displayOpen}
-				onclick={() => {
-					displayOpen = !displayOpen;
-					displayIssue = '';
-				}}><SlidersHorizontal size={20} /></button
-			>
+			<label class="library-only">
+				{tr('Library only', 'ライブラリのみ')}
+				<input type="checkbox" role="switch" bind:checked={libraryOnly} onchange={changedQuery} />
+			</label>
 		</div>
 		<div class="search-input">
 			<input
 				type="search"
 				bind:value={term}
 				oninput={() => {
-					pasteIssue = '';
 					changedQuery();
 					editing = true;
 				}}
@@ -370,13 +351,15 @@
 				autocomplete="off"
 			/>
 			<button
-				class="icon-button"
-				onclick={paste}
-				aria-label={tr('Paste a song link', '曲のリンクを貼り付け')}
-				><ClipboardPaste size={19} /></button
+				class="icon-button display-button"
+				aria-label={tr('Search display', '検索結果の表示設定')}
+				aria-expanded={displayOpen}
+				onclick={() => {
+					displayOpen = !displayOpen;
+					displayIssue = '';
+				}}><SlidersHorizontal size={20} /></button
 			>
 		</div>
-		{#if pasteIssue}<p role="status">{pasteIssue}</p>{/if}
 		{#if !linkQuery}<div class="scopes" role="group" aria-label={uiText('Search category')}>
 				{#each scopes as item (item.id)}<button
 						aria-pressed={scope === item.id}
@@ -399,6 +382,7 @@
 			{editing}
 			active={active && source.ready && !detail && !linkQuery}
 			offline={useDevice}
+			{libraryOnly}
 			model={localModel}
 			onpick={pickHint}
 		/>
@@ -411,6 +395,12 @@
 				{tr(
 					'Use a song link from Spotify, Apple Music, Deezer, YouTube or song.link.',
 					'Spotify、Apple Music、Deezer、YouTube、song.linkの曲リンクを使用してください。'
+				)}
+			</p>
+		{:else if linkQuery && libraryOnly && !useDevice}<p role="status">
+				{tr(
+					'Turn off Library only to look up a song link.',
+					'曲のリンクを検索するには「ライブラリのみ」をオフにしてください。'
 				)}
 			</p>
 		{:else if linkQuery && useDevice}<p role="status">
@@ -458,10 +448,12 @@
 			{:else if source.storageBusy}<p role="status">{uiText('Opening saved music…')}</p>{/if}
 		{:else if !linkQuery && (scope === 'genres' || scope === 'playlists')}
 			<SearchCollection
+				{libraryOnly}
 				{display}
 				{session}
 				{scope}
 				{term}
+				onplay={playResult}
 				ongenre={(value) => {
 					remember();
 					ongenre(value);
@@ -478,58 +470,66 @@
 			<button class="secondary" onclick={() => retry++}>{uiText('Try again')}</button>
 		{:else if busy}<p role="status">{uiText('Searching…')}</p>
 		{:else if result}
-			{#if songRows.length}<h2>{uiText('Songs in your library')}</h2>
+			<SelectionHost {session} onplay={playResult} active={active && !detail}>
+				{#if songRows.length}<h2>{uiText('Songs in your library')}</h2>
+					<BrowseEntries
+						{session}
+						{...display}
+						category="Tracks"
+						items={songRows}
+						open={(_, idx) => {
+							if (result) void playResult(result.tracks, idx);
+						}}
+					/>{/if}
+				{#if artistRows.length}<h2>{uiText('Artists')}</h2>
+					<BrowseEntries
+						{session}
+						{...display}
+						category="Artists"
+						showArtistDetails
+						items={artistRows}
+						canSelect={(item) => !!item.artist}
+						open={(_, idx) => {
+							if (result) {
+								remember();
+								onartist(result.artists[idx]);
+							}
+						}}
+					/>{/if}
+				{#if albumRows.length}<h2>{uiText('Albums')}</h2>
+					<BrowseEntries
+						{session}
+						{...display}
+						category="Albums"
+						albumGallery
+						active={active && !detail}
+						items={albumRows}
+						canSelect={(item) => !!item.album?.localId}
+						open={(item) => {
+							if (item.album) {
+								remember();
+								onopen(item.album);
+							}
+						}}
+					/>{/if}
+			</SelectionHost>
+			{#if recordingRows.length}<h2>{uiText(playBuild ? 'Songs outside your library' : 'Songs to request')}</h2>
 				<BrowseEntries
 					{session}
 					{...display}
 					category="Tracks"
-					items={songRows}
-					open={(_, idx) => {
-						if (result) void playResult(result.tracks, idx);
-					}}
-				/>{/if}
-			{#if artistRows.length}<h2>{uiText('Artists')}</h2>
-				<BrowseEntries
-					{session}
-					{...display}
-					category="Artists"
-					items={artistRows}
-					open={(_, idx) => {
-						if (result) {
-							remember();
-							onartist(result.artists[idx]);
-						}
-					}}
-				/>{/if}
-			{#if albumRows.length}<h2>{uiText('Albums')}</h2>
-				<BrowseEntries
-					{session}
-					{...display}
-					category="Albums"
-					albumGallery
-					items={albumRows}
-					open={(item) => {
-						if (item.album) {
-							remember();
-							onopen(item.album);
-						}
-					}}
-				/>{/if}
-			{#if recordingRows.length}<h2>{uiText('Songs to request')}</h2>
-				<BrowseEntries
-					{session}
-					{...display}
-					category="Tracks"
-					label={uiText('Songs to request')}
+					label={uiText(playBuild ? 'Songs outside your library' : 'Songs to request')}
 					items={recordingRows}
 				>
-					{#snippet endAction(idx: number)}{#if result}{@const row = result.recordings[idx]}<button
+					{#snippet endAction(idx: number)}{#if result}{@const row = result.recordings[idx]}
+						{#if row.song.artist_name}<CatalogSample {session} active={active && !detail} compact song={{title:row.song.track_title, artist:row.song.artist_name}}/>{/if}
+						{#if !playBuild}<button
 								class="icon-button"
 								aria-label={tr('Add to playlist', 'プレイリストに追加') +
 									' · ' +
 									row.song.track_title}
 								onclick={() => (recording = row.song)}><ListPlus size={17} /></button
-							><RequestSong {session} song={row.song} requested={row.requested} />{/if}{/snippet}
+							><RequestSong {session} song={row.song} requested={row.requested} />{/if}{/if}{/snippet}
 				</BrowseEntries>{/if}
 			{#if linkQuery && linkNotice(result.link)}<p role="status">{linkNotice(result.link)}</p>{/if}
 			{#if result.status}<p role="status">{providerNotice(result.status)}</p>
@@ -644,6 +644,18 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 0.5rem;
+		margin-block: 0.35rem 0.65rem;
+	}
+	.search-header h1 {
+		margin: 0;
+	}
+	.library-only {
+		display: flex;
+		align-items: center;
+		gap: 0.55rem;
+		min-height: 44px;
+		text-align: end;
+		font-size: 0.9rem;
 	}
 	.display-button {
 		min-width: 44px;

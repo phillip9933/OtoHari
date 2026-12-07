@@ -42,8 +42,8 @@ final class DlnaRenderer extends NetworkRenderer {
     private final SocketFactory sockets;
 
     private DlnaRenderer(InetAddress local, InetAddress peer, SocketFactory sockets, URI control, URI descriptionAddress,
-                         String service, String name, String sonosId, Endpoint groups, Endpoint volume) {
-        super(local, peer, name);
+                         String service, String name, String sonosId, String identity, Endpoint groups, Endpoint volume) {
+        super(local, peer, name, visibilityKey("dlna", identity));
         this.sockets = sockets;
         this.control = control;
         this.descriptionAddress = descriptionAddress;
@@ -87,7 +87,9 @@ final class DlnaRenderer extends NetworkRenderer {
                 if (!type.matches(TRANSPORT + "[1-9][0-9]?")) continue;
                 URI control = endpoint(peer, address, text((Element) n, "controlURL"));
                 String name = room.isEmpty() ? text(device, "friendlyName") : room;
-                return new DlnaRenderer(local, peer, sockets, control, descriptionAddress, type, name,uuid,topology,
+                String identity = uuid.isEmpty() ? text(device, "UDN") : uuid;
+                if (identity.isEmpty()) identity = control.toASCIIString();
+                return new DlnaRenderer(local, peer, sockets, control, descriptionAddress, type, name, uuid, identity, topology,
                         uuid.isEmpty() ? null : service(device,peer,address,VOLUME));
             }
         }
@@ -106,6 +108,9 @@ final class DlnaRenderer extends NetworkRenderer {
                 return new Endpoint(endpoint(peer, base, text(e, "controlURL")), type);
         }
         return null;
+    }
+    boolean sameTransport(DlnaRenderer other) {
+        return peer.equals(other.peer) && control.equals(other.control);
     }
     boolean hasGroups() {
         return groups != null && !sonosId.isEmpty();

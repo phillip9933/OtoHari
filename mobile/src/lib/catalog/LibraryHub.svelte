@@ -5,11 +5,16 @@
 		ChevronLeft,
 		ChevronRight,
 		ListMusic,
+		ListVideo,
 		UsersRound,
 		Disc3,
 		Music2,
 		Tags,
-		PanelsTopLeft,
+		AudioLines,
+		ListFilter,
+		History,
+		CalendarPlus,
+		CalendarDays,
 		Download
 	} from '@lucide/svelte';
 	import type { Session } from '../connection';
@@ -18,6 +23,7 @@
 	import type { DiscoverArtistRef } from './discovery';
 	import type { PlayerTrack } from '../player';
 	import BoardView from '../boards/BoardView.svelte';
+	import { accountId, loadLayout, sectionTitle, type Section } from '../boards/layout';
 	import {
 		categories,
 		type Category,
@@ -26,9 +32,11 @@
 	} from './libraryBrowse';
 	import LibraryBrowser from './LibraryBrowser.svelte';
 	import LibraryGroup from './LibraryGroup.svelte';
-	import LibraryAvailability from './LibraryAvailability.svelte';
+	import MixBuilder from './MixBuilder.svelte';
+	import SavedQueues from '../player/SavedQueues.svelte';
+	import { catalogSource } from './catalogSource.svelte';
+	import { availableTracks, type Availability } from '../offline/library';
 	import { readAvailability, saveAvailability } from './browsePreferences';
-	import type { Availability } from '../offline/library';
 	let {
 		session,
 		active,
@@ -81,6 +89,36 @@
 	let current = $state<Category | 'sections' | ''>(untrack(() => initialCategory ?? '')),
 		board = $state<BoardView>(),
 		root: HTMLElement;
+	let shortcut = $state<Section>();
+	let shortcuts = $state<Section[]>([]),
+		owner = $state('');
+	const source = catalogSource(() => session, () => active && !current, () => false);
+	const downloaded = $derived(source.inventory ? availableTracks(source.inventory) : undefined);
+	let recapTrigger = $state<HTMLButtonElement>();
+	$effect(() => {
+		if (current || !active) return;
+		const account = session;
+		let live = true;
+		owner = '';
+		shortcuts = [];
+		void accountId(account)
+			.then((user) => {
+				if (live) {
+					owner = user;
+					shortcuts = loadLayout(account.serverUrl, user, 'library').filter(
+						(s) =>
+							!s.hidden &&
+							(s.filter || s.id === 'library-recently-added' || s.id === 'library-recently-played')
+					);
+				}
+			})
+			.catch(() => {
+				/* The category directory also works without a resolved account. */
+			});
+		return () => {
+			live = false;
+		};
+	});
 	let detail = $state<{
 		item: BrowseItem;
 		tracks: PlayerTrack[];
@@ -92,12 +130,30 @@
 	function scroll(y: number) {
 		void tick().then(() => root.closest('main')?.scrollTo(0, y));
 	}
-	function enter(c: typeof current) {
+	function enter(c: typeof current, section?: Section) {
+		shortcut = section;
 		savedScroll = root.closest('main')?.scrollTop ?? 0;
 		current = c;
 		scroll(0);
 	}
+	function openRecaps(trigger: HTMLButtonElement) {
+		savedScroll = root.closest('main')?.scrollTop ?? 0;
+		recapTrigger = trigger;
+	}
+	async function closeRecaps() {
+		const trigger = recapTrigger;
+		recapTrigger = undefined;
+		await tick();
+		if (trigger?.isConnected && active && !recapTrigger) {
+			root.closest('main')?.scrollTo(0, savedScroll);
+			trigger.focus({ preventScroll: true });
+		}
+	}
 	export function goBack() {
+		if (recapTrigger) {
+			void closeRecaps();
+			return true;
+		}
 		if (!current) return false;
 		if (detail) {
 			detail = null;
@@ -105,7 +161,11 @@
 			return true;
 		}
 		if (current === 'sections' && board?.goBack()) return true;
+		return leave();
+	}
+	function leave() {
 		current = '';
+		shortcut = undefined;
 		scroll(savedScroll);
 		return true;
 	}
@@ -121,10 +181,11 @@
 	}
 </script>
 
-<div bind:this={root}>
-	{#if current === 'sections'}
+<div bind:this={root} hidden={!!recapTrigger}>
+	{#if current === 'sections' && shortcut}
 		<BoardView
-			onrootback={goBack}
+			onrootback={leave}
+			initialSection={shortcut}
 			bind:this={board}
 			board="library"
 			{session}
@@ -135,9 +196,8 @@
 			{onplaylist}
 			{ongenre}
 			{onplay}
-			{onoffline}
 		/>
-	{:else if current}
+	{:else if current && current !== 'sections'}
 		<div hidden={!!detail}>
 			{#key current}<LibraryBrowser
 					bind:this={browser}
@@ -191,18 +251,65 @@
 			{/each}
 		</nav>
 		<div class="secondary-links">
+			{#if owner && source.ready}
+				<MixBuilder {session} {owner} {onplay} offline={source.useDevice} available={downloaded}>
+					{#snippet trigger(open)}
+						<button onclick={open}><AudioLines size={20} aria-hidden="true" />
+							{tr('Mix Builder', 'ミックスを作る')}<ChevronRight size={16} />
+						</button>
+					{/snippet}
+				</MixBuilder>
+			{/if}
+			{#key session}
+				<SavedQueues {session}>
+					{#snippet trigger(open)}
+						<button onclick={open}><ListVideo size={20} aria-hidden="true" />
+							{tr('Saved queues', '保存済みキュー')}<ChevronRight size={16} />
+						</button>
+					{/snippet}
+				</SavedQueues>
+			{/key}
 			{#if onoffline}
 				<button onclick={onoffline}
 					><Download size={20} />{uiText('Offline music')}<ChevronRight size={16} /></button
 				>
-				<LibraryAvailability inline value={availability} onchange={chooseAvailability} />
 			{/if}
-			<button onclick={() => enter('sections')}
-				><PanelsTopLeft size={20} />{uiText('Library sections')}<ChevronRight size={16} /></button
+			<button onclick={(event) => openRecaps(event.currentTarget)}
+				><CalendarDays size={20} aria-hidden="true" />{uiText('Your Year')}<ChevronRight
+					size={16}
+				/></button
 			>
+			{#each shortcuts as section (section.id)}
+				{@const Icon = section.filter
+					? ListFilter
+					: section.id === 'library-recently-added'
+						? CalendarPlus
+						: History}
+				<button onclick={() => enter('sections', section)}
+					><Icon size={20} />{sectionTitle(section)}<ChevronRight size={16} /></button
+				>
+			{/each}
 		</div>
 	{/if}
 </div>
+
+{#if recapTrigger}
+	{#await import('../year/YearStory.svelte')}
+		<p role="status">{uiText('Loading your year…')}</p>
+		<button class="back" onclick={closeRecaps}><ChevronLeft size={18} />{uiText('Back')}</button>
+	{:then story}
+		<story.default
+			{session}
+			{active}
+			initialView="history"
+			onplay={(tracks, index) => onplay(tracks, index, undefined, 'current')}
+			onclose={closeRecaps}
+		/>
+	{:catch}
+		<p role="alert">{uiText('Could not load your recap.')}</p>
+		<button class="back" onclick={closeRecaps}><ChevronLeft size={18} />{uiText('Back')}</button>
+	{/await}
+{/if}
 
 <style>
 	.index,

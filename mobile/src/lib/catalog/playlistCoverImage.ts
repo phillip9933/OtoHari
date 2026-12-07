@@ -16,15 +16,14 @@ export class CoverAnimationError extends Error {}
 export { CoverSizeError } from './coverFrames';
 export class CoverFormatError extends Error {}
 
-export async function coverCrop(file: Blob, pixelLimit = 20_000_000) {
-	if (!Object.hasOwn(formats, file.type)) throw new CoverFormatError();
-	if (file.size > 12 * 1024 * 1024) throw new CoverSizeError();
+export function inspectCover(bytes: Uint8Array, type: string, pixelLimit = 20_000_000) {
+	if (!Object.prototype.hasOwnProperty.call(formats, type)) throw new CoverFormatError();
+	if (bytes.length > 12 * 1024 * 1024) throw new CoverSizeError();
 	// Dimension readers only see a bounded header; image pixels have not been decoded.
-	const bytes = new Uint8Array(await file.arrayBuffer());
 	const header = bytes.subarray(0, 256 * 1024);
-	const reader = formats[file.type as keyof typeof formats];
+	const reader = formats[type as keyof typeof formats];
 	if (!reader.validate(header)) throw new Error('Unknown image header.');
-	const frames = coverFrameCount(bytes, file.type, pixelLimit);
+	const frames = coverFrameCount(bytes, type, pixelLimit);
 	if (frames > 32) throw new CoverAnimationError();
 	const metadata = reader.calculate(header);
 	for (const { width, height } of [metadata, ...(metadata.images ?? [])]) {
@@ -38,6 +37,12 @@ export async function coverCrop(file: Blob, pixelLimit = 20_000_000) {
 		metadata.images.reduce((sum, item) => sum + item.width * item.height, 0) > pixelLimit
 	)
 		throw new CoverSizeError();
+	return metadata;
+}
+
+export async function coverCrop(file: Blob, pixelLimit = 20_000_000) {
+	if (file.size > 12 * 1024 * 1024) throw new CoverSizeError();
+	const metadata = inspectCover(new Uint8Array(await file.arrayBuffer()), file.type, pixelLimit);
 	const rotated =
 		metadata.orientation != null && metadata.orientation >= 5 && metadata.orientation <= 8;
 	const width = rotated ? metadata.height : metadata.width;

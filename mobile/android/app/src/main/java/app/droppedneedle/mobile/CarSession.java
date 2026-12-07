@@ -1,24 +1,27 @@
 package app.droppedneedle.mobile;
 
-import android.os.Handler;
 import android.content.Context;
-import android.content.pm.PackageInfo;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.os.Build;
+import android.os.Handler;
 import android.os.Looper;
 import androidx.annotation.Nullable;
+import androidx.core.content.pm.PackageInfoCompat;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.Player;
 import androidx.media3.session.LibraryResult;
 import androidx.media3.session.MediaLibraryService.LibraryParams;
 import androidx.media3.session.MediaLibraryService.MediaLibrarySession;
+import androidx.media3.session.MediaConstants;
 import androidx.media3.session.MediaSession;
 import androidx.media3.session.SessionError;
 import androidx.media3.session.SessionCommands;
 import androidx.media3.session.SessionResult;
 import com.getcapacitor.JSArray;
 import com.google.common.collect.ImmutableList;
-import com.google.android.gms.common.GoogleSignatureVerifier;
+import com.google.common.io.BaseEncoding;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.ListeningExecutorService;
@@ -26,14 +29,25 @@ import com.google.common.util.concurrent.MoreExecutors;
 import com.google.common.util.concurrent.SettableFuture;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
 import java.util.concurrent.Executors;
 
 @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 class CarSession implements MediaLibrarySession.Callback {
+    private static final int DEFAULT_ROOT_TABS = 4;
+    static final String ANDROID_AUTO_PACKAGE = "com.google.android.projection.gearhead";
+    // The AndroidX Car App host allowlist lists a dedicated certificate for Android Auto Release.
+    // https://android.googlesource.com/platform/frameworks/support/+/androidx-main/car/app/app/src/main/res/values/config.xml
+    private static final Map<byte[], Integer> ANDROID_AUTO_RELEASE_SIGNER = Collections.singletonMap(
+            BaseEncoding.base16().lowerCase().decode("fdb00c43dbde8b51cb312aa81d3b5fa17713adb94b28f598d77f8eb89daceedf"),
+            PackageManager.CERT_INPUT_SHA256);
     private final PlaybackService service;
     private final ListeningExecutorService io = MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor());
     private final Handler main = new Handler(Looper.getMainLooper());
+    private final WeakHashMap<MediaSession.ControllerInfo, Integer> rootLimits = new WeakHashMap<>();
     private volatile boolean closed;
     private int selecting;
     CarSession(PlaybackService service) { this.service = service; }
@@ -64,30 +78,37 @@ class CarSession implements MediaLibrarySession.Callback {
                 .build();
     }
 
-    private boolean mayBrowse(MediaSession session, MediaSession.ControllerInfo controller) {
+    boolean mayBrowse(MediaSession session, MediaSession.ControllerInfo controller) {
         return controller.getUid() == android.os.Process.myUid()
                 || verifiedCarHost(service, controller.getPackageName(), controller.getUid(),
                         session.isAutoCompanionController(controller), session.isAutomotiveController(controller));
     }
-    @SuppressWarnings("deprecation") // Google's verifier reads PackageInfo.signatures.
     static boolean verifiedCarHost(Context context, String name, int uid, boolean companion, boolean automotive) {
         if (!companion && !automotive) return false;
         PackageManager packages = context.getPackageManager();
         try {
-            PackageInfo host = packages.getPackageInfo(name, PackageManager.GET_SIGNATURES);
-            if (host.applicationInfo == null || host.applicationInfo.uid != uid) return false;
-            if (companion) return GoogleSignatureVerifier.getInstance(context).isGooglePublicSignedPackage(host);
+            ApplicationInfo host = packages.getApplicationInfo(name, 0);
+            if (host.uid != uid) return false;
+            if (companion) {
+                return ANDROID_AUTO_PACKAGE.equals(name)
+                        && PackageInfoCompat.hasSignatures(packages, name, ANDROID_AUTO_RELEASE_SIGNER,
+                                Build.VERSION.SDK_INT < Build.VERSION_CODES.P);
+            }
             return packages.checkSignatures("android", name) == PackageManager.SIGNATURE_MATCH
-                || (host.applicationInfo.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0;
+                    || (host.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
         } catch (PackageManager.NameNotFoundException | SecurityException unavailable) {
             return false;
         }
     }
     @Override public ListenableFuture<LibraryResult<MediaItem>> onGetLibraryRoot(MediaLibrarySession session,
             MediaSession.ControllerInfo controller, @Nullable LibraryParams params) {
-        return Futures.immediateFuture(mayBrowse(session, controller)
-                ? LibraryResult.ofItem(CarLibrary.root().media(), params)
-                : LibraryResult.ofError(SessionError.ERROR_PERMISSION_DENIED));
+        if (!mayBrowse(session, controller))
+            return Futures.immediateFuture(LibraryResult.ofError(SessionError.ERROR_PERMISSION_DENIED));
+        int requested = params == null ? DEFAULT_ROOT_TABS
+                : params.extras.getInt(MediaConstants.EXTRAS_KEY_ROOT_CHILDREN_LIMIT, DEFAULT_ROOT_TABS);
+        rootLimits.put(controller, requested > 0 ? requested : DEFAULT_ROOT_TABS);
+        service.restoreCarQueue();
+        return Futures.immediateFuture(LibraryResult.ofItem(CarLibrary.root().media(), params));
     }
     interface Query<T> { LibraryResult<T> read(CarLibrary catalog) throws Exception; }
     private <T> ListenableFuture<LibraryResult<T>> query(MediaLibrarySession session, MediaSession.ControllerInfo controller,
@@ -115,7 +136,11 @@ class CarSession implements MediaLibrarySession.Callback {
     }
     @Override public ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> onGetChildren(MediaLibrarySession session,
             MediaSession.ControllerInfo controller, String parent, int page, int size, @Nullable LibraryParams params) {
-        return query(session, controller, c -> LibraryResult.ofItemList(media(c.children(parent), page, size), params));
+        int limit = rootLimits.getOrDefault(controller, DEFAULT_ROOT_TABS);
+        return query(session, controller, c -> {
+            List<CarLibrary.Entry> entries = CarLibrary.ROOT.equals(parent) ? c.rootChildren(limit) : c.children(parent);
+            return LibraryResult.ofItemList(media(entries, page, size), params);
+        });
     }
     @Override public ListenableFuture<LibraryResult<Void>> onSearch(MediaLibrarySession session, MediaSession.ControllerInfo controller,
             String term, @Nullable LibraryParams params) {

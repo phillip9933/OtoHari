@@ -372,7 +372,7 @@ test('the Settings shortcuts keep every destination reachable when the dock is e
 	await page.getByRole('button', { name: 'Navigation bar and start screen', exact: true }).click();
 	await page.getByRole('button', { name: 'Floating', exact: true }).click();
 	await page.getByRole('button', { name: 'Move Library earlier' }).click();
-	await page.getByRole('checkbox', { name: 'Discover', exact: true }).uncheck();
+	await page.getByRole('switch', { name: 'Discover', exact: true }).uncheck();
 	await back(page, 'Settings');
 	await back(page, 'Home');
 	const nav = page.getByRole('navigation', { name: 'Music' });
@@ -387,7 +387,7 @@ test('the Settings shortcuts keep every destination reachable when the dock is e
 	await toggle.click();
 	await page.getByRole('button', { name: 'Navigation bar and start screen' }).click();
 	for (const id of ['Library', 'Home', 'Search', 'Requests'])
-		await page.getByRole('checkbox', { name: id, exact: true }).uncheck();
+		await page.getByRole('switch', { name: id, exact: true }).uncheck();
 	await back(page, 'Settings');
 	await back(page, 'Discover');
 	await expect(nav).toHaveCount(0);
@@ -457,9 +457,9 @@ test('the Home header opens Settings at the right and direct dock shortcuts open
 	await expect(page.getByRole('dialog')).toHaveCount(0);
 	await settings(page, 'Navigation bar and start screen');
 	for (const name of ['Discover', 'Requests'])
-		await page.getByRole('checkbox', { name, exact: true }).uncheck();
+		await page.getByRole('switch', { name, exact: true }).uncheck();
 	for (const name of ['Albums', 'Settings'])
-		await page.getByRole('checkbox', { name, exact: true }).check();
+		await page.getByRole('switch', { name, exact: true }).check();
 	await nav.getByRole('button', { name: 'Albums', exact: true }).click();
 	await expect(header.getByRole('heading', { name: 'Albums', exact: true })).toBeVisible();
 	await expect(nav.getByRole('button', { name: 'Albums' })).toHaveAttribute('aria-current', 'page');
@@ -488,7 +488,7 @@ test('the Home header opens Settings at the right and direct dock shortcuts open
 	await touch.detach();
 });
 
-test('artwork and mini-player horizontal swipes change tracks while taps still open the player', async ({
+test('horizontal swipes on artwork, track titles and the mini-player skip while seeking stays on track', async ({
 	page
 }) => {
 	await connect(page, true, undefined, true);
@@ -503,8 +503,38 @@ test('artwork and mini-player horizontal swipes change tracks while taps still o
 	const art = now.locator('[data-section-id="player-artwork"] [data-part=cover]');
 	await art.scrollIntoViewIfNeeded();
 	const box = (await art.boundingBox())!;
-	await swipe(touch, box.x + box.width * 0.65, box.y + box.height / 2, -85, 4);
+	const start = { x: box.x + box.width * 0.65, y: box.y + box.height / 2 };
+	await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] });
+	await touch.send('Input.dispatchTouchEvent', {
+		type: 'touchMove', touchPoints: [{ x: start.x - 28, y: start.y }]
+	});
+	const frame = now.locator('.player-frame');
+	await expect(frame).toHaveCSS('transition-duration', '0s');
+	await expect(frame).toHaveCSS('translate', /^-/);
+	await expect(now.getByRole('heading', { name: 'Reflections' })).toBeVisible();
+	await touch.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+	await expect(frame).toHaveCSS('translate', 'none');
+	await expect(now.getByRole('heading', { name: 'Reflections' })).toBeVisible();
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] });
+	await touch.send('Input.dispatchTouchEvent', {
+		type: 'touchMove', touchPoints: [{ x: start.x - 85, y: start.y + 4 }]
+	});
+	await expect(frame).toHaveCSS('translate', 'none');
+	await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+	await page.emulateMedia({ reducedMotion: 'no-preference' });
 	await expect(now.getByText('Overtones', { exact: true }).first()).toBeVisible();
+	const titleBox = (await now.getByRole('button', { name: 'Track details for Overtones' }).boundingBox())!;
+	await swipe(touch, titleBox.x + 45, titleBox.y + titleBox.height / 2, 90, 3);
+	await expect(now.getByRole('heading', { name: 'Reflections' })).toBeVisible();
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	await swipe(touch, titleBox.x + 92, titleBox.y + titleBox.height / 2, -75, 2);
+	await expect(now.getByRole('heading', { name: 'Overtones' })).toBeVisible();
+	const seek = now.getByRole('slider', { name: 'Playback position' });
+	const seekBox = (await seek.boundingBox())!;
+	await swipe(touch, seekBox.x + seekBox.width / 2, seekBox.y + seekBox.height / 2, 70, 0);
+	await expect(now.getByRole('heading', { name: 'Overtones' })).toBeVisible();
+	await expect.poll(() => seek.inputValue().then(Number)).toBeGreaterThan(3);
 	await minimizePlayer(page);
 	const openMini = mini.getByRole('button', { name: 'Open player for Overtones' });
 	const b = (await openMini.boundingBox())!;
@@ -587,7 +617,7 @@ test('DN conversion and local fades apply to playback through the normal album a
 		'data-value',
 		'2000'
 	);
-	await expect(page.getByRole('checkbox', { name: 'Smart fades' })).not.toBeChecked();
+	await expect(page.getByRole('switch', { name: 'Smart fades' })).not.toBeChecked();
 	const fallbacks = page.getByRole('group', { name: 'Fallback fades', exact: true });
 	await expect(fallbacks).toHaveCount(0);
 	await page.evaluate(() => {
@@ -600,11 +630,14 @@ test('DN conversion and local fades apply to playback through the normal album a
 			original.call(this, key, value);
 		};
 	});
-	await page.getByRole('checkbox', { name: 'Smart fades' }).click();
+	await page.getByRole('switch', { name: 'Smart fades' }).click();
 	await expect(page.getByRole('alert')).toContainText('Could not save fades');
-	await expect(page.getByRole('checkbox', { name: 'Smart fades' })).not.toBeChecked();
-	await page.getByRole('checkbox', { name: 'Smart fades' }).check();
+	await expect(page.getByRole('switch', { name: 'Smart fades' })).not.toBeChecked();
+	await page.getByRole('switch', { name: 'Smart fades' }).check();
 	await expect(fallbacks).toBeVisible();
+	const maximum = page.getByRole('combobox', { name: 'Maximum smart fade' });
+	await expect(maximum).toHaveAttribute('data-value', '8000');
+	await chooseOption(maximum, '12000');
 	await chooseOption(fallbacks.getByLabel('Fade in', { exact: true }), '500');
 	await chooseOption(fallbacks.getByLabel('Fade out', { exact: true }), '4000');
 	await back(page, 'Settings');
@@ -630,10 +663,12 @@ test('DN conversion and local fades apply to playback through the normal album a
 	await back(page, 'Settings');
 	await page.getByRole('button', { name: 'Track fades', exact: true }).click();
 	await expect(page.getByLabel('Fade in', { exact: true })).toHaveAttribute('data-value', '500');
-	await expect(page.getByRole('checkbox', { name: 'Smart fades' })).toBeChecked();
+	await expect(page.getByRole('switch', { name: 'Smart fades' })).toBeChecked();
 	await expect(page.getByLabel('Fade out', { exact: true })).toHaveAttribute('data-value', '4000');
-	await page.getByRole('checkbox', { name: 'Smart fades' }).uncheck();
+	await expect(maximum).toHaveAttribute('data-value', '12000');
+	await page.getByRole('switch', { name: 'Smart fades' }).uncheck();
 	await expect(fallbacks).toHaveCount(0);
+	await expect(maximum).toHaveCount(0);
 	await expect(page.getByLabel('Fade out', { exact: true })).toHaveAttribute('data-value', '4000');
 });
 
@@ -679,16 +714,24 @@ test('a queued track uses the new network profile without interrupting the track
 
 for (const example of [
 	{ name: 'quiet ending and intro', tail: 1.4, head: 1, album: false, expected: 2.4 },
-	{ name: 'matching rhythmic edges', tail: 0, head: 0, album: false, pulse: 5, expected: 2.1 },
+	{
+		name: 'quiet edges within a two-second cap',
+		tail: 1.9,
+		head: 1.2,
+		album: false,
+		expected: 2,
+		limit: 2000
+	},
+	{ name: 'loud intros and endings with matching tempos', tail: 0, head: 0, album: false, pulse: 5, expected: 0 },
 	{ name: 'different rhythmic tempos', tail: 0, head: 0, album: false, pulse: 7, expected: 0 },
 	{ name: 'two loud edges', tail: 0, head: 0, album: false, expected: 0 },
 	{ name: 'consecutive album tracks', tail: 1.4, head: 1, album: true, expected: 0 }
 ]) {
 	test('Smart fades play ' + example.name + ' through the real queue', async ({ page }) => {
-		await page.addInitScript(() => {
+		await page.addInitScript((smartMaxMs) => {
 			localStorage.setItem(
 				'dn.mobile.track-fades.v2',
-				JSON.stringify({ fadeInMs: 500, fadeOutMs: 2000, smart: true })
+				JSON.stringify({ fadeInMs: 500, fadeOutMs: 2000, smart: true, smartMaxMs })
 			);
 			const elements: HTMLAudioElement[] = [];
 			const samples: {
@@ -720,7 +763,7 @@ for (const example of [
 						two: !second.paused
 					});
 			}, 30);
-		});
+		}, example.limit);
 		const fixture = await connect(page, true, undefined, false, 'listener', example);
 		await page
 			.getByRole('button', { name: /Nightfall/ })
@@ -735,6 +778,7 @@ for (const example of [
 		const overlap = samples.filter((s) => s.two);
 		if (example.expected) {
 			expect(6 - overlap[0].time).toBeCloseTo(example.expected, 0);
+			expect(Math.max(...overlap.map((sample) => sample.left + sample.right))).toBeLessThanOrEqual(1.001);
 			expect(
 				overlap.some(
 					(s) => s.left > 0.2 && s.left < 0.9 && s.right > 0.2 && s.right < 0.9 && s.nextTime > 0

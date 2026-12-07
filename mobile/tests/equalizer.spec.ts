@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { presetLevels, type EqualizerState } from '../src/lib/player/equalizer';
+import { musicLevels, presetLevels, type EqualizerState } from '../src/lib/player/equalizer';
 
 test('web presets map onto Android band centers and respect the reported gain range', () => {
 	const capabilities: EqualizerState = {
@@ -18,4 +18,9 @@ test('web presets map onto Android band centers and respect the reported gain ra
 		'Bass Boost'
 	);
 	expect(middle).toEqual([300]);
+});
+
+test('music presets keep full-range gains independently of the active output', () => {
+	expect(musicLevels('Bass Boost')).toEqual([800, 600, 400, 200, 0, 0, 0, 0, 0, 0]);
+	expect(musicLevels('')).toEqual([]);
 });

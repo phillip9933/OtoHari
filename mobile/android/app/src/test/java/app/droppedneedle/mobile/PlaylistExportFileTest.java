@@ -77,6 +77,20 @@ public class PlaylistExportFileTest {
         assertThrows(IOException.class, () -> file.copyTo(out));
     }
     @Test
+    public void permitsHttpExportOnlyOnTheSelectedOrigin() {
+        String server = "http://music.example:8080/dn";
+        String target = server + "/api/v3/playlists/test/export?format=csv";
+        assertEquals(target, PlaylistExportFile.target(server, target, "csv").toString());
+        for (String other : new String[] {
+            target.replace("http://", "https://"),
+            target.replace(":8080", ":8081"),
+            target.replace("music.example", "other.example")
+        }) {
+            assertThrows(IllegalArgumentException.class, () -> PlaylistExportFile.target(server, other, "csv"));
+        }
+    }
+
+    @Test
     public void distinguishesDnSignInFromProxyAndRefusesNonFiles() throws Exception {
         for (String[] c :
             new String[][] {{"401", "application/json", "{\"error\":{\"code\":\"UNAUTHORIZED\"}}", "DN_UNAUTHORIZED"},

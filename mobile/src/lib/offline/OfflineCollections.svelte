@@ -8,6 +8,8 @@
 	import { filterPin } from './collectionPins';
 	import { savedSections } from '../boards/layout';
 	import InlineChoice from '../controls/InlineChoice.svelte';
+	import PlayerSheet from '../player/PlayerSheet.svelte';
+	import { Check } from '@lucide/svelte';
 	import { playlistId, type OfflineOptions, type OfflinePin } from './tracks';
 	let {
 		session,
@@ -22,7 +24,8 @@
 	} = $props();
 	let kind = $state<OfflinePin['kind']>('playlist'),
 		query = $state(''),
-		choosing = $state(false);
+		choosing = $state(false),
+		draft = $state.raw<OfflinePin>();
 	let candidates = $state.raw<OfflinePin[]>([]),
 		loading = $state(false),
 		error = $state('');
@@ -49,7 +52,7 @@
 	const same = (a: OfflinePin, b: OfflinePin) => a.kind === b.kind && a.id === b.id;
 	$effect(() => {
 		const selected = kind,
-			text = query.trim(),
+			text = selected === 'artist' ? query.trim() : '',
 			owner = session;
 		if (!choosing) return;
 		const abort = new AbortController();
@@ -106,10 +109,23 @@
 		}
 		return () => abort.abort();
 	});
-	async function add(pin: OfflinePin) {
-		if (pins.some((p) => same(p, pin))) return;
+	const listed = $derived(
+		candidates.filter(
+			(item) =>
+				!pins.some((pin) => same(pin, item)) &&
+				(kind === 'artist' ||
+					item.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
+		)
+	);
+	function close() {
 		choosing = false;
 		query = '';
+		draft = undefined;
+	}
+	async function save() {
+		const pin = draft;
+		if (!pin || pins.some((item) => same(item, pin))) return;
+		close();
 		await onpins([...pins, pin]);
 	}
 </script>
@@ -135,44 +151,59 @@
 		>
 	</div>
 {/each}
+<button id="keep-collection-offline" class="secondary" onclick={() => (choosing = true)}>
+	{tr('Keep a collection offline', 'コレクションをオフラインで保存')}
+</button>
 {#if choosing}
-	<label
-		>{uiText('Collection type')}<InlineChoice selected={kind}
-			><select bind:value={kind} onchange={() => (query = '')}>
-				<option value="playlist">{uiText('DN playlist')}</option><option value="artist"
-					>{uiText('Artist')}</option
-				><option value="filter">{uiText('Saved library filter')}</option>
-				<option value="recent">{uiText('Recently added songs')}</option><option value="favorites"
-					>{uiText('Favorite songs')}</option
-				>
-			</select></InlineChoice
-		></label
-	>
-	{#if kind === 'artist'}<label
-			>{uiText('Find an artist')}<input
-				type="search"
-				bind:value={query}
-				placeholder={uiText('Artist name')}
-			/></label
-		>{/if}
-	{#if loading}<p role="status">{uiText('Loading collections…')}</p>{/if}
-	{#if error}<p role="status">{error}</p>{/if}
-	{#each candidates.filter((p) => !pins.some((pin) => same(pin, p))) as item (item.id)}
-		<button class="text-button" onclick={() => add(item)}
-			>{tr(`Keep ${item.name} offline`, `${item.name} をオフラインで保存`)}</button
-		>
-	{:else}
-		{#if !loading && !error}<p>
-				{kind === 'filter'
-					? uiText('No more saved library filters. Create one in Library customization.')
-					: uiText('No more matching collections.')}
-			</p>{/if}
-	{/each}
-	<button class="secondary" onclick={() => (choosing = false)}>{uiText('Done')}</button>
-{:else}
-	<button id="keep-collection-offline" class="secondary" onclick={() => (choosing = true)}
-		>{tr('Keep a collection offline', 'コレクションをオフラインで保存')}</button
-	>
+	<PlayerSheet title={uiText('Keep a collection offline')} onclose={close}>
+		<div class="picker">
+			<label>
+				{uiText('Collection type')}
+				<InlineChoice selected={kind}>
+					<select
+						bind:value={kind}
+						onchange={() => {
+							query = '';
+							draft = undefined;
+						}}
+					>
+						<option value="playlist">{uiText('DN playlist')}</option>
+						<option value="artist">{uiText('Artist')}</option>
+						<option value="filter">{uiText('Saved library filter')}</option>
+						<option value="recent">{uiText('Recently added songs')}</option>
+						<option value="favorites">{uiText('Favorite songs')}</option>
+					</select>
+				</InlineChoice>
+			</label>
+			{#if kind === 'playlist' || kind === 'artist' || kind === 'filter'}
+				<label>
+					{uiText(kind === 'artist' ? 'Find an artist' : 'Search collections')}
+					<input type="search" bind:value={query} />
+				</label>
+			{/if}
+			{#if loading}<p role="status">{uiText('Loading collections…')}</p>{/if}
+			{#if error}<p role="status">{error}</p>{/if}
+			<div class="settings-list" data-surface="panel">
+				{#each listed as item (item.id)}
+					{@const picked = !!draft && same(draft, item)}
+					<button class="settings-entry" aria-pressed={picked} onclick={() => (draft = item)}>
+						<span>{item.name}</span>{#if picked}<Check size={18} aria-hidden="true" />{/if}
+					</button>
+				{/each}
+			</div>
+			{#if !listed.length && !loading && !error}
+				<p>
+					{!query && kind === 'filter'
+						? uiText('No more saved library filters. Create one in Library customization.')
+						: uiText('No matching collections.')}
+				</p>
+			{/if}
+		</div>
+		{#snippet footer()}
+			<button class="secondary" onclick={close}>{uiText('Cancel')}</button>
+			<button class="primary" disabled={!draft} onclick={save}>{uiText('Save')}</button>
+		{/snippet}
+	</PlayerSheet>
 {/if}
 <p>
 	{tr(
@@ -182,6 +213,19 @@
 </p>
 
 <style>
+	.picker,
+	.picker label {
+		display: grid;
+		gap: 0.55rem;
+		min-width: 0;
+	}
+	.picker .settings-list:empty {
+		display: none;
+	}
+	.picker button[aria-pressed='true'] {
+		color: var(--dn-action);
+		background: var(--raised);
+	}
 	.pin {
 		display: flex;
 		justify-content: space-between;

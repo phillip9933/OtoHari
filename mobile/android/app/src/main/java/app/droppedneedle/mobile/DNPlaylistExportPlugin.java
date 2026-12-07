@@ -37,7 +37,54 @@ public final class DNPlaylistExportPlugin extends Plugin {
     @Override
     public void load() {
         dir = new File(getContext().getCacheDir(), "playlist-exports");
-        io.execute(() -> PlaylistExportFile.cleanAbandoned(dir));
+        io.execute(() -> {
+            PlaylistExportFile.cleanAbandoned(dir);
+            YearShareImage.prune(getContext());
+        });
+    }
+
+    @PluginMethod
+    public synchronized void shareYearImage(PluginCall call) {
+        shareImage(call, false);
+    }
+
+    @PluginMethod
+    public synchronized void shareLayoutQr(PluginCall call) {
+        shareImage(call, true);
+    }
+
+    private void shareImage(PluginCall call, boolean layout) {
+        if (picking || writing != null) {
+            call.reject("Close the open picker and try again.");
+            return;
+        }
+        picking = true;
+        io.execute(() -> {
+            try {
+                Intent send = layout ? YearShareImage.layout(getContext(), call.getString("png")) : YearShareImage.prepare(getContext(), call.getInt("year", 0), call.getString("png"));
+                getActivity().runOnUiThread(() -> {
+                    try {
+                        startActivityForResult(call, Intent.createChooser(send, null), "yearImageChooserClosed");
+                    } catch (RuntimeException unavailable) {
+                        rejectYearImage(call);
+                    }
+                });
+            } catch (IOException | RuntimeException invalid) {
+                rejectYearImage(call);
+            }
+        });
+    }
+
+    private synchronized void rejectYearImage(PluginCall call) {
+        picking = false;
+        call.reject("Could not open the share sheet for this image.");
+    }
+
+    @ActivityCallback
+    synchronized void yearImageChooserClosed(PluginCall call, ActivityResult result) {
+        picking = false;
+        // ACTION_SEND does not report whether the recipient finished sharing.
+        if (call != null) call.resolve(new JSObject().put("outcome", "opened"));
     }
     @PluginMethod
     public synchronized void prepare(PluginCall call) {

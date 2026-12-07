@@ -77,7 +77,7 @@ final class StreamProfiles {
 
     StreamProfiles(Context context, String address, @Nullable String userId, Connection connection) {
         HttpUrl server = HttpUrl.parse(address);
-        if (server == null || !server.isHttps() || !server.username().isEmpty() || !server.password().isEmpty()
+        if (server == null || !server.username().isEmpty() || !server.password().isEmpty()
                 || server.query() != null || server.fragment() != null) throw new IllegalArgumentException("Invalid DN server.");
         prefs = context.getSharedPreferences("dn.streaming.v2", Context.MODE_PRIVATE);
         key = userId == null || userId.isEmpty() ? null : server.toString().replaceAll("/+$", "") + "\n" + userId;

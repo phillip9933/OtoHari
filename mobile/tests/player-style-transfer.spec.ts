@@ -1,11 +1,28 @@
+import { chooseOption } from './fixtures/inlineChoice';
 import { emptyBoardRead } from './fixtures/emptyBoardRead';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { playerCanvas, packPlayerCanvas, playerColumns } from '../src/lib/player/composition';
 
 import { toPlayerGrid } from '../src/lib/player/grid';
 import type { Section } from '../src/lib/boards/layout';
 import { exportPlayerStyle, importPlayerStyle } from '../src/lib/player/playerStyle';
+
+test('shared turntable layouts preserve custom RPM and read older record speeds', () => {
+	const art: Section = { id: 'player-artwork', title: '', preview: true, artworkStyle: 'turntable' };
+	const glass = { ...art, playerFinish: 'frosted' } as const;
+	expect(importPlayerStyle(exportPlayerStyle([glass]))[0].playerFinish).toBe('frosted');
+	const file = JSON.parse(exportPlayerStyle([art]));
+	function readSpeed(recordSpeed: unknown) {
+		return importPlayerStyle(JSON.stringify({ ...file, sections: [{ ...art, recordSpeed }] }))[0].recordSpeed;
+	}
+	expect(readSpeed('lp')).toBe(100 / 3);
+	expect(readSpeed('single')).toBe(45);
+	for (const recordSpeed of [5, 7.5, 45, 'ludicrous'] as const) {
+		expect(importPlayerStyle(exportPlayerStyle([{ ...art, recordSpeed }]))[0].recordSpeed).toBe(recordSpeed);
+	}
+	for (const invalid of [0, 4.9, 46, '7.5']) expect(() => readSpeed(invalid)).toThrow();
+});
 
 const layout: Section[] = [
 	{
@@ -65,6 +82,48 @@ test('versioned player layout JSON round trips supported options and rejects mal
 		expect(() => importPlayerStyle(JSON.stringify(value))).toThrow();
 	expect(() => importPlayerStyle('x'.repeat(65537))).toThrow(/64 KiB/);
 	expect(() => importPlayerStyle('界'.repeat(25000))).toThrow(/64 KiB/);
+});
+
+test('artwork treatments and individual playback keys survive a portable layout round trip', () => {
+	const fields: Section[] = [
+		{ id: 'player-artwork', artworkStyle: 'turntable', deckDesign: 'classic', armDesign: 'listening-room', artworkFinish: 'silver', recordCoverage: 'full', spinArtwork: false,
+			playerFinish: 'walnut', artworkBehind: true },
+		{ id: 'player-play', buttonStyle: 'rocker', buttonFinish: 'gold', buttonHaptics: 'off',
+			buttonColor: '#c4cdd1', buttonIconColor: '#202a30' },
+		{ id: 'player-pause', buttonStyle: 'round', buttonHaptics: 'firm' },
+		{ id: 'player-seek', seekStyle: 'fader', faderOpacity: 0, controlColorMode: 'theme' },
+		{ id: 'player-volume', rotary: true, knobStyle: 'listening-room', knobSize: 140, iconMode: 'fill',
+			controlColorMode: 'custom', controlFaceColor: '#171a1b', controlIndicatorColor: '#dddd22' }
+	].map(
+		(item, y) => ({ ...item, title: '', preview: true, grid: { x: 0, y, w: 5, h: 1 } }) as Section
+	);
+	fields[0] = { ...fields[0], grid: { x: 0, y: 0, w: 5, h: 2 } };
+	const file = JSON.parse(exportPlayerStyle(fields));
+	expect(importPlayerStyle(JSON.stringify(file))).toEqual(fields);
+	for (const option of [
+		'artworkStyle',
+		'deckDesign',
+		'armDesign',
+		'artworkFinish',
+		'playerFinish',
+		'artworkBehind',
+		'recordCoverage',
+		'spinArtwork',
+		'buttonColor',
+		'buttonIconColor',
+		'buttonStyle',
+		'buttonFinish',
+		'faderOpacity',
+		'controlColorMode',
+		'controlFaceColor',
+		'controlIndicatorColor',
+		'buttonHaptics',
+		'knobStyle',
+		'rotary'
+	]) {
+		const sections = [{ ...fields[0], [option]: 'unknown' }];
+		expect(() => importPlayerStyle(JSON.stringify({ ...file, sections }))).toThrow(option);
+	}
 });
 
 test('fixed grid JSON keeps positions and icon sizing and rejects overlaps or invalid coordinates', () => {
@@ -173,14 +232,17 @@ async function openEditor(page: Page) {
 	await expect(page.getByRole('button', { name: 'Home', exact: true })).toBeVisible();
 	await page.getByRole('button', { name: 'Settings', exact: true }).click();
 	const edit = page.getByRole('button', { name: 'Now Playing layout' }),
-		share = page.getByText('Share player layout', { exact: true }),
+		share = async () => {
+			await page.getByRole('button', {name: 'Layout library'}).click();
+			await page.getByRole('button', {name: 'Export', exact: true}).click();
+		},
 		input = page.getByLabel('Shared layout JSON'),
-		output = page.getByLabel('Current layout JSON'),
+		output = page.getByLabel('Layout JSON', { exact: true }),
 		preview = page.getByRole('button', { name: 'Review imported layout', exact: true }),
 		load = page.getByRole('button', { name: 'Load into editor', exact: true });
 	await edit.click();
 	await expect(page.getByRole('button', { name: 'Save layout file' })).toHaveCount(0);
-	await share.click();
+	await share();
 	return { share, input, output, preview, load };
 }
 
@@ -233,20 +295,26 @@ test('a shared player layout previews first, preserves invalid drafts and saves 
 		await input.fill(exportPlayerStyle(layout));
 		await preview.click();
 		await load.click();
-		await page.getByRole('button', { name: 'Export', exact: true }).click();
+		await share();
 		const draft = importPlayerStyle(await output.inputValue());
 		expect(draft).toEqual(toPlayerGrid(layout));
 	}
 	await importDraft();
 	expect(await page.evaluate((k) => localStorage.getItem(k), key)).toBeNull();
+	await page.getByRole('button', {name:'Done', exact:true}).click();
 	await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-	await page.getByRole('button', { name: 'Player settings', exact: true }).click();
-	await share.click();
+	await page.getByRole('button', { name: 'Now Playing layout', exact: true }).click();
+	await share();
 	expect(await output.inputValue()).toBe(original);
 	await importDraft();
-	await page.getByRole('button', { name: 'Save layout', exact: true }).click();
+	await page.getByRole('button', {name:'Done', exact:true}).click();
+	await page.getByRole('button', { name: 'Apply layout', exact: true }).click();
 	const saved = await page.evaluate((k) => localStorage.getItem(k), key);
-	expect(JSON.parse(saved!)).toEqual({ version: 3, sections: toPlayerGrid(layout) });
+	expect(JSON.parse(saved!)).toEqual({
+		version: 3,
+		itemStyles: true,
+		sections: toPlayerGrid(layout)
+	});
 });
 
 test('layout files round trip offline through review, cancellation and an explicit save', async ({
@@ -283,7 +351,7 @@ test('layout files round trip offline through review, cancellation and an explic
 	await button('Import').click();
 	await choose(Buffer.from(draft));
 	await load.click();
-	await button('Export').click();
+	await share();
 	const exported = await output.inputValue();
 	const downloading = page.waitForEvent('download');
 	await button('Save layout file').click();
@@ -292,11 +360,12 @@ test('layout files round trip offline through review, cancellation and an explic
 	const bytes = await readFile((await download.path())!);
 	expect(bytes.toString('utf8')).toEqual(exported);
 	expect(importPlayerStyle(exported)).toEqual(toPlayerGrid(layout));
+	await button('Done').click();
 	await button('Cancel').click();
 	expect(await page.evaluate((k) => localStorage.getItem(k), key)).toBeNull();
 
-	await button('Player settings').click();
-	await share.click();
+	await button('Now Playing layout').click();
+	await share();
 	await expect(output).toHaveValue(original);
 	await button('Import').click();
 	await choose(bytes);
@@ -306,7 +375,46 @@ test('layout files round trip offline through review, cancellation and an explic
 	).toBeVisible();
 	await load.click();
 	expect(await page.evaluate((k) => localStorage.getItem(k), key)).toBeNull();
-	await button('Save layout').click();
+	await button('Apply layout').click();
 	const saved = await page.evaluate((k) => localStorage.getItem(k), key);
-	expect(JSON.parse(saved!)).toEqual({ version: 3, sections: toPlayerGrid(layout) });
+	expect(JSON.parse(saved!)).toEqual({
+		version: 3,
+		itemStyles: true,
+		sections: toPlayerGrid(layout)
+	});
+});
+
+test('a branded record player QR image reopens the same layout for review', async ({page}, testInfo) => {
+	const {share, output, input, load} = await openEditor(page);
+	const button = (name: string) => page.getByRole('button', {name, exact:true});
+	await button('Presets').click();
+	await chooseOption(page.getByLabel('Preset', {exact:true}), 'turntable');
+	await button('Load into editor').click();
+	await button('Select Artwork').click();
+	await button('Edit item').click();
+	await page.getByRole('dialog').locator('summary').filter({hasText: 'Style'}).click();
+	const speed = page.getByRole('listbox', {name: 'Record speed (RPM)'});
+	await speed.press('Home');
+	await expect(speed.getByRole('option', {selected: true})).toHaveText('5 RPM');
+	await speed.press('End');
+	await expect(speed.getByRole('option', {selected: true})).toHaveText('Ludicrous');
+	await button('Done').click();
+	await share();
+	const layout = JSON.parse(await output.inputValue());
+	expect(layout.sections.some((s: Section) => s.artworkStyle === 'turntable' && s.recordSpeed === 'ludicrous')).toBe(true);
+	await button('Presets').click();
+	await button('Share with QR code').click();
+	await expect(page.getByRole('combobox', {name:'Layout to share', exact:true})).toContainText('Current edits');
+	const image = page.getByRole('img', { name:'OtoHari layout QR code' });
+	await expect(image).toBeVisible();
+	const png = Buffer.from((await image.getAttribute('src'))!.split(',')[1], 'base64');
+	const artifact = testInfo.outputPath('OtoHari-record-player.png');
+	await writeFile(artifact, png);
+	await testInfo.attach('OtoHari-record-player.png', {path: artifact, contentType:'image/png'});
+	const displayed = await image.screenshot();
+	await button('Import').click();
+	await page.getByLabel('Layout QR image', {exact:true}).setInputFiles({name:'screenshot.png', mimeType:'image/png', buffer:displayed});
+	await expect(load).toBeVisible();
+	expect(JSON.parse(await input.inputValue())).toEqual(layout);
+	expect(await page.evaluate(key => localStorage.getItem(key),key)).toBeNull();
 });

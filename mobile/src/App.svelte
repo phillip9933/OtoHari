@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { uiText, tr } from './lib/i18n';
-	import { onMount, tick, untrack } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { get } from 'svelte/store';
 	import { Capacitor } from '@capacitor/core';
 	import { App as NativeApp } from '@capacitor/app';
@@ -34,7 +34,7 @@
 	} from './lib/connection';
 	import type { LibraryContinuation } from './lib/player/libraryWindow';
 	import { player, type PlayerTrack } from './lib/player';
-	import { connectMobileDevice } from './lib/player/deviceLink';
+
 	import PlayerView from './lib/PlayerView.svelte';
 	import { PanelPull, type PlayerSurface } from './lib/player/panelPull.svelte';
 	import {
@@ -56,13 +56,16 @@
 	import {
 		launcherShortcuts,
 		pendingShortcut,
+		setPlayerScreenOn,
 		takeSharedSong,
 		takePlaylistShortcut,
 		takePlayerNotification
 	} from './lib/catalog/launcherShortcuts';
 	import type { Category } from './lib/catalog/libraryBrowse';
 	import { watchAccountTheme } from './lib/appearance/accountTheme';
-	import { artworkColorScope, showArtworkPalette } from './lib/appearance/theme';
+	import GlassBackdrop from './lib/appearance/GlassBackdrop.svelte';
+	import { observeCover } from './lib/catalog/coverRequests';
+	import { artworkColorScope, glassPalette, showArtworkPalette } from './lib/appearance/theme';
 	import { watchArtworkPalette, type ArtworkPalette } from './lib/player/artworkPalette';
 	import Appearance from './lib/appearance/Appearance.svelte';
 	import brand from './assets/otohari-symbol.svg';
@@ -106,19 +109,33 @@
 	let shell = $state<HTMLElement>();
 	let footerHeight = $state(0);
 	let noticeHeight = $state(0);
-	let artworkLyrics = $state(false);
+	let artworkMode = $state<'cover' | 'lyrics' | 'visualizer'>('cover');
 	let editingQueue = $state(false);
 	const pull = new PanelPull();
 	const surface = $derived<PlayerSurface>(
 		!related && (panel === 'player' || panel === 'queue') ? panel : 'base'
 	);
+	const keepPlayerScreenOn = $derived(
+		!loading && !!session && surface === 'player' && $interfacePreferences.keepScreenOn
+	);
+	$effect(() => {
+		if (!keepPlayerScreenOn || !Capacitor.isNativePlatform()) return;
+		void setPlayerScreenOn(true).catch(() => {});
+		return () => {
+			void setPlayerScreenOn(false).catch(() => {});
+		};
+	});
 	$effect(() => watchAccountTheme(session));
-	const followArtwork = $derived($artworkColorScope !== 'off');
+	const followArtwork = $derived($artworkColorScope === 'app' || $artworkColorScope === 'player');
+	const glassApp = $derived($artworkColorScope === 'frosted-app');
+	let glassCover = $state('');
 	let coverColors = $state.raw<ArtworkPalette>();
 	$effect(() => {
 		const account = session;
 		coverColors = undefined;
-		if (!followArtwork || !account) return;
+		glassCover = '';
+		const useGlass = glassApp;
+		if (!account || (!followArtwork && !useGlass)) return;
 		let previous: string | undefined;
 		let stopCover: (() => void) | undefined;
 		const stopPlayer = player.subscribe((state) => {
@@ -129,7 +146,12 @@
 			const path = url?.startsWith(account.serverUrl + '/')
 				? url.slice(account.serverUrl.length)
 				: url;
-			stopCover = watchArtworkPalette(account, path, (colors) => (coverColors = colors));
+			if (useGlass) {
+				glassCover = '';
+				stopCover = path ? observeCover(account, path, (src) => (glassCover = src)) : undefined;
+			} else {
+				stopCover = watchArtworkPalette(account, path, (colors) => (coverColors = colors));
+			}
 		});
 		return () => {
 			stopPlayer();
@@ -139,7 +161,7 @@
 	$effect(() => {
 		const visible =
 			$artworkColorScope === 'app' || ($artworkColorScope === 'player' && surface !== 'base');
-		showArtworkPalette(visible ? coverColors : undefined);
+		showArtworkPalette(glassApp && glassCover ? glassPalette : visible ? coverColors : undefined);
 	});
 	const peekingCatalog = $derived(surface !== 'base' && pull.includes('base'));
 	const baseVisible = $derived(surface === 'base' || peekingCatalog);
@@ -172,7 +194,7 @@
 			changeScreen(() => {
 				update();
 				if (!inPlayer) {
-					artworkLyrics = false;
+					artworkMode = 'cover';
 					editingQueue = false;
 				}
 			}, animate);
@@ -475,10 +497,6 @@
 			document.removeEventListener('visibilitychange', sync);
 		};
 	});
-	$effect(() => {
-		const owner = session;
-		if (owner) return untrack(() => connectMobileDevice(owner));
-	});
 	async function connected(next: Session) {
 		let restoreError: unknown;
 		let hasCurrentTrack = false;
@@ -510,7 +528,12 @@
 		await openSharedSong();
 		if (restoreError) report(restoreError);
 	}
-	async function start(tracks: PlayerTrack[], index: number, continuation?: LibraryContinuation) {
+	async function start(
+		tracks: PlayerTrack[],
+		index: number,
+		continuation?: LibraryContinuation,
+		presentation: 'player' | 'current' = 'player'
+	) {
 		const account = session;
 		if (!account) return;
 		const originVisit = catalogVisit,
@@ -528,9 +551,11 @@
 				queueScope = origin;
 				rememberQueueSource(account, origin, tracks);
 				issue = '';
-				openPanel('player', false, originVisit === catalogVisit ? offset : undefined);
+				if (presentation === 'player')
+					openPanel('player', false, originVisit === catalogVisit ? offset : undefined);
 			}
 		} catch (error) {
+			if (presentation === 'current') throw error;
 			report(error);
 		}
 	}
@@ -538,7 +563,7 @@
 		const previous = session;
 		if (!previous) return;
 		pull.clear();
-		artworkLyrics = false;
+		artworkMode = 'cover';
 		editingQueue = false;
 		session = null;
 		clearRelated();
@@ -624,9 +649,13 @@
 	bind:this={shell}
 	use:playerGestures={gestures}
 	class:pulling={!!pull.route}
+	class:glass-background={glassApp && !!glassCover}
 	style:--footer-height={footerHeight + 'px'}
 	style:--notice-height={(issue ? noticeHeight : 0) + 'px'}
 >
+	{#if glassApp && glassCover && baseVisible}
+		<GlassBackdrop src={glassCover} onerror={() => (glassCover = '')} />
+	{/if}
 	{#if baseVisible}
 		<header
 			class="mast"
@@ -718,7 +747,7 @@
 									oncredit={openCredit}
 									{session}
 									expanded
-									bind:artworkLyrics
+									bind:artworkMode
 									bind:editing={editingQueue}
 									transient={surface !== layer}
 									queueOpen={layer === 'queue'}
@@ -769,12 +798,16 @@
 		position: relative;
 		isolation: isolate;
 		overflow: clip;
-		height: 100dvh;
+		height: var(--app-viewport-height);
 		display: flex;
 		flex-direction: column;
 		max-width: 52rem;
 		margin: auto;
 		padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+	}
+	.shell.glass-background :global([data-part='album-page']) {
+		--album-wash: transparent;
+		background: transparent;
 	}
 	.panel-viewport {
 		display: contents;
@@ -864,6 +897,10 @@
 		min-height: 0;
 		overflow: auto;
 		overscroll-behavior: contain;
+	}
+	main:has(> .base-page:not([hidden]) :global([data-part='album-page'])) {
+		overflow-x: hidden;
+		overscroll-behavior-x: none;
 	}
 	main:focus {
 		outline: none;

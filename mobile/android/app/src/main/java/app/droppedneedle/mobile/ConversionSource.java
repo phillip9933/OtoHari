@@ -1,6 +1,7 @@
 package app.droppedneedle.mobile;
 
 import android.net.Uri;
+import android.os.Bundle;
 import com.getcapacitor.JSObject;
 import androidx.annotation.Nullable;
 import androidx.media3.common.C;
@@ -37,6 +38,8 @@ final class ConversionSource implements MediaSource.Factory {
     interface Streams {
         DataSource create(Timeline timeline);
     }
+    private static final int AUDIO_RETRY_BITRATE = 192;
+    private static final String AUDIO_RETRY = "app.droppedneedle.mobile.AUDIO_RETRY";
     private final Streams streams;
     private final Map<Object, Timeline> timelines = new WeakHashMap<>();
     private DrmSessionManagerProvider drm;
@@ -63,11 +66,32 @@ final class ConversionSource implements MediaSource.Factory {
         OpenedAudio(@Nullable File file) { this.file = file; }
     }
 
+    static boolean isAudioRetry(MediaItem item) {
+        return item.requestMetadata.extras != null && item.requestMetadata.extras.getBoolean(AUDIO_RETRY);
+    }
+
+    static MediaItem audioRetry(MediaItem item, @Nullable String sourceFormat) {
+        Bundle extras = new Bundle();
+        extras.putBoolean(AUDIO_RETRY, true);
+        String target;
+        if ("alac".equalsIgnoreCase(sourceFormat) || "m4a".equalsIgnoreCase(sourceFormat)
+                || "wav".equalsIgnoreCase(sourceFormat) || sourceFormat == null || sourceFormat.isEmpty()) {
+            // MP4 metadata may name the container instead of ALAC. Keep that fallback lossless too.
+            target = "flac";
+        } else {
+            target = "mp3".equalsIgnoreCase(sourceFormat) ? "opus" : "mp3";
+        }
+        Uri.Builder uri = item.localConfiguration.uri.buildUpon().clearQuery().appendQueryParameter("format", target);
+        if (!"flac".equals(target)) uri.appendQueryParameter("max_bitrate", Integer.toString(AUDIO_RETRY_BITRATE));
+        return item.buildUpon().setUri(uri.build()).setRequestMetadata(item.requestMetadata.buildUpon()
+                .setExtras(extras).build()).build();
+    }
+
     @Override
     public MediaSource createMediaSource(MediaItem item) {
         Object tag = item.localConfiguration.tag;
         double seconds = tag instanceof JSONObject ? ((JSONObject) tag).optDouble("duration", 0) : 0;
-        Timeline timeline = new Timeline(seconds > 0 ? Math.round(seconds * 1_000_000) : C.TIME_UNSET);
+        Timeline timeline = new Timeline(seconds > 0 ? Math.round(seconds * 1_000_000) : C.TIME_UNSET, isAudioRetry(item));
         if (tag != null) synchronized (this) { timelines.put(tag, timeline); }
         ProgressiveMediaSource.Factory factory = new ProgressiveMediaSource.Factory(
                 () -> streams.create(timeline), playerId -> new Reader(timeline));
@@ -99,12 +123,17 @@ final class ConversionSource implements MediaSource.Factory {
         // The gateway can never serve a local audio file at this offset (one exbibyte).
         private static final long FIRST_SEGMENT = 1L << 60;
         private static final long BLOCK = 1L << 40;
+        final boolean audioRetry;
         private final long durationUs;
         private final Map<Long, Long> starts = new HashMap<>();
         private final Map<Long, Long> addresses = new HashMap<>();
 
         Timeline(long durationUs) {
+            this(durationUs, false);
+        }
+        Timeline(long durationUs, boolean audioRetry) {
             this.durationUs = durationUs;
+            this.audioRetry = audioRetry;
         }
         @Override
         public boolean isSeekable() {
@@ -145,7 +174,7 @@ final class ConversionSource implements MediaSource.Factory {
         if (!uri.isHierarchical())
             return false;
         String format = uri.getQueryParameter("format");
-        return "mp3".equals(format) || "opus".equals(format);
+        return "mp3".equals(format) || "opus".equals(format) || "flac".equals(format);
     }
     static boolean converted(Map<String, List<String>> headers) {
         for (Map.Entry<String, List<String>> h : headers.entrySet()) {

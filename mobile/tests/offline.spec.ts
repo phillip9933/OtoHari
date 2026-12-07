@@ -21,7 +21,7 @@ function wav() {
 	audio.writeUInt32LE(samples * 2, 40);
 	return audio;
 }
-async function fixture(page: Page) {
+async function fixture(page: Page, address = server) {
 	let user = 'listener',
 		streams = 0,
 		disconnected = false;
@@ -41,7 +41,7 @@ async function fixture(page: Page) {
 		duration_seconds: 12,
 		art_missing: true
 	}));
-	await page.route(server + '/api/v3/**', async (route) => {
+	await page.route(address + '/api/v3/**', async (route) => {
 		const req = route.request(),
 			url = new URL(req.url()),
 			path = url.pathname.split('/api/v3')[1];
@@ -54,7 +54,7 @@ async function fixture(page: Page) {
 			return route.fulfill({ body: wav(), contentType: 'audio/wav' });
 		}
 		if (disconnected) return route.abort('internetdisconnected');
-		if (path === '/auth/providers') return json({ local: true, oidc: false });
+		if (path === '/auth/providers') return json({ local: true, oidc: address.startsWith('http:') });
 		if (path === '/auth/login') {
 			user = req.postDataJSON().username;
 			return json({ token: 'fixture-' + user });
@@ -109,6 +109,58 @@ async function album(page: Page) {
 		.click();
 	await expect(page.getByRole('button', { name: 'Play album', exact: true })).toBeVisible();
 }
+
+test('HTTP requires consent for the current address and then supports playback and offline downloads', async ({
+	page
+}) => {
+	await page.goto('/');
+	const address = new URL('/unencrypted', page.url()).href;
+	const env = await fixture(page, address);
+	const requests: string[] = [];
+	page.on('request', (request) => {
+		if (request.url().startsWith(address + '/api/v3/')) requests.push(request.url());
+	});
+	const serverInput = page.getByLabel('Server address');
+	const consent = page.getByRole('checkbox', { name: 'Allow unencrypted HTTP for this server' });
+	const continueButton = page.getByRole('button', { name: 'Continue', exact: true });
+	await serverInput.fill(address);
+	await expect(page.getByText('Unencrypted HTTP connection', { exact: true })).toBeVisible();
+	await expect(consent).toHaveAccessibleDescription(/read or alter your password/);
+	await expect(continueButton).toBeDisabled();
+	await consent.check();
+	await serverInput.fill(address + '/changed');
+	await expect(consent).not.toBeChecked();
+	await serverInput.fill(address);
+	await expect(continueButton).toBeDisabled();
+	expect(requests).toHaveLength(0);
+	await consent.check();
+	await continueButton.click();
+	await expect(page.getByText('Browser sign-in requires HTTPS.', { exact: true })).toBeVisible();
+	await expect(page.getByText('Unencrypted HTTP connection', { exact: true })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Use browser sign-in' })).toHaveCount(0);
+	await page.getByLabel('DroppedNeedle username', { exact: true }).fill('listener');
+	await page.getByLabel('DroppedNeedle password', { exact: true }).fill('fixture');
+	await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+	await album(page);
+	await page.getByRole('button', { name: 'Album actions', exact: true }).click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Save offline', exact: true }).click();
+	await expect(page.getByText('2 songs saved offline.', { exact: true })).toBeAttached();
+	expect(env.streams()).toBe(2);
+	await page.keyboard.press('Escape');
+	await expect(page.getByRole('dialog', { name: 'Album actions' })).toBeHidden();
+	await offline(page);
+	await env.disconnect();
+	await page
+		.getByRole('region', { name: 'Offline music' })
+		.getByRole('button', { name: 'Play all' })
+		.click();
+	const playing = page.getByRole('region', { name: 'Now playing' });
+	await expect(playing.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+	await expect
+		.poll(() => playing.getByRole('slider', { name: 'Playback position' }).inputValue())
+		.not.toBe('0');
+	expect(env.streams()).toBe(2);
+});
 
 test('saved music survives a new app session, stays private to a listener and plays with networking disconnected', async ({
 	page
@@ -217,6 +269,7 @@ for (const retained of ['cached', 'automatic'] as const) {
 			expect(env.streams()).toBe(1);
 			await env.disconnect();
 			await button('More actions').click();
+			await page.getByText('Library actions', { exact: true }).click();
 			await button(retained === 'cached' ? 'Keep cached track' : 'Keep automatic download').click();
 			await expect(button('Manage track download')).toHaveText('Downloaded');
 			await button('Manage track download').click();
@@ -423,7 +476,7 @@ async function androidBridge(page: Page, pausedTrack = false) {
 		const methods: Record<string, string[]> = {
 			App: ['getLaunchUrl', 'addListener', 'removeListener'],
 			SecureStorage: ['internalGetItem', 'internalSetItem', 'internalRemoveItem'],
-			CapacitorHttp: ['request', 'get'],
+			DNRead: ['read', 'cancel'],
 			DNOffline: [
 				'options',
 				'snapshot',
@@ -439,7 +492,15 @@ async function androidBridge(page: Page, pausedTrack = false) {
 				'cancelAutomatic',
 				'downloadNotificationSettings'
 			],
-			DNPlayer: ['restore', 'getState', 'addListener', 'removeListener', 'setSession', 'configure']
+			DNPlayer: [
+				'restore',
+				'getState',
+				'signalPath',
+				'addListener',
+				'removeListener',
+				'setSession',
+				'configure'
+			]
 		};
 		const secure = new Map<string, string>();
 		let settings: Record<string, unknown> = {
@@ -473,17 +534,22 @@ async function androidBridge(page: Page, pausedTrack = false) {
 						if (method === 'internalRemoveItem') secure.delete(String(args.prefixedKey));
 						return { data: secure.get(String(args.prefixedKey)) ?? null, success: true };
 					}
-					if (plugin === 'CapacitorHttp') {
-						const res = await fetch(String(args.url), {
-							method: String(args.method || 'GET'),
-							headers: args.headers as HeadersInit,
-							body: args.data ? JSON.stringify(args.data) : undefined
-						});
-						return {
-							data: await res.json(),
-							headers: { 'Content-Type': 'application/json' },
-							status: res.status
-						};
+					if (plugin === 'DNRead') {
+							if (method === 'cancel') return {};
+							const headers = new Headers();
+							if (typeof args.token === 'string' && args.token) headers.set('Authorization', 'Bearer ' + args.token);
+							if (typeof args.contentType === 'string') headers.set('Content-Type', args.contentType);
+							const response = await fetch(String(args.url), {
+								method: String(args.method ?? 'GET'),
+								headers,
+								body: typeof args.body === 'string' ? args.body : undefined
+							});
+							const data = await response.text();
+							return {
+								status: response.status,
+								type: (response.headers.get('Content-Type') ?? '').split(';')[0],
+								data
+							};
 					}
 					if (plugin === 'DNOffline') {
 						if (method === 'refreshMetadata') return { updated: 4, unavailable: 1 };
@@ -501,6 +567,8 @@ async function androidBridge(page: Page, pausedTrack = false) {
 						if (method === 'syncCollections') return { saved: 0 };
 						return settings;
 					}
+					if (plugin === 'DNPlayer' && method === 'signalPath')
+						return JSON.parse(sessionStorage.getItem('fixtureSignalPath') ?? '{}');
 					if (plugin === 'DNPlayer' && preview && (method === 'getState' || method === 'restore')) {
 						sessionStorage.setItem(
 							'nativeSnapshots',
@@ -520,6 +588,7 @@ async function androidBridge(page: Page, pausedTrack = false) {
 							playing: false,
 							position: 0,
 							duration: 190,
+							quality: { format: 'ALAC', sampleRate: 96000, bitDepth: 24, channels: 2 },
 							repeat: 'off'
 						};
 					}
@@ -537,6 +606,41 @@ async function androidBridge(page: Page, pausedTrack = false) {
 		});
 	}, pausedTrack);
 }
+
+test('Android signal path separates a hi-res stream from the app output format', async ({
+	page
+}) => {
+	await fixture(page);
+	await androidBridge(page, true);
+	await login(page);
+	await page.evaluate(() =>
+		sessionStorage.setItem(
+			'fixtureSignalPath',
+			JSON.stringify({
+				id: 't0',
+				route: 'usb',
+				destination: 'Review DAC',
+				outputRate: 48000,
+				outputChannels: 2,
+				outputPcm: '16-bit'
+			})
+		)
+	);
+	await page.getByRole('button', { name: 'Open player for Held over' }).click();
+	await page.getByRole('button', { name: 'More actions', exact: true }).click();
+	await page.getByText('Playback options', { exact: true }).click();
+	await page.getByRole('button', { name: 'Signal path', exact: true }).click();
+	const dialog = page.getByRole('dialog', { name: 'Signal path' });
+	await expect(dialog.getByText('ALAC · 96 kHz · 24-bit', { exact: true })).toBeVisible();
+	const output = dialog
+		.locator('section')
+		.filter({ has: page.getByRole('heading', { name: 'Output device' }) });
+	await expect(output.getByText('App output sample rate', { exact: true })).toBeVisible();
+	await expect(output.getByText('48 kHz', { exact: true })).toBeVisible();
+	await expect(output.getByText('Output channels', { exact: true })).toBeVisible();
+	await expect(output.getByText('Review DAC', { exact: false })).toBeVisible();
+	await expect(output.getByText('16-bit PCM', { exact: true })).toBeVisible();
+});
 
 test('Android keeps source, quality and read-ahead independent and requires a reviewed diagnostic export', async ({
 	page
@@ -578,10 +682,22 @@ test('Android keeps source, quality and read-ahead independent and requires a re
 	await switchSettingsPage(page, 'Download preferences');
 	await chooseOption(page.getByRole('combobox', { name: 'File format' }), 'opus');
 	await chooseOption(page.getByRole('combobox', { name: 'Download bitrate' }), '96');
-	await page.getByRole('button', { name: 'Keep a collection offline' }).click();
-	await chooseOption(page.getByRole('combobox', { name: 'Collection type' }), 'artist');
-	await page.getByRole('searchbox', { name: 'Find an artist' }).fill('Nor');
-	await page.getByRole('button', { name: 'Keep North offline', exact: true }).click();
+	const open = page.getByRole('button', { name: 'Keep a collection offline' });
+	const sheet = page.getByRole('dialog', { name: 'Keep a collection offline' });
+	const draft = () => sheet.getByRole('button', { name: 'North', exact: true });
+	await open.click();
+	await expect(sheet.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+	await chooseOption(sheet.getByRole('combobox', { name: 'Collection type' }), 'artist');
+	await sheet.getByRole('searchbox', { name: 'Find an artist' }).fill('Nor');
+	await draft().click();
+	await expect(draft()).toHaveAttribute('aria-pressed', 'true');
+	await expect(page.getByRole('button', { name: 'Stop keeping North offline' })).toHaveCount(0);
+	await sheet.getByRole('button', { name: 'Cancel', exact: true }).click();
+	await expect(sheet).toHaveCount(0);
+	await open.click();
+	await sheet.getByRole('searchbox', { name: 'Find an artist' }).fill('Nor');
+	await draft().click();
+	await sheet.getByRole('button', { name: 'Save', exact: true }).click();
 	await expect(page.getByRole('button', { name: 'Stop keeping North offline' })).toBeVisible();
 	const stored = await page.evaluate(() =>
 		JSON.parse(sessionStorage.getItem('offlineFixtureOptions') || '{}')

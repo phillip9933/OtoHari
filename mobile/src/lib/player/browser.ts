@@ -1,6 +1,7 @@
 import {
 	browserConnection,
 	browserFade,
+	defaultFades,
 	browserNetwork,
 	streamProfiles,
 	streamAddress
@@ -19,13 +20,17 @@ import { identifyAudio, setBrowserWaveformSource } from './waveform';
 
 import { browserSpeed } from './sound';
 import { similarTracks, type HeardTrack } from './autoplay';
-import { albumSequence, maxOverlap, smartOverlap } from './smartFades';
+import { albumSequence, smartFadeGain, smartOverlap } from './smartFades';
 import { shuffleInPlace, shuffleLocally } from './shuffle';
 
 import { audioBlob } from './audioTransfer';
 
 export function browserPlayer(onbuffer?: (state: PlayerState) => void): PlaybackBridge {
+	const volumeKey = 'otohari.playback-volume';
+	const storedVolume = Number(localStorage.getItem(volumeKey) ?? 1);
+	let playbackVolume = Number.isFinite(storedVolume) && storedVolume >= 0 && storedVolume <= 1 ? storedVolume : 1;
 	let audio = new Audio();
+	audio.volume = playbackVolume;
 	function speed(element: HTMLAudioElement) {
 		element.defaultPlaybackRate = element.playbackRate = browserSpeed();
 	}
@@ -307,6 +312,7 @@ export function browserPlayer(onbuffer?: (state: PlayerState) => void): Playback
 	}
 	async function prepareNext(pair: Prepared, outgoing: Blob) {
 		const { request, current, next } = pair;
+		const maxOverlap = fades.smartMaxMs / 1000;
 		try {
 			const source = await loadTrack(next, request);
 			if (request.signal.aborted) return;
@@ -317,9 +323,14 @@ export function browserPlayer(onbuffer?: (state: PlayerState) => void): Playback
 			pair.media.volume = 0;
 			pair.url = URL.createObjectURL(source.blob);
 			pair.media.src = pair.url;
-			pair.overlap = await smartOverlap(outgoing, current, source.blob, next, request.signal).catch(
-				() => null
-			);
+			pair.overlap = await smartOverlap(
+				outgoing,
+				current,
+				source.blob,
+				next,
+				request.signal,
+				maxOverlap
+			).catch(() => null);
 		} catch {
 			pair.overlap = null;
 		}
@@ -333,13 +344,14 @@ export function browserPlayer(onbuffer?: (state: PlayerState) => void): Playback
 		const position = audio.currentTime || 0;
 		const duration = Number.isFinite(audio.duration) ? audio.duration : (current?.duration ?? 0);
 		const left = duration - position;
+		const prepareWindow = Math.max(defaultFades.smartMaxMs, fades.smartMaxMs) / 500;
 		if (
 			!prepared &&
 			current &&
 			next &&
 			sourceBlob &&
 			duration > 0 &&
-			left <= maxOverlap * 2 &&
+			left <= prepareWindow &&
 			!audio.paused &&
 			!audio.ended &&
 			!blockAdvance
@@ -383,17 +395,17 @@ export function browserPlayer(onbuffer?: (state: PlayerState) => void): Playback
 				});
 			}
 			if (pair.mixStart !== undefined && !pair.media.paused) {
-				const progress = Math.max(
-					0,
-					Math.min(1, (position - pair.mixStart) / Math.max(0.001, duration - pair.mixStart))
+				const incoming = smartFadeGain(
+					(position - pair.mixStart) / Math.max(0.001, duration - pair.mixStart)
 				);
-				gain *= Math.cos(Math.PI * 0.5 * progress);
-				pair.media.volume = Math.sin(Math.PI * 0.5 * progress);
+				gain *= 1 - incoming;
+				pair.media.volume = playbackVolume * incoming;
 			}
 		}
-		if (audio.volume !== gain) audio.volume = gain;
+		const level = playbackVolume * gain;
+		if (audio.volume !== level) audio.volume = level;
 		if (audio.paused || audio.ended || !sourceBlob || duration <= 0) return;
-		const endWindow = next ? maxOverlap * 2 : fadeOut * scale;
+		const endWindow = next ? prepareWindow : fadeOut * scale;
 		if (position < fadeIn * scale || (endWindow && left <= endWindow)) {
 			fadeTimer = setTimeout(fadeVolume, 50);
 		} else if (endWindow) {
@@ -465,14 +477,18 @@ export function browserPlayer(onbuffer?: (state: PlayerState) => void): Playback
 		objectUrl = undefined;
 	}
 
-	function snapshot(): PlayerState {
+	function snapshot(includeOrder = false): PlayerState {
 		checkSleep();
 		const duration = Number.isFinite(audio.duration)
 			? audio.duration
 			: (state.tracks[state.index]?.duration ?? 0);
+		const ranks = includeOrder && original ? new Map(original.map((track, i) => [track, i])) : null;
 		const bufferedEnd = duration * (sourceBlob?.size ? 1 : transferFraction);
 		return {
 			...state,
+			queueServer: serverUrl,
+			queueUser: userId,
+			shuffleOrder: ranks ? state.tracks.map((track) => ranks.get(track) ?? -1) : undefined,
 			shuffled: !!original || !!windowCursor?.browserSmartShuffled,
 			upNext: pendingIndices(),
 			hasPreviousQueue: !!previous,
@@ -696,6 +712,16 @@ export function browserPlayer(onbuffer?: (state: PlayerState) => void): Playback
 	}
 	attach(audio);
 	return {
+		async playbackVolume(options) {
+			if (options.volume !== undefined) {
+				if (!Number.isFinite(options.volume) || options.volume < 0 || options.volume > 1)
+					throw new Error('Choose a valid playback volume.');
+				playbackVolume = options.volume;
+				localStorage.setItem(volumeKey, String(playbackVolume));
+				fadeVolume();
+			}
+			return { volume: playbackVolume, adjustable: true };
+		},
 		async autoplaySetting(options) {
 			const key = preferenceKey(options.serverUrl, options.userId);
 			if (options.enabled !== undefined) {
@@ -707,8 +733,8 @@ export function browserPlayer(onbuffer?: (state: PlayerState) => void): Playback
 			}
 			return { enabled: localStorage.getItem(key) === 'true' };
 		},
-		async getState() {
-			return snapshot();
+		async getState(options?: { knownQueue?: string }) {
+			return snapshot(!options?.knownQueue);
 		},
 		async setQueue(options) {
 			if (options.placement && state.tracks.length) {
@@ -756,6 +782,15 @@ export function browserPlayer(onbuffer?: (state: PlayerState) => void): Playback
 			token = options.token;
 			if (!same) autoplay = localStorage.getItem(preferenceKey()) === 'true';
 			state.tracks = options.tracks.map((t) => ({ ...t }));
+			if (options.savedOrder) {
+				const restored = new Array<PlayerTrack>(state.tracks.length);
+				options.savedOrder.forEach((rank, i) => {
+					restored[rank] = state.tracks[i];
+				});
+				original = restored;
+			}
+			if (options.savedUpNext) upNext = new Set(options.savedUpNext.map((i) => state.tracks[i]));
+			if (options.savedRepeat) state.repeat = options.savedRepeat;
 			if (options.placement === 'next' || options.placement === 'upNext')
 				upNext = new Set(state.tracks.slice(options.index + 1));
 			history = [];

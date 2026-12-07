@@ -6,11 +6,13 @@
 	import Cover from './Cover.svelte';
 	let {
 		session,
+		active = true,
 		shelf,
 		onopen,
 		onartist
 	}: {
 		session: Session;
+		active?: boolean;
 		shelf: Shelf;
 		onopen: (a: Album) => void;
 		onartist: (a: DiscoverArtistRef) => void;
@@ -18,7 +20,7 @@
 </script>
 
 {#if shelf.title}<h2>{shelf.title}</h2>{/if}
-{#if shelf.albums.length}<Albums {session} albums={shelf.albums} {onopen} />{/if}
+{#if shelf.albums.length}<Albums {session} {active} albums={shelf.albums} {onopen} />{/if}
 {#each shelf.artists as artist (artist.target?.id || artist.name)}
 	{@const target = artist.target}
 	{#if target}<button class="artist" onclick={() => onartist(target)}

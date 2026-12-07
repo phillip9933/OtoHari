@@ -1,4 +1,5 @@
 <script lang="ts">
+	import CatalogSample from './CatalogSample.svelte';
 	import { tr, uiText } from '../i18n';
 	import { Tags, EllipsisVertical } from '@lucide/svelte';
 	import type { Session } from '../connection';
@@ -20,6 +21,7 @@
 		layout,
 		columns,
 		albumGallery = false,
+		showArtistDetails = false,
 		numbered = false,
 		label,
 		compact = false,
@@ -29,6 +31,7 @@
 		localOnly = false,
 		cacheOnly = localOnly,
 		showOnlineOnly = false,
+		canSelect,
 		open,
 		endAction,
 		menu
@@ -39,6 +42,7 @@
 		layout: 'list' | 'grid';
 		columns: number;
 		albumGallery?: boolean;
+		showArtistDetails?: boolean;
 		numbered?: boolean;
 		label?: string;
 		compact?: boolean;
@@ -48,6 +52,7 @@
 		localOnly?: boolean;
 		cacheOnly?: boolean;
 		showOnlineOnly?: boolean;
+		canSelect?: (item: BrowseItem) => boolean;
 		open?: (item: BrowseItem, index: number) => void;
 		endAction?: Snippet<[number]>;
 		menu?: (item: BrowseItem) => void;
@@ -220,6 +225,9 @@
 		{#each mounted as { item, index } (item.id)}
 			{@const origins = status?.get(item.id) ?? []}
 			{@const badgeId = view + '-offline-' + index}
+			{@const artistDescription = category === 'Artists' && showArtistDetails && item.subtitle
+				? view + '-artist-' + index
+				: undefined}
 			{@const moreLabel = tr(
 				'More options for ' + item.title,
 				'「' + item.title + '」のその他の操作'
@@ -262,7 +270,9 @@
 					{/if}
 					<span class="meta"
 						><strong>{item.title}</strong
-						>{#if item.subtitle && !(category === 'Artists' && layout === 'grid')}<small
+						>{#if item.subtitle && (artistDescription || category !== 'Artists' || layout !== 'grid')}<small
+								id={artistDescription}
+								class:artist-description={!!artistDescription}
 								>{item.subtitle}</small
 							>{/if}</span
 					>
@@ -277,14 +287,16 @@
 							: albumGallery
 								? undefined
 								: item.title}
-						aria-describedby={origins.length ? badgeId : undefined}
+						aria-describedby={[artistDescription, origins.length ? badgeId : undefined].filter(Boolean).join(' ') || undefined}
 						onclick={() => open?.(item, index)}
-						use:selectable={browseChoice(session, item)}
+						use:selectable={canSelect?.(item) === false ? undefined : browseChoice(session, item)}
 						>{@render face()}
 					</button>{:else}<div class="item">{@render face()}</div>{/if}
 				{#if endAction}<div class="more recording-action">
 						{@render endAction(index)}
-					</div>{:else if item.track}
+					</div>{:else if item.album && !item.album.localId && !item.album.inLibrary && item.album.artist}
+					<div class="more"><CatalogSample {session} {active} compact album={item.album}/></div>
+				{:else if item.track}
 					<span class="more"
 						><TrackActions
 							{session}
@@ -298,7 +310,7 @@
 							favorite={item.track.favorite}
 						/></span
 					>
-				{:else if menu && (category === 'Genres' || category === 'Playlists' || layout === 'list')}
+				{:else if menu && (category === 'Artists' || category === 'Genres' || category === 'Playlists' || layout === 'list')}
 					<button class="more icon" aria-label={moreLabel} onclick={() => menu?.(item)}
 						><EllipsisVertical size={18} /></button
 					>
@@ -416,6 +428,14 @@
 		font-weight: 500;
 		line-height: 1.3;
 	}
+	.grid .artist-description {
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
 	.meta small {
 		color: var(--muted);
 		font-size: 0.86rem;
@@ -472,6 +492,16 @@
 		border-radius: 50%;
 		color: var(--text);
 		background: var(--surface);
+	}
+	.grid .artist .more {
+		inset-block: 0 auto;
+		inset-inline-end: 0;
+	}
+	@container browse-cell (width < 4.5rem) {
+		.grid .artist .more {
+			position: static;
+			margin-inline: auto;
+		}
 	}
 	.grid .offline {
 		position: absolute;

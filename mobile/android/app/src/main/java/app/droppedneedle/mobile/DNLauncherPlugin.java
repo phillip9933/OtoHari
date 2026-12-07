@@ -1,5 +1,7 @@
 package app.droppedneedle.mobile;
 
+import android.view.WindowManager;
+
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -13,6 +15,14 @@ public class DNLauncherPlugin extends Plugin {
         okhttp3.HttpUrl server = okhttp3.HttpUrl.parse(call.getString("serverUrl", ""));
         if (owner != null && owner.server.equals(server) && owner.userId.equals(call.getString("userId"))) return owner;
         return null;
+    }
+    @PluginMethod public void setPlayerScreenOn(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            int flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
+            if (Boolean.TRUE.equals(call.getBoolean("enabled"))) getActivity().getWindow().addFlags(flag);
+            else getActivity().getWindow().clearFlags(flag);
+            call.resolve();
+        });
     }
     @PluginMethod public void takeSharedSong(PluginCall call) {
         getActivity().runOnUiThread(() -> {

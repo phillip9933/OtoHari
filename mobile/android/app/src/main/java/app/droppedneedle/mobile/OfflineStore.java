@@ -55,7 +55,7 @@ final class OfflineStore {
         if (userId == null || userId.isEmpty())
             return null;
         HttpUrl url = HttpUrl.parse(server);
-        if (url == null || !url.isHttps() || !url.username().isEmpty() || !url.password().isEmpty()
+        if (url == null || !url.username().isEmpty() || !url.password().isEmpty()
                 || url.query() != null || url.fragment() != null)
             throw new IllegalArgumentException("Invalid DN server.");
         return new OfflineStore(context, url, userId);
@@ -96,7 +96,7 @@ final class OfflineStore {
     @Nullable
     String trackId(String raw) {
         HttpUrl url = HttpUrl.parse(raw);
-        if (url == null || !url.isHttps() || !url.host().equals(base.host()) || url.port() != base.port()
+        if (url == null || !url.scheme().equals(base.scheme()) || !url.host().equals(base.host()) || url.port() != base.port()
                 || !url.username().isEmpty() || !url.password().isEmpty() || !url.encodedPath().startsWith(prefix))
             return null;
         String id = url.pathSegments().get(url.pathSize() - 1);
@@ -401,6 +401,8 @@ final class OfflineStore {
     }
     @Nullable
     File playable(String streamUrl) { return savedFile(streamUrl, true); }
+
+    boolean hasSavedAudio(String streamUrl) { return savedFile(streamUrl, false) != null; }
 
     String playbackOrigin(String streamUrl, File opened) {
         synchronized (LOCK) {

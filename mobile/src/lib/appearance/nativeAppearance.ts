@@ -1,7 +1,7 @@
 import { registerPlugin } from '@capacitor/core';
-import type { LanguageChoice } from '../i18n';
+import type { AppLanguage, LanguageChoice } from '../i18n';
 
-export type AndroidLanguage = { choice: LanguageChoice; effective: 'en' | 'ja' };
+export type AndroidLanguage = { choice: LanguageChoice; effective: AppLanguage };
 export const androidAppearance = registerPlugin<{
 	setBackground(options: { color: string }): Promise<void>;
 	getLanguage(): Promise<AndroidLanguage>;

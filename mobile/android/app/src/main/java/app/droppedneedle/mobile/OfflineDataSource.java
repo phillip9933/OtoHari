@@ -62,14 +62,14 @@ final class OfflineDataSource implements DataSource {
     public long open(DataSpec spec) throws IOException {
         String url = spec.uri.toString();
         OfflineStore store = library == null ? null : library.store();
-        File file = store == null ? null : store.playable(url);
+        File file = store == null || timeline.audioRetry ? null : store.playable(url);
         if (file == null && store != null && store.offlineOnly()) {
             throw new IOException("This song is not stored on this device.");
         }
         long base = timeline.base(spec.position);
         long startMs = timeline.startMs(spec.position);
         Uri representation = spec.uri;
-        if (file == null && selection != null) representation = selection.forRequest(spec.uri);
+        if (file == null && selection != null && !timeline.audioRetry) representation = selection.forRequest(spec.uri);
         if (originalFallback) representation = ConversionSource.original(representation);
         Uri uri = file != null ? Uri.fromFile(file)
                 : (startMs > 0 && !originalFallback ? ConversionSource.streamAt(representation, startMs) : representation);
@@ -77,23 +77,33 @@ final class OfflineDataSource implements DataSource {
         try {
             expected = openSource(file == null ? online.createDataSource() : new FileDataSource(), physical);
         } catch (HttpDataSource.InvalidResponseCodeException denied) {
-            if (denied.responseCode != 409 || !ConversionSource.requested(uri)) throw denied;
+            if (timeline.audioRetry || denied.responseCode != 409 || !ConversionSource.requested(uri)) throw denied;
             source.close();
             representation = ConversionSource.original(spec.uri);
             expected = openSource(online.createDataSource(), physical.withUri(representation));
             originalFallback = true;
         }
+        if (timeline.audioRetry && !ConversionSource.converted(source.getResponseHeaders())) {
+            throw androidx.media3.common.ParserException.createForUnsupportedContainerFeature(
+                    "DroppedNeedle did not convert the audio.");
+        }
         opened = new ConversionSource.OpenedAudio(file);
         timeline.opened = opened;
-        if (file == null && selection != null) selection.opened(representation);
-        if (file == null) timeline.delivery = StreamProfiles.networkDelivery(selection, representation, header("Accept-Ranges"), originalFallback);
+        if (file == null && selection != null && !timeline.audioRetry) selection.opened(representation);
+        if (timeline.audioRetry) {
+            JSObject delivery = StreamProfiles.networkDelivery(null, representation, header("Accept-Ranges"), false);
+            delivery.put("requestedFormat", representation.getQueryParameter("format"));
+            String rate = representation.getQueryParameter("max_bitrate");
+            if (rate != null) delivery.put("requestedRate", Integer.parseInt(rate));
+            timeline.delivery = delivery;
+        } else if (file == null) timeline.delivery = StreamProfiles.networkDelivery(selection, representation, header("Accept-Ranges"), originalFallback);
         else {
             JSObject delivery = new JSObject();
             delivery.put("source", store.playbackOrigin(url, file));
             timeline.delivery = delivery;
         }
         read = 0;
-        if (file == null && store != null && store.cacheEnabled() && spec.position == 0
+        if (!timeline.audioRetry && file == null && store != null && store.cacheEnabled() && spec.position == 0
                 && spec.uri.getQueryParameter("start_seconds") == null && spec.length == C.LENGTH_UNSET
                 && OfflineStore.isAudio(header("Content-Type"))) {
             // A range response is complete only if it covers the whole resource from byte zero.

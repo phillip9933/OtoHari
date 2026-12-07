@@ -1,4 +1,5 @@
 import { get, writable } from 'svelte/store';
+import { playBuild } from '../distribution';
 import { tick } from 'svelte';
 import type { Session } from '../connection';
 import {
@@ -23,13 +24,14 @@ export const libraryDestinations = [
 	{ id: 'tracks', label: 'Tracks', icon: Music2 },
 	{ id: 'genres', label: 'Genres', icon: Tags }
 ] as const;
-export const shortcuts = [
+const allShortcuts = [
 	{ id: 'home', label: 'Home', icon: House },
 	{ id: 'library', label: 'Library', icon: LibraryBig },
 	{ id: 'search', label: 'Search', icon: Search },
 	{ id: 'discover', label: 'Discover', icon: Compass },
 	{ id: 'requests', label: 'Requests', icon: ListChecks }
 ] as const;
+export const shortcuts = allShortcuts.filter((item) => !playBuild || item.id !== 'requests');
 export const destinations = [
 	...shortcuts,
 	...libraryDestinations,
@@ -123,6 +125,7 @@ export type InterfacePreferences = {
 	bar: 'docked' | 'floating';
 	tabs: Destination[];
 	motion: 'off' | 'quick' | 'gentle';
+	keepScreenOn: boolean;
 };
 const key = 'dn.mobile.interface.v2';
 const legacyKey = 'dn.mobile.interface.v1';
@@ -130,8 +133,9 @@ export const defaultInterface: InterfacePreferences = {
 	surface: 'solid',
 	blur: 14,
 	bar: 'docked',
-	tabs: ['home', 'library', 'search', 'discover', 'requests'],
-	motion: 'quick'
+	tabs: playBuild ? ['home', 'library', 'search', 'discover'] : ['home', 'library', 'search', 'discover', 'requests'],
+	motion: 'quick',
+	keepScreenOn: false
 };
 function normalize(value: Partial<InterfacePreferences> | null): InterfacePreferences {
 	const valid = (id: unknown): id is Destination => destinations.some((d) => d.id === id);
@@ -145,7 +149,8 @@ function normalize(value: Partial<InterfacePreferences> | null): InterfacePrefer
 		tabs: Array.isArray(value?.tabs)
 			? [...new Set(value.tabs.filter(valid))].slice(0, maxTabs)
 			: [...defaultInterface.tabs],
-		motion: value?.motion === 'off' || value?.motion === 'gentle' ? value.motion : 'quick'
+		motion: value?.motion === 'off' || value?.motion === 'gentle' ? value.motion : 'quick',
+		keepScreenOn: value?.keepScreenOn === true
 	};
 }
 function restore() {

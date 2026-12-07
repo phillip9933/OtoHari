@@ -1,7 +1,15 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
+	import { playBuild } from '../distribution';
 	import { Capacitor } from '@capacitor/core';
-	import { uiText, tr, languageChoice, setLanguage, type LanguageChoice } from '../i18n';
+	import {
+		uiText,
+		tr,
+		languageChoice,
+		languageOptions,
+		setLanguage,
+		type LanguageChoice
+	} from '../i18n';
 	import InlineChoice from '../controls/InlineChoice.svelte';
 	import { findSettings, pageTitles, type SettingsPage as Page } from './settingsSearch';
 	import InterfaceSettings from './InterfaceSettings.svelte';
@@ -12,7 +20,6 @@
 	import { nativeOffline, offlineSupported, preferredOffline } from '../offline/media';
 	import PlaybackSettings from '../player/PlaybackSettings.svelte';
 	import QueueSettings from '../player/QueueSettings.svelte';
-	import LinkedPlayers from '../../../../frontend/src/lib/features/player/components/LinkedPlayers.svelte';
 	import SoundSettings from '../player/SoundSettings.svelte';
 	import FadeSettings from '../player/FadeSettings.svelte';
 	import DeviceDiagnostics from '../offline/DeviceDiagnostics.svelte';
@@ -22,6 +29,7 @@
 	import {
 		ChevronLeft,
 		ChevronRight,
+		ExternalLink,
 		House,
 		LibraryBig,
 		Compass,
@@ -39,7 +47,7 @@
 		Music2
 	} from '@lucide/svelte';
 	import type { components } from '../../../../frontend/src/lib/api/v3/openapi';
-	import { getJson, type Session } from '../connection';
+	import { getJson, isHttpServer, type Session } from '../connection';
 	import { errorMessage, path } from '../catalog/catalog';
 	import BoardSettings from '../boards/BoardSettings.svelte';
 	import ThemeSettings from './ThemeSettings.svelte';
@@ -48,8 +56,15 @@
 	import ReleaseSettings from './ReleaseSettings.svelte';
 	import WebTools from './WebTools.svelte';
 	import Statistics from './Statistics.svelte';
-	import ServerSections from './ServerSections.svelte';
 	import pkg from '../../../package.json';
+	import playPrivacy from '../../../PRIVACY-PLAY.md?raw';
+	const playPrivacyUrl = 'https://github.com/phillip9933/OtoHari/blob/main/mobile/PRIVACY-PLAY.md';
+	const playPrivacyParagraphs = playBuild
+		? playPrivacy
+				.trim()
+				.split(/\n\s*\n/)
+				.slice(1)
+		: [];
 	let {
 		session,
 		onnavigate,
@@ -91,14 +106,18 @@
 		}
 	}
 	const matches = $derived(
-		findSettings(query, {
-			signedIn: !!session,
-			account: !!session?.userId,
-			admin,
-			android,
-			ios: Capacitor.getPlatform() === 'ios',
-			offline: offlineSupported
-		})
+		findSettings(
+			query,
+			{
+				signedIn: !!session,
+				account: !!session?.userId,
+				admin,
+				android,
+				ios: Capacitor.getPlatform() === 'ios',
+				offline: offlineSupported
+			},
+			uiText
+		)
 	);
 	const title = $derived(page === 'menu' ? 'Settings' : pageTitles[page]);
 	async function readRole() {
@@ -188,7 +207,7 @@
 			focus(offset);
 			return true;
 		}
-		if (page === 'player') {
+		if (page === 'player' && initial === 'player') {
 			onplayerlayoutclose();
 			return true;
 		}
@@ -213,7 +232,7 @@
 	onMount(() => {
 		if (initial !== 'menu') page = initial;
 		void readRole();
-		if (android) {
+		if (android && !playBuild) {
 			updateFeed = watchAndroidUpdates(
 				(state) => {
 					updateState = state;
@@ -233,6 +252,18 @@
 	<svelte:element this={session ? 'h3' : 'h2'} class="settings-group-heading"
 		>{uiText(label)}</svelte:element
 	>
+{/snippet}
+
+{#snippet accountDeletionLink()}
+	<a
+		class="settings-entry"
+		href={playPrivacyUrl + '#request-account-deletion'}
+		target="_blank"
+		rel="noopener noreferrer"
+	>
+		<UserRound size={19} /><span>{tr('Request account deletion', 'アカウントの削除を依頼')}</span
+		><ExternalLink size={16} />
+	</a>
 {/snippet}
 
 {#snippet link(id: Exclude<Page, 'menu'>, Icon: typeof House)}
@@ -327,12 +358,11 @@
 					{@render groupHeading('Playback')}
 					<div class="settings-list" data-surface="panel">
 						{@render link('playback', Music2)}
+						{#if supportsPlayerPreferences}{@render link('queue', ListMusic)}{/if}
 						{@render link('fades', SlidersHorizontal)}
 						{#if supportsPlayerPreferences}{@render link('sound', Volume2)}{/if}
 						<Outputs settingsEntry />
-						{#if session.userId && supportsPlayerPreferences}{@render link('handoff', Disc3)}{/if}
 					</div>
-					{#if supportsPlayerPreferences}<QueueSettings {session} />{/if}
 					{#if offlineSupported}
 						{@render groupHeading('Downloads & storage')}
 						<div class="settings-list" data-surface="panel">
@@ -346,11 +376,17 @@
 					{@render groupHeading('Account')}
 					<div class="settings-list" data-surface="panel">
 						{@render link('account', UserRound)}
-						{@render link('content', SlidersHorizontal)}
+						{#if playBuild}{@render accountDeletionLink()}{/if}
 						{#if nativeOffline && session.userId}{@render link('history', ListMusic)}{/if}
 					</div>
 					<div class="session-info">
-						<div><small>{uiText('Connected server')}</small><span>{session.serverUrl}</span></div>
+						<div>
+							<small>{uiText('Connected server')}</small>
+							<span>{session.serverUrl}</span>
+							{#if isHttpServer(session.serverUrl)}
+								<small>{tr('Unencrypted HTTP connection', '暗号化されていないHTTP接続')}</small>
+							{/if}
+						</div>
 						<button id="account-sign-out" class="secondary" disabled={busy} onclick={signOut}
 							>{uiText('Sign out')}</button
 						>
@@ -359,7 +395,7 @@
 				{@render groupHeading('App')}
 				<div class="settings-list" data-surface="panel">
 					{@render link('language', Globe)}
-					{#if android}{@render link('updates', Download)}{/if}
+					{#if android && !playBuild}{@render link('updates', Download)}{/if}
 					{#if session && nativeOffline && session.userId}{@render link(
 							'troubleshooting',
 							Activity
@@ -390,10 +426,10 @@
 								value={$languageChoice}
 								onchange={(e) => void chooseLanguage(e.currentTarget.value as LanguageChoice)}
 							>
-								<option value="system">{tr('Device language', '端末の言語に合わせる')}</option
-								><option value="en" lang="en">English</option><option value="ja" lang="ja"
-									>日本語</option
-								>
+								<option value="system">{tr('Device language', '端末の言語に合わせる')}</option>
+								{#each languageOptions as [code, name] (code)}
+									<option value={code} lang={code}>{name}</option>
+								{/each}
 							</select></InlineChoice
 						>
 					</label>
@@ -413,17 +449,18 @@
 						{session}
 					/>
 				{:else if page === 'playback' && session}<PlaybackSettings {session} />
+				{:else if page === 'queue' && session && supportsPlayerPreferences}<QueueSettings
+						{session}
+					/>
 				{:else if page === 'fades' && session}<FadeSettings />
 				{:else if page === 'sound' && session && supportsPlayerPreferences}<SoundSettings />
-				{:else if page === 'handoff' && session}<LinkedPlayers />
 				{:else if page === 'themes'}<ThemeSettings {session} />
-				{:else if page === 'updates' && android}<UpdateSettings
+				{:else if page === 'updates' && android && !playBuild}<UpdateSettings
 						snapshot={updateState}
 						readError={updateError}
 						onrefresh={() => updateFeed?.refresh()}
 					/>
 				{:else if page === 'account' && session}<Account {session} />
-				{:else if page === 'content' && session}<ServerSections {session} {admin} />
 				{:else if page === 'tools' && session}<WebTools {session} {admin} />
 				{:else if session && (page === 'stats' || (page === 'diagnostics' && admin))}<Statistics
 						{session}
@@ -436,6 +473,24 @@
 					/>
 				{:else if page === 'about'}
 					<p>{uiText('OtoHari is an unofficial music player for DroppedNeedle.')}</p>
+					{#if playBuild}
+						{@render accountDeletionLink()}
+						<details>
+							<summary>{tr('Privacy policy', 'プライバシーポリシー')}</summary>
+							<p>
+								<a href={playPrivacyUrl} target="_blank" rel="noopener noreferrer"
+									>{tr(
+										'Read the privacy policy online',
+										'プライバシーポリシーをオンラインで読む'
+									)}</a
+								>
+							</p>
+							{#each playPrivacyParagraphs as paragraph (paragraph)}
+								{#if paragraph.startsWith('## ')}<h3>{paragraph.slice(3)}</h3>
+								{:else}<p>{paragraph}</p>{/if}
+							{/each}
+						</details>
+					{/if}
 					<dl class="settings-facts" data-surface="panel">
 						<div>
 							<dt>{uiText('OtoHari version')}</dt>

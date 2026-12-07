@@ -1,10 +1,18 @@
 <script lang="ts">
+	import { accountTheme } from '../appearance/accountTheme';
+	import { albumFlames } from './albumFlames.svelte';
+	import { albumRatings } from './albumRatings.svelte';
+	import TrackFlameLegend from './TrackFlameLegend.svelte';
+	import TrackFlame from './TrackFlame.svelte';
+	import AlbumSamples from './AlbumSamples.svelte';
+	import CatalogSample from './CatalogSample.svelte';
 	import { tr, uiText } from '../i18n';
 	import InlineChoice from '../controls/InlineChoice.svelte';
 	import WebDetail from './WebDetail.svelte';
 	import { onMount } from 'svelte';
-	import { ArrowDown, ArrowUp, Check, CloudDownload, Filter, Play, Shuffle } from '@lucide/svelte';
+	import { ArrowDown, ArrowUp, Check, CloudDownload, Filter, Play, Shuffle, Star } from '@lucide/svelte';
 	import { shuffled } from '../player/shuffle';
+	import { albumCopies, type CopyPicker } from './albumCopies';
 	import type { Session } from '../connection';
 	import type { PlayerTrack } from '../player';
 	import {
@@ -22,6 +30,7 @@
 	import HomePinButton from './HomePinButton.svelte';
 	import { albumPin } from './homePins';
 	import RequestSong from './RequestSong.svelte';
+	import { playBuild } from '../distribution';
 	import TrackActions from './TrackActions.svelte';
 	import Favorite from './Favorite.svelte';
 	import AlbumHero from './AlbumHero.svelte';
@@ -30,13 +39,15 @@
 	import { trackChoice } from './librarySelection.svelte';
 	import { detailInventory } from './detailInventory.svelte';
 	import DetailAvailability from './DetailAvailability.svelte';
-	import { matchesAvailability, type Availability } from '../offline/library';
+	import AppliedFilters from './AppliedFilters.svelte';
+	import { availabilityLabels, matchesAvailability, type Availability } from '../offline/library';
 	import { offlineSupported } from '../offline/media';
 	let {
 		album,
 		session,
 		onplay,
 		onback,
+		oncopy,
 		onrequests,
 		foreground = true,
 		backLabel = 'Back'
@@ -45,6 +56,7 @@
 		session: Session;
 		onplay: OnPlay;
 		onback: () => void;
+		oncopy: (album: Album) => void;
 		onrequests: () => void;
 		backLabel?: string;
 		foreground?: boolean;
@@ -64,11 +76,44 @@
 	let listed = $state<Awaited<ReturnType<typeof editionTracks>> | null>(null),
 		listError = $state(''),
 		listBusy = $state(false);
+	const flameMode = $derived(
+		$accountTheme?.session.userId === session.userId &&
+		$accountTheme?.session.serverUrl === session.serverUrl
+			? $accountTheme?.appearance?.track_popularity_flames
+			: undefined
+	);
+	const libraryFlames = albumFlames(
+		() => session,
+		() => tracks.map((track) => track.recordingMbid),
+		() => flameMode,
+		() => foreground && !busy && !error
+	);
+	const editionFlames = albumFlames(
+		() => session,
+		() => listed?.tracks.map((track) => track.recording_id) ?? [],
+		() => flameMode,
+		() => foreground && !listBusy && (!tracks.length || showEditions)
+	);
 	let active = true;
+	let read: AbortController | undefined;
+	let copies = $state.raw<CopyPicker>();
 	const device = detailInventory(
 		() => session,
 		() => foreground && !!tracks.length
 	);
+	const ratingPreference = 'dn.mobile.album.show-ratings';
+	let showRatings = $state(localStorage.getItem(ratingPreference) === 'true');
+	const trackIds = $derived(tracks.map((track) => track.id));
+	const ratingFor = albumRatings(
+		() => session,
+		() => trackIds,
+		() => showRatings && foreground && !busy && !error,
+		device
+	);
+	function toggleRatings() {
+		showRatings = !showRatings;
+		localStorage.setItem(ratingPreference, String(showRatings));
+	}
 	let availability = $state<Availability>('all');
 	let filterOpen = $state(false),
 		descending = $state(false),
@@ -129,20 +174,39 @@
 			if (active) loadingEditions = false;
 		}
 	}
-	async function load() {
-		busy = true;
-		error = '';
+	async function readCopies(found: PlayerTrack[], signal: AbortSignal) {
 		try {
-			const found = await albumTracks(session, album);
-			if (!active) return;
-			tracks = found;
-			if (!tracks.length && !album.requested && !album.imported) await loadChoices();
-		} catch (e) {
-			if (active) error = errorMessage(e);
-		} finally {
-			if (active) busy = false;
+			const result = await albumCopies(session, album, found, signal);
+			if (!signal.aborted) copies = result;
+		} catch {
+			// Optional copy metadata must not prevent playback or the edition picker.
 		}
 	}
+	async function load() {
+		read?.abort();
+		const request = new AbortController();
+		read = request;
+		busy = true;
+		error = '';
+		copies = undefined;
+		try {
+			const found = await albumTracks(session, album, request.signal);
+			if (request.signal.aborted) return;
+			tracks = found;
+			if (found.length) {
+				void readCopies(found, request.signal);
+			} else {
+				await readCopies(found, request.signal);
+				if (!request.signal.aborted && !copies && !album.imported)
+					await loadChoices();
+			}
+		} catch (e) {
+			if (!request.signal.aborted) error = errorMessage(e);
+		} finally {
+			if (!request.signal.aborted) busy = false;
+		}
+	}
+
 	async function submit() {
 		if (sending || receipt || busy) return;
 		sending = true;
@@ -160,10 +224,11 @@
 		void load();
 		return () => {
 			active = false;
+			read?.abort();
 		};
 	});
 	$effect(() => {
-		const id = selected,
+		const id = selected || (!tracks.length ? choices[0]?.release_mbid : undefined),
 			group = album.group,
 			account = session;
 		listed = null;
@@ -278,6 +343,26 @@
 			</button>
 		{/if}
 	{/snippet}
+	{#if copies}
+		{@const picker = copies}
+		<label class="library-copy">
+			{tr('Library copy', 'ライブラリのコピー')}
+			<InlineChoice selected={picker.current}>
+				<select
+					value={picker.current}
+					onchange={(event) => {
+						const next = picker.items.find((copy) => copy.id === event.currentTarget.value);
+						if (next) oncopy(next.album);
+					}}
+				>
+					<option value={picker.current}>{picker.label}</option>
+					{#each picker.items as copy (copy.id)}
+						<option value={copy.id}>{copy.label}</option>
+					{/each}
+				</select>
+			</InlineChoice>
+		</label>
+	{/if}
 	{#if error}<p role="alert">{error}</p>
 		<button class="secondary" onclick={load}>{uiText('Try again')}</button>
 	{:else if busy}<p role="status">{uiText('Loading album…')}</p>
@@ -296,6 +381,17 @@
 					/>{/if}
 			</button>
 			<span>{shown.length.toLocaleString()} {uiText(shown.length === 1 ? 'track' : 'tracks')}</span>
+			<button
+				class="rating-toggle"
+				class:active={showRatings}
+				aria-pressed={showRatings}
+				aria-label={tr('Show track ratings', '曲の評価を表示')}
+				title={tr('Show track ratings', '曲の評価を表示')}
+				onclick={toggleRatings}
+			>
+				<Star size={17} fill={showRatings ? 'currentColor' : 'none'} aria-hidden="true" />
+				<span>{tr('Ratings', '評価')}</span>
+			</button>
 			{#if offlineSupported && session.userId}<button
 					class="filter"
 					aria-expanded={filterOpen}
@@ -304,6 +400,10 @@
 					onclick={() => (filterOpen = !filterOpen)}><Filter size={17} /></button
 				>{/if}
 		</div>
+		{#if libraryFlames.tiers}<TrackFlameLegend mode={flameMode} />{/if}
+		<AppliedFilters
+			labels={availability === 'all' ? [] : [uiText(availabilityLabels[availability])]}
+		/>
 		{#if filterOpen}
 			<DetailAvailability
 				source={device}
@@ -325,9 +425,11 @@
 			<TrackList
 				{session}
 				tracks={shown}
+				popularity={libraryFlames.tiers}
 				positions={ordered.map((r) => r.track.trackNumber || r.position)}
 				showDiscs={multipleDiscs}
 				{device}
+				ratingFor={showRatings ? ratingFor : undefined}
 				{onplay}
 				albumSheet
 			/>
@@ -335,14 +437,21 @@
 		{#if !shown.length && device.inventory}<p>
 				{uiText('No tracks match this availability.')}
 			</p>{/if}
+	{:else if copies}
+		<p>
+			{tr(
+				'This copy has no playable tracks. Choose another library copy above.',
+				'このコピーには再生できる曲がありません。上の一覧から別のコピーを選んでください。'
+			)}
+		</p>
 	{:else if album.imported}
 		<p>{uiText('This requested copy has no playable files in the library.')}</p>
 		<button class="secondary" onclick={load}>{uiText('Refresh album')}</button>
-	{:else if receipt || album.requested}
+	{:else if !playBuild && (receipt || album.requested)}
 		<p role="status">{receipt || uiText('This album has been requested.')}</p>
 		<button class="primary" onclick={onrequests}>{uiText('View requests')}</button>
-	{:else if !album.group}<p>{uiText('This album has no playable tracks.')}</p>{/if}
-	{#if album.group && ((showEditions && tracks.length > 0) || (!busy && !error && !tracks.length && !album.imported && !album.requested && !receipt))}
+	{:else if playBuild || !album.group}<p>{uiText('This album has no playable tracks.')}</p>{/if}
+	{#if album.group && ((showEditions && tracks.length > 0) || (!busy && !error && !tracks.length && !copies && !album.imported))}
 		{#if editionsError}<p role="alert">{uiText('Editions could not be loaded.')} {editionsError}</p>
 			<button class="secondary" disabled={loadingEditions || sending} onclick={loadChoices}
 				>{uiText('Reload editions')}</button
@@ -358,7 +467,7 @@
 				</select></InlineChoice
 			>
 		</label>
-		{#if !tracks.length}<button
+		{#if !tracks.length && !album.requested && !receipt && !playBuild}<button
 				class="primary"
 				disabled={sending || loadingEditions}
 				onclick={submit}>{sending ? uiText('Requesting…') : uiText('Request album')}</button
@@ -367,11 +476,18 @@
 		{#if listBusy}<p role="status">{uiText('Loading track list…')}</p>
 		{:else if listError}<p role="alert">{listError}</p>
 		{:else if listed?.tracks.length}<h2>{uiText('Tracks')}</h2>
+			{#if editionFlames.tiers}<TrackFlameLegend mode={flameMode} />{/if}
 			<ol>
-				{#each listed.tracks as t (t)}<li>
+				{#each listed.tracks as t (t)}
+					{@const tier = t.recording_id ? editionFlames.tiers?.[t.recording_id.toLowerCase()] : undefined}
+					<li>
 						<span>{t.disc_number > 1 ? t.disc_number + '.' : ''}{t.position}</span>
+						{#if editionFlames.tiers}<TrackFlame {tier} />{/if}
 						{t.title}
-						{#if !tracks.length && t.recording_id}<RequestSong
+						{#if !tracks.some(track => t.recording_id && track.recordingMbid ? track.recordingMbid === t.recording_id : track.title === t.title) && album.artist}
+							<CatalogSample {session} active={foreground} compact song={{ title:t.title, artist:album.artist }} />
+						{/if}
+						{#if !tracks.length && !album.requested && !receipt && !playBuild && t.recording_id}<RequestSong
 								{session}
 								song={{
 									recording_mbid: t.recording_id,
@@ -379,24 +495,35 @@
 									artist_name: album.artist,
 									album_title: album.title,
 									release_group_mbid: album.group,
-									release_mbid: selected,
+									release_mbid: selected || choices[0]?.release_mbid,
 									duration_seconds: t.length == null ? null : Math.round(t.length / 1000)
 								}}
 							/>{/if}
 					</li>{/each}
 			</ol>{/if}
 	{/if}
+	{#if !busy && !error && !tracks.length && !copies && !listBusy && album.artist && !listed?.tracks.length}
+		<AlbumSamples {session} {album} active={foreground}/>
+	{/if}
 </AlbumHero>
 
 <style>
+	.library-copy {
+		display: grid;
+		gap: 0.35rem;
+		margin-block: 0.6rem 1rem;
+	}
+
 	.track-tools {
 		display: flex;
 		align-items: center;
+		flex-wrap: wrap;
 		gap: 0.35rem;
 		min-height: 44px;
 		color: var(--album-secondary);
 	}
 	.order,
+	.rating-toggle,
 	.filter {
 		min-height: 44px;
 		display: inline-flex;
@@ -413,15 +540,18 @@
 		font-size: 0.85rem;
 		font-variant-numeric: tabular-nums;
 	}
+	.rating-toggle,
 	.filter {
 		min-width: 44px;
 	}
+	.rating-toggle.active,
 	.filter.active {
 		color: var(--accent);
 	}
 
 	label {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: 0.45rem;
 		margin-block: 1rem;
 	}
@@ -443,6 +573,7 @@
 	li {
 		padding: 0.65rem 0.1rem;
 		border-bottom: 1px solid var(--line);
+		overflow-wrap: anywhere;
 	}
 	li span {
 		display: inline-block;

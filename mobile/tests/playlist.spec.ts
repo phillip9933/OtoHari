@@ -117,7 +117,7 @@ test('a mixed playlist plays all local entries in saved order, including repeats
 		.getByRole('button', { name: 'Browse Playlists', exact: true })
 		.click({ timeout: 4000 });
 	await page.getByRole('button', { name: 'Night drive', exact: true }).click();
-	await expect(page.getByRole('button', { name: /Across Town/ })).toBeDisabled();
+	await expect(page.getByRole('button', { name: 'Across Town, unavailable in your library', exact: true })).toBeDisabled();
 	await expect(page.getByText('Slow Train', { exact: true })).toBeVisible();
 	await page.getByRole('button', { name: 'Play playlist', exact: true }).click();
 	await expect

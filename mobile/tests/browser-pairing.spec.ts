@@ -3,11 +3,6 @@ import { chooseOption } from './fixtures/inlineChoice';
 import { expect, test, type Page } from '@playwright/test';
 import { touchRange } from './fixtures/touchRange';
 import type { ManualStatus } from '../src/lib/offline/nativeMedia';
-import {
-	readPairing,
-	recipient,
-	sealToken
-} from '../../frontend/src/routes/connect/mobile/handoff';
 
 test.beforeEach(async ({ page }) => {
 	await page.addInitScript(() => {
@@ -16,9 +11,14 @@ test.beforeEach(async ({ page }) => {
 			App: ['getLaunchUrl', 'addListener', 'removeListener'],
 			Browser: ['open'],
 			SecureStorage: ['internalGetItem', 'internalSetItem', 'internalRemoveItem'],
-			CapacitorHttp: ['request', 'get'],
 			DNRead: ['read', 'cancel'],
-			DNLauncher: ['takeSharedSong', 'takePlayerNotification', 'pinPlaylist', 'takePlaylist'],
+			DNLauncher: [
+				'setPlayerScreenOn',
+				'takeSharedSong',
+				'takePlayerNotification',
+				'pinPlaylist',
+				'takePlaylist'
+			],
 			DNOffline: [
 				'snapshot',
 				'options',
@@ -37,12 +37,14 @@ test.beforeEach(async ({ page }) => {
 				'cancelAutomatic'
 			],
 			DNPlayer: [
+				'songTransition',
 				'getState',
 				'command',
 				'restore',
 				'outputState',
 				'googleCast',
 				'findOutputs',
+				'findCastOutputs',
 				'castTo',
 				'stopCasting'
 			]
@@ -75,6 +77,8 @@ test.beforeEach(async ({ page }) => {
 				) => {
 					if (plugin === 'App') {
 						if (method === 'removeListener') listeners.delete(opts.eventName);
+						if (method === 'getLaunchUrl' && sessionStorage.getItem('launch-url'))
+							return { url: sessionStorage.getItem('launch-url') };
 						return undefined;
 					}
 
@@ -194,12 +198,15 @@ test.beforeEach(async ({ page }) => {
 						}
 						return;
 					}
-					if (plugin === 'DNRead') {
+					if (
+						plugin === 'DNRead' &&
+						(method === 'cancel' ||
+							opts.kind === 'artwork' ||
+							opts.kind === 'preview' ||
+							new URL(opts.url).searchParams.get('buckets') === 'tracks')
+					) {
 						if (method === 'cancel') return {};
-						if (
-							opts.kind === 'search' &&
-							new URL(opts.url).searchParams.get('buckets') === 'tracks'
-						)
+						if (opts.kind === 'json' && new URL(opts.url).searchParams.get('buckets') === 'tracks')
 							return {
 								status: 200,
 								type: 'application/json',
@@ -214,6 +221,10 @@ test.beforeEach(async ({ page }) => {
 						return { status: 404, type: 'application/json', data: '{}' };
 					}
 					if (plugin === 'DNLauncher') {
+						if (method === 'setPlayerScreenOn') {
+							sessionStorage.setItem('test-screen-on', String(opts.enabled));
+							return {};
+						}
 						if (method === 'takeSharedSong') {
 							const text = sessionStorage.getItem('shared-song');
 							sessionStorage.removeItem('shared-song');
@@ -243,21 +254,55 @@ test.beforeEach(async ({ page }) => {
 						return;
 					}
 					if (plugin === 'DNPlayer') {
+						if (method === 'songTransition') {
+							if (
+								opts.serverUrl !== 'https://library.example/dn' ||
+								opts.userId !== 'fixture-id' ||
+								opts.trackId !== 'saved'
+							)
+								throw Error('Wrong song or account');
+							if (opts.mode) sessionStorage.setItem('song-fade-rule', JSON.stringify(opts));
+							return JSON.parse(
+								sessionStorage.getItem('song-fade-rule') ??
+									'{"mode":"inherit","fadeInMs":0,"fadeOutMs":0}'
+							);
+						}
 						if (method === 'command' && opts.action === 'toggle')
 							sessionStorage.setItem('toggled-playback', '1');
-						if (method === 'findOutputs') {
-							sessionStorage.setItem('cast-search', 'yes');
-							return { devices: [{ id: 'mock-renderer', name: 'Fixture receiver' }] };
+						if (method === 'findOutputs' || method === 'findCastOutputs') {
+							const scan = Number(sessionStorage.getItem(method)) + 1;
+							sessionStorage.setItem(method, String(scan));
+							const cast = method === 'findCastOutputs';
+							return {
+								devices: [
+									{
+										id: (cast ? 'cast-' : 'renderer-') + scan,
+										key: cast ? 'cast-lounge' : 'dlna-kitchen',
+										name: cast ? 'Fixture Chromecast' : 'Fixture receiver'
+									}
+								]
+							};
 						}
-						if (method === 'castTo') {
-							if (Object.keys(opts).join() !== 'id' || opts.id !== 'mock-renderer')
-								throw Error('Invalid receiver');
-							sessionStorage.setItem('receiver', 'Fixture receiver');
+						if (method === 'castTo' || method === 'googleCast') {
+							const cast = method === 'googleCast';
+							const scan = sessionStorage.getItem(cast ? 'findCastOutputs' : 'findOutputs');
+							if (
+								Object.keys(opts).join() !== 'id' ||
+								opts.id !== (cast ? 'cast-' : 'renderer-') + scan
+							)
+								throw Error('Expected the current discovery ID');
+							sessionStorage.setItem('receiver', cast ? 'Fixture Chromecast' : 'Fixture receiver');
+							sessionStorage.setItem('receiver-key', cast ? 'cast-lounge' : 'dlna-kitchen');
 						}
-						if (method === 'googleCast') sessionStorage.setItem('receiver', 'Fixture Chromecast');
-						if (method === 'stopCasting') sessionStorage.removeItem('receiver');
+						if (method === 'stopCasting') {
+							sessionStorage.removeItem('receiver');
+							sessionStorage.removeItem('receiver-key');
+						}
 						if (['outputState', 'castTo', 'googleCast', 'stopCasting'].includes(method))
-							return { destination: sessionStorage.getItem('receiver') ?? '' };
+							return {
+								destination: sessionStorage.getItem('receiver') || '',
+								key: sessionStorage.getItem('receiver-key') || undefined
+							};
 						const track = sessionStorage.getItem('restored-song');
 						return {
 							repeat: 'off',
@@ -279,22 +324,126 @@ test.beforeEach(async ({ page }) => {
 							error: null
 						};
 					}
-					if (plugin === 'CapacitorHttp') {
+					if (plugin === 'DNRead') {
 						let data;
-						const stock = new URL(opts.url).hostname === 'stock.example';
-						if (opts.url.endsWith('/auth/providers'))
-							data = { local: stock, oidc: true, jellyfin: false, plex: false };
-						else if (opts.url.endsWith('/mobile-pairing.json')) {
-							if (stock)
+						const address = new URL(opts.url);
+						const stock = address.hostname === 'stock.example';
+						if (address.pathname.endsWith('/auth/providers'))
+							data = address.searchParams.get('client_id') === 'otohari' &&
+							sessionStorage.getItem('device-enabled') === 'otohari'
+								? {
+										local: true,
+										oidc: false,
+										jellyfin: false,
+										plex: false,
+										device_authorization: true
+									}
+								: { local: stock, oidc: true, jellyfin: false, plex: false };
+						else if (opts.url === 'https://library.example/dn/api/v3/auth/app-connect/device') {
+							const form = new URLSearchParams(opts.body);
+							if (
+								opts.method !== 'POST' ||
+								opts.token ||
+								opts.contentType !== 'application/x-www-form-urlencoded' ||
+								form.get('client_id') !== 'otohari'
+							)
+								throw Error('Invalid device grant request.');
+							const mode = sessionStorage.getItem('device-initiation');
+							if (mode === 'refused')
 								return {
-									status: 200,
-									headers: { 'Content-Type': 'text/html' },
-									data: '<!doctype html><html><title>DroppedNeedle</title></html>'
+									status: 400,
+									type: 'application/json',
+									data: '{"error":"unauthorized_client"}'
 								};
-							data = { droppedneedle_mobile_pairing: 1 };
+							data = {
+								device_code: 'synthetic-device-code',
+								user_code: 'LNMR-KTWD',
+								verification_uri: 'https://library.example/dn/connect/device',
+								verification_uri_complete:
+									mode === 'foreign'
+										? 'https://other.example/dn/connect/device'
+										: 'https://library.example/dn/connect/device?user_code=LNMR-KTWD',
+								expires_in: mode === 'short' ? 2 : 600,
+								interval: 5
+							};
+						} else if (
+							opts.url === 'https://library.example/dn/api/v3/auth/app-connect/token' &&
+							new URLSearchParams(opts.body).get('grant_type') ===
+								'urn:ietf:params:oauth:grant-type:device_code'
+						) {
+							const form = new URLSearchParams(opts.body);
+							if (
+								opts.method !== 'POST' ||
+								opts.token ||
+								opts.contentType !== 'application/x-www-form-urlencoded' ||
+								Array.from(form.keys()).sort().join() !== 'client_id,device_code,grant_type' ||
+								form.get('client_id') !== 'otohari' ||
+								form.get('device_code') !== 'synthetic-device-code'
+							)
+								throw Error('Invalid device token poll.');
+							sessionStorage.setItem(
+								'device-polls',
+								String(Number(sessionStorage.getItem('device-polls')) + 1)
+							);
+							if (sessionStorage.getItem('device-poll') === 'hold')
+								await new Promise<void>((resolve) =>
+									window.addEventListener('fixture-approve-device', () => resolve(), { once: true })
+								);
+							const status = sessionStorage.getItem('device-poll') ?? 'authorization_pending';
+							if (status === 'offline') throw Error('Server unreachable.');
+							if (status !== 'approved')
+								return {
+									status: 400,
+									type: 'application/json',
+									data: JSON.stringify({ error: status })
+								};
+							data = {
+								credential_kind: 'device_session',
+								token_type: 'Bearer',
+								access_token: 'synthetic-device-session'
+							};
+						} else if (opts.url === 'https://library.example/dn/api/v3/auth/app-connect/token') {
+							const launched = new URL(sessionStorage.getItem('browser-url')!);
+							const form = new URLSearchParams(opts.body);
+							const verifier = form.get('code_verifier') ?? '';
+							const digest = await crypto.subtle.digest(
+								'SHA-256',
+								new TextEncoder().encode(verifier)
+							);
+							const challenge = btoa(String.fromCharCode(...new Uint8Array(digest)))
+								.replaceAll('+', '-')
+								.replaceAll('/', '_')
+								.replace(/=+$/, '');
+							if (
+								opts.method !== 'POST' ||
+								opts.contentType !== 'application/x-www-form-urlencoded' ||
+								form.get('grant_type') !== 'authorization_code' ||
+								form.get('code') !== 'x'.repeat(43) ||
+								form.get('redirect_uri') !== 'app.droppedneedle.mobile://connect' ||
+								form.get('client_id') !== 'otohari' ||
+								!verifier ||
+								challenge !== launched.searchParams.get('code_challenge') ||
+								launched.searchParams.has('code_verifier')
+							)
+								throw Error('Invalid App Connect token trade.');
+							const trades = Number(sessionStorage.getItem('code-trades') || 0) + 1;
+							sessionStorage.setItem('code-trades', String(trades));
+							if (trades > 1)
+								return {
+									status: 400,
+									type: 'application/json',
+									data: JSON.stringify({ error: 'invalid_grant' })
+								};
+							data = {
+								token_type: 'Bearer',
+								credential_kind: sessionStorage.getItem('credential-kind') || 'device_session',
+								access_token: 'synthetic-device-session',
+								expires_in: 2592000,
+								username: 'listener'
+							};
 						} else if (opts.url.endsWith('/me')) {
 							if (sessionStorage.getItem('proxy-denied'))
-								return { status: 401, headers: { 'Content-Type': 'text/html' }, data: '' };
+								return { status: 401, type: 'text/html', data: '' };
 							if (sessionStorage.getItem('hold-profile')) {
 								await new Promise<void>((resolve) => {
 									window.addEventListener('release-profile', () => resolve(), { once: true });
@@ -305,7 +454,7 @@ test.beforeEach(async ({ page }) => {
 						} else if (opts.url.endsWith('/auth/logout')) {
 							if (sessionStorage.getItem('logout-unconfirmed')) throw Error('Connection lost.');
 							sessionStorage.setItem('revoked-device', '1');
-							return { status: 204, headers: {}, data: null };
+							return { status: 204, type: '' };
 						} else if (opts.method === 'GET' && opts.url.endsWith('/me/appearance'))
 							data = { theme: null, custom_css: null };
 						else if (opts.url.endsWith('/me/section-prefs'))
@@ -339,7 +488,7 @@ test.beforeEach(async ({ page }) => {
 							};
 						else if (opts.url.includes('/library/albums')) data = { items: [], next: null };
 						else throw new Error('Unexpected test request.');
-						return { status: 200, headers: { 'Content-Type': 'application/json' }, data };
+						return { status: 200, type: 'application/json', data: JSON.stringify(data) };
 					}
 					throw new Error('Unexpected native call.');
 				}
@@ -352,15 +501,15 @@ test.beforeEach(async ({ page }) => {
 	});
 });
 
-test('Android explains how to enable OIDC pairing before asking for local credentials on a stock server', async ({
+test('Android offers stock App Connect, web access, and password sign-in for OIDC servers', async ({
 	page
 }) => {
 	await page.goto('/');
 	await page.getByLabel('Server address').fill('https://stock.example/music');
 	await page.getByRole('button', { name: 'Continue', exact: true }).click();
-	const guidance = page.getByRole('paragraph').filter({ hasText: 'ask your administrator' });
-	await expect(guidance).toContainText('single sign-on (OIDC)');
-	await expect(guidance).toContainText('web frontend with mobile pairing');
+	const guidance = page.getByText('Browser sign-in requires DroppedNeedle 3.2', { exact: false });
+	await expect(guidance).toContainText('Settings → Connect Apps');
+	await expect(page.getByRole('button', { name: 'Continue in browser' })).toBeVisible();
 	await expect(page.locator('input[type="password"]')).toHaveCount(0);
 	await page.getByRole('button', { name: 'Open web player' }).click();
 	expect(await page.evaluate(() => sessionStorage.getItem('browser-url'))).toBe(
@@ -369,10 +518,126 @@ test('Android explains how to enable OIDC pairing before asking for local creden
 	await page.getByRole('button', { name: 'Use DroppedNeedle password' }).click();
 	await expect(page.getByLabel('DroppedNeedle username')).toBeVisible();
 	await expect(page.getByLabel('DroppedNeedle password')).toBeVisible();
-	await expect(guidance).toBeVisible();
 });
 
-async function deliverApproval(page: Page) {
+async function beginDeviceSignIn(page: Page, mode = 'normal') {
+	await page.clock.install();
+	await page.goto('/');
+	await page.evaluate((mode) => {
+		sessionStorage.setItem('device-enabled', 'otohari');
+		sessionStorage.setItem('device-initiation', mode);
+	}, mode);
+	await page.getByLabel('Server address').fill('https://library.example/dn');
+	await page.getByRole('button', { name: 'Continue', exact: true }).click();
+	await page.getByRole('button', { name: 'Sign in with a code' }).click();
+}
+
+test('device approval uses the selected server and preserves the poll delay across relaunch', async ({
+	page
+}) => {
+	await beginDeviceSignIn(page);
+	await expect(page.getByText('LNMR-KTWD')).toBeVisible();
+	await page.getByRole('button', { name: 'Open approval page' }).click();
+	expect(await page.evaluate(() => sessionStorage.getItem('browser-url'))).toBe(
+		'https://library.example/dn/connect/device?user_code=LNMR-KTWD'
+	);
+	const polls = () => page.evaluate(() => Number(sessionStorage.getItem('device-polls')));
+	expect(await polls()).toBe(0);
+	await page.evaluate(() => sessionStorage.setItem('device-poll', 'slow_down'));
+	await page.clock.runFor(5_000);
+	await expect.poll(polls).toBe(1);
+	await page.evaluate(() => {
+		sessionStorage.setItem('device-poll', 'approved');
+		sessionStorage.setItem('reconnected', '1');
+		sessionStorage.setItem('launch-url', 'app.droppedneedle.mobile://connect?state=old');
+	});
+	await page.reload();
+	await expect(page.getByText('LNMR-KTWD')).toBeVisible();
+	await page.clock.runFor(5_000);
+	expect(await polls()).toBe(1);
+	await page.clock.runFor(6_000);
+	await expect(page.getByRole('button', { name: 'Open approval page' })).toHaveCount(0);
+	expect(await polls()).toBe(2);
+	await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
+});
+
+test('device denial clears the pending grant and stops polling', async ({ page }) => {
+	await beginDeviceSignIn(page);
+	await expect(page.getByText('LNMR-KTWD')).toBeVisible();
+	await page.evaluate(() => sessionStorage.setItem('device-poll', 'access_denied'));
+	await page.clock.runFor(5_000);
+	await expect(page.getByRole('alert')).toHaveText('Device sign-in was declined on your server.');
+	await expect(page.getByRole('button', { name: 'Sign in with a code' })).toBeVisible();
+	await page.clock.runFor(10_000);
+	expect(await page.evaluate(() => sessionStorage.getItem('device-polls'))).toBe('1');
+});
+
+test('device sign-in backs off after a lost connection and resumes when the server returns', async ({
+	page
+}) => {
+	await beginDeviceSignIn(page);
+	await expect(page.getByText('LNMR-KTWD')).toBeVisible();
+	await page.evaluate(() => sessionStorage.setItem('device-poll', 'offline'));
+	await page.clock.runFor(5_000);
+	const status = page.getByText('Trying to reconnect to your server…');
+	await expect(status).toBeVisible();
+	await page.evaluate(() => sessionStorage.removeItem('device-poll'));
+	await page.clock.runFor(5_000);
+	await expect(status).toBeVisible();
+	expect(await page.evaluate(() => sessionStorage.getItem('device-polls'))).toBe('1');
+	await page.clock.runFor(6_000);
+	await expect(status).toHaveCount(0);
+	expect(await page.evaluate(() => sessionStorage.getItem('device-polls'))).toBe('2');
+	await expect(page.getByText('LNMR-KTWD')).toBeVisible();
+});
+
+test('an expired device grant stops before making another request', async ({ page }) => {
+	await beginDeviceSignIn(page, 'short');
+	await expect(page.getByText('LNMR-KTWD')).toBeVisible();
+	await page.clock.runFor(3_000);
+	await expect(page.getByRole('alert')).toHaveText('This sign-in has expired. Start again.');
+	expect(await page.evaluate(() => sessionStorage.getItem('device-polls'))).toBeNull();
+});
+
+test('cancelling during a device poll revokes a late session', async ({ page }) => {
+	await beginDeviceSignIn(page);
+	await expect(page.getByText('LNMR-KTWD')).toBeVisible();
+	await page.evaluate(() => sessionStorage.setItem('device-poll', 'hold'));
+	await page.clock.runFor(5_000);
+	await expect.poll(() => page.evaluate(() => sessionStorage.getItem('device-polls'))).toBe('1');
+	await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+	await page.evaluate(() => {
+		sessionStorage.setItem('device-poll', 'approved');
+		window.dispatchEvent(new Event('fixture-approve-device'));
+	});
+	await expect.poll(() => page.evaluate(() => sessionStorage.getItem('revoked-device'))).toBe('1');
+	await expect(page.getByRole('button', { name: 'Sign in with a code' })).toBeVisible();
+});
+
+for (const [mode, error] of [
+	['foreign', 'Your server returned an invalid device sign-in response.'],
+	['refused', 'Your server refused device sign-in. Check its Connect Apps settings.']
+]) {
+	test(`device initiation does not open the browser after a ${mode} reply`, async ({ page }) => {
+		await beginDeviceSignIn(page, mode);
+		await expect(page.getByRole('alert')).toHaveText(error);
+		await expect(page.getByRole('button', { name: 'Open approval page' })).toHaveCount(0);
+		expect(await page.evaluate(() => sessionStorage.getItem('browser-url'))).toBeNull();
+	});
+}
+
+test('OtoHari keeps browser sign-in when device linking is enabled for a different client', async ({
+	page
+}) => {
+	await page.goto('/');
+	await page.evaluate(() => sessionStorage.setItem('device-enabled', 'television'));
+	await page.getByLabel('Server address').fill('https://library.example/dn');
+	await page.getByRole('button', { name: 'Continue', exact: true }).click();
+	await expect(page.getByRole('button', { name: 'Continue in browser' })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Sign in with a code' })).toHaveCount(0);
+});
+
+async function beginSignIn(page: Page) {
 	await page.goto('/');
 	await page.getByLabel('Server address').fill('https://library.example/dn');
 	await page.getByRole('button', { name: 'Continue', exact: true }).click();
@@ -381,13 +646,82 @@ async function deliverApproval(page: Page) {
 		.poll(() => page.evaluate(() => sessionStorage.getItem('browser-url')))
 		.not.toBeNull();
 	const launched = await page.evaluate(() => sessionStorage.getItem('browser-url'));
-	const pairing = readPairing(new URL(launched!).searchParams)!;
-	const reply = await sealToken(pairing, await recipient(pairing), 'synthetic-device-session');
-	await page.evaluate((url) => {
-		(window as unknown as { deliverLink(url: string): void }).deliverLink(url);
-	}, reply);
+	const entry = new URL(launched!);
+	expect(entry.origin + entry.pathname).toBe('https://library.example/dn/connect');
+	expect(entry.searchParams.get('client_id')).toBe('otohari');
+	expect(entry.searchParams.get('redirect_uri')).toBe('app.droppedneedle.mobile://connect');
+	expect(entry.searchParams.get('response_type')).toBe('code');
+	expect(entry.searchParams.get('code_challenge_method')).toBe('S256');
+	expect(entry.searchParams.get('code_challenge')).toMatch(/^[A-Za-z0-9_-]{43}$/);
+	expect(entry.searchParams.get('state')).toMatch(/^[A-Za-z0-9_-]{43}$/);
+	return entry;
+}
+
+async function deliver(page: Page, url: string) {
+	await page.evaluate((value) => {
+		(window as unknown as { deliverLink(url: string): void }).deliverLink(value);
+	}, url);
+}
+
+async function deliverApproval(page: Page) {
+	const entry = await beginSignIn(page);
+	const reply = new URL(entry.searchParams.get('redirect_uri')!);
+	reply.search = new URLSearchParams({
+		state: entry.searchParams.get('state')!,
+		code: 'x'.repeat(43)
+	}).toString();
+	await deliver(page, reply.href);
+	const launched = entry.href;
 	return launched;
 }
+
+test('Android ignores a different callback target, mismatched or duplicate state, and honours a valid denial', async ({
+	page
+}) => {
+	const entry = await beginSignIn(page);
+	const state = entry.searchParams.get('state')!;
+	const base = 'app.droppedneedle.mobile://connect';
+	const query = 'code=' + 'x'.repeat(43) + '&state=' + state;
+	for (const url of [
+		base + '/path?' + query,
+		base + '?' + query + '&state=' + state,
+		base + '?' + query + 'wrong'
+	]) {
+		await deliver(page, url);
+	}
+	await deliver(page, base + '?error=access_denied&state=' + state);
+	await expect(page.getByRole('alert')).toContainText('cancelled');
+	expect(await page.evaluate(() => sessionStorage.getItem('code-trades'))).toBeNull();
+});
+
+test('Android exchanges a cold-start callback once when a warm duplicate also arrives', async ({
+	page
+}) => {
+	await page.addInitScript(() => sessionStorage.setItem('reconnected', '1'));
+	const entry = await beginSignIn(page);
+	const reply = new URL(entry.searchParams.get('redirect_uri')!);
+	reply.search = new URLSearchParams({
+		state: entry.searchParams.get('state')!,
+		code: 'x'.repeat(43)
+	}).toString();
+	await page.evaluate((url) => sessionStorage.setItem('launch-url', url), reply.href);
+	await page.reload();
+	await deliver(page, reply.href);
+	await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
+	expect(await page.evaluate(() => sessionStorage.getItem('code-trades'))).toBe('1');
+});
+
+test('Android refuses a compatibility app password issued in place of a device session', async ({
+	page
+}) => {
+	await page.addInitScript(() => sessionStorage.setItem('credential-kind', 'app_password'));
+	await deliverApproval(page);
+	await expect(page.getByRole('alert')).toContainText('Device session');
+	await expect(page.getByRole('button', { name: 'Retry connection' })).toHaveCount(0);
+	expect(
+		await page.evaluate(() => sessionStorage.getItem('capacitor-storage_dn.mobile.session'))
+	).toBeNull();
+});
 
 test('Android media notification opens the paused player on cold and warm taps', async ({
 	page
@@ -601,6 +935,7 @@ test('queued Android downloads survive navigation and expose waiting, retry and 
 	await expect(queue).toHaveCount(0);
 	await button('Open player for Night service').click();
 	await page.getByRole('button', { name: 'More actions', exact: true }).click();
+	await page.getByText('Library actions', { exact: true }).click();
 	await button('Queue for download').click();
 	await expect(
 		page.getByRole('status').filter({ hasText: '1 song queued for download.' })
@@ -681,7 +1016,7 @@ test('queued Android downloads survive navigation and expose waiting, retry and 
 	expect(await page.evaluate(() => sessionStorage.getItem('cancel-downloads'))).toBe('3');
 });
 
-test('an Android listener chooses and disconnects a network output after browser sign-in', async ({
+test('an Android listener refreshes, hides and selects speakers in one output list', async ({
 	page
 }) => {
 	await page.addInitScript(() => {
@@ -695,21 +1030,65 @@ test('an Android listener chooses and disconnects a network output after browser
 	const menu = page.getByRole('heading', { name: 'Settings', exact: true });
 	const output = page.getByRole('button', { name: 'Cast and audio output', exact: true });
 	expect((await output.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-	await page.getByRole('button', { name: 'Cast and audio output' }).click();
-	const sheet = page.getByRole('dialog', { name: 'Cast and audio output' });
-	expect(await page.evaluate(() => sessionStorage.getItem('cast-search'))).toBeNull();
-	await sheet.getByRole('button', { name: 'Find network speakers' }).click();
-	await sheet.getByRole('button', { name: 'Fixture receiver' }).click();
-	await expect(sheet.getByText('Casting to Fixture receiver')).toBeVisible();
-	await sheet.getByRole('button', { name: 'Stop casting' }).click();
-	await sheet.getByRole('button', { name: 'Choose Google Cast device' }).click();
-	await expect(sheet.getByText('Casting to Fixture Chromecast')).toBeVisible();
+	await output.click();
+	const sheet = page.getByRole('dialog', { name: 'Play on' });
+	const local = sheet.getByRole('button', { name: /^This device/i });
+	const receiver = sheet.getByRole('button', { name: /^Fixture receiver/i });
+	const chromecast = sheet.getByRole('button', { name: /^Fixture Chromecast/i });
+	const refresh = sheet.getByRole('button', { name: 'Refresh speakers' });
+	const hidden = sheet.getByText(/Hidden speakers/i);
+	const advanced = sheet.getByRole('button', { name: 'More output options' });
+	const chooser = sheet.getByRole('button', { name: 'Choose Google Cast device' });
+	const settings = sheet.getByRole('button', { name: 'Open Cast settings' });
+	await expect(chooser).toHaveCount(0);
+	await page.setViewportSize({ width: 320, height: 720 });
+	await advanced.click();
+	await expect(advanced).toHaveAttribute('aria-expanded', 'true');
+	await expect(chooser).toBeEnabled();
+	const chooserBox = (await chooser.boundingBox())!;
+	const settingsBox = (await settings.boundingBox())!;
+	expect(chooserBox.height).toBeGreaterThanOrEqual(48);
+	expect(settingsBox.height).toBeGreaterThanOrEqual(48);
+	expect(settingsBox.y).toBeGreaterThanOrEqual(chooserBox.y + chooserBox.height - 1);
+	expect(settingsBox.x).toEqual(chooserBox.x);
+	expect(settingsBox.x + settingsBox.width).toBeLessThanOrEqual(320);
+	await advanced.click();
+	await expect(settings).toHaveCount(0);
+	await expect(local).toHaveAttribute('aria-pressed', 'true');
+	await expect(receiver).toBeVisible();
+	await expect(chromecast).toBeVisible();
+	await sheet.getByRole('button', { name: 'Hide Fixture receiver' }).click();
+	await expect(receiver).toHaveCount(0);
+	await refresh.click();
+	await expect
+		.poll(() =>
+			page.evaluate(() => [
+				sessionStorage.getItem('findOutputs'),
+				sessionStorage.getItem('findCastOutputs')
+			])
+		)
+		.toEqual(['2', '2']);
+	await expect(receiver).toHaveCount(0);
+	await expect(chromecast).toBeVisible();
+	await page.reload();
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	await output.click();
+	await expect(chromecast).toBeVisible();
+	await expect(receiver).toHaveCount(0);
+	await hidden.click();
+	await sheet.getByRole('button', { name: 'Show Fixture receiver' }).click();
+	await receiver.click();
+	await expect(receiver).toHaveAttribute('aria-pressed', 'true');
+	await local.click();
+	await expect(local).toHaveAttribute('aria-pressed', 'true');
+	await chromecast.click();
+	await expect(chromecast).toHaveAttribute('aria-pressed', 'true');
 	await page.keyboard.press('Escape');
 	await expect(menu).toBeVisible();
-	await page.getByRole('button', { name: 'Cast and audio output' }).click();
-	await expect(sheet.getByText('Casting to Fixture Chromecast')).toBeVisible();
-	await sheet.getByRole('button', { name: 'Stop casting' }).click();
-	await expect(sheet.getByText('Playing on this phone')).toBeVisible();
+	await output.click();
+	await expect(chromecast).toHaveAttribute('aria-pressed', 'true');
+	await local.click();
+	await expect(local).toHaveAttribute('aria-pressed', 'true');
 	const androidBack = () =>
 		page.evaluate(() => (window as unknown as { pressAndroidBack(): void }).pressAndroidBack());
 	await androidBack();
@@ -727,10 +1106,8 @@ test('an Android listener chooses and disconnects a network output after browser
 	await expect(output).toHaveCSS('outline-width', '3px');
 	await output.click();
 	await expect(output).toHaveAttribute('aria-expanded', 'true');
-	await expect(sheet.getByRole('button', { name: 'Find network speakers' })).toHaveCSS(
-		'background-image',
-		/linear-gradient/
-	);
+	await expect(local).toHaveAttribute('aria-pressed', 'true');
+	await expect(refresh).toBeVisible();
 });
 
 test('Android can finish a returned browser sign-in after the network and app restart', async ({
@@ -742,6 +1119,7 @@ test('Android can finish a returned browser sign-in after the network and app re
 	await page.reload();
 	await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
 	expect(await page.evaluate(() => sessionStorage.getItem('browser-url'))).toBe(launched);
+	expect(await page.evaluate(() => sessionStorage.getItem('code-trades'))).toBe('1');
 });
 
 test('changing servers cancels profile verification already in flight', async ({ page }) => {
@@ -752,6 +1130,7 @@ test('changing servers cancels profile verification already in flight', async ({
 	await deliverApproval(page);
 	await page.getByRole('button', { name: 'Change server' }).click();
 	await expect(page.getByLabel('Server address')).toBeVisible();
+	expect(await page.evaluate(() => sessionStorage.getItem('revoked-device'))).toBe('1');
 	await page.evaluate(async () => {
 		window.dispatchEvent(new Event('release-profile'));
 		// The fixture bridge settles the request and storage calls in microtasks.
@@ -763,6 +1142,49 @@ test('changing servers cancels profile verification already in flight', async ({
 	expect(
 		await page.evaluate(() => sessionStorage.getItem('capacitor-storage_dn.mobile.session'))
 	).toBeNull();
+});
+
+test('the screen-on preference applies only on Now Playing and persists on the device', async ({
+	page
+}) => {
+	await page.addInitScript(() => {
+		sessionStorage.setItem('reconnected', '1');
+		sessionStorage.setItem('restored-song', 'Night service');
+	});
+	await deliverApproval(page);
+	const mini = page.getByRole('button', { name: 'Open player for Night service' });
+	const player = page.getByRole('region', { name: 'Now playing', exact: true });
+	const menu = page.getByRole('button', { name: 'More actions', exact: true });
+	const keep = page.getByRole('switch', { name: 'Keep screen on' });
+	const nativeFlag = () => page.evaluate(() => sessionStorage.getItem('test-screen-on'));
+
+	await mini.click();
+	await menu.click();
+	await expect(keep).not.toBeChecked();
+	expect(await nativeFlag()).toBeNull();
+	await keep.check();
+	await expect.poll(nativeFlag).toBe('true');
+
+	await page.keyboard.press('Escape');
+	await expect(keep).toBeHidden();
+	await player.getByRole('button', { name: /play queue/i }).click();
+	await expect(page.getByRole('heading', { name: 'Play queue' })).toBeVisible();
+	await expect.poll(nativeFlag).toBe('false');
+	await page.keyboard.press('Escape');
+	await expect(player).toBeVisible();
+	await expect.poll(nativeFlag).toBe('true');
+
+	await minimizePlayer(page);
+	await expect.poll(nativeFlag).toBe('false');
+	await page.reload();
+	await expect(mini).toBeVisible();
+	expect(await nativeFlag()).toBe('false');
+	await mini.click();
+	await expect.poll(nativeFlag).toBe('true');
+	await menu.click();
+	await expect(keep).toBeChecked();
+	await keep.uncheck();
+	await expect.poll(nativeFlag).toBe('false');
 });
 
 test('a sustained player swipe survives a native playback-state refresh', async ({ page }) => {
@@ -944,4 +1366,34 @@ test('a native shared song opens Search after sign-in and again when the app is 
 	await page.getByRole('navigation').getByRole('button', { name: 'Home', exact: true }).click();
 	await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 	await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
+});
+
+test('now playing edits independent fades for this song and restores playback defaults', async ({
+	page
+}) => {
+	await page.addInitScript(() => {
+		sessionStorage.setItem('reconnected', '1');
+		sessionStorage.setItem('restored-song', 'Night service');
+	});
+	await deliverApproval(page);
+	await page.getByRole('button', { name: 'Open player for Night service' }).click();
+	await page.getByRole('button', { name: 'More actions', exact: true }).click();
+	await page.getByText('Playback options', { exact: true }).click();
+	await page.getByText('Fades for this song', { exact: true }).click();
+	const mode = page.getByRole('combobox', { name: 'Transition', exact: true });
+	await chooseOption(mode, 'custom');
+	await chooseOption(page.getByRole('combobox', { name: 'Fade out', exact: true }), '2000');
+	await expect
+		.poll(() =>
+			page.evaluate(() => JSON.parse(sessionStorage.getItem('song-fade-rule') ?? 'null')?.fadeOutMs)
+		)
+		.toBe(2000);
+	await chooseOption(mode, 'off');
+	await expect(page.getByRole('combobox', { name: 'Fade out', exact: true })).toHaveCount(0);
+	await chooseOption(mode, 'inherit');
+	await expect
+		.poll(() =>
+			page.evaluate(() => JSON.parse(sessionStorage.getItem('song-fade-rule') ?? 'null')?.mode)
+		)
+		.toBe('inherit');
 });

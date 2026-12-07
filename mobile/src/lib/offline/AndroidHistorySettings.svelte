@@ -71,6 +71,7 @@
 		<label
 			><input
 				type="checkbox"
+				role="switch"
 				checked={status.enabled}
 				onchange={(e) => change(e.currentTarget.checked)}
 			/>{uiText('Record offline listens')}</label

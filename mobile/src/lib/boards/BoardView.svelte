@@ -1,19 +1,12 @@
 <script lang="ts">
 	import { uiText, tr } from '../i18n';
-	import { onMount } from 'svelte';
-	import {
-		getVisibility,
-		sharedSection,
-		visibilityEvent,
-		type SectionPrefs
-	} from './sectionVisibility';
+	import { onMount, untrack } from 'svelte';
+	import { prepareBoardLayout } from './sectionVisibility';
 	import { revealScreen } from '../appearance/interface';
 	import {
 		ArrowLeft,
 		ChevronRight,
 		PanelsTopLeft,
-		Download,
-		ListFilterPlus,
 		RefreshCw
 	} from '@lucide/svelte';
 	import type { Session } from '../connection';
@@ -32,16 +25,20 @@
 	import SelectionHost from '../catalog/SelectionHost.svelte';
 	import LibraryWidget from '../catalog/LibraryWidget.svelte';
 	import DiscoveryWidget from '../catalog/DiscoveryWidget.svelte';
+	import DiscoverHistory from '../appearance/DiscoverHistory.svelte';
 	import { refreshRecommendations } from '../catalog/discoveryWidgets';
 	import type { Preview } from './display';
 	import PreviewViewport from './PreviewViewport.svelte';
 	import HomePins from './HomePins.svelte';
-	import MixBuilder from '../catalog/MixBuilder.svelte';
+	import YearCard from '../year/YearCard.svelte';
+	import YearHomeBanner from '../year/YearHomeBanner.svelte';
+	import type { HomeRecap } from '../year/yearIndex';
 	import {
 		accountId,
 		boardNames,
 		loadLayout,
 		sectionTitle,
+		yearReviewWidget,
 		saveLayout,
 		type Board,
 		type Section
@@ -58,7 +55,7 @@
 		onplaylist,
 		onplay,
 		onrootback,
-		onoffline
+		initialSection
 	}: {
 		board: Board;
 		session: Session;
@@ -69,54 +66,27 @@
 		onlocal: (a: { id: string; name: string }) => void;
 		onplaylist: (p: Playlist) => void;
 		onplay: OnPlay;
-		onoffline?: () => void;
 		onrootback?: () => void;
+		initialSection?: Section;
 	} = $props();
 	let owner = $state(''),
 		sections = $state<Section[]>([]),
 		error = $state('');
-	let visibility = $state.raw<SectionPrefs>();
-	const visibleSections = $derived(
-		sections.filter(
-			(item) =>
-				board === 'library' || sharedSection(visibility?.pages[board], item.id)?.enabled !== false
-		)
-	);
+	const visibleSections = $derived(sections.filter((item) => !item.hidden));
 	$effect(() => {
-		const account = session;
-		visibility = undefined;
-		if (!active || board === 'library' || !source.ready || source.useDevice) return;
-		let request: AbortController | undefined;
-		function refresh() {
-			if (document.visibilityState === 'hidden' || !navigator.onLine) return;
-			request?.abort();
-			const job = new AbortController();
-			request = job;
-			void getVisibility(account, job.signal)
-				.then((prefs) => {
-					if (!job.signal.aborted) visibility = prefs;
-				})
-				.catch(() => {
-					/* Older servers and offline devices use their saved layout. */
-				});
-		}
-		function saved(event: Event) {
-			const d = (event as CustomEvent<{ session: Session; prefs: SectionPrefs }>).detail;
-			if (account.serverUrl === d.session.serverUrl && account.token === d.session.token) {
-				request?.abort();
-				visibility = d.prefs;
-			}
-		}
-		refresh();
-		window.addEventListener(visibilityEvent, saved);
-		window.addEventListener('online', refresh);
-		document.addEventListener('visibilitychange', refresh);
-		return () => {
-			request?.abort();
-			window.removeEventListener(visibilityEvent, saved);
-			window.removeEventListener('online', refresh);
-			document.removeEventListener('visibilitychange', refresh);
-		};
+		if (!active || !owner || board === 'library' || !source.ready || source.useDevice) return;
+		const request = new AbortController();
+		const page = board,
+			account = session,
+			user = owner;
+		void prepareBoardLayout(account, user, page, request.signal)
+			.then(() => {
+				if (!request.signal.aborted) sections = loadLayout(account.serverUrl, user, page);
+			})
+			.catch(() => {
+				/* Older servers and offline devices use their saved layout. */
+			});
+		return () => request.abort();
 	});
 	let newFilter = $state<Partial<LibraryFilter> | null>(null);
 	function createFilter(value: FilterSection) {
@@ -129,10 +99,14 @@
 			{ before: [], after: [value] }
 		);
 		newFilter = null;
-		expanded = null;
-		scroll(0);
+		if (initialSection && onrootback) onrootback();
+		else {
+			expanded = null;
+			scroll(0);
+		}
 	}
-	let expanded = $state<Section | null>(null);
+	let expanded = $state<Section | null>(untrack(() => initialSection ?? null));
+	let openingRecap = $state.raw<HomeRecap>();
 	let root: HTMLElement;
 	let group = $state.raw<{ row: BrowseItem; section?: Section; device: boolean } | null>(null),
 		groupScroll = 0;
@@ -199,7 +173,7 @@
 			await refreshRecommendations(session, request.signal);
 			if (request.signal.aborted) return;
 			discoveryRevision++;
-			refreshStatus = tr('Refresh requested.', '更新をリクエストしました。');
+			refreshStatus = tr('Recommendations refreshed.', 'おすすめを更新しました。');
 		} catch (cause) {
 			if (!request.signal.aborted) refreshError = errorMessage(cause);
 		} finally {
@@ -239,7 +213,8 @@
 			)
 				return;
 			sections = loadLayout(session.serverUrl, owner, board);
-			if (expanded) expanded = sections.find((s) => s.id === expanded?.id) ?? null;
+			if (expanded && !(board === 'home' && expanded.id === yearReviewWidget.id))
+				expanded = sections.find((s) => s.id === expanded?.id) ?? null;
 		}
 		window.addEventListener('dn-layout-change', changed);
 		return () => {
@@ -248,17 +223,20 @@
 			live = false;
 		};
 	});
-	function scroll(y: number) {
+	let returnFocus: HTMLElement | undefined;
+	function scroll(y: number, focus?: HTMLElement) {
 		revealScreen({
 			content: root,
 			restore: () => {
 				const main = root.closest('main');
 				main?.scrollTo(0, y);
-				main?.focus({ preventScroll: true });
+				(focus?.isConnected ? focus : main)?.focus({ preventScroll: true });
 			}
 		});
 	}
-	function enter(item: Section) {
+	function enter(item: Section, trigger?: HTMLElement, recap?: HomeRecap) {
+		openingRecap = recap;
+		returnFocus = trigger;
 		offset = root.closest('main')?.scrollTop ?? 0;
 		expanded = item;
 		scroll(0);
@@ -271,8 +249,14 @@
 			return true;
 		}
 		if (!expanded) return false;
+		if (initialSection && onrootback) {
+			onrootback();
+			return true;
+		}
 		expanded = null;
-		scroll(offset);
+		openingRecap = undefined;
+		scroll(offset, returnFocus);
+		returnFocus = undefined;
 		return true;
 	}
 </script>
@@ -376,12 +360,30 @@
 					{#if session.userId}<button class="text-button" onclick={source.retryStorage}
 							>{uiText('Retry device library')}</button
 						>{/if}{/if}{/if}
-			{#if expanded}
+			{#if expanded?.id === yearReviewWidget.id}
+				{#await import('../year/YearStory.svelte')}
+					<p role="status">{uiText('Loading your year…')}</p>
+				{:then story}
+					<story.default
+						offer={openingRecap}
+						{session}
+						{active}
+						onplay={(tracks, index) => onplay(tracks, index, undefined, 'current')}
+						onclose={goBack}
+					/>
+				{:catch}
+					<p role="alert">{uiText('Could not load your recap.')}</p>
+					<button class="text-button" onclick={goBack}>{uiText('Back')}</button>
+				{/await}
+			{:else if expanded}
 				<div class="detailbar">
 					<button class="text-button" onclick={goBack}
 						><ArrowLeft size={17} /> {uiText('Back to')} {uiText(boardNames[board])}</button
 					>
 				</div>
+				{#if active && owner && board === 'discover' && expanded.id === 'discover-taste' && !deviceShelves && !group}
+					<DiscoverHistory {session} discover />
+				{/if}
 				<SelectionHost
 					{session}
 					{onplay}
@@ -397,44 +399,44 @@
 					</PreviewViewport>
 				</SelectionHost>
 			{/if}
-			<div hidden={!!expanded} data-home-feed={board === 'home' ? '' : undefined}>
-				{#if onrootback}<button class="text-button" onclick={onrootback}
-						><ArrowLeft size={17} />{uiText('Back to Library')}</button
-					>{/if}
+			{#if !initialSection}<div hidden={!!expanded} data-home-feed={board === 'home' ? '' : undefined}>
+				{#if board === 'discover'}
+					<div class="discover-heading">
+						<h1>{uiText('Discover')}</h1>
+						{#if !deviceShelves}
+							<button
+								class="text-button refresh"
+								aria-label={tr('Refresh recommendations', 'おすすめを更新')}
+								disabled={refreshing}
+								onclick={refreshDiscover}
+							><RefreshCw size={17} aria-hidden="true" />{tr('Refresh', '更新')}</button>
+						{/if}
+					</div>
+					{#if refreshing || refreshStatus}<span class="sr-only" role="status"
+							>{refreshing ? tr('Refreshing…', '更新中…') : refreshStatus}</span
+						>{/if}
+					{#if refreshError}<p role="alert">{refreshError}</p>{/if}
+				{/if}
 				<SelectionHost
 					{session}
 					{onplay}
 					active={active && !expanded && !group}
 					localOnly={deviceShelves}
-					enabled={board === 'library'}
+					enabled={false}
 					scope={board + (deviceShelves ? '/device' : '/dn')}
-					heading={uiText(boardNames[board])}
+					heading={board === 'discover' ? undefined : uiText(boardNames[board])}
 				>
-					{#snippet tools()}
-						{#if board === 'discover' && !deviceShelves}
-							<button
-								class="board-action secondary"
-								disabled={refreshing}
-								onclick={refreshDiscover}
-							>
-								<RefreshCw size={17} />{tr('Refresh recommendations', 'おすすめを更新')}
-							</button>
-							{#if refreshing || refreshStatus}<small role="status"
-									>{refreshing
-										? tr('Requesting refresh…', '更新をリクエスト中…')
-										: refreshStatus}</small
-								>{/if}
-							{#if refreshError}<small role="alert">{refreshError}</small>{/if}
-						{/if}
-						{#if board === 'library'}
-							{#if owner}<button class="board-action secondary" onclick={() => (newFilter = {})}
-									><ListFilterPlus size={17} />{uiText('New filtered section')}</button
-								>{/if}
-							{#if onoffline}<button class="board-action secondary" onclick={onoffline}
-									><Download size={17} />{uiText('Offline music')}</button
-								>{/if}
-						{/if}
-					{/snippet}
+					{#if owner && board === 'home' && !deviceShelves}
+						{#key JSON.stringify([session.serverUrl, owner])}
+							<YearHomeBanner
+								{session}
+								{owner}
+								active={active && !expanded && !group}
+								onopen={(offer, trigger) =>
+									enter({ id: yearReviewWidget.id, title: '', preview: true }, trigger, offer)}
+							/>
+						{/key}
+					{/if}
 					{#if owner && board === 'home'}<HomePins
 							onsmart={(rule) =>
 								openGroup(undefined, {
@@ -456,13 +458,9 @@
 							{onplay}
 							onnetworkerror={source.connectionFailed}
 						/>{/if}
-					{#if owner && board === 'discover'}<MixBuilder
-							{session}
-							{owner}
-							{onplay}
-							offline={deviceShelves}
-							available={tracks}
-						/>{/if}
+					{#if active && owner && board === 'discover' && !expanded && !deviceShelves && !group}
+						<DiscoverHistory {session} discover />
+					{/if}
 					{#if error}<p role="alert">{error}</p>
 						<button class="text-button" onclick={load}>{uiText('Try again')}</button>
 					{:else if !owner}<p role="status">{uiText('Loading layout…')}</p>
@@ -482,25 +480,34 @@
 								data-widget={item.id}
 								aria-label={sectionTitle(item)}
 							>
-								<h2>
-									<button
-										aria-label={tr('Browse ' + sectionTitle(item), sectionTitle(item) + 'を表示')}
-										onclick={() => enter(item)}
-										><span>{sectionTitle(item)}</span><ChevronRight size={20} /></button
-									>
-								</h2>
-								{#if item.preview}<PreviewViewport section={item}
-										>{#snippet children(display)}{@render widget(
-												item,
-												false,
-												display
-											)}{/snippet}</PreviewViewport
-									>{/if}
+								{#if item.id === yearReviewWidget.id}
+									<YearCard
+										title={sectionTitle(item)}
+										preview={item.preview}
+										offline={deviceShelves}
+										onopen={(trigger) => enter(item, trigger)}
+									/>
+								{:else}
+									<h2>
+										<button
+											aria-label={tr('Browse ' + sectionTitle(item), sectionTitle(item) + 'を表示')}
+											onclick={() => enter(item)}
+											><span>{sectionTitle(item)}</span><ChevronRight size={20} /></button
+										>
+									</h2>
+									{#if item.preview}<PreviewViewport section={item}
+											>{#snippet children(display)}{@render widget(
+													item,
+													false,
+													display
+												)}{/snippet}</PreviewViewport
+										>{/if}
+								{/if}
 							</section>
 						{/each}
 					{/if}
 				</SelectionHost>
-			</div>
+			</div>{/if}
 		</div>{/if}
 </div>
 
@@ -518,12 +525,22 @@
 		color: var(--muted);
 		font-size: 0.85rem;
 	}
-	.board-action {
-		display: inline-flex;
+	.discover-heading,
+	.refresh {
+		display: flex;
 		align-items: center;
-		min-height: 44px;
 		gap: 0.45rem;
-		padding: 0.35rem 0.7rem;
+	}
+	.discover-heading {
+		justify-content: space-between;
+		margin-block: 0.35rem 0.65rem;
+	}
+	.discover-heading h1 {
+		margin: 0;
+	}
+	.refresh {
+		min-height: 44px;
+		flex-shrink: 0;
 	}
 
 	.detailbar,

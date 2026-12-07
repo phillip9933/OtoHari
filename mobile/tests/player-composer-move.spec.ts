@@ -54,7 +54,11 @@ async function touchDrag(page: Page, from: Point, to: Point) {
 	}
 }
 
-async function startComposer(page: Page, seed: ([string, boolean] | Section)[]) {
+async function startComposer(
+	page: Page,
+	seed: ([string, boolean] | Section)[],
+	viewport = { width: 320, height: 700 }
+) {
 	const server = 'https://composer.example';
 	const key = 'dn.mobile.layout.v1.' + JSON.stringify([server, 'listener', 'player']);
 	await page.addInitScript(
@@ -82,7 +86,7 @@ async function startComposer(page: Page, seed: ([string, boolean] | Section)[]) 
 		expect(Object.hasOwn(responses, path)).toBe(true);
 		return route.fulfill({ json: responses[path] });
 	});
-	await page.setViewportSize({ width: 320, height: 700 });
+	await page.setViewportSize(viewport);
 	await page.goto('/');
 	const button = (name: string) => page.getByRole('button', { name, exact: true });
 	await page.getByLabel('Server address').fill(server);
@@ -111,8 +115,10 @@ function tile(page: Page, id: string) {
 	return page.locator('[data-player-grid] [data-section-id="player-' + id + '"]');
 }
 async function position(page: Page, id: string): Promise<GridRect> {
-	const canvas = (await page.locator('[data-player-grid]').boundingBox())!;
-	const rect = (await tile(page, id).boundingBox())!;
+	const [canvas, rect] = await tile(page, id).evaluate(el => [
+		el.closest('[data-player-grid]')!.getBoundingClientRect().toJSON(),
+		el.getBoundingClientRect().toJSON()
+	]);
 	return {
 		x: Math.round(((rect.x - canvas.x) * GRID_COLUMNS) / canvas.width),
 		y: Math.round(((rect.y - canvas.y) * GRID_ROWS) / canvas.height),
@@ -154,7 +160,17 @@ test('a held touch moves a tile and undo and redo restore its snapped coordinate
 	]);
 	const canvas = (await page.locator('[data-player-grid]').boundingBox())!;
 	const r = (await tile(page, 'artist').boundingBox())!;
-	const p = { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+	const p = { x: r.x + 3, y: r.y + 3 };
+	expect(
+		await page.evaluate(
+			({ x, y }) =>
+				document
+					.elementFromPoint(x, y)
+					?.closest('[data-grid-handle]')
+					?.getAttribute('data-grid-handle'),
+			p
+		)
+	).not.toBe('resize');
 	await touchDrag(page, p, {
 		x: p.x + (5 * canvas.width) / GRID_COLUMNS,
 		y: p.y + (2 * canvas.height) / GRID_ROWS
@@ -163,7 +179,7 @@ test('a held touch moves a tile and undo and redo restore its snapped coordinate
 	await button('Undo layout edit').click();
 	expect(await position(page, 'artist')).toEqual({ x: 0, y: 3, w: 4, h: 3 });
 	await button('Redo layout edit').click();
-	await button('Save layout').click();
+	await button('Apply layout').click();
 	const saved: Section[] = await page.evaluate(
 		(k) => JSON.parse(localStorage.getItem(k)!).sections,
 		key
@@ -241,45 +257,75 @@ test('resizing a tile leaves its neighbors in place and preview uses the same gr
 	await expect.poll(() => position(page, 'toggle')).toEqual({ x: 0, y: 5, w: 6, h: 6 });
 });
 
-test('place another item underneath divides only the chosen tile and preserves numeric padding and labels', async ({
+for (const [device, viewport] of [
+	['Pixel 6', { width: 412, height: 915 }],
+	['iPhone', { width: 390, height: 844 }]
+] as const) {
+	test('opening the portrait editor fits the ' + device + ' viewport', async ({ page }) => {
+		const { button } = await startComposer(page, [item('artwork', 0, 0, 24, 20)], viewport);
+		await expect(button('Apply layout')).toBeInViewport();
+		await expect(button('Add item')).toBeInViewport();
+		const main = page.locator('main');
+		await expect
+			.poll(() => main.evaluate((el) => el.scrollHeight - el.clientHeight))
+			.toBeLessThanOrEqual(1);
+		expect(await main.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+	});
+}
+
+test('the quick sheets add individual playback controls and save their styling', async ({
 	page
 }) => {
 	const { button, key } = await startComposer(page, [
 		item('toggle', 0, 3, 6, 8),
 		item('next', 6, 3, 6, 8)
 	]);
-	let d = await inspect(page, 'Play or pause');
+	const d = await inspect(page, 'Play or pause');
+	await expect(d.getByRole('button', { name: 'Remove item' })).toBeInViewport();
+	const removeBounds = (await d.getByRole('button', { name: 'Remove item' }).boundingBox())!;
+	const doneBounds = (await d.getByRole('button', { name: 'Done', exact: true }).boundingBox())!;
+	expect(doneBounds.x - removeBounds.x - removeBounds.width).toBeGreaterThanOrEqual(24);
+	await expect(d.getByLabel('Section title')).toHaveCount(0);
+	await d.locator('summary').filter({ hasText: /^Style/ }).click();
+	const feedback = d.getByRole('combobox', { name: 'Haptic feedback' });
+	await expect(feedback).toHaveAttribute('data-value', 'off');
+	await chooseOption(feedback, 'firm');
+	await expect(d.getByRole('button', { name: 'Place another item underneath' })).toHaveCount(0);
+	await expect(d.getByLabel('Padding', { exact: true })).toBeHidden();
+	await d.locator('summary').filter({ hasText: 'Spacing and alignment' }).click();
 	await expect(d.getByLabel('Padding', { exact: true })).toHaveValue('0');
 	await d.getByLabel('Padding', { exact: true }).fill('3');
-	await chooseOption(d.getByLabel('Label', { exact: true }), 'show');
+	await d.locator('summary').filter({ hasText: 'Label' }).click();
+	await d.getByRole('switch', { name: 'Show label' }).check();
 	await d.getByLabel('Label name', { exact: true }).fill('Listen');
 	await chooseOption(d.getByLabel('Label position', { exact: true }), 'above');
+	await d.locator('summary').filter({ hasText: 'Icon size' }).click();
 	await chooseOption(d.getByLabel('Icon sizing', { exact: true }), 'fill');
-	await button('Place another item underneath').click();
-	await button('Sleep timer').click();
-	if (await button('Done').isVisible()) await button('Done').click();
-	const original = await position(page, 'toggle'),
-		under = await position(page, 'sleep');
-	expect(original.x).toBe(under.x);
-	expect(original.y + original.h).toBe(under.y);
-	expect(original.w).toBe(under.w);
-	expect(under.y + under.h).toBe(11);
-	expect(await position(page, 'next')).toEqual({ x: 6, y: 3, w: 6, h: 8 });
-	d = await inspect(page, 'Play or pause');
-	await expect(d.getByLabel('Label name')).toHaveValue('Listen');
 	await button('Done').click();
-	await button('Save layout').click();
+	for (const name of ['Play', 'Pause']) {
+		await button('Add item').click();
+		await d.getByRole('button', { name, exact: true }).click();
+		await expect(button('Select ' + name)).toHaveAttribute('aria-pressed', 'true');
+	}
+	await button('Add item').click();
+	await d.getByRole('button', { name: /^Play(?: On grid)?$/ }).click();
+	await expect(button('Select Play')).toHaveCount(1);
+	expect(await position(page, 'next')).toEqual({ x: 6, y: 3, w: 6, h: 8 });
+	await button('Apply layout').click();
 	const saved: Section[] = await page.evaluate(
 		(k) => JSON.parse(localStorage.getItem(k)!).sections,
 		key
 	);
 	expect(saved.find((s) => s.id === 'player-toggle')).toMatchObject({
 		padding: 3,
+		buttonHaptics: 'firm',
 		showLabel: true,
 		labelName: 'Listen',
 		labelPosition: 'above',
 		iconMode: 'fill'
 	});
+	for (const id of ['player-play', 'player-pause'])
+		expect(saved.filter((s) => s.id === id)).toHaveLength(1);
 });
 
 test('seek times and lyrics settings round trip through save and custom text survives cancel', async ({
@@ -291,14 +337,16 @@ test('seek times and lyrics settings round trip through save and custom text sur
 		{ ...item('text', 0, 0, 15, 3), template: '{artist} · {album}' }
 	]);
 	let d = await inspect(page, 'Playback position');
+	await d.locator('summary').filter({ hasText: /^Style$/ }).click();
 	await chooseOption(d.getByLabel('Seek bar style'), 'waveform');
-	await d.getByRole('checkbox', { name: 'Elapsed time', exact: true }).uncheck();
-	await d.getByRole('checkbox', { name: 'Remaining time', exact: true }).check();
+	await d.getByRole('switch', { name: 'Elapsed time', exact: true }).uncheck();
+	await d.getByRole('switch', { name: 'Remaining time', exact: true }).check();
 	await button('Done').click();
 	d = await inspect(page, 'Lyrics');
+	await d.locator('summary').filter({ hasText: 'Lyrics behavior' }).click();
 	await chooseOption(d.getByLabel('Lyrics display'), 'sheet');
 	await button('Done').click();
-	await button('Save layout').click();
+	await button('Apply layout').click();
 	const saved: Section[] = await page.evaluate(
 		(k) => JSON.parse(localStorage.getItem(k)!).sections,
 		key
@@ -310,16 +358,116 @@ test('seek times and lyrics settings round trip through save and custom text sur
 		showElapsed: false
 	});
 	expect(saved.find((s) => s.id === 'player-text')?.template).toBe('{artist} · {album}');
-	await button('Player settings').click();
+	await button('Now Playing layout').click();
 	d = await inspect(page, 'Custom text');
+	await d.getByText('Item options', { exact: true }).click();
 	await d.getByLabel('Text template').fill('Edited {title}');
 	await button('Done').click();
 	await button('Undo layout edit').click();
 	d = await inspect(page, 'Custom text');
+	await d.getByText('Item options', { exact: true }).click();
 	await expect(d.getByLabel('Text template')).toHaveValue('{artist} · {album}');
 	await button('Done').click();
 	await button('Redo layout edit').click();
 	await button('Cancel').click();
 	const retained = await page.evaluate((k) => JSON.parse(localStorage.getItem(k)!).sections, key);
 	expect(retained).toEqual(saved);
+});
+
+test('named player presets keep independent drafts and survive an orientation switch', async ({ page }) => {
+	const { button } = await startComposer(page, [item('volume', 0, 35, 8, 5)]);
+	const presets = page.getByRole('dialog');
+	await button('Layout library').click();
+	await presets.getByLabel('New preset name').fill('Bedside');
+	await button('Save a copy').click();
+	const choice = presets.getByRole('combobox', { name: 'Preset', exact: true });
+	await chooseOption(choice, 'turntable');
+	await button('Load into editor').click();
+	await expect(tile(page, 'artwork').locator('[data-mechanism=turntable]')).toBeAttached();
+	await button('Layout library').click();
+	await button('Export').click();
+	await chooseOption(presets.getByRole('combobox', {name:'Layout to export'}), 'Bedside');
+	const exported = JSON.parse(await presets.getByLabel('Layout JSON', {exact:true}).inputValue());
+	expect(exported.sections.map((field: Section) => field.id)).toEqual(['player-volume']);
+	await button('Presets').click();
+	await chooseOption(choice, 'saved:Bedside');
+	await button('Share with QR code').click();
+	await expect(presets.getByRole('combobox', {name: 'Layout to share'})).toContainText('Bedside');
+	await expect(presets.getByRole('img', {name: 'OtoHari layout QR code'})).toBeVisible();
+	await button('Presets').click();
+	await button('Load into editor').click();
+	await expect(tile(page, 'artwork')).toHaveCount(0);
+	await expect(tile(page, 'volume')).toBeAttached();
+	await button('Wide').click();
+	await button('Layout library').click();
+	await choice.click();
+	await expect(page.getByRole('option', {name: 'Bedside'})).toHaveCount(0);
+});
+
+test('editing a bottom knob brings it above the sheet and toggling its label keeps the switch in place', async ({ page }) => {
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	const { button } = await startComposer(page, [{ ...item('seek', 12, 35, 8, 5), rotary: true }]);
+	const dialog = await inspect(page, 'Seek bar');
+	const knob = tile(page, 'seek');
+	expect((await knob.boundingBox())!.y).toBeGreaterThanOrEqual(0);
+	expect((await knob.boundingBox())!.y + (await knob.boundingBox())!.height).toBeLessThan((await dialog.boundingBox())!.y);
+	await dialog.locator('summary', {hasText: 'Label'}).click();
+	const toggle = dialog.getByRole('switch', {name: 'Show label'});
+	await toggle.scrollIntoViewIfNeeded();
+	const before = (await toggle.boundingBox())!.y;
+	await toggle.check();
+	expect((await toggle.boundingBox())!.y).toBeCloseTo(before, 0);
+	await expect(dialog.getByLabel('Label name')).toBeVisible();
+	await toggle.uncheck();
+	await expect(dialog.getByLabel('Label name')).toHaveCount(0);
+	await dialog.locator('summary', {hasText: 'Knob size'}).click();
+	await dialog.getByLabel('Diameter (px)').fill('24');
+	await button('Done').click();
+	await expect(knob.locator('input[type=range]')).toHaveCount(1);
+	await expect(knob.locator('[data-part=rotary-control]')).toHaveCSS('width', '24px');
+});
+
+test('volume colors preview live on a dial and persist when switching to a slider', async ({ page }) => {
+	const { button, key } = await startComposer(page, [{ ...item('volume', 0, 0, 25, 24), rotary: true }]);
+	const volume = tile(page, 'volume').locator('[data-part=player-volume]');
+	const dialog = await inspect(page, 'Volume');
+	await dialog.locator('summary', { hasText: /^Style$/ }).click();
+	const mode = dialog.getByRole('combobox', { name: 'Control colors' });
+	await chooseOption(mode, 'theme');
+	await volume.evaluate(el => {
+		el.style.setProperty('--text', '#171a1b');
+		el.style.setProperty('--bg', '#ddee22');
+	});
+	await expect(volume.locator('.needle')).toHaveCSS('background-color', 'rgb(221, 238, 34)');
+	await chooseOption(mode, 'custom');
+	await dialog.getByRole('textbox', { name: 'Knob face' }).fill('#242628');
+	await dialog.getByRole('textbox', { name: 'Knob indicator' }).fill('#12ab34');
+	await expect(volume.locator('.knob-face')).toHaveCSS('background-color', 'rgb(36, 38, 40)');
+	await expect(volume.locator('.needle')).toHaveCSS('background-color', 'rgb(18, 171, 52)');
+	await chooseOption(dialog.getByRole('combobox', { name: 'Volume control' }), 'slider');
+	await expect(dialog.getByRole('textbox', { name: 'Slider rail' })).toHaveValue('#242628');
+	await expect(volume.locator('input[type=range]')).toHaveCSS('appearance', 'none');
+	await button('Done').click();
+	await button('Apply layout').click();
+	expect(await page.evaluate(k => JSON.parse(localStorage.getItem(k)!).sections[0], key))
+		.toMatchObject({ rotary: false, controlColorMode: 'custom', controlFaceColor: '#242628', controlIndicatorColor: '#12ab34' });
+});
+
+test('volume knobs switch between a fixed diameter above 64px and filling the tile', async ({ page }) => {
+	const { button, key } = await startComposer(page, [{ ...item('volume', 0, 0, 25, 24), rotary: true }]);
+	const dial = tile(page, 'volume').locator('[data-part=rotary-control]');
+	const dialog = await inspect(page, 'Volume');
+	await dialog.locator('summary', { hasText: /^Style$/ }).click();
+	await chooseOption(dialog.getByRole('combobox', { name: 'Knob click feedback' }), 'firm');
+	await dialog.locator('summary', { hasText: 'Knob size' }).click();
+	await dialog.getByLabel('Diameter (px)').fill('96');
+	await dialog.getByLabel('Diameter (px)').press('Tab');
+	await expect(dial).toHaveCSS('width', '96px');
+	await chooseOption(dialog.getByRole('combobox', {name: 'Knob sizing'}), 'fill');
+	await expect(dialog.getByLabel('Diameter (px)')).toHaveCount(0);
+	expect(await dial.evaluate(el => parseFloat(getComputedStyle(el).width))).toBeGreaterThan(96);
+	await button('Done').click();
+	await button('Apply layout').click();
+	expect(await page.evaluate(k => JSON.parse(localStorage.getItem(k)!).sections[0], key))
+		.toMatchObject({iconMode: 'fill', knobSize: 96, buttonHaptics: 'firm'});
 });

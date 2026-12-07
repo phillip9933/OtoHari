@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy } from 'svelte';
+	import { onDestroy, type Snippet } from 'svelte';
 	import { Plus, X, Play, Pencil, Trash2, ListMusic } from '@lucide/svelte';
 	import { tr } from '../i18n';
 	import type { Session } from '../connection';
@@ -29,13 +29,15 @@
 		owner,
 		onplay,
 		offline,
-		available
+		available,
+		trigger
 	}: {
 		session: Session;
 		owner: string;
 		onplay: OnPlay;
 		offline: boolean;
 		available?: PlayerTrack[];
+		trigger: Snippet<[() => void]>;
 	} = $props();
 	const key = $derived(collectionKey(session.serverUrl, owner));
 	let opened = $state(false),
@@ -176,15 +178,18 @@
 	}
 </script>
 
-<button
-	class="secondary launch"
-	onclick={() => {
-		edit();
-		opened = true;
-	}}><ListMusic size={18} />{tr('Mix Builder', 'ミックスを作る')}</button
->
+{@render trigger(() => {
+	edit();
+	opened = true;
+})}
 {#if opened}
-	<PlaylistDialog title={tr('Mix Builder', 'ミックスを作る')} onclose={close}>
+	<PlaylistDialog title={tr('Mix Builder', 'ミックスを作る')} onclose={close} page>
+		{#if !focused && !id}
+			<p class="intro">{tr(
+				'Choose artists or albums to make a fresh mix of songs from your DN library.',
+				'アーティストやアルバムを選んで、DNライブラリの曲からミックスを作れます。'
+			)}</p>
+		{/if}
 		{#if focused}
 			<h3>{focused.title}</h3>
 			<p>{focused.seeds.map((s) => s.title).join(' · ')}</p>
@@ -313,8 +318,9 @@
 {/if}
 
 <style>
-	.launch {
-		margin-block-end: 0.7rem;
+	.intro {
+		color: var(--muted);
+		margin-block: 0.45rem 1rem;
 	}
 	.result,
 	.seeds li {

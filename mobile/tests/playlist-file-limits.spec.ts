@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { limitedBlob, ResponseSizeError } from '../src/lib/limitedBlob';
+import { validCachedArtwork } from '../src/lib/readSmallResponse';
 import {
 	coverCrop,
 	CoverSizeError,
@@ -53,6 +54,37 @@ test('supported cover formats retain a centered square without upscaling', async
 		expect(await coverCrop(blob)).toEqual({ x: 0, y: 0, side: 2, output: 2 });
 	}
 });
+test('only supported, well-formed cached artwork reaches the image loader', () => {
+	for (const [type, encoded] of Object.entries(tinyCovers)) {
+		expect(validCachedArtwork('data:' + type + ';base64,' + encoded)).toBe(true);
+	}
+	expect(validCachedArtwork('https://covers.example/art.png')).toBe(false);
+	expect(validCachedArtwork('data:image/gif;base64,' + tinyCovers['image/png'])).toBe(false);
+	expect(validCachedArtwork('data:image/png;base64,broken')).toBe(false);
+});
+
+test('login discovery enforces its JSON budget and offers a retry', async ({ page }) => {
+	const server = 'https://bounded-api.example';
+	let oversized = true;
+	await page.route(server + '/api/v3/auth/providers', (route) =>
+		route.fulfill({
+			json: {
+				local: true,
+				oidc: false,
+				...(oversized ? { detail: 'x'.repeat(256 * 1024) } : {})
+			}
+		})
+	);
+	await page.goto('/');
+	await page.getByLabel('Server address').fill(server);
+	const next = page.getByRole('button', { name: 'Continue', exact: true });
+	await next.click();
+	await expect(page.getByText('Response is too large.', { exact: true })).toBeVisible();
+	oversized = false;
+	await next.click();
+	await expect(page.getByLabel('Username', { exact: true })).toBeVisible();
+});
+
 const tinyAnimations = {
 	'image/gif':
 		'R0lGODlhAwACAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQACgAAACwAAAAAAwACAAAIBgABCBwYEAAh+QQBCgABACwAAAAAAwACAIEAAP8AAAAAAAAAAAAIBgABCBwYEAA7',

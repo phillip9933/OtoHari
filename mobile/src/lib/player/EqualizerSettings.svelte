@@ -1,11 +1,12 @@
 <script lang="ts">
-	import { uiText } from '../i18n';
+	import { tr, uiText } from '../i18n';
 	import InlineChoice from '../controls/InlineChoice.svelte';
 	import { onMount } from 'svelte';
 	import { Capacitor } from '@capacitor/core';
 	import { nativeEqualizer } from '../player';
 	import {
 		bandLabel,
+		musicLevels,
 		EQ_PRESET_NAMES,
 		presetLevels,
 		type EqPresetName,
@@ -27,7 +28,10 @@
 			if (ticket === sequence) settings = result;
 		} catch {
 			if (ticket === sequence)
-				settings = { available: false, reason: 'Could not connect to the playback equalizer.' };
+				settings = {
+					available: false,
+					reason: 'Could not connect to the playback equalizer.'
+				};
 		}
 	}
 	onMount(() => {
@@ -71,6 +75,16 @@
 	function assign(id: string, assigned: boolean) {
 		void apply(() => nativeEqualizer.setEqualizerOutput({ outputId: id, assigned }));
 	}
+	function musicPreset(name: EqPresetName | '') {
+		void apply((current) => {
+			if (!current.music) throw new Error('No active listener');
+			return nativeEqualizer.setMusicEqualizer({
+				owner: current.music.owner,
+				preset: name,
+				levels: musicLevels(name)
+			});
+		});
+	}
 	function preset(name: EqPresetName) {
 		if (settings?.available) void save({ preset: name, levels: presetLevels(settings, name) });
 	}
@@ -83,7 +97,9 @@
 	const gain = (level: number) => (level > 0 ? '+' : '') + Number((level / 100).toFixed(2)) + ' dB';
 </script>
 
-{#if !android}<p>{uiText('The playback equalizer is available on supported Android devices.')}</p>
+{#if !android}<p>
+		{uiText('The playback equalizer is available on supported Android devices.')}
+	</p>
 {:else if !settings}<p role="status">{uiText('Checking audio output…')}</p>
 {:else if !settings.available}<p role="status">{settings.reason}</p>
 	<button class="secondary" onclick={refresh}>{uiText('Check again')}</button>
@@ -94,11 +110,36 @@
 		aria-label={uiText('Playback equalizer')}
 	>
 		<div class="settings-panel" data-surface="panel">
+			{#if settings.music}
+				<label
+					>{tr('Music preset', '音楽用プリセット')}
+					<InlineChoice
+						selected={settings.music.preset}
+						label={tr('Music preset', '音楽用プリセット')}
+					>
+						<select
+							value={settings.music.preset}
+							disabled={busy}
+							onchange={(e) => musicPreset(e.currentTarget.value as EqPresetName | '')}
+						>
+							<option value="">{tr('Off', 'オフ')}</option>
+							{#each EQ_PRESET_NAMES as name (name)}<option value={name}>{name}</option>{/each}
+						</select>
+					</InlineChoice>
+				</label>
+				<p>
+					{tr(
+						'The music preset follows this listener on this phone and combines with the enabled output EQ.',
+						'音楽用プリセットはこの端末のリスナーごとに保存され、有効な出力用EQと組み合わされます。'
+					)}
+				</p>
+			{/if}
 			{#if settings.output}
 				{@const output = settings.output}
 				<label class="toggle"
 					><input
 						type="checkbox"
+						role="switch"
 						checked={output.assigned}
 						disabled={busy}
 						onchange={(e) => assign(output.id, e.currentTarget.checked)}
@@ -109,15 +150,16 @@
 			<label class="toggle"
 				><input
 					type="checkbox"
-					aria-label={uiText('Enable equalizer')}
+					role="switch"
+					aria-label={tr('Enable output EQ', '出力用EQを有効にする')}
 					checked={settings.enabled}
 					disabled={busy}
 					onchange={(e) => save({ enabled: e.currentTarget.checked })}
 				/>
-				{uiText('Enable equalizer')}</label
+				{tr('Enable output EQ', '出力用EQを有効にする')}</label
 			>
 			<label
-				>{uiText('Preset')}<InlineChoice
+				>{tr('Output preset', '出力用プリセット')}<InlineChoice
 					selected={settings.preset}
 					label={uiText('Equalizer preset')}
 					><select
@@ -147,7 +189,10 @@
 						value={level / 100}
 						disabled={!settings.enabled || busy}
 						oninput={(e) =>
-							(preview = { index: i, level: Math.round(Number(e.currentTarget.value) * 100) })}
+							(preview = {
+								index: i,
+								level: Math.round(Number(e.currentTarget.value) * 100)
+							})}
 						onpointercancel={() => (preview = null)}
 						onchange={(e) => band(i, Number(e.currentTarget.value))}
 					/>

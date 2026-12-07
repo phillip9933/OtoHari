@@ -1,5 +1,6 @@
-import { readSmallResponse } from './readSmallResponse';
-import { Capacitor, CapacitorHttp } from '@capacitor/core';
+import { playBuild, serverAcquisitionRoute } from './distribution';
+import { isJsonType, readSmallResponse } from './readSmallResponse';
+import { Capacitor } from '@capacitor/core';
 import { combineSignals } from './abortSignals';
 import { SecureStorage, KeychainAccess } from '@aparajita/capacitor-secure-storage';
 
@@ -47,13 +48,24 @@ export function serverAddress(value: string): string {
 	} catch {
 		throw new Error('Enter a valid DroppedNeedle server address.');
 	}
-	const loopback = ['localhost', '[::1]', '127.0.0.1'].includes(url.hostname);
-	if (url.protocol !== 'https:' && !(loopback && url.protocol === 'http:')) {
-		throw new Error('Use the HTTPS address of your DroppedNeedle server.');
-	}
+	if (url.protocol !== 'https:' && url.protocol !== 'http:')
+		throw new Error('Enter an HTTP or HTTPS DroppedNeedle server address.');
+	if (playBuild && url.protocol === 'http:')
+		throw new Error('The Google Play version requires HTTPS.');
 	if (url.username || url.password || url.search || url.hash)
 		throw new Error('Use the server address without credentials, a query, or a fragment.');
 	return url.origin + url.pathname.replace(/\/+$/, '');
+}
+
+export function isHttpServer(address: string) {
+	return /^http:\/\//i.test(address.trim());
+}
+
+function connectionAddress(address: string, allowHttp: boolean) {
+	const server = serverAddress(address);
+	if (isHttpServer(server) && !allowHttp)
+		throw new Error('Allow unencrypted HTTP to connect to this server.');
+	return server;
 }
 
 export function apiAddress(server: string, path: string) {
@@ -148,57 +160,34 @@ async function request<T>(
 	const { session, method = 'GET', body, artwork, signal } = options;
 	signal?.throwIfAborted();
 	const url = apiAddress(server, path);
-	const headers: Record<string, string> = { Accept: artwork ? 'image/*' : 'application/json' };
-	if (session) headers.Authorization = 'Bearer ' + session.token;
-	if (body !== undefined) headers['Content-Type'] = 'application/json';
-	let status: number;
-	let data: unknown;
-	let contentType: string;
-	const nativeSearch =
-		method === 'GET' &&
-		signal &&
-		Capacitor.isNativePlatform() &&
-		/^\/api\/v3\/search(?:[/?]|$)/.test(path);
-	if (session && (artwork || nativeSearch)) {
-		const result = await overNetwork(
-			readSmallResponse(server, url, session.token, artwork ? 'artwork' : 'search', signal),
-			signal
-		);
-		status = result.status;
-		contentType = result.type;
-		data = result.data;
-		if (contentType === 'application/json' && typeof data === 'string') {
-			try {
-				data = JSON.parse(data);
-			} catch {
-				if (status >= 200 && status < 300) throw Error('Invalid JSON from DroppedNeedle.');
-			}
-		}
-	} else if (Capacitor.isNativePlatform()) {
-		const result = await overNetwork(
-			CapacitorHttp.request({
+	if (playBuild && serverAcquisitionRoute(new URL(url).pathname))
+		throw new Error('Server music requests are not available in this distribution.');
+	const {
+		status,
+		type: contentType,
+		data: raw
+	} = await overNetwork(
+		readSmallResponse(
+			server,
+			url,
+			session?.token ?? '',
+			artwork ? 'artwork' : path.startsWith('/api/v3/auth/') ? 'auth' : 'json',
+			signal,
+			{
 				method,
-				url,
-				headers,
-				data: body,
-				disableRedirects: true,
-				responseType: 'json',
-				connectTimeout: 10_000,
-				readTimeout: 30_000
-			}),
-			signal
-		);
-		signal?.throwIfAborted();
-		status = result.status;
-		data = result.data;
-		contentType =
-			Object.entries(result.headers).find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? '';
-	} else {
-		const response = await webRequest(url, method, headers, body, signal);
-		status = response.status;
-		contentType = response.headers.get('content-type') ?? '';
-		if (contentType.includes('json')) {
-			data = await response.json();
+				...(body === undefined
+					? {}
+					: { body: JSON.stringify(body), contentType: 'application/json' })
+			}
+		),
+		signal
+	);
+	let data: unknown = raw;
+	if (isJsonType(contentType) && typeof raw === 'string') {
+		try {
+			data = JSON.parse(raw);
+		} catch {
+			if (status >= 200 && status < 300) throw Error('Invalid JSON from DroppedNeedle.');
 		}
 	}
 	if (status < 200 || status >= 300) {
@@ -224,7 +213,7 @@ async function request<T>(
 		}
 		return ('data:' + mime + ';base64,' + data) as T;
 	}
-	if (status !== 204 && !contentType.toLowerCase().includes('json')) {
+	if (status !== 204 && !isJsonType(contentType)) {
 		throw new Error('This address did not return a DroppedNeedle API response.');
 	}
 	return data as T;
@@ -289,9 +278,12 @@ function editCredentials(edit: (current: Credentials) => void) {
 export async function restoreSession() {
 	await storageWrite;
 	const { active: session } = await credentials();
+	if (session && playBuild && isHttpServer(session.serverUrl)) return null;
 	if (!session || session.userId) return session;
 	try {
-		return await saveSession(await verifyToken(session.serverUrl, session.token));
+		return await saveSession(
+			await verifyToken(session.serverUrl, session.token, isHttpServer(session.serverUrl))
+		);
 	} catch {
 		return session;
 	}
@@ -356,10 +348,18 @@ export async function signOut(session: Session) {
 	if (navigator.onLine) await revoke(device);
 }
 
-export async function verifyToken(address: string, raw: string): Promise<Session> {
+export async function verifyToken(
+	address: string,
+	raw: string,
+	allowHttp = false
+): Promise<Session> {
 	const token = raw.trim();
 	if (!token || /\s/.test(token)) throw new Error('Enter a DroppedNeedle device session token.');
-	const session: Session = { serverUrl: serverAddress(address), token, displayName: '' };
+	const session: Session = {
+		serverUrl: connectionAddress(address, allowHttp),
+		token,
+		displayName: ''
+	};
 	const me = await getJson<{ display_name: string; username?: string | null; id: string }>(
 		session,
 		'/api/v3/me'
@@ -380,51 +380,46 @@ export async function saveSession(session: Session) {
 	return session;
 }
 
-export async function useToken(address: string, raw: string) {
-	return saveSession(await verifyToken(address, raw));
+export async function useToken(address: string, raw: string, allowHttp = false) {
+	return saveSession(await verifyToken(address, raw, allowHttp));
 }
 
 export async function usePassword(
 	server: string,
 	username: string,
 	password: string,
-	jellyfin: boolean
+	jellyfin: boolean,
+	allowHttp = false
 ) {
-	const url = serverAddress(server);
+	const url = connectionAddress(server, allowHttp);
 	const path = jellyfin ? '/api/v3/auth/jellyfin/login' : '/api/v3/auth/login';
 	const response = await request<{ token: string }>(url, path, {
 		method: 'POST',
 		body: { username, password, transport: 'bearer' }
 	});
 	if (!response.token) throw new Error('The server did not return a DroppedNeedle session.');
-	return useToken(url, response.token);
+	return useToken(url, response.token, allowHttp);
 }
 
 export interface LoginMethods {
+	device_authorization?: boolean;
 	local: boolean;
 	jellyfin: boolean;
 	oidc: boolean;
 	plex: boolean;
-	pairing: boolean;
 }
-export async function loginMethods(address: string): Promise<LoginMethods> {
-	const server = serverAddress(address);
-	const methods = await request<LoginMethods>(server, '/api/v3/auth/providers');
+export async function loginMethods(
+	address: string,
+	allowHttp = false,
+	clientId?: string
+): Promise<LoginMethods> {
+	const server = connectionAddress(address, allowHttp);
+	const endpoint = '/api/v3/auth/providers';
+	const methods = await request<LoginMethods>(
+		server,
+		clientId ? endpoint + '?' + new URLSearchParams({ client_id: clientId }) : endpoint
+	);
 	if (typeof methods?.local !== 'boolean' || typeof methods.oidc !== 'boolean')
 		throw new Error('Enter the address of a DroppedNeedle v3 server.');
-	let pairing = false;
-	if (Capacitor.isNativePlatform()) {
-		try {
-			const result = await CapacitorHttp.get({
-				url: server + '/mobile-pairing.json',
-				disableRedirects: true,
-				connectTimeout: 5_000,
-				readTimeout: 5_000
-			});
-			pairing = result.status === 200 && result.data?.droppedneedle_mobile_pairing === 1;
-		} catch {
-			/* Older servers do not publish the mobile pairing page. */
-		}
-	}
-	return { ...methods, pairing };
+	return methods;
 }

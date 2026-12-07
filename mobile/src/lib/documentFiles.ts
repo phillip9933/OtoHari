@@ -13,6 +13,10 @@ export const nativeDocuments = registerPlugin<{
 		format: 'm3u8' | 'csv';
 	}): Promise<Headers>;
 	save(opts: { id: string; filename: string }): Promise<{ saved: boolean }>;
+	shareLayoutQr(opts: { png: string }): Promise<{ outcome: 'opened' | 'shared' | 'cancelled' }>;
+	shareYearImage(opts: { year: number; png: string }): Promise<{
+		outcome: 'opened' | 'shared' | 'cancelled';
+	}>;
 	saveLayout(opts: { text: string }): Promise<{ saved: boolean }>;
 	discard(opts: { id: string }): Promise<void>;
 }>('DNPlaylistExport');

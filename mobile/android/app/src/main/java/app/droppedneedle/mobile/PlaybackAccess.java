@@ -1,0 +1,78 @@
+package app.droppedneedle.mobile;
+
+import android.content.Context;
+import androidx.annotation.Nullable;
+import java.io.IOException;
+import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
+import okhttp3.HttpUrl;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import org.json.JSONObject;
+
+/** Credentials, offline access and request policy for one playback session. */
+final class PlaybackAccess implements OfflineDataSource.Library {
+    final String artworkScope, artworkAuthority;
+    final HttpUrl base;
+    final String apiPath;
+    final String token;
+    final String userId;
+    final OfflineStore offline;
+    final StreamProfiles profiles;
+    final ConcurrentHashMap<String, JSONObject> metadata = new ConcurrentHashMap<>();
+
+    PlaybackAccess(Context context, String address, String token, @Nullable String userId) {
+        offline = OfflineStore.forUser(context, address, userId);
+        profiles = new StreamProfiles(context, address, userId, () -> StreamProfiles.active(context));
+        base = HttpUrl.parse(address);
+        if (base == null || !base.username().isEmpty()
+                || !base.password().isEmpty() || base.query() != null || base.fragment() != null
+                || token == null || token.isEmpty()) {
+            throw new IllegalArgumentException("Connect to your DroppedNeedle server.");
+        }
+        this.token = token;
+        this.userId = userId;
+        artworkScope = CarArtworkProvider.scope(new HeadsetAccount(base, token, userId));
+        artworkAuthority = context.getPackageName() + ".car-art";
+        apiPath = base.encodedPath().replaceAll("/+$", "") + "/api/v3/";
+    }
+
+    @Override public OfflineStore store() { return offline; }
+    @Override public JSONObject metadata(String id) { return metadata.get(id); }
+
+    boolean allowsOnlineMedia() { return offline == null || !offline.offlineOnly(); }
+
+    boolean permits(HttpUrl url, String path) {
+        return url != null && url.scheme().equals(base.scheme()) && url.host().equals(base.host())
+                && url.port() == base.port() && url.username().isEmpty() && url.password().isEmpty()
+                && url.encodedPath().startsWith(apiPath + path);
+    }
+
+    // The credential is part of playback ownership, including after a token rotation.
+    boolean sameSession(@Nullable PlaybackAccess other) {
+        return other != null && base.equals(other.base) && token.equals(other.token)
+                && Objects.equals(userId, other.userId);
+    }
+
+    static OkHttpClient mediaClient(Supplier<PlaybackAccess> active) {
+        return new OkHttpClient.Builder()
+                .followRedirects(false).followSslRedirects(false)
+                .addInterceptor(chain -> {
+                    Request request = chain.request();
+                    PlaybackAccess current = active.get();
+                    String authorization = request.header("Authorization");
+                    if (current == null || !current.permits(request.url(), "") ||
+                            (authorization != null && !authorization.equals("Bearer " + current.token))) {
+                        throw new IOException("Invalid DroppedNeedle media address.");
+                    }
+                    return chain.proceed(request.newBuilder()
+                            .header("Authorization", "Bearer " + current.token).build());
+                }).addNetworkInterceptor(chain -> {
+                    PlaybackAccess owner = chain.request().tag(PlaybackAccess.class);
+                    if (owner != null && (owner != active.get() || !owner.allowsOnlineMedia()))
+                        throw new IOException("Online media is unavailable.");
+                    return chain.proceed(chain.request());
+                }).build();
+    }
+}

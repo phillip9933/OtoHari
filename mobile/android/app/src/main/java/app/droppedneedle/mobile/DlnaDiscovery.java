@@ -18,6 +18,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorCompletionService;
@@ -31,6 +33,23 @@ final class DlnaDiscovery {
     private static byte[] query(String type) {
         return ("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\n"
                 + "MAN: \"ssdp:discover\"\r\nMX: 1\r\nST: " + type + "1\r\n\r\n").getBytes(StandardCharsets.US_ASCII);
+    }
+
+    // Never choose between distinct control endpoints claiming the same receiver identity.
+    static List<DlnaRenderer> uniqueOutputs(List<DlnaRenderer> found) {
+        Map<String, DlnaRenderer> unique = new LinkedHashMap<>();
+        Set<String> conflicts = new HashSet<>();
+        Set<String> ambiguousRooms = SonosRooms.ambiguousIds(found);
+        for (DlnaRenderer device : found) {
+            if (device.hasGroups() && ambiguousRooms.contains(device.sonosId)) {
+                conflicts.add(device.key);
+                continue;
+            }
+            DlnaRenderer first = unique.putIfAbsent(device.key, device);
+            if (first != null && !first.sameTransport(device)) conflicts.add(device.key);
+        }
+        unique.keySet().removeAll(conflicts);
+        return new ArrayList<>(unique.values());
     }
 
     static List<DlnaRenderer> find(Context context) throws Exception {

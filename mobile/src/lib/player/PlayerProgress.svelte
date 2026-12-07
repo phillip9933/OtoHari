@@ -15,7 +15,9 @@
 </script>
 
 <script lang="ts">
-	import { uiText } from '../i18n';
+	import { tr, uiText } from '../i18n';
+	import { controlColors } from './controlColors';
+	import RotaryControl from './RotaryControl.svelte';
 	import { untrack } from 'svelte';
 	import { prefersReducedMotion } from 'svelte/motion';
 	import type { Session } from '../connection';
@@ -32,6 +34,7 @@
 		bufferedRanges = [],
 		playing,
 		sample = false,
+		rotary = false,
 		onpreview,
 		onseek
 	}: {
@@ -43,11 +46,13 @@
 		bufferedRanges?: readonly { start: number; end: number }[];
 		playing: boolean;
 		sample?: boolean;
+		rotary?: boolean;
 		onpreview?: (seconds: number | null) => void;
 		onseek: (seconds: number) => void;
 	} = $props();
+	const colors = $derived(controlColors(section));
 	const clip = $props.id();
-	const style = $derived(section?.seekStyle ?? 'standard');
+	const style = $derived(rotary ? 'rotary' : section?.seekStyle ?? 'standard');
 	const identity = $derived(
 		JSON.stringify([session.serverUrl, session.userId, track.id, track.streamUrl])
 	);
@@ -99,80 +104,111 @@
 		);
 		return () => controller.abort();
 	});
+	function scrub(value: number | null) {
+		dragging = value;
+		onpreview?.(value);
+	}
 	function finish(value: number) {
-		dragging = null;
-		onpreview?.(null);
+		scrub(null);
 		if (!sample && duration > 0) onseek(value);
 	}
 </script>
 
-<div class="progress" class:grid={!!section?.grid} data-seek-style={style} data-part="playback-bar">
-	<div class="rail">
-		<div class="drawing" aria-hidden="true">
-			<svg viewBox="0 0 224 24" preserveAspectRatio="none">
-				<defs>
-					<path id={clip + '-track'} d={trackPath} class:line={!waveform && style !== 'animated'} />
-					<clipPath id={clip + '-played'}><rect width={224 * ratio} height="24" /></clipPath>
-					<clipPath id={clip + '-upcoming'}
-						><rect x={224 * ratio} width={224 * (1 - ratio)} height="24" /></clipPath
-					>
-					{#if duration > 0 && bufferedRanges.length}
-						<clipPath id={clip + '-buffered'}>
-							{#each bufferedRanges as { start, end }, index (index)}
-								{#if Number.isFinite(start) && Number.isFinite(end) && end > start}
-									<rect
-										x={(224 * start) / duration}
-										width={(224 * (end - start)) / duration}
-										height="24"
-									/>
-								{/if}
-							{/each}
-						</clipPath>
-					{/if}
-				</defs>
-				<g clip-path={'url(#' + clip + '-upcoming)'}>
-					<use href={'#' + clip + '-track'} class="unplayed" />
-					{#if duration > 0 && bufferedRanges.length}
-						<use
-							href={'#' + clip + '-track'}
-							class="buffered"
-							clip-path={'url(#' + clip + '-buffered)'}
+<div
+	class="progress" class:colored={!!colors}
+	style:--control-face={colors?.face} style:--control-indicator={colors?.indicator}
+	class:grid={!!section?.grid}
+	class:timed={elapsed || length || remaining}
+	data-seek-style={style}
+	data-part="playback-bar"
+	style:--fader-opacity={style === 'fader' ? (section?.faderOpacity ?? 100) + '%' : undefined}
+>
+	<div class="progress-inputs" class:rotary style:--dial-limit={section?.iconMode === 'fill'
+		? 'min(var(--player-tile-width, 100cqw), var(--player-tile-height, 100cqh))'
+		: (section?.knobSize ?? section?.iconSize ?? 38) + 'px'}>
+		{#if rotary}
+			{#key identity}
+				<RotaryControl
+					knobStyle={section?.knobStyle}
+					haptics={sample ? 'off' : (section?.buttonHaptics ?? 'soft')}
+					label={tr('Seek dial', '再生位置ダイヤル')}
+					description={stamp(now) + ' / ' + stamp(duration)}
+					max={duration}
+					step={Math.min(1, duration || 1)}
+					value={now}
+					disabled={!duration || sample}
+					onpreview={scrub}
+					oncommit={finish}
+					oncancel={() => scrub(null)}
+				/>
+			{/key}
+		{:else}
+		<div class="rail">
+			<div class="drawing" aria-hidden="true">
+				<svg viewBox="0 0 224 24" preserveAspectRatio="none">
+					<defs>
+						<path
+							id={clip + '-track'}
+							d={trackPath}
+							class:line={!waveform && style !== 'animated'}
 						/>
-					{/if}
-				</g>
-				<g clip-path={'url(#' + clip + '-played)'}>
-					{#if style === 'animated'}
-						<path class="played wave" d={waveFrames[0]} transform={`translate(${224 * ratio} 0)`}>
-							{#if playing && !prefersReducedMotion.current}
-								<animate attributeName="d" values={waveCycle} dur="1s" repeatCount="indefinite" />
-							{/if}
-						</path>
-					{:else}
-						<use href={'#' + clip + '-track'} class="played" />
-					{/if}
-				</g>
-			</svg>
-			{#if style !== 'animated'}<span class="thumb" style:left={ratio * 100 + '%'}></span>{/if}
+						<clipPath id={clip + '-played'}><rect width={224 * ratio} height="24" /></clipPath>
+						<clipPath id={clip + '-upcoming'}
+							><rect x={224 * ratio} width={224 * (1 - ratio)} height="24" /></clipPath
+						>
+						{#if duration > 0 && bufferedRanges.length}
+							<clipPath id={clip + '-buffered'}>
+								{#each bufferedRanges as { start, end }, index (index)}
+									{#if Number.isFinite(start) && Number.isFinite(end) && end > start}
+										<rect
+											x={(224 * start) / duration}
+											width={(224 * (end - start)) / duration}
+											height="24"
+										/>
+									{/if}
+								{/each}
+							</clipPath>
+						{/if}
+					</defs>
+					<g clip-path={'url(#' + clip + '-upcoming)'}>
+						<use href={'#' + clip + '-track'} class="unplayed" />
+						{#if duration > 0 && bufferedRanges.length}
+							<use
+								href={'#' + clip + '-track'}
+								class="buffered"
+								clip-path={'url(#' + clip + '-buffered)'}
+							/>
+						{/if}
+					</g>
+					<g clip-path={'url(#' + clip + '-played)'}>
+						{#if style === 'animated'}
+							<path class="played wave" d={waveFrames[0]} transform={`translate(${224 * ratio} 0)`}>
+								{#if playing && !prefersReducedMotion.current}
+									<animate attributeName="d" values={waveCycle} dur="1s" repeatCount="indefinite" />
+								{/if}
+							</path>
+						{:else}
+							<use href={'#' + clip + '-track'} class="played" />
+						{/if}
+					</g>
+				</svg>
+				{#if style !== 'animated'}<span class="thumb" style:left={ratio * 100 + '%'}></span>{/if}
+			</div>
+			<input
+				type="range"
+				aria-label={uiText('Playback position')}
+				min="0"
+				max={duration || 0}
+				step="0.1"
+				value={now}
+				disabled={!duration || sample}
+				aria-valuetext={stamp(now) + ' of ' + stamp(duration)}
+				oninput={(e) => scrub(Number(e.currentTarget.value))}
+				onchange={(e) => finish(Number(e.currentTarget.value))}
+				onpointercancel={() => scrub(null)}
+			/>
 		</div>
-		<input
-			type="range"
-			aria-label={uiText('Playback position')}
-			min="0"
-			max={duration || 0}
-			step="0.1"
-			value={now}
-			disabled={!duration || sample}
-			aria-valuetext={stamp(now) + ' of ' + stamp(duration)}
-			oninput={(e) => {
-				dragging = Number(e.currentTarget.value);
-				onpreview?.(dragging);
-			}}
-			onchange={(e) => finish(Number(e.currentTarget.value))}
-			onpointercancel={() => {
-				dragging = null;
-				onpreview?.(null);
-			}}
-		/>
+		{/if}
 	</div>
 	{#if elapsed || length || remaining}<div class="times">
 			{#if elapsed}<time aria-label={uiText('Elapsed time')}>{stamp(now)}</time>{/if}
@@ -193,15 +229,28 @@
 		min-width: 0;
 		color: var(--accent);
 	}
+	.progress-inputs.rotary {
+		display: grid;
+		justify-items: center;
+		column-gap: 0.65rem;
+		align-items: center;
+		--rotary-size: var(--dial-limit);
+	}
+	.grid .progress-inputs.rotary {
+		--rotary-size: max(4px, min(var(--player-tile-width), calc(var(--player-tile-height) - 2 * var(--field-padding, 0px)), var(--dial-limit)));
+	}
+	.grid.timed .progress-inputs.rotary {
+		--rotary-size: max(4px, min(var(--player-tile-width), calc(var(--player-tile-height) - 2 * var(--field-padding, 0px) - 0.9rem), var(--dial-limit)));
+	}
 	.rail {
 		--thumb-size: 10px;
 		position: relative;
-		height: clamp(24px, 3.4dvh, 34px);
+		height: clamp(24px, calc(var(--app-viewport-height) * 0.034), 34px);
 		display: flex;
 		align-items: center;
 	}
-	.grid:has(.times) .rail {
-		max-height: max(4px, calc(100cqh - 2 * var(--field-padding, 0px) - 0.9rem));
+	.grid.timed .rail {
+		max-height: max(4px, calc(var(--player-tile-height) - 2 * var(--field-padding, 0px) - 0.9rem));
 	}
 	.rail:has(input:focus-visible) {
 		outline: 2px solid var(--accent);
@@ -284,5 +333,95 @@
 		display: block;
 		color: var(--muted);
 		font-size: 0.7rem;
+	}
+	.progress[data-seek-style='fader'] {
+		box-sizing: border-box;
+		padding: 2px 7px;
+		border-radius: 6px;
+		color: #c9d4d8;
+		background: linear-gradient(
+			color-mix(in srgb, #262e32 var(--fader-opacity), transparent),
+			color-mix(in srgb, #171e22 var(--fader-opacity), transparent)
+		);
+		box-shadow: inset 0 1px 0 color-mix(in srgb, #ffffff40 var(--fader-opacity), transparent);
+	}
+	.progress[data-seek-style='fader'] .rail {
+		--thumb-size: 23px;
+		--slot-height: min(11px, 54%);
+		height: clamp(32px, calc(var(--app-viewport-height) * 0.042), 40px);
+	}
+	.progress[data-seek-style='fader'] .drawing::before {
+		content: '';
+		position: absolute;
+		top: 50%;
+		inset-inline: calc(1px - var(--thumb-size) / 2);
+		height: var(--slot-height);
+		transform: translateY(-50%);
+		border-radius: 3px;
+		background: linear-gradient(#191c1d, #101314 56%, #313638);
+		box-shadow: inset 0 2px 2px #050707b3, 0 1px 0 #ffffff55;
+	}
+	.progress[data-seek-style='fader'] .drawing::after {
+		content: '';
+		position: absolute;
+		inset: auto 0 calc(50% + var(--slot-height) / 2 + 2px);
+		height: 3px;
+		background: repeating-linear-gradient(90deg, currentColor 0 1px, transparent 1px 5%);
+		opacity: .65;
+	}
+	.progress[data-seek-style='fader'] .drawing svg {
+		position: relative;
+		opacity: .55;
+	}
+	.progress[data-seek-style='fader'] .drawing .line {
+		stroke-width: 2px;
+	}
+	.progress[data-seek-style='fader'] .thumb {
+		box-sizing: border-box;
+		height: min(26px, 100%);
+		z-index: 1;
+		border: 1px solid #485051;
+		border-radius: 2px;
+		background: linear-gradient(90deg, #d9deda, #919b9d 9%, #687477 20%, #cbd1ce 37%,
+			#b8c1bf 61%, #414b4f 70%, #677276 83%, #cdd3d0 97%);
+		box-shadow: inset 0 1px #f0f3ed, inset 0 -1px #727c7c, 1px 2px 2px #11191b85;
+	}
+	.progress[data-seek-style='fader'] .thumb::before {
+		content: '';
+		position: absolute;
+		inset: 0 25% 2px;
+		transform: translateY(-1px);
+		border-radius: 1px;
+		background: linear-gradient(90deg, transparent 40%, #323a3e 43% 53%, #e1e6e2 58%, transparent 64%),
+			linear-gradient(125deg, #d4d9d6, #a1acaf 67%, #909a9d);
+		box-shadow: inset 1px 1px #f0f3edbb, inset -1px -1px #627075;
+	}
+	.progress[data-seek-style='fader'] .times {
+		color: color-mix(in srgb, #e0e6e8 var(--fader-opacity), var(--text));
+	}
+	.progress[data-seek-style='fader'] .unplayed {
+		stroke: color-mix(
+			in srgb,
+			#626f76 var(--fader-opacity),
+			color-mix(in srgb, var(--text) 43%, transparent)
+		);
+	}
+	.progress.colored { --control-dial-background: var(--control-face); }
+	.progress.colored .unplayed { stroke: var(--control-face); }
+	.colored .buffered { stroke: color-mix(in srgb, var(--control-indicator) 45%, var(--control-face)); }
+	.colored .played {
+		stroke: var(--control-indicator);
+		filter: drop-shadow(0 1px 0 var(--control-face)) drop-shadow(0 -1px 0 var(--control-face));
+	}
+	.colored .thumb {
+		background: var(--control-indicator);
+		outline: 1px solid var(--control-face);
+	}
+	.progress.colored[data-seek-style='fader'] .drawing::before { background: var(--control-face); }
+	.progress.colored[data-seek-style='fader'] .thumb {
+		background: var(--control-indicator);
+	}
+	.progress.colored[data-seek-style='fader'] .thumb::before {
+		background: linear-gradient(90deg, transparent 43%, var(--control-face) 44% 53%, transparent 54%);
 	}
 </style>

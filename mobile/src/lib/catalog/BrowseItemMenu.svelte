@@ -6,6 +6,7 @@
 <script lang="ts">
 	import { tr, uiText } from '../i18n';
 	import type { BrowseItem, Category } from './libraryBrowse';
+	import type { DnSmartPlaylist } from './dnSmartPlaylists';
 	import type { SmartPlaylist } from './smartPlaylists';
 	import { offlineSupported } from '../offline/media';
 	import { supportsUpNext } from '../player';
@@ -23,6 +24,7 @@
 		onopen,
 		action,
 		onpin,
+		editDn,
 		edit
 	}: {
 		row: BrowseItem;
@@ -33,6 +35,7 @@
 		onopen: (row: BrowseItem) => void;
 		action: (type: BrowseAction, row: BrowseItem) => void;
 		onpin?: () => void;
+		editDn?: (rule: DnSmartPlaylist) => void;
 		edit?: (rule: SmartPlaylist) => void;
 	} = $props();
 	const singular = {
@@ -49,8 +52,11 @@
 		<button onclick={() => onopen(row)}
 			>{tr('Open ' + singular[category], uiText(category) + 'を開く')}</button
 		>
-		<button onclick={() => action('play', row)}>{uiText('Play')}</button><button
-			onclick={() => action('shuffle', row)}>{uiText('Shuffle')}</button
+		<button onclick={() => action('play', row)}
+			>{uiText(category === 'Artists' ? 'Play all' : 'Play')}</button
+		>
+		<button onclick={() => action('shuffle', row)}
+			>{uiText(category === 'Artists' ? 'Shuffle all' : 'Shuffle')}</button
 		>
 		<button onclick={() => action('next', row)}>{uiText('Play next')}</button>
 		{#if supportsUpNext}<button onclick={() => action('upNext', row)}
@@ -70,11 +76,12 @@
 				playlist={row.playlist}
 				ondone={onclose}
 			/>{/if}
+		{#if row.dnSmart && editDn && !offline}<button onclick={() => editDn?.(row.dnSmart!)}>{uiText('Edit smart playlist')}</button>{/if}
 		{#if row.smart && edit}<button onclick={() => edit?.(row.smart!)}
 				>{uiText('Edit smart playlist')}</button
 			>{/if}
 		<HomePinButton {session} compact pin={browsePin(row, category)} ondone={onclose} />
-		{#if category === 'Playlists' && onpin}<button onclick={onpin}
+		{#if category === 'Playlists' && onpin && !row.dnSmart}<button onclick={onpin}
 				>{tr('Add Android launcher shortcut', 'Androidのホーム画面にショートカットを追加')}</button
 			>{/if}
 	</div>

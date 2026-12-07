@@ -1,13 +1,19 @@
 import type { Route } from '@playwright/test';
 
-export async function emptyAccountTheme(route: Route) {
-	if (
-		route.request().method() !== 'GET' ||
-		!new URL(route.request().url()).pathname.endsWith('/api/v3/me/appearance')
-	)
-		return false;
-	await route.fulfill({ json: { theme: null, custom_css: null } });
-	return true;
+export async function emptyAccountRead(route: Route) {
+	const req = route.request();
+	if (req.method() !== 'GET') return false;
+	switch (new URL(req.url()).pathname.split('/api/v3/')[1]) {
+		case 'me/appearance':
+			await route.fulfill({ json: { theme: null, custom_css: null } });
+			return true;
+		case 'smart-playlists':
+		case 'me/year-in-review':
+			await route.fulfill({ status: 404, json: { error: { code: 'NOT_FOUND' } } });
+			return true;
+		default:
+			return false;
+	}
 }
 
 export async function emptyTrackRating(route: Route) {
@@ -28,18 +34,22 @@ export async function emptyTrackRating(route: Route) {
 
 // Strict feature fixtures serve other visible shelves and player feedback after their own routes.
 export async function emptyBoardRead(route: Route) {
-	if ((await emptyTrackRating(route)) || (await emptyAccountTheme(route))) return true;
+	if ((await emptyTrackRating(route)) || (await emptyAccountRead(route))) return true;
 	const req = route.request();
 	const path = new URL(req.url()).pathname.split('/api/v3/')[1];
 	if (!path) return false;
 	if (req.method() !== 'GET') return false;
 	if (
+		/^library\/albums\/[^/]+\/copies$/.test(path) ||
 		/^(library\/(artists|albums)\/[^/]+\/artwork|covers\/(artist|release-group)\/[^/]+)$/.test(path)
 	) {
 		await route.fulfill({ status: 404, json: { error: { code: 'NOT_FOUND' } } });
 		return true;
 	}
 	switch (path) {
+		case 'version':
+			await route.fulfill({ json: { version: 'v3.2.0' } });
+			return true;
 		case 'search/suggest':
 			await route.fulfill({ json: { results: [], status: 'ok' } });
 			return true;

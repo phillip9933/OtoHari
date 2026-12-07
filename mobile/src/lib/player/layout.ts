@@ -1,12 +1,16 @@
 import { validGridRect } from './grid';
 import type { Section } from '../boards/layout';
+export const minRecordRpm = 5;
+export const maxRecordRpm = 45;
+export const defaultRecordRpm = 100 / 3;
+
 export const playerWidgets = [
-	{ id: 'player-artwork', label: 'Artwork', option: 'Use large artwork', enabled: true },
+	{ id: 'player-artwork', label: 'Artwork', option: '', enabled: true },
 	{ id: 'player-track', label: 'Track details', option: 'Show album title', enabled: true },
 	{
 		id: 'player-timeline',
 		label: 'Playback position',
-		option: 'Show elapsed and total time',
+		option: '',
 		enabled: true
 	},
 	{
@@ -42,9 +46,13 @@ export const trackToolFields = [
 export const playerFields = [
 	...navigationFields,
 	{ id: 'player-heading', label: 'Player heading' },
+	{ id: 'player-queue-panel', label: 'Queue panel' },
 	{ id: 'player-sleep', label: 'Sleep timer' },
 	...trackToolFields,
 	{ id: 'player-seek', label: 'Seek bar' },
+	{ id: 'player-volume', label: 'Volume' },
+	{ id: 'player-levels', label: 'Playback visualizer' },
+	{ id: 'player-track-radio', label: 'Track Radio' },
 	{ id: 'player-title', label: 'Track title' },
 	{ id: 'player-artist', label: 'Artist' },
 	{ id: 'player-album', label: 'Album' },
@@ -54,6 +62,8 @@ export const playerFields = [
 	{ id: 'player-remaining', label: 'Remaining time' },
 	{ id: 'player-previous', label: 'Previous track' },
 	{ id: 'player-toggle', label: 'Play or pause' },
+	{ id: 'player-play', label: 'Play' },
+	{ id: 'player-pause', label: 'Pause' },
 	{ id: 'player-next', label: 'Next track' },
 	{ id: 'player-repeat', label: 'Repeat' },
 	{ id: 'player-shuffle', label: 'Shuffle upcoming' }
@@ -66,6 +76,8 @@ const bounds = {
 	gap: [0, 32],
 	padding: [0, 32],
 	iconSize: [12, 64],
+	knobSize: [12, 512],
+	faderOpacity: [0, 100],
 	maxLines: [0, 8]
 } as const;
 type Measurement = keyof typeof bounds;
@@ -181,6 +193,25 @@ export function legacyRowDefaults(): Section[] {
 export const playerOptionKeys = [
 	'grid',
 	'iconMode',
+	'artworkStyle',
+	'artworkFinish',
+	'deckDesign',
+	'armDesign',
+	'recordCoverage',
+	'spinArtwork',
+	'recordSpeed',
+	'artworkBehind',
+	'playerFinish',
+	'buttonStyle',
+	'buttonFinish',
+	'buttonColor',
+	'buttonIconColor',
+	'controlColorMode',
+	'controlFaceColor',
+	'controlIndicatorColor',
+	'buttonHaptics',
+	'rotary',
+	'knobStyle',
 	'stack',
 	'labelName',
 	'labelPosition',
@@ -200,13 +231,59 @@ export function playerOptions(item: Record<string, unknown>, strict = false): Pa
 			options.grid = { x, y, w, h };
 		} else if (key === 'iconMode' && (value === 'fixed' || value === 'fill'))
 			options.iconMode = value;
+		else if (
+			key === 'artworkStyle' &&
+			(value === 'cover' || value === 'cassette' || value === 'record' || value === 'turntable')
+		)
+			options.artworkStyle = value;
+		else if ((key === 'deckDesign' || key === 'armDesign') && (value === 'classic' || value === 'listening-room'))
+			options[key] = value;
+		else if (key === 'recordCoverage' && (value === 'label' || value === 'full'))
+			options.recordCoverage = value;
+		else if (key === 'recordSpeed' && (value === 'lp' || value === 'single'))
+			options.recordSpeed = value === 'single' ? 45 : defaultRecordRpm;
+		else if (key === 'recordSpeed' && value === 'ludicrous') options.recordSpeed = value;
+		else if (key === 'recordSpeed' && typeof value === 'number' && value >= minRecordRpm && value <= maxRecordRpm)
+			options.recordSpeed = value;
+		else if (key === 'knobStyle' && value === 'listening-room') options.knobStyle = value;
+		else if (key === 'spinArtwork' && typeof value === 'boolean') options.spinArtwork = value;
+		else if (key === 'artworkFinish' && (value === 'theme' || value === 'silver' || value === 'graphite' || value === 'walnut'))
+			options.artworkFinish = value;
+		else if (key === 'artworkBehind' && typeof value === 'boolean')
+			options.artworkBehind = value;
+		else if (
+			key === 'playerFinish' &&
+			(value === 'theme' || value === 'frosted' || value === 'graphite' || value === 'silver' || value === 'walnut')
+		)
+			options.playerFinish = value;
+		else if (key === 'controlColorMode' && (value === 'theme' || value === 'custom'))
+			options.controlColorMode = value;
+		else if (
+			(key === 'buttonColor' || key === 'buttonIconColor' || key === 'controlFaceColor' || key === 'controlIndicatorColor') &&
+			typeof value === 'string' &&
+			/^#[a-f0-9]{6}$/i.test(value)
+		)
+			options[key] = value;
+		else if (
+			key === 'buttonStyle' &&
+			(value === 'outline' || value === 'deck' || value === 'round' || value === 'rocker' || value === 'square' || value === 'bar')
+		)
+			options.buttonStyle = value;
+		else if (
+			key === 'buttonFinish' &&
+			(value === 'silver' || value === 'graphite' || value === 'bronze' || value === 'gold' || value === 'black' || value === 'piano-black')
+		)
+			options.buttonFinish = value;
+		else if (key === 'buttonHaptics' && (value === 'soft' || value === 'firm' || value === 'off'))
+			options.buttonHaptics = value;
+		else if (key === 'rotary' && typeof value === 'boolean') options.rotary = value;
 		else if (key === 'labelName' && typeof value === 'string' && value.length <= 64)
 			options.labelName = value;
 		else if (key === 'labelPosition' && (value === 'above' || value === 'below'))
 			options.labelPosition = value;
 		else if (
 			key === 'seekStyle' &&
-			(value === 'standard' || value === 'animated' || value === 'waveform')
+			(value === 'standard' || value === 'animated' || value === 'waveform' || value === 'fader')
 		)
 			options.seekStyle = value;
 		else if (key === 'lyricsMode' && (value === 'artwork' || value === 'sheet'))

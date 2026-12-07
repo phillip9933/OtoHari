@@ -25,7 +25,7 @@ import static org.junit.Assert.*;
 public final class SmartFadeAudioTest {
     private final Instrumentation test = InstrumentationRegistry.getInstrumentation();
     private final String base = "https://edge.example/dn";
-    private final PlaybackService.Access owner = new PlaybackService.Access(test.getTargetContext(), base, "fixture", UUID.randomUUID().toString());
+    private final PlaybackAccess owner = new PlaybackAccess(test.getTargetContext(), base, "fixture", UUID.randomUUID().toString());
     private final Uri track = Uri.parse(base + "/api/v3/stream/local/first");
 
     private static byte[] pulses(int period) {
@@ -40,12 +40,12 @@ public final class SmartFadeAudioTest {
         return song;
     }
 
-    @Test public void rangesMeasureActualPulsesAndSkipDifferentTemposWithoutCaching() throws Exception {
+    @Test public void rangesMeasureActualPulsesAndSkipLoudEdgesWithoutCaching() throws Exception {
         byte[] music = pulses(5), slower = pulses(7);
         AtomicInteger read = new AtomicInteger();
         OkHttpClient http = new OkHttpClient.Builder().addInterceptor(chain -> {
             assertEquals("Bearer fixture", chain.request().header("Authorization"));
-            assertSame(owner, chain.request().tag(PlaybackService.Access.class));
+            assertSame(owner, chain.request().tag(PlaybackAccess.class));
             String range = chain.request().header("Range");
             assertNotNull(range);
             byte[] data = chain.request().url().encodedPath().endsWith("slower") ? slower : music;
@@ -58,13 +58,15 @@ public final class SmartFadeAudioTest {
                     .body(ResponseBody.create(MediaType.get("audio/wav"), Arrays.copyOfRange(data, first, last + 1))).build();
         }).build();
         TrackWaveform.Job job = new TrackWaveform.Job("fixture");
-        SmartFadeAudio.Edge tail = SmartFadeAudio.online(owner, track, track, 120000, true, http, job);
-        SmartFadeAudio.Edge head = SmartFadeAudio.online(owner, track, track, 120000, false, http, job);
-        assertEquals(2000, SmartFadePlan.overlap(tail.rms, head.rms, tail.duration, head.duration));
+        SmartFadeAudio.Edge tail = SmartFadeAudio.online(owner, track, track, 120000, true, SmartFadePlan.DEFAULT_LIMIT_MS, http, job);
+        SmartFadeAudio.Edge head = SmartFadeAudio.online(owner, track, track, 120000, false, SmartFadePlan.DEFAULT_LIMIT_MS, http, job);
+        assertTrue(tail.rms[0] > .063f);
+        assertTrue(head.rms[1] > head.rms[0]);
+        assertEquals(0, SmartFadePlan.overlap(tail.rms, head.rms, tail.duration, head.duration, SmartFadePlan.DEFAULT_LIMIT_MS));
         assertTrue("Range reads must retrieve less than a whole song", read.get() < music.length);
         Uri other = Uri.parse(base + "/api/v3/stream/local/slower");
-        SmartFadeAudio.Edge different = SmartFadeAudio.online(owner, other, other, 120000, false, http, job);
-        assertEquals(0, SmartFadePlan.overlap(tail.rms, different.rms, tail.duration, different.duration));
+        SmartFadeAudio.Edge different = SmartFadeAudio.online(owner, other, other, 120000, false, SmartFadePlan.DEFAULT_LIMIT_MS, http, job);
+        assertEquals(0, SmartFadePlan.overlap(tail.rms, different.rms, tail.duration, different.duration, SmartFadePlan.DEFAULT_LIMIT_MS));
         assertEquals(0, owner.offline.snapshot().getJSONArray("items").length());
         int used = read.get();
         owner.offline.configure(owner.offline.options().put("offlineOnly", true));
@@ -91,7 +93,7 @@ public final class SmartFadeAudioTest {
                                 MediaType.get(format.equals("mp3") ? "audio/mpeg" : "audio/ogg"), bytes)).build();
             }).build();
             Uri selected = track.buildUpon().appendQueryParameter("format", format).appendQueryParameter("max_bitrate","96").build();
-            SmartFadeAudio.Edge tail = SmartFadeAudio.online(owner, track, selected, 180000, true, http, new TrackWaveform.Job("live"));
+            SmartFadeAudio.Edge tail = SmartFadeAudio.online(owner, track, selected, 180000, true, SmartFadePlan.DEFAULT_LIMIT_MS, http, new TrackWaveform.Job("live"));
             assertEquals(80, tail.rms.length);
             for (float rms : tail.rms) assertTrue(rms <= .063f);
             assertEquals(180000, tail.duration);

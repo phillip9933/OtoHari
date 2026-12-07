@@ -9,31 +9,33 @@
 		Plus,
 		Redo2,
 		Undo2,
+		Trash2,
 		ZoomIn,
 		ZoomOut
 	} from '@lucide/svelte';
 	import { tr, uiText } from '../i18n';
-	import { available, sectionTitle, type Section } from '../boards/layout';
+	import { sectionTitle, type PlayerLayoutTarget, type Section } from '../boards/layout';
 	import PlayerView from '../PlayerView.svelte';
+	import PlayerItemPicker from './PlayerItemPicker.svelte';
 	import PlayerCellAppearance from './PlayerCellAppearance.svelte';
-	import PlayerStyleTransfer from './PlayerStyleTransfer.svelte';
+	import PlayerLayoutPresets from './PlayerLayoutPresets.svelte';
+
 	import { sampleSession } from './samplePlayer';
 	import {
 		defaultPlayerText,
 		isPlayerSlot,
 		isPlayerText,
 		nextTextId,
-		playerTokens,
-		splitAvailable,
-		splitPlayerSection
+		playerTokens
 	} from './composition';
 	import { playerWidgets } from './layout';
 	import {
 		GRID_COLUMNS,
 		GRID_ROWS,
-		defaultGridLayout,
+		WIDE_PLAYER_QUERY,
 		emptyGridSpace,
 		gridFits,
+		isPlayerGrid,
 		editablePlayerGrid,
 		emptyPlayerTile,
 		type GridRect,
@@ -43,11 +45,24 @@
 	import type { PlayerDraft } from './playerDraft';
 
 	let {
+		presetScope,
+		target,
 		recovery,
 		onback,
-		onsave
-	}: { recovery: PlayerDraft; onback: () => void; onsave: (sections: Section[]) => void } =
-		$props();
+		onsave,
+		onswitch
+	}: {
+		presetScope: string;
+		target: PlayerLayoutTarget;
+		recovery: PlayerDraft;
+		onback: () => void;
+		onsave: (sections: Section[]) => void;
+		onswitch: (target: PlayerLayoutTarget) => void;
+	} = $props();
+	const layouts = [
+		{ target: 'player', label: () => tr('Portrait', '縦長') },
+		{ target: 'player-wide', label: () => tr('Wide', 'ワイド') }
+	] as const;
 	let items = $state.raw(untrack(() => editablePlayerGrid(recovery.initial)));
 	const empty = emptyPlayerTile();
 	let draft = $derived(items.length ? items : [empty]);
@@ -55,7 +70,11 @@
 		untrack(() => items.find((s) => s.id === 'player-toggle')?.id ?? items[0]?.id ?? '')
 	);
 	let field = $derived(items.find((s) => s.id === selected));
-	let panel = $state<'edit' | 'pick' | null>(null);
+	let panel = $state<'edit' | 'pick' | 'library' | null>(null);
+	function loadLayout(itemsToLoad: Section[]) {
+		commit(editablePlayerGrid(itemsToLoad));
+		selected = items[0]?.id ?? '';
+	}
 	let preview = $state(false),
 		leaving = $state(false),
 		message = $state(''),
@@ -70,12 +89,9 @@
 	let anchor: HTMLElement | null = null;
 	let previewButton: HTMLButtonElement;
 	let templateInput = $state<HTMLTextAreaElement>(null!);
-	let query = $state(''),
-		splitFrom = $state('');
 	let space = $derived(
 		emptyGridSpace(items, 6, 4) ?? emptyGridSpace(items, 4, 2) ?? emptyGridSpace(items)
 	);
-	let destination = $state.raw<GridRect>();
 	let drag = $state.raw<{
 		id: string;
 		origin: GridRect;
@@ -84,17 +100,6 @@
 		unitX: number;
 		unitY: number;
 	}>();
-	const choices = available('player').filter(
-		(s) => !['player-track', 'player-menu', 'player-tools'].includes(s.id)
-	);
-	let matches = $derived(
-		choices.filter(
-			(s) =>
-				(isPlayerText(s.id) || !items.some((i) => i.id === s.id)) &&
-				uiText(s.label).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
-		)
-	);
-
 	$effect(() => {
 		if (leaving) return;
 		let current = true;
@@ -112,13 +117,21 @@
 		const main = shell.querySelector('main')!;
 		function measure() {
 			const style = getComputedStyle(shell);
-			const width =
+			let width =
 				shell.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-			const height =
+			let height =
 				shell.clientHeight -
 				parseFloat(style.paddingTop) -
 				(parseFloat(style.getPropertyValue('--notice-height')) || 0);
 			if (!width || !height || !node.clientHeight) return;
+			const wideScreen = window.matchMedia(WIDE_PLAYER_QUERY).matches;
+			if (target === 'player-wide' && !wideScreen) {
+				width = 832;
+				height = 480;
+			} else if (target === 'player' && wideScreen) {
+				width = 390;
+				height = 844;
+			}
 			const scale = Math.min(1, node.clientWidth / width, node.clientHeight / height);
 			node.style.setProperty('--draft-width', width + 'px');
 			node.style.setProperty('--draft-height', height + 'px');
@@ -159,42 +172,62 @@
 	}
 	function modify(patch: Partial<Section>) {
 		if (!field) return;
-		commit(items.map((s) => (s.id === selected ? { ...s, ...patch } : s)));
+		const next = items.map((s) => {
+			if (s.id === selected) return { ...s, ...patch };
+			if (patch.artworkStyle === 'turntable' && !s.seekStyle &&
+				(s.id === 'player-timeline' || s.id === 'player-seek')) return { ...s, seekStyle: 'fader' as const };
+			return s;
+		});
+		if (!isPlayerGrid(next)) {
+			message = tr('Move overlapping controls before putting artwork in front.', 'アートワークと重なる操作を移動してください。');
+			return;
+		}
+		commit(next);
 	}
-	function inspect(from: HTMLElement) {
+	async function inspect(from: HTMLElement) {
 		anchor = from;
 		group = null;
 		message = '';
 		panel = 'edit';
+		await tick();
+		const tile = stage.querySelector<HTMLElement>('[data-grid-handle="move"][data-field-id="' + CSS.escape(selected) + '"]');
+		if (tile) {
+			const box = tile.getBoundingClientRect();
+			const view = stage.getBoundingClientRect();
+			stage.scrollBy({
+				top: box.top - view.top - 8,
+				left: Math.max(0, box.right - view.right) + Math.min(0, box.left - view.left),
+				behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
+			});
+		}
 	}
 	function closePanel() {
 		panel = null;
 		group = null;
-		splitFrom = '';
 		message = '';
 		const target = anchor;
 		void tick().then(() => target?.isConnected && target.focus({ preventScroll: true }));
 	}
-	function pick(from: HTMLElement, split = false) {
-		const rect =
-			split && field
-				? {
-						...field.grid,
-						y: field.grid.y + Math.ceil(field.grid.h / 2),
-						h: Math.floor(field.grid.h / 2)
-					}
-				: space;
-		if (!rect?.h) return;
-		if (!split) anchor = from;
-		splitFrom = split ? selected : '';
-		destination = rect;
-		query = '';
+	function pick(from: HTMLElement) {
+		anchor = from;
 		message = '';
 		panel = 'pick';
 	}
-	// Prefer a useful initial size whenever there is room. A split always keeps
-	// the exact lower half of the tile the listener chose.
-	function suggestedBox(id: string, fallback: GridRect): GridRect {
+	function suggestedBox(id: string, fallback: GridRect, tiles: GridSection[]): GridRect {
+		if (id === 'player-volume') {
+			const h = 4;
+			const art = tiles.find((s) => s.id === 'player-artwork')?.grid;
+			const title = tiles.find((s) => s.id === 'player-title')?.grid;
+			const edge = art ? art.x + art.w : GRID_COLUMNS;
+			const bottom = art ? Math.min(art.y + art.h, title?.y ?? GRID_ROWS) : GRID_ROWS;
+			for (let y = Math.max(0, bottom - h); y <= GRID_ROWS - h; y++) {
+				for (const w of [5, 4, 3]) {
+					const corner = { x: edge - w, y, w, h };
+					if (gridFits(corner, tiles)) return corner;
+				}
+			}
+			return emptyGridSpace(tiles, 4, h, true) ?? emptyGridSpace(tiles, 3, h, true) ?? fallback;
+		}
 		let width = 6,
 			height = 4;
 		if (id === 'player-artwork') {
@@ -222,31 +255,42 @@
 			].includes(id)
 		) {
 			width = 18;
+		} else if (id === 'player-queue-panel') {
+			width = 11;
+			height = 32;
 		} else if (id === 'player-quality') width = 12;
 		for (let h = height; h >= 1; h--) {
 			for (let w = width; w >= fallback.w; w--) {
 				const anchored = { ...fallback, w, h };
-				if (gridFits(anchored, items)) return anchored;
-				const free = emptyGridSpace(items, w, h);
+				if (gridFits(anchored, tiles)) return anchored;
+				const free = emptyGridSpace(tiles, w, h);
 				if (free) return free;
 			}
 		}
 		return fallback;
 	}
 	function choose(id: string) {
-		if (!destination) return;
-		const rect = splitFrom ? destination : suggestedBox(id, destination);
-		const sections = items.map((s) =>
-			s.id === splitFrom ? { ...s, grid: { ...s.grid, h: rect.y - s.grid.y } } : s
-		);
-		if (!gridFits(rect, sections)) return;
+		if (!isPlayerText(id) && items.some((s) => s.id === id)) {
+			selected = id;
+			closePanel();
+			void focusSelected();
+			return;
+		}
+		if (!space) return;
+		// A knob on the turntable shares the artwork tile, just like other overlay controls.
+		const tiles = id === 'player-volume'
+			? items.map((s) => s.id === 'player-artwork' && s.artworkStyle === 'turntable'
+				? { ...s, artworkBehind: true } : s)
+			: items;
+		const rect = suggestedBox(id, space, tiles);
 		const key = isPlayerText(id) ? nextTextId(items) : id;
 		commit([
-			...sections,
+			...tiles,
 			{
 				id: key,
 				title: '',
 				preview: playerWidgets.find((w) => w.id === id)?.enabled ?? true,
+				...(id === 'player-volume' ? { rotary: true } : {}),
 				grid: rect
 			}
 		]);
@@ -265,39 +309,6 @@
 	function remove() {
 		commit(items.filter((s) => s.id !== selected));
 		selected = items[0]?.id ?? '';
-		closePanel();
-		void focusSelected();
-	}
-	function splitGroup() {
-		if (!field) return;
-		const parts = splitPlayerSection(field).filter((part) => !items.some((s) => s.id === part.id));
-		if (!parts.length) {
-			message = tr(
-				'These controls are already on the grid.',
-				'これらの操作はすでに配置されています。'
-			);
-			return;
-		}
-		const { x, y, w, h } = field.grid;
-		const horizontal = w >= parts.length;
-		if (!horizontal && h < parts.length) {
-			message = tr(
-				'Enlarge the tile to fit the individual controls.',
-				'各操作が入るようにタイルを大きくしてください。'
-			);
-			return;
-		}
-		const length = horizontal ? w : h;
-		const placed = parts.map((part, i) => {
-			const start = Math.floor((i * length) / parts.length),
-				span = Math.floor(((i + 1) * length) / parts.length) - start;
-			return {
-				...part,
-				grid: horizontal ? { x: x + start, y, w: span, h } : { x, y: y + start, w, h: span }
-			};
-		});
-		commit(items.flatMap((s) => (s.id === selected ? placed : [s])));
-		selected = placed[0].id;
 		closePanel();
 		void focusSelected();
 	}
@@ -320,14 +331,16 @@
 	function placed(id: string, rect: GridRect, swap: boolean): GridSection[] | undefined {
 		const source = items.find((s) => s.id === id);
 		if (!source) return;
-		if (gridFits(rect, items, id))
+		if (gridFits(rect, items, source))
 			return items.map((s) => (s === source ? { ...s, grid: rect } : s));
 		if (!swap || source.grid.w !== rect.w || source.grid.h !== rect.h) return;
 		const other = items.find((s) => s !== source && same(s.grid, rect));
-		if (other)
-			return items.map((s) =>
+		if (other) {
+			const next = items.map((s) =>
 				s === source ? { ...s, grid: rect } : s === other ? { ...s, grid: source.grid } : s
 			);
+			if (isPlayerGrid(next)) return next;
+		}
 	}
 	const occupied = () =>
 		tr('That space is occupied or outside the grid.', 'そこには配置できません。');
@@ -416,6 +429,13 @@
 			'%'
 		);
 	}
+	async function switchLayout(next: PlayerLayoutTarget) {
+		if (leaving || target === next) return;
+		leaving = true;
+		recoveryIssue = await recovery.remember(draft);
+		if (recoveryIssue) leaving = false;
+		else onswitch(next);
+	}
 	function save() {
 		if (leaving) return;
 		leaving = true;
@@ -448,35 +468,6 @@
 		node.showModal();
 		return {
 			destroy() {
-				node.close();
-			}
-		};
-	}
-	function panelPosition(node: HTMLDialogElement) {
-		function update() {
-			const box = stage.getBoundingClientRect();
-			node.style.setProperty('--panel-left', Math.max(6, box.left + 6) + 'px');
-			node.style.setProperty(
-				'--panel-width',
-				Math.max(180, Math.min(box.width - 12, innerWidth - 12)) + 'px'
-			);
-			node.style.setProperty(
-				'--panel-top',
-				Math.min(innerHeight - 140, Math.max(6, box.top + 6)) + 'px'
-			);
-			node.style.setProperty('--panel-bottom', Math.max(6, innerHeight - box.bottom + 6) + 'px');
-		}
-		update();
-		node.showModal();
-		const observer = new ResizeObserver(update);
-		observer.observe(stage);
-		window.addEventListener('resize', update);
-		window.addEventListener('scroll', update, true);
-		return {
-			destroy() {
-				observer.disconnect();
-				window.removeEventListener('resize', update);
-				window.removeEventListener('scroll', update, true);
 				node.close();
 			}
 		};
@@ -535,6 +526,7 @@
 
 <div
 	class="editor"
+	class:wide-editor={target === 'player-wide'}
 	data-part="layout-editor"
 	onfocusout={() => {
 		group = null;
@@ -546,18 +538,18 @@
 			<small>{uiText('Layout on this device')}</small>
 		</div>
 		<button
-			class="history"
+			class="history secondary"
 			aria-label={uiText('Undo layout edit')}
 			disabled={!past.length}
 			onclick={() => travel(false)}><Undo2 size={18} /></button
 		>
 		{#if future.length}<button
-				class="history"
+				class="history secondary"
 				aria-label={uiText('Redo layout edit')}
 				onclick={() => travel(true)}><Redo2 size={18} /></button
 			>{/if}
 		<button
-			class="preview-button"
+			class="preview-button secondary"
 			aria-label={uiText('Preview current draft')}
 			onclick={() => {
 				preview = true;
@@ -565,6 +557,16 @@
 			bind:this={previewButton}><Eye size={16} />{uiText('Preview')}</button
 		>
 	</header>
+	<div class="layout-modes" role="group" aria-label={tr('Screen layout', '画面レイアウト')}>
+		{#each layouts as mode (mode.target)}
+			<button
+				type="button"
+				aria-pressed={target === mode.target}
+				disabled={leaving}
+				onclick={() => switchLayout(mode.target)}>{mode.label()}</button
+			>
+		{/each}
+	</div>
 	{#if recovery.recovered}<p class="note" role="status">
 			{uiText('Recovered your unsaved layout.')}
 		</p>{/if}
@@ -607,7 +609,7 @@
 			</div>
 		{/if}
 	{/snippet}
-	<div class="stage" bind:this={stage} use:fitDraft use:gridGesture={{ begin, move, end }}>
+	<div class="stage" class:pan-room={zoom > 1 || panel === 'edit'} bind:this={stage} use:fitDraft use:gridGesture={{ begin, move, end }}>
 		<div class="zoom-surface">
 			<PlayerView
 				session={sampleSession}
@@ -615,18 +617,16 @@
 				onexpand={() => {}}
 				oncollapse={() => {}}
 				onerror={() => {}}
-				editor={{ sections: draft, selected, overlay, gridOverlay }}
+				editor={{ target, sections: draft, selected, overlay, gridOverlay }}
 			/>
 		</div>
 	</div>
 	<div class="tools">
-		<button disabled={!space} onclick={(e) => pick(e.currentTarget)}
-			><Plus size={17} />{uiText('Add item')}</button
-		>
-		<button disabled={!field} onclick={(e) => inspect(e.currentTarget)}
+		<button class="secondary" onclick={(e) => pick(e.currentTarget)}><Plus size={17} />{uiText('Add item')}</button>
+		<button class="secondary" disabled={!field} onclick={(e) => inspect(e.currentTarget)}
 			><Pencil size={15} />{uiText('Edit item')}</button
 		>
-		<div class="zoom-tools" role="group" aria-label={tr('Grid zoom', 'グリッドのズーム')}>
+		<div class="zoom-tools" data-surface="control" role="group" aria-label={tr('Grid zoom', 'グリッドのズーム')}>
 			<button
 				aria-label={tr('Zoom out', '縮小')}
 				disabled={zoom <= 1}
@@ -651,41 +651,21 @@
 						'Pinch to zoom · Hold to move · Drag the corner to resize',
 						'ピンチで拡大縮小 · 長押しで移動 · 角をドラッグしてサイズ変更'
 					)
-				: tr(
-						'Grid full · Resize or split a tile to make room',
-						'グリッドがいっぱいです。サイズ変更または分割で空きを作れます。'
-					))}
+				: uiText('Grid full · Resize or remove an item to make room.'))}
 	</p>
 	<div class="saves">
-		<button class="text-button" onclick={cancel}>{uiText('Cancel')}</button><button
-			class="primary"
-			onclick={save}
-			aria-label={uiText('Save layout')}><Check size={16} />{uiText('Save layout')}</button
-		>
-	</div>
-	<div class="extras">
-		<button
-			class="text-button"
-			onclick={() => {
-				commit(defaultGridLayout());
-				selected = 'player-toggle';
-			}}>{uiText('Restore default layout')}</button
-		>
-		<PlayerStyleTransfer
-			sections={draft}
-			onload={(s) => {
-				commit(editablePlayerGrid(s));
-				selected = items[0]?.id ?? '';
-			}}
-		/>
+		<button class="secondary" onclick={cancel}>{uiText('Cancel')}</button>
+		<button class="secondary" onclick={(event) => { anchor = event.currentTarget; panel = 'library'; }}>
+			{tr('Layout library', 'レイアウトライブラリ')}
+		</button>
+		<button class="primary" onclick={save}><Check size={16} />{tr('Apply layout', 'レイアウトを適用')}</button>
 	</div>
 </div>
 
 {#if panel}
 	<dialog
 		class="inspector"
-		class:upper={panel === 'edit' && !!field && field.grid.y + field.grid.h / 2 >= GRID_ROWS / 2}
-		use:panelPosition
+		use:modal
 		aria-labelledby="grid-panel-title"
 		oncancel={(e) => {
 			e.preventDefault();
@@ -706,64 +686,30 @@
 					if (e.clientY - pullY > 36) closePanel();
 				}}><span></span></button
 			>
-			<div>
+			<div class:edit-head={panel === 'edit'}>
 				<h3 id="grid-panel-title">
-					{panel === 'pick' ? uiText('Add item') : field ? sectionTitle(field) : ''}
+					{panel === 'library' ? tr('Layout library', 'レイアウトライブラリ') : panel === 'pick' ? uiText('Add item') : field ? sectionTitle(field) : ''}
 				</h3>
-				<button class="text-button" onclick={closePanel}>{uiText('Done')}</button>
+				{#if panel === 'edit'}<button class="secondary remove" onclick={remove}>
+						<Trash2 size={16} />{uiText('Remove item')}
+					</button>{/if}
+				<button class="secondary" onclick={closePanel}>{uiText('Done')}</button>
 			</div>
 		</div>
 		<div class="panel-body">
-			{#if panel === 'pick'}
-				<input
-					type="search"
-					aria-label={uiText('Find a feature')}
-					placeholder={uiText('Find a feature')}
-					bind:value={query}
-				/>
-				<div class="choices">
-					{#each matches as option (option.id)}
-						<button onclick={() => choose(option.id)}
-							>{uiText(option.label)}<Plus size={16} /></button
-						>
-					{:else}<p>{uiText('No matching features.')}</p>{/each}
-				</div>
+			{#if panel === 'library'}
+				<PlayerLayoutPresets scope={presetScope} {target} sections={draft} onload={(sections) => {
+					loadLayout(sections);
+					closePanel();
+					message = tr('Loaded into editor. Choose Apply layout to use it.', '読み込みました。「レイアウトを適用」で使用できます。');
+				}} />
+			{:else if panel === 'pick'}
+				<PlayerItemPicker {items} {choose} hasSpace={!!space} />
 			{:else if field}
 				<PlayerCellAppearance {field} change={modify} />
-				{#if isPlayerText(field.id)}
-					<label
-						>{uiText('Text template')}<textarea
-							bind:this={templateInput}
-							maxlength={512}
-							value={field.template ?? defaultPlayerText}
-							oninput={(e) => modify({ template: e.currentTarget.value })}
-						></textarea></label
-					>
-					<div class="tokens">
-						{#each playerTokens as t (t)}<button onclick={() => token(t)}>{'{' + t + '}'}</button
-							>{/each}
-					</div>
-				{/if}
-				{#if playerWidgets.find((w) => w.id === field.id)?.option}
-					<label class="check"
-						><input
-							type="checkbox"
-							checked={field.preview}
-							onchange={(e) => modify({ preview: e.currentTarget.checked })}
-						/>{uiText(playerWidgets.find((w) => w.id === field?.id)?.option ?? '')}</label
-					>
-				{/if}
-				<label
-					>{uiText('Section title')}<input
-						type="text"
-						maxlength={64}
-						value={field.title}
-						placeholder={sectionTitle({ ...field, title: '' })}
-						oninput={(e) => modify({ title: e.currentTarget.value })}
-					/></label
-				>
 				<details>
-					<summary>{tr('Position and size', '位置とサイズ')}</summary>
+					<summary>{uiText('Grid placement')}<small>{field.grid.w} × {field.grid.h}</small></summary
+					>
 					<div class="coordinates">
 						{#each [['x', tr('Column', '列'), GRID_COLUMNS], ['y', tr('Row', '行'), GRID_ROWS], ['w', tr('Width in cells', '幅（マス）'), GRID_COLUMNS], ['h', tr('Height in cells', '高さ（マス）'), GRID_ROWS]] as [key, label, max] (key)}
 							{@const prop = key as keyof GridRect}
@@ -779,16 +725,36 @@
 						{/each}
 					</div>
 				</details>
-				<button
-					class="panel-action"
-					disabled={field.grid.h < 2}
-					onclick={(e) => pick(e.currentTarget, true)}
-					><Plus size={16} />{tr('Place another item underneath', '下に別の項目を配置')}</button
-				>
-				{#if splitAvailable(field.id)}<button class="panel-action" onclick={splitGroup}
-						>{tr('Split into individual controls', '個別の操作に分割')}</button
-					>{/if}
-				<button class="panel-action remove" onclick={remove}>{uiText('Remove item')}</button>
+				{#if isPlayerText(field.id) || playerWidgets.some((w) => w.id === field.id && w.option)}
+					<details>
+						<summary>{uiText('Item options')}</summary>
+						{#if isPlayerText(field.id)}
+							<label
+								>{uiText('Text template')}<textarea
+									bind:this={templateInput}
+									maxlength={512}
+									value={field.template ?? defaultPlayerText}
+									oninput={(e) => modify({ template: e.currentTarget.value })}
+								></textarea></label
+							>
+							<div class="tokens">
+								{#each playerTokens as t (t)}<button onclick={() => token(t)}
+										>{'{' + t + '}'}</button
+									>{/each}
+							</div>
+						{/if}
+						{#if playerWidgets.find((w) => w.id === field.id)?.option}
+							<label class="check"
+								><input
+									type="checkbox"
+									role="switch"
+									checked={field.preview}
+									onchange={(e) => modify({ preview: e.currentTarget.checked })}
+								/>{uiText(playerWidgets.find((w) => w.id === field?.id)?.option ?? '')}</label
+							>
+						{/if}
+					</details>
+				{/if}
 				{#if message}<p role="status">{message}</p>{/if}
 			{/if}
 		</div>
@@ -815,7 +781,7 @@
 				onexpand={() => {}}
 				oncollapse={() => {}}
 				onerror={() => {}}
-				editor={{ sections: draft }}
+				editor={{ target, sections: draft }}
 			/>
 		</div>
 	</dialog>
@@ -831,6 +797,14 @@
 	:global(html[data-navigation='floating'] .shell:has(> footer) > main):has(.editor) {
 		margin-block-end: var(--footer-height);
 	}
+	/* Reserve the footer in main once, then fit the grid between the page insets. */
+	:global(html .shell > main .pad.base-page):has(.editor),
+	:global(html[data-navigation='floating'] .shell:has(footer) > main .pad.base-page):has(.editor) {
+		padding-block: var(--gap);
+	}
+	:global(.settings[data-part='settings']):has(.editor) {
+		padding-bottom: 0;
+	}
 	.editor {
 		width: min(100%, 40rem);
 		margin-inline: auto;
@@ -842,6 +816,9 @@
 		gap: 0.42rem;
 		min-width: 0;
 	}
+	.wide-editor {
+		width: 100%;
+	}
 	.editor > :not(.stage) {
 		flex: none;
 	}
@@ -852,8 +829,6 @@
 	.tools,
 	.saves,
 	.sheet-head > div,
-	.panel-action,
-	.choices button,
 	.preview-button {
 		display: flex;
 		align-items: center;
@@ -861,6 +836,23 @@
 	.bar {
 		gap: 0.3rem;
 		padding: 0.15rem 0.2rem;
+	}
+	.layout-modes {
+		display: flex;
+		gap: 0.35rem;
+		padding-inline: 0.2rem;
+	}
+	.layout-modes button {
+		flex: 1;
+		min-height: 44px;
+		border-radius: var(--radius);
+		border: 1px solid var(--line);
+		color: var(--muted);
+	}
+	.layout-modes button[aria-pressed='true'] {
+		color: var(--dn-action-content);
+		border-color: var(--dn-action-edge);
+		background: var(--dn-action);
 	}
 	.layout-title {
 		margin-inline-end: auto;
@@ -877,12 +869,9 @@
 		color: var(--heading, var(--text));
 	}
 	.history {
-		border: 0;
-		background: transparent;
 		min-width: 2.55rem;
 		min-height: 2.55rem;
 		padding: 0.3rem;
-		box-shadow: none;
 	}
 	.history:disabled {
 		opacity: 0.34;
@@ -904,6 +893,7 @@
 		touch-action: pan-x pan-y;
 		--canvas-scale: calc(var(--draft-scale, 1) * var(--grid-zoom, 1));
 	}
+	.stage.pan-room::after { content: ''; display: block; height: 85%; pointer-events: none; }
 	.stage::-webkit-scrollbar {
 		display: none;
 	}
@@ -1030,13 +1020,16 @@
 		gap: 0.45rem;
 		min-height: 2.6rem;
 	}
-	.tools > button:first-child {
-		background: color-mix(in srgb, var(--accent) 14%, var(--surface));
-		color: var(--accent);
+	.tools > button, .saves button { padding-inline: clamp(.35rem, 2vw, .9rem); }
+	.saves {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr);
 	}
 	.zoom-tools {
 		display: flex;
 		align-items: center;
+		border-radius: var(--radius);
+		background: var(--raised);
 	}
 	.zoom-tools button {
 		min-width: 2rem;
@@ -1045,6 +1038,8 @@
 		background: transparent;
 		box-shadow: none;
 	}
+	.zoom-tools button + button { border-inline-start: 1px solid var(--line); }
+
 	.zoom-level {
 		font-size: 0.76rem;
 		font-variant-numeric: tabular-nums;
@@ -1056,11 +1051,6 @@
 		font-size: 0.8rem;
 		margin: 0;
 	}
-	.extras {
-		margin-top: 0.55rem;
-		border-top: 1px solid var(--line);
-		padding-top: 0.55rem;
-	}
 	.inspector,
 	.full-preview {
 		box-sizing: border-box;
@@ -1070,44 +1060,59 @@
 	}
 	.inspector {
 		position: fixed;
-		inset: auto auto var(--panel-bottom) var(--panel-left);
-		width: var(--panel-width);
-		max-width: none;
-		max-height: min(58dvh, 30rem);
-		margin: 0;
+		inset: auto 0 0;
+		width: min(100%, 36rem);
+		max-width: 100%;
+		max-height: min(76dvh, 34rem);
+		margin: 0 auto;
 		padding: 0;
 		overflow: hidden;
-		border-radius: 1rem;
-		box-shadow: 0 10px 36px #0005;
+		border-radius: 1.25rem 1.25rem 0 0;
+		box-shadow: 0 -6px 28px #0004;
 	}
+	.inspector:has(.edit-head) { height: min(65dvh, 32rem); }
 	.inspector[open] {
 		display: flex;
 		flex-direction: column;
 	}
 	.panel-body {
 		min-height: 0;
-		padding: 0 0.8rem 0.8rem;
+		padding: 0 0.9rem calc(.9rem + max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px)));
 		overflow-y: auto;
 		overscroll-behavior: contain;
 	}
-	.inspector.upper {
-		top: var(--panel-top);
-		bottom: auto;
-	}
 	.inspector::backdrop {
-		background: #0002;
+		background: #0005;
 	}
 	.sheet-head {
 		flex: none;
 		padding: 0 0.8rem 0.3rem;
 	}
 	.sheet-head > div {
-		justify-content: space-between;
+		gap: 0.3rem;
 	}
 	.sheet-head h3 {
 		font-size: 1.02rem;
-		margin: 0;
+		margin: 0 auto 0 0;
+		min-width: 0;
+		overflow-wrap: anywhere;
 	}
+	.sheet-head .edit-head {
+		display: grid;
+		grid-template-columns: 1fr auto;
+		column-gap: 1.5rem;
+	}
+	.edit-head h3 {
+		grid-column: 1 / -1;
+		margin-block: 0.15rem;
+	}
+	.edit-head .remove {
+		justify-self: start;
+	}
+	.edit-head button {
+		min-height: 44px;
+	}
+
 	.grip {
 		display: grid;
 		place-items: center;
@@ -1127,28 +1132,11 @@
 		border-radius: 1rem;
 		background: var(--muted);
 	}
-	.choices,
-	.panel-body > label,
-	.inspector details,
+	.inspector details > label,
 	.inspector .coordinates {
 		display: grid;
 		gap: 0.35rem;
 		margin-top: 0.45rem;
-	}
-	.choices button,
-	.panel-action {
-		width: 100%;
-		justify-content: space-between;
-		min-height: 2.5rem;
-		padding: 0.5rem 0.65rem;
-		text-align: start;
-	}
-	.choices button {
-		border: 0;
-		border-bottom: 1px solid var(--line);
-		border-radius: 0;
-		background: transparent;
-		box-shadow: none;
 	}
 	.tokens {
 		display: flex;
@@ -1175,18 +1163,27 @@
 		gap: 0.35rem;
 	}
 	.inspector details {
-		border-block: 1px solid var(--line);
-		padding: 0.5rem 0;
+		border-top: 1px solid var(--line);
+	}
+	.inspector summary {
+		cursor: pointer;
+		min-height: 2.8rem;
+		align-content: center;
+	}
+	.inspector summary small {
+		float: inline-end;
+		color: var(--muted);
+	}
+	.inspector details[open] {
+		padding-bottom: 0.65rem;
 	}
 	.inspector .coordinates {
 		grid-template-columns: 1fr 1fr;
 	}
-	.panel-action {
-		justify-content: center;
-		gap: 0.35rem;
-		margin-top: 0.45rem;
-	}
 	.remove {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.25rem;
 		color: var(--danger, #ff8378);
 	}
 	.full-preview {

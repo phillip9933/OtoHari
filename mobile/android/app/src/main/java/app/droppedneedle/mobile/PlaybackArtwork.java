@@ -27,7 +27,7 @@ import org.json.JSONObject;
 @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 final class PlaybackArtwork implements BitmapLoader {
     private static final int MAX_BYTES = 8 * 1024 * 1024;
-    private final Supplier<PlaybackService.Access> current;
+    private final Supplier<PlaybackAccess> current;
     private final Call.Factory http;
     // Media3's single bitmap worker serializes the two system consumers of the same cover.
     private final ListeningExecutorService worker = DataSourceBitmapLoader.DEFAULT_EXECUTOR_SERVICE.get();
@@ -35,7 +35,7 @@ final class PlaybackArtwork implements BitmapLoader {
     private Source lastSource;
     private Bitmap lastCover;
 
-    PlaybackArtwork(Supplier<PlaybackService.Access> current, Call.Factory http) {
+    PlaybackArtwork(Supplier<PlaybackAccess> current, Call.Factory http) {
         this.current = current;
         this.http = http;
     }
@@ -43,7 +43,7 @@ final class PlaybackArtwork implements BitmapLoader {
     @Override public boolean supportsMimeType(String type) { return Util.isBitmapFactorySupportedMimeType(type); }
 
     @Override public ListenableFuture<Bitmap> decodeBitmap(byte[] data) {
-        PlaybackService.Access owner = current.get();
+        PlaybackAccess owner = current.get();
         return worker.submit(() -> {
             Bitmap cover = owner == null ? null : decode(data);
             return current.get() == owner ? cover : null;
@@ -59,7 +59,7 @@ final class PlaybackArtwork implements BitmapLoader {
     }
 
     private ListenableFuture<Bitmap> load(Uri uri, @Nullable byte[] inline) {
-        PlaybackService.Access owner = current.get();
+        PlaybackAccess owner = current.get();
         String id = uri.getLastPathSegment();
         if (owner == null || id == null || !"content".equals(uri.getScheme())
                 || !owner.artworkAuthority.equals(uri.getAuthority()) || uri.getPathSegments().size() != 2
@@ -78,7 +78,7 @@ final class PlaybackArtwork implements BitmapLoader {
             Bitmap cover = owner.offline == null || path == null ? null : decode(owner.offline.companions().coverBytes(path));
             if (cover == null && remote != null) {
                 if (current.get() != owner || !owner.allowsOnlineMedia()) return null;
-                cover = download(http, new Request.Builder().url(remote).tag(PlaybackService.Access.class, owner)
+                cover = download(http, new Request.Builder().url(remote).tag(PlaybackAccess.class, owner)
                         .header("Authorization", "Bearer " + owner.token).build());
                 if (!owner.allowsOnlineMedia()) cover = null;
             }

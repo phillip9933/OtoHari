@@ -21,7 +21,10 @@ import { libraryFeedbackRevision } from '../offline/feedbackStore';
 import { offlineInventory } from '../offline/media';
 import type { components } from '../../../../frontend/src/lib/api/v3/openapi';
 
+import { normalizeTrackFilter, readTrackFilter, usesDeviceInventory, type TrackFilter } from './trackFilterPlaylist';
+
 export type SmartPlaylist = PlaylistFilters & {
+	trackFilter?: TrackFilter;
 	id: string;
 	name: string;
 	limit: number;
@@ -73,11 +76,12 @@ function rule(value: Partial<SmartPlaylist>): SmartPlaylist {
 		minPlays,
 		maxPlays,
 		notPlayedDays,
+		trackFilter: value.trackFilter ? normalizeTrackFilter(value.trackFilter) : undefined,
 		rules: value.rules === undefined ? undefined : validRules(value.rules)
 	};
 }
 function matchDefinition(playlist: SmartPlaylist) {
-	return JSON.stringify([playlist.sort, playlist.order, playlist.limit, playlistRules(playlist)]);
+	return JSON.stringify([playlist.sort, playlist.order, playlist.limit, playlist.trackFilter ?? playlistRules(playlist)]);
 }
 function sameDefinition(stored: string | null | undefined, expected: string) {
 	if (stored === expected) return true;
@@ -233,6 +237,7 @@ export async function smartPlaylistTracks(
 	const current = () => sameDefinition(localStorage.getItem(key), definition);
 	const now = Date.now() / 1000;
 	signal.throwIfAborted();
+	if (availableTracks && item.trackFilter) return readTrackFilter(session, item.trackFilter, item.limit, signal, availableTracks, onPage);
 	if (availableTracks) {
 		const { assured, mandatory } = plan;
 		const cache = await savedMatches(key);
@@ -275,8 +280,8 @@ export async function smartPlaylistTracks(
 
 	const saved = current();
 	const savedResult = saved ? await savedMatches(key) : undefined;
-	const cached = snapshot(savedResult, definition);
-	const personal = plan.leaves.some((r) => r.field === 'favorite' || r.field === 'rating');
+	const cached = item.trackFilter && usesDeviceInventory(item.trackFilter) ? undefined : snapshot(savedResult, definition);
+	const personal = !!(item.trackFilter?.filters.favorites || item.trackFilter?.filters.rating) || plan.leaves.some((r) => r.field === 'favorite' || r.field === 'rating');
 	const feedbackRevision = personal ? libraryFeedbackRevision(session) : null;
 	signal.throwIfAborted();
 	if (cached) {
@@ -327,6 +332,12 @@ async function scanOnline(
 	complete: (result: Omit<SmartMatches, 'definition'>) => Promise<void>
 ) {
 	const now = Date.now() / 1000;
+	if (item.trackFilter) {
+		const tracks = await readTrackFilter(session, item.trackFilter, item.limit, signal, undefined, onPage);
+		signal.throwIfAborted();
+		await complete({ tracks, ids: tracks.map(track => track.id) });
+		return tracks;
+	}
 	const needsStats = leaves.some((r) => r.field === 'plays' || r.field === 'lastPlayed');
 	const needsRatings = leaves.some((r) => r.field === 'rating' && !assured.has(r));
 	const filters = { ...params, sort: item.sort, order: item.order };

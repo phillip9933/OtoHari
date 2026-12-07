@@ -11,11 +11,19 @@ export async function touchRange(page: Page) {
 			y: Math.round(box.y + box.height / 2)
 		};
 	}
-	function moveTo(x: number, y: number) {
-		return cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y }] });
+	function moveTo(x: number, y: number, timestamp?: number) {
+		return cdp.send('Input.dispatchTouchEvent', {
+			type: 'touchMove',
+			touchPoints: [{ x, y }],
+			timestamp
+		});
 	}
-	function holdAt(x: number, y: number) {
-		return cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+	function holdAt(x: number, y: number, timestamp?: number) {
+		return cdp.send('Input.dispatchTouchEvent', {
+			type: 'touchStart',
+			touchPoints: [{ x, y }],
+			timestamp
+		});
 	}
 	return {
 		point,
@@ -27,7 +35,8 @@ export async function touchRange(page: Page) {
 		move: async (item: Locator) =>
 			cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [await point(item)] }),
 		moveTo,
-		lift: () => cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }),
+		lift: (timestamp?: number) =>
+			cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [], timestamp }),
 		cancel: () => cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] }),
 		close: () => cdp.detach()
 	};

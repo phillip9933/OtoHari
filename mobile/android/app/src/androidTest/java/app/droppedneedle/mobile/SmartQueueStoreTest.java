@@ -18,6 +18,40 @@ import org.junit.runner.RunWith;
 
 @RunWith(AndroidJUnit4.class)
 public final class SmartQueueStoreTest {
+    @Test public void boundedStagingCanBeDiscardedWithoutDroppingAClaimedQueue() throws Exception {
+        Context app = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        File dir = Files.createTempDirectory(app.getCacheDir().toPath(), "smart-stage").toFile();
+        Context isolated = new ContextWrapper(app) { @Override public File getNoBackupFilesDir() { return dir; } };
+        String first = UUID.randomUUID().toString(), replacement = UUID.randomUUID().toString();
+        String server = "https://smart.invalid/dn", token = "fixture-session", user = "fixture-listener";
+        JSONArray tracks = new JSONArray();
+        for (int i = 0; i < 100; i++) tracks.put(new JSONObject().put("id", "fixture"));
+        try {
+            SmartQueueStore store = new SmartQueueStore(isolated, 16000);
+            store.write(server, token, user, first, 0, 200, tracks);
+            try {
+                store.write(server, token, user, replacement, 0, 100, tracks);
+                fail("The replacement should exceed the aggregate budget.");
+            } catch (java.io.IOException expected) {
+                assertEquals("Not enough space to stage this playlist.", expected.getMessage());
+            }
+            store.discard(first);
+            assertFalse(new File(dir, "smart-queues/" + first).exists());
+            store.write(server, token, user, replacement, 0, 100, tracks);
+            store.retainCar(replacement);
+            store.discard(replacement);
+            assertEquals(100, store.readSavedPage(server, token, user, replacement, 0, 100).length());
+            store.retain(new JSONObject().put("continuation", LibraryWindow.smart(replacement, 100, 100).state()));
+            store.releaseCar(replacement);
+            store.discard(replacement);
+            assertEquals(100, store.readSavedPage(server, token, user, replacement, 0, 100).length());
+        } finally {
+            try (java.util.stream.Stream<java.nio.file.Path> files = Files.walk(dir.toPath())) {
+                files.sorted(java.util.Comparator.reverseOrder()).forEach(path -> path.toFile().delete());
+            }
+        }
+    }
+
     @Test public void encryptedTenThousandTrackWindowRestoresNearEndOfflineAndRetainsItsPreviousQueue() throws Exception {
         Context app = InstrumentationRegistry.getInstrumentation().getTargetContext();
         File dir = Files.createTempDirectory(app.getCacheDir().toPath(), "smart-queue").toFile();
@@ -35,6 +69,14 @@ public final class SmartQueueStoreTest {
             String page = new String(Files.readAllBytes(new File(dir, "smart-queues/" + id + "/9600").toPath()),
                     java.nio.charset.StandardCharsets.ISO_8859_1);
             assertFalse(page.contains("Occurrence"));
+
+            JSONArray rows = store.readSavedPage(server, token, user, id, 9900, 10000);
+            assertEquals("track-4900", rows.getJSONObject(0).getString("id"));
+            assertEquals("track-4999", rows.getJSONObject(99).getString("id"));
+            try {
+                store.readSavedPage(server, token, "second-listener", id, 9900, 10000);
+                fail("IDs are private to the saved session");
+            } catch (javax.crypto.AEADBadTagException expected) { }
 
             SavedQueue saved = new SavedQueue(isolated);
             JSONObject archive = new JSONObject().put("revision", "fixture").put("tracks", new JSONArray())

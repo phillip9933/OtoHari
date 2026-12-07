@@ -1,0 +1,21 @@
+<resources>
+    <string name="car_home_pins">Fissato nella Home</string>
+    <string name="car_library">Libreria</string>
+    <string name="car_smart_playlists">Playlist smart</string>
+    <string name="car_playlists">Playlist</string>
+    <string name="car_favorites">Brani preferiti</string>
+    <string name="car_device">Su questo dispositivo</string>
+    <string name="car_albums">Album</string>
+    <string name="car_artists">Artisti</string>
+    <string name="car_recent">Aggiunti di recente</string>
+    <string name="car_more">Mostra altro</string>
+    <string name="offline_downloads">Download offline</string>
+    <string name="saving_offline">Salvataggio della musica offline</string>
+    <string name="download_progress">%1$d brani elaborati su %2$d</string>
+    <string name="widget_name">Lettore OtoHari</string>
+    <string name="widget_resume">Riprendi la riproduzione</string>
+    <string name="widget_previous">Brano precedente</string>
+    <string name="widget_play">Riproduci</string>
+    <string name="widget_pause">Metti in pausa</string>
+    <string name="widget_next">Brano successivo</string>
+</resources>

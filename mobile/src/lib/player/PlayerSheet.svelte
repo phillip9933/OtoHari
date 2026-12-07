@@ -12,6 +12,8 @@
 		scrollKey,
 		busy = false,
 		fullScreen = false,
+		headerAction,
+		footer,
 		children
 	}: {
 		title: string;
@@ -22,6 +24,8 @@
 		scrollKey?: string;
 		busy?: boolean;
 		fullScreen?: boolean;
+		headerAction?: Snippet;
+		footer?: Snippet;
 		children: Snippet;
 	} = $props();
 	let dialog: HTMLDialogElement;
@@ -115,6 +119,7 @@
 				<h2 bind:this={heading} tabindex="-1">{title}</h2>
 				{#if context}<small>{context}</small>{/if}
 			</div>
+			{#if headerAction}<div class="header-action">{@render headerAction()}</div>{/if}
 			<button
 				class="icon-button"
 				aria-label={backLabel ?? closeLabel ?? 'Close ' + title}
@@ -134,6 +139,7 @@
 	>
 		{@render children()}
 	</div>
+	{#if footer}<footer class="sheet-footer">{@render footer()}</footer>{/if}
 </dialog>
 
 <style>
@@ -153,7 +159,7 @@
 		width: min(100%, 36rem);
 		max-width: none;
 		margin: 0 auto;
-		max-height: calc(100dvh - max(1rem, env(safe-area-inset-top)));
+		max-height: calc(var(--app-viewport-height) - max(1rem, env(safe-area-inset-top, 0px)));
 		padding: 0 0 max(0.75rem, env(safe-area-inset-bottom));
 		overflow: hidden;
 		color: var(--text);
@@ -168,8 +174,8 @@
 		will-change: transform;
 	}
 	dialog.full {
-		height: calc(100dvh - env(safe-area-inset-top));
-		max-height: calc(100dvh - env(safe-area-inset-top));
+		height: calc(var(--app-viewport-height) - env(safe-area-inset-top, 0px));
+		max-height: calc(var(--app-viewport-height) - env(safe-area-inset-top, 0px));
 	}
 	dialog::backdrop {
 		background: color-mix(in srgb, var(--bg) 62%, transparent);
@@ -229,6 +235,9 @@
 		color: var(--muted);
 		line-height: 1.35;
 	}
+	.header-action {
+		margin-inline-start: auto;
+	}
 	h2 {
 		font-size: 1.15rem;
 		margin: 0;
@@ -239,6 +248,15 @@
 		overscroll-behavior: contain;
 		touch-action: pan-x pan-down pinch-zoom;
 		padding: 0.3rem 1.2rem 0.75rem;
+	}
+	.sheet-footer {
+		display: flex;
+		flex: none;
+		justify-content: flex-end;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+		padding: 0.6rem 1.2rem 0;
+		border-block-start: 1px solid var(--line);
 	}
 	.sheet-content.scrolled {
 		touch-action: pan-x pan-y pinch-zoom;

@@ -2,7 +2,7 @@
 	import { tr, uiText } from '../i18n';
 	import { onMount, onDestroy } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
-	import { Play, RefreshCw, Shuffle } from '@lucide/svelte';
+	import { ListFilter, Play, Shuffle } from '@lucide/svelte';
 	import type { Session } from '../connection';
 	import type { PlayerTrack } from '../player';
 	import { errorMessage, type OnPlay } from './catalog';
@@ -12,6 +12,7 @@
 	import DetailAvailability from './DetailAvailability.svelte';
 	import { albumTrackCount, type AlbumCount } from './albumTrackCounts';
 	import { offlinePlaylists } from './playlistOffline';
+	import { dnSmartTracks } from './dnSmartPlaylists';
 	import { smartPlaylistTracks } from './smartPlaylists';
 	import { deviceTrackOrder, matchesDeviceTrack } from './trackFilters';
 	import {
@@ -35,6 +36,8 @@
 	import HomePinButton from './HomePinButton.svelte';
 	import TrackActions from './TrackActions.svelte';
 	import PlaylistHeading from './PlaylistHeading.svelte';
+	import PlaylistControls from './PlaylistControls.svelte';
+	import PlaylistEditor from './PlaylistEditor.svelte';
 	import SelectionHost from './SelectionHost.svelte';
 	import BrowseEntries from './BrowseEntries.svelte';
 
@@ -65,7 +68,8 @@
 	} = $props();
 	let limit = $state(48),
 		error = $state(''),
-		busy = $state(false);
+		busy = $state(false),
+		editingSmart = $state(false);
 	let results = $state<BrowseEntries>(),
 		returnItem = '',
 		inBackground = false,
@@ -86,7 +90,8 @@
 	const device = $derived(source ?? ownSource);
 	const inventory = $derived(device.inventory);
 	const isAlbum = $derived(item.id.startsWith('Albums:'));
-	const isPlaylist = $derived(item.id.startsWith('playlist:') || !!item.smart);
+	const isSmart = $derived(!!(item.smart || item.dnSmart));
+	const isPlaylist = $derived(item.id.startsWith('playlist:') || isSmart);
 	const showAvailability = $derived(
 		offlineSupported && !!session.userId && (isAlbum || isPlaylist)
 	);
@@ -110,10 +115,10 @@
 	let smartScan: Promise<PlayerTrack[]> | undefined,
 		lastRefresh = 0;
 	$effect(() => {
-		const rule = item.smart;
+		const rule = item.smart, dnRule = item.dnSmart;
 		const refresh = smartRevision !== lastRefresh;
 		lastRefresh = smartRevision;
-		if (!rule || !active) return;
+		if ((!rule && !dnRule) || !active) return;
 		const owner = session;
 		const local = deviceOnly ? inventory : undefined;
 		if (deviceOnly && !local) {
@@ -129,16 +134,13 @@
 		smartChecking = true;
 		let cached = false,
 			firstPage = true;
-		const scan = smartPlaylistTracks(
-			owner,
-			rule,
-			job.signal,
-			local ? availableTracks(local) : undefined,
-			(page) => {
-				if (job.signal.aborted) return;
-				smartTracks = firstPage ? [...page] : [...smartTracks, ...page];
-				firstPage = false;
-			},
+		const addPage = (page: PlayerTrack[]) => {
+			if (job.signal.aborted) return;
+			smartTracks = firstPage ? [...page] : [...smartTracks, ...page];
+			firstPage = false;
+		};
+		const scan = dnRule ? dnSmartTracks(owner, dnRule.id, job.signal, addPage) : smartPlaylistTracks(
+			owner, rule!, job.signal, local ? availableTracks(local) : undefined, addPage,
 			{
 				refresh,
 				onSnapshot: ({ tracks }) => {
@@ -180,7 +182,7 @@
 			: undefined
 	);
 	const candidates = $derived.by(() => {
-		if (item.smart) return smartTracks;
+		if (isSmart) return smartTracks;
 		if (!deviceOnly) return tracks;
 		if (!inventory) return [];
 		if (collection?.category === 'Albums') {
@@ -281,7 +283,7 @@
 		error = '';
 		const finish = beginPlaybackPreparation(() => job.abort());
 		try {
-			if (item.smart) {
+			if (isSmart) {
 				if (!smartScan) return;
 				// Cancel this play request without interrupting the playlist the listener is browsing.
 				const cancelled = new Promise<undefined>((resolve) =>
@@ -340,7 +342,10 @@
 	const rows = $derived(trackOccurrences(shown));
 	const eligible = $derived(new Set(rows.map((r) => r.id)));
 	onMount(() => {
-		const visibility = () => (shownDocument = !document.hidden);
+		const visibility = () => {
+			shownDocument = !document.hidden;
+			if (shownDocument && active && item.dnSmart && navigator.onLine) smartRevision++;
+		};
 		const network = () => (connected = navigator.onLine);
 		document.addEventListener('visibilitychange', visibility);
 		window.addEventListener('online', network);
@@ -375,7 +380,7 @@
 	});
 	async function play(row: BrowseItem) {
 		if (busy) return;
-		if (item.smart && row.track) {
+		if (isSmart && row.track) {
 			returnItem = row.id;
 			return all(false, row.track.id);
 		}
@@ -410,7 +415,7 @@
 		{onplay}
 		{active}
 		localOnly={offline}
-		smartPlayback={!!item.smart}
+		smartPlayback={isSmart}
 		heading={albumHeader || deviceArtist || isPlaylist ? undefined : item.title}
 		scope={JSON.stringify([item.id, filter])}
 	>
@@ -422,7 +427,7 @@
 				covers={item.covers}
 				cacheOnly={deviceOnly}
 			/>{/if}
-		{#if item.smart}<small>{uiText('Smart playlist · on this device')}</small>{/if}
+		{#if item.dnSmart}<small>{item.subtitle}</small>{:else if item.smart}<small>{uiText('Smart playlist · on this device')}</small>{/if}
 		{#if showAvailability}<DetailAvailability
 				source={device}
 				available={countOnDevice}
@@ -436,15 +441,32 @@
 				}}
 			/>
 		{:else}<p>{total.toLocaleString()} {total === 1 ? uiText('track') : uiText('tracks')}</p>{/if}
-		{#if item.smart && !deviceOnly}
-			<button class="text-button" disabled={smartChecking} onclick={() => smartRevision++}>
-				<RefreshCw size={16} />{tr('Refresh smart playlist', 'スマートプレイリストを更新')}
-			</button>
+		{#if isPlaylist}
+			<PlaylistControls
+				title={item.title}
+				playLabel="Play all"
+				shuffleLabel="Shuffle all"
+				disabled={busy || !shown.length}
+				onplay={() => void all(false)}
+				onshuffle={() => void all(true)}
+				onrefresh={isSmart && !deviceOnly ? () => smartRevision++ : undefined}
+				refreshing={smartChecking}
+			>
+				{#snippet more(closeMenu)}
+					{#if item.smart || (item.dnSmart && !deviceOnly)}
+						<button onclick={() => {
+							closeMenu();
+							editingSmart = true;
+						}}><ListFilter size={18} aria-hidden="true" />{uiText('Edit smart playlist')}</button>
+					{/if}
+					<HomePinButton {session} compact pin={browsePin(item, 'Playlists')} ondone={closeMenu} />
+				{/snippet}
+			</PlaylistControls>
 		{/if}
 		{#if smartLoading}<p role="status">
 				{tr('Finding matching tracks…', '条件に合う曲を検索中…')}
 			</p>{/if}
-		{#if item.smart && queueRead && busy}
+		{#if isSmart && queueRead && busy}
 			<div class="group-actions" role="status">
 				<span>{tr('Preparing playlist…', 'プレイリストを準備中…')}</span>
 				<button class="text-button" onclick={() => queueRead?.abort()}
@@ -453,7 +475,7 @@
 			</div>
 		{/if}
 		{#if shown.length}
-			{#if !albumHeader && !deviceArtist}<div class="group-actions">
+			{#if !isPlaylist && !albumHeader && !deviceArtist}<div class="group-actions">
 					<button class="primary" disabled={busy} onclick={() => all(false)}
 						><Play size={17} />{uiText('Play all')}</button
 					><button class="secondary" disabled={busy} onclick={() => all(true)}
@@ -580,6 +602,20 @@
 	{@render contents()}
 {:else}
 	{@render contents()}
+{/if}
+
+{#if editingSmart}
+	<PlaylistEditor
+		{session}
+		initial={item.smart}
+		dnInitial={item.dnSmart}
+		disconnected={deviceOnly}
+		onclose={() => (editingSmart = false)}
+		oncreated={() => {
+			editingSmart = false;
+			onback?.();
+		}}
+	/>
 {/if}
 
 <style>

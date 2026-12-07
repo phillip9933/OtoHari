@@ -1,7 +1,8 @@
 <script lang="ts">
-	import { uiText } from '../i18n';
+	import { uiFormat, uiText } from '../i18n';
 	import { storageSize } from '../offline/media';
 	import InlineChoice from '../controls/InlineChoice.svelte';
+	import ReleaseNotes from './ReleaseNotes.svelte';
 	import { nativeUpdates, type AndroidUpdateState } from './androidUpdates';
 
 	let {
@@ -59,6 +60,9 @@
 			</div>
 		{/if}
 	</dl>
+	{#key snapshot.installedVersion}
+		<ReleaseNotes version={snapshot.installedVersion} installed />
+	{/key}
 	{#if snapshot.supported}
 		{#if snapshot.checking || pending === 'check'}
 			<p role="status">{uiText('Checking GitHub for updates…')}</p>
@@ -78,7 +82,7 @@
 
 		{#if release}
 			{@const tag = release.tag}
-			<h2>{uiText('Version')} {release.version}</h2>
+			<h2>{uiFormat('Available update {version}', { version: release.version })}</h2>
 			<div class="settings-panel" data-surface="panel">
 				{#if snapshot.ready}
 					<p role="status">{uiText('Verified and ready to install.')}</p>
@@ -137,12 +141,9 @@
 					>
 				{/if}
 			</div>
-			{#if release.notes?.trim()}
-				<details class="settings-disclosure" data-surface="panel">
-					<summary>{uiText('Release notes')}</summary>
-					<p class="notes" dir="auto">{release.notes.slice(0, 8000)}</p>
-				</details>
-			{/if}
+			{#key release.tag}
+				<ReleaseNotes version={release.version} notes={release.notes} />
+			{/key}
 		{/if}
 	{:else}
 		<p>{uiText('Installing updates from GitHub requires Android 8 or later.')}</p>
@@ -180,6 +181,7 @@
 		<label
 			><input
 				type="checkbox"
+				role="switch"
 				checked={snapshot.automaticChecks}
 				disabled={working}
 				onchange={(event) => {
@@ -191,6 +193,7 @@
 		<label
 			><input
 				type="checkbox"
+				role="switch"
 				checked={snapshot.wifiDownload}
 				disabled={working}
 				onchange={(event) => {
@@ -209,8 +212,5 @@
 	}
 	.download-size {
 		font-variant-numeric: tabular-nums;
-	}
-	.notes {
-		white-space: pre-line;
 	}
 </style>

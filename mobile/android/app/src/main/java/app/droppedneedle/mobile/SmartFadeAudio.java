@@ -22,7 +22,7 @@ import org.json.JSONObject;
 @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 final class SmartFadeAudio {
     interface Reader {
-        Edge read(MediaItem item, boolean tail, TrackWaveform.Job job) throws IOException;
+        Edge read(MediaItem item, boolean tail, int limitMs, TrackWaveform.Job job) throws IOException;
     }
 
     static JSONObject metadata(MediaItem item) {
@@ -35,23 +35,23 @@ final class SmartFadeAudio {
         return track == null ? 0 : Math.round(track.optDouble("duration", 0) * 1000);
     }
 
-    static Reader library(PlaybackService.Access owner, OkHttpClient http) {
-        return (item, tail, job) -> {
+    static Reader library(PlaybackAccess owner, OkHttpClient http) {
+        return (item, tail, limitMs, job) -> {
             if (owner == null || item.localConfiguration == null) throw new IOException("No playback account.");
             Uri uri = item.localConfiguration.uri;
             long duration = durationMs(item);
             File file = owner.offline == null ? null : owner.offline.artworkSource(uri.toString());
-            if (file != null) return local(file, duration, tail, job);
+            if (file != null) return local(file, duration, tail, limitMs, job);
             if (!owner.allowsOnlineMedia()) throw new IOException("Track is unavailable offline.");
-            return online(owner, uri, owner.profiles.track().forRequest(uri), duration, tail, http, job);
+            return online(owner, uri, owner.profiles.track().forRequest(uri), duration, tail, limitMs, http, job);
         };
     }
 
-    static Edge online(PlaybackService.Access owner, Uri uri, Uri selected, long duration, boolean tail,
-                       OkHttpClient http, TrackWaveform.Job job) throws IOException {
+    static Edge online(PlaybackAccess owner, Uri uri, Uri selected, long duration, boolean tail,
+                       int limitMs, OkHttpClient http, TrackWaveform.Job job) throws IOException {
         if (ConversionSource.requested(selected) && duration > 0) {
             if (duration <= 0 || duration > TrackWaveform.MAX_DURATION_US / 1000) throw new IOException("Track exceeds fade analysis limits.");
-            int window = window(duration);
+            int window = window(duration, limitMs);
             long start = tail ? duration - window : 0;
             Uri excerpt = start > 0 ? ConversionSource.streamAt(selected, start) : selected;
             try (Response response = TrackWaveform.open(job, owner, excerpt, http, null)) {
@@ -72,7 +72,7 @@ final class SmartFadeAudio {
                         if (count < 0) break;
                         length += count;
                     }
-                    return decode(new Bytes(excerptBytes, length), duration, tail, true, job);
+                    return decode(new Bytes(excerptBytes, length), duration, tail, true, limitMs, job);
                 }
                 // The server can pass a matching original through a requested conversion.
                 if (response.code() == 409) selected = ConversionSource.original(uri);
@@ -80,40 +80,40 @@ final class SmartFadeAudio {
             }
         }
         try (Ranges ranges = new Ranges(owner, selected, http, job)) {
-            return decode(ranges, duration, tail, false, job);
+            return decode(ranges, duration, tail, false, limitMs, job);
         }
     }
 
-    static Edge local(File file, long duration, boolean tail, TrackWaveform.Job job) throws IOException {
+    static Edge local(File file, long duration, boolean tail, int limitMs, TrackWaveform.Job job) throws IOException {
         MediaExtractor source = new MediaExtractor();
         try {
             source.setDataSource(file.getAbsolutePath());
-            return decode(source, duration, tail, false, job);
+            return decode(source, duration, tail, false, limitMs, job);
         } finally { source.release(); }
     }
 
     private static Edge decode(MediaDataSource data, long duration, boolean tail, boolean excerpt,
-                               TrackWaveform.Job job) throws IOException {
+                               int limitMs, TrackWaveform.Job job) throws IOException {
         MediaExtractor source = new MediaExtractor();
         try {
             source.setDataSource(data);
-            return decode(source, duration, tail, excerpt, job);
+            return decode(source, duration, tail, excerpt, limitMs, job);
         } finally { source.release(); }
     }
 
-    private static int window(long duration) {
-        return (int) (Math.min(SmartFadePlan.MAX_MS, duration / 2) / SmartFadePlan.BIN_MS * SmartFadePlan.BIN_MS);
+    private static int window(long duration, int limitMs) {
+        return (int) (Math.min(limitMs, duration / 2) / SmartFadePlan.BIN_MS * SmartFadePlan.BIN_MS);
     }
 
     private static Edge decode(MediaExtractor source, long duration, boolean tail, boolean excerpt,
-                               TrackWaveform.Job job) throws IOException {
+                               int limitMs, TrackWaveform.Job job) throws IOException {
         for (int track = 0; track < source.getTrackCount(); track++) {
             MediaFormat format = source.getTrackFormat(track);
             String mime = format.getString(MediaFormat.KEY_MIME);
             if (mime == null || !mime.startsWith("audio/")) continue;
             if (!excerpt && format.containsKey(MediaFormat.KEY_DURATION)) duration = format.getLong(MediaFormat.KEY_DURATION) / 1000;
             if (duration <= 0 || duration > TrackWaveform.MAX_DURATION_US / 1000) throw new IOException("Track exceeds fade analysis limits.");
-            int window = window(duration);
+            int window = window(duration, limitMs);
             if (window < SmartFadePlan.BIN_MS) throw new IOException("Track is too short to measure.");
             long start = tail && !excerpt ? (duration - window) * 1000 : 0;
             source.selectTrack(track);
@@ -226,13 +226,13 @@ final class SmartFadeAudio {
     private static final class Ranges extends MediaDataSource {
         private static final int BLOCK = 128 * 1024;
         private static final Pattern RANGE = Pattern.compile("bytes (\\d+)-(\\d+)/(\\d+)");
-        private final PlaybackService.Access owner;
+        private final PlaybackAccess owner;
         private final Uri uri;
         private final OkHttpClient http;
         private final TrackWaveform.Job job;
         private byte[] bytes = new byte[0];
         private long offset, total = -1, used;
-        Ranges(PlaybackService.Access owner, Uri uri, OkHttpClient http, TrackWaveform.Job job) {
+        Ranges(PlaybackAccess owner, Uri uri, OkHttpClient http, TrackWaveform.Job job) {
             this.owner = owner; this.uri = uri; this.http = http; this.job = job;
         }
         private void fill(long position) throws IOException {

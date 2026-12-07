@@ -1,11 +1,14 @@
 <script lang="ts">
-	import { uiText } from '../i18n';
+	import { tr, uiText } from '../i18n';
+	import RotaryControl from './RotaryControl.svelte';
 	import { onMount } from 'svelte';
 	import { Capacitor } from '@capacitor/core';
 	import EqualizerSettings from './EqualizerSettings.svelte';
 	import InlineChoice from '../controls/InlineChoice.svelte';
 	import { playbackSpeeds, soundSettings, type ReplayGainMode } from './sound';
-	let { speedOnly = false }: { speedOnly?: boolean } = $props();
+	let { speedOnly = false, rotary = false }: { speedOnly?: boolean; rotary?: boolean } = $props();
+	let preview = $state<number | null>(null);
+	const speedIndex = $derived(playbackSpeeds.findIndex((rate) => rate === value?.speed));
 	let value = $state<Awaited<ReturnType<typeof soundSettings>>>(),
 		busy = $state(false),
 		error = $state('');
@@ -33,20 +36,43 @@
 	class="sound"
 >
 	{#if value}
-		<label
-			>{uiText('Playback speed')}<InlineChoice
-				selected={value.speed}
-				label={uiText('Playback speed')}
-			>
-				<select
-					value={value.speed}
+		{#if rotary}
+			<div class="speed-dial">
+				<RotaryControl
+					label={uiText('Playback speed')}
+					description={(playbackSpeeds[preview ?? speedIndex] ?? value.speed) + '×'}
+					max={playbackSpeeds.length - 1}
+					value={preview ?? Math.max(0, speedIndex)}
 					disabled={busy}
-					onchange={(e) => void update({ speed: Number(e.currentTarget.value) })}
+					onpreview={(index) => (preview = index)}
+					oncancel={() => (preview = null)}
+					oncommit={async (index) => {
+						await update({ speed: playbackSpeeds[index] });
+						preview = null;
+					}}
+				/>
+				<div>
+					<span>{uiText('Playback speed')}</span>
+					<strong>{playbackSpeeds[preview ?? speedIndex] ?? value.speed}×</strong>
+					<small>{tr('Turn the dial to adjust', 'ダイヤルを回して調整')}</small>
+				</div>
+			</div>
+		{:else}
+			<label
+				>{uiText('Playback speed')}<InlineChoice
+					selected={value.speed}
+					label={uiText('Playback speed')}
 				>
-					{#each playbackSpeeds as rate (rate)}<option value={rate}>{rate}×</option>{/each}
-				</select>
-			</InlineChoice></label
-		>
+					<select
+						value={value.speed}
+						disabled={busy}
+						onchange={(e) => void update({ speed: Number(e.currentTarget.value) })}
+					>
+						{#each playbackSpeeds as rate (rate)}<option value={rate}>{rate}×</option>{/each}
+					</select>
+				</InlineChoice></label
+			>
+		{/if}
 		{#if !speedOnly && Capacitor.getPlatform() === 'android'}
 			<label id="volume-normalization"
 				>{uiText('Volume normalization')}<InlineChoice
@@ -83,6 +109,21 @@
 {/if}
 
 <style>
+	.speed-dial {
+		display: flex;
+		align-items: center;
+		gap: 0.85rem;
+	}
+	.speed-dial > div {
+		display: grid;
+		grid-template-columns: auto auto;
+		align-items: baseline;
+		gap: 0.15rem 0.5rem;
+	}
+	.speed-dial small {
+		grid-column: span 2;
+		color: var(--muted);
+	}
 	.sound,
 	label {
 		display: grid;

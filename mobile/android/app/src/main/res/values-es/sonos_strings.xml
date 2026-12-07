@@ -1,0 +1,5 @@
+<resources>
+    <string name="sonos_route_title">¿Enviar música al altavoz principal del grupo?</string>
+    <string name="sonos_route_message">Has seleccionado %1$s (%2$s). Este grupo Sonos reproduce a través de %3$s (%4$s). ¿Enviar música a ese dispositivo?</string>
+    <string name="sonos_route_accept">Enviar música</string>
+</resources>

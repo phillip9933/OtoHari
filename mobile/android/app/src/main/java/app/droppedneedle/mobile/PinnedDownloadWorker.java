@@ -64,6 +64,8 @@ public final class PinnedDownloadWorker extends Worker {
         try {
             running.sync();
             return Result.success();
+        } catch (PinnedCatalog.LimitExceeded limit) {
+            return Result.success();
         } catch (Exception unavailable) {
             return Result.retry();
         } finally {

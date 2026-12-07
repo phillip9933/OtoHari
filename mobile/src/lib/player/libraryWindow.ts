@@ -11,6 +11,8 @@ import type { PlayerTrack } from '../player';
 import { shuffled, shuffleInPlace } from './shuffle';
 
 export interface LibraryContinuation {
+	smartOrder?: string;
+	smartShuffled?: boolean;
 	smartSnapshot?: string;
 	browserSmartShuffled?: boolean;
 	filters: Record<string, string>;

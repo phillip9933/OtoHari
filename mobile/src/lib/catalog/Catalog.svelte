@@ -18,6 +18,7 @@
 	import GenreDetail from './GenreDetail.svelte';
 	import Search from './Search.svelte';
 	import Requests from './Requests.svelte';
+	import { playBuild } from '../distribution';
 	import AlbumDetail from './AlbumDetail.svelte';
 
 	let {
@@ -109,7 +110,7 @@
 		enter();
 		artist = item;
 	}
-	function openLocal(item: { id: string; name: string }) {
+	function openLocal(item: LocalArtist) {
 		enter();
 		localArtist = item;
 	}
@@ -140,6 +141,7 @@
 		return () => window.removeEventListener('dn-back', systemBack);
 	});
 	function showRequests() {
+		if (playBuild) return;
 		if (!initialCredit) back();
 		onnavigate('requests');
 	}
@@ -165,7 +167,6 @@
 			<BoardView
 				bind:this={boardView}
 				board={tab}
-				{onoffline}
 				{session}
 				active={active && !inside}
 				onopen={open}
@@ -181,21 +182,31 @@
 					{session}
 					onopen={open}
 					onartist={(a) => {
-						if (a.mbid) openArtist({ id: a.mbid, name: a.name });
-						else if (a.localId) openLocal({ id: a.localId, name: a.name });
+						if (a.mbid) {
+							openArtist({
+								id: a.mbid,
+								name: a.name,
+								localId: a.localId,
+								disambiguation: a.disambiguation,
+								typeInfo: a.typeInfo
+							});
+						} else if (a.localId) {
+							openLocal({ id: a.localId, name: a.name, disambiguation: a.disambiguation });
+						}
 					}}
 					{onplay}
 					onplaylist={openPlaylist}
 					ongenre={openGenre}
 					bind:term
 				/>{/key}
-		{:else}<Requests {session} onopen={open} />{/if}
+		{:else if !playBuild}<Requests {session} foreground={active && !inside} onopen={open} />{/if}
 	</div>
 	{#if genre}<div hidden={!!(album || artist || localArtist)}>
 			<button class="text-button" onclick={back}
 				>{uiText('Back to')} {tab === 'search' ? uiText('search') : uiText('sections')}</button
 			>
 			{#key genre}<GenreDetail
+					active={active && !album && !artist && !localArtist}
 					{session}
 					name={genre}
 					onopen={open}
@@ -234,11 +245,15 @@
 				bind:this={albumView}
 				foreground={active}
 				{album}
-				backLabel={initialCredit?.kind === 'album' && initialCredit.album === album
+				backLabel={initialCredit?.kind === 'album' && !offsets.length
 					? 'Back to Now Playing'
 					: undefined}
 				{session}
 				{onplay}
+				oncopy={(copy) => {
+					album = copy;
+					move(0);
+				}}
 				onback={back}
 				onrequests={showRequests}
 			/>{/key}
@@ -249,7 +264,11 @@
 			{playlist}
 			{onplay}
 			onback={back}
-			backLabel={tab === 'search' ? 'Back to search' : undefined}
+			backLabel={tab === 'home'
+				? uiText('Back to') + ' ' + uiText('Home')
+				: tab === 'search'
+					? 'Back to search'
+					: undefined}
 		/>{/if}
 </section>
 

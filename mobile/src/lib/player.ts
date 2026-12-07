@@ -4,8 +4,9 @@ import { streamAddress, streamProfiles, original, type Profiles } from './player
 import type { LibraryContinuation, LibraryWindowStatus } from './player/libraryWindow';
 import { browserPlayer } from './player/browser';
 import type { EqualizerBridge } from './player/equalizer';
-import { nativePlayer as native } from './player/native';
+import { nativePlayer as native, withSmartQueueStage } from './player/native';
 import { tr } from './i18n';
+import { stageNamedQueue } from './player/stageNamedQueue';
 
 export interface PlayerTrack {
 	/** Original occurrence in a smart playback snapshot, independent of duplicate song IDs. */
@@ -67,6 +68,7 @@ export type PlaybackFormat = {
 	sampleRate?: number;
 	bitDepth?: number;
 	bitrate?: number;
+	channels?: number;
 };
 export type PlaybackDelivery = {
 	mime?: string;
@@ -82,6 +84,16 @@ export interface PlayerState {
 	/** Buffered or cached portions of the current track, in seconds. */
 	bufferedRanges?: readonly { start: number; end: number }[];
 	queueVersion?: string;
+	queueServer?: string;
+	savedQueueSource?: {
+		snapshot: string;
+		loaded: number;
+		total: number;
+		order?: string;
+		shuffled: boolean;
+	};
+	queueUser?: string;
+	shuffleOrder?: number[];
 	upNext?: number[];
 	shuffled?: boolean;
 	hasPreviousQueue?: boolean;
@@ -123,6 +135,10 @@ export type PlayerAction =
 	| 'retryLibraryWindow';
 type PlayerPoll = Omit<PlayerState, 'tracks'> & { tracks?: PlayerTrack[] };
 export interface PlaybackBridge {
+	playbackVolume(options: {
+		volume?: number;
+		route?: string;
+	}): Promise<{ volume: number; adjustable: boolean; route?: string }>;
 	autoplaySetting(
 		options: Pick<PlayerAccess, 'serverUrl' | 'userId'> & { enabled?: boolean }
 	): Promise<{ enabled: boolean }>;
@@ -131,6 +147,9 @@ export interface PlaybackBridge {
 			tracks: PlayerTrack[];
 			index: number;
 			placement?: QueuePlacement;
+			savedOrder?: number[];
+			savedRepeat?: RepeatMode;
+			savedUpNext?: number[];
 			positionSeconds?: number;
 			playing?: boolean;
 			profiles?: Profiles;
@@ -288,14 +307,14 @@ function mediaUrl(base: URL, address: string, prefix: string) {
 export function playbackAddresses(tracks: PlayerTrack[], access: PlayerAccess) {
 	const base = new URL(access.serverUrl);
 	if (
-		base.protocol !== 'https:' ||
+		(base.protocol !== 'https:' && base.protocol !== 'http:') ||
 		!access.token ||
 		base.username ||
 		base.password ||
 		base.search ||
 		base.hash
 	) {
-		throw new Error('Playback requires a secure DroppedNeedle connection.');
+		throw new Error('Connect to DroppedNeedle before starting playback.');
 	}
 	base.pathname = base.pathname.replace(/\/?$/, '/');
 	return tracks.map((track) => ({
@@ -311,25 +330,33 @@ async function submitTracks(
 	access: PlayerAccess,
 	placement?: QueuePlacement,
 	continuation?: LibraryContinuation,
-	start?: { positionSeconds: number; playing: boolean }
+	start?: {
+		positionSeconds: number;
+		playing: boolean;
+		savedOrder?: number[];
+		savedRepeat?: RepeatMode;
+		savedUpNext?: number[];
+	}
 ) {
-	window.dispatchEvent(new Event('dn-playback-intent'));
-	if (!Number.isInteger(index) || index < 0 || index >= tracks.length)
-		throw new Error('Choose a track to play.');
-	const profiles = streamProfiles(access);
-	const queue = playbackAddresses(tracks, access);
-	queueRevision++;
-	return update(() =>
-		backend.setQueue({
-			...access,
-			tracks: queue,
-			index,
-			placement,
-			profiles,
-			continuation,
-			...start
-		})
-	);
+	return withSmartQueueStage(continuation?.smartSnapshot, async () => {
+		window.dispatchEvent(new Event('dn-playback-intent'));
+		if (!Number.isInteger(index) || index < 0 || index >= tracks.length)
+			throw new Error('Choose a track to play.');
+		const profiles = streamProfiles(access);
+		const queue = playbackAddresses(tracks, access);
+		queueRevision++;
+		return update(() =>
+			backend.setQueue({
+				...access,
+				tracks: queue,
+				index,
+				placement,
+				profiles,
+				continuation,
+				...start
+			})
+		);
+	});
 }
 
 export const player = {
@@ -352,6 +379,39 @@ export const player = {
 		access: PlayerAccess,
 		continuation?: LibraryContinuation
 	) => submitTracks(tracks, index, access, undefined, continuation),
+	namedQueueState: () => backend.getState(),
+	restoreNamedQueue: async (
+		tracks: PlayerTrack[],
+		index: number,
+		positionSeconds: number,
+		savedRepeat: RepeatMode,
+		savedOrder: number[] | undefined,
+		access: PlayerAccess,
+		signal: AbortSignal,
+		savedUpNext?: number[]
+	) => {
+		const initial = queueRevision;
+		const batch = await stageNamedQueue(
+			access,
+			tracks,
+			index,
+			savedOrder,
+			signal,
+			!!savedUpNext?.length
+		);
+		await withSmartQueueStage(batch.continuation?.smartSnapshot, async () => {
+			if (initial !== queueRevision)
+				throw Error(tr('The queue changed during restore.', '復元中にキューが変更されました。'));
+			signal.throwIfAborted();
+		});
+		return submitTracks(batch.tracks, batch.index, access, undefined, batch.continuation, {
+			positionSeconds,
+			playing: false,
+			savedRepeat,
+			savedUpNext,
+			savedOrder: batch.order
+		});
+	},
 	resumeQueue: (
 		tracks: PlayerTrack[],
 		index: number,
@@ -367,6 +427,8 @@ export const player = {
 	},
 	autoplaySetting: (access: PlayerAccess, enabled?: boolean) =>
 		backend.autoplaySetting({ serverUrl: access.serverUrl, userId: access.userId, enabled }),
+	volume: (volume?: number, route?: string) =>
+		backend.playbackVolume(volume === undefined ? {} : { volume, route }),
 	setPlaying: (playing: boolean) => command('setPlaying', Number(playing)),
 	restorePreviousQueue: () => command('restorePreviousQueue'),
 	setAutoplay: (enabled: boolean) => command('setAutoplay', Number(enabled)),

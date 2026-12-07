@@ -2,12 +2,15 @@ package app.droppedneedle.mobile;
 
 import android.app.ActivityManager;
 import android.app.Instrumentation;
+import android.os.Bundle;
 import android.os.SystemClock;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
+import android.media.MediaMetadata;
+import android.media.session.PlaybackState;
 import android.view.KeyEvent;
 import androidx.media3.common.Player;
 import androidx.media3.common.MediaItem;
@@ -24,6 +27,7 @@ import com.getcapacitor.PluginCall;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import javax.crypto.SecretKey;
@@ -82,11 +86,15 @@ public class HeadsetResumeTest {
                 .put("album", "Silence").put("duration", 8).put("streamUrl", SERVER + "/api/v3/stream/local/" + id);
     }
     private void savedQueue(boolean stamped) throws Exception {
-        JSONObject saved = new JSONObject().put("revision", "original").put("tracks", new JSONArray().put(track("one")).put(track("two")))
+        savedQueue(stamped, 1);
+    }
+    private void savedQueue(boolean stamped, int currentIndex) throws Exception {
+        String revision = UUID.randomUUID().toString();
+        JSONObject saved = new JSONObject().put("revision", revision).put("tracks", new JSONArray().put(track("one")).put(track("two")))
                 .put("index", 0).put("position", 0).put("repeat", Player.REPEAT_MODE_ONE);
         if (stamped) saved.put("userId", USER);
         archive.write(key, saved, true);
-        archive.write(key, new JSONObject().put("revision", "original").put("index", 1)
+        archive.write(key, new JSONObject().put("revision", revision).put("index", currentIndex)
                 .put("position", 1600).put("repeat", Player.REPEAT_MODE_ONE), false);
         written();
     }
@@ -117,6 +125,11 @@ public class HeadsetResumeTest {
     @After public void cleanup() throws Exception {
         if (!fixture) return;
         logout();
+        // A system controller can still be bound after stopService. Clear this fixture's in-memory queue too.
+        instrument.runOnMainSync(() -> {
+            PlaybackService service = PlaybackService.running();
+            if (service != null) service.command("clear", -1, -1);
+        });
         context.stopService(new Intent(context, PlaybackService.class));
         archive.clear();
         written();
@@ -144,13 +157,19 @@ public class HeadsetResumeTest {
         java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
         pixel.compress(android.graphics.Bitmap.CompressFormat.PNG,100,bytes);
         String key = OfflineStore.digest("two");
+        retainTone();
         try {
             local.companions().put(key, path, new OfflineCompanions.Image("image/png",bytes.toByteArray()),null,null);
             HeadsetAccount account = HeadsetAccount.read(context);
             android.net.Uri uri = CarArtworkProvider.uri(context.getPackageName() + ".car-art",
                     CarArtworkProvider.scope(account),account.server,track("two").put("artworkUrl", SERVER + path));
-            try (java.io.InputStream in = context.getContentResolver().openInputStream(uri)) {
-                android.graphics.Bitmap cover = android.graphics.BitmapFactory.decodeStream(in);
+            try (android.content.res.AssetFileDescriptor art = context.getContentResolver()
+                    .openTypedAssetFileDescriptor(uri, "image/*", null)) {
+                assertNotNull(art);
+                android.os.ParcelFileDescriptor image = art.getParcelFileDescriptor();
+                assertTrue(image.getStatSize() > 0);
+                assertEquals(0L, android.system.Os.lseek(image.getFileDescriptor(), 0, android.system.OsConstants.SEEK_SET));
+                android.graphics.Bitmap cover = android.graphics.BitmapFactory.decodeFileDescriptor(image.getFileDescriptor());
                 assertNotNull(cover);
                 assertTrue(android.graphics.Color.green(cover.getPixel(0,0)) > 240);
             }
@@ -219,6 +238,13 @@ public class HeadsetResumeTest {
         return new Intent(Intent.ACTION_MEDIA_BUTTON)
                 .putExtra(Intent.EXTRA_KEY_EVENT, new KeyEvent(KeyEvent.ACTION_DOWN, code));
     }
+    @Test public void playbackStartsRequireProofFromTheApplication() {
+        Intent inApp = button(KeyEvent.KEYCODE_MEDIA_PLAY);
+        assertFalse(PlaybackNotification.consumesAuthorizedButton(inApp));
+        PlaybackNotification.authorize(inApp);
+        assertTrue(PlaybackNotification.consumesAuthorizedButton(inApp));
+        assertFalse(PlaybackNotification.consumesAuthorizedButton(inApp));
+    }
     @Test public void lateNotificationStartStopsAnEmptyServiceWithoutResumingTheSavedQueue() throws Exception {
         assumeTrue(android.os.Build.VERSION.SDK_INT >= 26);
         login(SERVER, TOKEN, USER);
@@ -239,6 +265,98 @@ public class HeadsetResumeTest {
         CompletableFuture<ListenableFuture<T>> pending = new CompletableFuture<>();
         instrument.runOnMainSync(() -> pending.complete(send.get()));
         return pending.get(3, TimeUnit.SECONDS).get(8, TimeUnit.SECONDS);
+    }
+    @Test public void browserRootLimitKeepsOfflineShelvesReachable() throws Exception {
+        login(SERVER, TOKEN, USER);
+        CarHomePins pins = new CarHomePins(context, HeadsetAccount.read(context));
+        pins.replace(new JSONArray().put(new JSONObject().put("kind", "track").put("id", "two")
+                .put("title", "Pinned track")));
+        SessionToken token = new SessionToken(context, new ComponentName(context, PlaybackService.class));
+        MediaBrowser browser = browserCall(() -> new MediaBrowser.Builder(context, token).buildAsync());
+        try {
+            Bundle hints = new Bundle();
+            hints.putInt(androidx.media3.session.MediaConstants.EXTRAS_KEY_ROOT_CHILDREN_LIMIT, 1);
+            var params = new androidx.media3.session.MediaLibraryService.LibraryParams.Builder().setExtras(hints).build();
+            MediaItem root = browserCall(() -> browser.getLibraryRoot(params)).value;
+            var tabs = browserCall(() -> browser.getChildren(root.mediaId, 0, 10, null)).value;
+            assertEquals(1, tabs.size());
+            MediaItem more = tabs.get(0);
+            assertEquals(context.getString(R.string.car_more), more.mediaMetadata.title.toString());
+            var shelves = browserCall(() -> browser.getChildren(more.mediaId, 0, 10, null)).value;
+            assertEquals(2, shelves.size());
+            assertEquals(context.getString(R.string.car_device), shelves.get(0).mediaMetadata.title.toString());
+            assertEquals(context.getString(R.string.car_home_pins), shelves.get(1).mediaMetadata.title.toString());
+        } finally {
+            instrument.runOnMainSync(browser::release);
+            pins.replace(new JSONArray());
+        }
+    }
+    @Test public void legacyCarBrowserShowsPausedTrackAndCanResumeWithoutOpeningThePhoneApp() throws Exception {
+        login(SERVER, TOKEN, USER);
+        savedQueue(true);
+        retainTone();
+        assertLegacyCarResume(1600);
+    }
+    @Test public void legacyCarBrowserResumesTheNextSavedSongWhenTheCurrentSongIsUnavailable() throws Exception {
+        login(SERVER, TOKEN, USER);
+        savedQueue(true, 0);
+        retainTone();
+        JSONObject available = requestStoredQueue();
+        assertEquals(1, available.getInt("index"));
+        assertEquals(0, available.getLong("position"));
+        assertEquals(2, available.getJSONArray("tracks").length());
+        assertEquals(0, archive.inspect(key).getInt("index"));
+        assertLegacyCarResume(0);
+    }
+    private void assertLegacyCarResume(long savedPosition) throws Exception {
+        CompletableFuture<android.media.session.MediaController> connected = new CompletableFuture<>();
+        android.media.browse.MediaBrowser[] browser = new android.media.browse.MediaBrowser[1];
+        instrument.runOnMainSync(() -> {
+            browser[0] = new android.media.browse.MediaBrowser(context, new ComponentName(context, PlaybackService.class),
+                    new android.media.browse.MediaBrowser.ConnectionCallback() {
+                        @Override public void onConnected() {
+                            connected.complete(new android.media.session.MediaController(context, browser[0].getSessionToken()));
+                        }
+                        @Override public void onConnectionFailed() {
+                            connected.completeExceptionally(new IllegalStateException("Car browser connection failed."));
+                        }
+                    }, null);
+            browser[0].connect();
+        });
+        try {
+            android.media.session.MediaController car = connected.get(5, TimeUnit.SECONDS);
+            CompletableFuture<PlaybackState> paused = new CompletableFuture<>();
+            CompletableFuture<PlaybackState> playing = new CompletableFuture<>();
+            class CarPlayback extends android.media.session.MediaController.Callback {
+                void check() {
+                    MediaMetadata metadata = car.getMetadata();
+                    PlaybackState state = car.getPlaybackState();
+                    if (state == null || metadata == null
+                            || !"Tone two".equals(metadata.getString(MediaMetadata.METADATA_KEY_TITLE))) return;
+                    if (state.getState() == PlaybackState.STATE_PAUSED) paused.complete(state);
+                    if (state.getState() == PlaybackState.STATE_PLAYING) playing.complete(state);
+                }
+                @Override public void onMetadataChanged(MediaMetadata metadata) { check(); }
+                @Override public void onPlaybackStateChanged(PlaybackState state) { check(); }
+            }
+            CarPlayback listener = new CarPlayback();
+            try {
+                instrument.runOnMainSync(() -> {
+                    car.registerCallback(listener);
+                    listener.check();
+                });
+                PlaybackState initial = paused.get(5, TimeUnit.SECONDS);
+                assertEquals(savedPosition, initial.getPosition());
+                assertFalse("Connecting must not start playback", playing.isDone());
+                instrument.runOnMainSync(() -> car.getTransportControls().play());
+                long position = playing.get(8, TimeUnit.SECONDS).getPosition();
+                assertTrue("Resumes at the displayed position", Math.abs(position - savedPosition) < 500);
+                awaitForegroundPlayback();
+            } finally { instrument.runOnMainSync(() -> {
+                car.unregisterCallback(listener);
+                if (playing.isDone()) car.getTransportControls().pause();
+            }); }
+        } finally { instrument.runOnMainSync(() -> browser[0].disconnect()); }
     }
     @Test public void carBrowserUsesOfflineSearchAndVoicePlaybackAndTheWidgetPausesIt() throws Exception {
         login(SERVER, TOKEN, USER);

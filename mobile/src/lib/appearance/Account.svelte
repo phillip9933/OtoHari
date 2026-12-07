@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { accountTheme, choosePopularityFlames } from './accountTheme';
 	import DiscoverHistory from './DiscoverHistory.svelte';
 	import ProfilePhoto from './ProfilePhoto.svelte';
 	import { uiText } from '../i18n';
@@ -9,10 +10,13 @@
 	import { getJson, mutateJson, postJson, putJson, type Session } from '../connection';
 	import { path, errorMessage } from '../catalog/catalog';
 	type S = components['schemas'];
+	type ListeningPrefs = S['ScrobblePreferences'] & { year_review_include_listens?: boolean };
+	let yearListens = $state(false);
 	let { session }: { session: Session } = $props();
+	const appearance = $derived($accountTheme?.session === session ? $accountTheme : null);
 	let view = $state<'Profile' | 'Listening' | 'Devices' | 'Services'>('Profile'),
 		profile = $state<S['ProfileResponse']>(),
-		prefs = $state<S['ScrobblePreferences']>(),
+		prefs = $state<ListeningPrefs>(),
 		devices = $state<S['SessionView'][]>([]);
 	let name = $state(''),
 		visibility = $state<S['NowPlayingVisibility']>('offline'),
@@ -52,12 +56,13 @@
 						email = p.email ?? '';
 					}
 				} else if (current === 'Listening') {
-					const p = await getJson<S['ScrobblePreferences']>(
+					const p = await getJson<ListeningPrefs>(
 						account,
 						path('/api/v3/me/scrobble-preferences')
 					);
 					if (active) {
 						prefs = p;
+						yearListens = p.year_review_include_listens === true;
 						source = p.primary_music_source ?? 'listenbrainz';
 						auto = !!p.auto_request_personal_mix;
 						navidrome = !!p.navidrome_handles_external_scrobbles;
@@ -99,8 +104,10 @@
 				name = p.display_name;
 				message = 'Display name saved.';
 			} else if (view === 'Listening' && prefs) {
-				const body: Partial<S['ScrobblePreferencesUpdate']> = {};
-				if (source !== (prefs.primary_music_source ?? 'listenbrainz'))
+				const body: Partial<S['ScrobblePreferencesUpdate']> & { year_review_include_listens?: boolean } = {};
+				if (typeof prefs.year_review_include_listens === 'boolean' && prefs.year_review_include_listens !== yearListens)
+					body.year_review_include_listens = yearListens;
+				if (prefs.primary_music_source && source !== prefs.primary_music_source)
 					body.primary_music_source = source;
 				if (auto !== !!prefs.auto_request_personal_mix) body.auto_request_personal_mix = auto;
 				if (navidrome !== !!prefs.navidrome_handles_external_scrobbles)
@@ -255,6 +262,26 @@
 			>
 		</form>
 	</details>
+	{#if appearance?.appearance?.track_popularity_flames}
+		<div class="settings-panel" data-surface="panel">
+			<label>
+				{uiText('Popular track flames')}
+				<InlineChoice selected={appearance.appearance.track_popularity_flames}>
+					<select
+						disabled={appearance.saving}
+						value={appearance.appearance.track_popularity_flames}
+						onchange={(e) => void choosePopularityFlames(e.currentTarget.value)}
+					>
+						<option value="off">{uiText('Off')}</option>
+						<option value="standouts">{uiText('Album standouts')}</option>
+						<option value="all">{uiText('All flames')}</option>
+					</select>
+				</InlineChoice>
+			</label>
+			<p>{uiText('Album flames use ListenBrainz counts. This setting also applies on DN web.')}</p>
+			{#if appearance.error}<p role="alert">{appearance.error}</p>{/if}
+		</div>
+	{/if}
 	<h2>{uiText('Open in web app')}</h2>
 	<div class="settings-list" data-surface="panel">
 		<button class="settings-entry" onclick={() => web('/profile#connected-services')}
@@ -291,14 +318,14 @@
 			></label
 		>
 		<label class="check"
-			><input type="checkbox" bind:checked={lastfm} />{uiText('Scrobble to Last.fm')}</label
+			><input type="checkbox" role="switch" bind:checked={lastfm} />{uiText('Scrobble to Last.fm')}</label
 		>
 		<label class="check"
-			><input type="checkbox" bind:checked={listenbrainz} />{uiText(
+			><input type="checkbox" role="switch" bind:checked={listenbrainz} />{uiText(
 				'Scrobble to ListenBrainz'
 			)}</label
 		>
-		<label
+		{#if prefs.primary_music_source}<label
 			>{uiText('Discovery listening source')}<InlineChoice selected={source}
 				><select bind:value={source}
 					><option value="listenbrainz">ListenBrainz</option><option value="lastfm">Last.fm</option
@@ -306,8 +333,12 @@
 				></InlineChoice
 			></label
 		>
+		{/if}
+		{#if typeof prefs.year_review_include_listens === 'boolean'}
+			<label class="check"><input type="checkbox" role="switch" bind:checked={yearListens} />{uiText('Include imported ListenBrainz listens in Your Year')}</label>
+		{/if}
 		<label class="check"
-			><input type="checkbox" bind:checked={auto} />{uiText(
+			><input type="checkbox" role="switch" bind:checked={auto} />{uiText(
 				'Automatically request my personal mix'
 			)}</label
 		>
@@ -315,7 +346,7 @@
 				>{uiText('Approval:')} {prefs.auto_request_state}</small
 			>{/if}
 		{#if prefs.navidrome_handles_external_scrobbles !== undefined}<label class="check"
-				><input type="checkbox" bind:checked={navidrome} />{uiText(
+				><input type="checkbox" role="switch" bind:checked={navidrome} />{uiText(
 					'Let Navidrome forward its own scrobbles'
 				)}</label
 			>{/if}

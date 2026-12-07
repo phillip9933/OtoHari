@@ -10,10 +10,13 @@ import android.net.Uri;
 import android.os.Binder;
 import android.os.ParcelFileDescriptor;
 import android.os.Process;
+import java.io.File;
 import java.io.FileNotFoundException;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -72,7 +75,7 @@ public final class CarArtworkProvider extends ContentProvider {
         PackageManager pm = context.getPackageManager();
         String[] names = pm.getPackagesForUid(uid);
         if (names != null) for (String name : names) {
-            boolean companion = name.equals("com.google.android.projection.gearhead");
+            boolean companion = name.equals(CarSession.ANDROID_AUTO_PACKAGE);
             boolean automotive = name.equals("com.android.car.media") || name.equals("com.android.car.carlauncher");
             if (CarSession.verifiedCarHost(context, name, uid, companion, automotive)) return;
         }
@@ -82,23 +85,44 @@ public final class CarArtworkProvider extends ContentProvider {
     @Override public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
         Context app = getContext();
         checkCaller(app);
-        HeadsetAccount owner = HeadsetAccount.read(app);
-        List<String> parts = uri.getPathSegments();
-        boolean folder = parts.size() == 3 && "folder".equals(parts.get(1));
-        if (!"r".equals(mode) || owner == null || (!folder && parts.size() != 2) || !scope(owner).equals(parts.get(0))
-                || !OfflineStore.validTrackId(uri.getLastPathSegment()) || uri.toString().length() > 4096)
+        long identity = Binder.clearCallingIdentity();
+        try {
+            HeadsetAccount owner = HeadsetAccount.read(app);
+            List<String> parts = uri.getPathSegments();
+            boolean folder = parts.size() == 3 && "folder".equals(parts.get(1));
+            if (!"r".equals(mode) || owner == null || (!folder && parts.size() != 2)
+                    || !scope(owner).equals(parts.get(0)) || !OfflineStore.validTrackId(uri.getLastPathSegment())
+                    || uri.toString().length() > 4096)
+                throw new FileNotFoundException("Artwork unavailable.");
+
+            BooleanSupplier current = () -> owner.matches(HeadsetAccount.read(app));
+            Bitmap bitmap = cover(app, owner, uri, folder, HTTP, current);
+            if (bitmap == null) throw new FileNotFoundException("Artwork unavailable.");
+
+            // A car host can decode through a file descriptor and seek within the image.
+            File file = File.createTempFile("car-cover-", ".jpg", app.getCacheDir());
+            try {
+                try (FileOutputStream stream = new FileOutputStream(file)) {
+                    if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 90, stream))
+                        throw new IOException("Could not encode artwork.");
+                }
+                if (!current.getAsBoolean()) throw new FileNotFoundException("Artwork unavailable.");
+                return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
+            } finally {
+                // The opened descriptor stays readable after unlinking this private file.
+                file.delete();
+            }
+        } catch (FileNotFoundException unavailable) {
+            throw unavailable;
+        } catch (IOException unavailable) {
             throw new FileNotFoundException("Artwork unavailable.");
-        return openPipeHelper(uri, "image/jpeg", null, owner, (out, imageUri, mime, extras, account) -> {
-            try (ParcelFileDescriptor.AutoCloseOutputStream stream = new ParcelFileDescriptor.AutoCloseOutputStream(out)) {
-                java.util.function.BooleanSupplier current = () -> account.matches(HeadsetAccount.read(app));
-                Bitmap bitmap = cover(app, account, imageUri, folder, HTTP, current);
-                if (bitmap != null && current.getAsBoolean()) bitmap.compress(Bitmap.CompressFormat.JPEG, 90, stream);
-            } catch (IOException | RuntimeException ignored) { /* Hosts can cancel the pipe while scrolling. */ }
-        });
+        } finally {
+            Binder.restoreCallingIdentity(identity);
+        }
     }
 
     static Bitmap cover(Context app, HeadsetAccount account, Uri uri, boolean folder, okhttp3.Call.Factory http,
-            java.util.function.BooleanSupplier current) {
+            BooleanSupplier current) {
         if (!current.getAsBoolean()) return null;
         String id = uri.getLastPathSegment(), path = coverPath(uri.getQueryParameter("cover"));
         OfflineStore files = OfflineStore.forUser(app, account.server.toString(), account.userId);

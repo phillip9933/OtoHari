@@ -5,9 +5,11 @@
 </script>
 
 <script lang="ts">
-	import { uiText } from '../i18n';
+	import { tr, uiText } from '../i18n';
 	import { useLibrarySelection, type LibraryChoice } from './librarySelection.svelte';
-	import { Play } from '@lucide/svelte';
+	import TrackFlame from './TrackFlame.svelte';
+	import type { TrackPopularityTier } from './trackPopularity';
+	import { Play, Star } from '@lucide/svelte';
 	import { trackStatusLabels, trackStatusIcons, type TrackStatus } from './trackStatus';
 	const statusId = $props.id();
 	const selectable = useLibrarySelection();
@@ -17,7 +19,11 @@
 		position,
 		albumRow = false,
 		duration,
+		showRating = false,
+		rating,
 		onplay,
+		showFlames = false,
+		popularity,
 		availability,
 		choice
 	}: {
@@ -26,8 +32,12 @@
 		position: number;
 		albumRow?: boolean;
 		duration?: number | null;
+		showRating?: boolean;
+		rating?: number;
 		onplay?: () => void;
 		choice?: LibraryChoice;
+		showFlames?: boolean;
+		popularity?: TrackPopularityTier;
 		availability?: TrackStatus;
 	} = $props();
 </script>
@@ -37,10 +47,17 @@
 	use:selectable={choice}
 	disabled={!onplay}
 	onclick={onplay}
-	aria-describedby={availability ? statusId : undefined}
+	aria-describedby={[
+		availability && statusId,
+		popularity && statusId + '-flame',
+		showRating && statusId + '-rating'
+	]
+		.filter(Boolean)
+		.join(' ') || undefined}
 	aria-label={onplay ? 'Play ' + title : title + ', unavailable in your library'}
 >
 	<span class="index">{position}</span>
+	{#if showFlames}<TrackFlame id={statusId + '-flame'} tier={popularity} />{/if}
 	<span class="name"
 		><strong>{title}</strong><small
 			>{artist}{#if !onplay}
@@ -56,6 +73,21 @@
 			>{/if}</span
 	>
 	{#if duration}<span class="length">{trackDuration(duration)}</span>{/if}
+	{#if showRating}
+		<span class="rating" class:rated={!!rating} id={statusId + '-rating'}>
+			{#if rating}
+				<Star size={13} fill="currentColor" aria-hidden="true" />
+				<span aria-hidden="true">{rating}</span>
+			{:else}
+				<span aria-hidden="true">—</span>
+			{/if}
+			<span class="sr-only">{rating
+				? tr(rating + ' out of 5 stars', '5つ星中' + rating)
+				: rating === 0
+					? tr('Unrated', '未評価')
+					: tr('Rating unavailable', '評価を取得できません')}</span>
+		</span>
+	{/if}
 	{#if onplay && !albumRow}<Play size={16} aria-hidden="true" />{/if}
 </button>
 
@@ -110,6 +142,19 @@
 	}
 	.length {
 		font-variant-numeric: tabular-nums;
+	}
+	.rating {
+		flex: 0 0 2.05rem;
+		display: inline-flex;
+		justify-content: center;
+		align-items: center;
+		gap: 0.25rem;
+		color: var(--album-secondary, var(--muted));
+		font-size: 0.86rem;
+		font-variant-numeric: tabular-nums;
+	}
+	.rating.rated {
+		color: var(--text);
 	}
 	.album-row {
 		min-height: 48px;
