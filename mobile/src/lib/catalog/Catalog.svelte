@@ -7,7 +7,9 @@
 	import type { Session } from '../connection';
 	import { mirrorSmartPlaylists } from './carSmartPlaylists';
 	import { mirrorHomePins } from './launcherShortcuts';
-	import type { Album, CatalogTab, OnPlay } from './catalog';
+	import type { Album, CatalogTab, OnPlay, SearchArtist } from './catalog';
+	import DetailSwipe from './DetailSwipe.svelte';
+	import type { SwipeDirection } from '../player/swipeTracks';
 	import BoardView from '../boards/BoardView.svelte';
 	import LibraryHub from './LibraryHub.svelte';
 	import DiscoverArtist from './DiscoverArtist.svelte';
@@ -29,6 +31,7 @@
 		onnavigate,
 		onoffline,
 		initialCategory,
+		onsearch,
 		initialSearch = '',
 		initialCredit,
 		onreturn
@@ -40,6 +43,7 @@
 		onoffline?: () => void;
 		initialCategory?: Category;
 		initialSearch?: string;
+		onsearch?: (term: string) => void;
 		initialCredit?: OnlineCredit;
 		onreturn?: () => void;
 		onnavigate: (tab: CatalogTab) => void;
@@ -50,11 +54,40 @@
 	let boardView = $state<BoardView>();
 	let hub = $state<LibraryHub>();
 	let searchView = $state<Search>();
-	let albumView = $state<AlbumDetail>(),
-		playlistView = $state<PlaylistDetail>();
+	type Detail =
+		| { kind: 'album'; value: Album }
+		| { kind: 'local'; value: LocalArtist }
+		| { kind: 'artist'; value: DiscoverArtistRef }
+		| { kind: 'playlist'; value: Playlist }
+		| { kind: 'genre'; value: string };
+	type Entry = {
+		key: number;
+		detail: Detail;
+		offset: number;
+		origin?: { items: Detail[]; index: number };
+	};
+	const views: Record<number, AlbumDetail | PlaylistDetail | undefined> = {};
+	let serial = 0;
+	let pages = $state.raw<Entry[]>(
+		untrack(() =>
+			initialCredit
+				? [
+						{
+							key: serial++,
+							detail:
+								initialCredit.kind === 'album'
+									? { kind: 'album', value: initialCredit.album }
+									: { kind: 'local', value: initialCredit.artist },
+							offset: 0
+						}
+					]
+				: []
+		)
+	);
+	const current = $derived(pages.at(-1));
+	const inside = $derived(!!current);
 	export function getPlaybackAvailability() {
-		if (inside)
-			return albumView?.getPlaybackAvailability() ?? playlistView?.getPlaybackAvailability();
+		if (current) return views[current.key]?.getPlaybackAvailability();
 		return tab === 'library'
 			? hub?.getPlaybackAvailability()
 			: tab === 'search'
@@ -70,62 +103,109 @@
 	export function backToBoard() {
 		return tab === 'library' ? (hub?.goBack() ?? false) : (boardView?.goBack() ?? false);
 	}
-	let playlist = $state<Playlist | null>(null),
-		album = $state<Album | null>(
-			untrack(() => (initialCredit?.kind === 'album' ? initialCredit.album : null))
-		);
-	let localArtist = $state<LocalArtist | null>(
-		untrack(() => (initialCredit?.kind === 'artist' ? initialCredit.artist : null))
-	);
-	let artist = $state<DiscoverArtistRef | null>(null);
-	let term = $state(untrack(() => initialSearch)),
-		genre = $state('');
+	let term = $state(untrack(() => initialSearch));
 	let root: HTMLElement;
-	const offsets: number[] = [];
-	const inside = $derived(!!(album || playlist || artist || localArtist || genre));
-	function move(offset: number) {
+	function move(offset: number, focus = true) {
 		void tick().then(() => {
-			const main = root.closest('main');
+			const main = root?.closest('main');
 			main?.scrollTo(0, offset);
-			main?.focus({ preventScroll: true });
+			if (focus) main?.focus({ preventScroll: true });
 		});
 	}
-	function enter() {
-		offsets.push(root.closest('main')?.scrollTop ?? 0);
+	function enter(detail: Detail, list?: Detail[], index = -1) {
+		const origin = list && index >= 0 && list.length > 1 ? { items: list, index } : undefined;
+		pages = [
+			...pages,
+			{ key: serial++, detail, origin, offset: root.closest('main')?.scrollTop ?? 0 }
+		];
 		move(0);
 	}
-	function open(item: Album) {
-		enter();
-		album = item;
+	function replace(entry: Entry) {
+		pages = [...pages.slice(0, -1), entry];
+		move(0);
 	}
-	function openGenre(name: string) {
-		enter();
-		genre = name;
+	function prepareSwipe(direction: SwipeDirection) {
+		const entry = current;
+		if (!entry?.origin || document.querySelector('dialog[open]')) return;
+		const { items, index } = entry.origin;
+		const target = index + (direction === 'next' ? 1 : -1);
+		const detail = items[target];
+		if (!detail) return;
+		return () => {
+			if (!active || current !== entry || document.querySelector('dialog[open]')) return false;
+			replace({ ...entry, detail, origin: { items, index: target } });
+			return true;
+		};
 	}
-	function openPlaylist(item: Playlist) {
-		enter();
-		playlist = item;
+	function open(item: Album, albums?: readonly Album[]) {
+		enter(
+			{ kind: 'album', value: item },
+			albums?.map((value) => ({ kind: 'album', value })),
+			albums?.findIndex((album) => (album.localId || album.group) === (item.localId || item.group))
+		);
 	}
-	function openArtist(item: DiscoverArtistRef) {
-		enter();
-		artist = item;
+	function openGenre(value: string) {
+		enter({ kind: 'genre', value });
 	}
-	function openLocal(item: LocalArtist) {
-		enter();
-		localArtist = item;
+	function openPlaylist(value: Playlist) {
+		enter({ kind: 'playlist', value });
+	}
+	function openArtist(artist: DiscoverArtistRef, list?: readonly DiscoverArtistRef[]) {
+		const detail = (value: DiscoverArtistRef): Detail =>
+			value.localOnly
+				? { kind: 'local', value: { id: value.id, name: value.name } }
+				: { kind: 'artist', value };
+		enter(
+			detail(artist),
+			list?.map(detail),
+			list?.findIndex((item) => item.id === artist.id)
+		);
+	}
+	function openLocal(item: LocalArtist, artists?: readonly LocalArtist[]) {
+		enter(
+			{ kind: 'local', value: item },
+			artists?.map((value) => ({ kind: 'local', value })),
+			artists?.findIndex((artist) => artist.id === item.id)
+		);
+	}
+	function searchArtist(artist: SearchArtist): Detail | undefined {
+		if (artist.mbid)
+			return {
+				kind: 'artist',
+				value: {
+					id: artist.mbid,
+					name: artist.name,
+					localId: artist.localId,
+					disambiguation: artist.disambiguation,
+					typeInfo: artist.typeInfo
+				}
+			};
+		if (artist.localId)
+			return {
+				kind: 'local',
+				value: { id: artist.localId, name: artist.name, disambiguation: artist.disambiguation }
+			};
+	}
+	function openSearchArtist(item: SearchArtist, artists?: readonly SearchArtist[]) {
+		const detail = searchArtist(item);
+		if (!detail) return;
+		const candidates = artists?.filter((artist) => artist.mbid || artist.localId);
+		enter(
+			detail,
+			candidates?.flatMap((artist) => searchArtist(artist) ?? []),
+			candidates?.indexOf(item)
+		);
 	}
 	function back() {
-		if (initialCredit && !offsets.length) {
-			onreturn?.();
-			return;
+		const entry = current;
+		if (!entry) return;
+		if (initialCredit && pages.length === 1) onreturn?.();
+		else {
+			pages = pages.slice(0, -1);
+			move(entry.offset);
 		}
-		if (album) album = null;
-		else if (playlist) playlist = null;
-		else if (artist) artist = null;
-		else if (localArtist) localArtist = null;
-		else genre = '';
-		move(offsets.pop() ?? 0);
 	}
+
 	function systemBack(event: Event) {
 		if (!active || event.defaultPrevented || document.querySelector('dialog[open]')) return;
 		if (dismissSelection()) event.preventDefault();
@@ -181,19 +261,7 @@
 					active={active && !inside}
 					{session}
 					onopen={open}
-					onartist={(a) => {
-						if (a.mbid) {
-							openArtist({
-								id: a.mbid,
-								name: a.name,
-								localId: a.localId,
-								disambiguation: a.disambiguation,
-								typeInfo: a.typeInfo
-							});
-						} else if (a.localId) {
-							openLocal({ id: a.localId, name: a.name, disambiguation: a.disambiguation });
-						}
-					}}
+					onartist={openSearchArtist}
 					{onplay}
 					onplaylist={openPlaylist}
 					ongenre={openGenre}
@@ -201,75 +269,83 @@
 				/>{/key}
 		{:else if !playBuild}<Requests {session} foreground={active && !inside} onopen={open} />{/if}
 	</div>
-	{#if genre}<div hidden={!!(album || artist || localArtist)}>
-			<button class="text-button" onclick={back}
-				>{uiText('Back to')} {tab === 'search' ? uiText('search') : uiText('sections')}</button
-			>
-			{#key genre}<GenreDetail
-					active={active && !album && !artist && !localArtist}
-					{session}
-					name={genre}
-					onopen={open}
-					onartist={(who) =>
-						who.localOnly ? openLocal({ id: who.id, name: who.name }) : openArtist(who)}
-					{onplay}
-				/>{/key}
-		</div>{/if}
-	{#if localArtist}<div hidden={!!album || !!artist}>
-			<LocalArtistDetail
-				{session}
-				artist={localArtist}
-				backLabel={initialCredit?.kind === 'artist' && initialCredit.artist.id === localArtist.id
-					? 'Back to Now Playing'
-					: undefined}
-				active={active && !album && !artist}
-				onopen={open}
-				onartist={openLocal}
-				ondiscover={openArtist}
-				{onplay}
-				onback={back}
-			/>
-		</div>{/if}
-	{#if artist}<div hidden={!!album}>
-			<DiscoverArtist
-				{session}
-				{onplay}
-				{artist}
-				active={active && !album}
-				library={tab === 'library'}
-				onopen={open}
-				onback={back}
-			/>
-		</div>{/if}
-	{#if album}{#key album}<AlbumDetail
-				bind:this={albumView}
-				foreground={active}
-				{album}
-				backLabel={initialCredit?.kind === 'album' && !offsets.length
-					? 'Back to Now Playing'
-					: undefined}
-				{session}
-				{onplay}
-				oncopy={(copy) => {
-					album = copy;
-					move(0);
-				}}
-				onback={back}
-				onrequests={showRequests}
-			/>{/key}
-	{:else if playlist}<PlaylistDetail
-			bind:this={playlistView}
-			{active}
-			{session}
-			{playlist}
-			{onplay}
-			onback={back}
-			backLabel={tab === 'home'
-				? uiText('Back to') + ' ' + uiText('Home')
-				: tab === 'search'
-					? 'Back to search'
-					: undefined}
-		/>{/if}
+	{#each pages as entry, depth (entry.key)}
+		{@const detail = entry.detail}
+		{@const foreground = active && current === entry}
+		{@const originPage = !!initialCredit && entry.key === pages[0]?.key}
+		<DetailSwipe hidden={current !== entry} prepare={foreground && entry.origin ? prepareSwipe : undefined}>
+			{#key detail}
+				{#if detail.kind === 'genre'}
+					<button class="text-button" onclick={back}>
+						{uiText('Back to')}
+						{tab === 'search' ? uiText('search') : uiText('sections')}
+					</button>
+					<GenreDetail
+						active={foreground}
+						{session}
+						name={detail.value}
+						onopen={open}
+						onartist={openArtist}
+						{onplay}
+					/>
+				{:else if detail.kind === 'local'}
+					<LocalArtistDetail
+						{session}
+						artist={detail.value}
+						backLabel={originPage
+							? 'Back to Now Playing'
+							: pages[depth - 1]?.detail.kind === 'album'
+								? 'Back to album'
+								: undefined}
+						active={foreground}
+						onopen={open}
+						onartist={openLocal}
+						ondiscover={openArtist}
+						{onsearch}
+						{onplay}
+						onback={back}
+					/>
+				{:else if detail.kind === 'artist'}
+					<DiscoverArtist
+						{session}
+						{onplay}
+						artist={detail.value}
+						active={foreground}
+						library={tab === 'library'}
+						onopen={open}
+						onback={back}
+					/>
+				{:else if detail.kind === 'album'}
+					<AlbumDetail
+						bind:this={views[entry.key]}
+						{foreground}
+						album={detail.value}
+						backLabel={originPage ? 'Back to Now Playing' : undefined}
+						{session}
+						{onplay}
+						oncopy={(value) => replace({ ...entry, detail: { kind: 'album', value } })}
+						onartist={openLocal}
+						onback={back}
+						onrequests={showRequests}
+					/>
+				{:else}
+					<PlaylistDetail
+						bind:this={views[entry.key]}
+						active={foreground}
+						{session}
+						playlist={detail.value}
+						{onplay}
+						onback={back}
+						backLabel={tab === 'home'
+							? uiText('Back to') + ' ' + uiText('Home')
+							: tab === 'search'
+								? 'Back to search'
+								: undefined}
+					/>
+				{/if}
+			{/key}
+		</DetailSwipe>
+	{/each}
 </section>
 
 <style>

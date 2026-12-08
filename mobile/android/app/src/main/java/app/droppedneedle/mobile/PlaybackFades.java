@@ -41,6 +41,7 @@ final class PlaybackFades implements Player.Listener {
     private Boundary upcoming, mixing;
     private MediaItem gaplessIntro;
     private boolean holdCurrentGain;
+    private long smartIntroEnd;
 
     private static final class Boundary {
         final MediaItem from, to;
@@ -50,7 +51,8 @@ final class PlaybackFades implements Player.Listener {
         SmartFadePlan.Handoff handoff;
         int overlap, start;
         long outgoingDuration;
-        boolean measured;
+        float outgoingPeak, incomingPeak;
+        boolean measured, tailStarted;
         Boundary(MediaItem from, MediaItem to) { this.from = from; this.to = to; }
         void close() {
             if (job != null) { job.cancel(); job = null; }
@@ -174,12 +176,13 @@ final class PlaybackFades implements Player.Listener {
     boolean automaticAdvance(MediaItem item) { return advancing && mixing != null && same(item, mixing.to); }
 
     @Override public void onMediaItemTransition(@Nullable MediaItem item, int reason) {
+        smartIntroEnd = 0;
         if (automaticAdvance(item)) { gaplessIntro = item; return; }
         holdCurrentGain = false;
         boolean natural = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT;
         int index = player.getCurrentMediaItemIndex();
         boolean album = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && orderedAlbumBoundary(index - 1, index);
-        gaplessIntro = album || natural && upcoming != null && upcoming.measured && upcoming.overlap == 0 && same(upcoming.to, item)
+        gaplessIntro = album || natural && upcoming != null && upcoming.measured && same(upcoming.to, item)
                 ? item : null;
         discardUpcoming();
         finishMix();
@@ -189,6 +192,7 @@ final class PlaybackFades implements Player.Listener {
     @Override public void onPositionDiscontinuity(Player.PositionInfo oldPosition, Player.PositionInfo newPosition, int reason) {
         if (reason == Player.DISCONTINUITY_REASON_SEEK && !advancing) {
             gaplessIntro = null;
+            smartIntroEnd = 0;
             finishMix();
         }
     }
@@ -241,20 +245,25 @@ final class PlaybackFades implements Player.Listener {
                 job.check();
                 int overlap = SmartFadePlan.overlap(outgoing.rms, incoming.rms, outgoing.duration, incoming.duration,
                         Math.min(limit, outgoing.windowMs));
-                main.post(() -> measured(pair, outgoing, overlap));
+                float outgoingPeak = SmartFadePlan.peak(outgoing.peaks, overlap);
+                float incomingPeak = SmartFadePlan.peak(incoming.peaks, overlap);
+                main.post(() -> measured(pair, outgoing, overlap, outgoingPeak, incomingPeak));
             } catch (IOException | RuntimeException ignored) {
                 // Independent fades continue when an edge cannot be measured.
             }
         });
     }
 
-    private void measured(Boundary pair, SmartFadeAudio.Edge edge, int overlap) {
+    private void measured(Boundary pair, SmartFadeAudio.Edge edge, int overlap,
+            float outgoingPeak, float incomingPeak) {
         if (closed || upcoming != pair || !permitsMix.getAsBoolean()) return;
         pair.job = null;
         pair.overlap = overlap;
         pair.outgoingDuration = edge.duration;
+        pair.outgoingPeak = outgoingPeak;
+        pair.incomingPeak = incomingPeak;
         if (overlap == 0) {
-            pair.measured = true;
+            acceptPlan(pair);
         } else {
             try {
                 pair.start = edge.windowMs - overlap;
@@ -269,15 +278,18 @@ final class PlaybackFades implements Player.Listener {
                 tail.setPlaybackParameters(player.getPlaybackParameters());
                 tail.addListener(new Player.Listener() {
                     @Override public void onPlaybackStateChanged(int state) {
-                        if (upcoming == pair && state == Player.STATE_READY) { pair.measured = true; refresh(); }
+                        if (upcoming == pair && state == Player.STATE_READY && !pair.measured) {
+                            acceptPlan(pair);
+                            refresh();
+                        }
                         if (mixing == pair && state == Player.STATE_ENDED) refresh();
                     }
                     @Override public void onPlayerError(PlaybackException error) {
-                        if (upcoming == pair || mixing == pair) {
-                            pair.measured = false;
+                        if (upcoming == pair) {
+                            pair.overlap = 0;
                             pair.close();
-                            refresh();
-                        }
+                        } else if (mixing != pair) return;
+                        refresh();
                     }
                 });
                 byte[] pcm = edge.wave;
@@ -290,6 +302,27 @@ final class PlaybackFades implements Player.Listener {
         refresh();
     }
 
+    private void acceptPlan(Boundary pair) {
+        long duration = duration(pair.from);
+        long position = player.getCurrentPosition();
+        int in = same(gaplessIntro, pair.from) ? 0 : fadeIn;
+        if (SmartFadePlan.manualTailStarted(position, duration, in, manualFadeOut(-1, duration))) {
+            // Finishing the fade already in progress avoids a dip followed by a return to full level.
+            pair.close();
+            return;
+        }
+        pair.measured = true;
+    }
+
+    private long duration(MediaItem item) {
+        long duration = player.getDuration();
+        return duration > 0 ? duration : SmartFadeAudio.durationMs(item);
+    }
+
+    private int manualFadeOut(int rule, long duration) {
+        return SmartFadePlan.fadeOutAfterIntro(songEdge(rule, false, fadeOut), duration, smartIntroEnd);
+    }
+
     void refresh() {
         if (closed) return;
         main.removeCallbacks(update);
@@ -300,8 +333,8 @@ final class PlaybackFades implements Player.Listener {
 
     private void tick() {
         MediaItem item = player.getCurrentMediaItem();
-        long duration = player.getDuration();
-        if (duration <= 0) duration = SmartFadeAudio.durationMs(item);
+        long duration = duration(item);
+        if (item != null && player.isPlaying()) holdCurrentGain = true;
         long position = player.getCurrentPosition();
         int rule = songRule(item);
         boolean mayMix = rule < 0 && smart && permitsMix.getAsBoolean() && item != null && player.getPlayWhenReady()
@@ -329,20 +362,20 @@ final class PlaybackFades implements Player.Listener {
             } else delay = beforePrepare;
         }
         int in = same(gaplessIntro, item) ? 0 : songEdge(rule, true, fadeIn);
-        int out = album || upcoming != null && upcoming.measured ? 0 : songEdge(rule, false, fadeOut);
+        int out = album || upcoming != null && upcoming.measured ? 0 : manualFadeOut(rule, duration);
         if (upcoming != null && upcoming.measured && upcoming.overlap > 0 && player.isPlaying()) {
             long beforeMix = upcoming.outgoingDuration - position - upcoming.overlap;
             // The excerpt is timed against its decoded duration, which may differ from the active stream.
             boolean aligned = Math.abs(upcoming.outgoingDuration - duration) <= SmartFadePlan.BIN_MS;
             if (aligned && beforeMix > 0) delay = Math.min(delay, beforeMix);
-            else if (aligned && beforeMix >= -SmartFadePlan.BIN_MS) {
+            else if (aligned && beforeMix >= -SmartFadePlan.BIN_MS && upcoming.tail != null
+                    && upcoming.tail.getPlaybackState() == Player.STATE_READY) {
                 beginMix(upcoming, next, (int) -beforeMix);
                 return;
             } else {
-                // Skip an excerpt whose timing cannot be matched to the current position.
-                upcoming.measured = false;
+                // Keep a measured boundary at its settled level if the excerpt cannot play in sync.
+                upcoming.overlap = 0;
                 upcoming.close();
-                out = songEdge(rule, false, fadeOut);
             }
         }
         level(player, item == null ? 1 : SmartFadePlan.manual(position, duration, in, out));
@@ -388,20 +421,37 @@ final class PlaybackFades implements Player.Listener {
             finishMix();
             return false;
         }
-        if (pair.tail != null && pair.tail.getPlaybackState() == Player.STATE_ENDED) pair.close();
-        float incoming;
-        if (pair.tail == null) {
-            // A brief recovery starts at the held level when the incoming audio resumes.
-            incoming = pair.handoff.recover(position, player.isPlaying());
-        } else {
-            pair.tail.setPlaybackParameters(player.getPlaybackParameters());
-            incoming = pair.handoff.blend(pair.tail.getCurrentPosition() - pair.start, position, player.isPlaying());
-            level(pair.tail, 1 - incoming);
+        ExoPlayer tail = pair.tail;
+        if (tail != null && (tail.getPlaybackState() == Player.STATE_ENDED || tail.getPlayerError() != null)) tail = null;
+        boolean incomingPlaying = player.isPlaying();
+        boolean tailAvailable = false;
+        if (tail != null) {
+            boolean tailPlaying = tail.isPlaying();
+            pair.tailStarted |= tailPlaying;
+            // The alignment seek can briefly buffer even a ready PCM excerpt.
+            boolean starting = !pair.tailStarted && tail.getPlaybackState() == Player.STATE_BUFFERING
+                    && position < SmartFadePlan.BIN_MS;
+            tailAvailable = tailPlaying || starting || !incomingPlaying;
         }
-        level(player, incoming);
-        if (incoming < 1) return true;
+        long elapsed = 0;
+        if (tailAvailable) {
+            tail.setPlaybackParameters(player.getPlaybackParameters());
+            elapsed = tail.getCurrentPosition() - pair.start;
+        }
+        SmartFadePlan.Levels levels = pair.handoff.blend(elapsed, tailAvailable, incomingPlaying,
+                peakAtOutput(pair.outgoingPeak, pair.gain.factor),
+                peakAtOutput(pair.incomingPeak, sound.primary.factor));
+        if (tail != null) level(tail, levels.outgoing);
+        level(player, levels.incoming);
+        if (levels != SmartFadePlan.Levels.INCOMING_ONLY) return true;
+        // Start any manual fade-out from full level even if its original window has already begun.
+        smartIntroEnd = position;
         finishMix();
         return false;
+    }
+
+    private float peakAtOutput(float peak, float gain) {
+        return Math.min(1, peak * gain) * playbackVolume;
     }
 
     private void schedule(long ms) {

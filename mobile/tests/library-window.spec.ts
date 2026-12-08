@@ -194,9 +194,12 @@ test('an Up Next pick from a future page preserves the full library and both occ
 			}
 		})
 	);
+	await button(page, 'Hide play queue').click();
+	await button(page, 'More actions').click();
 	await button(page, 'Find similar tracks').click();
 	await button(page, 'Add to Up Next · Picked early').click();
 	await button(page, 'Close Similar tracks').click();
+	await button(page, 'Show play queue').click();
 	await expect(queue.locator('strong').nth(1)).toHaveText('Picked early');
 	await expect(queue.getByText('Tracks 1–200 of 76,003')).toBeVisible();
 	await queue.getByRole('button', { name: /Record 199 Resident$/ }).click();

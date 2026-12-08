@@ -100,12 +100,18 @@ test('saves, restores, renames and deletes device queues across restarts on stoc
 	await dialog.getByRole('button', { name: 'Close Saved queues' }).click();
 	await open.click();
 	await expect(dialog.getByText('Private queue')).toHaveCount(0);
-	await dialog.getByRole('button', { name: 'Morning (6)', exact: true }).click();
+	await dialog.getByRole('button', { name: 'Load queue · Morning', exact: true }).click();
 	await expect(dialog).toBeHidden();
+	await page.getByRole('button', {name: /^Open player for /}).click();
+	await page.getByRole('button', {name: 'Show play queue'}).click();
+	await expect(page.getByRole('heading', {name: 'Play queue'}).locator('..').getByText('Morning', {exact: true})).toBeVisible();
+	await expect(page.getByRole('button', {name: 'Find similar tracks'})).toHaveCount(0);
+	await page.getByRole('button', {name: 'Hide play queue'}).click();
+	await page.keyboard.press('Escape');
 	await open.click();
 	await dialog.getByLabel('Queue name').fill('Train');
 	await dialog.getByRole('button', { name: 'Save current queue' }).click();
-	await expect(dialog.getByRole('button', { name: 'Train (6)', exact: true })).toBeVisible();
+	await expect(dialog.getByRole('button', { name: 'Load queue · Train', exact: true })).toBeVisible();
 	await dialog.getByRole('button', { name: 'Close Saved queues' }).click();
 	const savedPriority = await priorityMarkers(page);
 	expect(savedPriority).toEqual([
@@ -117,7 +123,7 @@ test('saves, restores, renames and deletes device queues across restarts on stoc
 	await dialog.getByRole('button', { name: 'Rename Train' }).click();
 	await dialog.getByLabel('New queue name').fill('Commute');
 	await dialog.getByRole('button', { name: 'Save name' }).click();
-	await expect(dialog.getByRole('button', { name: 'Commute (6)', exact: true })).toBeVisible();
+	await expect(dialog.getByRole('button', { name: 'Load queue · Commute', exact: true })).toBeVisible();
 	await seedOfflineMusic(page, server, 'listener', true, [
 		{
 			track: {
@@ -131,18 +137,18 @@ test('saves, restores, renames and deletes device queues across restarts on stoc
 			origin: 'downloaded'
 		}
 	]);
-	await dialog.getByRole('button', { name: 'Commute (6)', exact: true }).click();
+	await dialog.getByRole('button', { name: 'Load queue · Commute', exact: true }).click();
 	await expect(dialog.getByText(/Unavailable tracks/)).toContainText('(4)');
 	await dialog.getByRole('button', { name: 'Restore available tracks' }).click();
 	await expect(dialog).toBeHidden();
 	await open.click();
 	await dialog.getByLabel('Queue name').fill('Available');
 	await dialog.getByRole('button', { name: 'Save current queue' }).click();
-	await expect(dialog.getByRole('button', { name: 'Available (2)', exact: true })).toBeVisible();
+	await expect(dialog.getByRole('button', { name: 'Load queue · Available', exact: true })).toBeVisible();
 	expect(await priorityMarkers(page)).toContainEqual([0]);
 	await dialog.getByRole('button', { name: 'Delete Available' }).click();
 	await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
-	await expect(dialog.getByRole('button', { name: 'Available (2)', exact: true })).toHaveCount(0);
+	await expect(dialog.getByRole('button', { name: 'Load queue · Available', exact: true })).toHaveCount(0);
 	expect(requests).toEqual([]);
 });
 test('a 10,000-occurrence queue is staged in bounded pages before the live queue changes', async ({
@@ -311,7 +317,7 @@ test('a 10,000-occurrence queue is staged in bounded pages before the live queue
 	await seedQueue(page, 'Train ride', 10000);
 	await dialog.getByRole('button', { name: 'Close Saved queues' }).click();
 	await open.click();
-	const train = dialog.getByRole('button', { name: 'Train ride (10000)', exact: true });
+	const train = dialog.getByRole('button', { name: 'Load queue · Train ride', exact: true });
 	await train.click();
 	await expect(dialog.getByText('Interrupted staging.')).toBeVisible();
 	const audit = () =>
@@ -330,7 +336,7 @@ test('a 10,000-occurrence queue is staged in bounded pages before the live queue
 	await open.click();
 	await dialog.getByLabel('Queue name').fill('Return');
 	await dialog.getByRole('button', { name: 'Save current queue' }).click();
-	await expect(dialog.getByRole('button', { name: 'Return (10000)', exact: true })).toBeVisible({
+	await expect(dialog.getByRole('button', { name: 'Load queue · Return', exact: true })).toBeVisible({
 		timeout: 30000
 	});
 	const saved = await page.evaluate(async () => {

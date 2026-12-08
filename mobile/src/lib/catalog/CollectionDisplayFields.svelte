@@ -4,35 +4,41 @@
 	import type { CollectionDisplay } from './browsePreferences';
 	let {
 		settings,
+		listOnly = false,
 		onchange
-	}: { settings: CollectionDisplay; onchange: (update: Partial<CollectionDisplay>) => void } =
-		$props();
+	}: {
+		settings: CollectionDisplay;
+		listOnly?: boolean;
+		onchange: (update: Partial<CollectionDisplay>) => void;
+	} = $props();
 </script>
 
-<label>
-	{uiText('Display')}
-	<InlineChoice selected={settings.layout}>
-		<select
-			value={settings.layout}
-			onchange={(e) => onchange({ layout: e.currentTarget.value === 'list' ? 'list' : 'grid' })}
-		>
-			<option value="grid">{uiText('Grid')}</option>
-			<option value="list">{uiText('List')}</option>
-		</select>
-	</InlineChoice>
-</label>
-{#if settings.layout === 'grid'}
+{#if !listOnly}
 	<label>
-		{uiText('Grid columns')}
-		<InlineChoice selected={settings.columns}>
+		{uiText('Display')}
+		<InlineChoice selected={settings.layout}>
 			<select
-				value={settings.columns}
-				onchange={(e) => onchange({ columns: Number(e.currentTarget.value) })}
+				value={settings.layout}
+				onchange={(e) => onchange({ layout: e.currentTarget.value === 'list' ? 'list' : 'grid' })}
 			>
-				{#each [1, 2, 3, 4, 5, 6] as n (n)}<option value={n}>{n}</option>{/each}
+				<option value="grid">{uiText('Grid')}</option>
+				<option value="list">{uiText('List')}</option>
 			</select>
 		</InlineChoice>
 	</label>
+	{#if settings.layout === 'grid'}
+		<label>
+			{uiText('Grid columns')}
+			<InlineChoice selected={settings.columns}>
+				<select
+					value={settings.columns}
+					onchange={(e) => onchange({ columns: Number(e.currentTarget.value) })}
+				>
+					{#each [1, 2, 3, 4, 5, 6] as n (n)}<option value={n}>{n}</option>{/each}
+				</select>
+			</InlineChoice>
+		</label>
+	{/if}
 {/if}
 <label class="compact">
 	<input

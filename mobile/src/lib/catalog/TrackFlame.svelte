@@ -31,9 +31,6 @@
 	}
 	[data-popularity] {
 		display: inline-flex;
-		color: var(--album-secondary, var(--muted));
-	}
-	[data-popularity='widely_played'] {
-		color: var(--text);
+		color: var(--accent);
 	}
 </style>

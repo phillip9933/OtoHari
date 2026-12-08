@@ -108,6 +108,7 @@ const album = {
 const playlist = {
 	id: 'evening-set',
 	name: 'In rotation',
+	source_ref: 'personal-mix:weekly',
 	is_owner: true,
 	can_edit: true,
 	can_delete: true,
@@ -168,7 +169,7 @@ async function displayFixture(page: Page) {
 			return send({
 				playlists: [
 					playlist,
-					{ ...playlist, id: 'unused', name: 'No available songs', cover_urls: [], track_count: 0 }
+					{ ...playlist, id: 'unused', name: 'No available songs', source_ref: null, cover_urls: [], track_count: 0 }
 				]
 			});
 		if (p === '/playlists/evening-set')
@@ -227,7 +228,7 @@ test('album display follows the listener into an artist’s releases, release fi
 	await b('Back to Library').tap();
 	await b('Browse Artists').tap();
 	await b('North Shore').tap();
-	const gallery = page.locator('[data-part=local-artist-detail] [data-part=album-grid]');
+	const gallery = page.locator('[data-part=local-artist-detail] [data-part=album-grid]:visible');
 	const verifyGrid = async () => {
 		await expect(gallery.getByRole('button')).toHaveCount(8);
 		await expect(gallery).toHaveCSS('row-gap', compactGap);
@@ -245,7 +246,8 @@ test('album display follows the listener into an artist’s releases, release fi
 	await verifyGrid();
 	await chooseOption(page.getByRole('combobox', { name: 'Release type' }), 'unknown');
 	await verifyGrid();
-	await chooseOption(page.getByLabel('Artist library view'), 'appearances');
+	await b('More artist actions').tap();
+	await b('Appears on').tap();
 	await verifyGrid();
 	await b('Back to artists').tap();
 	await b('Back to Library').tap();
@@ -258,6 +260,9 @@ test('album display follows the listener into an artist’s releases, release fi
 	await expect(gallery.getByRole('button')).toHaveCount(8);
 	const cover = gallery.getByRole('button').first().locator('[data-part=cover]');
 	expect((await cover.boundingBox())!.width).toBeLessThan(60);
+	await b('More artist actions').tap();
+	await b('Search artist catalog').tap();
+	await expect(page.getByRole('searchbox', { name: 'Search music' })).toHaveValue('North Shore');
 });
 
 test('Library layout settings update the open collection, preserve its sorting and discard canceled display changes', async ({
@@ -283,7 +288,7 @@ test('Library layout settings update the open collection, preserve its sorting a
 	await details.getByRole('switch', { name: 'Compact rows' }).check();
 	await b('Cancel').tap();
 	await b('Back').tap();
-	await expect(result).toHaveAttribute('data-columns', '2');
+	await expect(result).toHaveAttribute('data-columns', '3');
 	details = await edit();
 	await chooseOption(details.getByLabel('Grid columns'), '4');
 	await details.getByRole('switch', { name: 'Compact rows' }).check();
@@ -308,7 +313,7 @@ test('Library layout settings update the open collection, preserve its sorting a
 				localStorage.getItem(prefix + JSON.stringify([server, 'member', name]));
 			return { columns: JSON.parse(record('Albums')!).columns, artists: record('Artists') };
 		}, fixtureServer)
-	).toEqual({ columns: 2, artists: null });
+	).toEqual({ columns: 3, artists: null });
 	await b('Save layout').tap();
 	await b('Back').tap();
 	await expect(result).toHaveAttribute('data-columns', '4');
@@ -334,7 +339,7 @@ test('catalog pages use themed controls, distinct layouts, real genre tracks and
 		tiles = page.locator('[data-part=category-items]:visible');
 	await b('Browse Albums').click();
 	await expect(b('Evening Shore')).toBeVisible();
-	await expect(tiles).toHaveAttribute('data-columns', '2');
+	await expect(tiles).toHaveAttribute('data-columns', '3');
 	await page.screenshot({ path: testInfo.outputPath('library-albums.png') });
 	const geometry = await b('Evening Shore').locator('.art').boundingBox();
 	expect(geometry!.height).toBeCloseTo(geometry!.width, 0);
@@ -373,6 +378,8 @@ test('catalog pages use themed controls, distinct layouts, real genre tracks and
 	await b('Back to Library').click();
 	await b('Browse Playlists').click();
 	await expect(tiles).toHaveAttribute('data-columns', '2');
+	await expect(b('In rotation')).toHaveAccessibleDescription('Auto-generated playlist');
+	await expect(b('No available songs')).not.toHaveAccessibleDescription(/Auto-generated/);
 	await expect(b('In rotation').locator('.collage [data-part=cover]')).toHaveCount(4);
 	await expect(b('No available songs').locator('.art svg')).toHaveCount(1);
 	await expect(b('Import playlist')).toBeVisible();
@@ -475,13 +482,12 @@ test('offline categories retain their groups, playlist membership and classified
 	await b('Apply').click();
 	await expect(legend).toHaveText('Available offline');
 	await b('Back to Library').click();
-	const availability = page.getByLabel('Availability', { exact: true });
-	await expect(availability).toHaveAttribute('data-value', 'offline');
-
+	await expect(page.getByLabel('Availability', { exact: true })).toHaveCount(0);
 	await b('Library').click();
-	await expect(availability).toHaveAttribute('data-value', 'offline');
 	await b('Browse Tracks').click();
 	await expect(names).toHaveCount(3);
+	await b('Collection filters').click();
+	await expect(b('Available offline')).toBeVisible();
 	await b('Back to Library').click();
 
 	await b('Browse Playlists').click();
@@ -492,7 +498,7 @@ test('offline categories retain their groups, playlist membership and classified
 	await expect(filters).toBeInViewport();
 	await filters.click();
 	await b('Available offline').click();
-	await expect(availability).toHaveAttribute('data-value', 'offline');
+	await expect(page.getByLabel('Availability', { exact: true })).toHaveAttribute('data-value', 'offline');
 	await expect(b('In rotation')).toBeVisible();
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 	await b('Remove rule').click();
@@ -569,7 +575,7 @@ test('a 76k-track genre index resumes its cursor, survives restart and invalidat
 	expect(cursors.length).toBe(reads + 1);
 });
 
-test('all five categories keep their own one-to-six-column grid and compact spacing on a narrow phone', async ({
+test('Library grids keep their columns and genres stay a counted list on a narrow phone', async ({
 	page
 }) => {
 	test.setTimeout(60000);
@@ -615,6 +621,16 @@ test('all five categories keep their own one-to-six-column grid and compact spac
 		await b('Browse ' + category).tap();
 		await expect(results.locator('.item').first()).toBeVisible();
 		await b('Collection options').tap();
+		if (category === 'Genres') {
+			await expect(display).toHaveCount(0);
+			await expect(columns).toHaveCount(0);
+			await expect(b('Switch to grid view')).toHaveCount(0);
+			await expect(results).toHaveAttribute('data-layout', 'list');
+			await expect(results.locator('.genre-count').first()).toBeVisible();
+			await b('Back to Library').tap();
+			continue;
+		}
+		if (category === 'Albums') await expect(columns).toHaveAttribute('data-value', '3');
 		if (category === 'Tracks') {
 			await expect(display).toHaveAttribute('data-value', 'list');
 			const row = results.locator('.item').first();

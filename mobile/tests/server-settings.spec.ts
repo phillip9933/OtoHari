@@ -108,9 +108,10 @@ test('listener edits Home on this device and can reach DN web content settings',
 	await expect(button(page, 'Account-wide content visibility')).toHaveCount(0);
 	await button(page, 'Home layout').click();
 	await button(page, 'Customize Recently added').click();
-	const visible = page.getByRole('switch', { name: 'Show on this device' });
-	await expect(visible).toBeChecked();
-	await visible.uncheck();
+	await expect(page.getByRole('switch', { name: 'Show on this device' })).toHaveCount(0);
+	await expect(page.getByRole('switch', { name: 'Show a preview' })).toBeChecked();
+	await button(page, 'Remove Recently added').click();
+	await expect(button(page, 'Add Recently added')).toBeVisible();
 	await button(page, 'Save layout').click();
 	await button(page, 'Back').click();
 	await expect(button(page, 'Browse Recently added')).toHaveCount(0);
@@ -284,4 +285,37 @@ test('About keeps versions together and wraps a long server address inside the c
 		expect(lines[2]).toBe(1);
 		expect(await facts.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
 	}
+});
+
+test('About shows the Android WebView provider and engine before connecting a server', async ({ page }) => {
+	const pageErrors: string[] = [];
+	page.on('pageerror', (error) => pageErrors.push(error.message));
+	await page.addInitScript(() => {
+		Object.defineProperty(navigator, 'userAgent', {
+			value: 'Mozilla/5.0 (Linux; Android 10; BAH3-W09; wv) Chrome/92.0.4515.105'
+		});
+		Reflect.set(window, 'androidBridge', {});
+		Reflect.set(window, 'Capacitor', {
+			PluginHeaders: [
+				{ name: 'App', methods: [{ name: 'addListener', rtype: 'callback' }] },
+				{ name: 'SecureStorage', methods: [{ name: 'internalGetItem', rtype: 'promise' }] },
+				{ name: 'DNPlayer', methods: [{ name: 'clearSession', rtype: 'promise' }] },
+				{ name: 'DNAppearance', methods: [{ name: 'getWebViewInfo', rtype: 'promise' }] }
+			],
+			nativeCallback: () => 'listener',
+			nativePromise: async (plugin: string, method: string) => {
+				if (plugin === 'SecureStorage') return { data: null, success: true };
+				if (method === 'getWebViewInfo')
+					return { packageName: 'com.huawei.webview', versionName: '12.1.2.323' };
+			}
+		});
+	});
+	await page.goto('/', { waitUntil: 'domcontentloaded' });
+	await button(page, 'Settings').click();
+	await button(page, 'About').click();
+	const facts = page.locator('dl.settings-facts');
+	await expect(facts.getByText('Android WebView', { exact: true })).toBeVisible();
+	await expect(facts.locator('dd').filter({ hasText: 'com.huawei.webview 12.1.2.323' }))
+		.toContainText('Chromium 92.0.4515.105');
+	expect(pageErrors).toEqual([]);
 });

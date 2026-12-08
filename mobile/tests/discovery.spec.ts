@@ -1,4 +1,4 @@
-import { emptyAccountRead, emptyTrackRating } from './fixtures/emptyBoardRead';
+import { emptyAccountRead, emptyAlbumEnrichment, emptyTrackRating } from './fixtures/emptyBoardRead';
 import { minimizePlayer } from './fixtures/minimizePlayer';
 import { chooseOption } from './fixtures/inlineChoice';
 import { fileURLToPath } from 'node:url';
@@ -548,7 +548,12 @@ test('a listener explores DN charts and genres, follows an artist and plays libr
 			});
 		if (path === '/albums/' + group + '/editions') return json({ items: [] });
 		if (path === '/discover/album-preview') return json({ tracks: [] });
-		if ((await emptyTrackRating(route)) || (await emptyAccountRead(route))) return;
+		if (
+			(await emptyTrackRating(route)) ||
+			(await emptyAccountRead(route)) ||
+			(await emptyAlbumEnrichment(route))
+		)
+			return;
 		throw new Error('Unexpected DroppedNeedle request ' + path);
 	});
 	await page.goto('/');

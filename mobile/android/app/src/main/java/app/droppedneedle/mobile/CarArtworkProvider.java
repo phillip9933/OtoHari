@@ -130,8 +130,9 @@ public final class CarArtworkProvider extends ContentProvider {
         if (bitmap == null && path != null && !files.offlineOnly() && current.getAsBoolean()) {
             HttpUrl image = account.server.newBuilder().encodedPath(account.server.encodedPath().replaceAll("/+$", "") + path)
                     .addQueryParameter("size", "500").build();
-            bitmap = PlaybackArtwork.download(http, new Request.Builder().url(image)
-                    .header("Authorization", "Bearer " + account.token).build());
+            Request request = new Request.Builder().url(image)
+                    .header("Authorization", "Bearer " + account.token).build();
+            bitmap = PlaybackArtwork.download(http, CloudflareAccess.attach(app, account.server, request));
             if (files.offlineOnly()) bitmap = null;
         }
         if (bitmap == null && !folder && current.getAsBoolean())

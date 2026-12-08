@@ -7,17 +7,54 @@
 		onclose,
 		busy = false,
 		page = false,
+		dismissOnBackdrop = false,
 		action,
+		footer,
 		children
 	}: {
 		title: string;
 		onclose: () => void;
 		busy?: boolean;
 		page?: boolean;
+		dismissOnBackdrop?: boolean;
 		action?: Snippet;
+		footer?: Snippet;
 		children: Snippet;
 	} = $props();
 	let dialog: HTMLDialogElement;
+	let pressedOutside = false;
+
+	function isBackdrop(event: MouseEvent) {
+		if (event.target !== dialog) return false;
+		const bounds = dialog.getBoundingClientRect();
+		return (
+			event.clientX < bounds.left ||
+			event.clientX > bounds.right ||
+			event.clientY < bounds.top ||
+			event.clientY > bounds.bottom
+		);
+	}
+	function dismissBackdrop(node: HTMLDialogElement) {
+		const pointerdown = (event: PointerEvent) => {
+			if (event.isPrimary)
+				pressedOutside = dismissOnBackdrop && event.button === 0 && isBackdrop(event);
+		};
+		const click = (event: MouseEvent) => {
+			if (pressedOutside && isBackdrop(event)) dismiss(event);
+			pressedOutside = false;
+		};
+		const cancel = () => (pressedOutside = false);
+		node.addEventListener('pointerdown', pointerdown);
+		node.addEventListener('pointercancel', cancel);
+		node.addEventListener('click', click);
+		return {
+			destroy() {
+				node.removeEventListener('pointerdown', pointerdown);
+				node.removeEventListener('pointercancel', cancel);
+				node.removeEventListener('click', click);
+			}
+		};
+	}
 	function dismiss(event: Event) {
 		event.preventDefault();
 		event.stopImmediatePropagation();
@@ -41,6 +78,7 @@
 <dialog
 	class:page
 	bind:this={dialog}
+	use:dismissBackdrop
 	aria-label={title}
 	oncancel={dismiss}
 	data-part="playlist-dialog"
@@ -57,6 +95,7 @@
 		{#if action}<div class="header-action">{@render action()}</div>{/if}
 	</header>
 	{@render children()}
+	{#if footer}<footer>{@render footer()}</footer>{/if}
 </dialog>
 
 <style>
@@ -97,6 +136,11 @@
 		background: transparent;
 		border: 0;
 		box-shadow: none;
+	}
+	footer {
+		display: flex;
+		justify-content: flex-end;
+		margin-block-start: 0.75rem;
 	}
 	.header-action {
 		margin-inline-start: auto;

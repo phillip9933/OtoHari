@@ -125,7 +125,7 @@ final class PinnedDownloads {
 
     private Response request(Request request, long timeoutNanos) throws IOException {
         check();
-        current = http.newCall(request);
+        current = http.newCall(CloudflareAccess.attach(context, owner.server, request));
         if (timeoutNanos > 0) {
             long existing = current.timeout().timeoutNanos();
             current.timeout().timeout(existing > 0 ? Math.min(existing, timeoutNanos) : timeoutNanos,

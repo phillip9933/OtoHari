@@ -198,6 +198,13 @@ const state = writable(empty, () => {
 	};
 });
 
+type QueueName = { id: string; name: string };
+const named = writable<QueueName | undefined>();
+export const activeQueueName = { subscribe: named.subscribe };
+function labelQueue(queue?: QueueName) {
+	named.set(queue);
+}
+
 function publish(next: PlayerState) {
 	latest = next;
 	state.set(next);
@@ -210,12 +217,15 @@ function reportPlayback(error: unknown) {
 	}));
 }
 
-async function update(operation: () => Promise<PlayerState>) {
+async function update(operation: () => Promise<PlayerState>, accepted?: () => void) {
 	const ticket = ++sequence;
 	pendingActions++;
 	try {
 		const next = await operation();
-		if (ticket === sequence) publish(next);
+		if (ticket === sequence) {
+			accepted?.();
+			publish(next);
+		}
 	} catch (error) {
 		if (ticket === sequence) reportPlayback(error);
 		throw error;
@@ -259,7 +269,10 @@ async function refresh() {
 function command(action: PlayerAction, value?: number, to?: number) {
 	if (queueEdits.has(action)) queueRevision++;
 	window.dispatchEvent(new Event('dn-playback-intent'));
-	return update(() => backend.command({ action, value, to }));
+	return update(
+		() => backend.command({ action, value, to }),
+		action === 'clear' || action === 'restorePreviousQueue' ? () => labelQueue() : undefined
+	);
 }
 
 // Capture occurrence order separately from the changing transport position and active track.
@@ -336,7 +349,8 @@ async function submitTracks(
 		savedOrder?: number[];
 		savedRepeat?: RepeatMode;
 		savedUpNext?: number[];
-	}
+	},
+	name?: QueueName
 ) {
 	return withSmartQueueStage(continuation?.smartSnapshot, async () => {
 		window.dispatchEvent(new Event('dn-playback-intent'));
@@ -354,13 +368,15 @@ async function submitTracks(
 				profiles,
 				continuation,
 				...start
-			})
+			}),
+			placement ? undefined : () => labelQueue(name)
 		);
 	});
 }
 
 export const player = {
 	async restore(access: PlayerAccess) {
+		labelQueue();
 		if (Capacitor.getPlatform() === 'android') {
 			await update(() =>
 				native.restore({
@@ -380,6 +396,12 @@ export const player = {
 		continuation?: LibraryContinuation
 	) => submitTracks(tracks, index, access, undefined, continuation),
 	namedQueueState: () => backend.getState(),
+	queueRevision: () => queueRevision,
+	nameQueue: (queue: QueueName, expected: number) => {
+		if (expected === queueRevision) labelQueue(queue);
+	},
+	updateQueueName: (id: string, name?: string) =>
+		named.update((queue) => queue?.id === id ? (name ? { id, name } : undefined) : queue),
 	restoreNamedQueue: async (
 		tracks: PlayerTrack[],
 		index: number,
@@ -388,7 +410,8 @@ export const player = {
 		savedOrder: number[] | undefined,
 		access: PlayerAccess,
 		signal: AbortSignal,
-		savedUpNext?: number[]
+		savedUpNext?: number[],
+		name?: QueueName
 	) => {
 		const initial = queueRevision;
 		const batch = await stageNamedQueue(
@@ -410,7 +433,7 @@ export const player = {
 			savedRepeat,
 			savedUpNext,
 			savedOrder: batch.order
-		});
+		}, name);
 	},
 	resumeQueue: (
 		tracks: PlayerTrack[],

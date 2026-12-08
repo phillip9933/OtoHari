@@ -5,6 +5,13 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class SmartFadePlanTest {
+    @Test public void aManualOutroStartsAtFullLevelAfterTheSmartIntro() {
+        int fadeOut = SmartFadePlan.fadeOutAfterIntro(8_000, 4_000, 2_000);
+        assertEquals(1f, SmartFadePlan.manual(2_000, 4_000, 0, fadeOut), .0001f);
+        assertEquals(.5f, SmartFadePlan.manual(3_000, 4_000, 0, fadeOut), .0001f);
+        assertEquals(500, SmartFadePlan.fadeOutAfterIntro(500, 4_000, 2_000));
+    }
+
     @Test public void quietRunsAreMeasuredFromTheBoundaryAndCappedForShortSongs() {
         float[] tail = {.012f, .023f, .035f, .04f, .1f, .02f};
         float[] head = {0, .008f, .03f, .16f};
@@ -32,32 +39,46 @@ public final class SmartFadePlanTest {
         assertEquals(0, SmartFadePlan.overlap(tail, head, 6000, 6000, 8000));
     }
 
-    @Test public void mixGainEasesInAndOut() {
-        assertEquals(0, SmartFadePlan.incomingGain(-.1), .001f);
-        assertEquals(.15625f, SmartFadePlan.incomingGain(.25), .001f);
-        assertEquals(.5f, SmartFadePlan.incomingGain(.5), .001f);
-        assertEquals(.84375f, SmartFadePlan.incomingGain(.75), .001f);
-        assertEquals(1, SmartFadePlan.incomingGain(1.1), .001f);
+    @Test public void unrelatedTracksKeepTheirCombinedPowerThroughAnOverlap() {
+        SmartFadePlan.Handoff handoff = new SmartFadePlan.Handoff(1000);
+        for (int elapsed = 0; elapsed <= 1000; elapsed += 25) {
+            SmartFadePlan.Levels levels = handoff.blend(elapsed, true, true, .25f, .30f);
+            assertEquals("Power at " + elapsed, 1f,
+                    levels.outgoing * levels.outgoing + levels.incoming * levels.incoming, .001f);
+        }
     }
 
-    @Test public void handoffOnlyAdvancesOverAudioThatBothPlayersHaveReached() {
-        SmartFadePlan.Handoff handoff = new SmartFadePlan.Handoff(1000);
-        assertEquals(0, handoff.blend(400, 0, false), .001f);
-        assertEquals(.15625f, handoff.blend(650, 250, true), .001f);
-        assertEquals(.15625f, handoff.blend(900, 250, false), .001f);
-        assertEquals(.5f, handoff.blend(950, 500, true), .001f);
-        assertEquals(.5f, handoff.blend(900, 450, true), .001f);
-        assertEquals(1, handoff.blend(1000, 1000, true), .001f);
+    @Test public void fullScalePeaksCannotSumAboveUnityButPlaybackVolumeLeavesHeadroom() {
+        SmartFadePlan.Levels loud = new SmartFadePlan.Handoff(1000).blend(500, true, true, 1, 1);
+        assertEquals(.5f, loud.outgoing, .001f);
+        assertEquals(.5f, loud.incoming, .001f);
+        SmartFadePlan.Levels quieter = new SmartFadePlan.Handoff(1000).blend(500, true, true, .65f, .65f);
+        assertEquals(Math.sqrt(.5), quieter.outgoing, .001);
+        assertEquals(Math.sqrt(.5), quieter.incoming, .001);
+        assertEquals(.7f, SmartFadePlan.peak(new float[]{.2f, .7f, .5f, 1}, 290), .001f);
     }
 
-    @Test public void anEndedTailLetsTheIncomingPlayerFinishTheFadeFromItsHeldLevel() {
+    @Test public void aBufferingIncomingTrackLeavesTheRemainingTailAtFullLevel() {
         SmartFadePlan.Handoff handoff = new SmartFadePlan.Handoff(1000);
-        assertEquals(.5f, handoff.blend(800, 500, true), .001f);
-        assertEquals(.5f, handoff.recover(500, false), .001f);
-        assertEquals(.5f, handoff.recover(500, false), .001f);
-        assertEquals(.75f, handoff.recover(625, true), .001f);
-        assertEquals(.75f, handoff.recover(600, true), .001f);
-        assertEquals(1, handoff.recover(750, true), .001f);
+        assertSame(SmartFadePlan.Levels.OUTGOING_ONLY, handoff.blend(400, true, false, .2f, .2f));
+        SmartFadePlan.Levels started = handoff.blend(650, true, true, .2f, .2f);
+        assertTrue(started.incoming > .7f);
+        assertSame(SmartFadePlan.Levels.OUTGOING_ONLY, handoff.blend(900, true, false, .2f, .2f));
+        assertTrue(handoff.blend(950, true, true, .2f, .2f).incoming > started.incoming);
+        assertSame(SmartFadePlan.Levels.INCOMING_ONLY, handoff.blend(1000, true, true, .2f, .2f));
+    }
+
+    @Test public void anEndedOrUnavailableTailSetsFullLevelBeforeTheIncomingTrackResumes() {
+        SmartFadePlan.Handoff handoff = new SmartFadePlan.Handoff(1000);
+        assertTrue(handoff.blend(200, true, true, .2f, .2f).incoming < .5f);
+        assertSame(SmartFadePlan.Levels.INCOMING_ONLY, handoff.blend(0, false, false, .2f, .2f));
+        assertSame(SmartFadePlan.Levels.INCOMING_ONLY, handoff.blend(0, false, true, .2f, .2f));
+    }
+
+    @Test public void aLatePlanCanDetectThatTheExistingManualTailHasAlreadyStarted() {
+        assertFalse(SmartFadePlan.manualTailStarted(450, 800, 500, 350));
+        assertTrue(SmartFadePlan.manualTailStarted(500, 800, 500, 350));
+        assertFalse(SmartFadePlan.manualTailStarted(799, 800, 500, 0));
     }
 
     @Test public void albumSequencingRequiresAnIdentityAndTrackNumbers() throws Exception {

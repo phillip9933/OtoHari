@@ -6,7 +6,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import okhttp3.HttpUrl;
 import okhttp3.MediaType;
-import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
@@ -35,7 +34,7 @@ final class OfflineScrobble {
 
     // DN's one-hour, 200-entry dedup cache can be evicted or lost on restart. A lost answer after
     // sending a body is terminal. Only a pre-body failure or DN's explicit rejection is safe to retry.
-    static boolean retryRequired(OkHttpClient http, HttpUrl endpoint, String credential, String payload,
+    static boolean retryRequired(okhttp3.Call.Factory http, HttpUrl endpoint, String credential, String payload,
             BooleanSupplier permitted) {
         if (!permitted.getAsBoolean()) return true;
         byte[] bytes = payload.getBytes(StandardCharsets.UTF_8);

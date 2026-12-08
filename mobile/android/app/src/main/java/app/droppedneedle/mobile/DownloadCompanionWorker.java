@@ -75,7 +75,7 @@ public final class DownloadCompanionWorker extends Worker {
                     boolean ready = track == null || OfflineCompanions.prepare(store, owner, track, request -> {
                         if (!allowed.getAsBoolean())
                             throw new IOException("Download paused.");
-                        active = ManualDownloads.HTTP.newCall(request);
+                        active = ManualDownloads.HTTP.newCall(CloudflareAccess.attach(context, owner.server, request));
                         if (isStopped())
                             active.cancel();
                         return active.execute();

@@ -3,7 +3,7 @@
 	import PreviewItem from '../boards/PreviewItem.svelte';
 	import type { Preview } from '../boards/display';
 	import type { Session } from '../connection';
-	import type { Album, OnPlay } from './catalog';
+	import { albumInLibrary, type Album, type OnPlay } from './catalog';
 	import type { DiscoverArtistRef } from './discovery';
 	import type { ShelfSong, WidgetResult } from './discoveryWidgets';
 	import CatalogSample from './CatalogSample.svelte';
@@ -23,8 +23,8 @@
 		display: Preview;
 		data: WidgetResult;
 		session: Session;
-		onopen: (album: Album) => void;
-		onartist: (artist: DiscoverArtistRef) => void;
+		onopen: (album: Album, list?: readonly Album[]) => void;
+		onartist: (artist: DiscoverArtistRef, list?: readonly DiscoverArtistRef[]) => void;
 		onplay: OnPlay;
 		onplaysong: (song: ShelfSong) => void;
 		ongenre?: (name: string) => void;
@@ -75,7 +75,7 @@
 					pick: data.cards ? (a.group ?? undefined) : undefined,
 					action: () => {
 						if (data.cards) void reportPick(session, a.group, 'opened');
-						onopen(a);
+						onopen(a, shelf.albums);
 					}
 				});
 			for (const a of shelf.artists) {
@@ -86,7 +86,7 @@
 					art: a.art,
 					fallbackArt: a.fallbackArt,
 					seed: target?.id || a.name,
-					action: target ? () => onartist(target) : undefined
+					action: target ? () => onartist(target, shelf.artists.flatMap((item) => item.target ?? [])) : undefined
 				});
 			}
 			for (const song of shelf.songs)
@@ -133,6 +133,7 @@
 			artwork={item.art}
 			fallbackArt={item.fallbackArt}
 			coverSeed={item.seed}
+			libraryBadge={!!item.album && albumInLibrary(item.album)}
 			onclick={item.action}
 			label={item.label}
 			part={item.part}

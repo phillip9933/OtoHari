@@ -17,6 +17,7 @@ export type OnPlay = (
 export type Edition = Schema['AlbumEditionItem'];
 export type RequestItem = Schema['RequestItem'];
 export type Album = {
+	artistId?: string;
 	format?: string;
 	title: string;
 	artist: string;
@@ -30,6 +31,10 @@ export type Album = {
 	imported?: boolean;
 	favorite?: boolean;
 };
+
+export function albumInLibrary(album: Album) {
+	return album.inLibrary ?? !!album.localId;
+}
 
 export function path<T extends keyof paths>(
 	template: T,
@@ -124,6 +129,7 @@ export function localAlbum(a: Schema['AlbumView']): Album {
 	return {
 		title: a.title,
 		artist: a.artist_name,
+		artistId: a.artist_id || undefined,
 		year: a.year,
 		localId: a.id,
 		format: a.format ?? undefined,
@@ -221,6 +227,7 @@ export async function search(
 			artist: a.artist ?? '',
 			year: a.year,
 			localId: a.id,
+			inLibrary: a.in_library ?? !!a.id,
 			group: a.musicbrainz_id,
 			art: cover(a.musicbrainz_id, a.id, a.art_missing),
 			requested: a.requested
@@ -241,6 +248,7 @@ export async function search(
 		.map((a) => ({
 			name: a.title,
 			localId: a.id,
+			inLibrary: a.in_library ?? !!a.id,
 			mbid: a.musicbrainz_id,
 			disambiguation: a.disambiguation,
 			typeInfo: a.type_info,
@@ -409,3 +417,5 @@ export function statusLabel(r: RequestItem) {
 export function errorMessage(e: unknown) {
 	return e instanceof Error ? e.message : 'Could not reach DroppedNeedle.';
 }
+
+export type SearchArtist = Awaited<ReturnType<typeof search>>['artists'][number];

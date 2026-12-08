@@ -1,5 +1,5 @@
 import {
-	coverCrop,
+	artworkFrame,
 	CoverAnimationError,
 	CoverFormatError,
 	CoverSizeError
@@ -34,15 +34,16 @@ function database() {
 	return opening;
 }
 
-async function keyFor(session: Session, playlist: string) {
-	return JSON.stringify([session.serverUrl, await accountId(session), playlist]);
+async function keyFor(session: Session, id: string, artist: boolean) {
+	const account = [session.serverUrl, await accountId(session)];
+	return JSON.stringify(artist ? [...account, 'artist', id] : [...account, id]);
 }
 
-export function playlistCoverOverride(session: Session, playlist: string) {
+function artworkOverride(session: Session, id: string, artist: boolean) {
 	return readable<string | undefined>(undefined, (set) => {
 		const controller = new AbortController();
 		void (async () => {
-			const [key, db] = await Promise.all([keyFor(session, playlist), database()]);
+			const [key, db] = await Promise.all([keyFor(session, id, artist), database()]);
 			if (controller.signal.aborted) return;
 			let changed = false;
 			changes.addEventListener(
@@ -70,23 +71,34 @@ export function playlistCoverOverride(session: Session, playlist: string) {
 	});
 }
 
-export async function savePlaylistCover(session: Session, playlist: string, source?: string) {
-	const [key, db] = await Promise.all([keyFor(session, playlist), database()]);
+async function saveArtworkOverride(session: Session, id: string, artist: boolean, source?: string) {
+	const [key, db] = await Promise.all([keyFor(session, id, artist), database()]);
 	await new Promise<void>((resolve, reject) => {
 		const tx = db.transaction('covers', 'readwrite');
 		tx.oncomplete = () => resolve();
 		tx.onabort = () =>
-			reject(
-				tx.error ??
-					Error(
-						tr('Could not save playlist artwork.', 'プレイリストの画像を保存できませんでした。')
-					)
-			);
+			reject(tx.error ?? Error(tr('Could not save the artwork.', '画像を保存できませんでした。')));
 		const covers = tx.objectStore('covers');
 		if (source) covers.put(source, key);
 		else covers.delete(key);
 	});
 	changes.dispatchEvent(new CustomEvent(key, { detail: source }));
+}
+
+export function playlistCoverOverride(session: Session, playlist: string) {
+	return artworkOverride(session, playlist, false);
+}
+
+export function artistPhotoOverride(session: Session, artist: string) {
+	return artworkOverride(session, artist, true);
+}
+
+export function savePlaylistCover(session: Session, playlist: string, source?: string) {
+	return saveArtworkOverride(session, playlist, false, source);
+}
+
+export function saveArtistPhoto(session: Session, artist: string, source?: string) {
+	return saveArtworkOverride(session, artist, true, source);
 }
 
 export async function forgetPlaylistCover(session: Session, playlist: string) {
@@ -98,10 +110,10 @@ export async function forgetPlaylistCover(session: Session, playlist: string) {
 	}
 }
 
-export async function coverFromFile(file: File) {
+export async function coverFromFile(file: File, preserveAspect = false) {
 	let crop;
 	try {
-		crop = await coverCrop(file);
+		crop = await artworkFrame(file, undefined, preserveAspect);
 	} catch (error) {
 		if (error instanceof CoverFormatError)
 			throw Error(
@@ -132,16 +144,17 @@ export async function coverFromFile(file: File) {
 			{ cause: error }
 		);
 	}
-	const image = await createImageBitmap(file, crop.x, crop.y, crop.side, crop.side, {
-		resizeWidth: crop.output,
-		resizeHeight: crop.output,
+	const image = await createImageBitmap(file, crop.x, crop.y, crop.width, crop.height, {
+		resizeWidth: crop.outputWidth,
+		resizeHeight: crop.outputHeight,
 		resizeQuality: 'high'
 	}).catch(() => {
 		throw Error(tr('Could not read this image.', 'この画像を読み込めませんでした。'));
 	});
 	try {
 		const canvas = document.createElement('canvas');
-		canvas.width = canvas.height = crop.output;
+		canvas.width = crop.outputWidth;
+		canvas.height = crop.outputHeight;
 		const ctx = canvas.getContext('2d');
 		if (!ctx) throw Error(tr('Could not prepare this image.', 'この画像を処理できませんでした。'));
 		ctx.drawImage(image, 0, 0, canvas.width, canvas.height);

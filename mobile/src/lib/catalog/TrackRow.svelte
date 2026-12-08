@@ -40,55 +40,80 @@
 		popularity?: TrackPopularityTier;
 		availability?: TrackStatus;
 	} = $props();
+	const starCount = $derived(
+		rating !== undefined && Number.isInteger(rating) && rating >= 1 && rating <= 5 ? rating : 0
+	);
 </script>
+
+{#snippet clock()}
+	{#if duration}<span class="length">{trackDuration(duration)}</span>{/if}
+{/snippet}
+
+{#snippet stars()}
+	{#if showRating}
+		<span class="rating" class:sr-only={!starCount} id={statusId + '-rating'}>
+			{#each Array.from({ length: starCount }) as _, index (index)}
+				<Star size={12} fill="currentColor" aria-hidden="true" />
+			{/each}
+			<span class="sr-only"
+				>{starCount
+					? tr(starCount + ' out of 5 stars', '5つ星中' + starCount)
+					: rating === 0
+						? tr('Unrated', '未評価')
+						: tr('Rating unavailable', '評価を取得できません')}</span
+			>
+		</span>
+	{/if}
+{/snippet}
+
+{#snippet status()}
+	{#if availability}
+		{@const Icon = trackStatusIcons[availability]}
+		<span class="availability" class:offline={availability === 'offline'} id={statusId}>
+			<Icon size={13} aria-hidden="true" /><span class:sr-only={albumRow}
+				>{uiText(trackStatusLabels[availability])}</span
+			>
+		</span>
+	{/if}
+{/snippet}
 
 <button
 	class:album-row={albumRow}
+	class:with-flames={albumRow && showFlames}
 	use:selectable={choice}
 	disabled={!onplay}
 	onclick={onplay}
 	aria-describedby={[
 		availability && statusId,
-		popularity && statusId + '-flame',
+		showFlames && popularity && statusId + '-flame',
 		showRating && statusId + '-rating'
 	]
 		.filter(Boolean)
 		.join(' ') || undefined}
 	aria-label={onplay ? 'Play ' + title : title + ', unavailable in your library'}
 >
+	{#if albumRow && showFlames}<TrackFlame id={statusId + '-flame'} tier={popularity} />{/if}
 	<span class="index">{position}</span>
-	{#if showFlames}<TrackFlame id={statusId + '-flame'} tier={popularity} />{/if}
-	<span class="name"
-		><strong>{title}</strong><small
-			>{artist}{#if !onplay}
-				{uiText('· Unavailable in library')}{/if}</small
-		>
-		{#if availability}{@const Icon = trackStatusIcons[availability]}<span
-				class="availability"
-				class:offline={availability === 'offline'}
-				id={statusId}
-				><Icon size={13} aria-hidden="true" /><span class:sr-only={albumRow}
-					>{uiText(trackStatusLabels[availability])}</span
-				></span
-			>{/if}</span
-	>
-	{#if duration}<span class="length">{trackDuration(duration)}</span>{/if}
-	{#if showRating}
-		<span class="rating" class:rated={!!rating} id={statusId + '-rating'}>
-			{#if rating}
-				<Star size={13} fill="currentColor" aria-hidden="true" />
-				<span aria-hidden="true">{rating}</span>
-			{:else}
-				<span aria-hidden="true">—</span>
+	{#if showFlames && !albumRow}<TrackFlame id={statusId + '-flame'} tier={popularity} />{/if}
+	<span class="name">
+		<strong>{title}</strong>
+		<span class="track-meta">
+			{#if albumRow}
+				{@render clock()}
+				{@render stars()}
+				{@render status()}
 			{/if}
-			<span class="sr-only">{rating
-				? tr(rating + ' out of 5 stars', '5つ星中' + rating)
-				: rating === 0
-					? tr('Unrated', '未評価')
-					: tr('Rating unavailable', '評価を取得できません')}</span>
+			{#if artist || !onplay}
+				<small>{artist}{#if !onplay} {uiText('· Unavailable in library')}{/if}</small>
+			{/if}
 		</span>
+		{#if !albumRow}{@render status()}{/if}
+	</span>
+	{#if !albumRow}
+		{@render clock()}
+		{@render stars()}
+		{#if onplay}<Play size={16} aria-hidden="true" />{/if}
 	{/if}
-	{#if onplay && !albumRow}<Play size={16} aria-hidden="true" />{/if}
 </button>
 
 <style>
@@ -144,23 +169,30 @@
 		font-variant-numeric: tabular-nums;
 	}
 	.rating {
-		flex: 0 0 2.05rem;
+		flex: none;
 		display: inline-flex;
-		justify-content: center;
 		align-items: center;
-		gap: 0.25rem;
-		color: var(--album-secondary, var(--muted));
-		font-size: 0.86rem;
-		font-variant-numeric: tabular-nums;
-	}
-	.rating.rated {
+		gap: 0.125rem;
 		color: var(--text);
 	}
 	.album-row {
-		min-height: 48px;
-		padding: 0.38rem 0;
+		display: grid;
+		grid-template-columns: 1.2rem minmax(0, 1fr);
+		align-items: start;
+		min-height: 54px;
+		padding: 0.52rem 0;
 		border: 0;
-		gap: 0.5rem;
+		column-gap: 0.5rem;
+	}
+	.album-row.with-flames {
+		grid-template-columns: 16px 1.2rem minmax(0, 1fr);
+	}
+	.album-row :global(.flame-slot),
+	.album-row .index {
+		display: grid;
+		place-items: center;
+		min-width: 0;
+		block-size: 1.4rem;
 	}
 	.album-row :is(.length, .index, small) {
 		color: var(--album-secondary, var(--muted));
@@ -171,31 +203,28 @@
 	}
 	.album-row .name strong {
 		font-weight: 560;
+		line-height: 1.4rem;
 	}
-	.album-row .name .availability {
+	.track-meta small {
+		display: block;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.album-row .track-meta {
+		display: flex;
+		align-items: center;
+		gap: 0.45rem;
+		margin-top: 0.15rem;
+	}
+	.album-row .track-meta small {
+		flex: 0 1 auto;
+	}
+	.album-row .availability:not(.offline) {
 		position: absolute;
 		width: 1px;
 		height: 1px;
 		overflow: hidden;
-	}
-	.album-row .name .availability:not(.offline) {
 		clip-path: inset(50%);
-	}
-	.album-row .name .offline {
-		position: static;
-		width: auto;
-		height: auto;
-		display: inline-flex;
-		vertical-align: middle;
-		margin-left: 0.3rem;
-	}
-	.album-row .name small {
-		display: inline-block;
-		vertical-align: middle;
-		max-width: 100%;
-		line-height: 1.3;
-	}
-	.album-row .name:has(.offline) small {
-		max-width: calc(100% - 1.2rem);
 	}
 </style>

@@ -15,6 +15,7 @@ import org.json.JSONObject;
 final class PlaybackAccess implements OfflineDataSource.Library {
     final String artworkScope, artworkAuthority;
     final HttpUrl base;
+    private final Context context;
     final String apiPath;
     final String token;
     final String userId;
@@ -23,6 +24,7 @@ final class PlaybackAccess implements OfflineDataSource.Library {
     final ConcurrentHashMap<String, JSONObject> metadata = new ConcurrentHashMap<>();
 
     PlaybackAccess(Context context, String address, String token, @Nullable String userId) {
+        this.context = context.getApplicationContext();
         offline = OfflineStore.forUser(context, address, userId);
         profiles = new StreamProfiles(context, address, userId, () -> StreamProfiles.active(context));
         base = HttpUrl.parse(address);
@@ -66,8 +68,9 @@ final class PlaybackAccess implements OfflineDataSource.Library {
                             (authorization != null && !authorization.equals("Bearer " + current.token))) {
                         throw new IOException("Invalid DroppedNeedle media address.");
                     }
-                    return chain.proceed(request.newBuilder()
-                            .header("Authorization", "Bearer " + current.token).build());
+                    Request authorized = request.newBuilder()
+                            .header("Authorization", "Bearer " + current.token).build();
+                    return chain.proceed(CloudflareAccess.attach(current.context, current.base, authorized));
                 }).addNetworkInterceptor(chain -> {
                     PlaybackAccess owner = chain.request().tag(PlaybackAccess.class);
                     if (owner != null && (owner != active.get() || !owner.allowsOnlineMedia()))

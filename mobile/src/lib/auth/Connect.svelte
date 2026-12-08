@@ -15,6 +15,7 @@
 		type Session,
 		type LoginMethods
 	} from '../connection';
+	import { forgetCloudflareToken, saveCloudflareToken } from './cloudflareAccess';
 	import { cancelPairing, openSignIn, startDeviceSignIn, watchSignIn } from './pairing';
 	import { appConnectClient, type DeviceChallenge } from './deviceAuthorization';
 
@@ -39,6 +40,21 @@
 		[methods?.oidc && 'single sign-on (OIDC)', methods?.plex && 'Plex'].filter(Boolean).join(' or ')
 	);
 	const native = Capacitor.isNativePlatform();
+	const supportsCloudflare = Capacitor.getPlatform() === 'android';
+	let cloudflareOpen = $state(false);
+	let cloudflareId = $state('');
+	let cloudflareSecret = $state('');
+	let cloudflareStatus = $state('');
+	async function forgetToken() {
+		error = cloudflareStatus = '';
+		try {
+			await forgetCloudflareToken(address);
+			cloudflareId = cloudflareSecret = '';
+			cloudflareStatus = 'Saved Cloudflare Access token removed.';
+		} catch (cause) {
+			failure(cause);
+		}
+	}
 	const supportsDeviceSignIn = $derived(
 		native && !insecure && methods?.device_authorization === true
 	);
@@ -105,6 +121,10 @@
 				await Browser.open({ url: deviceChallenge.verificationUrl });
 			} else if (!methods) {
 				address = serverAddress(address);
+				if (supportsCloudflare && (cloudflareId || cloudflareSecret)) {
+					await saveCloudflareToken(address, cloudflareId, cloudflareSecret);
+					cloudflareId = cloudflareSecret = '';
+				}
 				methods = await loginMethods(
 					address,
 					allowHttp,
@@ -148,7 +168,7 @@
 		methods = null;
 		allowHttp = false;
 		method = null;
-		error = secret = username = '';
+		error = secret = username = cloudflareId = cloudflareSecret = cloudflareStatus = '';
 		waiting = false;
 	}
 	async function select(value: typeof method) {
@@ -247,7 +267,10 @@
 				>{uiText('Server address')}<input
 					required
 					bind:value={address}
-					oninput={() => (allowHttp = false)}
+					oninput={() => {
+						allowHttp = false;
+						cloudflareId = cloudflareSecret = cloudflareStatus = '';
+					}}
 					disabled={busy}
 					placeholder="https://music.example.com"
 					autocomplete="url"
@@ -276,6 +299,45 @@
 						)}</span
 					>
 				</label>
+			{/if}
+			{#if supportsCloudflare}
+				<details bind:open={cloudflareOpen} class="cloudflare-access">
+					<summary>{uiText('Cloudflare Access')}</summary>
+					<p>
+						{tr(
+							'If your HTTPS server uses Cloudflare Access, enter a service token. OtoHari remembers it on this device.',
+							'HTTPSサーバーがCloudflare Accessを使用している場合は、サービストークンを入力してください。トークンはこの端末に保存されます。'
+						)}
+					</p>
+					<label>
+						{uiText('Client ID')}
+						<input
+							bind:value={cloudflareId}
+							autocomplete="off"
+							autocapitalize="none"
+							spellcheck="false"
+							maxlength="256"
+							disabled={busy}
+						/>
+					</label>
+					<label>
+						{uiText('Client secret')}
+						<input
+							type="password"
+							bind:value={cloudflareSecret}
+							autocomplete="off"
+							maxlength="512"
+							disabled={busy}
+						/>
+					</label>
+					<button
+						type="button"
+						class="text-button"
+						disabled={busy || !address.trim()}
+						onclick={() => void forgetToken()}>{uiText('Forget saved token')}</button
+					>
+					{#if cloudflareStatus}<p role="status">{uiText(cloudflareStatus)}</p>{/if}
+				</details>
 			{/if}
 		{:else}
 			<div class="server">
@@ -405,6 +467,17 @@
 </section>
 
 <style>
+	.cloudflare-access {
+		display: grid;
+		gap: var(--gap-sm, 0.75rem);
+	}
+	.cloudflare-access summary {
+		cursor: pointer;
+	}
+	.cloudflare-access label {
+		margin-block: 0.75rem;
+	}
+
 	.connect {
 		margin: auto;
 		width: min(100%, 32rem);

@@ -51,6 +51,7 @@
 	import { errorMessage, path } from '../catalog/catalog';
 	import BoardSettings from '../boards/BoardSettings.svelte';
 	import ThemeSettings from './ThemeSettings.svelte';
+	import { androidAppearance, type AndroidWebViewInfo } from './nativeAppearance';
 	import Account from './Account.svelte';
 	import LibraryScans from './LibraryScans.svelte';
 	import ReleaseSettings from './ReleaseSettings.svelte';
@@ -89,6 +90,8 @@
 		version = $state(''),
 		versionError = $state('');
 	const android = Capacitor.getPlatform() === 'android';
+	const chromium = android ? /\bChrome\/([\d.]+)/.exec(navigator.userAgent)?.[1] : undefined;
+	let webView = $state.raw<AndroidWebViewInfo>();
 	let updateFeed: ReturnType<typeof watchAndroidUpdates> | undefined;
 	let updateState = $state.raw<AndroidUpdateState | null>(null);
 	let updateError = $state('');
@@ -147,6 +150,10 @@
 			versionError = errorMessage(e);
 		}
 	}
+	async function readWebView() {
+		if (android && Capacitor.isPluginAvailable('DNAppearance'))
+			webView = await androidAppearance.getWebViewInfo().catch(() => undefined);
+	}
 	function focus(y = 0) {
 		void tick().then(() => {
 			const m = root?.closest('main');
@@ -161,7 +168,10 @@
 			if (returnQuery) query = '';
 			page = next;
 			focus();
-			if (next === 'about') void readVersion();
+			if (next === 'about') {
+				void readVersion();
+				void readWebView();
+			}
 			searchAnchor = anchor ?? '';
 		});
 	}
@@ -503,6 +513,20 @@
 							<div>
 								<dt>{uiText('DN version')}</dt>
 								<dd>{version || '—'}</dd>
+							</div>{/if}
+						{#if android}<div>
+								<dt>{uiText('Android WebView')}</dt>
+								<dd>
+									{#if webView?.packageName}
+										{webView.packageName}{webView.versionName ? ' ' + webView.versionName : ''}
+									{/if}
+									{#if chromium}
+										{#if webView?.packageName}<br />{/if}
+										Chromium {chromium}
+									{:else if !webView?.packageName}
+										—
+									{/if}
+								</dd>
 							</div>{/if}
 					</dl>
 					{#if versionError}<p role="alert">{versionError}</p>

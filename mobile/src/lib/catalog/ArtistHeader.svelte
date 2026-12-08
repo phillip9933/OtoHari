@@ -6,6 +6,8 @@
 	import type { PlayerTrack } from '../player';
 	import PlayerSheet from '../player/PlayerSheet.svelte';
 	import Cover from './Cover.svelte';
+	import ArtistPhoto from './ArtistPhoto.svelte';
+	import { artistPhotoOverride } from './playlistCoverOverrides';
 	import DetailSettings from './DetailSettings.svelte';
 	import HomePinButton from './HomePinButton.svelte';
 	import { artistPin, stationPin, type HomePin } from './homePins';
@@ -26,6 +28,7 @@
 		radioFirst = false,
 		device,
 		actions,
+		overview,
 		moreActions
 	}: {
 		session: Session;
@@ -39,17 +42,26 @@
 		radioFirst?: boolean;
 		device?: { pin?: HomePin; art?: string };
 		actions: Snippet;
+		overview?: Snippet;
 		moreActions?: Snippet<[() => void]>;
 	} = $props();
 	let open = $state(false),
+		photoOpen = $state(false),
+		photoOverride = $state<string>(),
 		previous = $state.raw<PlayerTrack[]>([]);
 	const pinnedTarget = $derived(device ? device.pin : artistPin(name, localId, mbid));
 	const identityKey = $derived(localId || mbid || device?.pin?.id || name);
 	const picture = $derived(artistArtwork(mbid, localId));
+	const photoKey = $derived(mbid || localId || device?.pin?.id);
+	$effect(() => {
+		photoOverride = undefined;
+		if (photoKey) return artistPhotoOverride(session, photoKey).subscribe((source) => (photoOverride = source));
+	});
 	$effect(() => {
 		void session;
 		void identityKey;
 		open = false;
+		photoOpen = false;
 		previous = [];
 	});
 	function close() {
@@ -73,20 +85,30 @@
 	{/if}
 {/snippet}
 
+{#snippet portrait()}
+	<button
+		class="portrait"
+		aria-label={tr('View artist photo', 'アーティストの写真を表示')}
+		aria-haspopup="dialog"
+		onclick={() => (photoOpen = true)}
+	>
+		<Cover
+			{session}
+			path={device ? device.art : picture.art}
+			cacheOnly={!!device}
+			fallback={device ? undefined : picture.fallbackArt}
+			seed={identityKey}
+			override={photoOverride}
+		/>
+	</button>
+{/snippet}
+
 <header class="artist-header" data-part="artist-header" data-detail-header>
 	<div class="identity">
 		<button class="back" aria-label={uiText(backLabel)} title={uiText(backLabel)} onclick={onback}
 			><ArrowLeft size={21} /></button
 		>
-		<div class="portrait">
-			<Cover
-				{session}
-				path={device ? device.art : picture.art}
-				cacheOnly={!!device}
-				fallback={device ? undefined : picture.fallbackArt}
-				seed={identityKey}
-			/>
-		</div>
+		{#if !overview}{@render portrait()}{/if}
 		<div class="name">
 			<h1>{name}</h1>
 			{#if subtitle}<small>{subtitle}</small>{/if}
@@ -94,6 +116,12 @@
 		</div>
 		<DetailSettings />
 	</div>
+	{#if overview}
+		<div class="profile">
+			{@render portrait()}
+			{@render overview()}
+		</div>
+	{/if}
 	<div class="artist-actions">
 		{#if radioFirst}{@render radio(true)}{/if}
 		{@render actions()}
@@ -106,6 +134,19 @@
 			>{/if}
 	</div>
 </header>
+{#if photoOpen}
+	<ArtistPhoto
+		{session}
+		{name}
+		{mbid}
+		{localId}
+		{photoKey}
+		{photoOverride}
+		cacheOnly={!!device}
+		deviceArt={device?.art}
+		onclose={() => (photoOpen = false)}
+	/>
+{/if}
 {#if open}
 	<PlayerSheet
 		title={tr('Artist actions', 'アーティストの操作')}
@@ -175,12 +216,20 @@
 		overflow-wrap: anywhere;
 	}
 	.portrait {
+		display: block;
+		padding: 0;
+		border: 0;
+		background: none;
 		width: clamp(2.75rem, 10vw, 3.25rem);
 		flex: none;
 		overflow: hidden;
 		border-radius: 50%;
 	}
-	h1 {
+	.portrait:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
+	}
+	.identity .name h1 {
 		margin: 0;
 		min-width: 0;
 		font-size: clamp(1.45rem, 5.5vw, 2.15rem);
@@ -198,6 +247,16 @@
 	}
 	.back {
 		margin-inline-start: -0.35rem;
+	}
+	.profile {
+		display: grid;
+		grid-template-columns: clamp(4.5rem, 25vw, 8rem) minmax(0, 1fr);
+		align-items: center;
+		gap: clamp(0.65rem, 3vw, 1rem);
+		margin-block: 0.3rem 0.5rem;
+	}
+	.profile .portrait {
+		width: 100%;
 	}
 	.artist-actions {
 		display: flex;

@@ -41,7 +41,9 @@
 		if (section.id === yearReviewWidget.id) return { ...section, display: undefined };
 		return { ...section, display: boardDisplay(section.id, section.display, section.filter?.kind) };
 	}
-	let draft = $state<Section[]>(untrack(() => sections.map(editable)));
+	let draft = $state<Section[]>(
+		untrack(() => sections.filter((section) => board !== 'home' || !section.hidden).map(editable))
+	);
 	let saved = $state<FilterSection[]>(untrack(() => filters.slice())),
 		editing = $state<Partial<FilterSection> | null>(null);
 	let options = $state('');
@@ -73,10 +75,17 @@
 	}
 	async function add(id: string) {
 		editingPages = false;
-		draft = [
-			...draft,
-			editable({ id, title: '', preview: true, filter: saved.find((f) => f.id === id) })
-		];
+		const previous =
+			board === 'home' ? sections.find((section) => section.id === id && section.hidden) : undefined;
+		const item = editable({
+			id,
+			title: '',
+			preview: true,
+			...previous,
+			hidden: undefined,
+			filter: saved.find((value) => value.id === id)
+		});
+		draft = [...draft, item];
 		options = id;
 		await tick();
 		const row = list.querySelector<HTMLElement>('[data-section-id="' + CSS.escape(id) + '"]');
@@ -145,6 +154,7 @@
 					<div class="display-options">
 						<CollectionDisplayFields
 							settings={pageDisplay}
+							listOnly={page === 'Genres'}
 							onchange={(update) => {
 								pageEdits[page] = { ...pageEdits[page], ...update };
 							}}
@@ -199,15 +209,17 @@
 					>
 				</div>
 				{#if options === item.id}<div class="fields">
-						<label class="check">
-							<input
-								type="checkbox"
-								role="switch"
-								checked={!item.hidden}
-								onchange={(event) => (item.hidden = !event.currentTarget.checked)}
-							/>
-							{tr('Show on this device', 'この端末に表示')}
-						</label>
+						{#if board !== 'home'}
+							<label class="check">
+								<input
+									type="checkbox"
+									role="switch"
+									checked={!item.hidden}
+									onchange={(event) => (item.hidden = !event.currentTarget.checked)}
+								/>
+								{tr('Show on this device', 'この端末に表示')}
+							</label>
+						{/if}
 						{#if item.filter}<p>{filterSummary(item.filter)}</p>
 							<button class="secondary" onclick={() => (editing = item.filter!)}
 								>{uiText('Edit filters')}</button

@@ -63,7 +63,7 @@ async function addToHome(page: Page, label: string) {
 	await button(page, 'Add ' + label).click();
 	await save(page);
 }
-test('a listener can change a previously hidden shelf on this device independently of the web', async ({
+test('Home adds and removes a previously hidden shelf independently of the web', async ({
 	page
 }) => {
 	await fixture(page);
@@ -83,15 +83,15 @@ test('a listener can change a previously hidden shelf on this device independent
 	await page.goto('/');
 	await login(page);
 	await edit(page, 'Home');
-	await button(page, 'Customize Recently added').click();
-	const visible = page.getByLabel('Show on this device');
-	await expect(visible).not.toBeChecked();
-	await visible.check();
+	await expect(button(page, 'Customize Recently added')).toHaveCount(0);
+	await button(page, 'Add Recently added').click();
+	await expect(page.getByLabel('Show on this device')).toHaveCount(0);
+	await expect(page.getByLabel('Show a preview')).toBeChecked();
 	await save(page);
 	await expect(button(page, 'Browse Recently added')).toBeVisible();
 	await edit(page, 'Home');
-	await button(page, 'Customize Recently added').click();
-	await visible.uncheck();
+	await button(page, 'Remove Recently added').click();
+	await expect(button(page, 'Add Recently added')).toBeVisible();
 	await save(page);
 	webVisible = true;
 	await button(page, 'Discover').click();
@@ -99,8 +99,8 @@ test('a listener can change a previously hidden shelf on this device independent
 	await expect(button(page, 'Browse Recently added')).toHaveCount(0);
 	await expect(button(page, 'Browse Top picks for you')).toBeVisible();
 	await edit(page, 'Home');
-	await button(page, 'Customize Recently added').click();
-	await expect(visible).not.toBeChecked();
+	await expect(button(page, 'Add Recently added')).toBeVisible();
+	await expect(button(page, 'Customize Recently added')).toHaveCount(0);
 	expect(writes).toEqual([]);
 });
 test('Your Year leads Home, can be dismissed and restored, and is separately optional on Discover', async ({

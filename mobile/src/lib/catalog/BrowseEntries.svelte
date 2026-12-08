@@ -1,7 +1,8 @@
 <script lang="ts">
 	import CatalogSample from './CatalogSample.svelte';
+	import { albumInLibrary } from './catalog';
 	import { tr, uiText } from '../i18n';
-	import { Tags, EllipsisVertical } from '@lucide/svelte';
+	import { Tags, EllipsisVertical, Library, Sparkles } from '@lucide/svelte';
 	import type { Session } from '../connection';
 	import type { OfflineInventory } from '../offline/library';
 	import type { BrowseItem, Category } from './libraryBrowse';
@@ -10,6 +11,7 @@
 	import { browseViewport, initialWindow } from './browseViewport';
 	import { useLibrarySelection } from './librarySelection.svelte';
 	import PlaylistCover from './PlaylistCover.svelte';
+	import { isGeneratedPlaylist } from './playlists';
 	import Cover from './Cover.svelte';
 	import { originIndex, itemOrigins } from './libraryOrigins';
 	import { trackStatusLabels, trackStatusIcons, type TrackStatus } from './trackStatus';
@@ -22,7 +24,8 @@
 		columns,
 		albumGallery = false,
 		showArtistDetails = false,
-		numbered = false,
+		showLibraryBadges = false,
+		albumTracks = false,
 		label,
 		compact = false,
 		active = true,
@@ -43,7 +46,8 @@
 		columns: number;
 		albumGallery?: boolean;
 		showArtistDetails?: boolean;
-		numbered?: boolean;
+		showLibraryBadges?: boolean;
+		albumTracks?: boolean;
 		label?: string;
 		compact?: boolean;
 		active?: boolean;
@@ -225,9 +229,21 @@
 		{#each mounted as { item, index } (item.id)}
 			{@const origins = status?.get(item.id) ?? []}
 			{@const badgeId = view + '-offline-' + index}
+			{@const countId = category === 'Genres' && item.count != null ? view + '-count-' + index : undefined}
 			{@const artistDescription = category === 'Artists' && showArtistDetails && item.subtitle
 				? view + '-artist-' + index
 				: undefined}
+			{@const inLibrary = showLibraryBadges && (category === 'Albums'
+				? item.album ? albumInLibrary(item.album) : !!item.localTracks?.length
+				: category === 'Artists' && (item.inLibrary ?? !!(item.artist || item.localTracks?.length)))}
+			{@const libraryCover = category === 'Albums' && inLibrary}
+			{@const generated = isGeneratedPlaylist(item.playlist)}
+			{@const marker = inLibrary
+				? tr('In your library', 'ライブラリにあります')
+				: generated
+					? tr('Auto-generated playlist', '自動作成プレイリスト')
+					: undefined}
+			{@const markerId = marker ? view + '-marker-' + index : undefined}
 			{@const moreLabel = tr(
 				'More options for ' + item.title,
 				'「' + item.title + '」のその他の操作'
@@ -244,8 +260,9 @@
 				class:playlist={category === 'Playlists'}
 				class:genre={category === 'Genres'}
 			>
+				{#if marker}<span class="sr-only" id={markerId}>{marker}</span>{/if}
 				{#snippet face()}
-					{#if numbered && layout === 'list' && item.track}<span class="number"
+					{#if albumTracks && layout === 'list' && item.track}<span class="number"
 							>{item.track.trackNumber || index + 1}</span
 						>
 					{:else}<span class="visual">
@@ -263,19 +280,33 @@
 										path={item.art}
 										fallback={item.fallbackArt}
 										seed={item.id}
+										libraryBadge={libraryCover}
 									/>{/if}
 							</span>
 							{#if layout === 'grid' && origins.length}{@render badge(origins, badgeId)}{/if}
 						</span>
 					{/if}
-					<span class="meta"
-						><strong>{item.title}</strong
-						>{#if item.subtitle && (artistDescription || category !== 'Artists' || layout !== 'grid')}<small
-								id={artistDescription}
-								class:artist-description={!!artistDescription}
-								>{item.subtitle}</small
-							>{/if}</span
-					>
+					<span class="meta">
+						<span class="item-title">
+							{#if marker && !libraryCover}
+								<span class="marker" title={marker} aria-hidden="true">
+									{#if inLibrary}<Library size={15} aria-hidden="true" />
+									{:else}<Sparkles size={15} aria-hidden="true" />{/if}
+								</span>
+							{/if}
+							<strong>{item.title}</strong>
+						</span>
+						{#if item.subtitle && (artistDescription || category !== 'Artists' || layout !== 'grid')}
+							<small id={artistDescription} class:artist-description={!!artistDescription}>{item.subtitle}</small>
+						{/if}
+					</span>
+					{#if category === 'Genres' && item.count != null}
+						<span class="genre-count" id={countId}>
+							<span class="sr-only">{tr(item.count + ' tracks', item.count + '曲')}</span>
+							<span aria-hidden="true">
+							{item.count.toLocaleString()}</span>
+						</span>
+					{/if}
 					{#if layout === 'list' && origins.length}{@render badge(origins, badgeId)}{/if}
 				{/snippet}
 				{#if open}
@@ -287,7 +318,7 @@
 							: albumGallery
 								? undefined
 								: item.title}
-						aria-describedby={[artistDescription, origins.length ? badgeId : undefined].filter(Boolean).join(' ') || undefined}
+						aria-describedby={[artistDescription, markerId, countId, origins.length ? badgeId : undefined].filter(Boolean).join(' ') || undefined}
 						onclick={() => open?.(item, index)}
 						use:selectable={canSelect?.(item) === false ? undefined : browseChoice(session, item)}
 						>{@render face()}
@@ -302,6 +333,7 @@
 							{session}
 							{localOnly}
 							vertical
+							albumActions={albumTracks}
 							tracks={[item.track]}
 							deviceAvailable={inventory || showOnlineOnly
 								? !!inventory?.byId.has(item.track.id)
@@ -419,6 +451,18 @@
 		display: grid;
 		min-width: 0;
 		text-align: start;
+	}
+	.item-title {
+		display: flex;
+		align-items: center;
+		gap: 0.32rem;
+		min-width: 0;
+	}
+	.marker {
+		display: inline-flex;
+		align-items: center;
+		flex: none;
+		color: var(--accent);
 	}
 	.meta strong,
 	.meta small {
@@ -560,6 +604,12 @@
 	}
 	.legend :global(svg) {
 		color: var(--accent);
+	}
+	.genre-count {
+		margin-inline-start: auto;
+		color: var(--muted);
+		font-variant-numeric: tabular-nums;
+		font-size: 0.9rem;
 	}
 	.genre .art {
 		width: 2.65rem;

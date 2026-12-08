@@ -29,44 +29,65 @@ final class SmartFadePlan {
         return ms >= 400 ? ms : 0;
     }
 
-    // Use 1 - incoming for the outgoing deck so the combined gains never exceed unity.
-    static float incomingGain(double progress) {
-        double t = Math.max(0, Math.min(1, progress));
-        return (float) (t * t * (3 - 2 * t));
+    static float peak(float[] bins, int overlapMs) {
+        float peak = 0;
+        int count = Math.min(bins.length, (overlapMs + BIN_MS - 1) / BIN_MS);
+        for (int i = 0; i < count; i++) peak = Math.max(peak, bins[i]);
+        return peak;
+    }
+
+    static final class Levels {
+        static final Levels OUTGOING_ONLY = new Levels(1, 0);
+        static final Levels INCOMING_ONLY = new Levels(0, 1);
+
+        final float outgoing, incoming;
+
+        Levels(float outgoing, float incoming) {
+            this.outgoing = outgoing;
+            this.incoming = incoming;
+        }
     }
 
     static final class Handoff {
-        private static final int RECOVERY_MS = 250;
         private final int overlapMs;
-        private float gain, recoveryGain;
-        private long recoveryPosition = -1;
+        private double progress;
 
         Handoff(int overlapMs) { this.overlapMs = overlapMs; }
 
-        float blend(long tailElapsed, long incomingPosition, boolean incomingPlaying) {
-            if (incomingPlaying) {
-                double elapsed = Math.min(tailElapsed, incomingPosition);
-                gain = Math.max(gain, incomingGain(elapsed / overlapMs));
-            }
-            return gain;
-        }
+        Levels blend(long tailElapsed, boolean tailAvailable, boolean incomingPlaying,
+                float outgoingPeak, float incomingPeak) {
+            // The outgoing clock owns the deadline. An unavailable deck cannot carry any of the mix.
+            if (!tailAvailable) return Levels.INCOMING_ONLY;
+            if (!incomingPlaying) return Levels.OUTGOING_ONLY;
+            progress = Math.max(progress, tailElapsed / (double) overlapMs);
+            if (progress >= 1) return Levels.INCOMING_ONLY;
+            if (progress == 0) return Levels.OUTGOING_ONLY;
 
-        float recover(long incomingPosition, boolean incomingPlaying) {
-            if (recoveryPosition < 0) {
-                recoveryPosition = incomingPosition;
-                recoveryGain = gain;
-            }
-            if (incomingPlaying) {
-                double elapsed = incomingPosition - recoveryPosition;
-                gain = Math.max(gain, recoveryGain + (1 - recoveryGain) * incomingGain(elapsed / RECOVERY_MS));
-            }
-            return gain;
+            double phase = progress * progress * (3 - 2 * progress) * Math.PI / 2;
+            double outgoing = Math.cos(phase), incoming = Math.sin(phase);
+            // Keep power steady for unrelated audio. Trim only if measured peaks could sum above full scale.
+            double peak = outgoing * outgoingPeak + incoming * incomingPeak;
+            double headroom = Math.max(1, peak);
+            return new Levels((float) (outgoing / headroom), (float) (incoming / headroom));
         }
     }
 
-    static float manual(long position, long duration, int fadeIn, int fadeOut) {
+    private static double manualScale(long duration, int fadeIn, int fadeOut) {
         int sum = fadeIn + fadeOut;
-        double scale = duration > 0 && sum > 0 ? Math.min(1, duration / (double) sum) : 1;
+        return duration > 0 && sum > 0 ? Math.min(1, duration / (double) sum) : 1;
+    }
+
+    static int fadeOutAfterIntro(int fadeOut, long duration, long introEnd) {
+        if (introEnd <= 0 || duration <= 0) return fadeOut;
+        return (int) Math.min(fadeOut, Math.max(0, duration - introEnd));
+    }
+
+    static boolean manualTailStarted(long position, long duration, int fadeIn, int fadeOut) {
+        return fadeOut > 0 && duration > 0 && duration - position < fadeOut * manualScale(duration, fadeIn, fadeOut);
+    }
+
+    static float manual(long position, long duration, int fadeIn, int fadeOut) {
+        double scale = manualScale(duration, fadeIn, fadeOut);
         double in = fadeIn > 0 ? position / (fadeIn * scale) : 1;
         double out = fadeOut > 0 && duration > 0 ? (duration - position) / (fadeOut * scale) : 1;
         return (float) Math.max(0, Math.min(1, Math.min(in, out)));

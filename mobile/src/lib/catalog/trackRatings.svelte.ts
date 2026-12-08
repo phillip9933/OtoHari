@@ -11,11 +11,11 @@ import {
 } from '../offline/feedbackStore';
 import type { DetailInventory } from './detailInventory.svelte';
 
-export function albumRatings(
+export function trackRatings(
 	session: () => Session,
 	ids: () => string[],
 	active: () => boolean,
-	device: DetailInventory
+	device?: DetailInventory
 ) {
 	const scope = $derived(feedbackScope(session()));
 	let result = $state.raw<{ scope: string; values: Map<string, number> }>();
@@ -23,7 +23,7 @@ export function albumRatings(
 		const account = session(),
 			owner = scope,
 			trackIds = ids();
-		const offlineOnly = device.inventory?.offlineOnly === true;
+		const offlineOnly = device?.inventory?.offlineOnly === true;
 		if (!active() || !trackIds.length) return;
 		let request: AbortController | undefined;
 		async function load() {
@@ -86,5 +86,5 @@ export function albumRatings(
 	});
 	return (id: string) =>
 		(result?.scope === scope ? result.values.get(id) : undefined) ??
-		device.inventory?.byId.get(id)?.track.rating;
+		device?.inventory?.byId.get(id)?.track.rating;
 }

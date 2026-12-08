@@ -237,6 +237,7 @@
 						category={group.category}
 						{...display}
 						{active}
+						showLibraryBadges
 						localOnly
 						open={(row) => open(group.category, row)}
 						menu={(row) => (context = { row, category: group.category })}

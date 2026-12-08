@@ -1,5 +1,6 @@
 package app.droppedneedle.mobile;
 
+import android.content.pm.PackageInfo;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.content.res.Resources;
@@ -9,6 +10,7 @@ import com.getcapacitor.JSObject;
 import android.os.Build;
 import android.os.LocaleList;
 import android.view.Window;
+import android.webkit.WebView;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
@@ -42,6 +44,21 @@ public class DNAppearancePlugin extends Plugin {
         result.put("effective", supported ? requested
                 : preferredLanguage(Resources.getSystem().getConfiguration().getLocales()));
         return result;
+    }
+
+    @PluginMethod
+    public void getWebViewInfo(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            JSObject result = new JSObject();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                PackageInfo provider = WebView.getCurrentWebViewPackage();
+                if (provider != null) {
+                    result.put("packageName", provider.packageName);
+                    result.put("versionName", provider.versionName);
+                }
+            }
+            call.resolve(result);
+        });
     }
 
     @PluginMethod

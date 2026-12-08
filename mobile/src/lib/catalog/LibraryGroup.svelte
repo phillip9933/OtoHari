@@ -31,6 +31,7 @@
 	import { prepareSmartPlayback } from '../player/smartPlayback';
 	import { prepareLibraryPlayback } from '../player/libraryWindow';
 	import AlbumHero from './AlbumHero.svelte';
+	import AlbumInfo from './AlbumInfo.svelte';
 	import ArtistHeader from './ArtistHeader.svelte';
 	import { browsePin } from './homePins';
 	import HomePinButton from './HomePinButton.svelte';
@@ -489,7 +490,7 @@
 				{session}
 				items={rows}
 				category="Tracks"
-				numbered={!!albumHeader}
+				albumTracks={!!albumHeader}
 				layout="list"
 				columns={1}
 				{inventory}
@@ -559,6 +560,7 @@
 					localOnly={deviceOnly}
 					vertical
 					label={tr('More album actions', 'アルバムのその他の操作')}
+					albumActions
 				/>{/if}
 			<button
 				class="icon-button"
@@ -574,6 +576,7 @@
 			>
 		{/snippet}
 		{@render contents()}
+		<AlbumInfo title={item.title} genres={[...new Set(tracks.flatMap((track) => track.genre?.trim() || []))]} />
 	</AlbumHero>
 {:else if deviceArtist && onback}
 	<ArtistHeader
