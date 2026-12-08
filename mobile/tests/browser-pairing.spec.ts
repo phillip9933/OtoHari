@@ -540,7 +540,10 @@ test('Cloudflare service tokens are saved per HTTPS server before Android discov
 }) => {
 	await page.goto('/');
 	await page.getByLabel('Server address').fill('https://protected.example/music/');
-	await page.getByText('Cloudflare Access', { exact: true }).click();
+	await page.getByText('Proxy authentication', { exact: true }).click();
+	await expect(
+		page.getByText('For a server protected by Cloudflare Access', { exact: false })
+	).toBeVisible();
 	await page.getByLabel('Client ID').fill('fixture-id');
 	await page.getByRole('button', { name: 'Continue', exact: true }).click();
 	await expect(
@@ -555,7 +558,7 @@ test('Cloudflare service tokens are saved per HTTPS server before Android discov
 	);
 	await page.getByRole('button', { name: 'Change', exact: true }).click();
 	if (!(await page.getByLabel('Client secret').isVisible())) {
-		await page.getByText('Cloudflare Access', { exact: true }).click();
+		await page.getByText('Proxy authentication', { exact: true }).click();
 	}
 	await expect(page.getByLabel('Client secret')).toHaveValue('');
 	await page.getByRole('button', { name: 'Forget saved token' }).click();

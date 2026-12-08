@@ -302,10 +302,10 @@
 			{/if}
 			{#if supportsCloudflare}
 				<details bind:open={cloudflareOpen} class="cloudflare-access">
-					<summary>{uiText('Cloudflare Access')}</summary>
+					<summary>{tr('Proxy authentication', 'プロキシ認証')}</summary>
 					<p>
 						{tr(
-							'If your HTTPS server uses Cloudflare Access, enter a service token. OtoHari remembers it on this device.',
+							'For a server protected by Cloudflare Access, enter a service token. OtoHari stores it on this device.',
 							'HTTPSサーバーがCloudflare Accessを使用している場合は、サービストークンを入力してください。トークンはこの端末に保存されます。'
 						)}
 					</p>
