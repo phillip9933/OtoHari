@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { SvelteMap } from 'svelte/reactivity';
 	import { accountTheme } from '../appearance/accountTheme';
 	import { albumFlames } from './albumFlames.svelte';
 	import { trackRatings } from './trackRatings.svelte';
@@ -112,7 +113,7 @@
 	const artistLink = $derived(artistId ? { id: artistId, name: album.artist } : resolvedArtist);
 	const details = $derived(notes?.summary?.trim());
 	const genres = $derived.by(() => {
-		const tags = new Map<string, string>();
+		const tags = new SvelteMap<string, string>();
 		for (const value of [...tracks.map((track) => track.genre), ...(notes?.tags?.map((tag) => tag.name) ?? [])]) {
 			const genre = value?.trim();
 			if (genre && !tags.has(genre.toLowerCase())) tags.set(genre.toLowerCase(), genre);

@@ -1,3 +1,4 @@
+import { SvelteSet } from 'svelte/reactivity';
 import type { components } from '../../../../frontend/src/lib/api/v3/openapi';
 import { getJson, type Session } from '../connection';
 import { tr, uiText } from '../i18n';
@@ -25,7 +26,7 @@ export function artistProfile(
 ) {
 	let info = $state.raw<Schema['ArtistInfo']>();
 	let biography = $state('');
-	const tags = $derived([...new Set(info?.tags?.map((tag) => tag.trim()).filter(Boolean))]);
+	const tags = $derived([...new SvelteSet(info?.tags?.map((tag) => tag.trim()).filter(Boolean))]);
 	const identity = $derived.by(() => {
 		const artist = input();
 		const description = info?.disambiguation?.trim() || artist.disambiguation?.trim();

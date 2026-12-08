@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { SvelteSet } from 'svelte/reactivity';
 	import { Heart, Star } from '@lucide/svelte';
 	import { untrack } from 'svelte';
 	import type { components } from '../../../../frontend/src/lib/api/v3/openapi';
@@ -45,8 +46,8 @@
 		const rated = view === 'rated';
 		void revision;
 		const job = new AbortController();
-		const cursors = new Set<string>();
-		const seen = new Set<string>();
+		const cursors = new SvelteSet<string>();
+		const seen = new SvelteSet<string>();
 		tracks = [];
 		next = undefined;
 

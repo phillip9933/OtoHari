@@ -52,7 +52,7 @@
 {#snippet stars()}
 	{#if showRating}
 		<span class="rating" class:sr-only={!starCount} id={statusId + '-rating'}>
-			{#each Array.from({ length: starCount }) as _, index (index)}
+			{#each Array.from({ length: starCount }).keys() as index (index)}
 				<Star size={12} fill="currentColor" aria-hidden="true" />
 			{/each}
 			<span class="sr-only"
