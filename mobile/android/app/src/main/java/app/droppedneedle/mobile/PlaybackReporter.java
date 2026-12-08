@@ -48,6 +48,7 @@ final class PlaybackReporter implements Player.Listener {
     private final Runnable heartbeat = this::heartbeat;
     private boolean awaitingNetwork;
     private final Runnable endInterruptedListen = this::endInterruptedListen;
+    private final Context context;
     private HttpUrl endpoint;
     private OfflinePlayHistory.Session account;
     private Runnable stopWatching;
@@ -66,6 +67,7 @@ final class PlaybackReporter implements Player.Listener {
     }
     PlaybackReporter(Context context, Player player, OfflinePlayHistory history, OkHttpClient http,
             @Nullable BooleanSupplier network) {
+        this.context = context.getApplicationContext();
         this.player = player;
         this.history = history;
         this.http = http;
@@ -232,7 +234,7 @@ final class PlaybackReporter implements Player.Listener {
                 .post(RequestBody.create(JSON, body.toString())).build();
         sender.execute(() -> {
             if (!owner.online.getAsBoolean()) return;
-            try (Response response = http.newCall(request).execute()) {
+            try (Response response = http.newCall(CloudflareAccess.attach(context, owner.server, request)).execute()) {
                 if (!response.isSuccessful()) Log.w("DNPlayback", operation + " report returned " + response.code());
             } catch (IOException e) {
                 Log.w("DNPlayback", operation + " report was unavailable");

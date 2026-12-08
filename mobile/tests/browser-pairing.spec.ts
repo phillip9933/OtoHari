@@ -328,17 +328,32 @@ test.beforeEach(async ({ page }) => {
 						let data;
 						const address = new URL(opts.url);
 						const stock = address.hostname === 'stock.example';
+						if (address.hostname === 'protected.example') {
+							const key = 'capacitor-storage_dn.mobile.cloudflare.https://protected.example/music';
+							const stored = JSON.parse(
+								JSON.parse(sessionStorage.getItem(key) ?? 'null') ?? 'null'
+							);
+							if (
+								![opts.url, opts.token, opts.body].every(
+									(value) => !value?.includes('fixture-secret')
+								) ||
+								stored?.clientId !== 'fixture-id' ||
+								stored?.clientSecret !== 'fixture-secret'
+							)
+								return { status: 403, type: 'text/html', data: '' };
+						}
 						if (address.pathname.endsWith('/auth/providers'))
-							data = address.searchParams.get('client_id') === 'otohari' &&
-							sessionStorage.getItem('device-enabled') === 'otohari'
-								? {
-										local: true,
-										oidc: false,
-										jellyfin: false,
-										plex: false,
-										device_authorization: true
-									}
-								: { local: stock, oidc: true, jellyfin: false, plex: false };
+							data =
+								address.searchParams.get('client_id') === 'otohari' &&
+								sessionStorage.getItem('device-enabled') === 'otohari'
+									? {
+											local: true,
+											oidc: false,
+											jellyfin: false,
+											plex: false,
+											device_authorization: true
+										}
+									: { local: stock, oidc: true, jellyfin: false, plex: false };
 						else if (opts.url === 'https://library.example/dn/api/v3/auth/app-connect/device') {
 							const form = new URLSearchParams(opts.body);
 							if (
@@ -518,6 +533,38 @@ test('Android offers stock App Connect, web access, and password sign-in for OID
 	await page.getByRole('button', { name: 'Use DroppedNeedle password' }).click();
 	await expect(page.getByLabel('DroppedNeedle username')).toBeVisible();
 	await expect(page.getByLabel('DroppedNeedle password')).toBeVisible();
+});
+
+test('Cloudflare service tokens are saved per HTTPS server before Android discovers sign-in', async ({
+	page
+}) => {
+	await page.goto('/');
+	await page.getByLabel('Server address').fill('https://protected.example/music/');
+	await page.getByText('Proxy authentication', { exact: true }).click();
+	await expect(
+		page.getByText('For a server protected by Cloudflare Access', { exact: false })
+	).toBeVisible();
+	await page.getByLabel('Client ID').fill('fixture-id');
+	await page.getByRole('button', { name: 'Continue', exact: true }).click();
+	await expect(
+		page.getByText('Enter both Cloudflare Access values without spaces or line breaks.')
+	).toBeVisible();
+	await page.getByLabel('Client secret').fill('fixture-secret');
+	await page.getByRole('button', { name: 'Continue', exact: true }).click();
+	await expect(page.getByRole('button', { name: 'Continue in browser' })).toBeVisible();
+	await page.getByRole('button', { name: 'Open web player' }).click();
+	expect(await page.evaluate(() => sessionStorage.getItem('browser-url'))).toBe(
+		'https://protected.example/music/'
+	);
+	await page.getByRole('button', { name: 'Change', exact: true }).click();
+	if (!(await page.getByLabel('Client secret').isVisible())) {
+		await page.getByText('Proxy authentication', { exact: true }).click();
+	}
+	await expect(page.getByLabel('Client secret')).toHaveValue('');
+	await page.getByRole('button', { name: 'Forget saved token' }).click();
+	await expect(page.getByText('Saved Cloudflare Access token removed.')).toBeVisible();
+	await page.getByRole('button', { name: 'Continue', exact: true }).click();
+	await expect(page.getByText('DroppedNeedle returned HTTP 403.')).toBeVisible();
 });
 
 async function beginDeviceSignIn(page: Page, mode = 'normal') {

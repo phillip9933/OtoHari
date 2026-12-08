@@ -86,6 +86,8 @@ final class OfflineStore {
         return id != null && !id.isEmpty() && !id.equals(".") && !id.equals("..")
                 && !id.contains("/") && !id.contains("\\") && id.chars().noneMatch(Character::isISOControl);
     }
+    HttpUrl server() { return base; }
+
     HttpUrl original(String id) {
         if (!validTrackId(id)) {
             throw new IllegalArgumentException("Choose a local library song.");

@@ -29,6 +29,9 @@ final class HeadsetAccount {
         return user != null && user.isUserUnlocked() && !user.isQuietModeEnabled(Process.myUserHandle());
     }
     @Nullable static HeadsetAccount read(Context context) {
+        return storedAccount(encryptedValue(context, SESSION_KEY));
+    }
+    @Nullable static String encryptedValue(Context context, String prefixedKey) {
         if (!unlocked(context)) return null;
         // The plugin supplies its own Keystore access and ciphertext format. Only its JS key
         // prefix and serialized result are needed at this native-only entry point.
@@ -37,7 +40,7 @@ final class HeadsetAccount {
         };
         String[] result = {null};
         JSObject args = new JSObject();
-        args.put("prefixedKey", SESSION_KEY);
+        args.put("prefixedKey", prefixedKey);
         store.internalGetItem(new PluginCall(null, "SecureStorage", PluginCall.CALLBACK_ID_DANGLING,
                 "internalGetItem", args) {
             @Override public void resolve(JSObject reply) {
@@ -48,7 +51,7 @@ final class HeadsetAccount {
                 // A missing or inaccessible key leaves the current queue alone.
             }
         });
-        return storedAccount(result[0]);
+        return result[0];
     }
     @Nullable static HeadsetAccount storedAccount(String encoded) {
         if (encoded == null) return null;

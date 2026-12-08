@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { tr, uiText, uiFormat } from '../i18n';
 	import { tick, untrack } from 'svelte';
+	import DetailSwipe from './DetailSwipe.svelte';
+	import type { SwipeDirection } from '../player/swipeTracks';
 	import {
 		ChevronLeft,
 		ChevronRight,
@@ -51,9 +53,9 @@
 	}: {
 		session: Session;
 		active: boolean;
-		onopen: (a: Album) => void;
+		onopen: (album: Album, list?: readonly Album[]) => void;
 		onartist: (a: DiscoverArtistRef) => void;
-		onlocal: (a: { id: string; name: string }) => void;
+		onlocal: (artist: { id: string; name: string }, list?: readonly { id: string; name: string }[]) => void;
 		onplaylist: (p: Playlist) => void;
 		ongenre: (s: string) => void;
 		onplay: OnPlay;
@@ -124,6 +126,7 @@
 		tracks: PlayerTrack[];
 		offline: boolean;
 		collection?: DeviceCollection;
+		neighbors?: readonly BrowseItem[];
 	} | null>(null);
 	let savedScroll = 0,
 		detailScroll = 0;
@@ -173,12 +176,29 @@
 		item: BrowseItem,
 		tracks: PlayerTrack[],
 		offline: boolean,
-		collection?: DeviceCollection
+		collection?: DeviceCollection,
+		neighbors?: readonly BrowseItem[]
 	) {
 		detailScroll = root.closest('main')?.scrollTop ?? 0;
-		detail = { item, tracks, offline, collection };
+		detail = { item, tracks, offline, collection, neighbors };
 		scroll(0);
 	}
+	function prepareDetailSwipe(direction: SwipeDirection) {
+		const entry = detail;
+		if (!entry?.neighbors || document.querySelector('dialog[open]')) return;
+		const index = entry.neighbors.findIndex((row) => row.id === entry.item.id);
+		if (index < 0) return;
+		const item = entry.neighbors[index + (direction === 'next' ? 1 : -1)];
+		const tracks = item?.localTracks;
+		if (!tracks) return;
+		return () => {
+			if (!active || detail !== entry || document.querySelector('dialog[open]')) return false;
+			detail = { ...entry, item, tracks };
+			scroll(0);
+			return true;
+		};
+	}
+
 </script>
 
 <div bind:this={root} hidden={!!recapTrigger}>
@@ -221,20 +241,22 @@
 					aria-label={tr('Back to ' + current, uiText(current) + 'に戻る')}
 					onclick={goBack}><ChevronLeft size={18} />{uiText(current)}</button
 				>{/if}
-			<LibraryGroup
-				onback={goBack}
-				backLabel={tr('Back to ' + current, uiText(current) + 'に戻る')}
-				bind:this={group}
-				source={browser?.getDeviceSource()}
-				initialAvailability={availability}
-				collection={detail.collection}
-				{session}
-				{active}
-				{onplay}
-				item={detail.item}
-				tracks={detail.tracks}
-				offline={detail.offline}
-			/>
+			<DetailSwipe prepare={active && detail.neighbors && detail.neighbors.length > 1 ? prepareDetailSwipe : undefined}>
+				{#key detail.item.id}<LibraryGroup
+					onback={goBack}
+					backLabel={tr('Back to ' + current, uiText(current) + 'に戻る')}
+					bind:this={group}
+					source={browser?.getDeviceSource()}
+					initialAvailability={availability}
+					collection={detail.collection}
+					{session}
+					{active}
+					{onplay}
+					item={detail.item}
+					tracks={detail.tracks}
+					offline={detail.offline}
+				/>{/key}
+			</DetailSwipe>
 		{/if}
 	{:else}
 		<h1>{uiText('Library')}</h1>

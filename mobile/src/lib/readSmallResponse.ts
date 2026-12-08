@@ -2,6 +2,7 @@ import { inspectCover } from './catalog/playlistCoverImage';
 import { limitedBlob } from './limitedBlob';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { combineSignals } from './abortSignals';
+import { secureRandomId } from './olderWebView';
 
 type Kind = 'json' | 'auth' | 'artwork' | 'preview';
 type JsonRequest = { method: string; body?: string; contentType?: string };
@@ -24,21 +25,6 @@ const native = registerPlugin<{
 
 const previewBytes = 2 * 1024 * 1024;
 const artworkBytes = 8 * 1024 * 1024;
-
-function readId() {
-	// Older Android WebViews support getRandomValues but may lack randomUUID.
-	const bytes = crypto.getRandomValues(new Uint8Array(16));
-	bytes[6] = (bytes[6] & 15) | 64;
-	bytes[8] = (bytes[8] & 63) | 128;
-	const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
-	return [
-		hex.slice(0, 8),
-		hex.slice(8, 12),
-		hex.slice(12, 16),
-		hex.slice(16, 20),
-		hex.slice(20)
-	].join('-');
-}
 
 function checkArtwork(bytes: Uint8Array, type: string) {
 	try {
@@ -81,7 +67,7 @@ export async function readSmallResponse(
 ): Promise<ReadResult> {
 	signal?.throwIfAborted();
 	if (Capacitor.isNativePlatform()) {
-		const id = readId();
+		const id = secureRandomId();
 		const pending = native.read({ id, server, url, token, kind, ...request });
 		const cancel = () => {
 			void native.cancel({ id }).catch(() => {});

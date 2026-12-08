@@ -49,7 +49,8 @@ final class CarLibrary {
                 if (!account.matches(HeadsetAccount.read(app))) throw new IOException("DN account changed.");
                 if (OfflineStore.forUser(app, account.server.toString(), account.userId).offlineOnly())
                     throw new IOException("The DN library is offline.");
-                try (Response response = HTTP.newCall(request.header("Authorization", "Bearer " + account.token).build()).execute()) {
+                Request authorized = request.header("Authorization", "Bearer " + account.token).build();
+                try (Response response = HTTP.newCall(CloudflareAccess.attach(app, account.server, authorized)).execute()) {
                     if (!response.isSuccessful() || response.body() == null || response.body().source().request(MAX_BYTES + 1))
                         throw new IOException("Could not read the DN library.");
                     return new JSONObject(response.body().string());

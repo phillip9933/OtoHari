@@ -17,7 +17,7 @@
 		active?: boolean;
 		name: string;
 		onopen: (a: Album) => void;
-		onartist: (a: DiscoverArtistRef) => void;
+		onartist: (a: DiscoverArtistRef, list?: readonly DiscoverArtistRef[]) => void;
 		onplay: OnPlay;
 	} = $props();
 	let offset = $state(0),

@@ -51,6 +51,8 @@ export default defineConfig(({ mode }) => ({
 	],
 	resolve: { dedupe: ['svelte'] },
 	base: './',
+	// Some Android devices keep an older system WebView even after a system update.
+	build: { target: ['chrome87', 'edge107', 'firefox104', 'safari16'] },
 	define: {
 		__DN_WEB_PALETTES__: JSON.stringify(webPalettes()),
 		__OTOHARI_PLAY_BUILD__: JSON.stringify(mode === 'play')

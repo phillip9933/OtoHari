@@ -259,7 +259,8 @@
 	}
 	.rail input {
 		position: absolute;
-		inset: 0;
+		top: 0;
+		left: 0;
 		margin: 0;
 		width: 100%;
 		height: 100%;
@@ -282,8 +283,11 @@
 	}
 	.drawing {
 		position: absolute;
-		inset: 0 calc(var(--thumb-size) / 2);
-		display: grid;
+		top: 0;
+		bottom: 0;
+		left: calc(var(--thumb-size) / 2);
+		right: calc(var(--thumb-size) / 2);
+		display: flex;
 		align-items: center;
 		pointer-events: none;
 	}
@@ -309,13 +313,15 @@
 		stroke-width: 4px;
 	}
 	.buffered {
-		stroke: color-mix(in srgb, currentColor 55%, transparent);
+		stroke: currentColor;
+		stroke-opacity: 0.55;
 	}
 	.played {
 		stroke: currentColor;
 	}
 	.unplayed {
-		stroke: color-mix(in srgb, var(--text) 33%, transparent);
+		stroke: var(--text);
+		stroke-opacity: 0.33;
 	}
 	.times {
 		display: flex;
@@ -399,16 +405,30 @@
 	.progress[data-seek-style='fader'] .times {
 		color: color-mix(in srgb, #e0e6e8 var(--fader-opacity), var(--text));
 	}
-	.progress[data-seek-style='fader'] .unplayed {
-		stroke: color-mix(
-			in srgb,
-			#626f76 var(--fader-opacity),
-			color-mix(in srgb, var(--text) 43%, transparent)
-		);
+	@supports (color: color-mix(in srgb, black, white)) {
+		.progress[data-seek-style='fader'] .unplayed {
+			stroke: color-mix(
+				in srgb,
+				#626f76 var(--fader-opacity),
+				color-mix(in srgb, var(--text) 43%, transparent)
+			);
+			stroke-opacity: 1;
+		}
 	}
 	.progress.colored { --control-dial-background: var(--control-face); }
-	.progress.colored .unplayed { stroke: var(--control-face); }
-	.colored .buffered { stroke: color-mix(in srgb, var(--control-indicator) 45%, var(--control-face)); }
+	.progress.colored .unplayed {
+		stroke: var(--control-face);
+		stroke-opacity: 1;
+	}
+	.colored .buffered {
+		stroke: var(--control-indicator);
+		stroke-opacity: 1;
+	}
+	@supports (color: color-mix(in srgb, black, white)) {
+		.colored .buffered {
+			stroke: color-mix(in srgb, var(--control-indicator) 45%, var(--control-face));
+		}
+	}
 	.colored .played {
 		stroke: var(--control-indicator);
 		filter: drop-shadow(0 1px 0 var(--control-face)) drop-shadow(0 -1px 0 var(--control-face));

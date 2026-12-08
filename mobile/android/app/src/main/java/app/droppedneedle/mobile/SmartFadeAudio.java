@@ -129,7 +129,7 @@ final class SmartFadeAudio {
     static final class Edge {
         final long duration, startUs;
         final int windowMs;
-        final float[] rms;
+        final float[] rms, peaks;
         final boolean tail;
         private final double[] energy;
         private final int[] counts;
@@ -142,6 +142,7 @@ final class SmartFadeAudio {
             windowMs = window;
             this.tail = tail;
             rms = new float[window / SmartFadePlan.BIN_MS];
+            peaks = new float[rms.length];
             energy = new double[rms.length];
             counts = new int[rms.length];
         }
@@ -185,6 +186,7 @@ final class SmartFadeAudio {
                     float value = TrackWaveform.sampleValue(data, encoding);
                     if (!Float.isFinite(value)) throw new IOException("Invalid PCM sample.");
                     energy[bin] += (double) value * value;
+                    peaks[bin] = Math.max(peaks[bin], Math.abs(value));
                     counts[bin]++;
                     if (tail) {
                         int sample = Math.max(-32768, Math.min(32767, Math.round(value * 32768)));

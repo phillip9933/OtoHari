@@ -127,6 +127,11 @@ async function connect(page: Page, size = 3025) {
 			});
 		}
 		if (p.startsWith('/library/albums/match/')) return send({ items: [], total: 0 });
+		if (p === '/discover/album-preview') {
+			expect(q.get('artist')).toBe('Ensemble');
+			expect(q.get('album')).toMatch(/^Album \d{5}$/);
+			return send({ tracks: [] });
+		}
 		if (p.includes('/artwork')) return route.fulfill({ status: 404 });
 		if (p.startsWith('/stream/local/')) {
 			streams.push(p.split('/').at(-1)!);
@@ -257,9 +262,11 @@ test('a long scrolling and selecting session mounts a bounded number of track ro
 				e.getBoundingClientRect().height + parseFloat(getComputedStyle(e.parentElement!).rowGap)
 		);
 	await main.evaluate((m, y) => (m.scrollTop = y), firstHeight * 2380);
-	await expect(button(page, 'Play Track 02385')).toBeVisible();
+	const target = button(page, 'Play Track 02385');
+	await target.scrollIntoViewIfNeeded();
+	await expect(target).toBeInViewport({ ratio: 1 });
 	const offset = await main.evaluate((m) => m.scrollTop);
-	await button(page, 'Play Track 02385').click();
+	await target.click();
 	await expect(page.getByRole('region', { name: 'Now playing', exact: true })).toBeVisible();
 	await expect.poll(() => s.streams[0]).toBe('f2385');
 	await button(page, 'Show play queue').click();
@@ -601,7 +608,7 @@ test('a range in the album grid follows collection order across columns', async 
 	await connect(page);
 	await button(page, 'Browse Albums').tap();
 	const grid = index(page);
-	await expect(grid).toHaveAttribute('data-columns', '2');
+	await expect(grid).toHaveAttribute('data-columns', '3');
 	const touch = await touchRange(page);
 	const item = (i: number) => grid.locator('[data-browse-index="' + i + '"] .item');
 	await touch.hold(item(0));

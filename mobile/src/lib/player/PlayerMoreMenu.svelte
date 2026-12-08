@@ -8,6 +8,7 @@
 		Info,
 		Library,
 		ListMusic,
+		ListPlus,
 		Pencil,
 		Radio,
 		SlidersHorizontal,
@@ -37,6 +38,7 @@
 		showEqualizer,
 		visualizing,
 		onvisualizer,
+		onsimilar,
 		onopen,
 		oncredit,
 		onsettings,
@@ -51,6 +53,7 @@
 		showEqualizer: boolean;
 		visualizing: boolean;
 		onvisualizer: () => void;
+		onsimilar?: () => void;
 		onopen: (view: 'sound-mix' | 'signal' | 'details' | 'equalizer') => void;
 		oncredit?: (kind: Credit, control: HTMLElement) => void;
 		onsettings?: () => void;
@@ -69,6 +72,7 @@
 		{#if canSeedSoundMix(track)}<button onclick={() => onopen('sound-mix')}
 				><Radio />{uiText('Track Radio')}</button
 			>{/if}
+		{#if onsimilar}<button onclick={onsimilar}><ListPlus />{uiText('Find similar tracks')}</button>{/if}
 	</div>
 	<details name={group}>
 		<summary><Library />{uiText('Library actions')}<ChevronDown class="disclosure" /></summary>

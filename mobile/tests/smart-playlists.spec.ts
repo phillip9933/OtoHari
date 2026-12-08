@@ -637,7 +637,14 @@ test('a conflicting rename leaves the web edit intact and refreshes the library'
 	expect(writes).toBe(0);
 });
 
-test('save a track filter as a live playlist and edit the same rules after reopening', async ({page}) => {
+test('save and edit a live playlist from a track filter on an older WebView', async ({page}) => {
+	const pageErrors: string[] = [];
+	page.on('pageerror', (error) => pageErrors.push(error.message));
+	await page.addInitScript(() => {
+		Reflect.deleteProperty(Array.prototype, 'at');
+		Reflect.deleteProperty(Crypto.prototype, 'randomUUID');
+		Reflect.deleteProperty(window, 'structuredClone');
+	});
 	await fixture(page);
 	const songs = [
 		{id:'one', title:'Night Sky', artist_name:'Sol', year:1999},
@@ -684,6 +691,7 @@ test('save a track filter as a live playlist and edit the same rules after reope
 	await button(page,'From the track filter').click();
 	await expect(button(page,'Play Night Sky')).toBeVisible();
 	await expect(button(page,'Play Moonrise')).toHaveCount(0);
+	expect(pageErrors).toEqual([]);
 });
 
 test('a rating filter can opt into DN sync from playlist options', async ({page}) => {

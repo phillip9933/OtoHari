@@ -102,7 +102,9 @@ public final class DNPlaylistExportPlugin extends Plugin {
         active = file;
         io.execute(() -> {
             try {
-                file.prepare(http, call.getString("serverUrl"), call.getString("url"), call.getString("token"));
+                String server = call.getString("serverUrl", "");
+                file.prepare(CloudflareAccess.calls(http, getContext(), okhttp3.HttpUrl.parse(server)),
+                        server, call.getString("url"), call.getString("token"));
                 JSObject result = new JSObject();
                 if (file.disposition != null)
                     result.put("contentDisposition", file.disposition);

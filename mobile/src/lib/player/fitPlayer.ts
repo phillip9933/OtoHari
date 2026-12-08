@@ -2,7 +2,8 @@
 export function fitPlayer(frame: HTMLElement, enabled: boolean) {
 	let canvas = frame.firstElementChild as HTMLElement;
 	const player = frame.parentElement;
-	const viewport = frame.closest<HTMLElement>('[data-panel-layer]');
+	// The app viewport is bounded independently of the panel's own content.
+	const viewport = frame.closest('[data-panel-layer]')?.closest('main');
 	const needsGridMeasurements = !CSS.supports('(height: 1cqh) and (container-type: size)');
 	let scale = 1,
 		scheduled = 0;

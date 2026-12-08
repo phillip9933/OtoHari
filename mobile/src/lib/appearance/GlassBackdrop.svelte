@@ -7,7 +7,8 @@
 <style>
 	.glass-cover {
 		position: absolute;
-		inset: -32px;
+		top: -32px;
+		left: -32px;
 		width: calc(100% + 64px);
 		height: calc(100% + 64px);
 		max-width: none;

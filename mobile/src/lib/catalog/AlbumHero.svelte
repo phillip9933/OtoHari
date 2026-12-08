@@ -13,6 +13,7 @@
 		tracks,
 		backLabel = 'Back',
 		onback,
+		onartist,
 		cacheOnly = false,
 		actions,
 		children
@@ -22,14 +23,14 @@
 		tracks: PlayerTrack[];
 		backLabel?: string;
 		onback: () => void;
+		onartist?: () => void;
 		cacheOnly?: boolean;
 		actions?: Snippet;
 		children?: Snippet;
 	} = $props();
 	let tone = $state<{ art: string | undefined; color: string }>();
-	const genres = $derived([...new Set(tracks.flatMap((t) => (t.genre ? [t.genre] : [])))]);
 	const metadata = $derived.by(() => {
-		const info = [...genres.slice(0, 2)];
+		const info: string[] = [];
 		const year = album.year || tracks.find((t) => t.year)?.year;
 		if (year) info.push(String(year));
 		const formats = [...new Set(tracks.map((t) => t.format?.trim().toUpperCase()))];
@@ -109,7 +110,10 @@
 		</div>
 		<div class="credits">
 			<h1>{album.title}</h1>
-			{#if album.artist}<div class="artist">{album.artist}</div>{/if}
+			{#if album.artist}
+				{#if onartist}<button class="artist artist-link" onclick={onartist}>{album.artist}</button>
+				{:else}<div class="artist">{album.artist}</div>{/if}
+			{/if}
 			{#if metadata || cacheOnly}<div class="meta">
 					{metadata}{#if metadata && cacheOnly}
 						·
@@ -221,6 +225,12 @@
 		font-size: clamp(1.05rem, 4.2vw, 1.45rem);
 		margin-top: 0.16rem;
 		overflow-wrap: anywhere;
+	}
+	.artist-link {
+		color: var(--accent);
+		min-height: 44px;
+		max-width: 100%;
+		padding: 0 0.35rem;
 	}
 	.meta {
 		margin-top: 0.3rem;

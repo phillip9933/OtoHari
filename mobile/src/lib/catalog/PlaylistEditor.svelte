@@ -52,13 +52,13 @@
 	let rules = $state<RuleGroup>(
 		untrack(() =>
 			initial
-				? structuredClone($state.snapshot(playlistRules(initial)))
+				? $state.snapshot(playlistRules(initial))
 				: { match: 'all', rules: [] }
 		)
 	);
 	let filterDraft = $state<TrackFilter | undefined>(untrack(() => {
 		const source = fromFilter ?? initial?.trackFilter;
-		return source && structuredClone($state.snapshot(source));
+		return source && $state.snapshot(source);
 	}));
 	let sync = $state(false);
 	let filterPending = $state(false);

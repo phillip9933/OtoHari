@@ -289,6 +289,9 @@
 			focusMain();
 		});
 	}
+	function searchArtist(name: string) {
+		navigate('search', undefined, undefined, name);
+	}
 	function choose(to: Destination) {
 		if (to === 'settings' && panel === 'settings') {
 			fromPlayer = false;
@@ -711,6 +714,7 @@
 								onplay={start}
 								onoffline={offlineSupported ? () => navigate('offline') : undefined}
 								onnavigate={navigate}
+								onsearch={searchArtist}
 							/>{/if}{/key}
 				</div>
 			{:else if panel !== 'settings'}
@@ -768,6 +772,7 @@
 							onback={returnToPlayer}
 							onplay={start}
 							onnavigate={navigate}
+							onsearch={searchArtist}
 						/>
 					</div>{/if}
 			{/if}
@@ -866,7 +871,7 @@
 		display: none;
 	}
 	.pad.base-page:has(:global([data-part='album-page'])) {
-		padding-inline: 0;
+		--page-padding-inline: 0px;
 		padding-top: 0;
 	}
 	.mast.home-mast {
@@ -906,7 +911,8 @@
 		outline: none;
 	}
 	.pad {
-		padding: var(--gap) var(--gap) max(2rem, env(safe-area-inset-bottom));
+		--page-padding-inline: var(--gap);
+		padding: var(--gap) var(--page-padding-inline) max(2rem, env(safe-area-inset-bottom));
 	}
 	.notice {
 		display: flex;

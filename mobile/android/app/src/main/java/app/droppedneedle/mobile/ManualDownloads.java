@@ -308,9 +308,12 @@ final class ManualDownloads {
     private void enrich(Run run, HeadsetAccount owner, OfflineStore store, Call.Factory http) throws Exception {
         JSONArray ids = queue.unrated(run.owner);
         if (ids.length() == 0) return;
-        HttpUrl url = owner.server.newBuilder().addPathSegments("api/v3/ratings/lookup").build();
+        HttpUrl url = owner.server.newBuilder()
+                .encodedPath(owner.server.encodedPath().replaceFirst("/+$", "") + "/api/v3/ratings/lookup").build();
         RequestBody payload = RequestBody.create(MediaType.get("application/json"), new JSONObject().put("track_ids", ids).toString());
-        Call call = http.newCall(new Request.Builder().url(url).header("Authorization", "Bearer " + owner.token).post(payload).build());
+        Request request = new Request.Builder().url(url).header("Authorization", "Bearer " + owner.token)
+                .post(payload).build();
+        Call call = http.newCall(CloudflareAccess.attach(context, owner.server, request));
         call.timeout().timeout(5, TimeUnit.SECONDS);
         try {
             synchronized (this) {
@@ -338,7 +341,7 @@ final class ManualDownloads {
         currentTrack = ManualDownloadQueue.summary(item.track());
         changed();
         try (Response response = DownloadRepresentation.open(store.original(item.id()), owner.token, quality.format, quality.rate, request -> {
-            Call call = http.newCall(request);
+            Call call = http.newCall(CloudflareAccess.attach(context, owner.server, request));
             synchronized (this) {
                 if (run.stopped || store.offlineOnly() || !store.permittedNetwork() || !owner.matches(login.get()))
                     throw new IOException("Download stopped.");

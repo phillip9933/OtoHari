@@ -17,12 +17,14 @@ import org.json.JSONObject;
 final class OfflinePlayHistory {
     static final class Session {
         final String scope, token;
-        final HttpUrl submit;
+        final HttpUrl server, submit;
         final BooleanSupplier online;
         final OfflineStore offline;
         Session(HttpUrl playback, String token, OfflineStore offline, BooleanSupplier connected) {
             submit = playback.newBuilder().removePathSegment(playback.pathSize() - 1)
                     .addPathSegment("scrobble").addPathSegment("submit").build();
+            server = offline != null ? offline.server() : playback.newBuilder()
+                    .encodedPath(playback.encodedPath().replaceFirst("/api/v3/playback$", "/")).build();
             this.offline = offline;
             scope = offline == null ? null : offline.account;
             this.token = token;
@@ -38,6 +40,7 @@ final class OfflinePlayHistory {
             database = new OfflinePlayStore(context, new File(context.getNoBackupFilesDir(), "offline-history.sqlite"));
         return database;
     }
+    private final Context context;
     private final OfflinePlayStore store;
     private final OkHttpClient http;
     private final LongSupplier clock;
@@ -46,11 +49,15 @@ final class OfflinePlayHistory {
     private boolean sending, again, closed;
 
     OfflinePlayHistory(Context context) {
-        this(store(context), new OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+        this(context, store(context), new OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
                 .retryOnConnectionFailure(false).callTimeout(5, TimeUnit.SECONDS).build(),
                 () -> System.currentTimeMillis() / 1000);
     }
     OfflinePlayHistory(OfflinePlayStore store, OkHttpClient http, LongSupplier clock) {
+        this(null, store, http, clock);
+    }
+    private OfflinePlayHistory(Context context, OfflinePlayStore store, OkHttpClient http, LongSupplier clock) {
+        this.context = context;
         this.store = store;
         this.http = http;
         this.clock = clock;
@@ -111,7 +118,8 @@ final class OfflinePlayHistory {
             OfflinePlayStore.Play play = store.claim(current.scope, through, clock.getAsLong());
             if (play == null) return;
             countChanged();
-            if (OfflineScrobble.retryRequired(http, current.submit, current.token, play.body,
+            if (OfflineScrobble.retryRequired(CloudflareAccess.calls(http, context, current.server),
+                    current.submit, current.token, play.body,
                     () -> permitted(current) && !store.discarded(play))) {
                 long now = clock.getAsLong();
                 if (play.started >= now - OfflinePlayStore.MAX_AGE) store.retry(play);

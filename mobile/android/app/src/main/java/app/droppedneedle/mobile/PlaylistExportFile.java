@@ -74,7 +74,7 @@ final class PlaylistExportFile {
     private static IllegalArgumentException invalidAddress() {
         return new IllegalArgumentException("Choose a playlist on the connected DroppedNeedle server.");
     }
-    void prepare(OkHttpClient client, String server, String url, String token) throws IOException {
+    void prepare(Call.Factory client, String server, String url, String token) throws IOException {
         if (token == null || token.isEmpty())
             throw new Failure("Reconnect to DroppedNeedle before exporting.", "HTTP_401");
         Request read = new Request.Builder()

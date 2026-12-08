@@ -68,7 +68,7 @@ public class DNReadPlugin extends Plugin {
             request.method(method, body != null || requiresBody
                 ? RequestBody.create(body == null ? "" : body, body == null ? null : MediaType.get(requestType)) : null);
             if (kind.equals("preview")) request.header("Range", "bytes=0-2097151");
-            Call call = HTTP.newCall(request.build());
+            Call call = HTTP.newCall(CloudflareAccess.attach(getContext(), base, request.build()));
             if (active.putIfAbsent(id, call) != null) throw new IllegalArgumentException();
             call.enqueue(new Callback() {
                 public void onFailure(Call ignored, IOException error) {

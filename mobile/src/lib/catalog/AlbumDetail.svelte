@@ -1,7 +1,8 @@
 <script lang="ts">
+	import { SvelteMap } from 'svelte/reactivity';
 	import { accountTheme } from '../appearance/accountTheme';
 	import { albumFlames } from './albumFlames.svelte';
-	import { albumRatings } from './albumRatings.svelte';
+	import { trackRatings } from './trackRatings.svelte';
 	import TrackFlameLegend from './TrackFlameLegend.svelte';
 	import TrackFlame from './TrackFlame.svelte';
 	import AlbumSamples from './AlbumSamples.svelte';
@@ -10,10 +11,13 @@
 	import InlineChoice from '../controls/InlineChoice.svelte';
 	import WebDetail from './WebDetail.svelte';
 	import { onMount } from 'svelte';
-	import { ArrowDown, ArrowUp, Check, CloudDownload, Filter, Play, Shuffle, Star } from '@lucide/svelte';
+	import { ArrowDown, ArrowUp, Check, CloudDownload, Disc3, Filter, Play, Shuffle, Star } from '@lucide/svelte';
 	import { shuffled } from '../player/shuffle';
 	import { albumCopies, type CopyPicker } from './albumCopies';
-	import type { Session } from '../connection';
+	import { getJson, type Session } from '../connection';
+	import type { components } from '../../../../frontend/src/lib/api/v3/openapi';
+	import AlbumInfo from './AlbumInfo.svelte';
+	import type { LocalArtist } from './LocalArtistDetail.svelte';
 	import type { PlayerTrack } from '../player';
 	import {
 		albumTracks,
@@ -21,6 +25,7 @@
 		editionLabel,
 		editionTracks,
 		errorMessage,
+		path,
 		requestAlbum,
 		type Album,
 		type Edition,
@@ -36,6 +41,7 @@
 	import AlbumHero from './AlbumHero.svelte';
 	import SelectionHost from './SelectionHost.svelte';
 	import TrackList from './TrackList.svelte';
+	import { trackDuration } from './TrackRow.svelte';
 	import { trackChoice } from './librarySelection.svelte';
 	import { detailInventory } from './detailInventory.svelte';
 	import DetailAvailability from './DetailAvailability.svelte';
@@ -48,6 +54,7 @@
 		onplay,
 		onback,
 		oncopy,
+		onartist,
 		onrequests,
 		foreground = true,
 		backLabel = 'Back'
@@ -57,6 +64,7 @@
 		onplay: OnPlay;
 		onback: () => void;
 		oncopy: (album: Album) => void;
+		onartist: (artist: LocalArtist) => void;
 		onrequests: () => void;
 		backLabel?: string;
 		foreground?: boolean;
@@ -94,6 +102,50 @@
 		() => flameMode,
 		() => foreground && !listBusy && (!tracks.length || showEditions)
 	);
+	type Schema = components['schemas'];
+	let notes = $state.raw<Schema['LastFmAlbumEnrichment']>();
+	let resolvedArtist = $state.raw<LocalArtist>();
+	const artistId = $derived(
+		album.artistId ||
+		tracks.find((track) => track.albumArtistId)?.albumArtistId ||
+		tracks.find((track) => track.artistId && track.artist === album.artist)?.artistId
+	);
+	const artistLink = $derived(artistId ? { id: artistId, name: album.artist } : resolvedArtist);
+	const details = $derived(notes?.summary?.trim());
+	const genres = $derived.by(() => {
+		const tags = new SvelteMap<string, string>();
+		for (const value of [...tracks.map((track) => track.genre), ...(notes?.tags?.map((tag) => tag.name) ?? [])]) {
+			const genre = value?.trim();
+			if (genre && !tags.has(genre.toLowerCase())) tags.set(genre.toLowerCase(), genre);
+		}
+		return [...tags.values()];
+	});
+	$effect(() => {
+		const account = session;
+		const group = album.group;
+		const localId = album.localId;
+		const credit = album.artist;
+		const job = new AbortController();
+		const { signal } = job;
+		notes = undefined;
+		resolvedArtist = undefined;
+		if (group)
+			void getJson<Schema['LastFmAlbumEnrichment']>(account, path('/api/v3/albums/{album_id}/lastfm', { album_id: group }), signal)
+				.then((result) => { if (!signal.aborted) notes = result; })
+				.catch(() => {});
+		if (!localId && group && credit) {
+			void (async () => {
+				const info = await getJson<Schema['AlbumBasicInfo']>(account, path('/api/v3/albums/{album_id}/basic', { album_id: group }), signal);
+				const mbid = info.artist_id?.toLowerCase();
+				if (!mbid || signal.aborted) return;
+				const result = await getJson<Schema['ArtistPage']>(account, path('/api/v3/library/artists', {}, { q: info.artist_name || credit, limit: 50 }), signal);
+				if (signal.aborted) return;
+				const artist = result.items.find((row) => row.artist_mbid?.toLowerCase() === mbid);
+				if (artist) resolvedArtist = artist;
+			})().catch(() => {});
+		}
+		return () => job.abort();
+	});
 	let active = true;
 	let read: AbortController | undefined;
 	let copies = $state.raw<CopyPicker>();
@@ -104,7 +156,7 @@
 	const ratingPreference = 'dn.mobile.album.show-ratings';
 	let showRatings = $state(localStorage.getItem(ratingPreference) === 'true');
 	const trackIds = $derived(tracks.map((track) => track.id));
-	const ratingFor = albumRatings(
+	const ratingFor = trackRatings(
 		() => session,
 		() => trackIds,
 		() => showRatings && foreground && !busy && !error,
@@ -284,21 +336,23 @@
 					requestAnimationFrame(() =>
 						document.getElementById(editionId)?.scrollIntoView({ block: 'center' })
 					);
-				}}>{uiText('Browse editions')}</button
+				}}><Disc3 size={18} aria-hidden="true" />{uiText('Browse editions')}</button
 			>{/if}
 	{/if}
 	{#if album.localId}<WebDetail
 			{session}
 			route={'/library/albums/' + encodeURIComponent(album.localId)}
 			label={uiText('Open album in web app')}
+			onopen={close}
 		/>
 	{:else if album.group}<WebDetail
 			{session}
 			route={'/album/' + encodeURIComponent(album.group)}
 			label={uiText('Open album in web app')}
+			onopen={close}
 		/>{/if}
 {/snippet}
-<AlbumHero {session} {album} {tracks} {backLabel} {onback}>
+<AlbumHero {session} {album} {tracks} {backLabel} {onback} onartist={artistLink ? () => { if (artistLink) onartist(artistLink); } : undefined}>
 	{#snippet actions()}
 		<TrackActions
 			bind:this={albumMenu}
@@ -306,6 +360,7 @@
 			tracks={shown}
 			collection={extraActions}
 			label={uiText('Album actions')}
+			albumActions
 			vertical
 		/>
 		{#if tracks.length}
@@ -432,6 +487,7 @@
 				ratingFor={showRatings ? ratingFor : undefined}
 				{onplay}
 				albumSheet
+				albumArtist={album.artist}
 			/>
 		</SelectionHost>
 		{#if !shown.length && device.inventory}<p>
@@ -480,31 +536,37 @@
 			<ol>
 				{#each listed.tracks as t (t)}
 					{@const tier = t.recording_id ? editionFlames.tiers?.[t.recording_id.toLowerCase()] : undefined}
-					<li>
-						<span>{t.disc_number > 1 ? t.disc_number + '.' : ''}{t.position}</span>
+					<li class:with-flames={!!editionFlames.tiers}>
 						{#if editionFlames.tiers}<TrackFlame {tier} />{/if}
-						{t.title}
-						{#if !tracks.some(track => t.recording_id && track.recordingMbid ? track.recordingMbid === t.recording_id : track.title === t.title) && album.artist}
-							<CatalogSample {session} active={foreground} compact song={{ title:t.title, artist:album.artist }} />
-						{/if}
-						{#if !tracks.length && !album.requested && !receipt && !playBuild && t.recording_id}<RequestSong
-								{session}
-								song={{
-									recording_mbid: t.recording_id,
-									track_title: t.title,
-									artist_name: album.artist,
-									album_title: album.title,
-									release_group_mbid: album.group,
-									release_mbid: selected || choices[0]?.release_mbid,
-									duration_seconds: t.length == null ? null : Math.round(t.length / 1000)
-								}}
-							/>{/if}
+						<span class="edition-index">{t.disc_number > 1 ? t.disc_number + '.' : ''}{t.position}</span>
+						<div class="edition-track">
+							<span>{t.title}</span>
+							{#if t.length}<small>{trackDuration(t.length / 1000)}</small>{/if}
+						</div>
+						<div class="edition-actions">
+							{#if !tracks.some(track => t.recording_id && track.recordingMbid ? track.recordingMbid === t.recording_id : track.title === t.title) && album.artist}
+								<CatalogSample {session} active={foreground} compact song={{ title:t.title, artist:album.artist }} />
+							{/if}
+							{#if !tracks.length && !album.requested && !receipt && !playBuild && t.recording_id}<RequestSong
+									{session}
+									song={{
+										recording_mbid: t.recording_id,
+										track_title: t.title,
+										artist_name: album.artist,
+										album_title: album.title,
+										release_group_mbid: album.group,
+										release_mbid: selected || choices[0]?.release_mbid,
+										duration_seconds: t.length == null ? null : Math.round(t.length / 1000)
+									}}
+								/>{/if}
+						</div>
 					</li>{/each}
 			</ol>{/if}
 	{/if}
 	{#if !busy && !error && !tracks.length && !copies && !listBusy && album.artist && !listed?.tracks.length}
 		<AlbumSamples {session} {album} active={foreground}/>
 	{/if}
+	<AlbumInfo title={album.title} {details} {genres} />
 </AlbumHero>
 
 <style>
@@ -571,13 +633,38 @@
 		margin: 0;
 	}
 	li {
-		padding: 0.65rem 0.1rem;
+		display: grid;
+		grid-template-columns: minmax(1.2rem, auto) minmax(0, 1fr) auto;
+		align-items: start;
+		column-gap: 0.5rem;
+		padding-block: 0.52rem;
 		border-bottom: 1px solid var(--line);
 		overflow-wrap: anywhere;
 	}
-	li span {
-		display: inline-block;
-		min-width: 1.7rem;
-		color: var(--album-secondary);
+	li.with-flames {
+		grid-template-columns: 16px minmax(1.2rem, auto) minmax(0, 1fr) auto;
+	}
+	.edition-index,
+	.edition-track small {
+		color: var(--album-secondary, var(--muted));
+		font-size: 0.86rem;
+	}
+	.edition-index,
+	li :global(.flame-slot) {
+		display: grid;
+		place-items: center;
+		block-size: 1.4rem;
+	}
+	.edition-track {
+		display: grid;
+		line-height: 1.4rem;
+	}
+	.edition-track small {
+		font-variant-numeric: tabular-nums;
+	}
+	.edition-actions {
+		display: flex;
+		align-items: center;
+		gap: 0.25rem;
 	}
 </style>

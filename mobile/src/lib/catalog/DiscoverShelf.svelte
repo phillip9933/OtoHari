@@ -15,7 +15,7 @@
 		active?: boolean;
 		shelf: Shelf;
 		onopen: (a: Album) => void;
-		onartist: (a: DiscoverArtistRef) => void;
+		onartist: (a: DiscoverArtistRef, list?: readonly DiscoverArtistRef[]) => void;
 	} = $props();
 </script>
 
@@ -23,7 +23,7 @@
 {#if shelf.albums.length}<Albums {session} {active} albums={shelf.albums} {onopen} />{/if}
 {#each shelf.artists as artist (artist.target?.id || artist.name)}
 	{@const target = artist.target}
-	{#if target}<button class="artist" onclick={() => onartist(target)}
+	{#if target}<button class="artist" onclick={() => onartist(target, shelf.artists.flatMap((item) => item.target ?? []))}
 			><span class="avatar"
 				><Cover {session} path={artist.art} fallback={artist.fallbackArt} seed={target.id} /></span
 			><strong>{artist.name}</strong></button

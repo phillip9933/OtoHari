@@ -316,7 +316,7 @@ public final class DNOfflinePlugin extends Plugin {
                 throw new IllegalArgumentException("Reconnect to DN to download.");
             StreamProfiles.Quality quality = s.downloadQuality();
             try (Response response = DownloadRepresentation.open(s.original(id), token, quality.format, quality.rate,
-                    request -> http.newCall(request).execute())) {
+                    request -> http.newCall(CloudflareAccess.attach(getContext(), s.server(), request)).execute())) {
                 ResponseBody body = originalAudio(response, source);
                 try (OfflineStore.Capture capture = s.begin(track, source == null ? OfflineStore.DOWNLOAD : OfflineStore.AUTOMATIC, source, body.contentLength());
                         InputStream input = body.byteStream()) {

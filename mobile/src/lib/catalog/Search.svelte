@@ -39,9 +39,9 @@
 		term = $bindable('')
 	}: {
 		session: Session;
-		onopen: (a: Album) => void;
+		onopen: (a: Album, list?: readonly Album[]) => void;
 		onplay: OnPlay;
-	onartist: (a: Awaited<ReturnType<typeof search>>['artists'][number]) => void;
+	onartist: (a: Awaited<ReturnType<typeof search>>['artists'][number], list?: Awaited<ReturnType<typeof search>>['artists']) => void;
 		ongenre: (name: string) => void;
 		onplaylist: (p: Playlist) => void;
 		term?: string;
@@ -82,6 +82,7 @@
 		result?.artists.map((a) => ({
 			id: 'artist:' + (a.localId || a.mbid),
 			title: a.name,
+			inLibrary: a.inLibrary,
 			subtitle: [a.disambiguation, a.typeInfo].filter(Boolean).join(' · ') || undefined,
 			artist: a.localId ? { id: a.localId, name: a.name, artist_mbid: a.mbid } : undefined,
 			...artistArtwork(a.mbid, a.localId, a.artMissing)
@@ -486,13 +487,14 @@
 						{session}
 						{...display}
 						category="Artists"
+						showLibraryBadges
 						showArtistDetails
 						items={artistRows}
 						canSelect={(item) => !!item.artist}
 						open={(_, idx) => {
 							if (result) {
 								remember();
-								onartist(result.artists[idx]);
+								onartist(result.artists[idx], result.artists);
 							}
 						}}
 					/>{/if}
@@ -501,6 +503,7 @@
 						{session}
 						{...display}
 						category="Albums"
+						showLibraryBadges
 						albumGallery
 						active={active && !detail}
 						items={albumRows}
@@ -508,7 +511,7 @@
 						open={(item) => {
 							if (item.album) {
 								remember();
-								onopen(item.album);
+								onopen(item.album, result?.albums);
 							}
 						}}
 					/>{/if}

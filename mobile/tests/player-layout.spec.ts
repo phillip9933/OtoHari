@@ -195,13 +195,14 @@ test('signal path shows the library source separately from the observed stream, 
 		signal.locator('section').filter({ has: page.getByRole('heading', { name: 'Output device' }) })
 	).toContainText('Not reported');
 	await signal.getByRole('button', { name: 'Close Signal path' }).click();
-	await page.getByRole('button', { name: 'Show play queue' }).click();
 	expect(plans).toBe(0);
+	await page.getByRole('button', { name: 'More actions', exact: true }).click();
 	await page.getByRole('button', { name: 'Find similar tracks' }).click();
 	const preview = page.getByRole('dialog', { name: 'Similar tracks' });
 	await preview.getByRole('button', { name: 'Add to Up Next · New music' }).click();
 	await expect(preview.getByRole('status')).toContainText('New music');
 	await preview.getByRole('button', { name: 'Close Similar tracks' }).click();
+	await page.getByRole('button', { name: 'Show play queue' }).click();
 	const queue = page.locator('[data-part="play-queue"]');
 	await expect(queue.locator('strong')).toHaveText(['Night Train', 'New music', 'Day Train']);
 	await expect(queue.getByRole('heading')).toHaveText(['Up Next', 'Continue original queue']);
@@ -350,7 +351,7 @@ for (const [surface, palette] of [
 			const checkIcons = async (player: Locator) => {
 				const painted = await player
 					.locator(
-						'.content button:has(.face), .fallback > button, .queue-tools > button:not(.text-button)'
+						'.content button:has(.face), .fallback > button'
 					)
 					.evaluateAll((buttons) =>
 						buttons
@@ -394,12 +395,12 @@ for (const [surface, palette] of [
 			}
 			await checkIcons(live);
 			for (const button of await toolbar.getByRole('button').all()) {
+				await expect(button).toHaveClass(/icon-button/);
 				const target = (await button.boundingBox())!;
 				const icon = (await button.locator('svg').boundingBox())!;
-				const caption = (await button.locator('span').boundingBox())!;
 				expect(Math.min(target.width, target.height)).toBeGreaterThanOrEqual(44);
-				expect(caption.x).toBeGreaterThanOrEqual(icon.x + icon.width);
-				expect(Math.abs(icon.y + icon.height / 2 - caption.y - caption.height / 2)).toBeLessThan(1);
+				expect(Math.abs(icon.x + icon.width / 2 - target.x - target.width / 2)).toBeLessThan(1);
+				expect(Math.abs(icon.y + icon.height / 2 - target.y - target.height / 2)).toBeLessThan(1);
 				expect(target.x + target.width).toBeLessThanOrEqual(320);
 			}
 			const shuffle = toolbar.getByRole('button', { name: 'Shuffle upcoming' });
@@ -672,13 +673,15 @@ test('current track tools rate, favorite and inspect DN audio and save songs whi
 	await page.getByRole('button', { name: 'Close More actions' }).click();
 	await page.getByRole('button', { name: 'Show play queue' }).click();
 	await page.getByRole('button', { name: 'Edit queue' }).click();
+	await page.getByRole('button', { name: 'Queue actions' }).click();
+	await expect(page.getByRole('button', { name: 'Clear upcoming' })).toHaveCount(0);
 	await page.getByRole('button', { name: 'Save queue to playlist' }).click();
 	dialog = page.getByRole('dialog');
 	await dialog.getByRole('button', { name: 'Add 2 tracks' }).click();
 	await expect(dialog.getByText('Added 2 tracks to Road.')).toBeVisible();
 	expect(calls.playlistPosts).toEqual([['t0'], ['t0', 't1']]);
 	await dialog.getByRole('button', { name: 'Done' }).click();
-	await page.getByRole('button', { name: 'Clear upcoming' }).click();
+	await page.getByRole('button', { name: 'Remove Day Train from queue' }).click();
 	await expect(page.locator('[data-part=play-queue] li')).toHaveCount(1);
 	await expect(page.locator('[data-part=play-queue] [aria-current=true]')).toContainText(
 		'Night Train'
@@ -3177,17 +3180,27 @@ test('landscape playback fits the artwork, controls and queue on an older WebVie
 		const sheet = postcss.parse(await response.text());
 		const modernUnit = /\d(?:dvh|cqh|cqw)\b/;
 		sheet.walkAtRules('supports', (rule) => {
-			if (modernUnit.test(rule.params)) rule.remove();
+			if (modernUnit.test(rule.params) || rule.params.includes('color-mix(')) rule.remove();
+			if (rule.params.includes('aspect-ratio')) {
+				if (rule.params.startsWith('not ')) rule.replaceWith(...(rule.nodes ?? []));
+				else rule.remove();
+			}
 		});
 		sheet.walkDecls((decl) => {
-			if (decl.prop === 'container-type' || modernUnit.test(decl.value)) decl.remove();
+			if (
+				['container-type', 'aspect-ratio', 'inset'].includes(decl.prop) ||
+				modernUnit.test(decl.value) ||
+				decl.value.includes('color-mix(')
+			)
+				decl.remove();
 		});
 		await route.fulfill({ response, body: sheet.toString() });
 	});
 	await page.addInitScript(() => {
 		const supports = CSS.supports.bind(CSS);
 		CSS.supports = (property: string, value?: string) => {
-			if (/\d(?:dvh|cqh|cqw)\b/.test(value ?? property)) return false;
+			if (property.includes('aspect-ratio') || /\d(?:dvh|cqh|cqw)\b/.test(value ?? property))
+				return false;
 			return value === undefined ? supports(property) : supports(property, value);
 		};
 	});
@@ -3201,8 +3214,20 @@ test('landscape playback fits the artwork, controls and queue on an older WebVie
 	const pause = player.getByRole('button', { name: 'Pause', exact: true });
 	const queue = player.getByRole('region', { name: 'Queue panel' });
 	await expect(pause).toBeInViewport({ ratio: 1 });
-	await expect(pause.locator('svg')).toBeInViewport({ ratio: 1 });
-	await expect(player.getByRole('slider', { name: 'Playback position' })).toBeInViewport({ ratio: 1 });
+	const pauseGlyph = pause.locator('svg');
+	await expect
+		.poll(async () => (await pauseGlyph.boundingBox())?.height ?? 0)
+		.toBeGreaterThanOrEqual(16);
+	await expect(pauseGlyph).toBeInViewport({ ratio: 1 });
+	const seek = player.getByRole('slider', { name: 'Playback position' });
+	await expect(seek).toBeInViewport({ ratio: 1 });
+	const rail = seek.locator('..').locator('.drawing svg');
+	await expect(rail).toBeInViewport({ ratio: 1 });
+	await expect(rail.locator('.unplayed')).not.toHaveCSS('stroke', 'none');
+	await pause.click();
+	const resume = player.getByRole('button', { name: 'Play', exact: true });
+	await expect(resume).toBeInViewport({ ratio: 1 });
+	await resume.click();
 	await expect(player.getByRole('heading', { name: 'Night Train' })).toBeInViewport({ ratio: 1 });
 	const art = player.locator('[data-section-id=player-artwork] img');
 	await expect(art).toBeInViewport({ ratio: 1 });

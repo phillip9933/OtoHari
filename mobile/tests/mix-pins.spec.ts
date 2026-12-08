@@ -121,7 +121,7 @@ test('a saved artist mix and a station can be pinned, reordered and used after r
 	await expect(page.getByRole('button', { name: 'Unclassified recording Aurora' })).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Owned EP Aurora' })).toHaveCount(0);
 	await page.getByRole('button', { name: 'More artist actions' }).click();
-	await page.getByRole('button', { name: 'Artist profile', exact: true }).click();
+	await page.getByRole('button', { name: 'Search artist catalog' }).click();
 	await chooseOption(page.getByRole('combobox', { name: 'Release type' }), 'eps');
 	await expect(page.getByRole('button', { name: /Northern EP Aurora/ })).toBeVisible();
 	await expect(page.getByRole('button', { name: /First full length Aurora/ })).toHaveCount(0);

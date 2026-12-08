@@ -104,15 +104,16 @@
 		chooseAvailability: (value: Availability) => void;
 		observeDevice: boolean;
 		active: boolean;
-		onopen: (album: Album) => void;
-		onlocal: (artist: { id: string; name: string }) => void;
+		onopen: (album: Album, list?: readonly Album[]) => void;
+		onlocal: (artist: { id: string; name: string }, list?: readonly { id: string; name: string }[]) => void;
 		onplaylist: (p: Playlist) => void;
 		onplay: OnPlay;
 		ondetail: (
 			row: BrowseItem,
 			tracks: PlayerTrack[],
 			offline: boolean,
-			collection?: DeviceCollection
+			collection?: DeviceCollection,
+			neighbors?: readonly BrowseItem[]
 		) => void;
 		onback: () => void;
 	} = $props();
@@ -319,7 +320,12 @@
 				retry++;
 			}
 		};
-		const visibility = () => (visible = !document.hidden);
+		const visibility = () => {
+			const showing = !document.hidden;
+			// Returning from a playlist uses the loaded snapshot. Refresh after a real app resume.
+			if (showing && !visible && !disconnected) playlistsChanged();
+			visible = showing;
+		};
 		window.addEventListener('dn-playlists-updated', playlistsChanged);
 		document.addEventListener('visibilitychange', visibility);
 		window.addEventListener('online', network);
@@ -365,10 +371,6 @@
 				requestAnimationFrame(() => {
 					if (active && visible) void results?.focusItem(id);
 				});
-			}
-			if (!wasActive && lastKey === definition && category === 'Playlists' && !disconnected) {
-				preserveLength = items.length;
-				lastKey = undefined;
 			}
 			wasActive = true;
 			if (lastKey === definition) {
@@ -563,8 +565,8 @@
 			} catch (e) {
 				actionError = errorMessage(e);
 			}
-		} else if (row.album) onopen(row.album);
-		else if (row.artist) onlocal(row.artist);
+		} else if (row.album) onopen(row.album, items.includes(row) ? items.flatMap((item) => item.album ?? []) : undefined);
+		else if (row.artist) onlocal(row.artist, items.includes(row) ? items.flatMap((item) => item.artist ?? []) : undefined);
 		else if (row.playlist) onplaylist(row.playlist);
 		else if (row.smart || row.dnSmart)
 			ondetail(row, [], disconnected, available ? { category: 'Playlists', filters } : undefined);
@@ -649,6 +651,9 @@
 						disconnected,
 						available && (category === 'Albums' || category === 'Playlists')
 							? { category, filters }
+							: undefined,
+						row.localTracks && (category === 'Artists' || category === 'Albums')
+							? items.filter((item) => item.localTracks)
 							: undefined
 					);
 				return;
@@ -822,6 +827,7 @@
 					aria-expanded={panel === 'sort'}
 					onclick={() => toggle('sort')}><ArrowDownUp /></button
 				>
+				{#if category !== 'Genres'}
 				<button
 					aria-label={settings.layout === 'grid'
 						? tr('Switch to list view', 'リスト表示に切り替え')
@@ -830,6 +836,7 @@
 					onclick={layout}
 					>{#if settings.layout === 'grid'}<List />{:else}<Grid2X2 />{/if}</button
 				>
+				{/if}
 				<button
 					aria-label={searchLabel}
 					title={searchLabel}
@@ -898,7 +905,7 @@
 			local={!!available}
 			{localFormats}
 			onplaylist={category === 'Tracks' && appliedFilters.length ? () => {
-				playlistFilter = structuredClone($state.snapshot({ filters, availability }));
+				playlistFilter = $state.snapshot({ filters, availability });
 				smart = 'new';
 			} : undefined}
 			onsave={!filters.smart && category !== 'Genres' && category !== 'Playlists'
@@ -907,7 +914,7 @@
 		/>
 	{:else if panel === 'display'}
 		<div class="control-panel">
-			<CollectionDisplayFields {settings} onchange={preferences} />
+			<CollectionDisplayFields {settings} onchange={preferences} listOnly={category === 'Genres'} />
 			{#if category === 'Genres' && !available}<p class="index-note">
 					{uiText(
 						'The directory lists each track’s primary genre. Opening a genre includes other tracks DN has tagged with it.'

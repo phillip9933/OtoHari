@@ -40,7 +40,7 @@ export function inspectCover(bytes: Uint8Array, type: string, pixelLimit = 20_00
 	return metadata;
 }
 
-export async function coverCrop(file: Blob, pixelLimit = 20_000_000) {
+export async function artworkFrame(file: Blob, pixelLimit = 20_000_000, preserveAspect = false) {
 	if (file.size > 12 * 1024 * 1024) throw new CoverSizeError();
 	const metadata = inspectCover(new Uint8Array(await file.arrayBuffer()), file.type, pixelLimit);
 	const rotated =
@@ -48,10 +48,21 @@ export async function coverCrop(file: Blob, pixelLimit = 20_000_000) {
 	const width = rotated ? metadata.height : metadata.width;
 	const height = rotated ? metadata.width : metadata.height;
 	const side = Math.min(width, height);
+	const cropWidth = preserveAspect ? width : side;
+	const cropHeight = preserveAspect ? height : side;
+	const scale = Math.min(1, (preserveAspect ? 1024 : 512) / Math.max(cropWidth, cropHeight));
 	return {
-		x: Math.floor((width - side) / 2),
-		y: Math.floor((height - side) / 2),
-		side,
-		output: Math.min(side, 512)
+		x: Math.floor((width - cropWidth) / 2),
+		y: Math.floor((height - cropHeight) / 2),
+		width: cropWidth,
+		height: cropHeight,
+		outputWidth: Math.max(1, Math.round(cropWidth * scale)),
+		outputHeight: Math.max(1, Math.round(cropHeight * scale))
 	};
+}
+
+// Keep the square crop used by playlist artwork and layout imports.
+export async function coverCrop(file: Blob, pixelLimit?: number) {
+	const { x, y, width: side, outputWidth: output } = await artworkFrame(file, pixelLimit);
+	return { x, y, side, output };
 }
