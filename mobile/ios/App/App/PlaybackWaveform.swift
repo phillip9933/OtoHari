@@ -75,7 +75,7 @@ final class PlaybackWaveform {
         var measured = false
         while !job.cancelled {
             // Release each decoded buffer before requesting the next one.
-            let keepReading: Bool = autoreleasepool {
+            let keepReading = autoreleasepool { () -> Bool in
                 guard let sample = output.copyNextSampleBuffer() else { return false }
                 guard let format = CMSampleBufferGetFormatDescription(sample),
                       let stream = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee,
@@ -96,10 +96,15 @@ final class PlaybackWaveform {
                 }
                 guard status == noErr else { return true }
                 measured = true
+                let peakCount = Double(peaks.count)
                 for frame in 0..<(bytes.count / channels) {
-                    let bin = max(0, min(peaks.count-1, Int(min(Double(peaks.count), max(0, (offset + Double(frame)/rate) / duration) * Double(peaks.count)))))
+                    let frameTime = offset + Double(frame) / rate
+                    let progress = max(0.0, frameTime / duration)
+                    let scaledBin = min(peakCount, progress * peakCount)
+                    let bin = min(peaks.count - 1, Int(scaledBin))
                     for channel in 0..<channels {
-                        peaks[bin] = max(peaks[bin], abs(Float(bytes[frame*channels+channel])) / 32768)
+                        let amplitude = abs(Float(bytes[frame * channels + channel])) / 32768.0
+                        peaks[bin] = max(peaks[bin], amplitude)
                     }
                 }
                 return true
