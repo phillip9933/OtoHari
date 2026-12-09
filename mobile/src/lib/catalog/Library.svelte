@@ -66,8 +66,8 @@
 		active?: boolean;
 		preview?: boolean;
 		recent?: boolean;
-		onopen: (a: Album) => void;
-		onartist: (a: Artist) => void;
+		onopen: (a: Album, list?: readonly Album[]) => void;
+		onartist: (a: Artist, list?: readonly Artist[]) => void;
 		onplay: OnPlay;
 	} = $props();
 	let sort = $state(''),
@@ -534,7 +534,7 @@
 				subtitle={album.artist}
 				artwork={album.art}
 				coverSeed={album.group || album.localId || album.title}
-				onclick={() => onopen(album)}
+				onclick={() => onopen(album, albums.slice(0, display?.limit))}
 			/>
 		{/each}
 		{#each artists.slice(0, display.limit) as a (a.id)}
@@ -547,7 +547,7 @@
 				artwork={picture.art}
 				fallbackArt={picture.fallbackArt}
 				coverSeed={a.id}
-				onclick={() => onartist(a)}
+				onclick={() => onartist(a, artists)}
 			/>
 		{/each}
 		{#each songs.slice(0, display.limit) as song, index (song.id)}
@@ -578,7 +578,7 @@
 	{#if artists.length}<div class="artists">
 			{#each artists as a (a.id)}<button
 					use:selectable={artistChoice(a)}
-					onclick={() => onartist(a)}
+					onclick={() => onartist(a, artists)}
 					><strong>{a.name}</strong><small
 						>{a.album_count} {a.album_count === 1 ? uiText('album') : uiText('albums')}</small
 					></button

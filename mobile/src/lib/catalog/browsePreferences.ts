@@ -25,7 +25,7 @@ const subscribeDisplay = createSubscriber((update) => {
 		window.removeEventListener('storage', storageChanged);
 	};
 });
-function key(session: Session, category: Category | 'availability' | `search-${SearchScope}`) {
+function key(session: Session, category: Category | 'availability' | 'artist-tracks' | `search-${SearchScope}`) {
 	return storagePrefix + JSON.stringify([session.serverUrl, session.userId, category]);
 }
 export function readAvailability(session: Session): Availability {
@@ -44,6 +44,27 @@ export function saveAvailability(session: Session, value: Availability) {
 		/* Storage can be unavailable in a restricted browser. */
 	}
 }
+export type ArtistTrackView = 'favorites' | 'rated';
+
+export function readArtistTrackView(session: Session): ArtistTrackView {
+	try {
+		if (session.userId && localStorage.getItem(key(session, 'artist-tracks')) === 'rated')
+			return 'rated';
+	} catch {
+		/* Storage can be unavailable in a restricted browser. */
+	}
+	return 'favorites';
+}
+
+export function saveArtistTrackView(session: Session, view: ArtistTrackView) {
+	if (!session.userId) return;
+	try {
+		localStorage.setItem(key(session, 'artist-tracks'), view);
+	} catch {
+		/* The current artist can still show the selected view. */
+	}
+}
+
 function displayOptions(
 	stored: Partial<CollectionDisplay>,
 	defaults: CollectionDisplay
@@ -101,7 +122,7 @@ export function readBrowsePreferences(session: Session, category: Category): Bro
 	subscribeDisplay();
 	const defaults: BrowsePreferences = {
 		layout: category === 'Tracks' || category === 'Genres' ? 'list' : 'grid',
-		columns: category === 'Artists' ? 3 : 2,
+		columns: category === 'Artists' || category === 'Albums' ? 3 : 2,
 		compact: false,
 		sort: defaultSort[category],
 		order: 'asc'
@@ -111,6 +132,7 @@ export function readBrowsePreferences(session: Session, category: Category): Bro
 		const stored = JSON.parse(localStorage.getItem(key(session, category)) || '{}');
 		return {
 			...displayOptions(stored, defaults),
+			...(category === 'Genres' ? { layout: 'list', columns: 1 } : {}),
 			sort: orderChoices[category].some(([s]) => s === stored.sort) ? stored.sort : defaults.sort,
 			order: stored.order === 'desc' ? 'desc' : 'asc'
 		};

@@ -1,3 +1,4 @@
+import { choosePlaylistAction, openPlaylistActions } from './fixtures/playlistActions';
 import { expect, test, type Page } from '@playwright/test';
 import { localSignIn } from './fixtures/localSignIn';
 import { emptyBoardRead } from './fixtures/emptyBoardRead';
@@ -103,10 +104,9 @@ test('missing songs use DN statuses, retry the same bulk press, and request just
 	const { pressKeys, writes } = await openPlaylists(page);
 	await page.getByRole('button', { name: 'Weekend', exact: true }).click();
 	await expect(page.getByText('Songs with no album found: 1')).toBeVisible();
-	const bulk = page.getByRole('button', { name: 'Request missing albums (2)' });
-	await bulk.click();
+	await choosePlaylistAction(page, 'Request missing albums (2)');
 	await expect(page.getByRole('alert')).toBeVisible();
-	await bulk.click();
+	await choosePlaylistAction(page, 'Request missing albums (2)');
 	await expect(page.getByRole('status').filter({ hasText: 'Albums requested: 1' })).toBeVisible();
 	expect(pressKeys).toHaveLength(2);
 	expect(pressKeys[0]).toMatch(/^[a-f0-9-]{36}$/);
@@ -135,7 +135,10 @@ test('an older server keeps unavailable tracks visible without request controls 
 	await page.getByRole('button', { name: 'Weekend', exact: true }).click();
 	expect((await response).status()).toBe(404);
 	await expect(page.getByText('First song', { exact: true })).toBeVisible();
-	await expect(page.getByRole('button', { name: /Request (missing|options)/ })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: /Request options/ })).toHaveCount(0);
+	const actions = await openPlaylistActions(page);
+	await expect(actions.getByRole('button', { name: /Request missing/ })).toHaveCount(0);
+	await actions.getByRole('button', { name: 'Close Playlist actions' }).click();
 	await expect(page.getByRole('alert')).toHaveCount(0);
 	expect(writes).toEqual([]);
 });

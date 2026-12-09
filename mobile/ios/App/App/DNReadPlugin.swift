@@ -7,13 +7,19 @@ import Capacitor
 #endif
 
 enum DNReadKind: String {
-    case artwork, preview, search
-    var limit: Int { self == .preview ? 2 * 1024 * 1024 : 8 * 1024 * 1024 }
+    case artwork, preview, search, auth
+    var limit: Int {
+        switch self {
+        case .auth: return 256 * 1024
+        case .preview: return 2 * 1024 * 1024
+        case .artwork, .search: return 8 * 1024 * 1024
+        }
+    }
     var accept: String {
         switch self {
         case .artwork: return "image/*"
         case .preview: return "audio/*, application/octet-stream"
-        case .search: return "application/json"
+        case .search, .auth: return "application/json"
         }
     }
     func accepts(_ mime: String) -> Bool {
@@ -21,6 +27,7 @@ enum DNReadKind: String {
         case .artwork: return ["image/jpeg", "image/png", "image/webp", "image/avif", "image/gif"].contains(mime)
         case .preview: return mime.hasPrefix("audio/") || ["application/octet-stream", "application/ogg", "application/flac"].contains(mime)
         case .search: return mime == "application/json"
+        case .auth: return mime == "application/json" || (mime.hasPrefix("application/") && mime.hasSuffix("+json"))
         }
     }
 }
@@ -46,7 +53,7 @@ final class DNReadTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendabl
         mime = http.mimeType?.lowercased() ?? ""
         let ok = (200...299).contains(status)
         let warming = kind == .artwork && status == 202
-        readBody = !warming && (ok || mime == "application/json")
+        readBody = !warming && (ok || mime == "application/json" || (kind == .auth && kind.accepts(mime)))
         limit = ok ? kind.limit : 32768
         guard warming || !ok || (status == (kind == .preview ? 206 : 200) && kind.accepts(mime)),
               !readBody || response.expectedContentLength <= Int64(limit) else { completionHandler(.cancel); return }
@@ -60,7 +67,7 @@ final class DNReadTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendabl
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard accepted, error == nil || !readBody else { completion(nil); return }
-        let text = !(200...299).contains(status) || kind == .search
+        let text = !(200...299).contains(status) || kind == .search || kind == .auth
         let data = text ? String(data: buffer, encoding: .utf8) : buffer.base64EncodedString()
         completion((status, mime, readBody ? data : nil))
     }
@@ -80,7 +87,7 @@ public final class DNReadPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func read(_ call: CAPPluginCall) {
         guard let id = UUID(uuidString: call.getString("id") ?? ""), let kind = DNReadKind(rawValue: call.getString("kind") ?? ""),
-              let token = call.getString("token"), !token.isEmpty, token.utf8.allSatisfy({ (33...126).contains($0) }),
+              let token = call.getString("token"), token.utf8.allSatisfy({ (33...126).contains($0) }),
               let base = URLComponents(string: call.getString("server") ?? ""), let host = base.host?.lowercased(),
               let url = URLComponents(string: call.getString("url") ?? ""), let endpoint = url.url,
               ["https", "http"].contains(base.scheme ?? ""),
@@ -96,7 +103,22 @@ public final class DNReadPlugin: CAPPlugin, CAPBridgedPlugin {
               }) else { call.reject("Invalid DroppedNeedle read."); return }
         var request = URLRequest(url: endpoint)
         request.httpShouldHandleCookies = false
-        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        if kind == .auth {
+            let operation = String(url.percentEncodedPath.dropFirst(api.count))
+            guard base.scheme == "https", url.query == nil, token.isEmpty,
+                  ["auth/app-connect/device", "auth/app-connect/token"].contains(operation),
+                  call.getString("method") == "POST",
+                  call.getString("contentType") == "application/x-www-form-urlencoded",
+                  let body = call.getString("body"), !body.isEmpty, body.utf8.count <= 4096 else {
+                call.reject("Invalid DroppedNeedle sign-in request."); return
+            }
+            request.httpMethod = "POST"
+            request.httpBody = Data(body.utf8)
+            request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        } else {
+            guard !token.isEmpty else { call.reject("Invalid DroppedNeedle read."); return }
+            request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        }
         request.setValue(kind.accept, forHTTPHeaderField: "Accept")
         if kind == .preview { request.setValue("bytes=0-2097151", forHTTPHeaderField: "Range") }
         let config = URLSessionConfiguration.ephemeral

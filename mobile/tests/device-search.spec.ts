@@ -150,7 +150,7 @@ test('explicit offline Search finds saved metadata, local playlists, actions and
 	await openSearch(page);
 	await scope(page, 'Playlists').click();
 	await button(page, 'Ámber radio').click();
-	await page.getByRole('heading', { name: 'Ámber radio' }).waitFor();
+	await expect(button(page, 'Play Ámber song 0')).toBeVisible();
 	await page.keyboard.press('Escape');
 	await button(page, 'Library').click();
 	await button(page, 'Browse Playlists').click();

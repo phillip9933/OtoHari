@@ -11,6 +11,11 @@ test('a local artist links credited songs, paginated guest appearances and the D
 	const server = 'https://artist.example/music',
 		artistId = 'guest artist',
 		artistPath = '/library/artists/' + encodeURIComponent(artistId);
+	const mbid = '64b535c0-2ab8-4051-83e7-06856fda2a45';
+	const related = '11111111-1111-4111-a111-111111111111';
+	const bio =
+		'Guest Artist formed in 1994. ' +
+		'Their live arrangements feature piano and an upright bass. '.repeat(5).trimEnd();
 	const release = (id: string, title: string, artist_name: string) => ({
 		id,
 		title,
@@ -57,12 +62,25 @@ test('a local artist links credited songs, paginated guest appearances and the D
 						name: 'Guest Artist',
 						album_count: 1,
 						track_count: 1,
-						artist_mbid: '64b535c0-2ab8-4051-83e7-06856fda2a45',
+						artist_mbid: mbid,
 						favorite
 					}
 				],
 				total: 1
 			});
+		if (path === '/artists/' + mbid)
+			return json({ type: 'Group', country: 'US', tags: ['soul', 'rhythm and blues', 'soul'] });
+		if (path === '/artists/' + mbid + '/extended') return json({ description: bio });
+		if (path === '/artists/' + mbid + '/similar')
+			return json({
+				similar_artists: [
+					{ name: 'Guest Artist', musicbrainz_id: mbid },
+					{ name: 'Kindred Act', musicbrainz_id: related }
+				]
+			});
+		if (path === '/artists/' + related + '/releases')
+			return json({ albums: [{ id: related, title: 'Related Release' }], eps: [], singles: [] });
+		if (path === '/ratings/lookup') return json({ tracks: { encore: 4 } });
 		if (path === artistPath + '/albums') {
 			read.push('albums');
 			return json({ items: [release('solo', 'Solo sessions', 'Guest Artist')], total: 1 });
@@ -92,8 +110,15 @@ test('a local artist links credited songs, paginated guest appearances and the D
 		}
 		if (path === '/library/tracks' && url.searchParams.has('artist_id')) {
 			expect(url.searchParams.get('artist_id')).toBe(artistId);
-			read.push('songs');
 			const second = { ...song, id: 'encore', title: 'Encore', recording_mbid: 'second' };
+			if (url.searchParams.get('favorites') === 'true')
+				return json({ items: [{ ...song, favorite: true }], total: 1 });
+			if (url.searchParams.has('rating')) {
+				expect(url.searchParams.get('rating')).toBe('1');
+				expect(url.searchParams.get('rating_mode')).toBe('at_least');
+				return json({ items: [second], total: 1 });
+			}
+			read.push('songs');
 			const after = url.searchParams.get('after');
 			const sort = url.searchParams.get('sort');
 			if (url.searchParams.get('limit') === '200') {
@@ -112,6 +137,8 @@ test('a local artist links credited songs, paginated guest appearances and the D
 				contentType: 'audio/wav'
 			});
 		if (await emptyBoardRead(route)) return;
+		if (path.startsWith('/artists/') || path.startsWith('/covers/artist/'))
+			return route.fulfill({ status: 404, json: {} });
 		throw Error('Unexpected DN endpoint ' + path);
 	});
 	await page.goto('/');
@@ -153,7 +180,7 @@ test('a local artist links credited songs, paginated guest appearances and the D
 	await expect(page.getByRole('button', { name: 'Pin artist page to Home' })).toHaveCount(0);
 	await artistMenu.click();
 	const sheet = page.getByRole('dialog', { name: 'Artist actions' });
-	await expect(sheet.getByRole('button', { name: 'Artist profile', exact: true })).toBeVisible();
+	await expect(sheet.getByRole('button', { name: 'Search artist catalog', exact: true })).toBeVisible();
 	await sheet.getByRole('button', { name: 'Pin artist page to Home', exact: true }).click();
 	await expect(sheet).toHaveCount(0);
 	await artistMenu.click();
@@ -169,15 +196,47 @@ test('a local artist links credited songs, paginated guest appearances and the D
 	await expect(artistMenu).toBeFocused();
 	const header = page.locator('[data-part=local-artist-detail] [data-detail-header]');
 	await expect(header.getByRole('button', { name: 'Settings', exact: true })).toBeVisible();
-	await expect(header.getByRole('button', { name: /^(Play|Shuffle) all$/ })).toHaveCount(0);
-	expect((await header.boundingBox())!.height).toBeLessThan(125);
-	await artistMenu.click();
-	await expect(sheet.getByRole('button', { name: 'Play all', exact: true })).toBeVisible();
-	await sheet.getByRole('button', { name: 'Shuffle all', exact: true }).click();
+	await expect(header.getByRole('button', { name: /^(Play|Shuffle) all$/ })).toHaveCount(2);
+	const biography = header.getByRole('button', { name: 'Read artist biography' });
+	await expect(biography).toBeVisible();
+	expect((await header.locator('.portrait').boundingBox())!.x).toBeLessThan(
+		(await biography.boundingBox())!.x
+	);
+	await biography.click();
+	const info = page.getByRole('dialog', { name: 'Artist biography' });
+	await expect(info).toHaveClass(/full/);
+	await expect(info.getByText(bio, { exact: true })).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(biography).toBeFocused();
+	const personal = page.getByRole('region', { name: 'Your tracks' });
+	await expect(
+		personal.getByRole('button', { name: 'Play After Hours', exact: true })
+	).toBeVisible();
+	await personal.getByRole('button', { name: 'Rated', exact: true }).click();
+	await expect(personal.getByRole('button', { name: 'Play Encore', exact: true })).toBeVisible();
+	await expect(personal.getByText('After Hours', { exact: true })).toHaveCount(0);
+	const genres = page.getByRole('region', { name: 'Genres', exact: true });
+	await expect(genres.getByRole('listitem')).toHaveText(['soul', 'rhythm and blues']);
+	const relatedArtists = page.getByRole('region', { name: 'Similar artists' });
+	const relatedPortrait = relatedArtists.locator('[data-part=cover]');
+	await expect(relatedPortrait).toHaveCSS('width', '44px');
+	await relatedArtists.getByRole('button', { name: 'Kindred Act' }).click();
+	const online = page.locator('[data-part=artist-detail]');
+	await expect(online.getByText('Related Release', { exact: true })).toBeVisible();
+	await online.getByRole('button', { name: 'Back', exact: true }).click();
+	await expect(personal.getByRole('button', { name: 'Rated' })).toHaveAttribute(
+		'aria-pressed',
+		'true'
+	);
+	expect(
+		await page.locator('main').evaluate((main) => main.scrollWidth <= main.clientWidth + 1)
+	).toBe(true);
+	await header.getByRole('button', { name: 'Shuffle all', exact: true }).click();
 	await verifyPlayback(['Encore', 'After Hours']);
 	expect(playbackPages).toEqual(['album:first', 'album:next', 'random:first', 'random:next']);
-	const view = page.getByLabel('Artist library view');
-	await chooseOption(view, 'appearances');
+	await artistMenu.click();
+	await sheet.getByRole('button', { name: 'Appears on', exact: true }).click();
+	const appearanceHeading = page.getByRole('heading', { name: 'Appears on', exact: true });
 	await page
 		.locator('[data-selectable]:visible')
 		.filter({ hasText: 'Night Duo' })
@@ -198,7 +257,7 @@ test('a local artist links credited songs, paginated guest appearances and the D
 	);
 	expect(dismissed).toBe(true);
 	await expect(page.getByRole('group', { name: 'Selection actions' })).toHaveCount(0);
-	await expect(view).toBeVisible();
+	await expect(appearanceHeading).toBeVisible();
 	await page.getByRole('button', { name: 'Night Cohort Various Artists' }).click();
 	await expect(page.getByRole('heading', { name: 'Night Cohort', exact: true })).toBeVisible();
 	await page
@@ -209,13 +268,14 @@ test('a local artist links credited songs, paginated guest appearances and the D
 	await expect(page.getByText('1 selected', { exact: true })).toBeVisible();
 	await page.keyboard.press('Escape');
 	await page.getByRole('button', { name: 'Back', exact: true }).click();
-	await expect(view).toHaveAttribute('data-value', 'appearances');
+	await expect(appearanceHeading).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Night Duo Night Duo' })).toBeVisible();
-	await chooseOption(view, 'songs');
+	await artistMenu.click();
+	await sheet.getByRole('button', { name: 'All songs', exact: true }).click();
 	await expect(page.getByRole('button', { name: 'Play all', exact: true })).toHaveCount(1);
 	await expect(page.getByRole('button', { name: 'Shuffle all', exact: true })).toHaveCount(1);
 	const sort = page.getByRole('combobox', { name: 'Sort songs' }),
-		titles = page.locator('[data-part=track-list] .row strong');
+		titles = page.locator('[data-part=track-list]:visible .row strong');
 	await chooseOption(sort, 'popularity');
 	await expect(titles).toHaveText(['Encore', 'After Hours']);
 	useLastFm = true;
@@ -228,7 +288,7 @@ test('a local artist links credited songs, paginated guest appearances and the D
 	await page.getByRole('button', { name: 'Play After Hours', exact: true }).click();
 	await expect(page.getByRole('heading', { name: 'After Hours', exact: true })).toBeVisible();
 	await minimizePlayer(page);
-	await expect(view).toHaveAttribute('data-value', 'songs');
+	await expect(page.getByRole('heading', { name: 'All songs', exact: true })).toBeVisible();
 	expect(read).toContain('later appearances');
 	await artistMenu.click();
 	const popup = page.waitForEvent('popup');

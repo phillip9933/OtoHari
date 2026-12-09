@@ -3,7 +3,7 @@ import { silentWav } from './fixtures/silentWav';
 import { localSignIn } from './fixtures/localSignIn';
 import { emptyBoardRead } from './fixtures/emptyBoardRead';
 
-test('a weekly pick saved on Home appears in Later, and Dig further uses the server cursor', async ({
+test('weekly previews and Dig further keep their query parameters on an older WebView', async ({
 	page
 }) => {
 	const server = 'https://dn.example/music';
@@ -30,6 +30,7 @@ test('a weekly pick saved on Home appears in Later, and Dig further uses the ser
 		await route.fulfill({contentType: 'audio/wav', body: silentWav(1)});
 	});
 	await page.addInitScript((server) => {
+		Reflect.deleteProperty(URLSearchParams.prototype, 'size');
 		for (const [board, section] of [
 			['home', 'discover-weekly_set'],
 			['discover', 'discover-later']
@@ -155,8 +156,12 @@ test('a weekly pick saved on Home appears in Later, and Dig further uses the ser
 	await page.getByRole('button', { name: 'Browse This week' }).click();
 	await expect(page.getByRole('paragraph').filter({ hasText: 'Next set' })).toContainText('2027');
 	const june = page.locator('[data-preview-item]:visible').filter({has: page.getByText('June rain', {exact: true})});
+	await expect(june.locator('[data-part=album-library-badge]')).toHaveCount(0);
 	expect(albumLookups).toBe(0);
-	await june.getByRole('button', {name: 'Preview album'}).click();
+	const preview = june.getByRole('button', { name: 'Preview', exact: true });
+	await expect(preview).toHaveText('Preview');
+	await expect(preview.locator('svg.lucide-headphones')).toBeVisible();
+	await preview.click();
 	await expect(june.getByLabel('Album sample')).toHaveAttribute('src', clipUrl);
 	await expect.poll(() => clipReads).toBeGreaterThan(0);
 	await page.getByLabel('Actions · June rain').click();
@@ -167,7 +172,9 @@ test('a weekly pick saved on Home appears in Later, and Dig further uses the ser
 	await page.getByLabel('Actions · Blue morning').click();
 	expect(sampleReads).toBe(0);
 	const blue = page.locator('[data-preview-item]').filter({has: page.getByText('Blue morning', {exact: true})});
-	await blue.getByRole('button', { name: 'Preview album' }).click();
+	await expect(blue.locator('[data-part=cover] [data-part=album-library-badge]')).toBeVisible();
+	await expect(blue.getByRole('button', { name: /^Blue morning/ })).toHaveAccessibleDescription('In your library');
+	await blue.getByRole('button', { name: 'Preview', exact: true }).click();
 	await expect(blue.getByRole('button', {name:'Play sample',exact:true})).toBeVisible();
 	expect(sampleReads).toBe(1);
 	await page.getByLabel('Actions · Blue morning').click();

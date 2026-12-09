@@ -59,6 +59,7 @@
 		launcherShortcuts,
 		clearIPhonePlaylistShortcuts,
 		pendingShortcut,
+		setPlayerScreenOn,
 		takeSharedSong,
 		takePlaylistShortcut,
 		takePlayerNotification
@@ -117,6 +118,16 @@
 	const surface = $derived<PlayerSurface>(
 		!related && (panel === 'player' || panel === 'queue') ? panel : 'base'
 	);
+	const keepPlayerScreenOn = $derived(
+		!loading && !!session && surface === 'player' && $interfacePreferences.keepScreenOn
+	);
+	$effect(() => {
+		if (!keepPlayerScreenOn || !Capacitor.isNativePlatform()) return;
+		void setPlayerScreenOn(true).catch(() => {});
+		return () => {
+			void setPlayerScreenOn(false).catch(() => {});
+		};
+	});
 	$effect(() => watchAccountTheme(session));
 	const followArtwork = $derived($artworkColorScope === 'app' || $artworkColorScope === 'player');
 	const glassApp = $derived($artworkColorScope === 'frosted-app');
@@ -280,6 +291,9 @@
 			issue = '';
 			focusMain();
 		});
+	}
+	function searchArtist(name: string) {
+		navigate('search', undefined, undefined, name);
 	}
 	function choose(to: Destination) {
 		if (to === 'settings' && panel === 'settings') {
@@ -718,6 +732,7 @@
 								onplay={start}
 								onoffline={offlineSupported ? () => navigate('offline') : undefined}
 								onnavigate={navigate}
+								onsearch={searchArtist}
 							/>{/if}{/key}
 				</div>
 			{:else if panel !== 'settings'}
@@ -775,6 +790,7 @@
 							onback={returnToPlayer}
 							onplay={start}
 							onnavigate={navigate}
+							onsearch={searchArtist}
 						/>
 					</div>{/if}
 			{/if}
@@ -805,7 +821,7 @@
 		position: relative;
 		isolation: isolate;
 		overflow: clip;
-		height: 100dvh;
+		height: var(--app-viewport-height);
 		display: flex;
 		flex-direction: column;
 		max-width: 52rem;
@@ -873,7 +889,7 @@
 		display: none;
 	}
 	.pad.base-page:has(:global([data-part='album-page'])) {
-		padding-inline: 0;
+		--page-padding-inline: 0px;
 		padding-top: 0;
 	}
 	.mast.home-mast {
@@ -913,7 +929,8 @@
 		outline: none;
 	}
 	.pad {
-		padding: var(--gap) var(--gap) max(2rem, env(safe-area-inset-bottom));
+		--page-padding-inline: var(--gap);
+		padding: var(--gap) var(--page-padding-inline) max(2rem, env(safe-area-inset-bottom));
 	}
 	.notice {
 		display: flex;

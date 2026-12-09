@@ -2,6 +2,7 @@ import { minimizePlayer } from './fixtures/minimizePlayer';
 import { chooseOption } from './fixtures/inlineChoice';
 import { expect, test, type CDPSession, type Page } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
+import postcss from 'postcss';
 import { emptyBoardRead } from './fixtures/emptyBoardRead';
 import { silentWav } from './fixtures/silentWav';
 import { seedOfflineMusic } from './fixtures/offlineMusic';
@@ -439,6 +440,34 @@ test('an existing blur preference carries over and all three materials paint the
 	await expect(page.locator('html')).toHaveAttribute('data-navigation', 'floating');
 });
 
+test('Glass and Blur keep readable button and panel backgrounds without color-mix', async ({ page }) => {
+	await page.route('**/assets/*.css', async (route) => {
+		const response = await route.fetch();
+		const css = postcss.parse(await response.text());
+		css.walkAtRules('supports', (rule) => {
+			if (rule.params.includes('color-mix(')) rule.remove();
+		});
+		css.walkDecls((decl) => {
+			if (decl.value.includes('color-mix('))
+				decl.value = decl.value.replaceAll('color-mix(', 'unsupported-color(');
+		});
+		await route.fulfill({ response, body: css.toString() });
+	});
+	await connect(page);
+	await settings(page, 'Button style and transitions');
+	const control = page.getByRole('button', { name: 'Restore style defaults' });
+	const panel = page.locator('#interface-motion');
+	const controlColor = await control.evaluate((el) => getComputedStyle(el).backgroundColor);
+	const panelColor = await panel.evaluate((el) => getComputedStyle(el).backgroundColor);
+	expect(controlColor).not.toBe('rgba(0, 0, 0, 0)');
+	expect(panelColor).not.toBe('rgba(0, 0, 0, 0)');
+	for (const material of ['Glass', 'Blur']) {
+		await page.getByRole('button', { name: material, exact: true }).click();
+		await expect(control).toHaveCSS('background-color', controlColor);
+		await expect(panel).toHaveCSS('background-color', panelColor);
+	}
+});
+
 test('the Home header opens Settings at the right and direct dock shortcuts open their Library category', async ({
 	page
 }) => {
@@ -722,7 +751,7 @@ for (const example of [
 		expected: 2,
 		limit: 2000
 	},
-	{ name: 'matching rhythmic edges', tail: 0, head: 0, album: false, pulse: 5, expected: 2.1 },
+	{ name: 'loud intros and endings with matching tempos', tail: 0, head: 0, album: false, pulse: 5, expected: 0 },
 	{ name: 'different rhythmic tempos', tail: 0, head: 0, album: false, pulse: 7, expected: 0 },
 	{ name: 'two loud edges', tail: 0, head: 0, album: false, expected: 0 },
 	{ name: 'consecutive album tracks', tail: 1.4, head: 1, album: true, expected: 0 }
@@ -778,6 +807,7 @@ for (const example of [
 		const overlap = samples.filter((s) => s.two);
 		if (example.expected) {
 			expect(6 - overlap[0].time).toBeCloseTo(example.expected, 0);
+			expect(Math.max(...overlap.map((sample) => sample.left + sample.right))).toBeLessThanOrEqual(1.001);
 			expect(
 				overlap.some(
 					(s) => s.left > 0.2 && s.left < 0.9 && s.right > 0.2 && s.right < 0.9 && s.nextTime > 0

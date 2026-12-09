@@ -1,6 +1,7 @@
 <script lang="ts">
-	import { Disc3 } from '@lucide/svelte';
+	import { Disc3, Library } from '@lucide/svelte';
 	import type { Session } from '../connection';
+	import { tr } from '../i18n';
 	import { observeCover, recentCover } from './coverRequests';
 
 	let {
@@ -9,6 +10,9 @@
 		fallback,
 		seed,
 		cacheOnly = false,
+		override,
+		contain = false,
+		libraryBadge = false,
 		onimage
 	}: {
 		session: Session;
@@ -16,6 +20,9 @@
 		fallback?: string;
 		seed: string;
 		cacheOnly?: boolean;
+		override?: string;
+		contain?: boolean;
+		libraryBadge?: boolean;
 		onimage?: (image: HTMLImageElement) => void;
 	} = $props();
 	let element: HTMLSpanElement;
@@ -32,7 +39,7 @@
 		let unsubscribe: (() => void) | undefined;
 		let stopFallback: (() => void) | undefined;
 		source = recentCover(account, src, local) || recentCover(account, alternate, local);
-		if (!src) return;
+		if (!src || override) return;
 		const observer = new IntersectionObserver(
 			(entries) => {
 				if (!entries.some((e) => e.isIntersecting)) return;
@@ -66,13 +73,15 @@
 
 <span
 	class="cover"
+	class:contain
+	class:with-library-badge={libraryBadge}
 	data-part="cover"
 	bind:this={element}
 	style:--cover-hue={hue}
 	aria-hidden="true"
 >
-	{#if source}<img
-			src={source}
+	{#if override || source}<img
+			src={override || source}
 			alt=""
 			onload={onimage
 				? (e) => {
@@ -81,6 +90,14 @@
 				: undefined}
 			onerror={() => (source = '')}
 		/>{:else}<Disc3 size="42%" strokeWidth={1.1} />{/if}
+	{#if libraryBadge}
+		<span
+			class="library-badge"
+			data-part="album-library-badge"
+			title={tr('In your library', 'ライブラリにあります')}
+			><Library size={13} aria-hidden="true" /></span
+		>
+	{/if}
 </span>
 
 <style>
@@ -97,6 +114,27 @@
 			oklch(28% 0.07 var(--cover-hue))
 		);
 		color: color-mix(in srgb, white 50%, transparent);
+	}
+	.with-library-badge {
+		position: relative;
+	}
+	.library-badge {
+		position: absolute;
+		inset-block-start: 0.2rem;
+		inset-inline-end: 0.2rem;
+		display: grid;
+		place-items: center;
+		width: 1.4rem;
+		height: 1.4rem;
+		border: 1px solid var(--line);
+		border-radius: 50%;
+		background: var(--surface);
+		box-shadow: 0 1px 4px #0006;
+		color: var(--accent);
+	}
+	.contain img {
+		object-fit: contain;
+		background: var(--surface);
 	}
 	img {
 		display: block;

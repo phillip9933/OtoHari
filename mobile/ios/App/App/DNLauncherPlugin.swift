@@ -5,8 +5,16 @@ import UIKit
 @objc(DNLauncherPlugin)
 public final class DNLauncherPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "DNLauncherPlugin", jsName = "DNLauncher"
-    public let pluginMethods: [CAPPluginMethod] = ["pinPlaylist", "playlistPinned", "takePlaylist", "clearShortcuts", "takeSharedSong"].map {
+    public let pluginMethods: [CAPPluginMethod] = ["pinPlaylist", "playlistPinned", "takePlaylist", "clearShortcuts", "takeSharedSong", "setPlayerScreenOn"].map {
         CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise)
+    }
+
+    @objc func setPlayerScreenOn(_ call: CAPPluginCall) {
+        let enabled = call.getBool("enabled") ?? false
+        DispatchQueue.main.async {
+            UIApplication.shared.isIdleTimerDisabled = enabled
+            call.resolve()
+        }
     }
 
     @objc func takeSharedSong(_ call: CAPPluginCall) {

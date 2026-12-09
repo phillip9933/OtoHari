@@ -1,4 +1,10 @@
 {
+	"Artist tags": "Tags de l’artiste",
+	"Band": "Groupe",
+	"Read more": "Lire la suite",
+	"Show less": "Afficher moins",
+	"See all": "Tout afficher",
+	"Top albums": "Albums populaires",
 	"Album flames use ListenBrainz counts. This setting also applies on DN web.": "Les flammes des albums utilisent les statistiques de ListenBrainz. Ce réglage s’applique aussi à DN sur le Web.",
 	"Popular track flames": "Flammes de popularité",
 	"Album standouts": "Titres phares de l’album",
@@ -172,6 +178,7 @@
 	"Jellyfin password": "Mot de passe Jellyfin",
 	"Jellyfin username": "Nom d’utilisateur Jellyfin",
 	"Keep download": "Conserver le téléchargement",
+	"Keep screen on": "Garder l’écran allumé",
 	"Label": "Libellé",
 	"Language": "Langue",
 	"Last played": "Dernière écoute",
@@ -652,5 +659,12 @@
 	"This playlist changed. Reopen it before saving your edits.": "Cette playlist a changé. Rouvrez-la avant d’enregistrer.",
 	"Save as smart playlist": "Enregistrer comme playlist intelligente",
 	"Sync with DroppedNeedle": "Synchroniser avec DroppedNeedle",
-	"Keep on this device": "Conserver sur cet appareil"
+	"Keep on this device": "Conserver sur cet appareil",
+	"Import from DN profile": "Importer depuis le profil DN",
+	"DN profile theme": "Thème du profil DN",
+	"Importing theme…": "Importation du thème…",
+	"Your DN profile has no custom styling OtoHari can import.": "Votre profil DN ne contient aucun style personnalisé qu’OtoHari peut importer.",
+	"Choose a theme in your DN profile first.": "Choisissez d’abord un thème dans votre profil DN.",
+	"Could not import your DN theme.": "Impossible d’importer votre thème DN.",
+	"Choose artists or albums to make a fresh mix of songs from your DN library.": "Choisissez des artistes ou des albums pour créer un nouveau mix à partir de votre bibliothèque DN."
 }

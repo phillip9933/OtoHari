@@ -247,6 +247,7 @@
 						subtitle={album.artist}
 						artwork={album.art}
 						coverSeed={album.group || album.localId || album.title}
+						libraryBadge={pick.inLibrary}
 						detail={[status, pick.reason].filter(Boolean).join(' · ')}
 						onclick={album.group || album.localId
 							? () => {

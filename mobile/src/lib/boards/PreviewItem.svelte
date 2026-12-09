@@ -4,6 +4,8 @@
 	import { useLibrarySelection, type LibraryChoice } from '../catalog/librarySelection.svelte';
 	import PlaylistCover from '../catalog/PlaylistCover.svelte';
 	import Cover from '../catalog/Cover.svelte';
+	import { tr } from '../i18n';
+	const libraryDescription = $props.id();
 	import type { Session } from '../connection';
 
 	const selectable = useLibrarySelection();
@@ -16,6 +18,7 @@
 		artwork,
 		fallbackArt,
 		coverSeed,
+		libraryBadge = false,
 		playlistId,
 		cacheOnly = false,
 		onclick,
@@ -34,6 +37,7 @@
 		artwork?: string;
 		fallbackArt?: string;
 		coverSeed?: string;
+		libraryBadge?: boolean;
 		playlistId?: string;
 		cacheOnly?: boolean;
 		onclick?: () => void;
@@ -59,6 +63,7 @@
 					path={artwork}
 					fallback={fallbackArt}
 					seed={coverSeed}
+					{libraryBadge}
 				/>{/if}</span
 		>{/if}
 	<span class="text"
@@ -68,11 +73,17 @@
 	>
 {/snippet}
 <div {@attach observe} class="item" class:actions={!!actions} data-preview-item>
+	{#if libraryBadge}
+		<span class="sr-only" id={libraryDescription}
+			>{tr('In your library', 'ライブラリにあります')}</span
+		>
+	{/if}
 	{#if onclick}<button
 			use:selectable={choice}
 			class="body"
 			data-part={part}
 			aria-label={label}
+			aria-describedby={libraryBadge ? libraryDescription : undefined}
 			{onclick}
 			{disabled}>{@render content()}</button
 		>

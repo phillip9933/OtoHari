@@ -3,12 +3,30 @@ import { DnError, getJson, mutateJson, postJson, type Session } from '../connect
 import { path, type RequestItem } from './catalog';
 
 type Schema = components['schemas'];
-export type Viewer = Pick<Schema['ProfileResponse'], 'id' | 'role'>;
+export type Viewer = Pick<Schema['ProfileResponse'], 'id' | 'role'> & {
+	canReviewOtherSearches?: boolean;
+};
 export type Download = Schema['DownloadTaskResponse'];
 export type Action = { label: string; effect: string; run: () => Promise<string> };
 
-export function requestViewer(session: Session) {
-	return getJson<Viewer>(session, path('/api/v3/me'));
+export async function requestViewer(session: Session) {
+	const { id, role } = await getJson<Viewer>(session, path('/api/v3/me'));
+	const viewer: Viewer = { id, role };
+	if (role !== 'admin') return viewer;
+	try {
+		const { version } = await getJson<Schema['VersionInfo']>(session, path('/api/v3/version'));
+		const release = /^v?(\d+)\.(\d+)\.\d+(?:\+[\w.-]+)?$/.exec(version);
+		// DN 3.4 lets admins get and pick another listener's parked search.
+		viewer.canReviewOtherSearches =
+			!!release && (+release[1] > 3 || (+release[1] === 3 && +release[2] >= 4));
+	} catch {
+		// Keep owner review available on servers that cannot report their version.
+	}
+	return viewer;
+}
+
+export function canReviewSearch(viewer: Viewer | null, owner?: string | null) {
+	return !!viewer?.id && (viewer.id === owner || viewer.canReviewOtherSearches === true);
 }
 
 export function approvals(session: Session, signal?: AbortSignal) {
@@ -47,13 +65,35 @@ function taskPage(
 	session: Session,
 	page: number,
 	signal: AbortSignal,
-	status?: Download['status']
+	status?: Download['status'],
+	releaseGroup?: string
 ) {
 	return getJson<Schema['DownloadListResponse']>(
 		session,
-		path('/api/v3/downloads/tasks', {}, { page, page_size: status ? 100 : 30, status }),
+		path('/api/v3/downloads/tasks', {}, {
+			page,
+			page_size: status || releaseGroup ? 100 : 30,
+			status,
+			release_group_mbid: releaseGroup
+		}),
 		signal
 	);
+}
+
+export async function requestDownload(session: Session, request: RequestItem, signal: AbortSignal) {
+	const group =
+		request.request_kind === 'album' ? request.musicbrainz_id : request.track_release_group_mbid;
+	if (!request.task_id || !group) return;
+	const seen = new Set<string>();
+	for (let page = 1; ; page++) {
+		signal.throwIfAborted();
+		const response = await taskPage(session, page, signal, undefined, group);
+		const task = response.items.find((item) => item.id === request.task_id);
+		if (task) return task;
+		const before = seen.size;
+		for (const item of response.items) seen.add(item.id);
+		if (response.items.length < response.page_size || seen.size === before) return;
+	}
 }
 
 export async function downloadPage(session: Session, page: number, signal: AbortSignal) {

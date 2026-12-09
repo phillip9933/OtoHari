@@ -421,14 +421,23 @@ export async function usePassword(
 }
 
 export interface LoginMethods {
+	device_authorization?: boolean;
 	local: boolean;
 	jellyfin: boolean;
 	oidc: boolean;
 	plex: boolean;
 }
-export async function loginMethods(address: string, allowHttp = false): Promise<LoginMethods> {
+export async function loginMethods(
+	address: string,
+	allowHttp = false,
+	clientId?: string
+): Promise<LoginMethods> {
 	const server = connectionAddress(address, allowHttp);
-	const methods = await request<LoginMethods>(server, '/api/v3/auth/providers');
+	const endpoint = '/api/v3/auth/providers';
+	const methods = await request<LoginMethods>(
+		server,
+		clientId ? endpoint + '?' + new URLSearchParams({ client_id: clientId }) : endpoint
+	);
 	if (typeof methods?.local !== 'boolean' || typeof methods.oidc !== 'boolean')
 		throw new Error('Enter the address of a DroppedNeedle v3 server.');
 	return methods;

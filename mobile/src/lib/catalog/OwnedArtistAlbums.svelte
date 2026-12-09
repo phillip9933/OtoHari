@@ -19,7 +19,7 @@
 		session: Session;
 		artistId: string;
 		artistMbid?: string | null;
-		kind: 'album' | 'ep' | 'single' | 'other' | 'unknown';
+		kind: 'album' | 'ep' | 'single' | 'compilation' | 'other' | 'unknown';
 		active: boolean;
 		onopen: (a: Album) => void;
 	} = $props();
@@ -50,7 +50,7 @@
 						account,
 						path('/api/v3/artists/{artist_mbid}/owned-releases', { artist_mbid: mbid }),
 						job.signal
-					)
+					).catch(() => undefined)
 				: undefined;
 			if (job.signal.aborted) return;
 			const types = new Map(metadata?.items.map((r) => [r.id.toLowerCase(), r]));
@@ -59,6 +59,7 @@
 				album: [],
 				ep: [],
 				single: [],
+				compilation: [],
 				other: [],
 				unknown: []
 			};
@@ -78,13 +79,16 @@
 					const type = types.get(album.release_group_mbid?.toLowerCase() ?? ''),
 						primary = type?.primary_type?.toLowerCase();
 					const section =
-						album.is_compilation || type?.secondary_types.length
-							? 'other'
-							: !primary
-								? 'unknown'
-								: ['album', 'ep', 'single'].includes(primary)
-									? primary
-									: 'other';
+						album.is_compilation ||
+						type?.secondary_types.some((value) => value.toLowerCase() === 'compilation')
+							? 'compilation'
+							: type?.secondary_types.length
+								? 'other'
+								: !primary
+									? 'unknown'
+									: ['album', 'ep', 'single'].includes(primary)
+										? primary
+										: 'other';
 					result[section].push(localAlbum(album));
 				}
 				groups = Object.fromEntries(Object.entries(result).map(([k, v]) => [k, [...v]]));

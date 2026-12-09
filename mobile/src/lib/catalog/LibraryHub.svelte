@@ -1,15 +1,18 @@
 <script lang="ts">
 	import { tr, uiText, uiFormat } from '../i18n';
 	import { tick, untrack } from 'svelte';
+	import DetailSwipe from './DetailSwipe.svelte';
+	import type { SwipeDirection } from '../player/swipeTracks';
 	import {
 		ChevronLeft,
 		ChevronRight,
 		ListMusic,
+		ListVideo,
 		UsersRound,
 		Disc3,
 		Music2,
 		Tags,
-		PanelsTopLeft,
+		AudioLines,
 		ListFilter,
 		History,
 		CalendarPlus,
@@ -31,9 +34,11 @@
 	} from './libraryBrowse';
 	import LibraryBrowser from './LibraryBrowser.svelte';
 	import LibraryGroup from './LibraryGroup.svelte';
-	import LibraryAvailability from './LibraryAvailability.svelte';
+	import MixBuilder from './MixBuilder.svelte';
+	import SavedQueues from '../player/SavedQueues.svelte';
+	import { catalogSource } from './catalogSource.svelte';
+	import { availableTracks, type Availability } from '../offline/library';
 	import { readAvailability, saveAvailability } from './browsePreferences';
-	import type { Availability } from '../offline/library';
 	let {
 		session,
 		active,
@@ -48,9 +53,9 @@
 	}: {
 		session: Session;
 		active: boolean;
-		onopen: (a: Album) => void;
+		onopen: (album: Album, list?: readonly Album[]) => void;
 		onartist: (a: DiscoverArtistRef) => void;
-		onlocal: (a: { id: string; name: string }) => void;
+		onlocal: (artist: { id: string; name: string }, list?: readonly { id: string; name: string }[]) => void;
 		onplaylist: (p: Playlist) => void;
 		ongenre: (s: string) => void;
 		onplay: OnPlay;
@@ -87,21 +92,27 @@
 		board = $state<BoardView>(),
 		root: HTMLElement;
 	let shortcut = $state<Section>();
-	let shortcuts = $state<Section[]>([]);
+	let shortcuts = $state<Section[]>([]),
+		owner = $state('');
+	const source = catalogSource(() => session, () => active && !current, () => false);
+	const downloaded = $derived(source.inventory ? availableTracks(source.inventory) : undefined);
 	let recapTrigger = $state<HTMLButtonElement>();
 	$effect(() => {
 		if (current || !active) return;
 		const account = session;
 		let live = true;
+		owner = '';
 		shortcuts = [];
 		void accountId(account)
 			.then((user) => {
-				if (live)
+				if (live) {
+					owner = user;
 					shortcuts = loadLayout(account.serverUrl, user, 'library').filter(
 						(s) =>
 							!s.hidden &&
 							(s.filter || s.id === 'library-recently-added' || s.id === 'library-recently-played')
 					);
+				}
 			})
 			.catch(() => {
 				/* The category directory also works without a resolved account. */
@@ -115,6 +126,7 @@
 		tracks: PlayerTrack[];
 		offline: boolean;
 		collection?: DeviceCollection;
+		neighbors?: readonly BrowseItem[];
 	} | null>(null);
 	let savedScroll = 0,
 		detailScroll = 0;
@@ -164,16 +176,33 @@
 		item: BrowseItem,
 		tracks: PlayerTrack[],
 		offline: boolean,
-		collection?: DeviceCollection
+		collection?: DeviceCollection,
+		neighbors?: readonly BrowseItem[]
 	) {
 		detailScroll = root.closest('main')?.scrollTop ?? 0;
-		detail = { item, tracks, offline, collection };
+		detail = { item, tracks, offline, collection, neighbors };
 		scroll(0);
 	}
+	function prepareDetailSwipe(direction: SwipeDirection) {
+		const entry = detail;
+		if (!entry?.neighbors || document.querySelector('dialog[open]')) return;
+		const index = entry.neighbors.findIndex((row) => row.id === entry.item.id);
+		if (index < 0) return;
+		const item = entry.neighbors[index + (direction === 'next' ? 1 : -1)];
+		const tracks = item?.localTracks;
+		if (!tracks) return;
+		return () => {
+			if (!active || detail !== entry || document.querySelector('dialog[open]')) return false;
+			detail = { ...entry, item, tracks };
+			scroll(0);
+			return true;
+		};
+	}
+
 </script>
 
 <div bind:this={root} hidden={!!recapTrigger}>
-	{#if current === 'sections'}
+	{#if current === 'sections' && shortcut}
 		<BoardView
 			onrootback={leave}
 			initialSection={shortcut}
@@ -187,9 +216,8 @@
 			{onplaylist}
 			{ongenre}
 			{onplay}
-			{onoffline}
 		/>
-	{:else if current}
+	{:else if current && current !== 'sections'}
 		<div hidden={!!detail}>
 			{#key current}<LibraryBrowser
 					bind:this={browser}
@@ -213,31 +241,25 @@
 					aria-label={tr('Back to ' + current, uiText(current) + 'に戻る')}
 					onclick={goBack}><ChevronLeft size={18} />{uiText(current)}</button
 				>{/if}
-			<LibraryGroup
-				onback={goBack}
-				backLabel={tr('Back to ' + current, uiText(current) + 'に戻る')}
-				bind:this={group}
-				source={browser?.getDeviceSource()}
-				initialAvailability={availability}
-				collection={detail.collection}
-				{session}
-				{active}
-				{onplay}
-				item={detail.item}
-				tracks={detail.tracks}
-				offline={detail.offline}
-			/>
+			<DetailSwipe prepare={active && detail.neighbors && detail.neighbors.length > 1 ? prepareDetailSwipe : undefined}>
+				{#key detail.item.id}<LibraryGroup
+					onback={goBack}
+					backLabel={tr('Back to ' + current, uiText(current) + 'に戻る')}
+					bind:this={group}
+					source={browser?.getDeviceSource()}
+					initialAvailability={availability}
+					collection={detail.collection}
+					{session}
+					{active}
+					{onplay}
+					item={detail.item}
+					tracks={detail.tracks}
+					offline={detail.offline}
+				/>{/key}
+			</DetailSwipe>
 		{/if}
 	{:else}
-		<div class="index-heading">
-			<h1>{uiText('Library')}</h1>
-			<button
-				class="icon-button"
-				aria-label={tr('Show shelf view', 'シェルフ表示に切り替え')}
-				title={tr('Show shelf view', 'シェルフ表示に切り替え')}
-				onclick={() => enter('sections')}><PanelsTopLeft size={20} /></button
-			>
-		</div>
+		<h1>{uiText('Library')}</h1>
 		<nav class="index" aria-label={uiText('Library categories')}>
 			{#each categories as cat (cat)}
 				{@const Icon = icons[cat]}
@@ -251,11 +273,28 @@
 			{/each}
 		</nav>
 		<div class="secondary-links">
+			{#if owner && source.ready}
+				<MixBuilder {session} {owner} {onplay} offline={source.useDevice} available={downloaded}>
+					{#snippet trigger(open)}
+						<button onclick={open}><AudioLines size={20} aria-hidden="true" />
+							{tr('Mix Builder', 'ミックスを作る')}<ChevronRight size={16} />
+						</button>
+					{/snippet}
+				</MixBuilder>
+			{/if}
+			{#key session}
+				<SavedQueues {session}>
+					{#snippet trigger(open)}
+						<button onclick={open}><ListVideo size={20} aria-hidden="true" />
+							{tr('Saved queues', '保存済みキュー')}<ChevronRight size={16} />
+						</button>
+					{/snippet}
+				</SavedQueues>
+			{/key}
 			{#if onoffline}
 				<button onclick={onoffline}
 					><Download size={20} />{uiText('Offline music')}<ChevronRight size={16} /></button
 				>
-				<LibraryAvailability inline value={availability} onchange={chooseAvailability} />
 			{/if}
 			<button onclick={(event) => openRecaps(event.currentTarget)}
 				><CalendarDays size={20} aria-hidden="true" />{uiText('Your Year')}<ChevronRight
@@ -295,12 +334,6 @@
 {/if}
 
 <style>
-	.index-heading {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 0.5rem;
-	}
 	.index,
 	.secondary-links {
 		display: grid;

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { uiText, tr } from '../i18n';
+	import { tick } from 'svelte';
 
 	import InlineChoice from '../controls/InlineChoice.svelte';
 
@@ -18,6 +19,8 @@
 	import { loadNearEnd } from './browseViewport';
 	import SelectionHost from './SelectionHost.svelte';
 	import Albums from './Albums.svelte';
+	import ArtistOverview from './ArtistOverview.svelte';
+	import { artistProfile } from './artistProfile.svelte';
 
 	let {
 		session,
@@ -37,6 +40,18 @@
 		active?: boolean;
 	} = $props();
 	let view = $state<'releases' | 'albums' | 'songs'>('releases');
+	let filters: HTMLDivElement;
+	async function showTopAlbums() {
+		view = 'albums';
+		await tick();
+		filters?.querySelector<HTMLButtonElement>('[role="combobox"]')?.focus();
+	}
+	const profile = artistProfile(() => ({
+		session,
+		mbid: artist.localOnly ? undefined : artist.id,
+		disambiguation: artist.disambiguation,
+		typeInfo: artist.typeInfo
+	}));
 	let releaseType = $state<ReleaseType>('all');
 	let pageRequest: AbortController | undefined;
 	let refresh = $state(0),
@@ -154,11 +169,17 @@
 	}
 </script>
 
+{#snippet artistOverview()}
+	<ArtistOverview name={artist.name} identity={profile.identity} biography={profile.biography} />
+{/snippet}
+
 <section data-part="artist-detail">
 	<ArtistHeader
 		{session}
 		name={artist.name}
-		localId={artist.localOnly ? artist.id : undefined}
+		subtitle={profile.biography ? undefined : profile.identity}
+		overview={profile.biography ? artistOverview : undefined}
+		localId={artist.localOnly ? artist.id : artist.localId}
 		mbid={artist.localOnly ? undefined : artist.id}
 		backLabel="Back"
 		{onback}
@@ -179,11 +200,27 @@
 				>{/if}
 		{/snippet}
 	</ArtistHeader>
+	{#if profile.tags.length}
+		<ul class="artist-tags" aria-label={tr('Artist tags', 'アーティストのタグ')}>
+			{#each profile.tags.slice(0, 3) as tag (tag)}<li>{tag}</li>{/each}
+		</ul>
+	{/if}
 	{#if followError}<p role="alert">{followError}</p>
 		{#if !status}<button class="secondary" onclick={() => followRefresh++}
 				>{uiText('Reload follow status')}</button
 			>{/if}{/if}
-	<div class="artist-filters">
+	{#if !artist.localOnly && view === 'releases'}
+		<ArtistChart
+			{session}
+			{artist}
+			{active}
+			{onopen}
+			{onplay}
+			view="albums"
+			onviewall={showTopAlbums}
+		/>
+	{/if}
+	<div class="artist-filters" bind:this={filters}>
 		{#if !artist.localOnly}<InlineChoice selected={view} label={uiText('Artist view')}
 				><select bind:value={view}
 					><option value="releases">{uiText('Releases')}</option><option value="albums"
@@ -243,6 +280,24 @@
 </section>
 
 <style>
+	.artist-tags {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.35rem;
+		list-style: none;
+		padding: 0;
+		margin: 0.8rem 0 1rem;
+		color: var(--muted);
+	}
+	.artist-tags li {
+		max-width: 100%;
+		overflow-wrap: anywhere;
+		padding: 0.12rem 0.55rem;
+		border: 1px solid var(--line);
+		border-radius: 1rem;
+		background: var(--surface);
+		font-size: 0.8rem;
+	}
 	.artist-filters {
 		display: flex;
 		align-items: center;

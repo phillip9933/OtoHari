@@ -2,8 +2,24 @@
 	import { uiText } from '../i18n';
 	import { onDestroy, type Snippet } from 'svelte';
 	import { saveOfflineTracks, offlineSupported, offlineInventory } from '../offline/media';
-	import { Ellipsis, EllipsisVertical } from '@lucide/svelte';
-	import { player, placementMessage, type PlayerTrack, type QueuePlacement } from '../player';
+	import {
+		CloudDownload,
+		Ellipsis,
+		EllipsisVertical,
+		Heart,
+		ListEnd,
+		ListPlus,
+		ListStart,
+		ListVideo,
+		Radio,
+		X
+	} from '@lucide/svelte';
+	import {
+		player,
+		placementMessage,
+			type PlayerTrack,
+		type QueuePlacement
+	} from '../player';
 	import { tr } from '../i18n';
 	import type { Session } from '../connection';
 	import { errorMessage } from './catalog';
@@ -21,6 +37,7 @@
 		tracks,
 		label,
 		vertical = false,
+		albumActions = false,
 		localOnly = false,
 		deviceAvailable,
 		collection,
@@ -30,6 +47,7 @@
 		tracks: PlayerTrack[];
 		label: string;
 		vertical?: boolean;
+		albumActions?: boolean;
 		collection?: Snippet<[() => void]>;
 		localOnly?: boolean;
 		deviceAvailable?: boolean;
@@ -120,6 +138,7 @@
 	class:icon-button={!vertical}
 	class:bare-dots={vertical}
 	aria-label={label}
+	aria-haspopup="dialog"
 	title={label}
 	onclick={() => {
 		menu = 'actions';
@@ -128,8 +147,15 @@
 	>{#if vertical}<EllipsisVertical size={18} />{:else}<Ellipsis size={18} />{/if}</button
 >
 {#if !menu}<span class="sr-only" role="status">{message}</span>{/if}
+{#snippet favoriteAction(active: boolean)}
+	<Heart size={18} fill={active ? 'currentColor' : 'none'} aria-hidden="true" />
+	{uiText(active ? 'Remove from favorites' : 'Add to favorites')}
+{/snippet}
+{#snippet actionIcon(Icon: typeof Radio)}
+	{#if albumActions}<Icon size={18} aria-hidden="true" />{/if}
+{/snippet}
 {#snippet actions()}
-	<div class="choices">
+	<div class="choices" class:album-choices={albumActions}>
 		{#if !busy}{@render collection?.(() => (menu = null))}{/if}
 		{#if !collection && tracks.length === 1}<HomePinButton
 				{session}
@@ -138,20 +164,24 @@
 				ondone={() => (menu = null)}
 			/>{/if}
 		{#if !localOnly && !collection && tracks.length === 1 && canSeedSoundMix(tracks[0])}
-			<button disabled={busy} onclick={() => (menu = 'mix')}>{uiText('Track Radio')}</button>
+			<button disabled={busy} onclick={() => (menu = 'mix')}
+				>{@render actionIcon(Radio)}{uiText('Track Radio')}</button
+			>
 		{/if}
 		{#if tracks.length}<button disabled={busy} onclick={() => enqueue('next')}
-				>{uiText('Play next')}</button
+				>{@render actionIcon(ListStart)}{uiText('Play next')}</button
 			>
 			<button disabled={busy} onclick={() => enqueue('upNext')}
-				>{tr('Add to Up Next', '次の再生リストに追加')}</button
+					>{@render actionIcon(ListVideo)}{tr('Add to Up Next', '次の再生リストに追加')}</button
+				>
+			<button disabled={busy} onclick={() => enqueue('end')}
+				>{@render actionIcon(ListEnd)}{uiText('Add to queue')}</button
 			>
-			<button disabled={busy} onclick={() => enqueue('end')}>{uiText('Add to queue')}</button>
 			{#if !localOnly}<button disabled={busy} onclick={() => (menu = 'playlist')}
-					>{uiText('Add to playlist')}</button
+					>{@render actionIcon(ListPlus)}{uiText('Add to playlist')}</button
 				>{/if}
 			{#if offlineSupported && !localOnly}<button disabled={busy} onclick={() => download()}
-					>{uiText('Save offline')}</button
+					>{@render actionIcon(CloudDownload)}{uiText('Save offline')}</button
 				>{/if}
 			{#if !collection && onDevice && tracks.length === 1}
 				<TrackTools
@@ -168,26 +198,40 @@
 					id={tracks[0].id}
 					value={saved ?? favorite}
 					onchange={(v) => (saved = v)}
+					face={albumActions ? favoriteAction : undefined}
 				/>{/if}{/if}
 		{#if downloadRequest}<button
 				onclick={() => {
 					downloadRequest?.abort();
 					menu = null;
 					message = '';
-				}}>{uiText('Cancel saving')}</button
+				}}>{@render actionIcon(X)}{uiText('Cancel saving')}</button
 			>
-		{:else}<button disabled={busy} onclick={() => (menu = null)}>{uiText('Close')}</button>{/if}
+		{:else if !albumActions}<button disabled={busy} onclick={() => (menu = null)}
+				>{uiText('Close')}</button
+			>{/if}
 	</div>
 	{#if error}<p role="alert">{error}</p>{:else if message}<p role="status">{message}</p>{/if}
 {/snippet}
+{#snippet closeFooter()}
+	<button class="secondary" disabled={busy} onclick={() => (menu = null)}>{uiText('Close')}</button>
+{/snippet}
 {#if menu === 'actions'}
 	{#if collection}
-		<PlayerSheet title={label} onclose={() => (menu = null)} {busy}>
+		<PlayerSheet
+			title={label}
+			onclose={() => (menu = null)}
+			closeInFooter={albumActions}
+			closeLabel={albumActions ? uiText('Close') : undefined}
+			{busy}
+		>
 			{@render actions()}
 		</PlayerSheet>
 	{:else}
 		<PlaylistDialog
 			title={tracks.length === 1 ? tracks[0].title : label}
+			dismissOnBackdrop={albumActions}
+			footer={albumActions ? closeFooter : undefined}
 			onclose={() => (menu = null)}
 			{busy}
 		>
@@ -227,5 +271,27 @@
 		justify-content: flex-start;
 		min-height: 44px;
 		text-align: left;
+	}
+	.album-choices > :is(button, :global(a)) {
+		display: flex;
+		align-items: center;
+		justify-content: flex-start;
+		gap: 0.65rem;
+		margin: 0;
+		padding: 0.4rem 0.3rem;
+		border: 0;
+		border-radius: var(--radius);
+		background: transparent;
+		box-shadow: none;
+		font-weight: 500;
+	}
+	.album-choices > :global(a svg) {
+		order: -1;
+	}
+	.album-choices > :global(button svg),
+	.album-choices > :global(a svg) {
+		flex: none;
+		width: 18px;
+		height: 18px;
 	}
 </style>

@@ -1,3 +1,4 @@
+import { choosePlaylistAction, openPlaylistActions } from './fixtures/playlistActions';
 import { chooseOption } from './fixtures/inlineChoice';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { emptyBoardRead } from './fixtures/emptyBoardRead';
@@ -136,6 +137,53 @@ async function queue(page: Page) {
 	return page.locator('[data-part=play-queue]');
 }
 
+test('a regular playlist opened from a Home pin keeps its actions inside a narrow phone', async ({
+	page
+}) => {
+	await connect(page);
+	await page.setViewportSize({ width: 320, height: 650 });
+	await button(page, 'Browse Playlists').click();
+	await button(page, playlist.name).click();
+	await choosePlaylistAction(page, 'Pin to Home');
+	await button(page, 'Home').click();
+	const pins = page.getByRole('region', { name: 'Pinned to Home' });
+	await pins.getByRole('button', { name: /On repeat/ }).click();
+	await expect(page.getByRole('heading', { name: playlist.name })).toBeVisible();
+	const main = page.locator('main');
+	async function expectActionsToFit(names: string[]) {
+		for (const name of names) {
+			const action = button(page, name);
+			await expect(action).toBeVisible();
+			const bounds = (await action.boundingBox())!;
+			expect(bounds.x).toBeGreaterThanOrEqual(0);
+			expect(bounds.x + bounds.width).toBeLessThanOrEqual(320);
+		}
+		expect(await main.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+	}
+	await expectActionsToFit(['Play playlist', 'Shuffle playlist', 'More playlist actions']);
+	const row = page.getByRole('group', { name: 'Playlist controls' });
+	await expect(row.getByRole('button')).toHaveText(['Play', 'Shuffle', '']);
+	const boxes = await row.getByRole('button').evaluateAll((elements) =>
+		elements.map((element) => element.getBoundingClientRect().y + element.clientHeight / 2)
+	);
+	expect(Math.max(...boxes) - Math.min(...boxes)).toBeLessThan(2);
+	await expect(button(page, 'Export playlist')).toHaveCount(0);
+	const more = await openPlaylistActions(page);
+	for (const name of ['Unpin from Home', 'Export playlist', 'Edit playlist', 'Rename', 'Share playlist', 'Delete playlist'])
+		await expect(more.getByRole('button', { name, exact: true })).toBeVisible();
+	await more.getByRole('button', { name: 'Edit playlist', exact: true }).click();
+	await expect(page.getByText('Editing the full playlist order.')).toBeVisible();
+	await choosePlaylistAction(page, 'Done editing');
+	const scroll = await main.evaluate((el) => {
+		el.scrollTo(el.scrollWidth, el.scrollHeight);
+		return { left: el.scrollLeft, top: el.scrollTop };
+	});
+	expect(scroll.left).toBe(0);
+	expect(scroll.top).toBeGreaterThan(0);
+	await button(page, 'Back to Home').click();
+	await expect(pins).toBeVisible();
+});
+
 test('a fresh shuffle from the playlist, its menu or a selection survives closing the app and keeps repeated entries', async ({
 	context
 }) => {
@@ -170,6 +218,14 @@ test('a fresh shuffle from the playlist, its menu or a selection survives closin
 	}
 });
 
+async function selectOfflineAvailability(page: Page) {
+	await button(page, 'Collection filters').click();
+	await button(page, 'Add rule').click();
+	await chooseOption(page.getByLabel('Field', { exact: true }), 'availability');
+	await chooseOption(page.getByLabel('Availability', { exact: true }), 'offline');
+	await button(page, 'Apply').click();
+}
+
 test('shuffling the offline copy after closing the app keeps only available entries, including repeats', async ({
 	page,
 	context
@@ -179,6 +235,9 @@ test('shuffling the offline copy after closing the app keeps only available entr
 	await button(page, 'Browse Playlists').click();
 	await button(page, playlist.name).click();
 	await expect(button(page, 'Play playlist')).toBeVisible();
+	await button(page, 'Back to playlists').click();
+	await selectOfflineAvailability(page);
+	await expect(button(page, playlist.name)).toBeVisible();
 	await page.close();
 	let previous: string[] = [];
 	for (const source of ['library', 'library', 'search']) {
@@ -186,10 +245,6 @@ test('shuffling the offline copy after closing the app keeps only available entr
 		const state = await connect(app);
 		state.block();
 		if (source === 'library') {
-			await chooseOption(
-				app.getByRole('combobox', { name: 'Availability', exact: true }),
-				'offline'
-			);
 			await button(app, 'Browse Playlists').click();
 			await button(app, playlist.name).click();
 			await button(app, 'Shuffle all').click();
@@ -276,7 +331,8 @@ test('an album puts playback beside its artwork, keeps extra actions in More and
 	await button(page, album.title).click();
 	const hero = page.locator('[data-part=album-detail]');
 	await expect(hero.getByRole('heading', { name: album.title })).toBeVisible();
-	await expect(hero.getByText('Rock · 2022 · Hi-Res Lossless')).toBeVisible();
+	await expect(hero.getByText('2022 · Hi-Res Lossless', { exact: true })).toBeVisible();
+	await expect(page.locator('.album-genres li')).toHaveText(['Rock']);
 	const settings = hero.getByRole('button', { name: 'Settings', exact: true });
 	await expect(page.locator('.mast')).toBeHidden();
 	await settings.click();
@@ -307,11 +363,32 @@ test('an album puts playback beside its artwork, keeps extra actions in More and
 		nodes.map((n) => n.getBoundingClientRect().top)
 	);
 	expect(Math.max(...boxes) - Math.min(...boxes)).toBeLessThan(2);
-	await button(page, 'Album actions').click();
-	const menu = page.getByRole('dialog');
-	await expect(menu.getByRole('button', { name: 'Pin album to Home' })).toBeVisible();
-	await expect(menu.getByRole('button', { name: 'Add to playlist' })).toBeVisible();
-	await menu.getByRole('button', { name: 'Close', exact: true }).click();
+	const albumActions = button(page, 'Album actions');
+	await albumActions.click();
+	const menu = page.getByRole('dialog', { name: 'Album actions' });
+	await expect(menu.getByRole('button', { name: 'Pin album to Home' }).locator('svg')).toBeVisible();
+	for (const name of ['Play next', 'Add to queue', 'Add to playlist', 'Save offline'])
+		await expect(menu.getByRole('button', { name, exact: true }).locator('svg')).toBeVisible();
+	await expect(menu.getByRole('link', { name: 'Open album in web app' }).locator('svg')).toBeVisible();
+	await expect(menu.getByRole('button', { name: 'Close', exact: true })).toHaveCount(1);
+	await menu.locator('footer').getByRole('button', { name: 'Close', exact: true }).click();
+	await expect(menu).toHaveCount(0);
+	await expect(albumActions).toBeFocused();
+
+	await albumActions.click();
+	await menu.getByRole('heading', { name: 'Album actions' }).click();
+	await expect(menu).toBeVisible();
+	await page.touchscreen.tap(160, 25);
+	await expect(menu).toHaveCount(0);
+	await expect(albumActions).toBeFocused();
+
+	const trackActions = button(page, 'More options for Dawn');
+	await trackActions.click();
+	const trackMenu = page.getByRole('dialog', { name: 'Dawn' });
+	await expect(trackMenu.getByRole('button', { name: 'Play next' }).locator('svg')).toBeVisible();
+	await expect(trackMenu.locator('footer').getByRole('button', { name: 'Close' })).toBeVisible();
+	await page.touchscreen.tap(6, 25);
+	await expect(trackMenu).toHaveCount(0);
 	const list = page.locator('[data-album-sheet=true]');
 	await expect(list.locator('[data-part=album-disc]')).toHaveCount(2);
 	await expect(list.locator('[data-part=album-disc]').first()).toContainText('2:00');
@@ -338,6 +415,54 @@ test('the album Download action saves every disc even when the current track fil
 	await dialog.getByRole('button', { name: 'Close', exact: true }).click();
 	await expect(button(page, 'Album downloaded')).toBeDisabled();
 	await expect(page.locator('[data-album-sheet=true] .row')).toHaveCount(4);
+});
+
+test('optional album ratings appear inline and update when a rating is edited', async ({
+	page
+}) => {
+	await connect(page);
+	let dawnRating = 4;
+	const requests: string[][] = [];
+	await page.route(server + '/api/v3/ratings/lookup', (route) => {
+		const { track_ids } = route.request().postDataJSON();
+		requests.push(track_ids);
+		return route.fulfill({
+			json: { artists: {}, albums: {}, tracks: dawnRating ? { 'file-0': dawnRating } : {} }
+		});
+	});
+	await page.route(server + '/api/v3/ratings/track/file-0', (route) => {
+		dawnRating = route.request().postDataJSON().rating;
+		return route.fulfill({ json: { rating: dawnRating, item_id: 'file-0', kind: 'track' } });
+	});
+	await button(page, 'Browse Albums').click();
+	await button(page, album.title).click();
+	const toggle = button(page, 'Show track ratings');
+	await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+	await expect(button(page, 'Play Dawn')).not.toHaveAccessibleDescription(/stars/);
+	expect(requests).toHaveLength(0);
+
+	await toggle.click();
+	await expect(button(page, 'Play Dawn')).toHaveAccessibleDescription(/4 out of 5 stars/);
+	await expect(button(page, 'Play Night')).toHaveAccessibleDescription(/Unrated/);
+	expect(await page.locator('main:visible').evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+	expect(requests).toEqual([songs.map((track) => track.id)]);
+	await button(page, 'More options for Dawn').click();
+	const rate = button(page, 'Rate 4 stars');
+	await expect(rate).toHaveAttribute('aria-pressed', 'true');
+	await rate.click();
+	await expect.poll(() => dawnRating).toBe(0);
+	await page.keyboard.press('Escape');
+	await expect(button(page, 'Play Dawn')).toHaveAccessibleDescription(/Unrated/);
+
+	await page.reload();
+	await localSignIn(page, server);
+	await button(page, 'Library').click();
+	await button(page, 'Browse Albums').click();
+	await button(page, album.title).click();
+	await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+	await expect(button(page, 'Play Dawn')).toHaveAccessibleDescription(/Unrated/);
+	await toggle.click();
+	await expect(button(page, 'Play Dawn')).not.toHaveAccessibleDescription(/Unrated/);
 });
 
 test('album details label every source, update without rereading DN and play only the selected matches', async ({
@@ -414,7 +539,7 @@ test('playlist filtering keeps duplicate occurrences, their playable positions a
 	await button(page, 'Select loaded').click();
 	await expect(page.getByText('3 selected')).toBeVisible();
 	await button(page, 'Cancel selection').click();
-	await button(page, 'Edit playlist').click();
+	await choosePlaylistAction(page, 'Edit playlist');
 	await expect(rows).toHaveCount(5);
 	const grip = button(page, 'Reorder Dawn, position 5');
 	await grip.click();
@@ -423,7 +548,7 @@ test('playlist filtering keeps duplicate occurrences, their playable positions a
 	await move.getByRole('button', { name: 'Move track' }).click();
 	await expect(rows.nth(1)).toHaveAttribute('data-entry', 'e4');
 	expect(state.edits).toEqual([{ track_id: 'e4', new_position: 1 }]);
-	await button(page, 'Done editing').click();
+	await choosePlaylistAction(page, 'Done editing');
 	await expect(availability(page)).toHaveAttribute('data-value', 'offline');
 	await expect(rows).toHaveCount(3);
 	await rows.nth(1).getByRole('button', { name: 'Play Dawn', exact: true }).click();
@@ -442,7 +567,8 @@ test('a device-filtered category carries its source into album and known playlis
 	await expect(page.getByText('4 playable tracks in DN · 3 available offline')).toBeVisible();
 	await button(page, 'Back to playlists').click();
 	await button(page, 'Back to Library').click();
-	await chooseOption(page.getByRole('combobox', { name: 'Availability', exact: true }), 'offline');
+	await button(page, 'Browse Albums').click();
+	await selectOfflineAvailability(page);
 	await seedOfflineMusic(page, server, 'listener', false, [
 		{
 			origin: 'downloaded',
@@ -456,7 +582,6 @@ test('a device-filtered category carries its source into album and known playlis
 		}
 	]);
 	state.block();
-	await button(page, 'Browse Albums').click();
 	await button(page, 'Basement tape').click();
 	await expect(
 		page.getByText('1 track available on this device. Full library count unknown.')
@@ -605,7 +730,8 @@ test('album flames use DN listener counts and follow mobile and web appearance c
 					title: t.title,
 					album_id: album.id,
 					album_title: album.title,
-					artist_name: t.artist,
+					artist_name: i === 3 ? 'Guest Artist' : t.artist,
+					duration_seconds: 238 + i,
 					disc_number: 1,
 					track_number: i + 1,
 					recording_mbid: ids[i].toUpperCase()
@@ -627,6 +753,9 @@ test('album flames use DN listener counts and follow mobile and web appearance c
 			}
 		});
 	});
+	await page.route('**/api/v3/ratings/lookup', (route) =>
+		route.fulfill({ json: { artists: {}, albums: {}, tracks: { [songs[0].id]: 4, [songs[1].id]: 5, [songs[2].id]: 1 } } })
+	);
 	await button(page, 'Browse Albums').click();
 	await button(page, album.title).click();
 	const list = page.locator('[data-album-sheet=true]');
@@ -638,6 +767,11 @@ test('album flames use DN listener counts and follow mobile and web appearance c
 	mode = 'all';
 	await refresh();
 	await expect(flames).toHaveCount(2);
+	const standout = list.locator('[data-popularity=album_standout] svg');
+	const widelyPlayed = list.locator('[data-popularity=widely_played] svg');
+	await expect(standout).toHaveAttribute('fill', 'none');
+	await expect(widelyPlayed).toHaveAttribute('fill', 'currentColor');
+	await expect(widelyPlayed).toHaveCSS('color', await standout.evaluate((icon) => getComputedStyle(icon).color));
 	expect(reads).toEqual([ids]);
 	await expect(list.getByRole('button', { name: 'Play Dawn' })).toHaveAccessibleDescription(
 		/Album standout/
@@ -645,6 +779,33 @@ test('album flames use DN listener counts and follow mobile and web appearance c
 	await expect(list.getByRole('button', { name: 'Play Noon' })).toHaveAccessibleDescription(
 		/Widely played/
 	);
+	await button(page, 'Show track ratings').click();
+	const rated = list.getByRole('button', { name: 'Play Dawn', exact: true });
+	await expect(rated).toHaveAccessibleDescription(/4 out of 5 stars/);
+	await expect(rated.locator('.rating svg')).toHaveCount(4);
+	await expect(rated.locator('.rating > span:not(.sr-only)')).toHaveCount(0);
+	await expect(list.getByRole('button', { name: 'Play Noon', exact: true }).locator('.rating svg')).toHaveCount(5);
+	await expect(list.getByRole('button', { name: 'Play Dusk', exact: true }).locator('.rating svg')).toHaveCount(1);
+	await expect(rated.getByText('Ada', { exact: true })).toHaveCount(0);
+	await expect(list.getByText('Guest Artist', { exact: true })).toBeVisible();
+	const unrated = list.getByRole('button', { name: 'Play Night', exact: true });
+	await expect(unrated).toHaveAccessibleDescription(/Unrated/);
+	await expect(unrated.locator('.rating svg')).toHaveCount(0);
+	const flame = (await rated.locator('[data-popularity]').boundingBox())!;
+	const position = (await rated.locator('.index').boundingBox())!;
+	const title = (await rated.locator('strong').boundingBox())!;
+	const duration = (await rated.getByText('3:58').boundingBox())!;
+	const rating = (await rated.locator('.rating').boundingBox())!;
+	const unratedTitle = (await unrated.locator('strong').boundingBox())!;
+	expect(flame.x + flame.width).toBeLessThan(position.x);
+	expect(position.x + position.width).toBeLessThan(title.x);
+	expect(Math.abs(flame.y + flame.height / 2 - title.y - title.height / 2)).toBeLessThan(2);
+	expect(title.x).toBe(unratedTitle.x);
+	expect(duration.x).toBe(title.x);
+	expect(duration.y).toBeGreaterThan(title.y + title.height);
+	expect(rating.x).toBeGreaterThan(duration.x + duration.width);
+	expect(Math.abs(duration.y + duration.height / 2 - rating.y - rating.height / 2)).toBeLessThan(2);
+
 	mode = 'standouts';
 	await refresh();
 	await expect(flames).toHaveCount(1);

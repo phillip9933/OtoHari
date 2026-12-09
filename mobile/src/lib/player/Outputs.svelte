@@ -332,8 +332,10 @@
 {/if}
 
 <style>
-	:global(dialog):has(.speaker-list) {
-		--panel-fill: color-mix(in srgb, var(--surface) 96%, transparent);
+	@supports (color: color-mix(in srgb, black, white)) {
+		:global(dialog):has(.speaker-list) {
+			--panel-fill: color-mix(in srgb, var(--surface) 96%, transparent);
+		}
 	}
 	.breadcrumb,
 	small,

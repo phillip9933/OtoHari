@@ -7,12 +7,16 @@
 	import { uiText, uiFormat, tr } from './i18n';
 
 	import {
+		Check,
 		ChevronDown,
 		ListMusic,
+		ListVideo,
 		ListPlus,
 		EllipsisVertical,
 		MicVocal,
 		Pause,
+		Pencil,
+		History,
 		Play,
 		SkipBack,
 		SkipForward,
@@ -51,7 +55,7 @@
 		trackToolFields,
 		usesFieldCaption
 	} from './player/layout';
-	import { player, queueOrder, type PlayerTrack } from './player';
+	import { activeQueueName, player, queueOrder, type PlayerTrack } from './player';
 	import PlaybackLevels from './player/PlaybackLevels.svelte';
 	import ReorderList from './controls/ReorderList.svelte';
 	import { defaultMiniPlayer, readMiniPlayer, type MiniButton } from './appearance/interface';
@@ -192,6 +196,7 @@
 		| 'artwork-choice'
 		| 'signal'
 		| 'suggestions'
+		| 'queue-actions'
 		| null
 	>(null);
 	let sheetTrigger: HTMLElement | undefined;
@@ -557,6 +562,7 @@
 						{@render grip(i, item.title, pending)}
 						<button
 							disabled={pending}
+							class="remove-queue-track"
 							aria-label={uiFormat('Remove {song} from queue', { song: item.title })}
 							onclick={() => edit(() => player.remove(i))}><Minus size={18} /></button
 						>
@@ -586,6 +592,8 @@
 			(section.grid ? (isPlayerMetadata(section.id) ? 'start' : 'center') : undefined)}
 		style:grid-column={section.grid ? section.grid.x + 1 + ' / span ' + section.grid.w : undefined}
 		style:grid-row={section.grid ? section.grid.y + 1 + ' / span ' + section.grid.h : undefined}
+		style:--tile-columns={section.grid?.w}
+		style:--tile-rows={section.grid?.h}
 		data-slot={isPlayerSlot(section.id) || undefined}
 		data-padding={section.padding}
 		style:--slot-height={section.minHeight === undefined ? undefined : section.minHeight + 'px'}
@@ -938,13 +946,47 @@
 					aria-label={uiText('Hide play queue')}
 					onclick={ontogglequeue}><ChevronDown size={22} /></button
 				>
-				<h1 class="queue-heading">{uiText('Play queue')}</h1>
-				{#if track}<button
-						class="text-button"
-						aria-pressed={editing}
-						onclick={() => (editing = !editing)}
-						>{editing ? uiText('Done') : uiText('Edit queue')}</button
-					>{/if}
+				<div class="queue-title">
+					<h1 class="queue-heading">{uiText('Play queue')}</h1>
+					{#if $activeQueueName && track}<small>{$activeQueueName.name}</small>{/if}
+				</div>
+				{#if track}
+					<div class="queue-tools">
+						<button
+							class="icon-button"
+							aria-label={uiText(shuffleLabel)}
+							title={uiText(shuffleLabel)}
+							aria-pressed={$store.shuffled}
+							disabled={!canShuffle || pending}
+							onclick={() => edit(player.shuffleUpcoming)}
+						><Shuffle size={18} /></button>
+						{#key session}<SavedQueues {session}>
+							{#snippet trigger(open)}
+								<button
+									class="icon-button"
+									aria-label={tr('Saved queues', '保存済みキュー')}
+									title={tr('Saved queues', '保存済みキュー')}
+									onclick={open}
+									aria-haspopup="dialog"
+								><ListVideo size={18} /></button>
+							{/snippet}
+						</SavedQueues>{/key}
+						<button
+							class="icon-button"
+							aria-label={editing ? uiText('Done') : uiText('Edit queue')}
+							title={editing ? uiText('Done') : uiText('Edit queue')}
+							aria-pressed={editing}
+							onclick={() => (editing = !editing)}
+						>{#if editing}<Check size={19} />{:else}<Pencil size={18} />{/if}</button>
+						<button
+							class="icon-button"
+							aria-label={tr('Queue actions', 'キューの操作')}
+							title={tr('Queue actions', 'キューの操作')}
+							aria-haspopup="dialog"
+							onclick={() => openSheet('queue-actions')}
+						><EllipsisVertical size={18} /></button>
+					</div>
+				{/if}
 			</header>
 		{:else}
 			<div class="player-frame" use:fitPlayer={!gridVisible && !!track}>
@@ -1057,25 +1099,17 @@
 		{/if}
 
 		{#if queueOpen && track}
-			<div class="queue-tools">
-				{#if $store.autoplay !== undefined}
-					<button
-						class="player-control"
-						aria-haspopup="dialog"
-						onclick={() => openSheet('suggestions')}
-					>
-						<ListPlus size={19} /><span>{uiText('Find similar tracks')}</span>
-					</button>
-				{/if}
-				<button
-					class="player-control"
-					aria-pressed={$store.shuffled}
-					disabled={!canShuffle || pending}
-					onclick={() => edit(player.shuffleUpcoming)}
-				>
-					<Shuffle size={19} /><span>{uiText(shuffleLabel)}</span>
-				</button>
-			</div>
+			{#if $store.autoplay !== undefined}
+				<label class="queue-autoplay">
+					<span>{tr('Autoplay when the queue ends', 'キューの終了時に自動再生')}</span>
+					<input
+						type="checkbox"
+						role="switch"
+						checked={$store.autoplay}
+						onchange={(event) => action(() => player.setAutoplay(event.currentTarget.checked))}
+					/>
+				</label>
+			{/if}
 			{#if $store.autoplayProblem}
 				<div role="status">
 					<p>{$store.autoplayProblem}</p>
@@ -1084,38 +1118,6 @@
 					>
 				</div>
 			{/if}
-			{#if editing}<div class="queue-options">
-					{#if $store.autoplay !== undefined}
-						<label
-							><input
-								type="checkbox"
-								role="switch"
-								checked={$store.autoplay}
-								onchange={(event) => action(() => player.setAutoplay(event.currentTarget.checked))}
-							/>
-							{tr('Autoplay when the queue ends', 'キューの終了時に自動再生')}</label
-						>
-					{/if}
-					{#if $store.hasPreviousQueue}
-						<button
-							class="text-button"
-							disabled={pending}
-							onclick={() => edit(player.restorePreviousQueue)}
-							>{uiText('Restore previous queue')}</button
-						>
-					{/if}
-					{#key session}<SavedQueues {session} />{/key}
-					<button class="text-button" onclick={() => (saveQueue = [...$store.tracks])}
-						>{libraryWindow
-							? uiText('Save loaded tracks to playlist')
-							: uiText('Save queue to playlist')}</button
-					>
-					<button
-						class="text-button"
-						disabled={pending || ($store.index + 1 >= $store.tracks.length && !libraryWindow?.more)}
-						onclick={() => edit(player.clearUpcoming)}>{uiText('Clear upcoming')}</button
-					>
-				</div>{/if}
 			<div
 				class="queue"
 				class:scrolled={queueScrolled}
@@ -1159,7 +1161,9 @@
 	</section>
 	{#if sheet && track && !editor}
 		<PlayerSheet
-			title={sheet === 'artwork-choice'
+			title={sheet === 'queue-actions'
+				? tr('Queue actions', 'キューの操作')
+				: sheet === 'artwork-choice'
 				? tr('Artwork visualizer', 'アートワークのビジュアライザー')
 				: sheet === 'visualizer'
 					? tr('Playback visualizer', '再生ビジュアライザー')
@@ -1179,7 +1183,29 @@
 			fullScreen={sheet === 'lyrics' || sheet === 'visualizer'}
 			onclose={() => (sheet = sheet === 'artwork-choice' && !hasArt ? 'visualizer' : null)}
 		>
-			{#if sheet === 'artwork-choice'}
+			{#if sheet === 'queue-actions'}
+				<div class="queue-menu">
+					<button
+						class="secondary"
+						onclick={() => {
+							sheet = null;
+							saveQueue = [...$store.tracks];
+						}}
+					><ListPlus size={18} />{libraryWindow
+							? uiText('Save loaded tracks to playlist')
+							: uiText('Save queue to playlist')}</button>
+					{#if $store.hasPreviousQueue}
+						<button
+							class="secondary"
+							disabled={pending}
+							onclick={() => {
+								sheet = null;
+								edit(player.restorePreviousQueue);
+							}}
+						><History size={18} />{uiText('Restore previous queue')}</button>
+					{/if}
+				</div>
+			{:else if sheet === 'artwork-choice'}
 				<div class="viz-choices">
 					<button
 						aria-pressed={$artworkVisualizerStyle === 'none'}
@@ -1247,6 +1273,7 @@
 					showFades={Capacitor.isNativePlatform()}
 					visualizing={artworkVisualizer}
 					onvisualizer={toggleVisualizer}
+					onsimilar={$store.autoplay !== undefined ? () => openSheet('suggestions') : undefined}
 					onopen={openSheet}
 					oncredit={oncredit ? visitCredit : undefined}
 					onsettings={onsettings
@@ -1332,7 +1359,7 @@
 		gap: var(--gap);
 	}
 	.now.performance {
-		height: var(--player-viewport-height, calc(100dvh - env(safe-area-inset-top)));
+		height: var(--player-viewport-height, calc(var(--app-viewport-height) - env(safe-area-inset-top, 0px)));
 		box-sizing: border-box;
 		display: flex;
 		flex-direction: column;
@@ -1399,7 +1426,7 @@
 		height: calc(100% / var(--player-fit, 1));
 		transform: scale(var(--player-fit, 1));
 		transform-origin: top center;
-		--player-row-space: min(var(--gap), 0.65dvh);
+		--player-row-space: min(var(--gap), calc(var(--app-viewport-height) * 0.0065));
 		gap: var(--player-row-space);
 		align-content: stretch;
 	}
@@ -1418,6 +1445,7 @@
 		overscroll-behavior: contain;
 		touch-action: pan-x pan-down pinch-zoom;
 		flex: 1;
+		padding-bottom: 0.8rem;
 	}
 	.performance.queue-page .queue.scrolled {
 		touch-action: pan-x pan-y pinch-zoom;
@@ -1431,6 +1459,17 @@
 	.queue-header button {
 		min-width: 44px;
 		min-height: 44px;
+	}
+	.queue-title {
+		flex: 1;
+		min-width: 0;
+	}
+	.queue-title small {
+		display: block;
+		color: var(--muted);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 	.queue-heading {
 		flex: 1;
@@ -1560,7 +1599,7 @@
 		justify-self: var(--cell-align, center);
 	}
 	:global(.preview-body) .performance {
-		height: var(--player-viewport-height, calc(100dvh - 56px));
+		height: var(--player-viewport-height, calc(var(--app-viewport-height) - 56px));
 	}
 
 	.field-caption {
@@ -1626,12 +1665,33 @@
 		border-radius: var(--radius);
 	}
 
-	.queue-options {
+	.queue-autoplay {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		gap: 0.5rem;
+		min-height: 48px;
+		padding: 0.55rem 0.7rem;
+		margin-block: 0.4rem 0.65rem;
+		border: 1px solid var(--line);
+		border-radius: var(--radius);
+		background: var(--surface);
+		text-align: start;
+	}
+	.queue-menu {
+		display: grid;
+		gap: 0.4rem;
+	}
+	.queue-menu button {
 		display: flex;
 		align-items: center;
-		justify-content: space-between;
-		gap: var(--gap);
-		flex-wrap: wrap;
+		justify-content: flex-start;
+		gap: 0.65rem;
+		min-height: 44px;
+		text-align: start;
+	}
+	.remove-queue-track {
+		color: var(--danger, #ff8378);
 	}
 	.player-row {
 		display: grid;
@@ -1802,7 +1862,7 @@
 	}
 
 	.hero {
-		width: min(100%, 52dvh);
+		width: min(100%, calc(var(--app-viewport-height) * 0.52));
 		min-width: min(100%, 10rem);
 		margin-block: clamp(0.2rem, 2vh, 2rem);
 		margin-inline: var(--art-start, auto) var(--art-end, auto);
@@ -1911,6 +1971,7 @@
 		contain-intrinsic-block-size: auto 3.6rem;
 	}
 	.queue ol {
+		margin: 0;
 		list-style: none;
 		padding: 0;
 	}
@@ -1920,24 +1981,19 @@
 		align-items: center;
 	}
 	.queue-tools {
-		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(min(8rem, 100%), 1fr));
-		gap: 0.35rem;
-		border-block: 1px solid var(--line);
-	}
-	.queue-tools > button {
 		display: flex;
 		align-items: center;
-		justify-content: center;
-		min-height: 44px;
-		gap: 0.5rem;
-		padding: 0.4rem 0.3rem;
+		gap: clamp(0.12rem, 1vw, 0.35rem);
 	}
-	.queue-tools :global(svg) {
-		flex: none;
+	.queue-tools > :global(button) {
+		display: grid;
+		place-items: center;
+		height: 44px;
+		padding: 0;
 	}
 	.queue-tools [aria-pressed='true'] {
 		color: var(--accent);
+		border-color: var(--accent);
 	}
 	.repeat {
 		gap: 0.4rem;
@@ -2064,12 +2120,15 @@
 		max-width: none;
 	}
 	.wide-player .fixed-grid [data-section-id='player-artwork'] .hero {
-		height: auto;
-		aspect-ratio: 1;
-		width: min(
-			100%,
-			max(0px, calc(100cqh - 2 * var(--field-padding, 0px) - var(--art-caption-space, 0px)))
+		--art-side: max(
+			0px,
+			min(
+				calc(var(--player-tile-width) - 2 * var(--field-padding, 0px)),
+				calc(var(--player-tile-height) - 2 * var(--field-padding, 0px) - var(--art-caption-space, 0px))
+			)
 		);
+		width: var(--art-side);
+		height: var(--art-side);
 	}
 	.fixed-grid {
 		display: grid;
@@ -2080,13 +2139,22 @@
 		grid-template-rows: repeat(var(--grid-rows), minmax(0, 1fr));
 	}
 	.fixed-grid > .player-section {
+		--player-tile-width: calc(var(--player-grid-width, 100vw) / var(--grid-cols) * var(--tile-columns));
+		--player-tile-height: calc(var(--player-grid-height, var(--app-viewport-height)) / var(--grid-rows) * var(--tile-rows));
 		position: relative;
+		contain: size;
 		container-type: size;
 		min-width: 0;
 		min-height: 0;
 		grid-template-columns: minmax(0, 1fr);
 		outline-offset: -1px;
 		border-radius: 0;
+	}
+	@supports (height: 1cqh) and (container-type: size) {
+		.fixed-grid > .player-section {
+			--player-tile-width: 100cqw;
+			--player-tile-height: 100cqh;
+		}
 	}
 	.fixed-grid:has(.artwork-backdrop) > .player-section:not(.artwork-backdrop) {
 		z-index: 1;
@@ -2095,9 +2163,10 @@
 		z-index: 0;
 	}
 	.fixed-grid .content {
+		overflow: hidden;
 		overflow: clip;
 		padding: var(--field-padding, 0px);
-		max-height: 100cqh;
+		max-height: var(--player-tile-height);
 	}
 	.fixed-grid .field-controls :global(button) {
 		display: flex;
@@ -2105,7 +2174,7 @@
 		align-items: center;
 		padding: 0;
 		min-width: min(44px, 100%);
-		min-height: min(44px, calc(100cqh - 2 * var(--field-padding, 0px)));
+		min-height: min(44px, calc(var(--player-tile-height) - 2 * var(--field-padding, 0px)));
 		width: fit-content;
 		height: auto;
 		aspect-ratio: auto;
@@ -2115,7 +2184,7 @@
 		margin-block: 0;
 		width: 100%;
 		min-width: 0;
-		height: max(0px, calc(100cqh - 2 * var(--field-padding, 0px) - var(--art-caption-space, 0px)));
+		height: max(0px, calc(var(--player-tile-height) - 2 * var(--field-padding, 0px) - var(--art-caption-space, 0px)));
 	}
 	.fixed-grid .hero :global(.cover),
 	.fixed-grid .sample-art {
@@ -2151,7 +2220,7 @@
 	.fixed-grid .content :global(.stars button) {
 		display: grid;
 		place-items: center;
-		min-height: clamp(0px, calc(100cqh - 2 * var(--field-padding, 0px)), 44px);
+		min-height: clamp(0px, calc(var(--player-tile-height) - 2 * var(--field-padding, 0px)), 44px);
 		padding: 0;
 	}
 
@@ -2160,7 +2229,7 @@
 		min-block-size: 0;
 	}
 	.fixed-grid [data-section-id='player-title'] :global(.field-title) {
-		font-size: calc(clamp(1.19rem, 6.5cqw, 1.56rem) * var(--cell-scale));
+		font-size: calc(clamp(1.19rem, var(--player-tile-width) * 0.065, 1.56rem) * var(--cell-scale));
 		font-weight: 700;
 		letter-spacing: -0.035em;
 		line-height: 1.1;

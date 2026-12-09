@@ -42,7 +42,11 @@
 	let audio = $state<HTMLAudioElement>();
 	let opened = $state(false);
 	const action = $derived(
-		song ? tr('Preview track', '曲を試聴') : tr('Preview album', 'アルバムを試聴')
+		song
+			? tr('Preview track', '曲を試聴')
+			: compact
+				? tr('Preview album', 'アルバムを試聴')
+				: tr('Preview', '試聴')
 	);
 	let reported = false;
 	let request: symbol | undefined;
@@ -202,7 +206,7 @@
 		aria-label={compact ? action + ' · ' + (song ?? album)?.title : action}
 		onclick={open}
 	>
-		<Headphones size={17} />{#if !compact}{action}{/if}
+		<Headphones size={17} aria-hidden="true" />{#if !compact}{action}{/if}
 	</button>
 {/if}
 {#if compact}

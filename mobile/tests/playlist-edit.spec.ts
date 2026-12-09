@@ -1,3 +1,4 @@
+import { choosePlaylistAction, openPlaylistActions } from './fixtures/playlistActions';
 import { chooseOption, choiceList } from './fixtures/inlineChoice';
 import { emptyBoardRead } from './fixtures/emptyBoardRead';
 import { expect, test, type Locator, type Page } from '@playwright/test';
@@ -294,8 +295,10 @@ test('a pinned playlist shows the current DN cover when Home opens', async ({ pa
 	await nav('Library').click();
 	await nav('Browse Playlists').click();
 	await nav('My mix').click();
-	await nav('Pin to Home').click();
-	await expect(nav('Unpin from Home')).toBeVisible();
+	await choosePlaylistAction(page, 'Pin to Home');
+	const actions = await openPlaylistActions(page);
+	await expect(actions.getByRole('button', { name: 'Unpin from Home' })).toBeVisible();
+	await actions.getByRole('button', { name: 'Close Playlist actions' }).click();
 	const png = await page.evaluate(() => {
 		const canvas = document.createElement('canvas');
 		canvas.width = canvas.height = 21;
@@ -342,12 +345,11 @@ test('an owner creates, renames, shares and confirms deletion of a playlist', as
 	await dialog.getByLabel('Playlist name').fill('  Saturday  ');
 	await dialog.getByRole('button', { name: /Create empty playlist/ }).click();
 	await expect(page.getByRole('heading', { name: 'Saturday' })).toBeVisible();
-	await page.getByRole('button', { name: 'Edit playlist', exact: true }).click();
-	await page.getByRole('button', { name: 'Rename', exact: true }).click();
+	await choosePlaylistAction(page, 'Rename');
 	await dialog.getByLabel('Playlist name').fill('Sunday');
 	await dialog.getByRole('button', { name: 'Save name' }).click();
 	await expect(page.getByRole('heading', { name: 'Sunday' })).toBeVisible();
-	await page.getByRole('button', { name: 'Share playlist' }).click();
+	await choosePlaylistAction(page, 'Share playlist');
 	await chooseOption(dialog.getByLabel('Who can listen'), { label: 'Everyone on this server' });
 	await dialog.getByRole('button', { name: 'Save visibility' }).click();
 	await expect(dialog.getByRole('status')).toHaveText('Everyone on this server can listen.');
@@ -358,10 +360,10 @@ test('an owner creates, renames, shares and confirms deletion of a playlist', as
 	await expect(dialog.getByRole('status')).toHaveText('Shared listeners updated.');
 	expect(state.members()).toEqual([{ user_id: 'sam', display_name: 'Sam', can_edit: true }]);
 	await dialog.getByRole('button', { name: 'Done' }).click();
-	await page.getByRole('button', { name: 'Delete playlist' }).click();
+	await choosePlaylistAction(page, 'Delete playlist');
 	await dialog.getByRole('button', { name: 'Cancel' }).click();
 	expect(state.writes).not.toContain('DELETE /playlists/created');
-	await page.getByRole('button', { name: 'Delete playlist' }).click();
+	await choosePlaylistAction(page, 'Delete playlist');
 	await dialog.getByRole('button', { name: 'Delete playlist' }).click();
 	await expect(page.getByRole('button', { name: 'My mix', exact: true })).toBeVisible();
 	await expect(page.getByRole('button', { name: /Sunday/ })).toHaveCount(0);
@@ -390,10 +392,10 @@ test('a shared editor adds an album, reorders tracks and removes one occurrence'
 	await page.getByRole('button', { name: 'Library', exact: true }).click();
 	await page.getByRole('button', { name: 'Browse Playlists', exact: true }).click();
 	await page.getByRole('button', { name: 'Shared mix', exact: true }).click();
-	await page.getByRole('button', { name: 'Edit playlist' }).click();
-	await expect(
-		page.getByRole('button', { name: /Rename|Share playlist|Delete playlist/ })
-	).toHaveCount(0);
+	await choosePlaylistAction(page, 'Edit playlist');
+	const actions = await openPlaylistActions(page);
+	await expect(actions.getByRole('button', { name: /Rename|Share playlist|Delete playlist/ })).toHaveCount(0);
+	await actions.getByRole('button', { name: 'Close Playlist actions' }).click();
 	const entries = page.locator('[data-entry]'),
 		titles = entries.locator('strong');
 	await expect(titles).toHaveText(['Signal', 'Station', 'Signal']);
@@ -412,7 +414,8 @@ test('a shared editor adds an album, reorders tracks and removes one occurrence'
 	await page.getByRole('button', { name: 'Back to playlists' }).click();
 	await page.getByRole('button', { name: 'Listening room', exact: true }).click();
 	await expect(page.getByText('This playlist is empty.')).toBeVisible();
-	await expect(page.getByRole('button', { name: 'Edit playlist' })).toHaveCount(0);
+	const readOnlyActions = await openPlaylistActions(page);
+	await expect(readOnlyActions.getByRole('button', { name: 'Edit playlist' })).toHaveCount(0);
 });
 
 test('a listener names an imported playlist and reviews unmatched local entries', async ({
@@ -532,7 +535,7 @@ test('touch reorders the selected occurrence in a shared playlist, with cancel, 
 }) => {
 	const state = await openTouchPlaylist(page, 55);
 	const rows = page.locator('[data-entry]');
-	await page.getByRole('button', { name: 'Edit playlist' }).tap();
+	await choosePlaylistAction(page, 'Edit playlist');
 	const initial = state.lists[1].tracks.map((t) => t.id);
 	await dragRow(page, rows.nth(2), rows.first(), true);
 	expect(state.writes).toEqual([]);
@@ -620,7 +623,7 @@ test('a server permission change while a playlist is open leaves its entries in 
 	page
 }) => {
 	const state = await openTouchPlaylist(page);
-	await page.getByRole('button', { name: 'Edit playlist' }).tap();
+	await choosePlaylistAction(page, 'Edit playlist');
 	const rows = page.locator('[data-entry]');
 	state.lists[1].can_edit = false;
 	await dragRow(page, rows.nth(2), rows.first());

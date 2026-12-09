@@ -1,11 +1,15 @@
 <script lang="ts">
 	import { uiText, uiFormat } from '../i18n';
-	import { onMount } from 'svelte';
-	import { Check, Palette } from '@lucide/svelte';
+	import { onDestroy, onMount } from 'svelte';
+	import { Check, Download, Palette } from '@lucide/svelte';
 	import InlineChoice from '../controls/InlineChoice.svelte';
-	import type { components } from '../../../../frontend/src/lib/api/v3/openapi';
-	import { getJson, DnError, type Session } from '../connection';
-	import { accountTheme, chooseDeviceTheme, refreshAccountTheme } from './accountTheme';
+	import type { Session } from '../connection';
+	import {
+		accountTheme,
+		chooseDeviceTheme,
+		readAccountAppearance,
+		type ThemeCopy
+	} from './accountTheme';
 	import {
 		asTheme,
 		artworkColorScope,
@@ -23,28 +27,21 @@
 
 	let { session = null }: { session?: Session | null } = $props();
 	const modes = ['dark', 'light', 'midnight', 'system'] as const;
-	type CssSave = components['schemas']['CssSave'];
-	type SavedStyle = { id: number | 'current'; label: string; theme: Theme };
 	let deviceChoice = $state(restoreTheme()),
 		deviceCustom = $state(savedCustom()),
 		matchesLight = $state(false),
-		draft = $state(''),
 		error = $state(''),
 		feedback = $state('');
 	const active = $derived($accountTheme?.session === session ? $accountTheme : null);
 	const selected = $derived(active?.selection ?? deviceChoice);
+	let draft = $derived(JSON.stringify(asTheme(selected), null, 2));
 	const localCustom = $derived(active ? active.custom : deviceCustom);
+	const profile = $derived(active?.profile);
 	const ready = $derived(!session || active?.ready);
-	const hasAppearance = $derived(!!active?.appearance);
-	let history = $state.raw<CssSave[]>([]),
-		historyError = $state(false),
-		saved = $state.raw<SavedStyle[]>([]),
-		importError = $state(false),
-		reload = $state(0);
+	let importing = $state(false);
+	let importRequest: AbortController | undefined;
+	onDestroy(() => importRequest?.abort());
 
-	$effect(() => {
-		draft = JSON.stringify(asTheme(selected), null, 2);
-	});
 	onMount(() => {
 		const media = matchMedia('(prefers-color-scheme: light)');
 		const update = () => {
@@ -56,79 +53,41 @@
 		return () => media.removeEventListener('change', update);
 	});
 
-	$effect(() => {
+	async function importProfileTheme() {
 		const owner = session;
-		void reload;
-		if (!owner || !hasAppearance) return;
-		const controller = new AbortController();
-		// Refresh saved styles on entry or retry, independently of live DN preference updates.
-		void getJson<CssSave[]>(owner, '/api/v3/me/appearance/css-saves', controller.signal)
-			.then((rows) => {
-				if (!controller.signal.aborted) {
-					history = rows;
-					historyError = false;
+		if (!owner || !ready || importing) return;
+		const request = new AbortController();
+		importRequest = request;
+		importing = true;
+		error = feedback = '';
+		try {
+			const appearance = await readAccountAppearance(owner, request.signal);
+			if (request.signal.aborted || session !== owner) return;
+			const mode = isMode(appearance.theme) ? appearance.theme : undefined;
+			const css = appearance.custom_css?.enabled ? appearance.custom_css.text : '';
+			if (css.trim()) {
+				const { reviewPalette } = await import('./webPalette');
+				if (request.signal.aborted || session !== owner) return;
+				const base = asTheme({ mode: mode ?? 'dark' }).base ?? 'dark';
+				const { applied, theme } = reviewPalette(css, base);
+				if (applied.length) {
+					theme.name = 'DN profile theme';
+					choose({ mode: 'custom', theme }, 'profile');
+					return;
 				}
-			})
-			.catch((cause) => {
-				if (!controller.signal.aborted)
-					historyError = !(cause instanceof DnError && [404, 405].includes(cause.status));
-			});
-		return () => controller.abort();
-	});
-
-	const accountPalette = $derived(active?.appearance?.theme);
-	const accountCss = $derived(active?.appearance?.custom_css?.text ?? '');
-	$effect(() => {
-		const mode = isMode(accountPalette) ? accountPalette : 'dark',
-			css = accountCss,
-			rows = history;
-		const sources = [
-			{ id: 'current' as const, css, label: uiText('Current DN style') },
-			...rows.map((row) => ({
-				id: row.id,
-				css: row.css,
-				label: uiFormat('DN style {date} · #{id}', {
-					date: new Date(row.saved_at).toLocaleDateString(),
-					id: row.id
-				})
-			}))
-		];
-		if (!sources.some((source) => source.css.trim())) {
-			saved = [];
-			importError = false;
-			return;
+				error = uiText('Your DN profile has no custom styling OtoHari can import.');
+			} else if (mode) {
+				choose({ mode });
+			} else {
+				error = uiText('Choose a theme in your DN profile first.');
+			}
+		} catch (cause) {
+			if (!request.signal.aborted && session === owner)
+				error = cause instanceof Error ? cause.message : uiText('Could not import your DN theme.');
+		} finally {
+			if (!request.signal.aborted) importing = false;
 		}
-		let open = true;
-		void import('./webPalette')
-			.then(({ reviewPalette }) => {
-				if (!open) return;
-				const base = asTheme({ mode }).base ?? 'dark';
-				const seen = new Set<string>();
-				importError = false;
-				saved = sources.flatMap((source) => {
-					if (!source.css.trim() || seen.has(source.css)) return [];
-					seen.add(source.css);
-					try {
-						for (const palette of new Set([base, 'dark', 'light', 'midnight'] as const)) {
-							const review = reviewPalette(source.css, palette);
-							if (!review.applied.length) continue;
-							review.theme.name =
-								source.id === 'current' ? 'Current DN style' : 'DN style #' + source.id;
-							return [{ id: source.id, label: source.label, theme: review.theme }];
-						}
-					} catch {
-						importError = true;
-					}
-					return [];
-				});
-			})
-			.catch(() => {
-				if (open) importError = true;
-			});
-		return () => {
-			open = false;
-		};
-	});
+	}
 
 	function sameTheme(a: Theme, b: Theme) {
 		return (
@@ -142,20 +101,25 @@
 				!!theme &&
 				(index === 0 || !localCustom || !sameTheme(theme, localCustom)) &&
 				!presets.some((preset) => sameTheme(preset, theme)) &&
-				!saved.some((entry) => sameTheme(entry.theme, theme))
+				(!profile || !sameTheme(profile, theme))
 		)
 	);
 
-	function choose(value: Selection, imported = false) {
+	function choose(value: Selection, copy?: ThemeCopy) {
 		try {
-			if (session) chooseDeviceTheme(value, imported);
+			if (session) chooseDeviceTheme(value, copy);
 			else {
 				saveTheme(value);
 				deviceChoice = value;
-				if (imported && value.mode === 'custom') deviceCustom = value.theme;
+				if (copy && value.mode === 'custom') deviceCustom = value.theme;
 			}
 			feedback = uiFormat('Applied {theme}.', {
-				theme: value.mode === 'custom' ? value.theme.name : uiText(labels[value.mode])
+				theme:
+					value.mode === 'custom'
+						? profile && sameTheme(value.theme, profile)
+							? uiText('DN profile theme')
+							: value.theme.name
+						: uiText(labels[value.mode])
 			});
 			error = '';
 		} catch (cause) {
@@ -165,7 +129,7 @@
 	}
 	function importTheme() {
 		try {
-			choose({ mode: 'custom', theme: readTheme(draft) }, true);
+			choose({ mode: 'custom', theme: readTheme(draft) }, 'custom');
 		} catch (cause) {
 			feedback = '';
 			error =
@@ -223,26 +187,29 @@
 				choose({ mode: 'custom', theme })
 			)}
 		{/each}
-		{#each otherLocal as theme}
+		{#each otherLocal as theme (theme)}
 			{@render option(theme.name, theme, !!chosenCustom && sameTheme(chosenCustom, theme), () =>
 				choose({ mode: 'custom', theme })
 			)}
 		{/each}
-		{#each saved as { id, label, theme } (id)}
-			{@render option(label, theme, !!chosenCustom && sameTheme(chosenCustom, theme), () =>
-				choose({ mode: 'custom', theme })
+		{#if profile}
+			{@render option(
+				uiText('DN profile theme'),
+				profile,
+				!!chosenCustom && sameTheme(chosenCustom, profile),
+				() => choose({ mode: 'custom', theme: profile })
 			)}
-		{/each}
+		{/if}
 	</div>
-	{#if historyError || importError || (!hasAppearance && active?.error)}
-		<p role="status">{uiText('Some saved DN themes could not be loaded.')}</p>
+	{#if session}
 		<button
-			class="text-button"
-			onclick={() => {
-				reload++;
-				void refreshAccountTheme();
-			}}>{uiText('Reload saved styles')}</button
+			class="secondary profile-import"
+			disabled={!ready || importing}
+			onclick={importProfileTheme}
 		>
+			<Download size={18} aria-hidden="true" />
+			{uiText(importing ? 'Importing theme…' : 'Import from DN profile')}
+		</button>
 	{/if}
 	<details id="theme-sharing" class="settings-disclosure" data-surface="panel">
 		<summary>{uiText('Edit or share theme')}</summary>
@@ -272,6 +239,9 @@
 	}
 	.settings-entry[aria-pressed='true'] {
 		color: var(--dn-action);
+	}
+	.profile-import {
+		justify-self: start;
 	}
 	.artwork-colors {
 		display: flex;

@@ -41,7 +41,7 @@
 					: (explicitPlayerGlyph(icon) ?? glyph)
 	);
 	const gridRoom = $derived(
-		`max(0px,min(calc((100cqw - 2 * var(--field-padding, 0px)) / var(--grid-group-count, 1)), calc(100cqh - 2 * var(--field-padding, 0px) - ${displayLabel ? '1.6em' : '0px'})))`
+		`max(0px,min(calc((var(--player-tile-width, 100cqw) - 2 * var(--field-padding, 0px)) / var(--grid-group-count, 1)), calc(var(--player-tile-height, 100cqh) - 2 * var(--field-padding, 0px) - ${displayLabel ? '1.6em' : '0px'})))`
 	);
 	const style = $derived(section?.buttonStyle ?? 'outline');
 	const iconPixels = $derived(
@@ -126,7 +126,8 @@
 	.glyph > :global(svg),
 	.state > :global(svg) {
 		position: absolute;
-		inset: 0;
+		top: 0;
+		left: 0;
 		display: block;
 		width: 100%;
 		height: 100%;
@@ -197,7 +198,8 @@
 			var(--key-shadow) 45% 69%, var(--key-material) 91%, var(--key-highlight));
 	}
 	.face:not([data-button-style='outline']) .glyph > :global(svg) {
-		inset: 20%;
+		top: 20%;
+		left: 20%;
 		width: 60%;
 		height: 60%;
 	}
@@ -210,13 +212,27 @@
 	}
 	.state {
 		position: absolute;
-		inset: auto -0.12em -0.12em auto;
+		right: -0.12em;
+		bottom: -0.12em;
 		width: 48%;
 		aspect-ratio: 1;
 		padding: 0.05em;
 		border-radius: 50%;
 		background: var(--bg);
 		color: var(--text);
+	}
+	@supports not (aspect-ratio: 1) {
+		/* Absolutely positioned SVGs cannot give the face an intrinsic height. */
+		.glyph {
+			height: var(--glyph-size);
+		}
+		.face[data-button-style='rocker'] .glyph,
+		.face[data-button-style='bar'] .glyph {
+			height: calc(var(--glyph-size) / 1.65);
+		}
+		.state {
+			height: calc(var(--glyph-size) * 0.48);
+		}
 	}
 	.caption {
 		min-width: 0;

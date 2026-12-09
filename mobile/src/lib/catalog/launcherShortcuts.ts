@@ -16,6 +16,7 @@ import { accountId } from '../boards/layout';
 
 type Account = Pick<Session, 'serverUrl' | 'userId'>;
 const native = registerPlugin<{
+	setPlayerScreenOn(options: { enabled: boolean }): Promise<void>;
 	takeSharedSong(): Promise<{ text?: string }>;
 	takePlayerNotification(): Promise<{ open: boolean }>;
 	pinPlaylist(options: Account & { id: string; name: string; remove?: boolean }): Promise<void>;
@@ -54,6 +55,9 @@ export async function isPlaylistPinned(session: Session, id: string) {
 	if (platform !== 'ios') return false;
 	return (await native.playlistPinned({ serverUrl: session.serverUrl, userId: session.userId, id }))
 		.pinned;
+}
+export function setPlayerScreenOn(enabled: boolean) {
+	return native.setPlayerScreenOn({ enabled });
 }
 export function takeSharedSong() {
 	return native.takeSharedSong();

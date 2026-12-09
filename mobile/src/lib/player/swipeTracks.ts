@@ -1,13 +1,23 @@
-// Leave the platform’s back-swipe area available on either side.
-const systemBackInset = 36;
-type Skip = (direction: 'previous' | 'next') => void;
+export type SwipeDirection = 'previous' | 'next';
+type Skip = (direction: SwipeDirection, dragOffset: number) => void;
 
 export function swipeTracks(node: HTMLElement, skip: Skip | undefined) {
+	return horizontalSwipe(node, skip, 36);
+}
+
+export function swipeDetailPages(node: HTMLElement, skip: Skip | undefined) {
+	// Leave the very edge to the system gesture.
+	return horizontalSwipe(node, skip, 10);
+}
+
+function horizontalSwipe(node: HTMLElement, skip: Skip | undefined, systemBackInset: number) {
 	let origin: Touch | undefined;
 	let claimed = false;
 	let started = 0;
+	let dragOffset = 0;
 	function reset() {
 		origin = undefined;
+		dragOffset = 0;
 		if (!claimed) return;
 		claimed = false;
 		node.removeAttribute('data-track-dragging');
@@ -24,7 +34,7 @@ export function swipeTracks(node: HTMLElement, skip: Skip | undefined) {
 			// Titles and transport buttons allow swiping. Leave sliders, lyrics and queues alone.
 			if (
 				event.target instanceof Element &&
-				event.target.closest('input, select, textarea, [role="slider"], [data-gesture-scroll]')
+				event.target.closest('input, select, textarea, [role="slider"], [role="combobox"], dialog, [data-gesture-scroll]')
 			)
 				return;
 			const touch = event.touches[0];
@@ -59,7 +69,8 @@ export function swipeTracks(node: HTMLElement, skip: Skip | undefined) {
 			event.preventDefault();
 			node.setAttribute('data-track-dragging', '');
 			// Follow small movements closely, then taper off on long drags.
-			node.style.setProperty('--track-drag', 64 * Math.tanh(dx / 80) + 'px');
+			dragOffset = 64 * Math.tanh(dx / 80);
+			node.style.setProperty('--track-drag', dragOffset + 'px');
 		},
 		active
 	);
@@ -73,10 +84,11 @@ export function swipeTracks(node: HTMLElement, skip: Skip | undefined) {
 			const handled = claimed || Math.abs(dx) >= 52;
 			const flick =
 				Math.abs(dx) >= 32 && Math.abs(dx) / Math.max(1, event.timeStamp - started) >= 0.45;
+			const offset = dragOffset;
 			reset();
 			if (!handled || event.defaultPrevented) return;
 			if (event.cancelable) event.preventDefault();
-			if (Math.abs(dx) >= 52 || flick) skip?.(dx < 0 ? 'next' : 'previous');
+			if (Math.abs(dx) >= 52 || flick) skip?.(dx < 0 ? 'next' : 'previous', offset);
 		},
 		active
 	);

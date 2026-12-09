@@ -1,11 +1,13 @@
 <script lang="ts">
 	import type { Session } from '../connection';
-	import { albumTracks, type Album } from './catalog';
+	import { albumInLibrary, albumTracks, type Album } from './catalog';
 	import { albumItem } from './libraryBrowse';
 	import { readBrowsePreferences } from './browsePreferences';
 	import BrowseEntries from './BrowseEntries.svelte';
 	import { useLibrarySelection } from './librarySelection.svelte';
 	import Cover from './Cover.svelte';
+	import { tr } from '../i18n';
+	const stripId = $props.id();
 	const selectable = useLibrarySelection();
 	let {
 		session,
@@ -18,7 +20,7 @@
 		active?: boolean;
 		albums: Album[];
 		strip?: boolean;
-		onopen: (album: Album) => void;
+		onopen: (album: Album, list?: readonly Album[]) => void;
 	} = $props();
 	const settings = $derived(readBrowsePreferences(session, 'Albums'));
 	const items = $derived(albums.map(albumItem));
@@ -26,7 +28,12 @@
 
 {#if strip}
 	<div class="strip" data-part="album-grid">
-		{#each albums as album (album.localId || album.group)}
+		{#each albums as album, index (album.localId || album.group)}
+			{@const owned = albumInLibrary(album)}
+			{@const badgeId = owned ? stripId + '-album-library-' + index : undefined}
+			{#if badgeId}<span class="sr-only" id={badgeId}
+					>{tr('In your library', 'ライブラリにあります')}</span
+				>{/if}
 			<button
 				use:selectable={{
 					id: 'album:' + (album.localId || album.group),
@@ -35,9 +42,15 @@
 				}}
 				class="album"
 				data-part="album-card"
-				onclick={() => onopen(album)}
+				aria-describedby={badgeId}
+				onclick={() => onopen(album, albums)}
 			>
-				<Cover {session} path={album.art} seed={album.group || album.localId || album.title} />
+				<Cover
+					{session}
+					path={album.art}
+					seed={album.group || album.localId || album.title}
+					libraryBadge={owned}
+				/>
 				<strong>{album.title}</strong><span>{album.artist}</span>
 			</button>
 		{/each}
@@ -48,12 +61,13 @@
 		{session}
 		{items}
 		category="Albums"
+		showLibraryBadges
 		albumGallery
 		layout={settings.layout}
 		columns={settings.columns}
 		compact={settings.compact}
 		open={(item) => {
-			if (item.album) onopen(item.album);
+			if (item.album) onopen(item.album, albums);
 		}}
 	/>
 {/if}

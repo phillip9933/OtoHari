@@ -10,6 +10,9 @@ test('browse a library artist, open their album and keep a favorite across views
 }) => {
 	const server = 'https://music.example/dn';
 	let favorite = false;
+	const notes =
+		'Return Trip was recorded over two nights. ' +
+		'The second session added piano and brushed drums. '.repeat(8).trim();
 	await page.route(server + '/api/v3/**', async (route) => {
 		const request = route.request(),
 			url = new URL(request.url()),
@@ -23,6 +26,8 @@ test('browse a library artist, open their album and keep a favorite across views
 			id: 'album-one',
 			title: 'Return Trip',
 			artist_name: 'Night Train',
+			artist_id: 'artist-one',
+			release_group_mbid: 'group-one',
 			favorite,
 			art_missing: true
 		};
@@ -36,22 +41,58 @@ test('browse a library artist, open their album and keep a favorite across views
 		if (path === '/library/artists')
 			return json({
 				items: [
-					{ id: 'artist-one', name: 'Night Train', album_count: 1, track_count: 1, favorite: false }
+					{
+						id: 'artist-one',
+						name: 'Night Train',
+						album_count: 2,
+						track_count: 1,
+						favorite: false
+					},
+					{ id: 'artist-two', name: 'Early Train', album_count: 0, track_count: 0, favorite: false }
 				],
 				next: null
 			});
 		if (path === '/library/artists/artist-one/albums')
 			return json({
-				items: [album, { ...album, id: 'album-two', title: 'Last train' }],
+				items: [
+					album,
+					{ ...album, id: 'album-two', title: 'Last train', release_group_mbid: 'group-two' }
+				],
 				next: null
 			});
-		if (path === '/library/albums/match/album-one')
+		if (path === '/library/artists/artist-one')
+			return json({
+				id: 'artist-one',
+				name: 'Night Train',
+				album_count: 2,
+				track_count: 1,
+				favorite: false
+			});
+		if (path === '/library/artists/artist-two/albums') return json({ items: [], total: 0 });
+		if (path === '/library/albums/match/album-two' || path === '/library/albums/match/group-two')
+			return json({ items: [], total: 0 });
+		if (path === '/albums/group-two/editions') return json({ items: [] });
+		if (path === '/discover/album-preview') return json({ tracks: [] });
+		if (path === '/albums/group-two/lastfm') return json({ tags: [] });
+		if (path === '/albums/group-one/lastfm')
+			return json({ summary: notes, tags: [{ name: 'Soul' }] });
+		if (path === '/library/tracks' && url.searchParams.has('artist_id'))
+			return json({
+				items: url.searchParams.get('artist_id') === 'artist-one'
+					? [{ id: 'personal', title: 'Personal track', artist_name: 'Night Train', duration_seconds: 180 }]
+					: [],
+				next: null
+			});
+		if (path === '/ratings/lookup') return json({ tracks: {} });
+		if (path === '/library/albums/match/album-one' || path === '/library/albums/match/group-one')
 			return json({
 				items: [
 					{
 						id: 'song',
 						title: 'Overnight',
 						album_title: album.title,
+						genre: 'Jazz',
+						duration_seconds: 243,
 						artist_name: 'Night Train',
 						disc_number: 1,
 						track_number: 1,
@@ -67,6 +108,23 @@ test('browse a library artist, open their album and keep a favorite across views
 		if (await emptyBoardRead(route)) return;
 		throw Error('Unexpected fixture request ' + path);
 	});
+	await page.addInitScript(() => {
+		const frames: { title: string; from: number; to: number }[] = [];
+		Object.defineProperty(window, 'albumArtistSwipeFrames', { value: frames });
+		const animate = Element.prototype.animate;
+		Element.prototype.animate = function (keyframes, options) {
+			if (this.matches('[data-part=detail-swipe-content]') && Array.isArray(keyframes)) {
+				const position = (frame: Keyframe) =>
+					Number(String(frame.transform).match(/translateX\((-?[\d.]+)px\)/)?.[1]);
+				frames.push({
+					title: this.querySelector('h1')?.textContent?.trim() ?? '',
+					from: position(keyframes[0]),
+					to: position(keyframes[keyframes.length - 1])
+				});
+			}
+			return animate.call(this, keyframes, options);
+		};
+	});
 	await page.goto('/');
 	await page.getByLabel('Server address').fill(server);
 	await page.getByRole('button', { name: 'Continue', exact: true }).click();
@@ -76,7 +134,70 @@ test('browse a library artist, open their album and keep a favorite across views
 	await page.getByRole('button', { name: 'Library', exact: true }).click();
 	await page.getByRole('button', { name: 'Browse Artists', exact: true }).click({ timeout: 2500 });
 	await page.getByRole('button', { name: 'Night Train', exact: true }).click();
-	const art = page.locator('[data-part=local-artist-detail] [data-part=album-card]');
+	const personal = page.getByRole('region', { name: 'Your tracks' });
+	await expect(personal.getByRole('button', { name: 'Play Personal track' })).toHaveCSS('border-bottom-width', '0px');
+	const selection = (name: string) => personal.getByRole('button', { name, exact: true });
+	await expect(selection('Favorites')).toHaveAttribute('aria-pressed', 'true');
+	await selection('Rated').click();
+
+	const swipe = await page.context().newCDPSession(page);
+	async function horizontal(delta: number, dragged = true, inset = 12, reduceMotion = false) {
+		await expect(page.locator('[data-part=detail-swipe-content]:visible').last()).not.toHaveAttribute('inert', '');
+		await page.locator('main').evaluate((main) => main.scrollTo(0, 0));
+		const x = delta < 0 ? page.viewportSize()!.width - inset : inset;
+		const y = 120;
+		const moving = page.locator('[data-track-dragging] > [data-part=detail-swipe-content]');
+		await swipe.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+		for (let i = 1; i <= 5; i++)
+			await swipe.send('Input.dispatchTouchEvent', {
+				type: 'touchMove',
+				touchPoints: [{ x: x + (delta * i) / 5, y }]
+			});
+		if (dragged)
+			await expect(moving).toHaveCSS('translate', reduceMotion ? 'none' : /^-?[1-9][\d.]*px/);
+		else
+			await expect(moving).toHaveCount(0);
+		await swipe.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+		await expect(moving).toHaveCount(0);
+	}
+	const frames = () => page.evaluate(() => (window as Window & {
+		albumArtistSwipeFrames?: { title: string; from: number; to: number }[];
+	}).albumArtistSwipeFrames ?? []);
+	async function expectSlide(outgoing: string, incoming: string, direction: -1 | 1) {
+		const [exit, enter] = (await frames()).slice(-2);
+		expect(exit.title).toBe(outgoing);
+		expect(enter.title).toBe(incoming);
+		expect(exit.from * direction).toBeGreaterThan(0);
+		expect(exit.to * direction).toBeGreaterThan(300);
+		expect(enter.from * direction).toBeLessThan(-300);
+		expect(enter.to).toBe(0);
+	}
+	await horizontal(-105, false, 4);
+	await expect(page.getByRole('heading', { name: 'Night Train', exact: true })).toBeVisible();
+	await horizontal(-22);
+	await expect(page.getByRole('heading', { name: 'Night Train', exact: true })).toBeVisible();
+	expect(await frames()).toHaveLength(0);
+	await horizontal(-105);
+	await expect(page.getByRole('heading', { name: 'Early Train', exact: true })).toBeVisible();
+	await expect(selection('Rated')).toHaveAttribute('aria-pressed', 'true');
+	await expectSlide('Night Train', 'Early Train', -1);
+	await horizontal(-105);
+	await expect(page.getByRole('heading', { name: 'Early Train', exact: true })).toBeVisible();
+	expect(await frames()).toHaveLength(2);
+	await selection('Favorites').click();
+	await horizontal(105);
+	await expect(page.getByRole('heading', { name: 'Night Train', exact: true })).toBeVisible();
+	await expect(selection('Favorites')).toHaveAttribute('aria-pressed', 'true');
+	await expectSlide('Early Train', 'Night Train', 1);
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await horizontal(-105, true, 12, true);
+	await expect(page.getByRole('heading', { name: 'Early Train', exact: true })).toBeVisible();
+	await horizontal(105, true, 12, true);
+	await expect(page.getByRole('heading', { name: 'Night Train', exact: true })).toBeVisible();
+	expect(await frames()).toHaveLength(4);
+	await page.emulateMedia({ reducedMotion: 'no-preference' });
+	await selection('Rated').click();
+	const art = page.locator('[data-part=local-artist-detail] [data-part=album-card]:visible');
 	await expect(art).toHaveCount(2);
 	const touch = await touchRange(page);
 	await art.first().scrollIntoViewIfNeeded();
@@ -88,6 +209,28 @@ test('browse a library artist, open their album and keep a favorite across views
 	await touch.close();
 	await page.getByRole('button', { name: 'Cancel selection', exact: true }).click();
 	await page.getByRole('button', { name: /Return Trip/ }).click();
+	await horizontal(-105);
+	await expect(page.getByRole('heading', { name: 'Last train', exact: true })).toBeVisible();
+	await expectSlide('Return Trip', 'Last train', -1);
+	await horizontal(105);
+	await expect(page.getByRole('heading', { name: 'Return Trip', exact: true })).toBeVisible();
+	await expectSlide('Last train', 'Return Trip', 1);
+	await page.getByRole('button', { name: 'Show track ratings' }).click();
+	const track = page.getByRole('button', { name: 'Play Overnight', exact: true });
+	await expect(track).toHaveAccessibleDescription(/Unrated/);
+	await expect(track.locator('.track-meta')).toContainText('4:03');
+	await expect(track.getByText('—', { exact: true })).toHaveCount(0);
+	await page.getByRole('button', { name: 'About this album' }).click();
+	await expect(page.getByRole('dialog', { name: 'About this album' })).toContainText(notes);
+	await page.keyboard.press('Escape');
+	await expect(page.locator('.album-genres li')).toHaveText(['Jazz', 'Soul']);
+	await page.getByRole('button', { name: 'Night Train', exact: true }).click();
+	await expect(page.getByRole('heading', { name: 'Night Train', exact: true })).toBeVisible();
+	await horizontal(-105, false);
+	await expect(page.getByRole('heading', { name: 'Night Train', exact: true })).toBeVisible();
+	await page.getByRole('button', { name: 'Back to album', exact: true }).click();
+	await expect(page.getByRole('heading', { name: 'Return Trip', exact: true })).toBeVisible();
+	await swipe.detach();
 	await page.getByRole('button', { name: 'Favorite album', exact: true }).click();
 	await expect(page.getByRole('button', { name: 'Remove album from favorites' })).toBeVisible();
 	await page.keyboard.press('Escape');
@@ -99,6 +242,13 @@ test('browse a library artist, open their album and keep a favorite across views
 	await page.getByRole('switch', { name: 'Favorites only' }).check();
 	await expect(page.getByRole('button', { name: /Return Trip/ })).toBeVisible();
 	expect(favorite).toBe(true);
+
+	await page.reload();
+	await localSignIn(page, server);
+	await page.getByRole('button', { name: 'Library', exact: true }).click();
+	await page.getByRole('button', { name: 'Browse Artists', exact: true }).click();
+	await page.getByRole('button', { name: 'Early Train', exact: true }).click();
+	await expect(selection('Rated')).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('rating and format filters preserve the server cursor and stay off previews', async ({

@@ -192,7 +192,7 @@
 	"Beta": "ベータ版",
 	"Bit depth": "ビット深度",
 	"Bitrate": "ビットレート",
-	"Blend quiet endings and intros or match steady beats within the chosen maximum. Consecutive album tracks and songs with no suitable blend play straight through.": "選択した時間を上限に、静かな終わりと冒頭を重ねたり、一定のビートを合わせたりします。同じアルバムの連続した曲や、うまく重ねられない曲はそのまま再生します。",
+	"Blend quiet endings and intros up to the chosen maximum. Consecutive album tracks and songs with no suitable blend play straight through.": "選択した時間を上限に、曲の終わりと次の曲の冒頭の静かな部分を重ねます。同じアルバムの連続した曲や、うまく重ねられない曲はそのまま再生します。",
 	"Blur": "ぼかし",
 	"Blur strength": "ぼかしの強さ",
 	"Bottom": "下",
@@ -562,6 +562,7 @@
 	"Jump to letter": "文字で移動",
 	"Keep device": "この端末を残す",
 	"Keep download": "ダウンロードを残す",
+	"Keep screen on": "画面をオンのままにする",
 	"Keep downloads": "ダウンロードを残す",
 	"Keep music": "音楽を残す",
 	"Keep playable songs in playlist order within your download limit. The app checks DN when you return.": "容量の上限まで、再生できる曲をプレイリスト順に保存します。アプリを再び開くと DN の更新を確認します。",
@@ -1640,5 +1641,11 @@
 	"This playlist changed. Reopen it before saving your edits.": "プレイリストが変更されています。保存する前に開き直してください。",
 	"Save as smart playlist": "スマートプレイリストとして保存",
 	"Sync with DroppedNeedle": "DroppedNeedleと同期",
-	"Keep on this device": "この端末に保存"
+	"Keep on this device": "この端末に保存",
+	"Import from DN profile": "DNプロフィールから読み込む",
+	"DN profile theme": "DNプロフィールのテーマ",
+	"Importing theme…": "テーマを読み込み中…",
+	"Your DN profile has no custom styling OtoHari can import.": "DNプロフィールにOtoHariで読み込めるカスタム設定がありません。",
+	"Choose a theme in your DN profile first.": "先にDNプロフィールでテーマを選んでください。",
+	"Could not import your DN theme.": "DNのテーマを読み込めませんでした。"
 }

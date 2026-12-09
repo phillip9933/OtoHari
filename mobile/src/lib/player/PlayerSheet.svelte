@@ -9,6 +9,7 @@
 		context = '',
 		backLabel,
 		closeLabel,
+		closeInFooter = false,
 		scrollKey,
 		busy = false,
 		fullScreen = false,
@@ -21,6 +22,7 @@
 		context?: string;
 		backLabel?: string;
 		closeLabel?: string;
+		closeInFooter?: boolean;
 		scrollKey?: string;
 		busy?: boolean;
 		fullScreen?: boolean;
@@ -29,7 +31,9 @@
 		children: Snippet;
 	} = $props();
 	let dialog: HTMLDialogElement;
-	let closeButton: HTMLButtonElement, heading: HTMLHeadingElement, content: HTMLElement;
+	let closeButton = $state<HTMLButtonElement>();
+	let heading: HTMLHeadingElement, content: HTMLElement;
+	const footerClose = $derived(closeInFooter && !backLabel);
 	let scrolled = $state(false);
 	let pull: ReturnType<typeof pullSheet> | undefined;
 	let backdropPointer: number | undefined;
@@ -49,7 +53,7 @@
 	$effect(() => {
 		void title;
 		if (dialog?.open && !dialog.contains(document.activeElement))
-			closeButton.focus({ preventScroll: true });
+			closeButton?.focus({ preventScroll: true });
 	});
 	$effect(() => {
 		if (busy) pull?.reset();
@@ -76,7 +80,9 @@
 	onMount(() => {
 		const opener = document.activeElement;
 		dialog.showModal();
-		(scrollKey !== undefined ? heading : closeButton).focus({ preventScroll: true });
+		(scrollKey !== undefined || footerClose ? heading : closeButton)?.focus({
+			preventScroll: true
+		});
 		pull = pullSheet(dialog, { enabled: () => !busy && topmost(), dismiss: () => onclose() });
 		window.addEventListener('dn-back', dismiss, true);
 		return () => {
@@ -94,6 +100,20 @@
 		};
 	});
 </script>
+
+{#snippet dismissButton(inFooter: boolean)}
+	<button
+		class={inFooter ? 'secondary' : 'icon-button'}
+		aria-label={backLabel ?? closeLabel ?? 'Close ' + title}
+		bind:this={closeButton}
+		disabled={busy}
+		onclick={() => pull?.close()}
+	>
+		{#if inFooter}{closeLabel ?? 'Close'}
+		{:else if backLabel}<ArrowLeft size={20} />
+		{:else}<X size={20} />{/if}
+	</button>
+{/snippet}
 
 <dialog
 	bind:this={dialog}
@@ -120,14 +140,7 @@
 				{#if context}<small>{context}</small>{/if}
 			</div>
 			{#if headerAction}<div class="header-action">{@render headerAction()}</div>{/if}
-			<button
-				class="icon-button"
-				aria-label={backLabel ?? closeLabel ?? 'Close ' + title}
-				bind:this={closeButton}
-				disabled={busy}
-				onclick={() => pull?.close()}
-				>{#if backLabel}<ArrowLeft size={20} />{:else}<X size={20} />{/if}</button
-			>
+			{#if !footerClose}{@render dismissButton(false)}{/if}
 		</header>
 	</div>
 	<div
@@ -139,7 +152,12 @@
 	>
 		{@render children()}
 	</div>
-	{#if footer}<footer class="sheet-footer">{@render footer()}</footer>{/if}
+	{#if footer || footerClose}
+		<footer class="sheet-footer">
+			{@render footer?.()}
+			{#if footerClose}{@render dismissButton(true)}{/if}
+		</footer>
+	{/if}
 </dialog>
 
 <style>
@@ -159,7 +177,7 @@
 		width: min(100%, 36rem);
 		max-width: none;
 		margin: 0 auto;
-		max-height: calc(100dvh - max(1rem, env(safe-area-inset-top)));
+		max-height: calc(var(--app-viewport-height) - max(1rem, env(safe-area-inset-top, 0px)));
 		padding: 0 0 max(0.75rem, env(safe-area-inset-bottom));
 		overflow: hidden;
 		color: var(--text);
@@ -174,8 +192,8 @@
 		will-change: transform;
 	}
 	dialog.full {
-		height: calc(100dvh - env(safe-area-inset-top));
-		max-height: calc(100dvh - env(safe-area-inset-top));
+		height: calc(var(--app-viewport-height) - env(safe-area-inset-top, 0px));
+		max-height: calc(var(--app-viewport-height) - env(safe-area-inset-top, 0px));
 	}
 	dialog::backdrop {
 		background: color-mix(in srgb, var(--bg) 62%, transparent);

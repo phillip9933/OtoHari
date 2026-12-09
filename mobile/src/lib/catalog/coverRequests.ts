@@ -1,3 +1,4 @@
+import { validCachedArtwork } from '../readSmallResponse';
 import { DnError, getArtwork, type Session } from '../connection';
 import { artworkPolicyChanged, cachedValue, storeValue } from '../offline/viewedMedia';
 import { companion } from '../offline/companions';
@@ -95,17 +96,18 @@ export function observeCover(
 				let reusable = false;
 				try {
 					const cached = await cachedValue(session, 'artwork', path).catch(() => undefined);
-					if (cached?.source) {
-						job.source = cached.source;
-						for (const listener of listeners) listener(cached.source);
-						if (Date.now() - (cached.fetched ?? 0) < freshFor) {
+					const sourceInCache = cached?.source;
+					if (sourceInCache && validCachedArtwork(sourceInCache)) {
+						job.source = sourceInCache;
+						for (const listener of listeners) listener(sourceInCache);
+						if (Date.now() - (cached?.fetched ?? 0) < freshFor) {
 							reusable = true;
 							return;
 						}
 					}
-					if (!cached?.source && listeners.size) {
+					if (!job.source && listeners.size) {
 						const saved = await companion(session, 'artwork', path).catch(() => undefined);
-						if (saved) {
+						if (saved && validCachedArtwork(saved)) {
 							job.source = saved;
 							reusable = true;
 							for (const listener of listeners) listener(saved);

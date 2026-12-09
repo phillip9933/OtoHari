@@ -16,6 +16,7 @@
 	let preview = $state<number | null>(null);
 	let revision = 0;
 	let queued: number | null = null;
+	let volumeRoute: string | undefined;
 	const colors = $derived(controlColors(section));
 	const shown = $derived(sample ? 70 : (preview ?? Math.round(volume * 100)));
 
@@ -29,6 +30,7 @@
 				if (active && requested === revision && !pending) {
 					volume = result.volume;
 					adjustable = result.adjustable;
+					volumeRoute = result.route;
 				}
 			} catch {
 				if (active && requested === revision && !pending) adjustable = false;
@@ -52,14 +54,16 @@
 		queued = percent;
 		if (pending) return;
 		pending = true;
+		const route = volumeRoute;
 		try {
 			while (queued !== null) {
 				const next = queued;
 				queued = null;
-				const result = await player.volume(next / 100);
+				const result = await player.volume(next / 100, route);
 				volume = result.volume;
 				adjustable = result.adjustable;
-				if (!adjustable) break;
+				volumeRoute = result.route;
+				if (!adjustable || result.route !== route) break;
 				// Limit native and remote volume writes to 20 per second.
 				await new Promise<void>((resolve) => setTimeout(resolve, 50));
 			}
@@ -73,8 +77,17 @@
 	}
 </script>
 
-<div class="volume" class:colored={!!colors}
-	style:--control-face={colors?.face} style:--control-indicator={colors?.indicator} class:rotary={section.rotary} style:--dial-limit={section.iconMode === 'fill' ? '100cqmin' : (section.knobSize ?? section.iconSize ?? 48) + 'px'} data-part="player-volume">
+<div
+	class="volume"
+	class:colored={!!colors}
+	class:rotary={section.rotary}
+	style:--control-face={colors?.face}
+	style:--control-indicator={colors?.indicator}
+	style:--dial-limit={section.iconMode === 'fill'
+		? 'min(var(--player-tile-width, 100cqw), var(--player-tile-height, 100cqh))'
+		: (section.knobSize ?? section.iconSize ?? 48) + 'px'}
+	data-part="player-volume"
+>
 	{#if section.rotary}
 		<RotaryControl
 			knobStyle={section.knobStyle}
@@ -113,7 +126,7 @@
 		font-variant-numeric: tabular-nums;
 	}
 	.volume.rotary {
-		--rotary-size: max(4px, min(100cqw, calc(100cqh - 1.1rem), var(--dial-limit)));
+		--rotary-size: max(4px, min(var(--player-tile-width, 100cqw), calc(var(--player-tile-height, 100cqh) - 1.1rem), var(--dial-limit)));
 	}
 	.volume :global(.knob-face) {
 		--knob-color: var(--player-key-face, #86939b);

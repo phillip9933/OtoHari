@@ -71,6 +71,9 @@ test('Discover shares album and artist answers, seed tunings and undo with the s
 			observed.push(req.postDataJSON());
 			return route.fulfill({ status: 204 });
 		}
+		if (path === 'albums/' + first + '/lastfm') return route.fulfill({ json: { tags: [] } });
+		if (path === 'albums/' + first + '/basic')
+			return route.fulfill({ json: { title: 'Mountain', artist_name: 'Cloud' } });
 		if (path === 'library/albums/match/' + first) {
 			return route.fulfill({
 				json: { items: [{ id: 'song-id', title: 'First sample' }], total: 1 }
@@ -140,7 +143,7 @@ test('Discover shares album and artist answers, seed tunings and undo with the s
 		.poll(() => observed.filter((r) => r.event === 'shown' && r.release_group_mbid === first))
 		.toHaveLength(1);
 	await menu.click();
-	await button('Preview album').click();
+	await button('Preview').click();
 	const audio = page.getByLabel('Album sample');
 	await expect(page.getByRole('button', {name:'Play sample',exact:true})).toBeVisible();
 	expect(observed.filter((r) => r.event === 'sampled')).toHaveLength(0);

@@ -11,7 +11,22 @@ import {
 } from './playlistOffline';
 
 type Schema = components['schemas'];
-export type Playlist = Schema['PlaylistSummary'] & { coverObservation?: string; rotation?: { idea: string; year?: number | null } | null };
+export type Playlist = Schema['PlaylistSummary'] & {
+	coverObservation?: string;
+	kind?: string;
+	rotation?: { idea: string; year?: number | null } | null;
+};
+
+export function isGeneratedPlaylist(playlist?: Playlist) {
+	if (!playlist) return false;
+	return (
+		!!playlist.rotation ||
+		playlist.kind === 'rotation' ||
+		playlist.kind === 'weekly_mix' ||
+		playlist.kind === 'discover' ||
+		/^(personal-mix|discover-list|otohari-year):/.test(playlist.source_ref ?? '')
+	);
+}
 
 function observePlaylist<P extends Playlist>(p: P): P {
 	// DN exposes whole seconds. Two covers can share a revision while that second is current.

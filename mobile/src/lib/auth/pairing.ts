@@ -1,8 +1,7 @@
 import { App } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
-import { Capacitor, CapacitorHttp } from '@capacitor/core';
+import { Capacitor } from '@capacitor/core';
 import {
-	apiAddress,
 	readSecret,
 	removeSecret,
 	isHttpServer,
@@ -15,8 +14,20 @@ import {
 	type Session
 } from '../connection';
 import { uiText } from '../i18n';
+import { isJsonType } from '../readSmallResponse';
+import {
+	appConnectClient,
+	appConnectRequest,
+	appConnectToken,
+	expiredSignIn,
+	parseAppConnectResponse,
+	pollDeviceGrant,
+	requestDeviceGrant,
+	StartAgain,
+	type DeviceChallenge,
+	type DeviceGrant
+} from './deviceAuthorization';
 
-const CLIENT = 'otohari';
 const CALLBACK = 'app.droppedneedle.mobile://connect';
 const PENDING = 'dn.mobile.pending';
 const DEVICE = 'dn.mobile.device';
@@ -25,7 +36,8 @@ type Attempt = {
 	state: string;
 	started: number;
 };
-type Pending = Attempt & ({ verifier: string; code?: string } | { token: string });
+type DeviceAttempt = Attempt & DeviceGrant;
+type Pending = Attempt & ({ verifier: string; code?: string } | { token: string } | DeviceGrant);
 
 function base64url(bytes: ArrayBuffer) {
 	return btoa(String.fromCharCode(...new Uint8Array(bytes)))
@@ -39,6 +51,7 @@ function randomValue() {
 }
 
 function fresh(pending: Pending) {
+	if ('deviceCode' in pending) return Date.now() < pending.expiresAt;
 	const age = Date.now() - pending.started;
 	return age >= 0 && age <= 10 * 60_000;
 }
@@ -76,29 +89,56 @@ async function ifCurrent(state: string, edit: (pending: Pending) => Promise<void
 	});
 }
 
+async function deviceName() {
+	let device = await readSecret<string>(DEVICE);
+	if (!device) {
+		device = Array.from(crypto.getRandomValues(new Uint8Array(4)), (byte) =>
+			byte.toString(16).padStart(2, '0')
+		)
+			.join('')
+			.toUpperCase();
+		await writeSecret(DEVICE, device);
+	}
+	return (Capacitor.getPlatform() === 'ios' ? 'iPhone ' : 'Android ') + device;
+}
+
+export async function startDeviceSignIn(address: string) {
+	const server = serverAddress(address);
+	await cancelPairing();
+	const grant = await requestDeviceGrant(server, await deviceName());
+	await change(() =>
+		writeSecret(PENDING, {
+			...grant,
+			server,
+			state: randomValue(),
+			started: Date.now()
+		} satisfies Pending)
+	);
+}
+
 export async function openSignIn(address: string) {
 	const server = serverAddress(address);
 	if (isHttpServer(server)) throw new Error('Browser sign-in requires HTTPS.');
-	let device = await readSecret<string>(DEVICE);
-	if (!device) {
-		device = crypto.randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase();
-		await writeSecret(DEVICE, device);
-	}
 	const verifier = randomValue();
 	const state = randomValue();
 	const challenge = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
 	const url = new URL(server + '/connect');
 	url.search = new URLSearchParams({
 		response_type: 'code',
-		client_id: CLIENT,
+		client_id: appConnectClient,
 		redirect_uri: CALLBACK,
 		code_challenge: base64url(challenge),
 		code_challenge_method: 'S256',
 		state,
-		name: (Capacitor.getPlatform() === 'ios' ? 'iPhone ' : 'Android ') + device
+		name: await deviceName()
 	}).toString();
 	await change(() =>
-		writeSecret(PENDING, { server, state, started: Date.now(), verifier } satisfies Pending)
+		writeSecret(PENDING, {
+			server,
+			state,
+			started: Date.now(),
+			verifier
+		} satisfies Pending)
 	);
 	try {
 		await Browser.open({ url: url.href });
@@ -120,79 +160,111 @@ function callback(address: string, state: string) {
 	}
 }
 
-class StartAgain extends Error {}
-
 async function exchange(server: string, verifier: string, code: string) {
 	if (isHttpServer(serverAddress(server))) throw new StartAgain('Browser sign-in requires HTTPS.');
-	const result = await CapacitorHttp.request({
-		method: 'POST',
-		url: apiAddress(server, '/api/v3/auth/app-connect/token'),
-		headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
-		data: new URLSearchParams({
-			grant_type: 'authorization_code',
-			client_id: CLIENT,
-			redirect_uri: CALLBACK,
-			code_verifier: verifier,
-			code
-		}).toString(),
-		disableRedirects: true,
-		responseType: 'json',
-		connectTimeout: 10_000,
-		readTimeout: 30_000
+	const result = await appConnectRequest(server, 'token', {
+		grant_type: 'authorization_code',
+		redirect_uri: CALLBACK,
+		code_verifier: verifier,
+		code
 	});
-	const contentType =
-		Object.entries(result.headers).find(([key]) => key.toLowerCase() === 'content-type')?.[1] ?? '';
-	if (result.status === 400 && contentType.includes('application/json'))
+	const data = parseAppConnectResponse(result);
+	if (result.status === 400 && isJsonType(result.type))
 		throw new StartAgain(
 			uiText('The sign-in code was refused or expired. Start browser sign-in again.')
 		);
-	if (result.status !== 200 || !contentType.includes('application/json'))
+	if (result.status !== 200 || !data)
 		throw new Error(
 			uiText('Could not reach the DroppedNeedle token endpoint. Check the connection and retry.')
 		);
-	const data = result.data;
-	if (
-		data?.credential_kind !== 'device_session' ||
-		data.token_type !== 'Bearer' ||
-		typeof data.access_token !== 'string' ||
-		!data.access_token ||
-		/\s/.test(data.access_token)
-	)
-		throw new StartAgain(
-			uiText('Set the OtoHari App Connect registration to Device session, then sign in again.')
-		);
-	return data.access_token as string;
+	return appConnectToken(data);
 }
 
 export function watchSignIn(
 	connected: (session: Session) => void,
 	failed: (cause: unknown, retryable: boolean) => void,
-	checking: (server: string) => void
+	checking: (server: string) => void,
+	challenge: (server: string, details: DeviceChallenge, reconnecting?: boolean) => void
 ) {
 	let closed = false;
 	let verifying: string | undefined;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	function schedule(pending: DeviceAttempt) {
+		if (closed) return;
+		clearTimeout(timer);
+		timer = setTimeout(
+			() => void retry(),
+			Math.max(0, Math.min(pending.nextPollAt, pending.expiresAt) - Date.now())
+		);
+	}
+	async function takeDeviceToken(pending: DeviceAttempt) {
+		const nextPollAt = Date.now() + pending.interval;
+		if (
+			!(await ifCurrent(pending.state, () => writeSecret(PENDING, { ...pending, nextPollAt }))) ||
+			closed
+		)
+			return;
+		let response: Awaited<ReturnType<typeof pollDeviceGrant>>;
+		try {
+			response = await pollDeviceGrant(pending.server, pending.deviceCode);
+		} catch (error) {
+			if (error instanceof StartAgain) throw error;
+			await waitForDevice(pending, pending.interval * 2, true);
+			return;
+		}
+		if (response.token) return response.token;
+		await waitForDevice(pending, pending.interval + (response.slowDown ? 5_000 : 0));
+	}
+	async function waitForDevice(pending: DeviceAttempt, interval: number, reconnecting = false) {
+		const next = { ...pending, interval, nextPollAt: Date.now() + interval };
+		await ifCurrent(pending.state, async () => {
+			await writeSecret(PENDING, next);
+			schedule(next);
+			showDeviceCode(pending, reconnecting);
+		});
+	}
+	function showDeviceCode(pending: DeviceAttempt, reconnecting?: boolean) {
+		if (!closed)
+			challenge(
+				pending.server,
+				{ userCode: pending.userCode, verificationUrl: pending.verificationUrl },
+				reconnecting
+			);
+	}
 	async function finish(url?: string) {
 		const pending = await readSecret<Pending | (Attempt & { key: JsonWebKey })>(PENDING);
 		if (closed || !pending || verifying === pending.state) return;
-		if (!('verifier' in pending || 'token' in pending)) {
+		if (!('verifier' in pending || 'token' in pending || 'deviceCode' in pending)) {
 			// Updates can still have an unfinished, pre-App Connect handoff.
 			await ifCurrent(pending.state, () => removeSecret(PENDING));
 			return;
 		}
+		const device = 'deviceCode' in pending;
+		if (device && url) return;
 		const reply = url ? callback(url, pending.state) : undefined;
 		const savedCode = 'verifier' in pending ? pending.code : undefined;
 		if (!fresh(pending)) {
 			if (
 				(await ifCurrent(pending.state, () => removeSecret(PENDING))) &&
 				!closed &&
-				(reply || savedCode || 'token' in pending)
+				(reply || savedCode || device || 'token' in pending)
 			)
-				failed(new StartAgain(uiText('This sign-in has expired. Start again.')), false);
+				failed(new StartAgain(uiText(expiredSignIn)), false);
 			return;
 		}
-		if (!reply && !savedCode && !('token' in pending)) return;
+		if (!reply && !savedCode && !device && !('token' in pending)) return;
 		verifying = pending.state;
 		try {
+			if (device) {
+				const current = await ifCurrent(pending.state, async () => {
+					showDeviceCode(pending);
+				});
+				if (!current || closed) return;
+				if (Date.now() < pending.nextPollAt) {
+					schedule(pending);
+					return;
+				}
+			}
 			if (reply && Capacitor.getPlatform() === 'ios') await Browser.close().catch(() => {});
 			if (reply?.error !== undefined && !savedCode && !('token' in pending))
 				throw new StartAgain(
@@ -207,20 +279,26 @@ export function watchSignIn(
 				token = pending.token;
 				checking(pending.server);
 			} else {
-				const code = savedCode || reply?.code;
-				if (!code) return;
-				if (
-					!(await ifCurrent(pending.state, () => writeSecret(PENDING, { ...pending, code }))) ||
-					closed
-				)
-					return;
-				checking(pending.server);
-				token = await exchange(pending.server, pending.verifier, code);
+				if (device) {
+					const issued = await takeDeviceToken(pending);
+					if (!issued) return;
+					token = issued;
+				} else {
+					const code = savedCode || reply?.code;
+					if (!code) return;
+					if (
+						!(await ifCurrent(pending.state, () => writeSecret(PENDING, { ...pending, code }))) ||
+						closed
+					)
+						return;
+					checking(pending.server);
+					token = await exchange(pending.server, pending.verifier, code);
+				}
 				// Codes are single-use. A profile retry (including after restart) uses the
 				// issued token in secure storage, never a second trade of the same code.
 				const approved: Pending = {
 					server: pending.server,
-					started: pending.started,
+					started: device ? Date.now() : pending.started,
 					state: pending.state,
 					token
 				};
@@ -229,11 +307,12 @@ export function watchSignIn(
 					return;
 				}
 				if (closed) return;
+				if (device) checking(pending.server);
 			}
 			const session = await verifyToken(pending.server, token);
 			await ifCurrent(pending.state, async () => {
 				if (closed) return;
-				if (!fresh(pending)) throw new StartAgain(uiText('This sign-in has expired. Start again.'));
+				if (!device && !fresh(pending)) throw new StartAgain(uiText(expiredSignIn));
 				await saveSession(session);
 				await removeSecret(PENDING);
 				if (!closed) connected(session);
@@ -262,21 +341,36 @@ export function watchSignIn(
 				void retry(url);
 			})
 		: null;
+	const resume = Capacitor.isNativePlatform()
+		? App.addListener('resume', () => void resumeDeviceSignIn())
+		: null;
 	if (listener) {
 		void listener
 			.then(async () => {
 				const launch = await App.getLaunchUrl();
 				await retry(launch?.url);
+				if (launch?.url) await resumeDeviceSignIn();
 			})
 			.catch((error) => {
 				if (!closed) failed(error, false);
 			});
 	}
+	// A stale launch URL must not suppress a saved device grant after a cold start.
+	async function resumeDeviceSignIn() {
+		try {
+			const pending = await readSecret<Pending>(PENDING);
+			if (pending && 'deviceCode' in pending) await retry();
+		} catch (error) {
+			if (!closed) failed(error, false);
+		}
+	}
 	return {
 		retry: () => retry(),
 		stop() {
 			closed = true;
+			clearTimeout(timer);
 			void listener?.then((handle) => handle.remove()).catch(() => {});
+			void resume?.then((handle) => handle.remove()).catch(() => {});
 		}
 	};
 }

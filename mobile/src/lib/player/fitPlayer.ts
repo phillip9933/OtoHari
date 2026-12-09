@@ -2,12 +2,21 @@
 export function fitPlayer(frame: HTMLElement, enabled: boolean) {
 	let canvas = frame.firstElementChild as HTMLElement;
 	const player = frame.parentElement;
-	const viewport = frame.closest<HTMLElement>('[data-panel-layer]');
+	// The app viewport is bounded independently of the panel's own content.
+	const viewport = frame.closest('[data-panel-layer]')?.closest('main');
+	const needsGridMeasurements = !CSS.supports('(height: 1cqh) and (container-type: size)');
 	let scale = 1,
 		scheduled = 0;
-	const observer = new ResizeObserver(() => {
+	const observer = new ResizeObserver((entries) => {
 		if (player && viewport?.clientHeight)
 			player.style.setProperty('--player-viewport-height', viewport.clientHeight + 'px');
+		if (needsGridMeasurements) {
+			const gridSpace = entries.find(({ target }) => target === frame)?.contentRect;
+			if (gridSpace) {
+				frame.style.setProperty('--player-grid-width', gridSpace.width + 'px');
+				frame.style.setProperty('--player-grid-height', gridSpace.height + 'px');
+			}
+		}
 		schedule();
 	});
 	const mutations = new MutationObserver(() => {

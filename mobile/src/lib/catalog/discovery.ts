@@ -6,7 +6,14 @@ import { validLocalFileId } from '../offline/tracks';
 import { artistArtwork } from './artistArtwork';
 
 type Schema = components['schemas'];
-export type DiscoverArtistRef = { id: string; name: string; localOnly?: boolean };
+export type DiscoverArtistRef = {
+	id: string;
+	name: string;
+	localOnly?: boolean;
+	localId?: string | null;
+	disambiguation?: string | null;
+	typeInfo?: string | null;
+};
 export type DiscoverView = 'popular' | 'trending' | 'top' | 'following' | 'releases' | 'concerts';
 export type ChartRange = Schema['StatsRange'];
 type Artist = { name: string; target?: DiscoverArtistRef; art?: string; fallbackArt?: string };
@@ -240,14 +247,17 @@ function chartNotice(page: Schema['TopAlbumsResponse'] | Schema['TopSongsRespons
 export async function artistChart(
 	session: Session,
 	artist: DiscoverArtistRef,
-	view: 'albums' | 'songs'
+	view: 'albums' | 'songs',
+	signal?: AbortSignal,
+	count = 20
 ) {
 	const params = { artist_mbid: artist.id };
-	const query = { count: 20 };
+	const query = { count };
 	if (view === 'albums') {
 		const page = await getJson<Schema['TopAlbumsResponse']>(
 			session,
-			path('/api/v3/artists/{artist_mbid}/top-albums', params, query)
+			path('/api/v3/artists/{artist_mbid}/top-albums', params, query),
+			signal
 		);
 		const list = createShelf('');
 		page.albums.forEach((a) => addAlbum(list, a));
@@ -255,7 +265,8 @@ export async function artistChart(
 	}
 	const page = await getJson<Schema['TopSongsResponse']>(
 		session,
-		path('/api/v3/artists/{artist_mbid}/top-songs', params, query)
+		path('/api/v3/artists/{artist_mbid}/top-songs', params, query),
+		signal
 	);
 	const positions = page.songs.flatMap((s) =>
 		s.release_group_mbid && s.track_number != null
@@ -272,7 +283,8 @@ export async function artistChart(
 		? await postJson<Schema['ResolveTracksResponse']>(
 				session,
 				path('/api/v3/library/resolve-tracks'),
-				{ items: positions } satisfies Schema['ResolveTracksRequest']
+				{ items: positions } satisfies Schema['ResolveTracksRequest'],
+				signal
 			)
 		: { items: [] };
 	const queue: ReturnType<typeof playerTrack>[] = [];

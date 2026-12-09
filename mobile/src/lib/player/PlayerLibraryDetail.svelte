@@ -12,12 +12,14 @@
 		credit,
 		onplay,
 		onback,
+		onsearch,
 		onnavigate
 	}: {
 		session: Session;
 		credit: PlayerCredit;
 		onplay: OnPlay;
 		onback: () => void;
+		onsearch?: (term: string) => void;
 		onnavigate: (tab: CatalogTab) => void;
 	} = $props();
 	let detail = $state<RelatedItem>(),
@@ -72,6 +74,7 @@
 		onreturn={onback}
 		{onplay}
 		{onnavigate}
+		{onsearch}
 	/>
 {:else}
 	{#if detail?.kind !== 'saved' || !/^Albums:|^Artists:/.test(detail.item.id)}<button

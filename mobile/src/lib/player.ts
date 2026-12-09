@@ -133,7 +133,10 @@ export type PlayerAction =
 	| 'retryLibraryWindow';
 type PlayerPoll = Omit<PlayerState, 'tracks'> & { tracks?: PlayerTrack[] };
 export interface PlaybackBridge {
-	playbackVolume(options: { volume?: number }): Promise<{ volume: number; adjustable: boolean }>;
+	playbackVolume(options: {
+		volume?: number;
+		route?: string;
+	}): Promise<{ volume: number; adjustable: boolean; route?: string }>;
 	autoplaySetting(
 		options: Pick<PlayerAccess, 'serverUrl' | 'userId'> & { enabled?: boolean }
 	): Promise<{ enabled: boolean }>;
@@ -193,6 +196,13 @@ const state = writable(empty, () => {
 	};
 });
 
+type QueueName = { id: string; name: string };
+const named = writable<QueueName | undefined>();
+export const activeQueueName = { subscribe: named.subscribe };
+function labelQueue(queue?: QueueName) {
+	named.set(queue);
+}
+
 function publish(next: PlayerState) {
 	latest = next;
 	state.set(next);
@@ -205,12 +215,15 @@ function reportPlayback(error: unknown) {
 	}));
 }
 
-async function update(operation: () => Promise<PlayerState>) {
+async function update(operation: () => Promise<PlayerState>, accepted?: () => void) {
 	const ticket = ++sequence;
 	pendingActions++;
 	try {
 		const next = await operation();
-		if (ticket === sequence) publish(next);
+		if (ticket === sequence) {
+			accepted?.();
+			publish(next);
+		}
 	} catch (error) {
 		if (ticket === sequence) reportPlayback(error);
 		throw error;
@@ -254,7 +267,10 @@ async function refresh() {
 function command(action: PlayerAction, value?: number, to?: number) {
 	if (queueEdits.has(action)) queueRevision++;
 	window.dispatchEvent(new Event('dn-playback-intent'));
-	return update(() => backend.command({ action, value, to }));
+	return update(
+		() => backend.command({ action, value, to }),
+		action === 'clear' || action === 'restorePreviousQueue' ? () => labelQueue() : undefined
+	);
 }
 
 // Capture occurrence order separately from the changing transport position and active track.
@@ -331,7 +347,8 @@ async function submitTracks(
 		savedOrder?: number[];
 		savedRepeat?: RepeatMode;
 		savedUpNext?: number[];
-	}
+	},
+	name?: QueueName
 ) {
 	window.dispatchEvent(new Event('dn-playback-intent'));
 	if (!Number.isInteger(index) || index < 0 || index >= tracks.length)
@@ -339,21 +356,24 @@ async function submitTracks(
 	const profiles = streamProfiles(access);
 	const queue = playbackAddresses(tracks, access);
 	queueRevision++;
-	return update(() =>
-		backend.setQueue({
-			...access,
-			tracks: queue,
-			index,
-			placement,
-			profiles,
-			continuation,
-			...start
-		})
+	return update(
+		() =>
+			backend.setQueue({
+				...access,
+				tracks: queue,
+				index,
+				placement,
+				profiles,
+				continuation,
+				...start
+			}),
+		placement ? undefined : () => labelQueue(name)
 	);
 }
 
 export const player = {
 	async restore(access: PlayerAccess) {
+		labelQueue();
 		if (Capacitor.isNativePlatform()) {
 			await update(() =>
 				native.restore({
@@ -373,6 +393,12 @@ export const player = {
 		continuation?: LibraryContinuation
 	) => submitTracks(tracks, index, access, undefined, continuation),
 	namedQueueState: () => backend.getState(),
+	queueRevision: () => queueRevision,
+	nameQueue: (queue: QueueName, expected: number) => {
+		if (expected === queueRevision) labelQueue(queue);
+	},
+	updateQueueName: (id: string, name?: string) =>
+		named.update((queue) => queue?.id === id ? (name ? { id, name } : undefined) : queue),
 	restoreNamedQueue: async (
 		tracks: PlayerTrack[],
 		index: number,
@@ -381,7 +407,8 @@ export const player = {
 		savedOrder: number[] | undefined,
 		access: PlayerAccess,
 		signal: AbortSignal,
-		savedUpNext?: number[]
+		savedUpNext?: number[],
+		name?: QueueName
 	) => {
 		const initial = queueRevision;
 		const batch = await stageNamedQueue(
@@ -395,13 +422,21 @@ export const player = {
 		if (initial !== queueRevision)
 			throw Error(tr('The queue changed during restore.', '復元中にキューが変更されました。'));
 		signal.throwIfAborted();
-		return submitTracks(batch.tracks, batch.index, access, undefined, batch.continuation, {
-			positionSeconds,
-			playing: false,
-			savedRepeat,
-			savedUpNext,
-			savedOrder: batch.order
-		});
+		return submitTracks(
+			batch.tracks,
+			batch.index,
+			access,
+			undefined,
+			batch.continuation,
+			{
+				positionSeconds,
+				playing: false,
+				savedRepeat,
+				savedUpNext,
+				savedOrder: batch.order
+			},
+			name
+		);
 	},
 	resumeQueue: (
 		tracks: PlayerTrack[],
@@ -416,7 +451,8 @@ export const player = {
 	},
 	autoplaySetting: (access: PlayerAccess, enabled?: boolean) =>
 		backend.autoplaySetting({ serverUrl: access.serverUrl, userId: access.userId, enabled }),
-	volume: (volume?: number) => backend.playbackVolume(volume === undefined ? {} : { volume }),
+	volume: (volume?: number, route?: string) =>
+		backend.playbackVolume(volume === undefined ? {} : { volume, route }),
 	setPlaying: (playing: boolean) => command('setPlaying', Number(playing)),
 	restorePreviousQueue: () => command('restorePreviousQueue'),
 	setAutoplay: (enabled: boolean) => command('setAutoplay', Number(enabled)),

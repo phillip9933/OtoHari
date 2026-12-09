@@ -2,6 +2,90 @@ import { chooseOption } from './fixtures/inlineChoice';
 import { expect, test } from '@playwright/test';
 import { emptyBoardRead } from './fixtures/emptyBoardRead';
 import { localSignIn } from './fixtures/localSignIn';
+import { silentWav } from './fixtures/silentWav';
+import { touchRange } from './fixtures/touchRange';
+
+test('holding and dragging selects library songs in Search without starting playback', async ({
+	page
+}) => {
+	const server = 'https://search-selection.example';
+	const songs = ['Rail one', 'Rail two', 'Rail three'].map((title, i) => ({
+		id: 'song-' + i,
+		title,
+		artist: 'Rail quartet',
+		track: { album_title: 'Rail stations', duration_seconds: 90 },
+		art_missing: true
+	}));
+	const outside = {
+		title: 'Rail sample',
+		artist: 'Rail quartet',
+		musicbrainz_id: 'remote-recording',
+		remote_track: { album_title: 'Elsewhere', release_mbid: 'release', release_group_mbid: 'group' },
+		art_missing: true
+	};
+	const streams: string[] = [];
+	await page.route(server + '/api/v3/**', async (route) => {
+		const path = new URL(route.request().url()).pathname.slice('/api/v3'.length);
+		const json = (data: unknown) => route.fulfill({ json: data });
+		if (path === '/auth/providers') return json({ local: true, oidc: false });
+		if (path === '/auth/login') return json({ token: 'selection' });
+		if (path === '/me') return json({ id: 'listener', display_name: 'Listener', role: 'user' });
+		if (path === '/search')
+			return json({
+				artists: [{ id: 'quartet', title: 'Rail quartet', art_missing: true }],
+				albums: [{ id: 'stations', title: 'Rail stations', art_missing: true }],
+				tracks: [...songs, outside],
+				album_status: 'ok',
+				artist_status: 'ok',
+				track_status: 'ok'
+			});
+		if (path === '/search/tracks') return json({ status: 'ok', results: songs });
+		if (path.startsWith('/stream/local/')) {
+			streams.push(path);
+			return route.fulfill({ body: silentWav(), contentType: 'audio/wav' });
+		}
+		if (path.endsWith('/lyrics')) return json({ lines: [] });
+		if (await emptyBoardRead(route)) return;
+		return route.fulfill({ status: 404 });
+	});
+	await localSignIn(page, server);
+	await page.getByRole('button', { name: 'Search', exact: true }).click();
+	const search = page.getByRole('searchbox', { name: 'Search music' });
+	await search.fill('rail');
+	await search.press('Enter');
+	const tracks = page.getByRole('list', { name: 'Tracks results', exact: true });
+	const actions = page.getByRole('group', { name: 'Selection actions' });
+	const touch = await touchRange(page);
+	try {
+		const first = tracks.getByRole('button', { name: 'Play Rail one', exact: true });
+		await first.scrollIntoViewIfNeeded();
+		await touch.hold(first);
+		await expect(actions).toContainText('1 selected');
+		await touch.move(tracks.getByRole('button', { name: 'Select Rail three', exact: true }));
+		await expect(actions).toContainText('3 selected');
+		await touch.lift();
+		expect(streams).toEqual([]);
+		const samples = page.getByRole('list', { name: 'Songs to request' });
+		await expect(samples.getByText('Rail sample', { exact: true })).toBeVisible();
+		await expect(samples.locator('[data-selectable]')).toHaveCount(0);
+		await page.getByRole('button', { name: 'Songs', exact: true }).click();
+		await expect(actions).toHaveCount(0);
+
+		const last = tracks.getByRole('button', { name: 'Play Rail three', exact: true });
+		await last.scrollIntoViewIfNeeded();
+		await touch.hold(last);
+		await expect(actions).toContainText('1 selected');
+		await touch.lift();
+		await tracks.getByRole('button', { name: 'Select Rail one', exact: true }).tap();
+		await expect(actions).toContainText('2 selected');
+		await actions.getByRole('button', { name: 'Play', exact: true }).click();
+		await expect.poll(() => streams.some((p) => p.endsWith('/song-2'))).toBe(true);
+		await page.getByRole('button', { name: 'Show play queue' }).click();
+		await expect(page.locator('[data-part=play-queue] strong')).toHaveText(['Rail three', 'Rail one']);
+	} finally {
+		await touch.close();
+	}
+});
 
 test('category changes keep the query, page the selected bucket, and open genres and playlists inside Search', async ({
 	page
@@ -324,4 +408,74 @@ test('each search scope remembers its list, grid width and spacing for the signe
 	await expect(results('Artists results')).toHaveAttribute('data-columns', '6');
 	await categories.getByRole('button', { name: 'Artists', exact: true }).click();
 	await expect(results('Artists results')).toHaveAttribute('data-layout', 'list');
+});
+
+test('Library only searches DN music without provider results and pages through the selected category', async ({
+	page
+}) => {
+	const server = 'https://local-scope.example';
+	const providerReads: string[] = [];
+	const libraryPages: (string | null)[] = [];
+	await page.route(server + '/api/v3/**', async (route) => {
+		const url = new URL(route.request().url());
+		const path = url.pathname.slice('/api/v3'.length);
+		const json = (data: unknown) => route.fulfill({ json: data });
+		if (path === '/auth/providers') return json({ local: true, oidc: false });
+		if (path === '/auth/login') return json({ token: 'fixture' });
+		if (path === '/me') return json({ id: 'listener', display_name: 'Listener', role: 'user' });
+		if (path === '/library/tracks' && url.searchParams.get('q') === 'signal') {
+			const after = url.searchParams.get('after');
+			libraryPages.push(after);
+			return json({
+				items: [{
+					id: after ? 'two' : 'one',
+					title: after ? 'Second owned signal' : 'First owned signal',
+					artist_name: 'Rail quartet',
+					album_title: 'Signals',
+					art_missing: true
+				}],
+				next: after ? null : 'next-local-page',
+				total: 2
+			});
+		}
+		if (path === '/library/artists' || path === '/library/albums') return json({ items: [] });
+		if (path.startsWith('/search')) {
+			providerReads.push(path);
+			return json({
+				results: path === '/search/suggest' ? [] : [{
+					id: null,
+					title: 'Outside signal',
+					musicbrainz_id: 'recording',
+					remote_track: { release_mbid: 'edition', release_group_mbid: 'album' },
+					art_missing: true
+				}],
+				status: 'ok'
+			});
+		}
+		if (await emptyBoardRead(route)) return;
+		return route.fulfill({ status: 404 });
+	});
+	await localSignIn(page, server);
+	await page.getByRole('button', { name: 'Search', exact: true }).click();
+	const input = page.getByRole('searchbox', { name: 'Search music' });
+	const only = page.getByRole('switch', { name: 'Library only' });
+	const options = page.getByRole('button', { name: 'Search display' });
+	await options.click();
+	await expect(page.getByRole('region', { name: 'Result display' })).toBeVisible();
+	await options.click();
+	await only.check();
+	await input.fill('signal');
+	await expect(page.getByText('First owned signal', { exact: true })).toBeVisible();
+	await page.getByRole('button', { name: 'Songs', exact: true }).click();
+	await expect(page.getByText('First owned signal', { exact: true })).toBeVisible();
+	await page.getByRole('button', { name: 'Next results' }).click();
+	await expect(page.getByText('Second owned signal', { exact: true })).toBeVisible();
+	await page.getByRole('button', { name: 'Previous results' }).click();
+	await expect(page.getByText('First owned signal', { exact: true })).toBeVisible();
+	await expect(page.getByText('Outside signal', { exact: true })).toHaveCount(0);
+	expect(libraryPages).toEqual([null, null, 'next-local-page', null]);
+	expect(providerReads).toEqual([]);
+	await only.uncheck();
+	await expect(page.getByText('Outside signal', { exact: true })).toBeVisible();
+	expect(providerReads).toContain('/search/tracks');
 });

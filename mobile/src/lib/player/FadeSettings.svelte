@@ -60,7 +60,7 @@
 		>
 		<p id="smart-fades-help">
 			{uiText(
-				'Blend quiet endings and intros or match steady beats within the chosen maximum. Consecutive album tracks and songs with no suitable blend play straight through.'
+				'Blend quiet endings and intros up to the chosen maximum. Consecutive album tracks and songs with no suitable blend play straight through.'
 			)}
 		</p>
 		{#if fades.smart}

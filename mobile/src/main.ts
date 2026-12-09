@@ -1,3 +1,5 @@
+import './lib/abortSignals';
+import './lib/olderWebView';
 import { mount } from 'svelte';
 import App from './App.svelte';
 import { applyTheme, restoreTheme } from './lib/appearance/theme';
