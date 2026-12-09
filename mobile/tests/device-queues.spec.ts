@@ -161,6 +161,7 @@ test('a 10,000-occurrence queue is staged in bounded pages before the live queue
 			Browser: ['open'],
 			SecureStorage: ['internalGetItem', 'internalSetItem', 'internalRemoveItem'],
 			DNRead: ['read', 'cancel'],
+			CapacitorHttp: ['request'],
 			DNOffline: ['options', 'snapshot', 'historySettings', 'addListener', 'removeListener'],
 			DNPlayer: [
 				'getState',
@@ -186,7 +187,7 @@ test('a 10,000-occurrence queue is staged in bounded pages before the live queue
 			error: null
 		};
 		Object.assign(window, {
-			androidBridge: {},
+			webkit: { messageHandlers: { bridge: {} } },
 			queueAudit: audit,
 			Capacitor: {
 				PluginHeaders: Object.entries(methods).map(([name, keys]) => ({
@@ -203,23 +204,23 @@ test('a 10,000-occurrence queue is staged in bounded pages before the live queue
 						if (method === 'internalSetItem') storage.set(k, String(o.data));
 						return { success: true, data: storage.get(k) ?? null };
 					}
-					if (plugin === 'DNRead') {
-							if (method === 'cancel') return {};
-							const headers = new Headers();
-							if (typeof o.token === 'string' && o.token) headers.set('Authorization', 'Bearer ' + o.token);
-							if (typeof o.contentType === 'string') headers.set('Content-Type', o.contentType);
-							const response = await fetch(String(o.url), {
-								method: String(o.method ?? 'GET'),
-								headers,
-								body: typeof o.body === 'string' ? o.body : undefined
-							});
-							const data = await response.text();
+					if (plugin === 'DNRead' || plugin === 'CapacitorHttp') {
+						if (method === 'cancel') return {};
+						const headers = new Headers(o.headers as HeadersInit | undefined);
+						if (typeof o.token === 'string' && o.token)
+							headers.set('Authorization', 'Bearer ' + o.token);
+						const response = await fetch(String(o.url), {
+							method: plugin === 'DNRead' ? String(o.method ?? 'GET') : String(o.method),
+							headers,
+							body: plugin === 'DNRead' ? o.body as string | undefined : o.data === undefined ? undefined : JSON.stringify(o.data),
+							redirect: 'error'
+						});
+						const data = await response.text();
 						audit.max = Math.max(audit.max, new TextEncoder().encode(data).length);
-							return {
-								status: response.status,
-								type: (response.headers.get('Content-Type') ?? '').split(';')[0],
-								data
-							};
+						const type = (response.headers.get('Content-Type') ?? '').split(';')[0];
+						return plugin === 'DNRead'
+							? { status: response.status, type, data }
+							: { status: response.status, headers: { 'content-type': type }, data: data ? JSON.parse(data) : undefined };
 					}
 					if (plugin === 'DNOffline')
 						return method === 'snapshot'

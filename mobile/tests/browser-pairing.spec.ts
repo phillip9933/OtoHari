@@ -238,7 +238,7 @@ test.beforeEach(async ({ page, nativePlatform }) => {
 							new URL(opts.url).searchParams.get('buckets') === 'tracks')
 					) {
 						if (method === 'cancel') return {};
-						if (opts.kind === 'json' && new URL(opts.url).searchParams.get('buckets') === 'tracks')
+						if (['json', 'search'].includes(opts.kind) && new URL(opts.url).searchParams.get('buckets') === 'tracks')
 							return {
 								status: 200,
 								type: 'application/json',
@@ -395,8 +395,13 @@ test.beforeEach(async ({ page, nativePlatform }) => {
 					if (plugin === 'DNRead' || plugin === 'CapacitorHttp') {
 						const reply = (status: number, type: string, data?: string) => {
 							if (plugin === 'DNRead') return { status, type, data };
-							if (opts.disableRedirects !== (true as unknown)) throw Error('Native requests must reject redirects.');
-							return { status, headers: { 'content-type': type }, data: data && type === 'application/json' ? JSON.parse(data) : data };
+							if (String(opts.disableRedirects) !== 'true')
+								throw Error('Native requests must reject redirects.');
+							return {
+								status,
+								headers: { 'content-type': type },
+								data: data && type === 'application/json' ? JSON.parse(data) : data
+							};
 						};
 						let data;
 						const address = new URL(opts.url);
