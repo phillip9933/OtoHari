@@ -1439,6 +1439,13 @@ test('a counted sleep timer advances once per natural ending and finish-last let
 	await button('Start timer').click();
 	await button('Play').click();
 	await expect(live.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+	// Pause is available while a replay is buffering. Advance the deadline only
+	// once the restarted track is actually progressing, away from its old end.
+	const position = live.getByRole('slider', { name: 'Playback position' });
+	await expect.poll(async () => {
+		const seconds = Number(await position.inputValue());
+		return seconds > 0 && seconds < 59;
+	}).toBe(true);
 	await page.clock.fastForward(60_001);
 	await expect(button('Sleep timer')).toContainText('End of track');
 	await expect(live.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
