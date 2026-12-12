@@ -29,9 +29,12 @@ final class DlnaRenderer extends NetworkRenderer {
     private static final int XML_LIMIT = 192 * 1024;
     static final String GROUPS = "urn:schemas-upnp-org:service:ZoneGroupTopology:";
     static final String VOLUME = "urn:schemas-upnp-org:service:RenderingControl:";
+    private static final String GROUP_VOLUME = "urn:schemas-upnp-org:service:GroupRenderingControl:";
+    private static final String INSTANCE = "<InstanceID>0</InstanceID>";
+    private static final String MASTER = "<Channel>Master</Channel>";
     final String sonosId;
     final URI descriptionAddress;
-    private final Endpoint groups, volume;
+    private final Endpoint groups, volume, groupVolume;
     private static final class Endpoint {
         final URI uri;
         final String service;
@@ -42,7 +45,7 @@ final class DlnaRenderer extends NetworkRenderer {
     private final SocketFactory sockets;
 
     private DlnaRenderer(InetAddress local, InetAddress peer, SocketFactory sockets, URI control, URI descriptionAddress,
-                         String service, String name, String sonosId, String identity, Endpoint groups, Endpoint volume) {
+                         String service, String name, String sonosId, String identity, Endpoint groups, Endpoint volume, Endpoint groupVolume) {
         super(local, peer, name, visibilityKey("dlna", identity));
         this.sockets = sockets;
         this.control = control;
@@ -51,6 +54,7 @@ final class DlnaRenderer extends NetworkRenderer {
         this.sonosId = sonosId;
         this.groups = groups;
         this.volume = volume;
+        this.groupVolume = groupVolume;
     }
 
     static DlnaRenderer describe(InetAddress local, InetAddress peer, SocketFactory sockets,
@@ -90,7 +94,8 @@ final class DlnaRenderer extends NetworkRenderer {
                 String identity = uuid.isEmpty() ? text(device, "UDN") : uuid;
                 if (identity.isEmpty()) identity = control.toASCIIString();
                 return new DlnaRenderer(local, peer, sockets, control, descriptionAddress, type, name, uuid, identity, topology,
-                        uuid.isEmpty() ? null : service(device,peer,address,VOLUME));
+                        uuid.isEmpty() ? null : service(device, peer, address, VOLUME),
+                        topology == null ? null : service(device, peer, address, GROUP_VOLUME));
             }
         }
         throw new IOException("This device has no audio transport.");
@@ -126,9 +131,10 @@ final class DlnaRenderer extends NetworkRenderer {
     int volume() throws IOException {
         if (volume == null)
             return -1;
-        String v = field(
-                command(volume.uri, volume.service, "GetVolume", "<InstanceID>0</InstanceID><Channel>Master</Channel>"),
-                "CurrentVolume");
+        return readVolume(volume, false);
+    }
+    private int readVolume(Endpoint endpoint, boolean group) throws IOException {
+        String v = field(volumeAction(endpoint, group, "Get", "Volume", ""), "CurrentVolume");
         if (!v.matches("[0-9]{1,3}") || Integer.parseInt(v) > 100)
             throw new IOException("Speaker volume is unavailable.");
         return Integer.parseInt(v);
@@ -136,9 +142,50 @@ final class DlnaRenderer extends NetworkRenderer {
     void setVolume(int level) throws IOException {
         if (volume == null || level < 0 || level > 100)
             throw new IOException("Choose a speaker volume between 0 and 100.");
-        command(volume.uri, volume.service, "SetVolume",
-                "<InstanceID>0</InstanceID><Channel>Master</Channel><DesiredVolume>" + level + "</DesiredVolume>");
+        writeVolume(volume, false, level);
     }
+
+    boolean hasPlaybackVolume() { return volume != null || groupVolume != null; }
+
+    Volume readPlaybackVolume() throws IOException {
+        boolean group = groupVolume != null;
+        Endpoint endpoint = group ? groupVolume : volume;
+        if (endpoint == null) return null;
+        int level = readVolume(endpoint, group);
+        String muted = field(volumeAction(endpoint, group, "Get", "Mute", ""), "CurrentMute");
+        return switch (muted.toLowerCase(Locale.ROOT)) {
+            case "0", "false" -> new Volume(level / 100.0, false);
+            case "1", "true" -> new Volume(level / 100.0, true);
+            default -> throw new IOException("Speaker mute status is unavailable.");
+        };
+    }
+
+    void setPlaybackVolume(int level) throws IOException {
+        boolean group = groupVolume != null;
+        Endpoint endpoint = group ? groupVolume : volume;
+        if (endpoint == null || level < 0 || level > 100)
+            throw new IOException("Choose a speaker volume between 0 and 100.");
+        if (group) command(endpoint.uri, endpoint.service, "SnapshotGroupVolume", INSTANCE);
+        writeVolume(endpoint, group, level);
+    }
+
+    void setPlaybackMuted(boolean muted) throws IOException {
+        boolean group = groupVolume != null;
+        Endpoint endpoint = group ? groupVolume : volume;
+        if (endpoint == null) throw new IOException("Speaker mute is unavailable.");
+        volumeAction(endpoint, group, "Set", "Mute", "<DesiredMute>" + (muted ? 1 : 0) + "</DesiredMute>");
+    }
+
+    private void writeVolume(Endpoint endpoint, boolean group, int level) throws IOException {
+        volumeAction(endpoint, group, "Set", "Volume", "<DesiredVolume>" + level + "</DesiredVolume>");
+    }
+
+    private Document volumeAction(Endpoint endpoint, boolean group, String verb, String property, String arguments)
+            throws IOException {
+        return command(endpoint.uri, endpoint.service, verb + (group ? "Group" : "") + property,
+                INSTANCE + (group ? "" : MASTER) + arguments);
+    }
+
     void join(String coordinator) throws IOException {
         if (!hasGroups() || coordinator == null || !coordinator.matches("RINCON_[A-Za-z0-9]{8,48}"))
             throw new IOException("Choose a Sonos group on this network.");

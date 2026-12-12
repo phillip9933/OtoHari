@@ -69,12 +69,13 @@ final class PlaybackArtwork implements BitmapLoader {
             JSONObject track = owner.metadata(id);
             if (current.get() != owner || track == null) return null;
             File file = owner.offline == null ? null : owner.offline.artworkSource(track.optString("streamUrl"));
-            HttpUrl remote = HttpUrl.parse(track.optString("artworkUrl"));
+            String artwork = track.optString("artworkUrl");
+            String path = PlaybackAccess.safeMediaPath(artwork) ? CarArtworkProvider.relative(owner.base, artwork) : null;
+            HttpUrl remote = path == null ? null : HttpUrl.parse(artwork);
             if (!owner.allowsOnlineMedia() || !owner.permits(remote, "")) remote = null;
             Source source = new Source(uri, file, inline, remote);
             if (lastCover != null && source.equals(lastSource)) return current.get() == owner ? lastCover : null;
 
-            String path = CarArtworkProvider.relative(owner.base, track.optString("artworkUrl"));
             Bitmap cover = owner.offline == null || path == null ? null : decode(owner.offline.companions().coverBytes(path));
             if (cover == null && remote != null) {
                 if (current.get() != owner || !owner.allowsOnlineMedia()) return null;
@@ -96,7 +97,11 @@ final class PlaybackArtwork implements BitmapLoader {
         try (FileInputStream input = new FileInputStream(file)) {
             MediaMetadataRetriever reader = new MediaMetadataRetriever();
             try {
-                reader.setDataSource(input.getFD(), 0, Math.min(file.length(), MAX_BYTES));
+                // The metadata atom can follow the audio in a local MP4. The descriptor
+                // is seekable. Keep the image byte and pixel limits in decode().
+                long length = input.getChannel().size();
+                if (length <= 0 || length > OfflineStore.MAX_AUDIO_BYTES) return null;
+                reader.setDataSource(input.getFD(), 0, length);
                 return decode(reader.getEmbeddedPicture());
             } finally {
                 reader.release();

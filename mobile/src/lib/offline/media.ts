@@ -57,7 +57,7 @@ export function watchOfflineMedia(listener: () => void) {
 	const nativeListener = nativeOffline ? nativeMedia.addListener('mediaChanged', update) : null;
 	return () => {
 		window.removeEventListener(mediaChanged, update);
-		void nativeListener?.then((handle) => handle.remove());
+		void nativeListener?.then((handle) => handle.remove()).catch(() => {});
 	};
 }
 export async function preferredOffline(session: OfflineAccount) {

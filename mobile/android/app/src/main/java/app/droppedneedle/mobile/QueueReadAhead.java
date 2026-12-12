@@ -85,9 +85,8 @@ final class QueueReadAhead {
         OfflineStore store = owner.offline;
         Job prior = active;
         if (prior != null && owner == prior.owner && path == prior.path && rate == prior.rate
+                && prior.generation == store.cacheGeneration()
                 && currentId.equals(prior.currentId) && entries.equals(prior.entries)) {
-            if (prior.generation != store.cacheGeneration())
-                abort(prior);
             return;
         }
         cancel();

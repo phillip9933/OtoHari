@@ -17,6 +17,7 @@
 	import { sectionTitle, type PlayerLayoutTarget, type Section } from '../boards/layout';
 	import PlayerView from '../PlayerView.svelte';
 	import PlayerItemPicker from './PlayerItemPicker.svelte';
+	import { deckKey } from './buttonStyle';
 	import PlayerCellAppearance from './PlayerCellAppearance.svelte';
 	import PlayerLayoutPresets from './PlayerLayoutPresets.svelte';
 
@@ -115,7 +116,15 @@
 	function fitDraft(node: HTMLElement) {
 		const shell = node.closest<HTMLElement>('[data-part="app"]')!;
 		const main = shell.querySelector('main')!;
+		// The full-screen preview shares this action. Only the editor owns the shell insets.
+		const editor = node.closest<HTMLElement>('[data-part="layout-editor"]');
+		if (editor) {
+			shell.dataset.playerEditor = shell.querySelector(':scope > footer') ? 'footer' : 'standalone';
+		}
 		function measure() {
+			// Older WebViews have neither container units nor :has(). Size against
+			// the actual space left after navigation, notices and safe areas.
+			editor?.style.setProperty('--editor-height', main.clientHeight + 'px');
 			const style = getComputedStyle(shell);
 			let width =
 				shell.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
@@ -142,7 +151,12 @@
 		observer.observe(main);
 		observer.observe(node);
 		measure();
-		return { destroy: () => observer.disconnect() };
+		return {
+			destroy() {
+				observer.disconnect();
+				if (editor) delete shell.dataset.playerEditor;
+			}
+		};
 	}
 	function commit(next: GridSection[]) {
 		const input = document.activeElement;
@@ -665,6 +679,7 @@
 {#if panel}
 	<dialog
 		class="inspector"
+		class:editing={panel === 'edit'}
 		use:modal
 		aria-labelledby="grid-panel-title"
 		oncancel={(e) => {
@@ -706,7 +721,11 @@
 			{:else if panel === 'pick'}
 				<PlayerItemPicker {items} {choose} hasSpace={!!space} />
 			{:else if field}
-				<PlayerCellAppearance {field} change={modify} />
+				<PlayerCellAppearance
+					{field}
+					defaultKey={deckKey(items.find((item) => item.id === 'player-artwork'), field.id)}
+					change={modify}
+				/>
 				<details>
 					<summary>{uiText('Grid placement')}<small>{field.grid.w} × {field.grid.h}</small></summary
 					>
@@ -788,21 +807,18 @@
 {/if}
 
 <style>
-	:global(main):has(.editor) {
-		container-type: size;
-	}
-	:global(.shell:not(:has(> footer)) > main):has(.editor) {
+	:global(.shell[data-player-editor='standalone'] > main) {
 		margin-block-end: max(env(safe-area-inset-bottom), var(--safe-area-inset-bottom, 0px));
 	}
-	:global(html[data-navigation='floating'] .shell:has(> footer) > main):has(.editor) {
+	:global(html[data-navigation='floating'] .shell[data-player-editor='footer'] > main) {
 		margin-block-end: var(--footer-height);
 	}
 	/* Reserve the footer in main once, then fit the grid between the page insets. */
-	:global(html .shell > main .pad.base-page):has(.editor),
-	:global(html[data-navigation='floating'] .shell:has(footer) > main .pad.base-page):has(.editor) {
+	:global(html .shell[data-player-editor] > main .pad.base-page),
+	:global(html[data-navigation='floating'] .shell[data-player-editor] > main .pad.base-page) {
 		padding-block: var(--gap);
 	}
-	:global(.settings[data-part='settings']):has(.editor) {
+	:global(.shell[data-player-editor] .settings[data-part='settings']) {
 		padding-bottom: 0;
 	}
 	.editor {
@@ -812,7 +828,7 @@
 		background: var(--bg);
 		display: flex;
 		flex-direction: column;
-		max-height: calc(100cqh - 2 * var(--gap));
+		height: calc(var(--editor-height, var(--app-viewport-height)) - 2 * var(--gap));
 		gap: 0.42rem;
 		min-width: 0;
 	}
@@ -822,7 +838,7 @@
 	.editor > :not(.stage) {
 		flex: none;
 	}
-	:global(.shell:has([data-part='layout-editor']) > .mast) {
+	:global(.shell[data-player-editor] > .mast) {
 		display: none;
 	}
 	.bar,
@@ -899,6 +915,7 @@
 	}
 	.zoom-surface {
 		position: relative;
+		overflow: hidden;
 		overflow: clip;
 		width: max(100%, calc(var(--draft-width, 100%) * var(--canvas-scale)));
 		height: max(100%, calc(var(--draft-height, 100%) * var(--canvas-scale)));
@@ -906,7 +923,8 @@
 	.stage :global([data-part='sample-player']),
 	.preview-stage :global([data-part='draft-player']) {
 		position: absolute;
-		inset: 50% auto auto 50%;
+		top: 50%;
+		left: 50%;
 		margin: 0;
 		width: var(--draft-width, 100%);
 		height: var(--draft-height, 100%);
@@ -914,18 +932,24 @@
 		max-height: none;
 		transform: translate(-50%, -50%) scale(var(--canvas-scale, var(--draft-scale, 1)));
 	}
+	@supports (color: color-mix(in srgb, red 12%, transparent)) {
+		.stage {
+			--grid-ink: color-mix(in srgb, var(--text) 12%, transparent);
+			--tile-ink: color-mix(in srgb, var(--text) 19%, transparent);
+		}
+	}
 	.stage :global([data-player-grid]) {
 		outline: 1px solid var(--line);
 		outline-offset: -1px;
 		background-image:
 			linear-gradient(
 				to right,
-				color-mix(in srgb, var(--text) 12%, transparent) 1px,
+				var(--grid-ink, var(--line)) 1px,
 				transparent 1px
 			),
 			linear-gradient(
 				to bottom,
-				color-mix(in srgb, var(--text) 12%, transparent) 1px,
+				var(--grid-ink, var(--line)) 1px,
 				transparent 1px
 			);
 		background-size: calc(100% / var(--grid-cols)) calc(100% / var(--grid-rows));
@@ -937,7 +961,8 @@
 	}
 	.hit {
 		position: absolute;
-		inset: 0;
+		top: 0;
+		left: 0;
 		z-index: 2;
 		width: 100%;
 		height: 100%;
@@ -945,7 +970,7 @@
 		min-height: 0;
 		padding: 0;
 		outline: 0;
-		box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 19%, transparent);
+		box-shadow: inset 0 0 0 1px var(--tile-ink, var(--line));
 		background: transparent;
 		border: 0;
 		border-radius: 4px;
@@ -965,7 +990,8 @@
 		place-items: center;
 		position: absolute;
 		z-index: 3;
-		inset: auto 0 0 auto;
+		right: 0;
+		bottom: 0;
 		width: min(45%, calc(23px / var(--canvas-scale, 1)));
 		height: min(45%, calc(23px / var(--canvas-scale, 1)));
 		min-width: 0;
@@ -1060,9 +1086,11 @@
 	}
 	.inspector {
 		position: fixed;
-		inset: auto 0 0;
+		right: 0;
+		left: 0;
 		width: min(100%, 36rem);
 		max-width: 100%;
+		max-height: min(76vh, 34rem);
 		max-height: min(76dvh, 34rem);
 		margin: 0 auto;
 		padding: 0;
@@ -1070,8 +1098,14 @@
 		border-radius: 1.25rem 1.25rem 0 0;
 		box-shadow: 0 -6px 28px #0004;
 	}
-	.inspector:has(.edit-head) { height: min(65dvh, 32rem); }
+	.inspector.editing {
+		height: min(65vh, 32rem);
+		height: min(65dvh, 32rem);
+	}
 	.inspector[open] {
+		/* Keep the axes separate so the minifier cannot emit inset on older WebViews. */
+		top: auto;
+		bottom: 0;
 		display: flex;
 		flex-direction: column;
 	}
@@ -1188,9 +1222,10 @@
 	}
 	.full-preview {
 		position: fixed;
-		inset: 0;
+		top: 0;
+		left: 0;
 		width: 100%;
-		height: 100dvh;
+		height: var(--app-viewport-height);
 		max-height: none;
 		max-width: none;
 		margin: 0;
@@ -1213,6 +1248,7 @@
 	}
 	@media (max-height: 510px) {
 		.inspector {
+			max-height: 75vh;
 			max-height: 75dvh;
 		}
 	}

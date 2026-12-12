@@ -34,7 +34,9 @@ export function albumFlames(
 			request.signal
 		)
 			.then((result) => {
-				if (!request.signal.aborted && result?.recordings) counts = result.recordings;
+				const values = result?.recordings;
+				if (!request.signal.aborted && values && typeof values === 'object' && !Array.isArray(values))
+					counts = values;
 			})
 			.catch(() => {
 				/* Albums remain playable without popularity data. */

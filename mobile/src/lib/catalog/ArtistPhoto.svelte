@@ -73,8 +73,11 @@
 			path('/api/v3/artists/{artist_mbid}/extended', { artist_mbid: id }),
 			request.signal
 		)
-			.then((result) => {
-				if (!request.signal.aborted) linkedPhoto = commonsPhoto(result.image);
+			.then(async (result) => {
+				const url = commonsPhoto(result.image);
+				if (!url || request.signal.aborted) return;
+				const source = await download(url, request.signal);
+				if (!request.signal.aborted) linkedPhoto = source;
 			})
 			.catch(() => {})
 			.finally(() => {
@@ -200,14 +203,14 @@
 			{#if loading}
 				<p role="status">{tr('Looking for photos…', '写真を検索中…')}</p>
 			{:else if linkedPhoto}
-				{@const url = linkedPhoto}
+				{@const source = linkedPhoto}
 				<button
 					class="secondary photo-choice"
 					aria-label={tr('Use Wikimedia Commons photo', 'ウィキメディア・コモンズの写真を使用')}
 					disabled={busy}
-					onclick={() => apply((signal) => download(url, signal))}
+					onclick={() => apply(async () => source)}
 				>
-					<img src={url} alt="" referrerpolicy="no-referrer" />
+					<img src={source} alt="" />
 					<span>Wikimedia Commons</span>
 				</button>
 			{:else}

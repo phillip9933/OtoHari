@@ -6,8 +6,8 @@
 	import { Headphones } from '@lucide/svelte';
 	import PlayerSheet from '../player/PlayerSheet.svelte';
 	import SampleTransport from './SampleTransport.svelte';
-	import { safePreview, albumSamples } from './sampleUrls';
-	import { onDestroy, tick } from 'svelte';
+	import { safePreview, albumSamples, readProviderSample } from './sampleUrls';
+	import { tick } from 'svelte';
 	import { apiAddress, DnError, getJson, type Session } from '../connection';
 	import { readSmallResponse } from '../readSmallResponse';
 	import { tr } from '../i18n';
@@ -50,10 +50,11 @@
 	);
 	let reported = false;
 	let request: symbol | undefined;
-	const controller = new AbortController();
+	let controller: AbortController | undefined;
 	const missing = () =>
 		tr('No sample available for this selection.', 'この項目の試聴は利用できません。');
 	function stopSample() {
+		controller?.abort();
 		if (latestRequest === request) latestRequest = undefined;
 		audio?.pause();
 	}
@@ -63,16 +64,26 @@
 			opened = false;
 		}
 	});
-	onDestroy(() => {
-		controller.abort();
-		stopSample();
-
-		if (src.startsWith('blob:')) URL.revokeObjectURL(src);
+	const previewKey = $derived(
+		JSON.stringify([
+			session.serverUrl, session.userId, card?.album.localId, card?.album.group,
+			card?.album.artist, card?.album.title,
+			song?.artist, song?.title, album?.artist, album?.title, clipUrl, library
+		])
+	);
+	$effect(() => {
+		void session.token;
+		void previewKey;
+		return () => {
+			stopSample();
+			if (src.startsWith('blob:')) URL.revokeObjectURL(src);
+			src = title = error = '';
+			busy = opened = reported = false;
+		};
 	});
-	async function providerSample() {
+	async function providerSample(signal: AbortSignal) {
 		const target = song ?? album ?? card?.album;
 		if (!target?.artist || !target.title) return;
-		const signal = controller.signal;
 		let clip;
 		if (clipUrl && safePreview(clipUrl)) {
 			clip = { title: target.title, url: clipUrl };
@@ -88,20 +99,21 @@
 			if (track) clip = { title: track.title, url: track.preview_url };
 		}
 		if (!clip || !safePreview(clip.url)) return;
+		const blob = await readProviderSample(clip.url, signal);
 		signal.throwIfAborted();
 		title = clip.title;
-		src = clip.url;
+		src = URL.createObjectURL(blob);
 		await tick();
 		if (request === latestRequest && active && !document.hidden && !signal.aborted) {
 			// A WebView can require another tap after the asynchronous lookup.
 			await audio?.play().catch(() => {});
 		}
 	}
-	async function localSample(id: string) {
+	async function localSample(id: string, signal: AbortSignal) {
 		const page = await getJson<components['schemas']['TrackPage']>(
 			session,
 			path('/api/v3/library/albums/match/{mbid}', { mbid: id }, { limit: 1, offset: 0 }),
-			controller.signal
+			signal
 		);
 		const track = page.items[0];
 		if (!track?.id) return;
@@ -114,10 +126,10 @@
 			url,
 			session.token,
 			'preview',
-			controller.signal
+			signal
 		);
 		if (result.status !== 206 || !result.data) return;
-		controller.signal.throwIfAborted();
+		signal.throwIfAborted();
 		const clip = new Blob([Uint8Array.from(atob(result.data), (c) => c.charCodeAt(0))], {
 			type: result.type
 		});
@@ -128,23 +140,28 @@
 		if (busy) return;
 		busy = true;
 		error = '';
+		controller = new AbortController();
+		const signal = controller.signal;
 		request = latestRequest = Symbol();
 		const id = card?.album.localId || card?.album.group;
 		try {
 			if (library && id) {
 				try {
-					await localSample(id);
+					await localSample(id, signal);
 				} catch (cause) {
 					if (!(cause instanceof DnError && cause.status === 404)) throw cause;
 				}
 			}
-			if (!src && !controller.signal.aborted) await providerSample();
-			if (!src) error = missing();
+			if (!src && !signal.aborted) await providerSample(signal);
+			if (!src && !signal.aborted) error = missing();
 		} catch (e) {
-			if (!controller.signal.aborted)
+			if (!signal.aborted)
 				error = e instanceof DnError && e.status === 404 ? missing() : errorMessage(e);
 		} finally {
-			busy = false;
+			if (controller?.signal === signal) {
+				controller = undefined;
+				busy = false;
+			}
 		}
 	}
 	function started() {

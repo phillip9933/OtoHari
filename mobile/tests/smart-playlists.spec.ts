@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { openPlaylistActions } from './fixtures/playlistActions';
 import {
 	openRule,
@@ -141,7 +142,7 @@ async function playlists(page: Page) {
 	await button(page, 'Browse Playlists').click();
 	await expect(button(page, 'New playlist')).toBeVisible();
 }
-async function fixture(page: Page) {
+async function fixture(page: Page, automaticArtwork = false) {
 	let user = 'listener',
 		version = 1;
 	const queries: URLSearchParams[] = [],
@@ -169,11 +170,12 @@ async function fixture(page: Page) {
 				.map((title, i) => ({
 					title: version === 1 ? title : title + ' Live',
 					id: 't' + i,
-					album_id: 'album',
-					album_title: 'Dawn',
+					album_id: automaticArtwork ? 'album-' + i : 'album',
+					album_title: automaticArtwork ? 'Dawn ' + i : 'Dawn',
 					artist_name: 'North',
 					favorite: true,
-					art_missing: true
+					art_missing: !automaticArtwork,
+					cover_available: automaticArtwork
 				}));
 			return r.fulfill({ json: { items, next: 'more', total: 75000 } });
 		}
@@ -467,15 +469,21 @@ test('rule groups keep their scope, cancel discards an edit, and new playlists u
 	await expect(group).toHaveCount(0);
 });
 
-test('smart playlist artwork stays on the device and can be reset from the library menu', async ({
+test('smart playlist artwork stays on the device and resets to the matching albums from the library menu', async ({
 	page
 }) => {
-	const env = await fixture(page);
+	const env = await fixture(page, true);
+	await mockAlbumArtwork(page);
 	await localSignIn(page, server);
 	await playlists(page);
 	await create(page);
 	await button(page, 'Night driving').click();
-	await button(page, 'Change playlist artwork').click();
+	const artwork = button(page, 'Change playlist artwork');
+	await expect(artwork.locator('.collage img')).toHaveCount(4);
+	expect(new Set(await artwork.locator('.collage img').evaluateAll((images) =>
+		images.map((element) => (element as HTMLImageElement).src)
+	))).toHaveProperty('size', 2);
+	await artwork.click();
 	const chooser = page.getByRole('dialog', { name: 'Playlist artwork' });
 	await expect(
 		chooser.getByRole('button', { name: 'Choose artwork on this device' })
@@ -499,13 +507,24 @@ test('smart playlist artwork stays on the device and can be reset from the libra
 	await button(page, 'Back to Playlists').click();
 	await button(page, 'More options for Night driving').click();
 	await button(page, 'Use automatic artwork').click();
+	await expect(button(page, 'Night driving').locator('.collage img')).toHaveCount(4);
 	await button(page, 'Night driving').click();
-	await expect(button(page, 'Change playlist artwork').locator('img')).toHaveCount(0);
+	await expect(artwork.locator('.collage img')).toHaveCount(4);
 	expect(env.playlistWrites).toEqual([]);
 });
 
-test('DN 3.4 rating playlists save to the account and play matches across cursor pages', async ({ page }) => {
+async function mockAlbumArtwork(page: Page) {
+	await page.route(/\/api\/v3\/library\/albums\/[^/]+\/artwork(?:\?|$)/, (route) => {
+		const album = new URL(route.request().url()).pathname.split('/').at(-2);
+		const file = album === 'album-0' || album === 'first-album' ? 'tidal-memory' : 'walnut-veneer';
+		const path = fileURLToPath(new URL('../src/lib/player/' + file + '.webp', import.meta.url));
+		return route.fulfill({ contentType: 'image/webp', path });
+	});
+}
+
+test('DN 3.4 rating playlists can pin to Home and play matches across cursor pages', async ({ page }) => {
 	await fixture(page);
+	await mockAlbumArtwork(page);
 	const lists: { id: string; name: string; min_rating: number }[] = [];
 	await page.route(server + '/api/v3/smart-playlists', route => {
 		if (route.request().method() === 'POST') {
@@ -519,7 +538,8 @@ test('DN 3.4 rating playlists save to the account and play matches across cursor
 	await page.route(server + '/api/v3/smart-playlists/my-stars/tracks?**', route => {
 		const second = new URL(route.request().url()).searchParams.get('cursor') === 'next + page';
 		return route.fulfill({ json: { items: [{ id: second ? 'b' : 'a', title: second ? 'Encore' : 'Opening',
-			artist_name: 'Band', art_missing: true }], next_cursor: second ? null : 'next + page' } });
+			artist_name: 'Band', album_id: second ? 'second-album' : 'first-album',
+			art_missing: false, cover_available: true }], next_cursor: second ? null : 'next + page' } });
 	});
 	await localSignIn(page, server);
 	await playlists(page);
@@ -550,6 +570,17 @@ test('DN 3.4 rating playlists save to the account and play matches across cursor
 	await button(page, 'Account stars').click();
 	await expect(button(page, 'Play Opening')).toBeVisible();
 	await expect(button(page, 'Play Encore')).toBeVisible();
+	await expect(page.locator('.playlist-heading .collage img')).toHaveCount(4);
+	const actions = await openPlaylistActions(page);
+	await actions.getByRole('button', { name: 'Pin to Home', exact: true }).click();
+	await button(page, 'Home').click();
+	const pin = page.getByRole('region', { name: 'Pinned to Home' })
+		.getByRole('button', { name: /^Account stars/ });
+	await expect(pin.locator('.collage img')).toHaveCount(4);
+	await pin.click();
+	await expect(button(page, 'Play Encore')).toBeVisible();
+	const pinnedActions = await openPlaylistActions(page);
+	await pinnedActions.getByRole('button', { name: 'Unpin from Home', exact: true }).click();
 	await page.route(server + '/api/v3/stream/local/**', r => r.fulfill({ contentType: 'audio/wav', body: silentWav() }));
 	const audio = page.waitForResponse(r => r.url().includes('/stream/local/b') && r.ok());
 	await button(page, 'Play Encore').click();

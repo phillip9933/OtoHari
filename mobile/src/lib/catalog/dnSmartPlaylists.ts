@@ -4,6 +4,7 @@ import { validLocalFileId } from '../offline/tracks';
 import type { PlayerTrack } from '../player';
 import { localSong } from './catalog';
 import { uiText } from '../i18n';
+import { rememberSmartArtwork } from './smartPlaylistArtwork';
 import { maxSmartTracks, type RuleGroup } from './smartRules';
 
 type Track = components['schemas']['TrackView'];
@@ -88,6 +89,7 @@ export async function deleteDnSmartPlaylist(session: Session, original: DnSmartP
 	if (current.name !== original.name || current.min_rating !== original.min_rating)
 		playlistChanged();
 	await mutateJson(session, url, 'DELETE');
+	rememberSmartArtwork(session, 'dn-smart:' + original.id, []);
 	window.dispatchEvent(new Event('dn-playlists-updated'));
 }
 

@@ -38,7 +38,11 @@ export async function listReviewYears(
 		const { years } = await getJson<{ years: YearSummary[] }>(session, reviewPath(), signal);
 		if (!Array.isArray(years)) throw Error(uiText('DN returned an incomplete recap.'));
 		const ordered = years.filter(validSummary).sort((a, b) => b.year - a.year);
-		return ordered.filter((item, index) => index === 0 || ordered[index - 1].year !== item.year);
+		// Keep a generous archive of the newest recaps and retain only summary fields.
+		return ordered
+			.filter((item, index) => index === 0 || ordered[index - 1].year !== item.year)
+			.slice(0, 50)
+			.map(({ year, plays, state }) => ({ year, plays, state }));
 	} catch (cause) {
 		if (cause instanceof DnError && [404, 405, 501].includes(cause.status)) return null;
 		throw cause;

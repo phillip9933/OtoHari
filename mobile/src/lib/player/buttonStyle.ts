@@ -27,6 +27,20 @@ export function supportsButtonStyle(id: string) {
 	);
 }
 
+// Resolve at display time so saved layouts and newly added actions follow the deck.
+// An explicit style (including Outline) always wins.
+export function deckKey(art: Section | undefined, id: string): Section['buttonStyle'] {
+	if (!art?.artworkBehind || !supportsButtonStyle(id)) return;
+	switch (art.artworkStyle) {
+		case 'turntable':
+			return art.deckDesign === 'halo' ? 'glass' : 'push';
+		case 'cassette':
+			return 'keycap';
+		case 'cd':
+			return art.cdDesign === 'portable' ? 'recessed' : 'deck';
+	}
+}
+
 export function buttonFeedback(section?: Section) {
 	return (
 		section?.buttonHaptics ??

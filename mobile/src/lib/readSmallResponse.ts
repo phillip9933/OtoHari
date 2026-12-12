@@ -4,7 +4,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import { combineSignals } from './abortSignals';
 import { secureRandomId } from './olderWebView';
 
-type Kind = 'json' | 'auth' | 'artwork' | 'preview';
+type Kind = 'json' | 'auth' | 'artwork' | 'preview' | 'provider-preview';
 type JsonRequest = { method: string; body?: string; contentType?: string };
 export const isJsonType = (type: string) => /^application\/(?:json|[\w.+-]+\+json)$/.test(type);
 const isJson = (kind: Kind) => kind === 'json' || kind === 'auth';

@@ -293,5 +293,6 @@ public final class DNPlaylistExportPlugin extends Plugin {
             writing.cancel();
         finish(active);
         io.shutdownNow();
+        super.handleOnDestroy();
     }
 }

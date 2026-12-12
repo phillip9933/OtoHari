@@ -46,12 +46,19 @@ public final class DNOfflinePlugin extends Plugin {
     private final Runnable changed = mediaEvent::post;
     private final Runnable manualChanged = transferEvent::post;
     private final Runnable historyChanged = () -> notifyListeners("historyChanged", new JSObject());
+    private ConnectivityManager registered;
     private final ConnectivityManager.NetworkCallback networks = new ConnectivityManager.NetworkCallback() {
         @Override public void onLost(Network network) { transferEvent.post(); }
         @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) { transferEvent.post(); }
     };
     @Override public void load() {
-        getContext().getSystemService(ConnectivityManager.class).registerDefaultNetworkCallback(networks);
+        ConnectivityManager manager = getContext().getSystemService(ConnectivityManager.class);
+        if (manager != null) {
+            try {
+                manager.registerDefaultNetworkCallback(networks);
+                registered = manager;
+            } catch (RuntimeException unavailable) { /* Storage still works without connectivity events. */ }
+        }
         OfflineStore.mediaChanged = changed;
         OfflinePlayHistory.changed = historyChanged;
         ManualDownloads.get(getContext()).changed = manualChanged;
@@ -66,8 +73,14 @@ public final class DNOfflinePlugin extends Plugin {
     private interface Task {
         JSONObject run(OfflineStore store) throws Exception;
     }
+    private void submit(PluginCall call, ExecutorService executor, Runnable work) {
+        try { executor.execute(work); }
+        catch (java.util.concurrent.RejectedExecutionException closed) {
+            call.reject("Offline storage is closing.");
+        }
+    }
     private void execute(PluginCall call, ExecutorService executor, Task task) {
-        executor.execute(() -> {
+        submit(call, executor, () -> {
             try {
                 OfflineStore store =
                         OfflineStore.forUser(getContext(), call.getString("serverUrl"), call.getString("userId"));
@@ -140,7 +153,7 @@ public final class DNOfflinePlugin extends Plugin {
     void diagnosticChosen(PluginCall call, androidx.activity.result.ActivityResult result) {
         if (call == null) return;
         if (result.getResultCode() == Activity.RESULT_CANCELED) { call.resolve(new JSObject().put("saved",false)); return; }
-        storage.execute(() -> {
+        submit(call, storage, () -> {
             try {
                 byte[] bytes = reviewed(call).getBytes(java.nio.charset.StandardCharsets.UTF_8);
                 android.net.Uri uri = result.getData() == null ? null : result.getData().getData();
@@ -340,7 +353,11 @@ public final class DNOfflinePlugin extends Plugin {
         if (OfflinePlayHistory.changed == historyChanged) OfflinePlayHistory.changed = null;
         ManualDownloads downloads = ManualDownloads.get(getContext());
         if (downloads.changed == manualChanged) downloads.changed = null;
-        getContext().getSystemService(ConnectivityManager.class).unregisterNetworkCallback(networks);
+        if (registered != null) {
+            try { registered.unregisterNetworkCallback(networks); }
+            catch (IllegalArgumentException | SecurityException gone) { /* Already detached. */ }
+            registered = null;
+        }
         main.removeCallbacks(mediaEvent);
         main.removeCallbacks(transferEvent);
         http.dispatcher().cancelAll();

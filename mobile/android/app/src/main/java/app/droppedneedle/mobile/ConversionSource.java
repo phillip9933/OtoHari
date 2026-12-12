@@ -30,6 +30,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.WeakHashMap;
+import java.util.function.ToLongFunction;
 import org.json.JSONObject;
 
 /** DN live conversions restart at a time. Direct responses and offline files use Media3's normal byte seeking. */
@@ -63,7 +64,11 @@ final class ConversionSource implements MediaSource.Factory {
     // A late completion on an older DataSource cannot mark a newly opened rendition as complete.
     static final class OpenedAudio {
         @Nullable volatile File file;
-        OpenedAudio(@Nullable File file) { this.file = file; }
+        final boolean converted;
+        OpenedAudio(@Nullable File file, boolean converted) {
+            this.file = file;
+            this.converted = converted;
+        }
     }
 
     static boolean isAudioRetry(MediaItem item) {
@@ -91,7 +96,8 @@ final class ConversionSource implements MediaSource.Factory {
     public MediaSource createMediaSource(MediaItem item) {
         Object tag = item.localConfiguration.tag;
         double seconds = tag instanceof JSONObject ? ((JSONObject) tag).optDouble("duration", 0) : 0;
-        Timeline timeline = new Timeline(seconds > 0 ? Math.round(seconds * 1_000_000) : C.TIME_UNSET, isAudioRetry(item));
+        long durationUs = Double.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1_000_000) : C.TIME_UNSET;
+        Timeline timeline = new Timeline(durationUs, isAudioRetry(item));
         if (tag != null) synchronized (this) { timelines.put(tag, timeline); }
         ProgressiveMediaSource.Factory factory = new ProgressiveMediaSource.Factory(
                 () -> streams.create(timeline), playerId -> new Reader(timeline));
@@ -119,12 +125,23 @@ final class ConversionSource implements MediaSource.Factory {
     /** A byte address identifies both a new conversion and the bytes consumed on a subsequent read retry. */
     static final class Timeline implements SeekMap {
         volatile JSObject delivery;
-        volatile OpenedAudio opened = new OpenedAudio(null);
+        volatile OpenedAudio opened = new OpenedAudio(null, false);
         // The gateway can never serve a local audio file at this offset (one exbibyte).
         private static final long FIRST_SEGMENT = 1L << 60;
         private static final long BLOCK = 1L << 40;
         final boolean audioRetry;
-        private final long durationUs;
+        private volatile long durationUs;
+        private boolean checkedDuration;
+
+        // Only the initial live open can need a lookup. Keep the full length across segment restarts.
+        void recoverDuration(Uri uri, ToLongFunction<Uri> lookup) {
+            synchronized (this) {
+                if (durationUs > 0 || checkedDuration) return;
+                checkedDuration = true;
+            }
+            long recovered = lookup.applyAsLong(uri);
+            if (recovered > 0) durationUs = recovered;
+        }
         private final Map<Long, Long> starts = new HashMap<>();
         private final Map<Long, Long> addresses = new HashMap<>();
 
@@ -212,8 +229,11 @@ final class ConversionSource implements MediaSource.Factory {
             long base = timeline.base(position);
             // DN writes CBR MP3 conversions to a pipe without a Xing seek table. Once saved locally,
             // the entire file length is known and Media3 can calculate ordinary byte seeks.
-            extractors.setConstantBitrateSeekingEnabled("file".equals(uri.getScheme()));
-            boolean converted = requested(uri) && converted(headers);
+            // Media3 passes the queue URI here. The network profile or offline store can
+            // select a different representation when the DataSource is opened.
+            OpenedAudio opened = timeline.opened;
+            extractors.setConstantBitrateSeekingEnabled(opened.file != null || "file".equals(uri.getScheme()));
+            boolean converted = opened.converted;
             if (activeBase != -1 && (activeBase != base || live != converted || (live && position == base))) {
                 // Each ffmpeg invocation starts a fresh container, including the codec headers.
                 delegate.release();

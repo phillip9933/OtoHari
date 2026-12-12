@@ -340,6 +340,48 @@
 		color: var(--muted);
 		font-size: 0.7rem;
 	}
+	.progress[data-seek-style='glow'] .rail { --thumb-size: 14px; }
+	.progress[data-seek-style='glow'] .line { stroke-width: 2px; }
+	.progress[data-seek-style='glow'] .played {
+		stroke: var(--control-indicator, var(--accent));
+		filter: drop-shadow(0 0 3px var(--control-indicator, var(--accent)));
+	}
+	.progress[data-seek-style='glow'] .thumb {
+		background: var(--control-indicator, var(--accent));
+		border: 2px solid #f7f8f4;
+		box-shadow: 0 0 8px var(--control-indicator, var(--accent)), 0 1px 3px #000a;
+	}
+	.progress[data-seek-style='lcd'] {
+		box-sizing: border-box;
+		padding: 0.2rem 0.55rem;
+		border: 2px solid #222927;
+		border-radius: 0.35rem;
+		background: linear-gradient(165deg, #b9c2a3, #8e9c80);
+		color: #243b30;
+		box-shadow: inset 0 2px 5px #293b2b80, 0 1px 1px #fff5;
+	}
+	.progress[data-seek-style='lcd'] .rail { --thumb-size: 8px; }
+	.progress[data-seek-style='lcd'] .line { stroke-width: 3px; }
+	.progress[data-seek-style='lcd'] .unplayed { stroke: #4a5b49; stroke-opacity: 0.35; }
+	.progress[data-seek-style='lcd'] .times {
+		color: #243b30;
+		font: 600 0.78rem/1.15 ui-monospace, monospace;
+	}
+	.progress[data-seek-style='lcd'] .thumb { background: var(--control-indicator, #263d30); }
+	.progress[data-seek-style='meter'] {
+		padding-inline: 0.45rem;
+		border-radius: 0.3rem;
+		background: #10191f;
+		color: #9be8d9;
+		box-shadow: inset 0 0 0 1px #667d8685, inset 0 1px 4px #0009;
+	}
+	.progress[data-seek-style='meter'] .line {
+		stroke-width: 7px;
+		stroke-dasharray: 4 2;
+		stroke-linecap: butt;
+	}
+	.progress[data-seek-style='meter'] .unplayed { stroke: var(--control-face, #63858a); }
+	.progress[data-seek-style='meter'] .times { color: #b4d2d3; font-family: ui-monospace, monospace; }
 	.progress[data-seek-style='fader'] {
 		box-sizing: border-box;
 		padding: 2px 7px;

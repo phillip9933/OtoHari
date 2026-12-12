@@ -63,6 +63,13 @@ import java.util.List;
     }
     checkNotNull(format.sampleMimeType);
     codecName = checkNotNull(FfmpegLibrary.getCodecName(format.sampleMimeType));
+    // An ALACSpecificConfig is at least 24 bytes, plus the atom header we add.
+    if ("alac".equals(codecName)
+        && (format.initializationData.isEmpty()
+            || format.initializationData.get(0).length < 24
+            || format.initializationData.get(0).length > Integer.MAX_VALUE - 12)) {
+      throw new FfmpegDecoderException("Invalid ALAC initialization data.");
+    }
     extraData = getExtraData(format.sampleMimeType, format.initializationData);
     encoding = outputFloat ? C.ENCODING_PCM_FLOAT : C.ENCODING_PCM_16BIT;
     outputBufferSize =
@@ -130,12 +137,15 @@ import java.util.List;
       channelCount = ffmpegGetChannelCount(nativeContext);
       sampleRate = ffmpegGetSampleRate(nativeContext);
       if (sampleRate == 0 && "alac".equals(codecName)) {
-        checkNotNull(extraData);
+        if (extraData == null || extraData.length < 4) {
+          return new FfmpegDecoderException("Missing ALAC sample rate.");
+        }
         // ALAC decoder did not set the sample rate in earlier versions of FFmpeg. See
         // https://trac.ffmpeg.org/ticket/6096.
         ParsableByteArray parsableExtraData = new ParsableByteArray(extraData);
         parsableExtraData.setPosition(extraData.length - 4);
-        sampleRate = parsableExtraData.readUnsignedIntToInt();
+        sampleRate = parsableExtraData.readInt();
+        if (sampleRate <= 0) return new FfmpegDecoderException("Invalid ALAC sample rate.");
       }
       hasOutputFormat = true;
     }

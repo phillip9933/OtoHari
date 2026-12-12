@@ -71,6 +71,14 @@ export function cover(
 		);
 }
 
+// Rebuild supported cover paths to keep artwork requests on the connected DN server.
+export function serverCover(raw?: string | null) {
+	const album = raw?.match(/^\/api\/v3\/library\/albums\/([\w-]+)\/artwork(?:\?|$)/);
+	if (album) return cover(null, album[1]);
+	const group = raw?.match(/^\/api\/v3\/covers\/release-group\/([\w-]+)(?:\?|$)/);
+	return group ? cover(group[1]) : undefined;
+}
+
 export function playerTrack(
 	id: string,
 	title: string,

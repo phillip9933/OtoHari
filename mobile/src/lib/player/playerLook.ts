@@ -45,7 +45,7 @@ export function inheritPlayerLook(sections: Section[], useDeck: boolean): Sectio
 	return sections.map((section) => {
 		if (style !== 'classic' && section.id === 'player-artwork')
 			return {
-				artworkStyle: style,
+				artworkStyle: style === 'record' ? 'turntable' : style,
 				artworkFinish: look.finish,
 				buttonHaptics: look.haptics,
 				...section

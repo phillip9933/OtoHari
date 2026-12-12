@@ -51,7 +51,7 @@ class CarSession implements MediaLibrarySession.Callback {
     private volatile boolean closed;
     private int selecting;
     CarSession(PlaybackService service) { this.service = service; }
-    void close() { closed = true; io.shutdownNow(); }
+    synchronized void close() { closed = true; io.shutdown(); }
     boolean isSelecting() { return selecting > 0; }
 
     static final Player.Commands TRANSPORT_COMMANDS = new Player.Commands.Builder().addAll(
@@ -111,11 +111,13 @@ class CarSession implements MediaLibrarySession.Callback {
         return Futures.immediateFuture(LibraryResult.ofItem(CarLibrary.root().media(), params));
     }
     interface Query<T> { LibraryResult<T> read(CarLibrary catalog) throws Exception; }
-    private <T> ListenableFuture<LibraryResult<T>> query(MediaLibrarySession session, MediaSession.ControllerInfo controller,
+    private synchronized <T> ListenableFuture<LibraryResult<T>> query(MediaLibrarySession session, MediaSession.ControllerInfo controller,
             Query<T> operation) {
         if (!mayBrowse(session, controller))
             return Futures.immediateFuture(LibraryResult.ofError(SessionError.ERROR_PERMISSION_DENIED));
+        if (closed) return Futures.immediateFuture(LibraryResult.ofError(SessionError.ERROR_SESSION_DISCONNECTED));
         return io.submit(() -> {
+            if (closed) return LibraryResult.ofError(SessionError.ERROR_SESSION_DISCONNECTED);
             try {
                 HeadsetAccount owner = HeadsetAccount.read(service);
                 if (owner == null) return LibraryResult.ofError(SessionError.ERROR_SESSION_SETUP_REQUIRED);
@@ -154,7 +156,7 @@ class CarSession implements MediaLibrarySession.Callback {
             MediaSession.ControllerInfo controller, String term, int page, int size, @Nullable LibraryParams params) {
         return query(session, controller, c -> LibraryResult.ofItemList(media(c.search(term), page, size), params));
     }
-    @Override public ListenableFuture<MediaSession.MediaItemsWithStartPosition> onSetMediaItems(MediaSession session,
+    @Override public synchronized ListenableFuture<MediaSession.MediaItemsWithStartPosition> onSetMediaItems(MediaSession session,
             MediaSession.ControllerInfo controller, List<MediaItem> requests, int startIndex, long position) {
         if (!mayBrowse(session, controller))
             return Futures.immediateFailedFuture(new SecurityException("Catalog selection is unavailable."));
@@ -163,9 +165,11 @@ class CarSession implements MediaLibrarySession.Callback {
         String term = request.requestMetadata.searchQuery;
         long generation = service.carGeneration();
         SettableFuture<MediaSession.MediaItemsWithStartPosition> result = SettableFuture.create();
+        if (closed) return Futures.immediateCancelledFuture();
         selecting++;
         result.addListener(() -> main.post(() -> selecting--), MoreExecutors.directExecutor());
         io.execute(() -> {
+            if (closed || result.isCancelled()) { result.cancel(false); return; }
             try {
                 HeadsetAccount owner = HeadsetAccount.read(service);
                 if (owner == null) throw new IOException("Connect your DroppedNeedle account in OtoHari first.");

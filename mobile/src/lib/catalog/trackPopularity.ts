@@ -42,7 +42,12 @@ export function popularityTiers(
 	if (mode === 'off') return tiers;
 	const known = recordingIds.flatMap((id) => {
 		const found = counts[id];
-		return found ? [{ id, ...found }] : [];
+		if (!found || typeof found !== 'object' || Array.isArray(found)) return [];
+		const { listens, listeners } = found;
+		return Number.isSafeInteger(listens) && listens >= 0 &&
+			Number.isSafeInteger(listeners) && listeners >= 0
+			? [{ id, listens, listeners }]
+			: [];
 	});
 	const limit =
 		recordingIds.length > 1 ? Math.min(MAX_STANDOUTS, Math.ceil(recordingIds.length / 4)) : 0;

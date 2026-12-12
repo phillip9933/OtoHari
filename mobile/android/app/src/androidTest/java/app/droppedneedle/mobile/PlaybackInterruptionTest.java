@@ -256,6 +256,12 @@ public final class PlaybackInterruptionTest {
                     try {
                         playback.setQueue(new PlaybackQueueRequest(address, token, user, album, 0, null, null, null, 0, false));
                         String before = playback.snapshot().getString("queueVersion");
+                        // Invalid saved priority must not replace or advance the paused live album.
+                        assertThrows(IllegalArgumentException.class, () -> playback.setQueue(
+                                new PlaybackQueueRequest(address, token, user, picks, 0, null, null, null,
+                                        0, true, null, "off", new org.json.JSONArray().put(0))));
+                        assertFalse(player.getPlayWhenReady());
+                        assertEquals("closing", player.getMediaItemAt(1).mediaId);
                         JSObject tick = playback.snapshot(before);
                         assertFalse(tick.has("tracks"));
                         assertFalse(tick.has("upNext"));

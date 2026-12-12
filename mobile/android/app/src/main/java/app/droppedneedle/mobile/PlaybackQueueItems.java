@@ -24,7 +24,7 @@ final class PlaybackQueueItems {
             if (occurrences.put(track,true) != null || access.metadata.get(track.getString("id")) == track)
                 track = new JSONObject(track.toString());
             String stream = track.getString("streamUrl");
-            if (!access.permits(HttpUrl.parse(stream), "stream/local/")) {
+            if (!PlaybackAccess.safeMediaPath(stream) || !access.permits(HttpUrl.parse(stream), "stream/local/")) {
                 throw new IllegalArgumentException("Invalid DroppedNeedle stream.");
             }
             MediaMetadata.Builder metadata = new MediaMetadata.Builder()

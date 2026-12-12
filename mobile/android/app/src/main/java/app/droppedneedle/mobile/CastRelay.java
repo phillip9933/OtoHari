@@ -142,6 +142,7 @@ final class CastRelay implements Closeable {
             + "\r\nAccess-Control-Allow-Private-Network: true";
 
     CastRelay(InetAddress local, InetAddress peer, boolean browserReceiver) throws IOException {
+        handlers.allowCoreThreadTimeOut(true);
         this.peer = peer;
         this.browserReceiver = browserReceiver;
         server.bind(new InetSocketAddress(local, 0), 4);

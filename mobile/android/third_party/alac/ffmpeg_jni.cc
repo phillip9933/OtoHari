@@ -15,7 +15,9 @@
  */
 #include <android/log.h>
 #include <jni.h>
+#include <limits.h>
 #include <stdlib.h>
+#include <string.h>
 
 extern "C" {
 #ifdef __cplusplus
@@ -187,6 +189,12 @@ AUDIO_DECODER_FUNC(jint, ffmpegDecode, jlong context, jobject inputData,
   }
   uint8_t *inputBuffer = (uint8_t *)env->GetDirectBufferAddress(inputData);
   uint8_t *outputBuffer = (uint8_t *)env->GetDirectBufferAddress(outputData);
+  if (!inputBuffer || !outputBuffer ||
+      env->GetDirectBufferCapacity(inputData) < (jlong)inputSize + AV_INPUT_BUFFER_PADDING_SIZE ||
+      env->GetDirectBufferCapacity(outputData) < outputSize) {
+    return AUDIO_DECODER_ERROR_OTHER;
+  }
+  memset(inputBuffer + inputSize, 0, AV_INPUT_BUFFER_PADDING_SIZE);
   AVPacket *packet = av_packet_alloc();
   if (!packet) {
     LOGE("Failed to allocate packet.");
@@ -206,10 +214,15 @@ uint8_t *GrowOutputBufferCallback::operator()(int requiredSize) const {
       thiz, growOutputBufferMethod, decoderOutputBuffer, requiredSize);
   if (env->ExceptionCheck()) {
     LOGE("growOutputBuffer() failed");
-    env->ExceptionDescribe();
+    env->ExceptionClear();
     return nullptr;
   }
-  return static_cast<uint8_t *>(env->GetDirectBufferAddress(newOutputData));
+  if (!newOutputData) return nullptr;
+  auto *address = env->GetDirectBufferCapacity(newOutputData) >= requiredSize
+                      ? static_cast<uint8_t *>(env->GetDirectBufferAddress(newOutputData))
+                      : nullptr;
+  env->DeleteLocalRef(newOutputData);
+  return address;
 }
 
 AUDIO_DECODER_FUNC(jint, ffmpegGetChannelCount, jlong context) {
@@ -267,6 +280,7 @@ const AVCodec *getCodecByName(JNIEnv *env, jstring codecName) {
     return NULL;
   }
   const char *codecNameChars = env->GetStringUTFChars(codecName, NULL);
+  if (!codecNameChars) return NULL;
   const AVCodec *codec = avcodec_find_decoder_by_name(codecNameChars);
   env->ReleaseStringUTFChars(codecName, codecNameChars);
   return codec;
@@ -286,7 +300,7 @@ AVCodecContext *createContext(JNIEnv *env, const AVCodec *codec,
     jsize size = env->GetArrayLength(extraData);
     context->extradata_size = size;
     context->extradata =
-        (uint8_t *)av_malloc(size + AV_INPUT_BUFFER_PADDING_SIZE);
+        (uint8_t *)av_mallocz((size_t)size + AV_INPUT_BUFFER_PADDING_SIZE);
     if (!context->extradata) {
       LOGE("Failed to allocate extradata.");
       releaseContext(context);
@@ -343,8 +357,10 @@ int decodePacket(AVCodecContext *context, AVPacket *packet,
     int channelCount = context->ch_layout.nb_channels;
     int sampleRate = context->sample_rate;
     int sampleCount = frame->nb_samples;
-    int dataSize = av_samples_get_buffer_size(NULL, channelCount, sampleCount,
-                                              sampleFormat, 1);
+    if (channelCount <= 0 || sampleCount <= 0 || sampleRate <= 0) {
+      av_frame_free(&frame);
+      return AUDIO_DECODER_ERROR_INVALID_DATA;
+    }
     SwrContext *resampleContext = static_cast<SwrContext *>(context->opaque);
     if (!resampleContext) {
       result =
@@ -366,6 +382,7 @@ int decodePacket(AVCodecContext *context, AVPacket *packet,
       result = swr_init(resampleContext);
       if (result < 0) {
         logError("swr_init", result);
+        swr_free(&resampleContext);
         av_frame_free(&frame);
         return transformError(result);
       }
@@ -374,7 +391,12 @@ int decodePacket(AVCodecContext *context, AVPacket *packet,
 
     int outSampleSize = av_get_bytes_per_sample(context->request_sample_fmt);
     int outSamples = swr_get_out_samples(resampleContext, sampleCount);
-    int bufferOutSize = outSampleSize * channelCount * outSamples;
+    if (outSampleSize <= 0 || outSamples <= 0 ||
+        outSamples > (INT_MAX - outSize) / channelCount / outSampleSize) {
+      av_frame_free(&frame);
+      return AUDIO_DECODER_ERROR_INVALID_DATA;
+    }
+    const int bufferOutSize = outSampleSize * channelCount * outSamples;
     if (outSize + bufferOutSize > outputSize) {
       LOGD(
           "Output buffer size (%d) too small for output data (%d), "
@@ -388,8 +410,10 @@ int decodePacket(AVCodecContext *context, AVPacket *packet,
         return AUDIO_DECODER_ERROR_OTHER;
       }
     }
-    result = swr_convert(resampleContext, &outputBuffer, bufferOutSize,
-                         (const uint8_t **)frame->data, frame->nb_samples);
+    // growBuffer returns the base. Append after previously decoded frames.
+    uint8_t *nextFrame = outputBuffer + outSize;
+    result = swr_convert(resampleContext, &nextFrame, outSamples,
+                         (const uint8_t **)frame->extended_data, frame->nb_samples);
     av_frame_free(&frame);
     if (result < 0) {
       logError("swr_convert", result);
@@ -401,8 +425,7 @@ int decodePacket(AVCodecContext *context, AVPacket *packet,
            available);
       return AUDIO_DECODER_ERROR_INVALID_DATA;
     }
-    outputBuffer += bufferOutSize;
-    outSize += bufferOutSize;
+    outSize += result * channelCount * outSampleSize;
   }
   return outSize;
 }

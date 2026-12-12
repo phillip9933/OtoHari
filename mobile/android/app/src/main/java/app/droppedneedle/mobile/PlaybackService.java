@@ -53,7 +53,6 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
-import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -143,6 +142,7 @@ public final class PlaybackService extends MediaLibraryService {
 
     @Override public void onCreate() {
         super.onCreate();
+        waveforms.start(getCacheDir());
         setMediaNotificationProvider(new PlaybackNotification(this));
         OkHttpClient http = PlaybackAccess.mediaClient(() -> access);
         playbackHttp = http;
@@ -183,7 +183,8 @@ public final class PlaybackService extends MediaLibraryService {
             PlaybackAccess current = access;
             DataSource.Factory stream = current == null ? source : new OkHttpDataSource.Factory(http)
                     .setDefaultRequestProperties(Collections.singletonMap("Authorization", "Bearer " + current.token));
-            return new OfflineDataSource(current, stream, timeline, current == null ? null : current.profiles.track());
+            return new OfflineDataSource(current, stream, timeline, current == null ? null : current.profiles.track(),
+                    current == null ? null : uri -> ConversionDuration.lookup(http, current, uri));
         });
         sound = new PlaybackSound(this);
         equalizer = new PlaybackEqualizer(this);
@@ -522,95 +523,67 @@ public final class PlaybackService extends MediaLibraryService {
     }
 
     void setQueue(PlaybackQueueRequest request) throws JSONException {
-        double positionSeconds = request.positionSeconds();
-        JSArray queue = request.tracks();
-        int index = request.index();
-        String placement = request.placement();
-        JSONObject continuation = request.continuation();
-        JSONArray ranks = request.ranks();
-        String savedRepeat = request.savedRepeat();
-        boolean playing = request.playing();
-        if (!Double.isFinite(positionSeconds) || positionSeconds < 0) throw new IllegalArgumentException("Invalid playback position.");
-        if (queue == null || index < 0 || index >= queue.length()) {
-            throw new IllegalArgumentException("Choose a track to play.");
-        }
-        if (placement != null && !placement.equals("next") && !placement.equals("upNext") && !placement.equals("end"))
-            throw new IllegalArgumentException("Unknown queue placement.");
+        PlaybackQueuePlan plan = PlaybackQueuePlan.prepare(this, request, access,
+                player.getMediaItemCount() > 0, repeatMode());
         cancelHeadset();
         generation++;
-        PlaybackAccess next = new PlaybackAccess(this, request.address(), request.token(), request.userId());
-        next.profiles.migrate(request.profiles());
-        boolean append = placement != null && player.getMediaItemCount() > 0;
-        if (append && !next.sameSession(access)) {
-            throw new IllegalArgumentException("This queue belongs to a different session.");
+        remember(plan.owner(), plan.items());
+        if (plan.append()) {
+            appendTracks(plan.items(), request.placement());
+        } else {
+            replaceTracks(plan, request);
         }
-        PlaybackAccess owner = append ? access : next;
-        ArrayList<MediaItem> items = items(owner, queue);
-        int repeat = repeatMode();
-        if (savedRepeat != null) {
-            if (placement != null || continuation != null && !continuation.has("smartSnapshot")) throw new IllegalArgumentException("Invalid saved queue.");
-            switch (savedRepeat) {
-                case "off": repeat = Player.REPEAT_MODE_OFF; break;
-                case "one": repeat = Player.REPEAT_MODE_ONE; break;
-                case "all": repeat = Player.REPEAT_MODE_ALL; break;
-                default: throw new IllegalArgumentException("Invalid repeat mode.");
-            }
+    }
+
+    private void appendTracks(ArrayList<MediaItem> items, String placement) {
+        int at = order.insertion(player, placement);
+        autoplay.cancel();
+        boolean priority = !"end".equals(placement);
+        boolean resume = priority && pager.waiting() && at == player.getMediaItemCount();
+        if (!priority) detachWindow();
+        else if (pager.attached()) {
+            if (resume) pager.cancelAdvance();
+            order.markExtras(items);
         }
-        if (ranks != null) {
-            QueueOrder checked = new QueueOrder();
-            checked.restore(items, ranks);
-            if (savedRepeat == null || !checked.shuffled()) throw new IllegalArgumentException("Invalid saved shuffle order.");
+        order.insert(items, priority ? player.getMediaItemAt(at - 1) : null);
+        if (priority) order.mark(items);
+        player.addMediaItems(at, items);
+        if (resume) {
+            sleep.changedTrack(trackIdentity(items.get(0)), true);
+            player.seekTo(at, 0);
+            player.prepare();
+            player.play();
         }
-        LibraryWindow window = LibraryWindow.parse(continuation, items.size());
-        if (window != null && window.smartSnapshot != null) {
-            PlaybackQueueItems.assignSmartIndices(window, items);
-        }
-        if (window != null && placement != null) throw new IllegalArgumentException("Invalid initial library queue.");
-        remember(owner, items);
-        if (append) {
-            int at = order.insertion(player, placement);
-            autoplay.cancel();
-            boolean priority = !"end".equals(placement);
-            boolean resume = priority && pager.waiting() && at == player.getMediaItemCount();
-            if (!priority) detachWindow();
-            else if (pager.attached()) {
-                if (resume) pager.cancelAdvance();
-                order.markExtras(items);
-            }
-            order.insert(items, priority ? player.getMediaItemAt(at - 1) : null);
-            if (priority) order.mark(items);
-            player.addMediaItems(at, items);
-            if (resume) {
-                sleep.changedTrack(trackIdentity(items.get(0)), true);
-                player.seekTo(at, 0);
-                player.prepare();
-                player.play();
-            }
-            save(true);
-            return;
-        }
+        save(true);
+    }
+
+    private void replaceTracks(PlaybackQueuePlan plan, PlaybackQueueRequest request) {
+        PlaybackAccess next = plan.owner();
+        ArrayList<MediaItem> items = plan.items();
+        int index = plan.index();
+        String placement = request.placement();
         boolean same = next.sameSession(access);
         queueArchive.previous(same && player.getMediaItemCount() > 0 ? archive() : null);
         autoplay.cancel();
         order.reset();
-        if (ranks != null) order.restore(items, ranks);
+        if (request.ranks() != null) order.restore(items, request.ranks());
         order.restorePending(items, index, request.savedUpNext());
         if (placement != null && !"end".equals(placement)) order.mark(items.subList(index + 1, items.size()));
         changingWindow = true;
         try {
             detachWindow();
-            if (savedRepeat != null) player.setShuffleModeEnabled(false);
+            if (request.savedRepeat() != null) player.setShuffleModeEnabled(false);
             sleep.changedTrack(null);
             attach(next);
-            pager.attach(window, next.base, next.apiPath, next.token);
-            setRepeat(repeat);
+            pager.attach(plan.window(), next.base, next.apiPath, next.token);
+            setRepeat(plan.repeat());
             player.pause();
             player.stop();
-            player.setMediaItems(items, index, (long) (positionSeconds * 1000));
-            if (playing) { player.prepare(); player.play(); }
+            player.setMediaItems(items, index, plan.positionMs());
+            if (request.playing()) { player.prepare(); player.play(); }
         } finally { changingWindow = false; }
         wasPlaying = showsPauseControl();
-        if (playing) pager.load(false);
+        if (request.playing()) pager.load(false);
         save(true);
     }
 

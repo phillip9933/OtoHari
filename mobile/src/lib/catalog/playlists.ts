@@ -3,7 +3,7 @@ import type { components } from '../../../../frontend/src/lib/api/v3/openapi';
 import type { PlayerTrack } from '../player';
 import { validLocalFileId } from '../offline/tracks';
 import { DnError, getJson, mutateJson, postJson, type Session } from '../connection';
-import { cover, path, playerTrack, replayGainTags } from './catalog';
+import { path, playerTrack, replayGainTags, serverCover } from './catalog';
 import {
 	forgetPlaylist,
 	rememberPlaylistList,
@@ -50,14 +50,6 @@ export async function playlists(session: Session, signal?: AbortSignal) {
 	return visible;
 }
 
-// Playlist imports may include an external artwork URL. Keep media on this DN server.
-function localCover(raw?: string | null) {
-	const album = raw?.match(/^\/api\/v3\/library\/albums\/([\w-]+)\/artwork(?:\?|$)/);
-	if (album) return cover(null, album[1]);
-	const group = raw?.match(/^\/api\/v3\/covers\/release-group\/([\w-]+)(?:\?|$)/);
-	return group ? cover(group[1]) : undefined;
-}
-
 export function playlistArtwork(p: Playlist): string[] {
 	if (p.custom_cover_url)
 		return [
@@ -68,7 +60,7 @@ export function playlistArtwork(p: Playlist): string[] {
 			)
 		];
 	return [
-		...new Set((p.cover_urls ?? []).map((url) => localCover(url)).filter((s): s is string => !!s))
+		...new Set((p.cover_urls ?? []).map((url) => serverCover(url)).filter((s): s is string => !!s))
 	].slice(0, 4);
 }
 export function playlistCover(p: Playlist) {
@@ -128,6 +120,44 @@ export async function observePlaylistMembership(session: Session, id: string) {
 		{ id, name: detail.name, ids: detail.tracks.map(localPlaylistFile).filter(validLocalFileId) }
 	]);
 }
+// Weekly Mix carries release-group IDs instead of local album IDs and can omit
+// lengths. Resolve positions in batches, but only borrow metadata for the exact file.
+async function fillPlaylistDurations(session: Session, tracks: PlayerTrack[], signal?: AbortSignal) {
+	const missing = tracks.filter(
+		(t) => !(t.duration && t.duration > 0) && t.albumId && t.trackNumber
+	);
+	const batchSize = 200;
+	for (let start = 0; start < missing.length; start += batchSize) {
+		signal?.throwIfAborted();
+		const batch = missing.slice(start, start + batchSize);
+		try {
+			const { items } = await postJson<Schema['ResolveTracksResponse']>(
+				session,
+				path('/api/v3/library/resolve-tracks'),
+				{
+					items: batch.map((t) => ({
+						release_group_mbid: t.albumId,
+						track_number: t.trackNumber,
+						disc_number: t.discNumber ?? 1
+					}))
+				} satisfies Schema['ResolveTracksRequest'],
+				signal
+			);
+			for (const [i, track] of batch.entries()) {
+				const hit = items[i];
+				if (hit?.source !== 'local' || hit.track_source_id !== track.id) continue;
+				if (typeof hit.duration === 'number' && Number.isFinite(hit.duration) && hit.duration > 0)
+					track.duration = hit.duration;
+				if (!track.format && typeof hit.format === 'string') track.format = hit.format;
+			}
+		} catch {
+			signal?.throwIfAborted();
+			// Missing metadata must not prevent playback on older servers.
+			break;
+		}
+	}
+}
+
 export async function readPlaylist(
 	session: Session,
 	playlist: Pick<Playlist, 'id'>,
@@ -199,7 +229,7 @@ export async function readPlaylist(
 					entry.track_name,
 					entry.artist_name,
 					entry.album_name,
-					localCover(entry.cover_url),
+					serverCover(entry.cover_url),
 					entry.duration
 				),
 				recordingMbid: entry.recording_mbid || undefined,
@@ -212,6 +242,8 @@ export async function readPlaylist(
 			});
 		return { entry, index };
 	});
+	signal?.throwIfAborted();
+	await fillPlaylistDurations(session, tracks, signal);
 	signal?.throwIfAborted();
 	const observed = observePlaylist(detail);
 	if (!resolutionFailed && !(requireComplete && keepExisting))
@@ -248,7 +280,7 @@ export function addLocalTracks(session: Session, id: string, tracks: PlayerTrack
 				track_source_id: track.id,
 				available_sources: ['local'],
 				duration: track.duration,
-				cover_url: localCover(track.artworkUrl)
+				cover_url: serverCover(track.artworkUrl)
 			}))
 		} satisfies Schema['AddTracksBody']
 	);

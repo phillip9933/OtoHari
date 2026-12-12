@@ -138,6 +138,67 @@ public final class PlaybackArtworkTest {
         }
     }
 
+    @Test public void lateAlacArtworkIsReadableBeyondTheImageByteLimit() throws Exception {
+        byte[] sample;
+        try (InputStream asset = InstrumentationRegistry.getInstrumentation().getContext()
+                .getAssets().open("offline/tone-alac-16.m4a")) {
+            sample = ByteStreams.toByteArray(asset);
+        }
+        // This fixture ends with moov/udta/meta/ilst. Add a PNG cover and a sparse
+        // free atom before moov so the media offsets remain unchanged.
+        byte[] png = picture(Color.BLUE);
+        String atoms = new String(sample, java.nio.charset.StandardCharsets.ISO_8859_1);
+        java.nio.ByteBuffer bytes = java.nio.ByteBuffer.wrap(sample);
+        for (String atom : new String[]{"moov", "udta", "meta", "ilst"}) {
+            int start = atoms.lastIndexOf(atom) - 4;
+            assertEquals(sample.length, start + bytes.getInt(start));
+            bytes.putInt(start, bytes.getInt(start) + png.length + 24);
+        }
+        int moov = atoms.lastIndexOf("moov") - 4;
+        java.io.File file = java.io.File.createTempFile("late-cover", ".m4a", context.getCacheDir());
+        try {
+            try (java.io.RandomAccessFile out = new java.io.RandomAccessFile(file, "rw")) {
+                out.write(sample, 0, moov);
+                out.writeInt(8 << 20);
+                out.writeBytes("free");
+                out.seek(moov + (8 << 20));
+                out.write(sample, moov, sample.length - moov);
+                out.writeInt(png.length + 24); out.writeBytes("covr");
+                out.writeInt(png.length + 16); out.writeBytes("data");
+                out.writeInt(14); out.writeInt(0); out.write(png);
+            }
+            Bitmap cover = PlaybackArtwork.embedded(file);
+            assertNotNull(cover);
+            assertEquals(Color.BLUE, cover.getPixel(0, 0));
+        } finally { file.delete(); }
+    }
+
+    @Test public void waveformCleanupAndShutdownAreScoped() throws Exception {
+        java.io.File folder = new java.io.File(context.getCacheDir(), UUID.randomUUID().toString());
+        assertTrue(folder.mkdir());
+        java.io.File old = java.io.File.createTempFile("dn-wave-", ".audio", folder);
+        java.io.File other = java.io.File.createTempFile("other-", ".audio", folder);
+        try {
+            TrackWaveform.cleanAbandoned(folder);
+            assertFalse(old.exists());
+            assertTrue(other.exists());
+            TrackWaveform waveform = new TrackWaveform();
+            waveform.close();
+            AtomicInteger callbacks = new AtomicInteger();
+            waveform.read("closed", folder, null, null, 1, null, ignored -> callbacks.incrementAndGet());
+            assertEquals(1, callbacks.get());
+        } finally { old.delete(); other.delete(); folder.delete(); }
+    }
+
+    @Test public void mediaPathsAreCheckedBeforeNormalization() {
+        assertTrue(PlaybackAccess.safeMediaPath(COVER + "?size=500"));
+        assertFalse(PlaybackAccess.safeMediaPath(COVER + "#fragment"));
+        assertFalse(PlaybackAccess.safeMediaPath(BASE + "/api/v3/stream/local/../s"));
+        assertFalse(PlaybackAccess.safeMediaPath(BASE + "/api/v3/stream/local/%2E%2E/s"));
+        assertFalse(PlaybackAccess.safeMediaPath(BASE + "/api/v3/stream/local/a%2Fb"));
+        assertFalse(PlaybackAccess.safeMediaPath(BASE + "/api/v3/stream/local/a%5Cb"));
+    }
+
     @Test public void onlineCarCoverUsesOnlyItsServersCoverEndpointAndNeverExposesTheBearerToTheHost() throws Exception {
         PlaybackAccess access = account();
         HeadsetAccount login = new HeadsetAccount(access.base,access.token,access.userId);

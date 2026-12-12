@@ -186,6 +186,96 @@ async function swipe(touch: CDPSession, x: number, y: number, dx: number, dy: nu
 	await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
 }
 
+test('Settings and the catalog share the drag in both directions and cancel cleanly', async ({ page }, info) => {
+	await connect(page, true, undefined, true);
+	const touch = await page.context().newCDPSession(page);
+	const main = page.locator('main');
+	const settings = page.locator('[data-part=settings]');
+	const album = page.getByRole('button', { name: /Nightfall/ }).first();
+	let y = 315;
+	const move = (x: number) => touch.send('Input.dispatchTouchEvent', {
+		type: 'touchMove', touchPoints: [{ x, y }]
+	});
+	const end = () => touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+	async function drag(open: boolean) {
+		const x = open ? 315 : 65;
+		y = open ? 315 : 110; // Avoid the Settings search field.
+		await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+		await move(x + (open ? -7 : 7));
+		await move(x + (open ? -45 : 45));
+		await move(x + (open ? -165 : 165));
+		await expect(main).toHaveAttribute('data-settings-slide', open ? 'open' : 'close');
+		const incoming = main.locator(':scope > .incoming');
+		await expect(incoming).toHaveAttribute('inert', '');
+		const a = (await main.locator(':scope > .base-page:not(.incoming)').boundingBox())!;
+		const b = (await incoming.boundingBox())!;
+		expect(a.x).toBeCloseTo(open ? -165 : 165, 0);
+		expect(b.x).toBeCloseTo(a.x + (open ? a.width : -a.width), 0);
+		await page.screenshot({ path: info.outputPath(open ? 'opening.png' : 'closing.png') });
+	}
+	try {
+		await expect(album).toBeVisible();
+		await drag(true);
+		await move(312);
+		await end();
+		await expect(settings).toHaveCount(0);
+		await drag(true);
+		await end();
+		await expect(main).not.toHaveAttribute('data-settings-slide');
+		await expect(settings.getByRole('searchbox')).toBeVisible();
+		await drag(false);
+		await touch.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+		await expect(main).not.toHaveAttribute('data-settings-slide');
+		await expect(settings.getByRole('searchbox')).toBeVisible();
+		await drag(false);
+		await end();
+		await expect(settings).toHaveCount(0);
+		await expect(album).toBeVisible();
+	} finally {
+		await touch.detach();
+	}
+});
+
+test('swipe to Settings and back preserves the catalog and leaves other gestures alone', async ({ page }) => {
+	await connect(page, true, undefined, true);
+	const touch = await page.context().newCDPSession(page);
+	const menu = page.locator('[data-part=settings]');
+	const album = page.getByRole('button', { name: /Nightfall/ }).first();
+	try {
+		await expect(album).toBeVisible();
+		await swipe(touch, 105, 320, 160, 2);
+		await swipe(touch, 310, 320, -20, 3);
+		await expect(menu).toHaveCount(0);
+		await swipe(touch, 320, 320, -195, 6);
+		await expect(menu).toBeVisible();
+		const search = menu.getByRole('searchbox');
+		const box = (await search.boundingBox())!;
+		await swipe(touch, box.x + 30, box.y + box.height / 2, 135, 2);
+		await expect(menu).toBeVisible();
+		await swipe(touch, 320, 110, -160, 1);
+		await expect(menu).toBeVisible();
+		await swipe(touch, 64, 110, 208, 3);
+		await expect(menu).toHaveCount(0);
+		await expect(album).toBeVisible();
+		await page.getByRole('button', { name: 'Settings', exact: true }).click();
+		await menu.getByRole('button', { name: 'Sound', exact: true }).click();
+		await swipe(touch, 60, 100, 200, 2);
+		await expect(menu.getByRole('heading', { name: 'Sound', exact: true })).toBeVisible();
+		await back(page, 'Settings');
+		// Opening Sound may have scrolled the menu. Swipe the fixed header,
+		// away from the search input and any horizontally scrolling shortcuts.
+		await swipe(touch, 70, 36, 208, 1);
+		await expect(menu).toHaveCount(0);
+		await album.click();
+		await page.getByRole('button', { name: 'Play album', exact: true }).click();
+		await expect(page.locator('[data-part=now-playing]')).toBeVisible();
+		await swipe(touch, 315, 150, -160, 0);
+		await expect(menu).toHaveCount(0);
+	} finally {
+		await touch.detach();
+	}
+});
+
 test('compact player controls fit at 320px and return from the real queue to the invoking button', async ({
 	page
 }) => {

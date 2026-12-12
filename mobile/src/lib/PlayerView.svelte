@@ -42,6 +42,7 @@
 	import { tick, type Snippet } from 'svelte';
 	import { samplePlayer } from './player/samplePlayer';
 	import sampleArt from './player/tidal-memory.webp';
+	import { deckKey } from './player/buttonStyle';
 	import PlayerActionFace from './player/PlayerActionFace.svelte';
 	import PlayerNavigationAction from './player/PlayerNavigationAction.svelte';
 	import PlayerMetadata from './player/PlayerMetadata.svelte';
@@ -151,7 +152,8 @@
 		'player-queue-panel'
 	]);
 	const sections = $derived(editor?.sections ?? (wideLayout ? wide : portrait));
-	const finish = $derived(sections.find((section) => section.id === 'player-artwork')?.playerFinish ?? 'theme');
+	const artworkTile = $derived(sections.find((section) => section.id === 'player-artwork'));
+	const finish = $derived(artworkTile?.playerFinish ?? 'theme');
 	const store = $derived(editor ? samplePlayer : player);
 	$effect(() => {
 		if (!expanded || editor) return;
@@ -572,11 +574,15 @@
 		{/each}
 	</ol>
 {/snippet}
-{#snippet field(section: Section, r: number, c: number)}
+{#snippet field(tile: Section, r: number, c: number)}
+	{@const key = tile.buttonStyle ?? deckKey(artworkTile, tile.id)}
+	{@const section = key && !tile.buttonStyle ? { ...tile, buttonStyle: key } : tile}
 	{@const caption =
 		usesFieldCaption(section.id) && section.showLabel
 			? section.labelName?.trim() || sectionTitle(section)
 			: ''}
+	{@const mediaBackdrop = isArtworkBackdrop(section) && section.artworkStyle &&
+		section.artworkStyle !== 'cover' && section.grid?.w === GRID_COLUMNS && section.grid?.h === GRID_ROWS}
 	{@const staticControl =
 		previewOnly && !isPlayerMetadata(section.id) && !sampleDetails.has(section.id)}
 	<div
@@ -588,6 +594,9 @@
 		aria-label={staticControl && !isPlayerSlot(section.id) ? sectionTitle(section) : undefined}
 		class:active-field={editor?.selected === section.id}
 		data-section-id={section.id}
+		data-media-backdrop={mediaBackdrop || undefined}
+		data-info-style={section.infoStyle}
+		data-text-orientation={section.textOrientation}
 		data-align={section.align ??
 			(section.grid ? (isPlayerMetadata(section.id) ? 'start' : 'center') : undefined)}
 		style:grid-column={section.grid ? section.grid.x + 1 + ' / span ' + section.grid.w : undefined}
@@ -672,7 +681,15 @@
 					{:else if section.artworkStyle && section.artworkStyle !== 'cover'}
 						<HardwareArtwork
 							mechanism={section.artworkStyle}
+							full={!!mediaBackdrop}
+							wide={wideLayout}
 							finish={section.artworkFinish}
+							mediaLabel={section.mediaLabel}
+							mediaOrientation={section.mediaOrientation}
+							cassetteDesign={section.cassetteDesign}
+							cdDesign={section.cdDesign}
+							title={track.title}
+							artist={track.artist}
 							deckDesign={section.deckDesign}
 							armDesign={section.armDesign}
 							recordCoverage={section.recordCoverage}
@@ -1748,6 +1765,41 @@
 	.player-section[data-text-size='large'] {
 		--cell-scale: 1.35;
 	}
+	.player-section[data-info-style='display'] > .content {
+		padding-inline: max(var(--field-padding, 0px), 0.42rem);
+		border: 1px solid #6d929780;
+		border-radius: 0.28rem;
+		background: linear-gradient(#101b20, #183039);
+		color: #c3f5e8;
+		font-family: ui-monospace, monospace;
+		box-shadow: inset 0 1px 4px #000a;
+	}
+	.player-section[data-info-style='sleeve'] > .content {
+		font-family: system-ui, sans-serif;
+		letter-spacing: 0.02em;
+		text-shadow: 0 1px 3px #000c;
+	}
+	.player-section[data-info-style='label'] > .content {
+		padding-inline: max(var(--field-padding, 0px), 0.45rem);
+		border-inline-start: 3px solid #b97c49;
+		background: #ddd1b5;
+		--text: #242724;
+		--heading: #242724;
+		color: var(--text);
+		font-family: ui-monospace, monospace;
+	}
+	.player-section[data-text-orientation='vertical'] .metadata-wrap,
+	.player-section[data-text-orientation='vertical'] .field-time {
+		writing-mode: vertical-rl;
+		text-orientation: mixed;
+	}
+	.player-section[data-info-style='display'] .field-time { color: inherit; }
+	.player-section[data-info-style='engraved'] > .content {
+		padding-inline: max(var(--field-padding, 0px), 0.28rem);
+		font-family: ui-monospace, monospace;
+		letter-spacing: 0.045em;
+		text-shadow: 0 1px 2px #000a;
+	}
 	.field-time {
 		margin: 0;
 		overflow-wrap: anywhere;
@@ -2185,6 +2237,47 @@
 		width: 100%;
 		min-width: 0;
 		height: max(0px, calc(var(--player-tile-height) - 2 * var(--field-padding, 0px) - var(--art-caption-space, 0px)));
+	}
+	.wide-player .fixed-grid > [data-media-backdrop] .hero {
+		width: 100%;
+		height: var(--player-tile-height);
+	}
+	.fixed-grid > [data-media-backdrop] .hero { border-radius: 0; }
+	.fixed-grid:has([data-media-backdrop])
+		> :is([data-section-id='player-volume'], [data-section-id='player-close'], [data-section-id='player-output'])
+		> .content:not(:has(:global(.face:not([data-button-style='outline'])))) {
+		border-radius: 0.55rem;
+		background: #10191eea;
+		color: #eef5f5;
+		--text: #eef5f5;
+		--muted: #d1dee0;
+		box-shadow: inset 0 0 0 1px #a7bcc450;
+	}
+	.fixed-grid:has([data-media-backdrop]) > [data-section-id='player-volume'] > .content:has(:global(input[type='range'])) {
+		padding-inline: 0.55rem;
+		--accent: #e2d7b8;
+	}
+	.fixed-grid:has(:global(.artwork.full[data-mechanism='cd'][data-cd-design='clear']:not(.wide)))
+		> .player-section:not([data-section-id='player-artwork']) {
+		--text: #20282a;
+		--heading: #20282a;
+		--muted: #303d3e;
+		--accent: #334548;
+		color: var(--text);
+	}
+	.fixed-grid:has(:global(.artwork.full[data-mechanism='cd'][data-cd-design='clear']:not(.wide)))
+		> [data-info-style='display'] .field-time { color: #c3f5e8; }
+	.fixed-grid:has(:global(.artwork.full[data-mechanism='cd'][data-cd-design='clear']:not(.wide)))
+		> [data-info-style='label'] > .content {
+		padding-inline: var(--field-padding, 0px);
+		border: none;
+		background: transparent;
+		text-shadow: 0 1px 0 #ffffff60;
+	}
+	.fixed-grid:has(:global(.artwork.full[data-mechanism='cassette'][data-finish='silver']:not(.wide)))
+		> [data-section-id='player-favorite'] {
+		--text: #192a31;
+		color: var(--text);
 	}
 	.fixed-grid .hero :global(.cover),
 	.fixed-grid .sample-art {

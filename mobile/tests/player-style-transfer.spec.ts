@@ -4,7 +4,8 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { playerCanvas, packPlayerCanvas, playerColumns } from '../src/lib/player/composition';
 
-import { toPlayerGrid } from '../src/lib/player/grid';
+import { isPlayerGrid, toPlayerGrid } from '../src/lib/player/grid';
+import { builtInPlayerPresets, playerPreset } from '../src/lib/player/mediaPresets';
 import type { Section } from '../src/lib/boards/layout';
 import { exportPlayerStyle, importPlayerStyle } from '../src/lib/player/playerStyle';
 
@@ -22,6 +23,46 @@ test('shared turntable layouts preserve custom RPM and read older record speeds'
 		expect(importPlayerStyle(exportPlayerStyle([{ ...art, recordSpeed }]))[0].recordSpeed).toBe(recordSpeed);
 	}
 	for (const invalid of [0, 4.9, 46, '7.5']) expect(() => readSpeed(invalid)).toThrow();
+});
+
+test('media choices share in player layouts and preserve the retired jog wheel tile', () => {
+	const art: Section = { id: 'player-artwork', title: '', preview: true };
+	for (const options of [
+		{ artworkStyle: 'cassette', artworkFinish: 'berry', mediaLabel: 'track', mediaOrientation: 'vertical', cassetteDesign: 'portable' },
+		{ artworkStyle: 'cd', artworkFinish: 'ivory', mediaLabel: 'artwork', cdDesign: 'portable', seekStyle: 'lcd', buttonStyle: 'recessed' },
+		{ artworkStyle: 'turntable', deckDesign: 'halo', armDesign: 'listening-room', artworkFinish: 'cobalt' }
+	] as const) {
+		const section = { ...art, ...options };
+		expect(importPlayerStyle(exportPlayerStyle([section]))[0]).toEqual(section);
+	}
+	const section = { ...art, artworkStyle: 'turntable', grid: { x: 2, y: 3, w: 12, h: 14 } } as const;
+	const file = JSON.parse(exportPlayerStyle([section]));
+	file.sections[0].artworkStyle = 'record';
+	expect(importPlayerStyle(JSON.stringify(file))[0]).toEqual(section);
+});
+
+test('record controls and text styles survive a layout share', () => {
+	const sections: Section[] = [
+		{ id: 'player-toggle', title: '', preview: true, buttonStyle: 'glass-round' },
+		{ id: 'player-favorite', title: '', preview: true, buttonStyle: 'push' },
+		{ id: 'player-timeline', title: '', preview: true, seekStyle: 'glow' },
+		{ id: 'player-title', title: '', preview: true, infoStyle: 'sleeve' }
+	];
+	expect(importPlayerStyle(exportPlayerStyle(sections))).toEqual(sections);
+});
+
+test('each built-in media preset fits and shares in portrait and landscape', () => {
+	for (const [preset] of builtInPlayerPresets) {
+		for (const target of ['player', 'player-wide'] as const) {
+			const sections = playerPreset(preset, target);
+			expect(isPlayerGrid(sections), preset + '/' + target).toBe(true);
+			expect(importPlayerStyle(exportPlayerStyle(sections))).toEqual(sections);
+			if (preset === 'classic' || preset === 'turntable') continue;
+			expect(sections.find((s) => s.id === 'player-artwork')).toMatchObject({
+				artworkBehind: true, grid: { x: 0, y: 0, w: 30, h: 40 }
+			});
+		}
+	}
 });
 
 const layout: Section[] = [

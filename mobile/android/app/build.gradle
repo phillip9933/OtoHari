@@ -46,15 +46,15 @@ android {
         applicationId "app.droppedneedle.mobile"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 62
+        versionCode 64
         if (playBuild) {
-            int candidateCode = playVersionCode.getOrElse('63').toInteger()
+            int candidateCode = playVersionCode.getOrElse('65').toInteger()
             if (candidateCode <= versionCode || candidateCode > 2100000000) {
                 throw new GradleException('The Play version code must exceed the source code and fit Play limits.')
             }
             versionCode candidateCode
         }
-        versionName "1.7.0"
+        versionName "1.8.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -64,8 +64,9 @@ android {
     }
     buildTypes {
         release {
-            minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
 }

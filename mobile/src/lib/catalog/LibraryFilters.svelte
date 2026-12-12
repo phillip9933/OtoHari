@@ -2,7 +2,7 @@
 	import { Heart, Star } from '@lucide/svelte';
 	import BrowseRuleEditor from './BrowseRuleEditor.svelte';
 
-	import { uiText } from '../i18n';
+	import { tr, uiText } from '../i18n';
 	import { editableBrowseRules, splitBrowseRules, type BrowseRules } from './browseRules';
 	import { getJson, type Session } from '../connection';
 	import { errorMessage, path } from './catalog';
@@ -92,6 +92,18 @@
 <div class="filters" data-surface="panel" role="group" aria-label={uiText('Collection filters')}>
 	<div class="options">
 		<h3>{uiText('Filter options')}</h3>
+		{#if category === 'Artists'}
+			<div class="artist-scope" role="group" aria-label={tr('Artist type', 'アーティストの種類')}>
+				<button
+					aria-pressed={filters.artistScope !== 'contributors'}
+					onclick={() => change({ artistScope: 'album_artists' })}
+				>{tr('Album Artists', 'アルバムアーティスト')}</button>
+				<button
+					aria-pressed={filters.artistScope === 'contributors'}
+					onclick={() => change({ artistScope: 'contributors' })}
+				>{tr('Contributors', '参加アーティスト')}</button>
+			</div>
+		{/if}
 		{#if rated || category === 'Artists'}
 			<label class="favorite"
 				><span><Heart size={18} />{uiText('Favorites only')}</span>
@@ -170,6 +182,24 @@
 	h3 {
 		margin: 0;
 		font-size: 1rem;
+	}
+	.artist-scope {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 0.2rem;
+		padding: 0.2rem;
+		border: 1px solid var(--line);
+		border-radius: var(--radius);
+		background: var(--raised);
+	}
+	.artist-scope button {
+		min-height: 44px;
+		padding: 0.25rem 0.4rem;
+		border-radius: calc(var(--radius) - 0.16rem);
+	}
+	.artist-scope button[aria-pressed='true'] {
+		background: var(--accent);
+		color: var(--on-accent);
 	}
 	.favorite,
 	.favorite span,

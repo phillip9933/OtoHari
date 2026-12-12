@@ -102,12 +102,12 @@ function patch(update: Partial<LinkState>) {
 }
 function restart() {
 	clearTimeout(timer);
-	if (!polling && owner && get(state).enabled) void poll();
+	if (!document.hidden && !polling && owner && get(state).enabled) void poll();
 }
 async function poll() {
 	const current = adapter,
 		lifecycle = owner;
-	if (!current || !lifecycle || polling || !get(state).enabled) return;
+	if (document.hidden || !current || !lifecycle || polling || !get(state).enabled) return;
 	polling = true;
 	const { name, id } = get(state);
 	try {
@@ -156,7 +156,7 @@ async function poll() {
 		if (!lifecycle.signal.aborted) {
 			polling = false;
 			const { issue } = get(state);
-			timer = setTimeout(() => void poll(), receipt ? 0 : issue ? 12_000 : 2_000);
+			if (!document.hidden) timer = setTimeout(() => void poll(), receipt ? 0 : issue ? 12_000 : 2_000);
 		}
 	}
 }
@@ -180,12 +180,30 @@ function withdraw() {
 			.catch(() => {});
 	}
 }
+function savePreference(current: DeviceAdapter, enabled: boolean, name: string) {
+	try {
+		localStorage.setItem(storageKey(current), JSON.stringify({ enabled, name }));
+		return true;
+	} catch {
+		return false;
+	}
+}
 function setEnabled(enabled: boolean) {
 	if (!adapter) return;
+	const saved = savePreference(adapter, enabled, get(state).name);
+	// A failed write must never prevent disconnecting an active player.
+	if (enabled && !saved) {
+		patch({ issue: 'Could not save the handoff setting on this device.' });
+		return;
+	}
 	if (!enabled) withdraw();
 	stop();
-	patch({ enabled, devices: [], issue: '', working: false });
-	localStorage.setItem(storageKey(adapter), JSON.stringify({ enabled, name: get(state).name }));
+	patch({
+		enabled,
+		devices: [],
+		issue: saved ? '' : 'Handoff is off for this session. The change could not be saved.',
+		working: false
+	});
 	if (enabled) {
 		owner = new AbortController();
 		restart();
@@ -195,8 +213,11 @@ function setName(value: string) {
 	if (!adapter) return;
 	const name = value.trim().slice(0, 60) || adapter.name;
 	if (name === get(state).name) return;
-	patch({ name });
-	localStorage.setItem(storageKey(adapter), JSON.stringify({ enabled: get(state).enabled, name }));
+	if (!savePreference(adapter, get(state).enabled, name)) {
+		patch({ issue: 'Could not save this player name.' });
+		return;
+	}
+	patch({ name, issue: '' });
 	restart();
 }
 async function control(target: string, action: Action, destination?: string) {

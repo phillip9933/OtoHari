@@ -272,6 +272,16 @@ pnpm sync
 
 For Android, install JDK 21 and Android SDK Platform 36. Run `./gradlew assembleDebug` from `android/`. The APK is at `android/app/build/outputs/apk/debug/app-debug.apk`. For iOS, open the project with `pnpm exec cap open ios` on a Mac with Xcode and select a simulator or device. Run `pnpm sync` after you change the Svelte app. The native build reads the copied bundle.
 
+### Verify an unsigned Android build
+
+Both Android release channels use R8 and resource shrinking. After copying the matching web build and running `:app:assembleRelease`, run the APK check from `mobile/` with the Android SDK and NDK installed.
+
+```sh
+python3 scripts/verify-android-release.py direct android/app/build/outputs/apk/release/app-release-unsigned.apk android/app/build/outputs/mapping/release/mapping.txt
+```
+
+For Play, build the web app with `--mode play`, pass `-Potohari.play=true` to Gradle and replace `direct` with `play` in the check. Also run the bundle check in the Android release workflow. Keep the matching `android/app/build/outputs/mapping/release/mapping.txt` privately with each build for crash diagnosis. Rebuilding a different channel overwrites this path.
+
 ### Prepare an Android GitHub release
 
 Set the mobile package version and Android `versionName` to the same version, and increase `versionCode` for every release, including betas. Merge the reviewed release commit to protected `main`. A release maintainer runs **Android release checks** manually on `main` and enters the full independently approved commit SHA. Push the `android-v<version>` tag at that same commit for publication. Restrict creation of release tags and changes to `main` to the repository's approved release process.

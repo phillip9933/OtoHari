@@ -13,6 +13,7 @@
 	import { albumTrackCount, type AlbumCount } from './albumTrackCounts';
 	import { offlinePlaylists } from './playlistOffline';
 	import { dnSmartTracks } from './dnSmartPlaylists';
+	import { rememberSmartArtwork, trackArtwork } from './smartPlaylistArtwork';
 	import { smartPlaylistTracks } from './smartPlaylists';
 	import { deviceTrackOrder, matchesDeviceTrack } from './trackFilters';
 	import {
@@ -113,6 +114,7 @@
 		smartChecking = $state(false),
 		smartError = $state(''),
 		smartRevision = $state(0);
+	const smartCovers = $derived(isSmart ? trackArtwork(smartTracks) : undefined);
 	let smartScan: Promise<PlayerTrack[]> | undefined,
 		lastRefresh = 0;
 	$effect(() => {
@@ -121,6 +123,7 @@
 		lastRefresh = smartRevision;
 		if ((!rule && !dnRule) || !active) return;
 		const owner = session;
+		const id = item.id;
 		const local = deviceOnly ? inventory : undefined;
 		if (deviceOnly && !local) {
 			smartTracks = [];
@@ -158,6 +161,7 @@
 			(result) => {
 				if (!job.signal.aborted) {
 					smartTracks = result;
+					if (!local) rememberSmartArtwork(owner, id, trackArtwork(result));
 					smartScan = Promise.resolve(result);
 					smartChecking = false;
 					smartLoading = false;
@@ -425,7 +429,7 @@
 				id={item.smart ? 'smart:' + item.smart.id : item.id}
 				title={item.title}
 				playlist={item.playlist}
-				covers={item.covers}
+				covers={smartCovers ?? item.covers}
 				cacheOnly={deviceOnly}
 			/>{/if}
 		{#if item.dnSmart}<small>{item.subtitle}</small>{:else if item.smart}<small>{uiText('Smart playlist · on this device')}</small>{/if}

@@ -28,6 +28,30 @@ public final class SonosRoomsTest {
                     SonosRooms.ambiguousIds(java.util.Arrays.asList(room, duplicate.describe())));
         }
     }
+    @Test public void playbackAdjustsGroupVolumeAndMuteWithoutChangingTheRoomControls() throws Exception {
+        try (SyntheticSpeaker speaker = new SyntheticSpeaker(living)) {
+            speaker.groupVolumeService = true;
+            DlnaRenderer room = speaker.describe();
+            assertTrue(room.hasPlaybackVolume());
+            assertEquals(new NetworkRenderer.Volume(0.32, false), room.readPlaybackVolume());
+            room.setPlaybackVolume(43);
+            room.setPlaybackMuted(true);
+            assertEquals(new NetworkRenderer.Volume(0.43, true), room.readPlaybackVolume());
+            assertEquals(1, speaker.volumeSnapshots);
+            assertEquals(27, room.volume());
+            room.setVolume(18);
+            assertEquals(new NetworkRenderer.Volume(0.43, true), room.readPlaybackVolume());
+        }
+        try (SyntheticSpeaker speaker = new SyntheticSpeaker(kitchen)) {
+            DlnaRenderer room = speaker.describe();
+            assertEquals(new NetworkRenderer.Volume(0.27, false), room.readPlaybackVolume());
+            room.setPlaybackVolume(44);
+            room.setPlaybackMuted(true);
+            assertEquals(new NetworkRenderer.Volume(0.44, true), room.readPlaybackVolume());
+            assertEquals(0, speaker.volumeSnapshots);
+        }
+    }
+
     @Test
     public void twoRoomsGroupAtTheCoordinatorAndVolumeRemainsPerRoom() throws Exception {
         try (SyntheticSpeaker a = new SyntheticSpeaker(living); SyntheticSpeaker b = new SyntheticSpeaker(kitchen)) {

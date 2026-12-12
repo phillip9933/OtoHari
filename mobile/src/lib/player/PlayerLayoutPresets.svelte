@@ -4,7 +4,7 @@
 	import type { PlayerLayoutTarget, Section } from '../boards/layout';
 	import PlayerStyleTransfer from './PlayerStyleTransfer.svelte';
 	import InlineChoice from '../controls/InlineChoice.svelte';
-	import { defaultGridLayout } from './grid';
+	import { builtInPlayerPresets, playerPreset } from './mediaPresets';
 	import { exportPlayerStyle, importPlayerStyle } from './playerStyle';
 
 	let {
@@ -74,43 +74,7 @@
 				const value = localStorage.getItem(prefix + selected.slice(6));
 				if (!value) throw new Error();
 				onload(importPlayerStyle(value));
-			} else {
-				const tiles = defaultGridLayout(target);
-				if (selected === 'turntable' || selected === 'cassette') {
-					const deck = selected;
-					const art = tiles.find((s) => s.id === 'player-artwork')!;
-					art.artworkStyle = deck;
-					art.artworkFinish = art.playerFinish = deck === 'turntable' ? 'walnut' : 'graphite';
-					art.artworkBehind = true;
-					for (const tile of tiles) {
-						if (
-							[
-								'player-toggle',
-								'player-previous',
-								'player-next',
-								'player-shuffle',
-								'player-repeat'
-							].includes(tile.id)
-						) {
-							tile.buttonStyle = deck === 'turntable' ? 'round' : 'deck';
-							tile.buttonFinish = deck === 'turntable' ? 'silver' : 'piano-black';
-						}
-						if (tile.id === 'player-timeline') {
-							tile.seekStyle = 'fader';
-							tile.faderOpacity = 0;
-						}
-					}
-					const { x, y, w, h } = art.grid;
-					tiles.push({
-						id: 'player-volume',
-						title: '',
-						preview: true,
-						rotary: true,
-						grid: { x: x + w - 4, y: y + h - 4, w: 4, h: 4 }
-					});
-				}
-				onload(tiles);
-			}
+			} else onload(playerPreset(selected, target));
 		} catch {
 			status = tr('Could not load this preset.', 'このプリセットを読み込めませんでした。');
 		}
@@ -165,9 +129,9 @@
 			<InlineChoice {selected} label={uiText('Preset')}>
 				<select bind:value={selected} onchange={() => (status = '')}>
 					<optgroup label={tr('Built in', '標準')}>
-						<option value="classic">{tr('Classic (default)', 'クラシック（標準）')}</option>
-						<option value="cassette">{tr('Cassette player', 'カセットプレーヤー')}</option>
-						<option value="turntable">{tr('Record player', 'レコードプレーヤー')}</option>
+						{#each builtInPlayerPresets as [id, english, japanese] (id)}
+							<option value={id}>{tr(english, japanese)}</option>
+						{/each}
 					</optgroup>
 					{#if names.length}<optgroup label={tr('My layouts', 'マイレイアウト')}>
 							{#each names as title (title)}<option value={'saved:' + title}>{title}</option>{/each}

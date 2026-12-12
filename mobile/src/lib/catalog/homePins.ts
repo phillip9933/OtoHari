@@ -13,7 +13,7 @@ import { shuffleLocally } from '../player/shuffle';
 export type MixSeed = { id: string; title: string; artist: string; artistMbid: string };
 export type Mix = { id: string; title: string; mode: 'artists' | 'albums'; seeds: MixSeed[] };
 export type HomePin = {
-	kind: 'artist' | 'album' | 'track' | 'genre' | 'playlist' | 'smart' | 'station' | 'mix';
+	kind: 'artist' | 'album' | 'track' | 'genre' | 'playlist' | 'smart' | 'dn-smart' | 'station' | 'mix';
 	id: string;
 	title: string;
 	artist?: string;
@@ -30,7 +30,7 @@ export type HomeCollection = {
 	lastTracks: Record<string, Pick<PlayerTrack, 'id' | 'title' | 'artist' | 'album'>[]>;
 };
 export const homeEvent = 'dn-home-collection';
-const pinKinds = ['artist', 'album', 'track', 'genre', 'playlist', 'smart', 'station', 'mix'];
+const pinKinds = ['artist', 'album', 'track', 'genre', 'playlist', 'smart', 'dn-smart', 'station', 'mix'];
 export const mbid = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 export const maxSeeds = 8;
 export function collectionKey(server: string, owner: string) {
@@ -230,6 +230,7 @@ export function browsePin(row: BrowseItem, category: Category): HomePin | undefi
 	if (row.album) return albumPin(row.album);
 	if (row.artist) return artistPin(row.title, row.artist.id, row.artist.artist_mbid);
 	if (row.smart) return { kind: 'smart', title: row.title, id: row.smart.id };
+	if (row.dnSmart) return { kind: 'dn-smart', title: row.title, id: row.dnSmart.id };
 	if (category === 'Playlists' && row.id.startsWith('playlist:'))
 		return { kind: 'playlist', title: row.title, id: row.id.slice(9), art: row.covers?.[0] };
 	const t = row.localTracks?.[0];
@@ -289,6 +290,7 @@ export function pinKindLabel(kind: HomePin['kind']) {
 		case 'playlist':
 			return tr('Playlist', 'プレイリスト');
 		case 'smart':
+		case 'dn-smart':
 			return tr('Smart playlist', 'スマートプレイリスト');
 		case 'mix':
 			return tr('Mix', 'ミックス');
@@ -327,6 +329,8 @@ export async function devicePinTracks(
 			return available.filter((t) => t.genre?.toLocaleLowerCase() === pin.id.toLocaleLowerCase());
 		case 'playlist':
 			return offlinePlaylists(session, available, 'playlist:' + pin.id)[0]?.localTracks ?? [];
+		case 'dn-smart':
+			return [];
 		case 'smart': {
 			const rule = (await readSmartPlaylists(session)).find((r) => r.id === pin.id);
 			return rule ? smartPlaylistTracks(session, rule, signal, available) : [];

@@ -368,9 +368,12 @@
 					if (live && !stored) libraryError = errorMessage(e);
 				});
 			if (wantRating)
-				void postJson<Model['RatingLookupResponse']>(current, path('/api/v3/ratings/lookup'), {
-					track_ids: [id]
-				})
+				void postJson<Model['RatingLookupResponse']>(
+					current,
+					path('/api/v3/ratings/lookup'),
+					{ track_ids: [id] },
+					controller.signal
+				)
 					.then(async (v) => {
 						const confirmed = await preferred('rating', v.tracks[id] ?? 0);
 						if (live) rating = Number(confirmed);

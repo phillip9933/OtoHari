@@ -421,3 +421,106 @@ test('the buffer follows the current transfer and only fills for a complete Blob
 	expect(result.cancelled).toEqual([]);
 	expect(result.complete).toEqual([{ start: 0, end: result.duration }]);
 });
+
+test('pause during the first download cancels it and resume reopens at the saved position', async ({
+	page
+}) => {
+	const result = await page.evaluate(async (access) => {
+		const player = window.continuityPlayer;
+		let started!: () => void;
+		const ready = new Promise<void>((resolve) => (started = resolve));
+		const fetch = window.fetch.bind(window);
+		window.fetch = (input, init) => {
+			if (!String(input).includes('/stream/local/')) return fetch(input, init);
+			window.fetch = fetch;
+			return new Promise<Response>((_, reject) => {
+				init!.signal!.addEventListener('abort', () => reject(new DOMException('Paused', 'AbortError')));
+				started();
+			});
+		};
+		const pending = player.setQueue({
+			...access,
+			tracks: window.continuityTracks,
+			index: 0,
+			positionSeconds: 1
+		});
+		await ready;
+		const loading = await player.getState();
+		const paused = await player.command({ action: 'toggle' });
+		await pending;
+		const resumed = await player.command({ action: 'setPlaying', value: 1 });
+		return { loading, paused, resumed };
+	}, access);
+	expect(result.loading).toMatchObject({ playing: true, position: 1 });
+	expect(result.paused).toMatchObject({ playing: false, position: 1 });
+	expect(result.resumed.playing).toBe(true);
+	expect(result.resumed.position).toBeGreaterThanOrEqual(1);
+});
+
+test('only structured DN stream rejections expire the account', async ({ page }) => {
+	let count = 0;
+	await page.route(server + '/api/v3/stream/local/**', (route) => {
+		count++;
+		if (count === 1) return route.fulfill({ status: 401, contentType: 'text/html', body: 'Proxy' });
+		if (count === 2) return route.fulfill({ status: 401, contentType: 'application/json', body: '{' });
+		return route.fulfill({ status: 401, json: { error: { code: 'UNAUTHORIZED' } } });
+	});
+	const result = await page.evaluate(async (access) => {
+		let expired = 0;
+		window.addEventListener('dn-session-expired', () => expired++);
+		const events = [];
+		for (let i = 0; i < 3; i++) {
+			await window.continuityPlayer
+				.setQueue({ ...access, tracks: window.continuityTracks, index: 0 })
+				.catch(() => {});
+			events.push(expired);
+		}
+		return events;
+	}, access);
+	expect(result).toEqual([0, 0, 1]);
+});
+
+test('invalid restore metadata leaves the live queue, original order and undo intact', async ({
+	page
+}) => {
+	const result = await page.evaluate(async (access) => {
+		const player = window.continuityPlayer;
+		const tracks = window.continuityTracks;
+		const queue = { ...access, tracks, index: 1, playing: false };
+		await player.setQueue({ ...queue, tracks: [tracks[3]], index: 0 });
+		await player.setQueue({
+			...queue,
+			savedOrder: [1, 0, 2, 3, 4],
+			savedUpNext: [2, 4],
+			savedRepeat: 'all'
+		});
+		const before = await player.getState();
+		let rejected = 0;
+		for (const change of [
+			{ index: -1 },
+			{ positionSeconds: Infinity },
+			{ positionSeconds: Number.MAX_VALUE },
+			{ savedOrder: [0, 1, 2, 3, 3], savedRepeat: 'all' as const },
+			{ savedOrder: [0, 1, 2, 3, 4] },
+			{ savedUpNext: new Array<number>(1) },
+			{ savedUpNext: [1] },
+			{ savedUpNext: [3, 3] },
+			{ savedUpNext: [2.5] },
+			{ savedUpNext: [tracks.length] }
+		]) {
+			try {
+				await player.setQueue({ ...queue, ...change });
+			} catch {
+				rejected++;
+			}
+		}
+		const after = await player.getState();
+		const restored = await player.command({ action: 'restorePreviousQueue' });
+		return { rejected, before, after, restored };
+	}, access);
+	expect(result.rejected).toBe(10);
+	expect(result.restored.tracks.map((track) => track.title)).toEqual(['3']);
+	expect(result.before.shuffleOrder).toEqual([1, 0, 2, 3, 4]);
+	expect(result.before.upNext).toEqual([2, 4]);
+	expect(result.after).toEqual(result.before);
+});

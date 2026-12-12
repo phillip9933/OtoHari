@@ -29,7 +29,9 @@ final class SyntheticSpeaker implements Closeable {
 
     final String sonosId;
     volatile String groups = "";
-    volatile int volume = 27;
+    volatile int volume = 27, groupVolume = 32, volumeSnapshots;
+    volatile boolean muted, groupMuted;
+    boolean groupVolumeService;
 
     SyntheticSpeaker() throws IOException { this(""); }
     SyntheticSpeaker(String sonosId) throws IOException {
@@ -71,6 +73,8 @@ final class SyntheticSpeaker implements Closeable {
             String transport="<device><deviceType>urn:schemas-upnp-org:device:MediaRenderer:1</deviceType><friendlyName>Test speaker</friendlyName>"
                     + "<serviceList><service><serviceType>" + service + "</serviceType><controlURL>transport</controlURL></service>"
                     + (sonosId.isEmpty()?"": "<service><serviceType>"+DlnaRenderer.VOLUME+"1</serviceType><controlURL>volume</controlURL></service>")
+                    + (groupVolumeService ? "<service><serviceType>urn:schemas-upnp-org:service:GroupRenderingControl:1"
+                        + "</serviceType><controlURL>group-volume</controlURL></service>" : "")
                     + "</serviceList></device>";
             String root=sonosId.isEmpty()?transport:"<device><deviceType>" + DlnaRenderer.ZONE_PLAYER + "1</deviceType><manufacturer>Sonos</manufacturer>"
                     + "<roomName>Room " + sonosId + "</roomName><UDN>uuid:" + sonosId + "</UDN><serviceList><service><serviceType>"
@@ -78,13 +82,21 @@ final class SyntheticSpeaker implements Closeable {
                     + "<deviceList>" + transport + "</deviceList></device>";
             reply="<root xmlns='urn:schemas-upnp-org:device-1-0'>"+root+"</root>";
         } else {
-            String path= action.equals("GetZoneGroupState") ? "groups" : action.endsWith("Volume") ? "volume" : "transport";
+            boolean groupControls = action.matches("(?:(?:Get|Set)Group(?:Mute|Volume)|SnapshotGroupVolume)");
+            boolean roomControls = action.matches("(?:Get|Set)(?:Mute|Volume)");
+            String path = action.equals("GetZoneGroupState") ? "groups"
+                    : groupControls ? "group-volume" : roomControls ? "volume" : "transport";
             if (!request.equals("POST /renderer/" + path + " HTTP/1.1")) throw new AssertionError("Invalid control URL");
             byte[] body = new byte[length];
             new java.io.DataInputStream(in).readFully(body);
             String xml = new String(body, StandardCharsets.UTF_8);
             if (xml.contains("auth-token") || xml.contains("dn.example") || xml.contains("file://"))
                 throw new AssertionError("Private source was disclosed");
+            if (groupControls || roomControls) {
+                if (!element(xml, "InstanceID").equals("0")) throw new AssertionError("Wrong volume instance");
+                if (roomControls && !element(xml, "Channel").equals("Master")) throw new AssertionError("Wrong room channel");
+                if (groupControls && xml.contains("<Channel>")) throw new AssertionError("Group controls have no channel");
+            }
             String fields = "";
             switch (action) {
                 case "GetZoneGroupState":
@@ -92,10 +104,19 @@ final class SyntheticSpeaker implements Closeable {
                     fields="<ZoneGroupState>" + groups.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;") + "</ZoneGroupState>";
                     break;
                 case "GetVolume": case "SetVolume":
-                    if (!element(xml,"Channel").equals("Master") || !element(xml,"InstanceID").equals("0")) throw new AssertionError();
                     if (action.equals("SetVolume")) volume=Integer.parseInt(element(xml,"DesiredVolume"));
                     else fields="<CurrentVolume>"+volume+"</CurrentVolume>";
                     break;
+                case "GetMute": fields = "<CurrentMute>" + (muted ? "1" : "0") + "</CurrentMute>"; break;
+                case "SetMute": muted = "1".equals(element(xml, "DesiredMute")); break;
+                case "GetGroupVolume": fields = "<CurrentVolume>" + groupVolume + "</CurrentVolume>"; break;
+                case "SetGroupVolume":
+                    if (volumeSnapshots == 0) throw new AssertionError("Missing group volume snapshot");
+                    groupVolume = Integer.parseInt(element(xml, "DesiredVolume"));
+                    break;
+                case "GetGroupMute": fields = "<CurrentMute>" + (groupMuted ? "1" : "0") + "</CurrentMute>"; break;
+                case "SetGroupMute": groupMuted = "1".equals(element(xml, "DesiredMute")); break;
+                case "SnapshotGroupVolume": volumeSnapshots++; break;
                 case "BecomeCoordinatorOfStandaloneGroup": uri=""; break;
                 case "SetAVTransportURI":
                     uri = element(xml, "CurrentURI");

@@ -338,7 +338,7 @@
 										: undefined}
 									title={entry.track_name}
 									artist={entry.artist_name}
-									duration={entry.duration}
+									duration={track?.duration ?? entry.duration}
 									position={position + 1}
 									onplay={playIndex === null ? undefined : () => onplay(shownTracks, playIndex)}
 								/>
