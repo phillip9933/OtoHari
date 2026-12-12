@@ -69,7 +69,10 @@ final class OfflineListenReplay: @unchecked Sendable {
         let (current, connected) = state()
         guard let owner, current === owner else { return .silent }
         let offline = owner.offlineOnly()
-        if connected == true && !offline { return .live }
+        if !offline {
+            guard let connected else { return .waitingForNetwork }
+            if connected { return .live }
+        }
         guard offline || connected == false, let journal = owner.journal else { return .silent }
         let revision = journal.revision
         guard revision.isMultiple(of: 2) else { return .silent }

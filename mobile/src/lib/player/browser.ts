@@ -1,3 +1,6 @@
+import { expiredSession } from '../connection';
+import { limitedBlob } from '../limitedBlob';
+import { isJsonType } from '../readSmallResponse';
 import {
 	browserConnection,
 	browserFade,
@@ -23,6 +26,7 @@ import { albumSequence, smartFadeGain, smartOverlap } from './smartFades';
 import { shuffleInPlace, shuffleLocally } from './shuffle';
 
 import { audioBlob } from './audioTransfer';
+import { replacementQueue, validateQueue } from './queuePlan';
 
 export function browserPlayer(onbuffer?: (state: PlayerState) => void): PlaybackBridge {
 	const volumeKey = 'otohari.playback-volume';
@@ -70,6 +74,7 @@ export function browserPlayer(onbuffer?: (state: PlayerState) => void): Playback
 	}
 	let history: HeardTrack[] = [];
 	let heldPosition: number | undefined;
+	let openingAt: number | undefined;
 	function rememberPruned(tracks: PlayerTrack[]) {
 		history = [
 			...history,
@@ -469,6 +474,7 @@ export function browserPlayer(onbuffer?: (state: PlayerState) => void): Playback
 		state.delivery = undefined;
 		active?.abort();
 		active = undefined;
+		openingAt = undefined;
 		audio.pause();
 		audio.removeAttribute('src');
 		audio.load();
@@ -505,8 +511,8 @@ export function browserPlayer(onbuffer?: (state: PlayerState) => void): Playback
 						problem: windowProblem
 					}
 				: null,
-			playing: waitingAtEnd || !!radio || !audio.paused,
-			position: heldPosition ?? (audio.currentTime || 0),
+			playing: openingAt !== undefined || waitingAtEnd || !!radio || !audio.paused,
+			position: heldPosition ?? openingAt ?? (audio.currentTime || 0),
 			bufferedRanges: bufferedEnd > 0 ? [{ start: 0, end: bufferedEnd }] : [],
 			duration
 		};
@@ -520,6 +526,7 @@ export function browserPlayer(onbuffer?: (state: PlayerState) => void): Playback
 		// A web preview cannot attach a bearer header to an audio element.
 		const account = userId ? { serverUrl, userId } : null;
 		const accessToken = token;
+		const origin = serverUrl;
 		const profiles = streamProfiles({ serverUrl, userId });
 		const network = browserNetwork();
 		const group = network === 'wifi' ? 'wifi' : 'cellular';
@@ -552,7 +559,25 @@ export function browserPlayer(onbuffer?: (state: PlayerState) => void): Playback
 				response = await load(source);
 				fallback = true;
 			}
-			if (!response.ok) throw new Error('DroppedNeedle could not serve this track.');
+			if (!response.ok) {
+				const type = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+				if (response.status === 401 && type && isJsonType(type)) {
+					// Only DN's structured error can invalidate a session. A proxy may
+					// also return 401 and a stale preload can finish after a new login.
+					const reason = await limitedBlob(response, 32768)
+						.then((blob) => blob.text())
+						.then((text) => JSON.parse(text)?.error?.code)
+						.catch(() => undefined);
+					if (
+						reason === 'UNAUTHORIZED' &&
+						!request.signal.aborted &&
+						origin === serverUrl &&
+						accessToken === token
+					)
+						expiredSession({ serverUrl: origin, userId, token: accessToken, displayName: '' });
+				} else await response.body?.cancel().catch(() => {});
+				throw new Error('DroppedNeedle could not serve this track.');
+			}
 			delivery.network = network;
 			delivery.profile = group;
 			delivery.requestedFormat = profile.format;
@@ -594,6 +619,8 @@ export function browserPlayer(onbuffer?: (state: PlayerState) => void): Playback
 		void extendWindow();
 		const request = new AbortController();
 		active = request;
+		openingAt = position;
+		onbuffer?.(snapshot());
 		try {
 			let lastUpdate = -Infinity;
 			const source = await loadTrack(track, request, (fraction) => {
@@ -614,6 +641,7 @@ export function browserPlayer(onbuffer?: (state: PlayerState) => void): Playback
 			const quality = await identifyAudio(blob, track.duration).catch(() => null);
 			if (request.signal.aborted) return;
 			state.quality = quality;
+			openingAt = undefined;
 			objectUrl = URL.createObjectURL(blob);
 			audio.src = objectUrl;
 			if (position > 0) audio.currentTime = position;
@@ -622,6 +650,7 @@ export function browserPlayer(onbuffer?: (state: PlayerState) => void): Playback
 			if (play && playRevision === pauseRevision) await audio.play();
 		} catch (error) {
 			if (request.signal.aborted) return;
+			openingAt = undefined;
 			transferFraction = 0;
 			state.error = 'This track could not be played.';
 			onbuffer?.(snapshot());
@@ -693,6 +722,12 @@ export function browserPlayer(onbuffer?: (state: PlayerState) => void): Playback
 					})
 					.catch(() => {});
 				attach(audio);
+				// A short incoming clip may already have finished during the overlap.
+				// Playing an ended media element would start it over from zero.
+				if (audio.ended) {
+					ended();
+					return;
+				}
 				fadeVolume();
 				if (audio.paused)
 					void audio.play().catch(() => {
@@ -736,9 +771,13 @@ export function browserPlayer(onbuffer?: (state: PlayerState) => void): Playback
 			return snapshot(!options?.knownQueue);
 		},
 		async setQueue(options) {
+			validateQueue(options);
 			if (options.placement && state.tracks.length) {
 				if (token !== options.token || serverUrl !== options.serverUrl || userId !== options.userId)
 					throw new Error('This queue belongs to a different session.');
+				const fits = queueSizeCheck(serverUrl);
+				state.tracks.forEach(fits);
+				options.tracks.forEach(fits);
 				const entries = options.tracks.map((t) => ({ ...t }));
 				cancelRadio();
 				const at =
@@ -767,11 +806,10 @@ export function browserPlayer(onbuffer?: (state: PlayerState) => void): Playback
 				fadeVolume();
 				return snapshot();
 			}
+			const replacement = replacementQueue(options);
 			const same =
 				serverUrl === options.serverUrl && userId === options.userId && token === options.token;
 			previous = same && state.tracks.length ? archive() : undefined;
-			original = undefined;
-			upNext = new Set();
 			cancelRadio();
 			if (!same) cancelSleep();
 			detachWindow();
@@ -780,18 +818,10 @@ export function browserPlayer(onbuffer?: (state: PlayerState) => void): Playback
 			userId = options.userId;
 			token = options.token;
 			if (!same) autoplay = localStorage.getItem(preferenceKey()) === 'true';
-			state.tracks = options.tracks.map((t) => ({ ...t }));
-			if (options.savedOrder) {
-				const restored = new Array<PlayerTrack>(state.tracks.length);
-				options.savedOrder.forEach((rank, i) => {
-					restored[rank] = state.tracks[i];
-				});
-				original = restored;
-			}
-			if (options.savedUpNext) upNext = new Set(options.savedUpNext.map((i) => state.tracks[i]));
+			state.tracks = replacement.tracks;
+			original = replacement.original;
+			upNext = replacement.upNext;
 			if (options.savedRepeat) state.repeat = options.savedRepeat;
-			if (options.placement === 'next' || options.placement === 'upNext')
-				upNext = new Set(state.tracks.slice(options.index + 1));
 			history = [];
 			await playAt(options.index, options.playing ?? true, options.positionSeconds ?? 0);
 			return snapshot();
@@ -806,6 +836,14 @@ export function browserPlayer(onbuffer?: (state: PlayerState) => void): Playback
 			}
 			if (action === 'retryAutoplay') {
 				await continueRadio();
+				return snapshot();
+			}
+			if (openingAt !== undefined && (action === 'toggle' || action === 'setPlaying')) {
+				if (action === 'setPlaying' && value) return snapshot();
+				heldPosition = openingAt;
+				pauseRevision++;
+				blockAdvance = true;
+				unload();
 				return snapshot();
 			}
 			if (action === 'setPlaying') {
@@ -983,8 +1021,13 @@ export function browserPlayer(onbuffer?: (state: PlayerState) => void): Playback
 					state.tracks.splice(value, 1);
 					const to = value < end ? end - 1 : end;
 					if (original) {
-						original.splice(original.indexOf(entry), 1);
-						original.splice(original.indexOf(state.tracks[to - 1]) + 1, 0, entry);
+						const from = original.indexOf(entry);
+						const anchor = original.indexOf(state.tracks[to - 1]);
+						if (from < 0 || anchor < 0) original = undefined;
+						else {
+							original.splice(from, 1);
+							original.splice(from < anchor ? anchor : anchor + 1, 0, entry);
+						}
 					}
 					state.tracks.splice(to, 0, entry);
 					upNext.add(entry);
@@ -1011,7 +1054,11 @@ export function browserPlayer(onbuffer?: (state: PlayerState) => void): Playback
 						upNext.delete(state.tracks[value]);
 						windowExtras.delete(state.tracks[value]);
 						const play = !audio.paused;
-						if (original) original.splice(original.indexOf(state.tracks[value]), 1);
+						if (original) {
+							const rank = original.indexOf(state.tracks[value]);
+							if (rank < 0) original = undefined;
+							else original.splice(rank, 1);
+						}
 						state.tracks = state.tracks.filter((_, index) => index !== value);
 						if (value === state.index) await playAt(Math.min(value, state.tracks.length - 1), play);
 						else state.index = state.tracks.indexOf(current);

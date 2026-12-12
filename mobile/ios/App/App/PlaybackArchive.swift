@@ -76,6 +76,35 @@ final class PlaybackArchive {
         return Prepared(data: current, revision: cursor.revision, keepsPrevious: false)
     }
     func write(_ record: Prepared) throws { try write(record.data, to: queueURL) }
+
+    // Write the large payload off the UI thread. Only the final same-directory
+    // rename runs alongside the player's generation check and in-memory commit.
+    final class Replacement {
+        private let pending: URL, destination: URL
+        private var committed = false
+
+        fileprivate init(_ record: Prepared, archive: PlaybackArchive) throws {
+            destination = archive.queueURL
+            pending = destination.deletingLastPathComponent()
+                .appendingPathComponent(".queue-" + UUID().uuidString)
+            try archive.write(record.data, to: pending)
+        }
+
+        func commit() throws {
+            guard !committed, rename(pending.path, destination.path) == 0 else {
+                throw OfflineFiles.Failure("Could not save the queue on this iPhone.")
+            }
+            committed = true
+        }
+
+        deinit {
+            if !committed { try? FileManager.default.removeItem(at: pending) }
+        }
+    }
+
+    func stageReplacement(_ prepared: Prepared) throws -> Replacement {
+        try Replacement(prepared, archive: self)
+    }
     func save(_ tracks: [OfflineFiles.Track], cursor: Cursor, continuation: LibraryContinuation? = nil,
               order: PlayerQueueOrder.Saved? = nil, previous: Previous? = nil) throws {
         try write(Self.prepare(tracks, cursor: cursor, continuation: continuation, order: order, previous: previous))
@@ -92,7 +121,7 @@ final class PlaybackArchive {
         #endif
     }
     func load() throws -> Record? {
-        guard files.fileExists(atPath: queueURL.path) else { return nil }
+        guard try OfflineIndex.exists(queueURL) else { return nil }
         guard let size = try queueURL.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= Self.maxBytes else { throw OfflineFiles.Failure("Invalid saved queue.") }
         var record = try JSONDecoder().decode(Record.self, from: Data(contentsOf: queueURL))
         record = Record(tracks: try Self.checked(record.tracks, record.cursor, record.continuation, record.order),
@@ -102,6 +131,17 @@ final class PlaybackArchive {
            cursor.revision == record.cursor.revision && Self.valid(cursor, count: record.tracks.count) { record.cursor = cursor }
         return record
     }
+    // The web view may miss the acknowledgement of a successful activation.
+    // Protect both the live queue and the last durable queue, including Undo.
+    func discardStage(_ id: String, retaining live: Set<String>) throws {
+        var keep = live
+        if let saved = try load() {
+            keep.formUnion([saved.continuation?.smartSnapshot,
+                            saved.previous?.continuation?.smartSnapshot].compactMap { $0 })
+        }
+        try smartFiles.discard(id, retaining: keep)
+    }
+
     func erase() throws {
         try smartFiles.erase()
         for url in [queueURL, cursorURL] where files.fileExists(atPath: url.path) { try files.removeItem(at: url) }

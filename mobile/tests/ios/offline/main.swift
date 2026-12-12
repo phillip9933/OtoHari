@@ -256,6 +256,10 @@ let secondTicket = try phone.begin(albumTwo, origin: .downloaded)!
 try phone.install(audio, bytes: Int64(bytes.count), ext: "wav", track: albumTwo, ticket: secondTicket)
 let secondRow = phone.preparation("two")!
 try phone.retainCompanion("artwork", value: phone.companion("artwork", key: albumTwo.artworkUrl!)!, for: secondRow)
+try phone.retainCompanion("artwork", value: phone.companion("artwork", key: albumTwo.artworkUrl!)!, for: secondRow)
+let sharedCover = phone.playable("two")!.appendingPathExtension("artwork")
+let coverLinks = try FileManager.default.attributesOfItem(atPath: sharedCover.path)[.referenceCount] as? NSNumber
+precondition(coverLinks?.intValue == 2)
 let report = try phone.diagnostics(version: "1.0", system: "18.5", network: "wifi", pendingListens: 2)
 precondition(phone.reviewed(report) && !other.reviewed(report) && !phone.reviewed(report + "!"))
 precondition(!report.contains("fixture") && !report.contains("Artist") && !report.contains("Bearer") && !report.contains("server"))
@@ -326,3 +330,23 @@ precondition(notification.receive(scope: listenerA, identifier: request, deliver
 notification.clear(owner: listenerB)
 precondition(notification.take(owner: listenerA) && !notification.take(owner: listenerA))
 print("Download notification ownership, duplicate delivery and one-time consumption passed.")
+
+precondition(OfflineFiles.validToken("abc.Y-z_123="))
+for invalid in ["", "a b", "a\rb", "a\nb", "a\u{7f}"] {
+    precondition(!OfflineFiles.validToken(invalid))
+}
+
+let damaged = root.appendingPathComponent("damaged-library")
+try FileManager.default.createDirectory(at: damaged, withIntermediateDirectories: true)
+let damagedIndex = Data("{incomplete".utf8)
+try damagedIndex.write(to: damaged.appendingPathComponent("library.json"))
+try bytes.write(to: damaged.appendingPathComponent("saved.wav"))
+for _ in 0..<2 {
+    let recovered = try OfflineFiles(folder: damaged)
+    precondition(recovered.options().offlineOnly)
+}
+let backup = try FileManager.default.contentsOfDirectory(at: damaged, includingPropertiesForKeys: nil)
+    .first { $0.lastPathComponent.hasPrefix(".recovery-") }!
+let originalIndex = try Data(contentsOf: backup.appendingPathComponent("library.json"))
+let originalAudio = try Data(contentsOf: backup.appendingPathComponent("saved.wav"))
+precondition(originalIndex == damagedIndex && originalAudio == bytes)

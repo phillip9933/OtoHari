@@ -25,8 +25,9 @@ final class OfflineListenJournal: @unchecked Sendable {
         self.rowLimit = rowLimit; self.byteLimit = byteLimit; self.clock = clock; self.changed = changed
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         file = folder.appendingPathComponent("listens.json")
-        index = FileManager.default.fileExists(atPath: file.path)
-            ? try JSONDecoder().decode(Index.self, from: Data(contentsOf: file)) : Index()
+        index = try OfflineIndex.exists(file)
+            ? OfflineIndex.read(Index.self, at: file, limit: 12 * 1024 * 1024, recovery: Index(revision: 1)) : Index()
+        try clearRecovery(expiredOnly: true)
         _ = try status()
     }
 
@@ -70,8 +71,21 @@ final class OfflineListenJournal: @unchecked Sendable {
             return Status(enabled: enabled, pending: value.rows.count)
         }
     }
+    private func clearRecovery(expiredOnly: Bool) throws {
+        let fm = FileManager.default
+        let cutoff = Date().addingTimeInterval(-Double(Self.maxAge))
+        for url in try fm.contentsOfDirectory(at: file.deletingLastPathComponent(), includingPropertiesForKeys: [.contentModificationDateKey])
+            where url.lastPathComponent.hasPrefix(".recovery-") {
+            if expiredOnly {
+                guard let date = try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+                      date < cutoff else { continue }
+            }
+            try fm.removeItem(at: url)
+        }
+    }
     func discard() throws -> Status {
-        try edit { value, _, dirty in
+        try clearRecovery(expiredOnly: false)
+        return try edit { value, _, dirty in
             value.rows.removeAll(); value.discardRevision += 1; dirty = true
             return Status(enabled: value.revision.isMultiple(of: 2), pending: 0)
         }

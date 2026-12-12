@@ -134,3 +134,35 @@ let keep = try FileManager.default.contentsOfDirectory(at: store.root, including
 precondition(keep.count == 3)
 try store.requireComplete(smartID, total: sourceCount)
 print("10,000 staged occurrences, page retry, account isolation, shuffled refills, cold restore, bounded cleanup and original-order ID capture passed.")
+
+let unfinished = UUID().uuidString.lowercased()
+try store.stage(id: unfinished, start: 0, total: 101, tracks: (0..<100).map(smartTrack), retaining: [smartID])
+try archive.discardStage(unfinished, retaining: [unfinished])
+_ = try store.page(id: unfinished, start: 0, total: 101)
+try archive.discardStage(unfinished, retaining: [])
+try archive.discardStage(unfinished, retaining: [])
+mustReject { _ = try store.page(id: unfinished, start: 0, total: 101) }
+mustReject { try archive.discardStage("../another", retaining: []) }
+try archive.discardStage(smartID, retaining: [])
+try store.requireComplete(smartID, total: sourceCount)
+
+// A superseded, failed or incomplete save must leave the last durable queue intact.
+let newRevision = UUID()
+let replacement = try PlaybackArchive.prepare(smartWindow,
+    cursor: .init(revision: newRevision, index: 10, position: 0, repeatMode: "off"),
+    continuation: restarted.continuation)
+do { _ = try archive.stageReplacement(replacement) }
+let afterCancel = try archive.load()
+precondition(afterCancel?.cursor.revision == restarted.cursor.revision)
+let failedSave = try archive.stageReplacement(replacement)
+let temporary = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+    .first { $0.lastPathComponent.hasPrefix(".queue-") }!
+try FileManager.default.removeItem(at: temporary)
+mustReject { try failedSave.commit() }
+let afterFailure = try archive.load()
+precondition(afterFailure?.cursor.revision == restarted.cursor.revision)
+let publish = try archive.stageReplacement(replacement)
+try publish.commit()
+mustReject { try publish.commit() }
+let afterCommit = try archive.load()
+precondition(afterCommit?.cursor.revision == newRevision && afterCommit?.cursor.index == 10)

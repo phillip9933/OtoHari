@@ -139,6 +139,7 @@
 	let filters = $state<BrowseFilters>(
 		untrack(() => ({
 			q: '',
+			artistScope: category === 'Artists' ? 'album_artists' : undefined,
 			favorites: false,
 			rating: 0,
 			ratingMode: 'at_least',
@@ -149,7 +150,12 @@
 		}))
 	);
 	const filterDescription = $props.id();
-	const appliedFilters = $derived(appliedBrowseLabels(filters, availability));
+	const appliedFilters = $derived([
+		...(category === 'Artists' && filters.artistScope === 'contributors'
+			? [tr('Contributors', '参加アーティスト')]
+			: []),
+		...appliedBrowseLabels(filters, availability)
+	]);
 	let connected = $state(navigator.onLine);
 	const device = detailInventory(
 		() => session,
@@ -263,6 +269,7 @@
 		typed = '';
 		change({
 			q: '',
+			artistScope: category === 'Artists' ? 'album_artists' : undefined,
 			favorites: false,
 			rating: 0,
 			ratingMode: 'at_least',

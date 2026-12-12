@@ -22,7 +22,9 @@ import {
 	playerFields,
 	isNavigation,
 	isPlayerIcon,
-	playerOptions
+	playerOptions,
+	type MediaFinish,
+	type MediaLabel
 } from '../player/layout';
 
 export type Board = 'home' | 'library' | 'discover';
@@ -32,16 +34,23 @@ export type RecordSpeed = number | 'ludicrous';
 export type TurntableDesign = 'classic' | 'listening-room';
 export type Section = {
 	hidden?: boolean;
-	artworkStyle?: 'cover' | 'cassette' | 'turntable' | 'record';
-	deckDesign?: TurntableDesign;
+	artworkStyle?: 'cover' | 'cassette' | 'turntable' | 'cd';
+	deckDesign?: TurntableDesign | 'halo';
 	armDesign?: TurntableDesign;
 	recordCoverage?: 'label' | 'full';
 	spinArtwork?: boolean;
 	recordSpeed?: RecordSpeed;
-	artworkFinish?: 'theme' | 'graphite' | 'silver' | 'walnut';
+	artworkFinish?: MediaFinish;
+	cassetteDesign?: 'original' | 'portable' | 'deck';
+	cdDesign?: 'clear' | 'portable';
+	mediaLabel?: MediaLabel;
+	mediaOrientation?: 'horizontal' | 'vertical';
 	artworkBehind?: boolean;
 	playerFinish?: 'theme' | 'frosted' | 'graphite' | 'silver' | 'walnut';
-	buttonStyle?: 'outline' | 'deck' | 'round' | 'rocker' | 'square' | 'bar';
+	buttonStyle?: 'outline' | 'deck' | 'round' | 'rocker' | 'square' | 'bar' | 'piano' | 'lit' | 'keycap' | 'glass' | 'glass-round' | 'recessed' | 'push';
+	buttonOrientation?: 'horizontal' | 'vertical';
+	textOrientation?: 'horizontal' | 'vertical';
+	infoStyle?: 'plain' | 'display' | 'engraved' | 'label' | 'sleeve';
 	buttonFinish?: 'silver' | 'graphite' | 'bronze' | 'gold' | 'black' | 'piano-black';
 	controlColorMode?: 'theme' | 'custom';
 	controlFaceColor?: string;
@@ -65,7 +74,7 @@ export type Section = {
 	stack?: boolean;
 	labelName?: string;
 	labelPosition?: 'above' | 'below';
-	seekStyle?: 'standard' | 'animated' | 'waveform' | 'fader';
+	seekStyle?: 'standard' | 'animated' | 'waveform' | 'fader' | 'meter' | 'glow' | 'lcd';
 	faderOpacity?: number;
 	showElapsed?: boolean;
 	showDuration?: boolean;

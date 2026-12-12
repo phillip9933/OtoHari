@@ -20,6 +20,8 @@
 	import { offlineInventory } from '../offline/media';
 	import { availableTracks } from '../offline/library';
 	import { type Album, type OnPlay, errorMessage } from '../catalog/catalog';
+	import { dnSmartItem, type BrowseItem } from '../catalog/libraryBrowse';
+	import { dnSmartPlaylists } from '../catalog/dnSmartPlaylists';
 	import { libraryRadio, type DiscoverArtistRef } from '../catalog/discovery';
 	import { playlistArtwork, playlists, type Playlist } from '../catalog/playlists';
 	import { rememberedPlaylistCovers } from '../catalog/playlistOffline';
@@ -52,6 +54,7 @@
 		onartist,
 		onlocal,
 		onplaylist,
+		ondnsmart,
 		ongenre,
 		onplay,
 		onnetworkerror
@@ -65,6 +68,7 @@
 		onartist: (a: DiscoverArtistRef) => void;
 		onlocal: (a: { id: string; name: string }) => void;
 		onplaylist: (p: Playlist) => void;
+		ondnsmart: (item: BrowseItem) => void;
 		ongenre?: (name: string) => void;
 		onplay: OnPlay;
 		onnetworkerror: (cause: unknown) => boolean;
@@ -77,6 +81,7 @@
 		genre: Tags,
 		playlist: ListMusic,
 		smart: ListMusic,
+		'dn-smart': ListMusic,
 		mix: ListMusic,
 		station: Radio
 	};
@@ -148,6 +153,25 @@
 			let songs: PlayerTrack[] = [];
 			const fromDevice =
 				offline || ((pin.kind === 'artist' || pin.kind === 'album') && !pin.localId && !pin.mbid);
+			if (pin.kind === 'dn-smart') {
+				if (offline) {
+					status = tr(
+						'Reconnect to DroppedNeedle to open this smart playlist.',
+						'このスマートプレイリストを開くには DroppedNeedle に再接続してください。'
+					);
+					return;
+				}
+				const lists = await dnSmartPlaylists(session, signal);
+				if (signal.aborted) return;
+				const list = lists?.find((row) => row.id === pin.id);
+				if (list) ondnsmart(dnSmartItem(list));
+				else
+					status = tr(
+						'This playlist is no longer available.',
+						'このプレイリストは利用できません。'
+					);
+				return;
+			}
 			if (fromDevice) {
 				const local = available ?? availableTracks(await offlineInventory(session));
 				songs = await devicePinTracks(session, pin, data, local, signal);
@@ -250,7 +274,7 @@
 						onclick={() => open(pin)}
 					>
 						<span class="art"
-							>{#if pin.kind === 'playlist' || pin.kind === 'smart'}<PlaylistCover
+							>{#if pin.kind === 'playlist' || pin.kind === 'smart' || pin.kind === 'dn-smart'}<PlaylistCover
 									{session}
 									id={pin.kind + ':' + pin.id}
 									covers={pin.kind === 'playlist' ? (playlistCovers.get(pin.id) ?? []) : []}

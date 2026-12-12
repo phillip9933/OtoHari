@@ -195,7 +195,8 @@ final class PlaybackWaveform {
 
     static func quality(_ item: AVPlayerItem?) -> [String: Any]? {
         guard let track = item?.tracks.first(where: { $0.isEnabled && $0.assetTrack?.mediaType == .audio })?.assetTrack,
-              let raw = track.formatDescriptions.first else { return nil }
+              let raw = track.formatDescriptions.first,
+              CFGetTypeID(raw as CFTypeRef) == CMFormatDescriptionGetTypeID() else { return nil }
         let desc = raw as! CMAudioFormatDescription
         guard let audio = CMAudioFormatDescriptionGetStreamBasicDescription(desc)?.pointee else { return nil }
         let codec: String

@@ -2389,7 +2389,7 @@ test('the editor fits its actions above the navigation inset and scrolls on shor
 		expect(await bottom(menu)).toBeLessThanOrEqual(375 - 66);
 		expect(await bottom(last)).toBeLessThanOrEqual(375 - 66);
 		await last.tap();
-		await expect(preset).toHaveAttribute('data-value', 'turntable');
+		await expect(preset).toHaveAttribute('data-value', 'cd');
 	} finally {
 		await device.detach();
 	}
@@ -2899,7 +2899,7 @@ for (const armDesign of ['classic', 'listening-room'] as const) {
 		test(armDesign + ' stylus reaches the last groove with ' + coverage + ' artwork', async ({ page }) => {
 			const { defaultGridLayout } = await import('../src/lib/player/grid');
 			const sections = defaultGridLayout();
-			const deckDesign = coverage === 'full' ? 'listening-room' : 'classic';
+			const deckDesign = coverage === 'full' ? 'halo' : 'classic';
 			Object.assign(sections.find(s => s.id === 'player-artwork')!, {
 				artworkStyle: 'turntable', recordCoverage: coverage,
 				armDesign: armDesign === 'classic' ? undefined : armDesign,
@@ -2949,8 +2949,8 @@ for (const armDesign of ['classic', 'listening-room'] as const) {
 }
 
 for (const [style, label, finish] of [
-	['record', 'Record jog wheel', 'silver'],
-	['cassette', 'Cassette deck', 'graphite'],
+	['cd', 'CD player', 'ivory'],
+	['cassette', 'Cassette deck', 'berry'],
 	['turntable', 'Turntable', 'silver']
 ] as const) {
 	test(
@@ -2974,6 +2974,21 @@ for (const [style, label, finish] of [
 				}
 			}
 			await chooseOption(page.getByRole('combobox', { name: 'Finish', exact: true }), finish);
+			if (style !== 'turntable') {
+				const sample = page.locator('[data-part=sample-player]').locator(artwork);
+				const labelControl = page.getByRole('combobox', { name: 'Media label' });
+				await chooseOption(labelControl, 'track');
+				await expect(sample.locator('[data-label=track] strong')).toBeVisible();
+				await expect(sample.locator('img')).toHaveCount(0);
+				await chooseOption(labelControl, 'artwork');
+				if (style === 'cassette') {
+					const orientation = page.getByRole('combobox', { name: 'Tape orientation' });
+					await chooseOption(orientation, 'vertical');
+					await expect(sample).toHaveAttribute('data-media-orientation', 'vertical');
+					await chooseOption(orientation, 'horizontal');
+				}
+
+			}
 			if (style === 'turntable') {
 				for (const name of ['Deck design', 'Tonearm design']) {
 					const control = page.getByRole('combobox', { name });
@@ -3123,21 +3138,32 @@ for (const [style, label, finish] of [
 				await art.getByRole('button', { name: 'Play using tonearm' }).tap();
 				await expect.poll(grooveMotion).toBe('running');
 			}
-			if (style !== 'record') {
-				const rotating = art
-					.locator(style === 'cassette' ? '.reel span' : '[data-part=turntable-vinyl]')
-					.first();
-				await expect(rotating).toHaveCSS('animation-play-state', 'running');
-				await page.emulateMedia({ reducedMotion: 'reduce' });
-				await expect(rotating).toHaveCSS('animation-name', 'none');
-				if (style === 'turntable') {
-					expect(await rotating.evaluate(el => getComputedStyle(el, '::after').animationName)).toBe('none');
-				}
+			const rotating = art.locator(
+				style === 'cassette' ? '[data-part=cassette-reel]' :
+				style === 'cd' ? '[data-part=cd-disc]' : '[data-part=turntable-vinyl]'
+			);
+			await expect(rotating).toHaveCount(style === 'cassette' ? 2 : 1);
+			for (const element of await rotating.all()) {
+				await expect(element).toHaveCSS('animation-play-state', 'running');
 			}
 			await transport.getByRole('button', { name: 'Pause', exact: true }).click();
-			const dial = style === 'turntable'
-				? live.getByRole('slider', { name: 'Playback position' })
-				: art.getByRole('slider', { name: 'Seek dial' });
+			if (style === 'turntable') {
+				await expect.poll(() => rotating.evaluate(el => getComputedStyle(el, '::after').animationPlayState)).toBe('paused');
+			} else {
+				for (const element of await rotating.all()) {
+					await expect(element).toHaveCSS('animation-play-state', 'paused');
+				}
+			}
+			await page.emulateMedia({ reducedMotion: 'reduce' });
+			for (const element of await rotating.all()) {
+				await expect(element).toHaveCSS('animation-name', 'none');
+			}
+			if (style === 'turntable') {
+				expect(await rotating.evaluate(el => getComputedStyle(el, '::after').animationName)).toBe('none');
+			}
+			const dial = style === 'cassette'
+				? art.getByRole('slider', { name: 'Seek dial' })
+				: live.getByRole('slider', { name: 'Playback position' });
 			if (style === 'turntable') {
 				await expect(art.getByRole('slider')).toHaveCount(0);
 				const fader = live.locator('[data-seek-style=fader]');
@@ -3173,6 +3199,297 @@ for (const [style, label, finish] of [
 		}
 	);
 }
+
+for (const [preset, mechanism, keyStyle, infoStyle, viewport] of [
+	['pocket-tape', 'cassette', 'piano', 'display', { width: 390, height: 844 }],
+	['portable-tape', 'cassette', 'piano', 'display', { width: 390, height: 844 }],
+	['recorder-tape', 'cassette', 'piano', 'display', { width: 390, height: 844 }],
+	['halo', 'turntable', 'glass', 'engraved', { width: 390, height: 844 }],
+	['clear-cd', 'cd', 'keycap', 'label', { width: 390, height: 844 }],
+	['cd', 'cd', 'recessed', 'sleeve', { width: 390, height: 844 }],
+	['studio-cd', 'cd', 'keycap', 'label', { width: 900, height: 520 }]
+] as const) {
+	test(preset + ' immersive preset renders under working controls', async ({ page }, testInfo) => {
+		await page.setViewportSize(viewport);
+		await fixture(page, songs, true);
+		await play(page);
+		await openEditor(page);
+		if (viewport.width > viewport.height) {
+			await page.getByRole('group', { name: 'Screen layout' }).getByRole('button', { name: 'Wide' }).click();
+		}
+		await editorButton(page, 'Layout library').click();
+		await chooseOption(page.getByRole('combobox', { name: 'Preset', exact: true }), preset);
+		await editorButton(page, 'Load into editor').click();
+		if (preset === 'cd') {
+			await expect(page.locator('[data-part=sample-player] .disc-toggle')).toBeDisabled();
+			await customize(page, 'Artwork');
+			await openItemGroup(page, 'Style');
+			const spin = page.getByRole('switch', { name: 'Spin CD' });
+			await expect(spin).toBeChecked();
+			await spin.uncheck();
+			await editorButton(page, 'Done').click();
+		}
+		if (preset === 'clear-cd') {
+			await customize(page, 'Track title');
+			await openItemGroup(page, 'Information style');
+			const orientation = page.getByRole('combobox', { name: 'Text orientation', exact: true });
+			await chooseOption(orientation, 'vertical');
+			const title = page.locator('[data-part=sample-player] [data-section-id=player-title] .metadata-wrap');
+			await expect(title).toHaveCSS('writing-mode', 'vertical-rl');
+			await chooseOption(orientation, 'horizontal');
+			await editorButton(page, 'Done').click();
+			await customize(page, 'Artwork');
+			await openItemGroup(page, 'Style');
+			await page.getByRole('switch', { name: 'Spin CD' }).uncheck();
+			await editorButton(page, 'Done').click();
+		}
+		await editorButton(page, 'Apply layout').click();
+		const player = page.locator('[data-part=now-playing]');
+		const art = player.locator('[data-part=hardware-artwork]');
+		await expect(art).toHaveAttribute('data-mechanism', mechanism);
+		await expect(player.locator('[data-section-id=player-artwork]')).toHaveAttribute('data-media-backdrop', 'true');
+		const grid = (await player.locator('[data-player-grid]').boundingBox())!;
+		const artwork = (await art.boundingBox())!;
+		expect(artwork.width).toBeCloseTo(grid.width, 0);
+		expect(artwork.height).toBeCloseTo(grid.height, 0);
+		if (mechanism === 'cassette') {
+			await expect(player.locator('[data-section-id=player-title], [data-section-id=player-artist]')).toHaveCount(0);
+			await expect(art.locator('[data-part=cassette]')).toContainText('Night Train');
+		} else {
+			await expect(player.locator('[data-section-id=player-title]')).toHaveAttribute('data-info-style', infoStyle);
+		}
+		await expect(player.locator('[data-section-id=player-toggle] .face')).toHaveAttribute('data-button-style', keyStyle);
+		const secondary = mechanism === 'cassette' ? 'keycap' :
+			mechanism === 'turntable' ? 'glass' : preset === 'cd' ? 'recessed' : 'deck';
+		for (const id of ['lyrics', 'queue']) {
+			await expect(player.locator('[data-section-id=player-' + id + '] .face'))
+				.toHaveAttribute('data-button-style', secondary);
+		}
+		await expect(player.locator('[data-seek-style]')).toHaveAttribute('data-seek-style', preset === 'halo' ? 'fader' : preset === 'cd' ? 'lcd' : 'meter');
+		const toggleTile = player.locator('[data-section-id=player-toggle]');
+		async function checkDiscGeometry() {
+			const geometry = await art.locator('[data-cd-design=portable]').evaluate((housing) => {
+				const window = housing.querySelector<HTMLElement>('.well')!;
+				const disc = housing.querySelector<HTMLElement>('[data-part=cd-disc]')!;
+				const hub = housing.querySelector<HTMLElement>('.hub')!;
+				const windowBox = window.getBoundingClientRect();
+				const discBox = disc.getBoundingClientRect();
+				const hubBox = hub.getBoundingClientRect();
+				return {
+					windowWidth: windowBox.width,
+					windowHeight: windowBox.height,
+					discWidth: disc.offsetWidth,
+					discHeight: disc.offsetHeight,
+					centerX: discBox.left + discBox.width / 2 - (windowBox.left + windowBox.width / 2),
+					centerY: discBox.top + discBox.height / 2 - (windowBox.top + windowBox.height / 2),
+					hubX: hubBox.left + hubBox.width / 2 - (windowBox.left + windowBox.width / 2),
+					hubY: hubBox.top + hubBox.height / 2 - (windowBox.top + windowBox.height / 2)
+				};
+			});
+			expect(geometry.windowWidth).toBeGreaterThan(150);
+			expect(Math.abs(geometry.windowWidth - geometry.windowHeight)).toBeLessThan(2);
+			expect(Math.abs(geometry.discWidth - geometry.discHeight)).toBeLessThan(2);
+			expect(geometry.discWidth / geometry.windowWidth).toBeGreaterThan(0.85);
+			expect(geometry.discWidth / geometry.windowWidth).toBeLessThanOrEqual(1);
+			for (const offset of [geometry.centerX, geometry.centerY, geometry.hubX, geometry.hubY])
+				expect(Math.abs(offset)).toBeLessThan(2);
+		}
+		if (mechanism === 'cassette') {
+			await expect(art.locator('[data-cassette-design]')).toHaveAttribute('data-cassette-design', preset === 'portable-tape' ? 'portable' : preset === 'recorder-tape' ? 'deck' : 'original');
+			await expect(art).toHaveAttribute('data-media-orientation', 'vertical');
+			const tape = (await art.locator('[data-part=cassette]').boundingBox())!;
+			const controls = (await toggleTile.boundingBox())!;
+			expect(tape.height).toBeGreaterThan(tape.width);
+			expect(controls.x).toBeGreaterThan(tape.x + tape.width);
+			expect(controls.y).toBeLessThan(tape.y + tape.height / 2);
+			await expect(toggleTile.locator('.face')).toHaveAttribute('data-button-orientation', 'vertical');
+		} else if (preset === 'halo') {
+			const platter = (await art.locator('.platter').boundingBox())!;
+			expect(platter.x).toBeLessThan(artwork.x - 25);
+			expect(platter.width).toBeGreaterThan(artwork.width);
+		} else if (preset === 'clear-cd') {
+			const lid = (await art.locator('.lid').boundingBox())!;
+			const controls = (await toggleTile.boundingBox())!;
+			expect(lid.width).toBeGreaterThan(artwork.width * 0.75);
+			await expect(player.getByRole('button', { name: 'Track details for Night Train' })).toHaveCSS('color', 'rgb(36, 39, 36)');
+			expect(controls.y).toBeGreaterThan(lid.y + lid.height);
+			await expect(toggleTile.locator('.face')).toHaveAttribute('data-button-orientation', 'vertical');
+		}
+
+		// Measure the cut glass itself. The SVG viewport includes the hidden top of the disc.
+		const windowBounds = () =>
+			art.locator('.window-trim > path').first().evaluate((el) => {
+				const { y, width, height } = el.getBoundingClientRect();
+				return { y, width, height };
+			});
+		async function checkCdTransportPlacement() {
+			const housing = (await art.locator('[data-part=portable-cd-housing]').boundingBox())!;
+			const window = await windowBounds();
+			expect(window.height / window.width).toBeCloseTo(0.85, 2);
+			for (const id of ['previous', 'toggle', 'next']) {
+				const button = player.locator('[data-section-id=player-' + id + '] button');
+				await expect(button).toBeVisible();
+				const bounds = (await button.boundingBox())!;
+				expect(bounds.width).toBeGreaterThanOrEqual(44);
+				expect(bounds.height).toBeGreaterThanOrEqual(44);
+				expect(bounds.x).toBeGreaterThanOrEqual(housing.x);
+				expect(bounds.x + bounds.width).toBeLessThanOrEqual(housing.x + housing.width);
+				expect(bounds.y).toBeGreaterThanOrEqual(Math.max(housing.y, window.y + window.height + 6));
+				expect(bounds.y + bounds.height).toBeLessThanOrEqual(housing.y + housing.height);
+			}
+		}
+		if (preset === 'cd') {
+			await expect(art.locator('[data-cd-design=portable]')).toBeVisible();
+			const brand = art.locator('.portable-mark');
+			const logo = art.locator('[data-part=compact-disc-mark]');
+			await expect(brand).toHaveText('オトハリ');
+			await expect(brand).toHaveCSS('color', 'rgb(233, 220, 174)');
+			await expect(logo).toBeVisible();
+			await expect.poll(() => logo.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+			const window = await windowBounds();
+			const logoBounds = (await logo.boundingBox())!;
+			const brandBounds = (await brand.boundingBox())!;
+			expect(brandBounds.y + brandBounds.height).toBeLessThan(logoBounds.y);
+			expect(logoBounds.y + logoBounds.height).toBeLessThan(window.y);
+
+			const disc = art.locator('[data-part=cd-disc]');
+			await expect(disc).toBeAttached();
+			await checkCdTransportPlacement();
+			await expect(toggleTile.locator('.face')).toHaveAttribute('data-button-style', 'recessed');
+		}
+		if (preset === 'halo') await expect(art.locator('.turntable')).toHaveAttribute('data-deck', 'halo');
+		if (viewport.width > viewport.height) {
+			await expect(player.getByRole('region', { name: 'Queue panel' })).toBeInViewport();
+		}
+		await player.getByRole('button', { name: 'Play', exact: true }).click();
+		await expect(player.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+		if (preset === 'clear-cd') {
+			await expect(art.locator('[data-part=cd-disc]')).toHaveCSS('animation-play-state', 'paused');
+		}
+		if (preset === 'cd') {
+			await expect(art.locator('[data-part=cd-disc]')).toHaveCSS('animation-play-state', 'paused');
+			await checkDiscGeometry();
+			await art.getByRole('button', { name: 'Pause using CD' }).tap();
+			await expect(player.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+			await art.getByRole('button', { name: 'Play using CD' }).tap();
+			await expect(player.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+			await expect(art.locator('[data-part=cd-disc]')).toHaveCSS('animation-play-state', 'paused');
+			await openEditor(page);
+			await customize(page, 'Artwork');
+			await openItemGroup(page, 'Style');
+			const spin = page.getByRole('switch', { name: 'Spin CD' });
+			await expect(spin).not.toBeChecked();
+			await spin.check();
+			await editorButton(page, 'Done').click();
+			await editorButton(page, 'Apply layout').click();
+			await expect(art.locator('[data-part=cd-disc]')).toHaveCSS('animation-play-state', 'running');
+		}
+		await player.getByRole('button', { name: 'Pause', exact: true }).click();
+		if (preset === 'cd') {
+			await expect(art.locator('[data-part=cd-disc]')).toHaveCSS('animation-play-state', 'paused');
+			await checkDiscGeometry();
+			for (const size of [{ width: 320, height: 640 }, { width: 414, height: 736 }, { width: 430, height: 932 }]) {
+				await page.setViewportSize(size);
+				// fitPlayer receives the new height on the next ResizeObserver delivery.
+				await expect.poll(() => art.evaluate((el) => el.clientHeight)).toBe(size.height - 4);
+				await checkDiscGeometry();
+				await checkCdTransportPlacement();
+			}
+			await page.setViewportSize(viewport);
+
+			// A tap on the disc controls playback once, without triggering artwork actions.
+			await art.getByRole('button', { name: 'Play using CD' }).tap();
+			await expect(art.getByRole('button', { name: 'Pause using CD' })).toBeVisible();
+			await expect(player.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+			await expect(art.locator('[data-part=cd-disc]')).toHaveCSS('animation-play-state', 'running');
+			await art.getByRole('button', { name: 'Pause using CD' }).focus();
+			await page.keyboard.press('Space');
+			await expect(art.getByRole('button', { name: 'Play using CD' })).toBeVisible();
+			await expect(art.locator('[data-part=cd-disc]')).toHaveCSS('animation-play-state', 'paused');
+			await page.keyboard.press('Enter');
+			await expect(art.getByRole('button', { name: 'Pause using CD' })).toBeVisible();
+			await art.getByRole('button', { name: 'Pause using CD' }).click();
+			await expect(art.getByRole('button', { name: 'Play using CD' })).toBeVisible();
+
+			// Swiping across the CD still skips tracks instead of activating the button.
+			const bounds = (await art.getByRole('button', { name: 'Play using CD' }).boundingBox())!;
+			const touch = await touchRange(page);
+			await touch.holdAt(bounds.x + bounds.width * 0.75, bounds.y + bounds.height / 2);
+			await touch.moveTo(bounds.x + bounds.width * 0.25, bounds.y + bounds.height / 2);
+			await touch.lift();
+			await touch.close();
+			await expect(player.getByRole('button', { name: 'Track details for Day Train' })).toBeVisible();
+			await player.getByRole('button', { name: 'Previous track', exact: true }).tap();
+			await expect(player.getByRole('button', { name: 'Track details for Night Train' })).toBeVisible();
+		}
+		await player.getByRole('slider', { name: 'Playback position' }).fill('15');
+		if (preset === 'cd') {
+			await expect(player.getByLabel('Elapsed time')).toHaveText('0:15');
+			await player.getByRole('button', { name: 'Next track', exact: true }).tap();
+			await expect(player.getByRole('button', { name: 'Track details for Day Train' })).toBeVisible();
+			await player.getByRole('button', { name: 'Previous track', exact: true }).tap();
+			await expect(player.getByRole('button', { name: 'Track details for Night Train' })).toBeVisible();
+			await player.getByRole('slider', { name: 'Playback position' }).fill('15');
+		}
+		await expect(player.getByRole('slider', { name: 'Playback position' })).toHaveValue('15');
+		await player.screenshot({ path: testInfo.outputPath(preset + '.png'), animations: 'disabled' });
+	});
+}
+
+test('record preset keeps the original deck with updated controls and text', async ({ page }, testInfo) => {
+	await fixture(page, songs, true);
+	await play(page);
+	await openEditor(page);
+	await editorButton(page, 'Layout library').click();
+	await chooseOption(page.getByRole('combobox', { name: 'Preset', exact: true }), 'turntable');
+	await editorButton(page, 'Load into editor').click();
+	await editorButton(page, 'Apply layout').click();
+	const player = page.locator('[data-part=now-playing]');
+	await expect(player.locator('.turntable')).toHaveAttribute('data-deck', 'classic');
+	await expect(player.locator('.turntable')).toHaveAttribute('data-arm', 'classic');
+	await expect(player.locator('[data-section-id=player-title]')).toHaveAttribute('data-info-style', 'sleeve');
+	await expect(player.locator('[data-section-id=player-toggle] .face')).toHaveAttribute('data-button-style', 'glass-round');
+	await expect(player.locator('[data-seek-style]')).toHaveAttribute('data-seek-style', 'glow');
+	await player.getByRole('button', { name: 'Play', exact: true }).click();
+	await expect(player.locator('[data-part=turntable-vinyl]')).toHaveCSS('animation-play-state', 'running');
+	await player.getByRole('button', { name: 'Pause', exact: true }).click();
+	for (const id of ['favorite', 'lyrics', 'queue', 'more', 'repeat', 'shuffle']) {
+		await expect(player.locator('[data-section-id=player-' + id + '] .face'))
+			.toHaveAttribute('data-button-style', 'push');
+	}
+	const heart = player.locator('[data-section-id=player-favorite] button');
+	const keys = player.locator('[data-section-id=player-rating] .face[data-button-style=push]');
+	await expect(keys).toHaveCount(5);
+	await heart.click();
+	await expect(heart).toHaveAttribute('aria-pressed', 'true');
+	await expect(heart.locator('.glyph')).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 2)');
+	await player.getByRole('button', { name: 'Rate 4 stars' }).click();
+	await expect(keys.locator('[fill=currentColor]')).toHaveCount(4);
+	await expect(keys.nth(3).locator('.glyph')).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 2)');
+	await player.screenshot({ path: testInfo.outputPath('original-record.png'), animations: 'disabled' });
+	await heart.click();
+	await expect(heart).toHaveAttribute('aria-pressed', 'false');
+	await expect(heart.locator('.glyph')).toHaveCSS('transform', 'none');
+});
+
+test('deck keys follow the player unless the listener overrides a control', async ({ page }) => {
+	await fixture(page, songs, true);
+	await play(page);
+	await openEditor(page);
+	await editorButton(page, 'Layout library').click();
+	await chooseOption(page.getByRole('combobox', { name: 'Preset', exact: true }), 'turntable');
+	await editorButton(page, 'Load into editor').click();
+	const lyrics = page.locator('[data-part=now-playing] [data-section-id=player-lyrics] .face');
+	for (const [name, style] of [['Outline', 'outline'], ['Match player', 'push']]) {
+		await customize(page, 'Lyrics');
+		await openItemGroup(page, 'Style');
+		await page.getByRole('group', { name: 'Button style' }).getByRole('button', { name, exact: true }).click();
+		await editorButton(page, 'Done').click();
+		await editorButton(page, 'Apply layout').click();
+		await expect(lyrics).toHaveAttribute('data-button-style', style);
+		if (style === 'outline') await openEditor(page);
+	}
+});
 
 test('landscape playback fits the artwork, controls and queue on an older WebView', async ({ page }) => {
 	await page.route('**/assets/*.css', async (route) => {

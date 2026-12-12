@@ -94,7 +94,7 @@
 			<PlaylistCoverPicker {session} id={row.id} playlist={row.playlist} ondone={onclose} />
 		{/if}
 		<HomePinButton {session} compact pin={browsePin(row, category)} ondone={onclose} />
-		{#if category === 'Playlists' && onpin && !row.dnSmart}<button
+		{#if category === 'Playlists' && onpin && (!offline || !row.dnSmart)}<button
 				disabled={pinned === undefined}
 				onclick={() => onpin?.(pinned === true)}>{playlistShortcutLabel(pinned === true)}</button
 			>{/if}

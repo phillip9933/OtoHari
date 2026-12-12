@@ -12,8 +12,9 @@ enum SharedSongInbox {
         for word in text.split(whereSeparator: { $0.isWhitespace }) {
             let raw = String(word)
             if raw.range(of: "^spotify:track:[A-Za-z0-9]{22}$", options: .regularExpression) != nil { return raw }
-            guard var url = URLComponents(string: raw), url.scheme == "https", let host = url.host?.lowercased(),
+            guard var url = URLComponents(string: raw), url.scheme?.lowercased() == "https", let host = url.host?.lowercased(),
                   hosts.contains(host), url.user == nil, url.password == nil, url.port == nil else { continue }
+            url.scheme = "https"
             let key = host.hasSuffix("music.apple.com") ? "i" : (url.path == "/watch" ? "v" : "")
             let id = url.queryItems?.first { $0.name == key && !key.isEmpty }
             url.queryItems = id.map { [$0] }
@@ -25,7 +26,10 @@ enum SharedSongInbox {
     static func location() throws -> URL {
         #if os(iOS)
         guard let bundle = Bundle.main.bundleIdentifier else { throw CocoaError(.fileNoSuchFile) }
-        let host = Bundle.main.bundleURL.pathExtension == "appex" ? String(bundle.dropLast(".ShareSong".count)) : bundle
+        let isExtension = Bundle.main.bundleURL.pathExtension == "appex"
+        let suffix = ".ShareSong"
+        guard !isExtension || bundle.hasSuffix(suffix) else { throw CocoaError(.fileNoSuchFile) }
+        let host = isExtension ? String(bundle.dropLast(suffix.count)) : bundle
         guard let dir = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group." + host) else {
             throw CocoaError(.fileNoSuchFile)
         }

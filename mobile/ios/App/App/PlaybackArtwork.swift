@@ -32,7 +32,12 @@ enum PlaybackMediaURL {
             return text != "." && text != ".."
                 && text.rangeOfCharacter(from: CharacterSet(charactersIn: "%/\\").union(.controlCharacters)) == nil
         }
-        return safe ? parts.url : nil
+        guard safe else { return nil }
+        if prefix.isEmpty {
+            let path = parts.percentEncodedPath.dropFirst(apiPath(base).count)
+            guard OfflineFiles.coverPath("/api/v3/" + path) != nil else { return nil }
+        }
+        return parts.url
     }
 }
 

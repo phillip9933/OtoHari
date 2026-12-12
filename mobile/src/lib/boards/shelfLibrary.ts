@@ -26,7 +26,17 @@ function confirmedKey(session: Session, rule: FilterSection) {
 }
 function definition(rule: FilterSection) {
 	const { kind, query, favorites, sort, rating, ratingMode, formats, formatMode } = rule;
-	return JSON.stringify([kind, query, favorites, sort, rating, ratingMode, formats, formatMode]);
+	return JSON.stringify([
+		kind,
+		query,
+		favorites,
+		sort,
+		rating,
+		ratingMode,
+		formats,
+		formatMode,
+		...(rule.artistScope ? [rule.artistScope] : [])
+	]);
 }
 function confirmed(session: Session, rule: FilterSection): Set<string> {
 	try {
@@ -89,6 +99,7 @@ export async function shelfRows(
 		known = entityFilter(rule);
 	const filters: BrowseFilters = {
 		q: rule?.query ?? '',
+		artistScope: rule?.artistScope,
 		sort,
 		order: ['album_count', 'date_added', 'year'].includes(sort) ? 'desc' : 'asc',
 		favorites: !known && (rule?.favorites ?? false),

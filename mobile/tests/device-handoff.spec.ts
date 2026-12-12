@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { resolve } from 'node:path';
 import type { components } from '../../frontend/src/lib/api/v3/openapi';
 import { localSignIn } from './fixtures/localSignIn';
 import { emptyBoardRead } from './fixtures/emptyBoardRead';
@@ -133,4 +134,78 @@ test('a previously opted-in phone hides handoff and makes no device-control requ
 	await page.getByRole('searchbox', { name: 'Search settings' }).fill('handoff');
 	await expect(page.getByText('No matching settings.')).toBeVisible();
 	expect(requests).toEqual([]);
+});
+
+test('handoff sleeps in hidden tabs and storage failures cannot leave a live connection', async ({
+	page
+}) => {
+	const { build } = await import('vite');
+	const built = await build({
+		configFile: false,
+		logLevel: 'silent',
+		resolve: { dedupe: ['svelte'] },
+		build: {
+			write: false,
+			lib: {
+				entry: resolve('../frontend/src/lib/features/player/playback/deviceLink.ts'),
+				formats: ['es'],
+				fileName: 'handoff'
+			}
+		}
+	});
+	const bundle = Array.isArray(built) ? built[0] : built;
+	if (!('output' in bundle) || bundle.output[0].type !== 'chunk') throw Error('Missing handoff fixture.');
+	const body = bundle.output[0].code;
+	await page.route('**/handoff.js', (route) => route.fulfill({ contentType: 'application/javascript', body }));
+	await page.goto('/');
+	const result = await page.evaluate(async () => {
+		const url = '/handoff.js';
+		const { connectDeviceLink, deviceLink }: typeof import('../../frontend/src/lib/features/player/playback/deviceLink') = await import(url);
+		let hidden = true;
+		Object.defineProperty(document, 'hidden', { get: () => hidden });
+		const updates: string[] = [];
+		let enabled = false;
+		const unsubscribe = deviceLink.subscribe((state) => (enabled = state.enabled));
+		const disconnect = connectDeviceLink({
+			name: 'Test',
+			scope: 'test',
+			status: () => ({ playing: false, can_transfer: false }),
+			heartbeat: async (body) => {
+				updates.push(body.disconnect ? 'disconnect' : 'poll');
+				return { devices: [] };
+			},
+			capture: () => { throw Error('No queue'); },
+			restore: async () => {},
+			playing: async () => {},
+			skip: async () => {},
+			command: async () => {}
+		});
+		const write = Storage.prototype.setItem;
+		const fail = () => { throw new DOMException('Full', 'QuotaExceededError'); };
+		Storage.prototype.setItem = fail;
+		deviceLink.setEnabled(true);
+		const failedEnable = enabled;
+		Storage.prototype.setItem = write;
+		deviceLink.setEnabled(true);
+		deviceLink.refresh();
+		await Promise.resolve();
+		const background = updates.length;
+		hidden = false;
+		document.dispatchEvent(new Event('visibilitychange'));
+		await Promise.resolve();
+		Storage.prototype.setItem = fail;
+		deviceLink.setEnabled(false);
+		Storage.prototype.setItem = write;
+		deviceLink.refresh();
+		const disabled = !enabled;
+		disconnect();
+		unsubscribe();
+		return { failedEnable, background, updates, disabled };
+	});
+	expect(result).toEqual({
+		failedEnable: false,
+		background: 0,
+		updates: ['poll', 'disconnect'],
+		disabled: true
+	});
 });

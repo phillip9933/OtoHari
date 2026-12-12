@@ -481,7 +481,7 @@ async function nativeOfflineBridge(
 			const methods: Record<string, string[]> = {
 				App: ['getLaunchUrl', 'addListener', 'removeListener'],
 				SecureStorage: ['internalGetItem', 'internalSetItem', 'internalRemoveItem'],
-				CapacitorHttp: ['request', 'get'],
+				DNRead: ['read', 'cancel'],
 				DNPlaylistExport: ['saveDiagnostics', 'shareDiagnostics'],
 				DNOffline: [
 					'metadataTargets',
@@ -504,6 +504,7 @@ async function nativeOfflineBridge(
 					'downloadNotificationSettings'
 				],
 				DNPlayer: [
+					'command',
 					'restore',
 					'getState',
 					'signalPath',
@@ -547,19 +548,28 @@ async function nativeOfflineBridge(
 							if (method === 'internalRemoveItem') secure.delete(String(args.prefixedKey));
 							return { data: secure.get(String(args.prefixedKey)) ?? null, success: true };
 						}
-						if (plugin === 'CapacitorHttp') {
-							const res = await fetch(String(args.url), {
-								method: String(args.method || 'GET'),
-								headers: args.headers as HeadersInit,
-								body: args.data ? JSON.stringify(args.data) : undefined
+						if (plugin === 'DNRead') {
+							if (method === 'cancel') return {};
+							const headers = new Headers();
+							if (typeof args.token === 'string' && args.token)
+								headers.set('Authorization', 'Bearer ' + args.token);
+							if (typeof args.contentType === 'string')
+								headers.set('Content-Type', args.contentType);
+							const response = await fetch(String(args.url), {
+								method: String(args.method ?? 'GET'),
+								headers,
+								body: typeof args.body === 'string' ? args.body : undefined
 							});
 							return {
-								data: await res.json(),
-								headers: { 'Content-Type': 'application/json' },
-								status: res.status
+								status: response.status,
+								type: (response.headers.get('Content-Type') ?? '').split(';')[0],
+								data: await response.text()
 							};
 						}
-						if (plugin === 'DNPlaylistExport') {
+						if (
+							plugin === (platform === 'ios' ? 'DNPlaylistExport' : 'DNOffline') &&
+							(method === 'shareDiagnostics' || method === 'saveDiagnostics')
+						) {
 							sessionStorage.setItem(method, String(args.text));
 							return { saved: true };
 						}
@@ -595,10 +605,6 @@ async function nativeOfflineBridge(
 							}
 							if (method === 'refreshMetadata') return { updated: 4, unavailable: 1 };
 							if (method === 'diagnostics') return { text: '{"cachedTracks":4}' };
-							if (method === 'shareDiagnostics' || method === 'saveDiagnostics') {
-								sessionStorage.setItem(method, String(args.text));
-								return { saved: true };
-							}
 							if (method === 'configure') {
 								settings = args.options as Record<string, unknown>;
 								sessionStorage.setItem('offlineFixtureOptions', JSON.stringify(settings));

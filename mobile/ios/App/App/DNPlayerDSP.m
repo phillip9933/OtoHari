@@ -1,5 +1,6 @@
 #import "DNPlayerDSP.h"
 #import "DNFilterBank.h"
+#include <limits.h>
 #import "DNLevelReading.h"
 #import "DNPlaybackSpectrum.h"
 #import <stdatomic.h>
@@ -55,7 +56,8 @@ static void tapPrepare(MTAudioProcessingTapRef tap, CMItemCount frames, const Au
     DNProcessor *state = MTAudioProcessingTapGetStorage(tap);
     state->usable = desc->mFormatID == kAudioFormatLinearPCM && (desc->mFormatFlags & kAudioFormatFlagIsFloat)
         && !(desc->mFormatFlags & kAudioFormatFlagIsBigEndian) && desc->mBitsPerChannel == 32
-        && desc->mChannelsPerFrame <= DNMaxChannels && desc->mSampleRate > 0;
+        && desc->mChannelsPerFrame > 0 && desc->mChannelsPerFrame <= DNMaxChannels
+        && isfinite(desc->mSampleRate) && desc->mSampleRate >= 1 && desc->mSampleRate <= UINT_MAX;
     if (state->usable && state->analyzer) DNPrepareSpectrum(state->analyzer, (unsigned)desc->mSampleRate);
     if (state->usable) DNPrepareBands(state->bands, state->levels, desc->mSampleRate);
 }
@@ -69,7 +71,7 @@ static void measureSpectrum(DNProcessor *state, AudioBufferList *buffers, size_t
     for (unsigned i = 0; i < buffers->mNumberBuffers && n < 2; ++i) {
         AudioBuffer *buffer = &buffers->mBuffers[i];
         unsigned channels = buffer->mNumberChannels;
-        if (!channels || !buffer->mData) return;
+        if (!channels || channels > DNMaxChannels || !buffer->mData) return;
         frames = MIN(frames, buffer->mDataByteSize / sizeof(float) / channels);
         for (unsigned ch = 0; ch < channels && n < 2; ++ch, ++n) {
             samples[n] = (const float *)buffer->mData + ch;
@@ -96,6 +98,7 @@ static void tapProcess(MTAudioProcessingTapRef tap, CMItemCount requested, MTAud
     DNProcessor *state = MTAudioProcessingTapGetStorage(tap);
     if (!state->usable) return;
     if (*flagsOut & kMTAudioProcessingTapFlag_StartOfStream) {
+        if (state->analyzer) state->analyzer->filled = state->analyzer->skip = 0;
         for (int i = 0; i < DNBandCount; ++i) {
             memset(state->bands[i].z1, 0, sizeof(state->bands[i].z1));
             memset(state->bands[i].z2, 0, sizeof(state->bands[i].z2));
@@ -108,7 +111,7 @@ static void tapProcess(MTAudioProcessingTapRef tap, CMItemCount requested, MTAud
     for (UInt32 i = 0; i < buffers->mNumberBuffers; ++i) {
         AudioBuffer *buffer = &buffers->mBuffers[i];
         UInt32 channels = buffer->mNumberChannels;
-        if (!channels || first + channels > DNMaxChannels || !buffer->mData) return;
+        if (!channels || channels > DNMaxChannels - first || !buffer->mData) return;
         float *samples = buffer->mData;
         size_t available = buffer->mDataByteSize / sizeof(float) / channels;
         size_t length = MIN(available, (size_t)*frames);
@@ -135,6 +138,7 @@ AVAudioMix *DNProcessingMix(AVAssetTrack *track, NSArray<NSNumber *> *levels, do
     state->filter = gain != 1;
     for (int i = 0; i < DNBandCount; ++i) {
         state->levels[i] = levels[i].doubleValue;
+        if (!isfinite(state->levels[i])) { free(state); return nil; }
         state->filter |= state->levels[i] != 0;
     }
     if (meter) {

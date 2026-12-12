@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -10,12 +13,24 @@ final class PlayerAutoplay {
     private var revision = UUID()
     var loading: Bool { request != nil }
 
+    #if canImport(CryptoKit)
     static func setting(server: String, user: String?, enabled: Bool? = nil) -> Bool {
         guard !server.isEmpty, let user, !user.isEmpty,
               let data = try? JSONEncoder().encode([server, user]) else { return false }
-        let key = "dn.autoplay." + data.base64EncodedString()
-        if let enabled { UserDefaults.standard.set(enabled, forKey: key) }
-        return UserDefaults.standard.bool(forKey: key)
+        let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        return preference(.standard, key: "dn.autoplay.v2." + digest, legacy: "dn.autoplay." + data.base64EncodedString(), enabled: enabled)
+    }
+    #endif
+
+    static func preference(_ defaults: UserDefaults, key: String, legacy: String, enabled: Bool?) -> Bool {
+        let old = defaults.object(forKey: legacy) as? Bool
+        if let enabled {
+            defaults.set(enabled, forKey: key)
+        } else if let old, defaults.object(forKey: key) == nil {
+            defaults.set(old, forKey: key)
+        }
+        if old != nil { defaults.removeObject(forKey: legacy) }
+        return defaults.bool(forKey: key)
     }
 
     func cancel() {

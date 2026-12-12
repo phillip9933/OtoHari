@@ -9,7 +9,7 @@ import UIKit
 public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "DNPlayerPlugin"
     public let jsName = "DNPlayer"
-    public let pluginMethods: [CAPPluginMethod] = ["getState", "setQueue", "storeSmartPage", "readSmartQueuePage", "command", "getTrackFade", "setTrackFade", "songTransition",
+    public let pluginMethods: [CAPPluginMethod] = ["getState", "setQueue", "storeSmartPage", "discardSmartQueue", "readSmartQueuePage", "command", "getTrackFade", "setTrackFade", "songTransition",
                                                    "getStreamNetwork", "setStreamProfiles", "restore", "waveform", "cancelWaveform", "playbackLevels", "autoplaySetting",
                                                    "signalPath", "deckFeedback", "soundSettings", "playbackVolume", "getEqualizer", "setEqualizer", "setEqualizerOutput", "setMusicEqualizer", "widgetAction"].map {
         CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise)
@@ -399,7 +399,7 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
         })
         listeners.append(center.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main) { [weak self] note in
             guard let self, let item = note.object as? AVPlayerItem else { return }
-            if item === self.historyItem { self.finishHistory(ended: true) }
+            if item === self.historyItem { self.finishHistory(.ended) }
             if self.finishMix(item) { return }
             guard self.player.currentItem === item || (self.player.currentItem == nil && self.observedItem === item) else { return }
             if let entry = self.streams[ObjectIdentifier(item)], self.intent.sleep.track == entry.key {
@@ -488,10 +488,18 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
     private func bind(_ command: MPRemoteCommand, _ action: @escaping (DNPlayerPlugin, MPRemoteCommandEvent) throws -> Void) {
         let target = command.addTarget { [weak self] event in
             guard let self else { return .commandFailed }
-            DispatchQueue.main.async {
-                do { try action(self, event) } catch { self.error = "Audio playback is unavailable." }
+            let perform = { () -> MPRemoteCommandHandlerStatus in
+                guard self.queue.indices.contains(self.index) else { return .noSuchContent }
+                do {
+                    try action(self, event)
+                    return .success
+                } catch {
+                    self.error = "Audio playback is unavailable."
+                    return .commandFailed
+                }
             }
-            return .success
+            // Return the actual command result before the system dismisses its controls.
+            return Thread.isMainThread ? perform() : DispatchQueue.main.sync(execute: perform)
         }
         commands.append((command, target))
     }
@@ -529,21 +537,27 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
                     reports.send([event], server: owner.base.absoluteString, token: owner.token, device: Self.reportingDevice,
                                  permitted: { [offlineHistory] in offlineHistory.live(owner) })
                 }
-            case .silent: break
+            case .waitingForNetwork, .silent: break
             }
         }
     }
-    private func finishHistory(ended: Bool = false) {
+    private func finishHistory(_ reason: PlaybackHistory.Finish = .stopped) {
         guard let occurrence = history.occurrence else { historyItem = nil; return }
         let length = Self.milliseconds(historyItem?.duration.seconds)
-        let events = history.finish(occurrence, position: ended ? length : Self.milliseconds(historyItem?.currentTime().seconds),
-                                    length: length, now: elapsedMS)
+        let events = history.finish(occurrence, position: Self.milliseconds(historyItem?.currentTime().seconds),
+                                    length: length, now: elapsedMS, reason: reason)
         historyItem = nil
         sendHistory(events)
     }
     private func sampleHistory(heartbeat: Bool = false, pausedForReplacement: Bool = false) {
         let item = player.currentItem
-        if let last = historyItem, last !== item { finishHistory() }
+        if let last = historyItem, last !== item {
+            // Manual moves close history before removing the item. KVO can win
+            // the race with didPlayToEnd for automatic advances, including the last track.
+            let advanced = last.status != .failed && failedStream !== last && last.error == nil
+                && !seekInFlight && deferredPosition == nil
+            finishHistory(advanced ? .advanced : .stopped)
+        }
         guard let item, let entry = streams[ObjectIdentifier(item)], let track = queue.first(where: { $0.key == entry.key }),
               let id = track.data["id"] as? String else { return }
         if item.status == .failed && failedStream !== item && !PlaybackReconnect.recoverable(entry.stream?.failure ?? item.error) {
@@ -558,7 +572,8 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
             reconnect = PlaybackReconnect(); reconnectStart = nil
         }
         let position = Self.milliseconds(deferredPosition ?? lastItemPosition) ?? 0
-        let length = Self.milliseconds(item.duration.seconds) ?? Self.milliseconds(track.data["duration"] as? Double) ?? 0
+        let itemLength = Self.milliseconds(item.duration.seconds) ?? 0
+        let length = itemLength > 0 ? itemLength : (Self.milliseconds(track.data["duration"] as? Double) ?? 0)
         let replay = offlineHistory, owner = historyOwner
         let events = history.observe(entry.occurrence, id: id, position: position, length: length, playing: playing,
                                      now: elapsedMS, heartbeat: heartbeat, route: replay.route(owner,
@@ -1444,7 +1459,7 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
         if !serverAddress.isEmpty { DeviceOffline.shared.cacheUpcoming(server: serverAddress, user: userID, token: token, tracks: [], network: network, profile: profiles.profile(network)) }
         detachWindow()
         if eraseSaved { widget.clear() }
-        if eraseSaved, let archive { archiveWorker.sync { try? archive.erase() } }
+        if eraseSaved, let archive { archiveWorker.async { try? archive.erase() } }
         archive = nil
         intent = PlaybackIntent(); scheduleSleep()
         if !keepHistorySession { offlineHistory.authorize(nil); reports.permissionsChanged() }
@@ -1662,11 +1677,32 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
     /// Restore metadata and cursor only. No AVPlayerItem or stream opens before Play.
     @objc func restore(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
-            guard let address = call.getString("serverUrl"), let token = call.getString("token"), !token.isEmpty,
+            guard let address = call.getString("serverUrl"), let token = call.getString("token"), OfflineFiles.validToken(token),
                   let base = URL(string: address), ["https", "http"].contains(base.scheme ?? ""), base.user == nil, base.password == nil,
                   base.host != nil, base.query == nil, base.fragment == nil else { call.reject("Invalid DN server."); return }
             let user = call.getString("userId")
-            if !self.queue.isEmpty && self.serverAddress == address && self.userID == user && self.token == token { call.resolve(self.snapshot()); return }
+            if !self.queue.isEmpty, self.serverAddress == address, self.userID == user,
+               self.token == token || user?.isEmpty == false {
+                if self.token != token {
+                    self.generation += 1
+                    self.token = token
+                    for stream in self.streams.values { stream.stream?.refreshToken(token) }
+                    self.identifyHistory()
+                    // A local smart-page read needs no credentials. Invalidating its
+                    // ticket here would leave loadingSmartPage set indefinitely.
+                    if self.continuation?.smartSnapshot == nil {
+                        self.pageID = UUID(); self.pageLoad?.cancel(); self.pageLoad = nil
+                        self.pageProblem = nil
+                        self.loadWindow(force: self.waitingForWindow)
+                    }
+                    self.cancelSuggestions()
+                    self.updateReadAhead()
+                    self.refreshSound()
+                    self.loadArtwork()
+                }
+                call.resolve(self.snapshot())
+                return
+            }
             self.widget.owner(server: address, user: user)
             self.checkpoint(); self.clearQueue(eraseSaved: false)
             self.serverAddress = address; self.userID = user; self.token = token
@@ -1738,6 +1774,19 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    @objc func discardSmartQueue(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard let archive = self.smartOwner(call), let id = call.getString("snapshot") else {
+                call.reject("Invalid saved queue session."); return
+            }
+            let keep = Set([self.continuation?.smartSnapshot, self.previousQueue?.continuation?.smartSnapshot].compactMap { $0 })
+            self.archiveWorker.async {
+                do { try archive.discardStage(id, retaining: keep); call.resolve() }
+                catch { call.reject("Could not discard the saved queue page.") }
+            }
+        }
+    }
+
     @objc func readSmartQueuePage(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             guard let archive = self.smartOwner(call), let id = call.getString("snapshot"), let start = call.getInt("start"),
@@ -1751,6 +1800,48 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
                     guard self.smartOwner(call) === archive, self.queueVersion == version else { call.reject("The saved queue changed."); return }
                     do { call.resolve(["tracks": try result.get()]) } catch { call.reject(error.localizedDescription) }
                 }
+            }
+        }
+    }
+
+    // A slow disk must not replace a newer queue or turn a rejected call into audible playback.
+    private func commitQueue(_ call: CAPPluginCall, record: PlaybackArchive.Prepared,
+                             address: String, user: String?, play: Bool?, apply: @escaping () -> Void) {
+        let ticket = generation, version = queueVersion, before = revision, current = index
+        let wasRequested = intent.requested
+        let existing = serverAddress == address && userID == user ? archive : nil
+        archiveWorker.async {
+            let staged = Result { () -> (PlaybackArchive?, PlaybackArchive.Replacement?) in
+                guard user != nil else { return (nil, nil) }
+                let target: PlaybackArchive
+                if let existing { target = existing }
+                else {
+                    let folder = try DeviceOffline.directory("DNPlayback", address: address, user: user).1
+                    target = try PlaybackArchive(folder: folder)
+                }
+                return (target, try target.stageReplacement(record))
+            }
+            DispatchQueue.main.async {
+                guard ticket == self.generation, version == self.queueVersion, self.revision == before,
+                      self.index == current, self.intent.requested == wasRequested else {
+                    call.reject("Playback changed while saving the queue."); return
+                }
+                do {
+                    let (target, replacement) = try staged.get()
+                    if play == true { try self.activateAudio() }
+                    try replacement?.commit()
+                    if let play {
+                        if play {
+                            self.intent.userActivated()
+                            self.reconnect = PlaybackReconnect()
+                        } else { self.pause() }
+                    }
+                    self.archive = target
+                    self.revision = record.revision
+                    if !record.keepsPrevious { self.previousQueue = nil }
+                    apply()
+                    call.resolve(self.snapshot())
+                } catch { call.reject("Could not activate or save the queue on this iPhone.") }
             }
         }
     }
@@ -1777,21 +1868,18 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
                     let record = try self.prepareQueue(checked, index: index, position: start, order: PlayerQueueOrder(),
                                                        continuation: cursor, previous: previous, savedRepeat: mode)
                     let play = call.getBool("playing") ?? true
-                    if play { try self.activateAudio() }
-                    // Serialize with older saves. Only a successful atomic catalogue replacement changes the live player.
-                    try self.archiveWorker.sync { try archive.write(record) }
-                    self.cancelSuggestions()
-                    if play { self.intent.userActivated() } else { self.pause() }
-                    self.finishHistory(); self.clearItems()
-                    if let raw = call.getObject("profiles") {
-                        self.profiles = StreamProfiles(wifi: StreamProfile(raw["wifi"]), cellular: StreamProfile(raw["cellular"]))
+                    self.commitQueue(call, record: record, address: self.serverAddress, user: self.userID, play: play) {
+                        self.cancelSuggestions()
+                        self.finishHistory(); self.clearItems()
+                        if let raw = call.getObject("profiles") {
+                            self.profiles = StreamProfiles(wifi: StreamProfile(raw["wifi"]), cellular: StreamProfile(raw["cellular"]))
+                        }
+                        self.previousQueue = record.keepsPrevious ? previous : nil
+                        self.repeatMode = mode; self.order = PlayerQueueOrder()
+                        self.attachWindow(cursor, tracks: checked)
+                        self.queue = checked
+                        self.move(to: index, from: start)
                     }
-                    self.previousQueue = record.keepsPrevious ? previous : nil
-                    self.revision = record.revision; self.repeatMode = mode; self.order = PlayerQueueOrder()
-                    self.attachWindow(cursor, tracks: checked)
-                    self.queue = checked
-                    self.move(to: index, from: start)
-                    call.resolve(self.snapshot())
                 } catch { call.reject(error.localizedDescription) }
             }
         }
@@ -1800,7 +1888,7 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func setQueue(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             guard let tracks = call.getArray("tracks", [String: Any].self), let index = call.getInt("index"),
-                  tracks.indices.contains(index), let token = call.getString("token"), !token.isEmpty,
+                  tracks.indices.contains(index), let token = call.getString("token"), OfflineFiles.validToken(token),
                   let address = call.getString("serverUrl"), let base = URL(string: address),
                   ["https", "http"].contains(base.scheme ?? ""), base.host != nil, base.user == nil, base.password == nil, base.query == nil, base.fragment == nil else {
                 call.reject("Choose a track from a connected DroppedNeedle library.")
@@ -1863,11 +1951,13 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
                     if updated?.smartSnapshot != nil { updated?.smartEdited = true }
                     record = try self.prepareQueue(proposedQueue, index: self.index, position: self.position, order: proposedOrder,
                                                    continuation: updated, previous: self.previousQueue)
-                    self.continuation = updated
-                    self.cancelSuggestions()
-                    if raw != nil { self.profiles = profiles }
-                    self.order = proposedOrder; self.queue = proposedQueue
-                    self.updateCurrentItem()
+                    self.commitQueue(call, record: record, address: address, user: userID, play: nil) {
+                        self.continuation = updated
+                        self.cancelSuggestions()
+                        if raw != nil { self.profiles = profiles }
+                        self.order = proposedOrder; self.queue = proposedQueue
+                        self.updateCurrentItem()
+                    }
                 } else {
                     let previous = self.serverAddress == address && self.userID == userID ? self.previousSnapshot() : nil
                     let start = call.getDouble("positionSeconds") ?? 0
@@ -1891,26 +1981,23 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
                     }
                     record = try self.prepareQueue(checked, index: index, position: start, order: restoredOrder,
                                                    continuation: attached, previous: previous, savedRepeat: savedRepeat)
-                    self.cancelSuggestions()
-                    if call.getBool("playing") ?? true { try self.requestPlayback() } else { self.pause() }
-                    self.finishHistory(); self.clearItems()
-                    self.previousQueue = record.keepsPrevious ? previous : nil; self.order = restoredOrder
-                    self.repeatMode = savedRepeat
-                    self.clearArtwork()
-                    if self.serverAddress != address || self.userID != userID { self.intent.sleep.cancel(); self.scheduleSleep() }
-                    self.attachArchive(address, userID)
-                    self.attachWindow(attached, tracks: checked)
-                    self.queue = checked
-                    self.token = token
-                    self.serverAddress = address
-                    self.userID = userID
-                    self.identifyHistory()
-                    self.profiles = profiles
-                    self.move(to: index, from: start)
-                }
-                self.saveQueue(record) { error in
-                    if error != nil { call.reject("Could not save the queue on this iPhone.") }
-                    else { call.resolve(self.snapshot()) }
+                    self.commitQueue(call, record: record, address: address, user: userID,
+                                     play: call.getBool("playing") ?? true) {
+                        self.cancelSuggestions()
+                        self.finishHistory(); self.clearItems()
+                        self.previousQueue = record.keepsPrevious ? previous : nil; self.order = restoredOrder
+                        self.repeatMode = savedRepeat
+                        self.clearArtwork()
+                        if self.serverAddress != address || self.userID != userID { self.intent.sleep.cancel(); self.scheduleSleep() }
+                        self.attachWindow(attached, tracks: checked)
+                        self.queue = checked
+                        self.token = token
+                        self.serverAddress = address
+                        self.userID = userID
+                        self.identifyHistory()
+                        self.profiles = profiles
+                        self.move(to: index, from: start)
+                    }
                 }
             } catch let issue as OfflineFiles.Failure { call.reject(issue.localizedDescription) }
             catch { call.reject("Audio playback is unavailable.") }
@@ -1974,13 +2061,26 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     deinit {
-        loudness.clear()
-        cancelMix(); stopTransportObservers(); waveforms.stop()
+        meterExpiry?.cancel(); reconnectWork?.cancel()
         pathMonitor.cancel(); sleepWake?.cancel(); pageLoad?.cancel(); offlineHistory.authorize(nil); reports.close()
-        player.pause()
-        for (_, entry) in streams { entry.stream?.close() }
-        artworkAccess?.cancel()
-        for listener in listeners { NotificationCenter.default.removeObserver(listener) }
-        for (command, target) in commands { command.removeTarget(target) }
+        // A storage callback can release the last plugin reference. Transfer the
+        // resources themselves to main without retaining a deinitializing plugin.
+        let teardown = { [player, mix, streams, suggestions, artworkAccess, commands, listeners,
+                          observations, itemStatus, progressObserver, fadeObserver,
+                          loudness, transitionReader, waveforms] in
+            for observation in observations { observation.invalidate() }
+            itemStatus?.invalidate()
+            if let progressObserver { player.removeTimeObserver(progressObserver) }
+            if let fadeObserver { player.removeTimeObserver(fadeObserver) }
+            for listener in listeners { NotificationCenter.default.removeObserver(listener) }
+            for (command, target) in commands { command.removeTarget(target) }
+            suggestions.cancel(); artworkAccess?.cancel(); loudness.clear()
+            transitionReader.stop(); waveforms.stop()
+            mix?.incoming?.pause()
+            player.pause()
+            for (_, entry) in streams { entry.stream?.close() }
+        }
+        if Thread.isMainThread { teardown() }
+        else { DispatchQueue.main.async { teardown() } }
     }
 }

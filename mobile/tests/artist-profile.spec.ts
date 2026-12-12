@@ -117,7 +117,9 @@ test('Search distinguishes same-name artists and shows optional profile details 
 	const pencil = viewer.getByRole('button', { name: 'Change artist photo' });
 	await pencil.click();
 	const editor = page.getByRole('dialog', { name: 'Change artist photo' });
-	await editor.getByRole('button', { name: 'Use Wikimedia Commons photo' }).click();
+	const linkedPhoto = editor.getByRole('button', { name: 'Use Wikimedia Commons photo' });
+	await expect(linkedPhoto.locator('img')).toHaveAttribute('src', /^data:image\//);
+	await linkedPhoto.click();
 	await expect(editor).toHaveCount(0);
 	const enlarged = viewer.locator('img');
 	await expect(enlarged).toHaveAttribute('src', /^data:image\/(webp|png)/);

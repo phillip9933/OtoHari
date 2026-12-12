@@ -18,12 +18,14 @@
 		ratingFor,
 		positions,
 		showDiscs = false,
+		showAlbum = false,
 		albumSheet = false,
 		albumArtist
 	}: {
 		albumSheet?: boolean;
 		albumArtist?: string;
 		showDiscs?: boolean;
+		showAlbum?: boolean;
 		device?: DetailInventory;
 		popularity?: TrackPopularityTiers;
 		ratingFor?: (id: string) => number | undefined;
@@ -71,7 +73,11 @@
 					: undefined}
 				choice={trackChoice(track)}
 				title={track.title}
-				artist={albumSheet && track.artist?.trim().toLowerCase() === albumArtist?.trim().toLowerCase() ? '' : track.artist}
+				artist={showAlbum && track.album
+					? track.album
+					: albumSheet && track.artist?.trim().toLowerCase() === albumArtist?.trim().toLowerCase()
+						? ''
+						: track.artist}
 				duration={track.duration}
 				showRating={!!ratingFor}
 				rating={ratingFor?.(track.id)}

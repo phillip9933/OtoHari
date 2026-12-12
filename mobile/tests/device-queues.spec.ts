@@ -167,6 +167,7 @@ test('a 10,000-occurrence queue is staged in bounded pages before the live queue
 				'getState',
 				'restore',
 				'storeSmartPage',
+				'discardSmartQueue',
 				'readSmartQueuePage',
 				'setQueue',
 				'setSession',
@@ -176,7 +177,7 @@ test('a 10,000-occurrence queue is staged in bounded pages before the live queue
 		};
 		const storage = new Map<string, string>(),
 			pages = new Map<string, string[][]>();
-		const audit = { activated: 0, staged: 0, ids: 0, max: 0, fail: true };
+		const audit = { activated: 0, staged: 0, discarded: 0, ids: 0, max: 0, fail: true };
 		let state: Record<string, unknown> = {
 			tracks: [],
 			index: -1,
@@ -239,6 +240,10 @@ test('a 10,000-occurrence queue is staged in bounded pages before the live queue
 						pages.set(snapshot, list);
 						audit.staged++;
 						audit.max = Math.max(audit.max, new TextEncoder().encode(JSON.stringify(o)).length);
+						return;
+					}
+					if (method === 'discardSmartQueue') {
+						if (pages.delete(String(o.snapshot))) audit.discarded++;
 						return;
 					}
 					if (method === 'readSmartQueuePage') {
@@ -322,7 +327,7 @@ test('a 10,000-occurrence queue is staged in bounded pages before the live queue
 				(window as unknown as { queueAudit: { activated: number; ids: number; max: number } })
 					.queueAudit
 		);
-	expect((await audit()).activated).toBe(0);
+	expect(await audit()).toMatchObject({ activated: 0, discarded: 1 });
 	await train.click();
 	await expect(dialog).toBeHidden();
 	expect((await audit()).activated).toBe(1);

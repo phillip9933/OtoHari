@@ -79,6 +79,12 @@ struct SmartQueueFiles {
         }
         return try ranks.map { guard let row = rows[$0] else { throw invalid }; return row }
     }
+    func discard(_ id: String, retaining: Set<String>) throws {
+        let folder = try directory(id)
+        guard !retaining.contains(id), fm.fileExists(atPath: folder.path) else { return }
+        try fm.removeItem(at: folder)
+    }
+
     func erase() throws {
         if fm.fileExists(atPath: root.path) { try fm.removeItem(at: root) }
     }

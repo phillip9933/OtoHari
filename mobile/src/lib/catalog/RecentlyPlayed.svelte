@@ -3,7 +3,7 @@
 	import type { Preview } from '../boards/display';
 	import PreviewItem from '../boards/PreviewItem.svelte';
 	import type { Session } from '../connection';
-	import { errorMessage, type OnPlay } from './catalog';
+	import { errorMessage, serverCover, type OnPlay } from './catalog';
 	import { findListen, recentListens, recentPlayPreviews, type Listen } from './libraryWidgets';
 
 	let {
@@ -112,6 +112,8 @@
 							}
 						: undefined}
 					title={listen.title}
+					artwork={serverCover(listen.cover_url)}
+					coverSeed={listen.album_name || listen.title}
 					subtitle={[listen.artist_name, listen.album_name].filter(Boolean).join(' · ')}
 					detail={unavailable[i] || (!listen.musicbrainz_id ? 'Local copy unknown' : '')}
 					time={listen.listened_at && playedAt(listen.listened_at)
@@ -127,9 +129,7 @@
 {:else if loading || refreshing}
 	<p role="status">{uiText('Loading recent plays…')}</p>
 {:else if disabled}<p>
-		{uiText(
-			'To see your recent plays, enable Recently Played in Home settings on DN web.'
-		)}
+		{uiText('To see your recent plays, enable Recently Played in Home settings on DN web.')}
 	</p>
 {:else}<p>{uiText('No recent plays available from DroppedNeedle.')}</p>{/if}
 {#if resolving !== null}<p role="status">{uiText('Finding the local track…')}</p>{:else if notice}<p

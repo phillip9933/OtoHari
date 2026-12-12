@@ -71,6 +71,18 @@ export type CollectionMember = {
 	complete: boolean;
 	name: string;
 };
+// Match OfflineFiles.Pin validation, including for older persisted snapshots.
+// A damaged filter must not silently turn into a whole-library download.
+const filterKeys = new Set([
+	'q', 'sort', 'order', 'favorites', 'rating', 'rating_mode', 'formats', 'format_mode'
+]);
+function checkedFilters(filters: OfflinePin['filters']) {
+	if (!filters || typeof filters !== 'object' || Array.isArray(filters) ||
+		Object.entries(filters).some(([key, value]) =>
+			!filterKeys.has(key) || typeof value !== 'string' || value.length > 4096
+		)) throw Error('Invalid saved library filter.');
+	return filters;
+}
 async function readPin(
 	session: Session,
 	pin: OfflinePin,
@@ -100,10 +112,10 @@ async function readPin(
 	} else if (pin.kind === 'artist') {
 		await tracks({ artist_id: pin.id, sort: 'album', order: 'asc' });
 	} else if (pin.group === 'songs') {
-		await tracks(pin.filters ?? {});
+		await tracks(checkedFilters(pin.filters));
 	} else if (pin.group === 'artists' || pin.group === 'albums') {
 		const field = pin.group === 'artists' ? 'artist_id' : 'album_id';
-		for await (const rows of pages(session, pin.group, pin.filters ?? {}, signal))
+		for await (const rows of pages(session, pin.group, checkedFilters(pin.filters), signal))
 			for (const { id } of rows) await tracks({ [field]: id, sort: 'album', order: 'asc' });
 	} else throw Error('Unknown library filter.');
 	return { name: pin.name, complete: true };

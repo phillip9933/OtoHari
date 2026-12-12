@@ -64,12 +64,46 @@ export interface YearReview extends YearSummary {
 const rankedLimit = 10;
 const count = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 
-function ranked<T extends Ranked>(rows: T[], limit = rankedLimit) {
+const recapCacheSize = 8;
+const label = (value: unknown) => typeof value === 'string' ? value.slice(0, 512) : '';
+const date = (value: unknown) =>
+	typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : '';
+const localId = (value: unknown) =>
+	typeof value === 'string' && value.length <= 256 && validLocalFileId(value) ? value : null;
+
+function ranked<T extends Ranked, U>(rows: T[], project: (row: T) => U, limit = rankedLimit) {
 	return Array.isArray(rows)
-		? rows
-				.slice(0, limit)
-				.filter((item) => item && typeof item.name === 'string' && count(item.plays))
+		? rows.slice(0, limit)
+			.filter((item) => item && typeof item.name === 'string' && count(item.plays))
+			.map(project)
 		: [];
+}
+
+function rank(row: Ranked): Ranked {
+	return { name: label(row.name), plays: row.plays };
+}
+
+function artwork(row: CoverRef): CoverRef {
+	return {
+		release_group_mbid: localId(row.release_group_mbid),
+		cover_available: row.cover_available === true,
+		art_missing: row.art_missing === true
+	};
+}
+
+function artist(row: YearReviewArtist): YearReviewArtist {
+	return {
+		...rank(row), id: localId(row.id), mbid: localId(row.mbid),
+		listened_ms: count(row.listened_ms) ? row.listened_ms : undefined,
+		art_missing: row.art_missing === true
+	};
+}
+
+function album(row: YearReviewAlbum | null): YearReviewAlbum | null {
+	const id = localId(row?.id);
+	return row && id && typeof row.name === 'string' && count(row.plays)
+		? { ...rank(row), ...artwork(row), id, artist_name: label(row.artist_name) }
+		: null;
 }
 
 export async function getYearReview(
@@ -88,24 +122,51 @@ export async function getYearReview(
 	) {
 		throw Error(uiText('DN returned an incomplete recap.'));
 	}
+	const { busiest_month: month, first_play: first, busiest_day: day, longest_streak: streak, new_artists: newArtists } = review;
 	return {
-		...review,
+		year: review.year,
+		plays: review.plays,
+		state: review.state,
+		zone: label(review.zone),
+		first_day: date(review.first_day),
+		last_day: date(review.last_day),
+		artists: review.artists,
+		days_played: review.days_played,
+		listened_ms: review.listened_ms,
+		plays_without_length: review.plays_without_length,
 		songs: count(review.songs) ? review.songs : undefined,
-		top_genres: Array.isArray(review.top_genres) ? ranked(review.top_genres, 5) : undefined,
+		top_genres: Array.isArray(review.top_genres) ? ranked(review.top_genres, rank, 5) : undefined,
 		month_artists: Array.isArray(review.month_artists) && review.month_artists.length === 12
-			? review.month_artists.map(artist => artist && typeof artist.name === 'string' && count(artist.plays) ? artist : null)
+			? review.month_artists.map(row => row && typeof row.name === 'string' && count(row.plays) ? artist(row) : null)
 			: undefined,
-		top_songs: ranked(review.top_songs).filter((s) => typeof s.artist_name === 'string'),
-		top_artists: ranked(review.top_artists),
-		top_albums: ranked(review.top_albums).filter((a) => typeof a.artist_name === 'string'),
-		months:
-			Array.isArray(review.months) && review.months.length === 12 && review.months.every(count)
-				? review.months
-				: [],
-		new_artists:
-			review.new_artists && count(review.new_artists.count)
-				? { ...review.new_artists, artists: ranked(review.new_artists.artists, 8) }
-				: null
+		top_songs: ranked(review.top_songs, row => ({
+			...rank(row), ...artwork(row),
+			id: localId(row.id), album_id: localId(row.album_id),
+			artist_name: label(row.artist_name), album_name: label(row.album_name) || null
+		})),
+		top_artists: ranked(review.top_artists, artist),
+		top_albums: ranked(review.top_albums, album).filter(row => row !== null),
+		months: Array.isArray(review.months) && review.months.length === 12 && review.months.every(count)
+			? review.months : [],
+		busiest_month: month && count(month.month) && month.month >= 1 && month.month <= 12 && count(month.plays)
+			? { month: month.month, plays: month.plays, album: album(month.album) }
+			: null,
+		first_play: first && count(first.played_at_ms)
+			? { played_at_ms: first.played_at_ms, song: label(first.song), artist: label(first.artist) }
+			: null,
+		busiest_day: day && count(day.plays) ? { date: date(day.date), plays: day.plays } : null,
+		longest_streak: streak && count(streak.days)
+			? { days: streak.days, first_day: date(streak.first_day), last_day: date(streak.last_day) }
+			: null,
+		new_artists: newArtists && count(newArtists.count)
+			? {
+				count: newArtists.count,
+				artists: ranked(newArtists.artists, artist, 8),
+				first: newArtists.first?.artist && typeof newArtists.first.artist.name === 'string' && count(newArtists.first.artist.plays)
+					? { artist: artist(newArtists.first.artist), date: date(newArtists.first.date) }
+					: null
+			}
+			: null
 	};
 }
 
@@ -115,9 +176,17 @@ export function yearReviewReader(session: Session) {
 	return async (year: number, signal: AbortSignal) => {
 		signal.throwIfAborted();
 		const cached = saved.get(year);
-		if (cached) return cached;
+		if (cached) {
+			saved.delete(year);
+			saved.set(year, cached);
+			return cached;
+		}
 		const result = await getYearReview(session, year, signal);
 		signal.throwIfAborted();
+		if (saved.size >= recapCacheSize && !saved.has(year)) {
+			const oldest = saved.keys().next().value;
+			if (oldest !== undefined) saved.delete(oldest);
+		}
 		saved.set(year, result);
 		return result;
 	};

@@ -25,7 +25,9 @@ async function refreshIPhone(
 	let updated = 0;
 	const confirmed: Record<string, { rating?: number; favorite?: boolean }> = {};
 	async function apply(tracks: PlayerTrack[]) {
-		const matches = tracks.filter((t) => remaining.has(t.id));
+		const unique = new Map<string, PlayerTrack>();
+		for (const track of tracks) if (remaining.has(track.id)) unique.set(track.id, track);
+		const matches = [...unique.values()];
 		for (let i = 0; i < matches.length; i += 100) {
 			signal?.throwIfAborted();
 			const batch = matches.slice(i, i + 100);

@@ -21,7 +21,7 @@ final class ConvertedTrack: NSObject, URLSessionDataDelegate {
     private enum Mode { case waiting, downloading, ready, direct(URL), failed, closed }
     private let worker = DispatchQueue(label: "app.droppedneedle.converted-audio")
     private let original: URL
-    private let request: URLRequest
+    private var request: URLRequest
     private let received: (String?, String) -> Void
     private let onDirect: (URL, AVAssetResourceLoadingRequest) -> Void
     private let capture: OfflinePlaybackCapture?
@@ -58,6 +58,13 @@ final class ConvertedTrack: NSObject, URLSessionDataDelegate {
         session = URLSession(configuration: config, delegate: self, delegateQueue: delegate)
     }
 
+    func refreshToken(_ token: String) {
+        worker.async {
+            guard case .waiting = self.mode else { return }
+            self.request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        }
+    }
+
     func request(_ loading: AVAssetResourceLoadingRequest) {
         worker.async {
             guard !loading.isCancelled else { return }
@@ -70,7 +77,7 @@ final class ConvertedTrack: NSObject, URLSessionDataDelegate {
             case .ready: self.serve(loading)
             case let .direct(url): self.redirect(loading, to: url)
             case .failed: loading.finishLoading(with: URLError(.cannotDecodeContentData))
-            case .closed: break
+            case .closed: loading.finishLoading(with: URLError(.cancelled))
             }
         }
     }
@@ -78,10 +85,10 @@ final class ConvertedTrack: NSObject, URLSessionDataDelegate {
         worker.async { self.pending.removeValue(forKey: ObjectIdentifier(loading)) }
     }
     func close() {
-        session.invalidateAndCancel()
         worker.async {
             self.mode = .closed
-            self.pending.removeAll()
+            self.session.invalidateAndCancel()
+            self.drain { $0.finishLoading(with: URLError(.cancelled)) }
             self.removeFile()
         }
     }

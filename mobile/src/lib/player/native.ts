@@ -76,6 +76,7 @@ export const nativePlayer = registerPlugin<
 			readSmartQueuePage(
 				options: PlayerAccess & { snapshot: string; start: number; total: number }
 			): Promise<{ tracks: PlayerTrack[] }>;
+			discardSmartQueue(options: PlayerAccess & { snapshot: string }): Promise<void>;
 			storeSmartPage(
 				options: PlayerAccess & {
 					snapshot: string;
@@ -103,6 +104,20 @@ export const nativePlayer = registerPlugin<
 			): Promise<void>;
 		}
 >('DNPlayer');
+// A failed cleanup must never replace the original playback error.
+export async function withSmartQueueStage<T>(
+	access: PlayerAccess,
+	snapshot: string | undefined,
+	run: () => Promise<T>
+) {
+	try {
+		return await run();
+	} catch (error) {
+		if (snapshot) await nativePlayer.discardSmartQueue({ ...access, snapshot }).catch(() => {});
+		throw error;
+	}
+}
+
 export const nativeOutput: OutputBridge = nativePlayer;
 export const nativeFades: FadeBridge = nativePlayer;
 export const airplay = registerPlugin<{ choose(labels: { current: string; choose: string; hint: string }): Promise<void> }>('DNOutputs');

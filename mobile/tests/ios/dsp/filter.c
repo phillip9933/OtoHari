@@ -23,5 +23,15 @@ int main(void) {
     assert(fabs(10 * log10(powerAt(bands, 1) / baseline) - 6) < 0.01);
     DNPrepareBands(bands, levels, 48000);
     assert(DNFilterSample(bands, 2, 0.8, 4) == 1);
-    puts("PCM gain, 1 kHz EQ response, stereo isolation and peak limiting passed.");
+    assert(DNFilterSample(bands, 0, NAN, 1) == 0);
+    assert(DNFilterSample(bands, 0, INFINITY, 1) == 0);
+    bands[5].z1[0] = NAN;
+    assert(DNFilterSample(bands, 0, 0.25, 1) == 0);
+    assert(bands[5].z1[0] == 0 && bands[5].z2[0] == 0);
+    assert(DNFilterSample(bands, 0, 0.25, 1) > 0);
+    levels[5] = NAN;
+    DNPrepareBands(bands, levels, 48000);
+    assert(!bands[5].active);
+    assert(DNFilterSample(bands, 0, 0.25, 1) == 0.25f);
+    puts("PCM gain, EQ, stereo isolation, peak limiting and invalid sample recovery passed.");
 }

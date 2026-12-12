@@ -8,18 +8,29 @@ private final class OutputPicker: UIViewController, AVRoutePickerViewDelegate {
     var chooserLabel = "Choose AirPlay output"
     var chooserHint = "Tap the AirPlay button below to see available speakers."
 
+    private let label = UILabel()
+
+    @objc private func updateRoute() {
+        let names = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portName).joined(separator: ", ")
+        label.text = [currentLabel, names].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    @objc private func routeChanged(_ notification: Notification) {
+        DispatchQueue.main.async { [weak self] in self?.updateRoute() }
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         title = chooserLabel
         view.backgroundColor = .systemBackground
         navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .done, target: self, action: #selector(close))
-        let label = UILabel()
         label.font = .preferredFont(forTextStyle: .body)
         label.adjustsFontForContentSizeCategory = true
         label.numberOfLines = 0
         label.textAlignment = .center
-        let routeName = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portName).joined(separator: ", ")
-        label.text = [currentLabel, routeName].filter { !$0.isEmpty }.joined(separator: " · ")
+        NotificationCenter.default.addObserver(self, selector: #selector(routeChanged(_:)),
+                                               name: AVAudioSession.routeChangeNotification, object: nil)
+        updateRoute()
         label.textColor = .secondaryLabel
         let hint = UILabel()
         hint.font = .preferredFont(forTextStyle: .headline)

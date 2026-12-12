@@ -9,6 +9,20 @@ final class ReadReply: URLProtocol, @unchecked Sendable {
     override func startLoading() {
         let url = request.url!
         precondition(url.host == "fixture.invalid")
+        if url.path.hasPrefix("/json/") {
+            let overflow = url.lastPathComponent == "overflow"
+            let empty = url.lastPathComponent == "empty"
+            let response = HTTPURLResponse(url: url, statusCode: empty ? 204 : 201, httpVersion: nil,
+                                           headerFields: ["Content-Type": "application/json"])!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            if !empty {
+                client?.urlProtocol(self, didLoad: overflow
+                    ? Data(repeating: 0, count: DNReadKind.json.limit + 1)
+                    : Data(#"{"created":true}"#.utf8))
+            }
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
         if url.path.hasPrefix("/auth/") {
             let overflow = url.lastPathComponent == "overflow"
             let pending = url.lastPathComponent == "pending"
@@ -68,3 +82,22 @@ precondition(pending?.0 == 400 && pending?.1 == "application/problem+json"
              && pending?.2 == #"{"error":"authorization_pending"}"#)
 precondition(boundedRead("auth/overflow", kind: .auth) == nil, "Chunked auth exceeded the response budget")
 print("Bounded iPhone reads preserve App Connect JSON and reject oversized sign-in responses.")
+
+let created = boundedRead("json/created", kind: .json)
+precondition(created?.0 == 201 && created?.2 == #"{"created":true}"#)
+precondition(boundedRead("json/empty", kind: .json)?.0 == 204)
+precondition(boundedRead("json/overflow", kind: .json) == nil)
+precondition(boundedRead("ignored-range", kind: .providerPreview)?.0 == 200)
+precondition(boundedRead("overflow", kind: .providerPreview) == nil)
+print("Bounded iPhone reads handle JSON mutations and complete provider audio within their budgets.")
+
+func companionRead(budget: Int) async -> Data? {
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [ReadReply.self]
+    let request = URLRequest(url: URL(string: "https://fixture.invalid/bounded")!)
+    return await DNReadTransfer.companion(request, configuration: config, kind: .preview,
+                                           budget: budget, allowed: { true })?.data
+}
+let exactBudget = await companionRead(budget: 4)
+let overBudget = await companionRead(budget: 3)
+precondition(exactBudget == Data([0, 1, 2, 3]) && overBudget == nil)

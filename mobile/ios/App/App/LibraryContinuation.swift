@@ -57,18 +57,21 @@ struct LibraryContinuation: Codable {
     }
     func request(_ server: String, token: String, restart: Bool) throws -> URLRequest {
         guard let base = URL(string: server), ["https", "http"].contains(base.scheme ?? ""), base.host != nil, base.user == nil, base.password == nil,
-              base.query == nil, base.fragment == nil, !token.isEmpty, restart || after != nil else {
+              base.query == nil, base.fragment == nil, OfflineFiles.validToken(token), restart || after != nil else {
             throw OfflineFiles.Failure("Reconnect to load more library songs.")
         }
         let endpoint = base.appendingPathComponent("api/v3/library/tracks")
-        var parts = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)!
+        guard var parts = URLComponents(url: endpoint, resolvingAgainstBaseURL: false) else {
+            throw OfflineFiles.Failure("Invalid library address.")
+        }
         var query = filters.sorted(by: { $0.key < $1.key }).map { URLQueryItem(name: $0.key, value: $0.value) }
         query.append(URLQueryItem(name: "limit", value: String(Self.pageSize)))
         if !restart, let after { query.append(URLQueryItem(name: "after", value: after)) }
         parts.queryItems = query
         // URLComponents leaves '+' literal, which form-style query decoding treats as a space.
         parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-        var req = URLRequest(url: parts.url!); req.setValue("application/json", forHTTPHeaderField: "Accept")
+        guard let url = parts.url else { throw OfflineFiles.Failure("Invalid library query.") }
+        var req = URLRequest(url: url); req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         return req
     }

@@ -10,7 +10,8 @@ final class PlaybackReportSender: NSObject, URLSessionTaskDelegate, @unchecked S
     private let configuration: URLSessionConfiguration
     private struct Report: Sendable { let request: URLRequest, permitted: @Sendable () -> Bool }
     private var pending: [Report] = [], active: (Report, URLSessionDataTask)?
-    private lazy var session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
+    private var session: URLSession?
+    private var closed = false
     init(configuration: URLSessionConfiguration = .ephemeral) {
         configuration.httpCookieStorage = nil; configuration.urlCache = nil; configuration.urlCredentialStorage = nil
         configuration.timeoutIntervalForRequest = 5; configuration.timeoutIntervalForResource = 5
@@ -31,6 +32,7 @@ final class PlaybackReportSender: NSObject, URLSessionTaskDelegate, @unchecked S
             return req
         }
         worker.async {
+            guard !self.closed else { return }
             for req in requests {
                 let progress = req.url?.lastPathComponent == "progress"
                 if progress && self.pending.count > 1 { continue }
@@ -45,7 +47,9 @@ final class PlaybackReportSender: NSObject, URLSessionTaskDelegate, @unchecked S
     }
     private func next() {
         while let first = pending.first, !first.permitted() { pending.removeFirst() }
-        guard active == nil, !pending.isEmpty else { return }
+        guard !closed, active == nil, !pending.isEmpty else { return }
+        let session = self.session ?? URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
+        self.session = session
         let report = pending.removeFirst()
         let task = session.dataTask(with: report.request) { [weak self] _, _, _ in
             guard let self else { return }
@@ -60,7 +64,12 @@ final class PlaybackReportSender: NSObject, URLSessionTaskDelegate, @unchecked S
         }
     }
     func close() {
-        worker.async { self.pending.removeAll(); self.session.invalidateAndCancel() }
+        worker.async {
+            self.closed = true
+            self.pending.removeAll()
+            self.session?.invalidateAndCancel()
+            self.session = nil
+        }
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }

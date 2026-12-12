@@ -7,7 +7,8 @@ struct PlaybackHistory {
         let account: String, revision: Int64, timestamp: Int64
         let title: String, artist: String, album: String
     }
-    enum Route: Sendable { case live, offline(OfflineStart), silent }
+    enum Route: Sendable { case live, offline(OfflineStart), waitingForNetwork, silent }
+    enum Finish { case stopped, ended, advanced }
     struct Event {
         let occurrence: UUID, route: Route
         let operation: String, trackID: String, position: Int64, duration: Int64
@@ -51,17 +52,29 @@ struct PlaybackHistory {
                 var event = listen.event("progress"); event.paused = !playing; events.append(event)
             }
         } else if playing && occurrence != finished {
-            let listen = Listen(occurrence: occurrence, id: id, route: route(), position: max(0, position), length: max(0, length), since: now)
+            let initial = route()
+            // The path monitor will sample again. Don't pin a whole track to silence
+            // just because playback beat the first network callback.
+            if case .waitingForNetwork = initial { return events }
+            let listen = Listen(occurrence: occurrence, id: id, route: initial, position: max(0, position), length: max(0, length), since: now)
             active = listen
             if case .live = listen.route { events.append(listen.event("start")) }
         }
         return events
     }
-    mutating func finish(_ occurrence: UUID, position: Int64?, length: Int64?, now: Int64) -> [Event] {
+    mutating func finish(_ occurrence: UUID, position: Int64?, length: Int64?, now: Int64,
+                         reason: Finish = .stopped) -> [Event] {
         guard var listen = active, listen.occurrence == occurrence else { return [] }
         listen.sample(now)
-        if let position { listen.position = max(0, position) }
         if let length, length > 0 { listen.length = length }
+        // AVQueuePlayer may detach the outgoing item before its end notification.
+        // Only an automatic advance can substitute the last known duration for a
+        // reset clock. A manual rewind or skip must keep its real position.
+        if listen.length > 0 && (reason == .ended || (reason == .advanced && (position ?? 0) == 0)) {
+            listen.position = listen.length
+        } else if let position {
+            listen.position = max(0, position)
+        }
         // DN gates native stop on position (>90% or within 1s). Make large seeks
         // ineligible when the actual audible interval does not reach that gate.
         let heard = listen.heard, duration = listen.length
@@ -74,7 +87,7 @@ struct PlaybackHistory {
         case .offline:
             let reachedEnd = Double(listen.position) > Double(duration) * 0.9 || listen.position >= duration - 1000
             return listened && reachedEnd ? [listen.event("submit")] : []
-        case .silent: return []
+        case .waitingForNetwork, .silent: return []
         }
     }
 }

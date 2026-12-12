@@ -1,5 +1,6 @@
 import { minimizePlayer } from './fixtures/minimizePlayer';
 import { chooseOption } from './fixtures/inlineChoice';
+import { localSignIn } from './fixtures/localSignIn';
 import { emptyBoardRead } from './fixtures/emptyBoardRead';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
@@ -87,7 +88,8 @@ test('a local artist links credited songs, paginated guest appearances and the D
 		}
 		if (path === artistPath + '/appearances') {
 			const after = url.searchParams.get('after');
-			read.push(after ? 'later appearances' : 'appearances');
+			if (url.searchParams.get('limit') !== '6')
+				read.push(after ? 'later appearances' : 'appearances');
 			return json(
 				after
 					? { items: [release('compilation', 'Night Cohort', 'Various Artists')], total: 2 }
@@ -110,6 +112,12 @@ test('a local artist links credited songs, paginated guest appearances and the D
 		}
 		if (path === '/library/tracks' && url.searchParams.has('artist_id')) {
 			expect(url.searchParams.get('artist_id')).toBe(artistId);
+			const album = url.searchParams.get('album_id');
+			if (album)
+				return json({
+					items: album === song.album_id ? [song] : [],
+					total: Number(album === song.album_id)
+				});
 			const second = { ...song, id: 'encore', title: 'Encore', recording_mbid: 'second' };
 			if (url.searchParams.get('favorites') === 'true')
 				return json({ items: [{ ...song, favorite: true }], total: 1 });
@@ -180,7 +188,9 @@ test('a local artist links credited songs, paginated guest appearances and the D
 	await expect(page.getByRole('button', { name: 'Pin artist page to Home' })).toHaveCount(0);
 	await artistMenu.click();
 	const sheet = page.getByRole('dialog', { name: 'Artist actions' });
-	await expect(sheet.getByRole('button', { name: 'Search artist catalog', exact: true })).toBeVisible();
+	await expect(
+		sheet.getByRole('button', { name: 'Search artist catalog', exact: true })
+	).toBeVisible();
 	await sheet.getByRole('button', { name: 'Pin artist page to Home', exact: true }).click();
 	await expect(sheet).toHaveCount(0);
 	await artistMenu.click();
@@ -208,6 +218,14 @@ test('a local artist links credited songs, paginated guest appearances and the D
 	await expect(info.getByText(bio, { exact: true })).toBeVisible();
 	await page.keyboard.press('Escape');
 	await expect(biography).toBeFocused();
+	const appearances = page.getByRole('region', { name: 'Tracks on other releases' });
+	await expect(
+		appearances.getByRole('button', { name: 'Play After Hours', exact: true })
+	).toBeVisible();
+	await expect(appearances.getByText('Night Cohort', { exact: true })).toBeVisible();
+	await expect(appearances.getByRole('button', { name: 'Play Encore', exact: true })).toHaveCount(
+		0
+	);
 	const personal = page.getByRole('region', { name: 'Your tracks' });
 	await expect(
 		personal.getByRole('button', { name: 'Play After Hours', exact: true })
@@ -244,8 +262,13 @@ test('a local artist links credited songs, paginated guest appearances and the D
 		.press('Shift+Space');
 	// The compact header can bring the next-page trigger into view automatically.
 	const more = page.getByRole('button', { name: 'More appearances', exact: true });
-	if (await more.isVisible()) await more.click();
-	await expect(page.getByRole('button', { name: 'Select Night Cohort' })).toBeVisible();
+	const later = page.getByRole('button', { name: 'Select Night Cohort' });
+	if (await more.isVisible()) {
+		await more.click({ timeout: 1500 }).catch(async (error: unknown) => {
+			if (!(await later.isVisible())) throw error;
+		});
+	}
+	await expect(later).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Select Night Duo' })).toHaveAttribute(
 		'aria-pressed',
 		'true'
@@ -298,4 +321,94 @@ test('a local artist links credited songs, paginated guest appearances and the D
 	await browser.close();
 	await page.getByRole('button', { name: 'Back to artists' }).click();
 	await expect(page.getByRole('heading', { name: 'Artists', exact: true })).toBeVisible();
+});
+
+test('an artist with only guest tracks can play them from the library overview', async ({
+	page
+}) => {
+	const server = 'https://guest-tracks.example';
+	const guest = {
+		id: 'guest-only',
+		title: 'A single guest track',
+		album_id: 'compilation',
+		album_title: 'After midnight compilation',
+		album_artist_name: 'Various Artists',
+		album_artist_id: 'various-artists',
+		artist_name: 'Guest Only',
+		duration_seconds: 1,
+		art_missing: true
+	};
+	const album = {
+		id: guest.album_id,
+		title: guest.album_title,
+		artist_name: guest.album_artist_name,
+		art_missing: true
+	};
+	await page.route(server + '/api/v3/**', async (route) => {
+		const url = new URL(route.request().url());
+		const path = url.pathname.slice('/api/v3'.length);
+		const json = (data: unknown) => route.fulfill({ json: data });
+		if (path === '/auth/providers') return json({ local: true, oidc: false });
+		if (path === '/auth/login') return json({ token: 'fixture' });
+		if (path === '/me') return json({ id: 'listener', display_name: 'Listener' });
+		if (path === '/library/artists')
+			return json({
+				items: [
+					{
+						id: 'guest',
+						name: 'Guest Only',
+						album_count: 0,
+						track_count: 1,
+						appearance_track_count: 1
+					},
+					{
+						id: 'lead',
+						name: 'Lead Only',
+						album_count: 1,
+						track_count: 1,
+						appearance_track_count: 0
+					}
+				],
+				total: 2
+			});
+		if (path === '/library/artists/guest/albums') return json({ items: [], total: 0 });
+		if (path === '/library/artists/guest/appearances') return json({ items: [album], total: 1 });
+		if (path === '/library/artists/lead/albums')
+			return json({
+				items: [{ ...album, title: 'Lead album', artist_name: 'Lead Only' }],
+				total: 1
+			});
+		if (path === '/library/tracks') {
+			if (url.searchParams.get('album_id') === 'compilation') {
+				expect(url.searchParams.get('artist_id')).toBe('guest');
+				return json({ items: [guest], total: 1 });
+			}
+			return json({ items: [], total: 0 });
+		}
+		if (path === '/stream/local/' + guest.id)
+			return route.fulfill({
+				path: fileURLToPath(
+					new URL('../../server/tests/fixtures/library/management_full.wav', import.meta.url)
+				),
+				contentType: 'audio/wav'
+			});
+		if (await emptyBoardRead(route)) return;
+		throw Error('Unexpected guest track fixture request ' + path);
+	});
+
+	await localSignIn(page, server);
+	await page.getByRole('button', { name: 'Library', exact: true }).click();
+	await page.getByRole('button', { name: 'Browse Artists', exact: true }).click();
+	await page.getByRole('button', { name: 'Guest Only', exact: true }).click();
+	const section = page.getByRole('region', { name: 'Tracks on other releases', exact: true });
+	await expect(section.getByText(guest.album_title, { exact: true })).toBeVisible();
+	await section.getByRole('button', { name: 'Play ' + guest.title, exact: true }).click();
+	await expect(page.getByRole('heading', { name: guest.title, exact: true })).toBeVisible();
+	await minimizePlayer(page);
+	await page.getByRole('button', { name: 'Back to artists', exact: true }).click();
+	await page.getByRole('button', { name: 'Lead Only', exact: true }).click();
+	await expect(
+		page.getByRole('button', { name: 'Lead album Lead Only', exact: true })
+	).toBeVisible();
+	await expect(section).toHaveCount(0);
 });

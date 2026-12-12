@@ -8,8 +8,13 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: mobile-journeys-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   journeys:
+    timeout-minutes: 20
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -27,4 +32,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm check && pnpm lint
       - run: pnpm exec playwright install --with-deps chromium
-      - run: pnpm test:journey browser-pairing.spec.ts offline.spec.ts queue-continuity.spec.ts request-actions.spec.ts
+      - run: >-
+          pnpm test:journey browser-pairing.spec.ts offline.spec.ts queue-continuity.spec.ts
+          request-actions.spec.ts device-queues.spec.ts library-queue.spec.ts
+          playlist-album-availability.spec.ts api-path.spec.ts interface-playback.spec.ts
+          held-edition.spec.ts discovery.spec.ts device-handoff.spec.ts '(^|/)queue.spec.ts'

@@ -4,6 +4,12 @@ export const minRecordRpm = 5;
 export const maxRecordRpm = 45;
 export const defaultRecordRpm = 100 / 3;
 
+export const mediaFinishes = [
+	'theme', 'graphite', 'silver', 'walnut', 'ivory', 'cobalt', 'berry'
+] as const;
+export type MediaFinish = (typeof mediaFinishes)[number];
+export type MediaLabel = 'artwork' | 'track';
+
 export const playerWidgets = [
 	{ id: 'player-artwork', label: 'Artwork', option: '', enabled: true },
 	{ id: 'player-track', label: 'Track details', option: 'Show album title', enabled: true },
@@ -195,6 +201,12 @@ export const playerOptionKeys = [
 	'iconMode',
 	'artworkStyle',
 	'artworkFinish',
+	'cassetteDesign',
+	'cdDesign',
+	'mediaLabel',
+	'mediaOrientation',
+	'buttonOrientation',
+	'textOrientation',
 	'deckDesign',
 	'armDesign',
 	'recordCoverage',
@@ -203,6 +215,7 @@ export const playerOptionKeys = [
 	'artworkBehind',
 	'playerFinish',
 	'buttonStyle',
+	'infoStyle',
 	'buttonFinish',
 	'buttonColor',
 	'buttonIconColor',
@@ -233,9 +246,20 @@ export function playerOptions(item: Record<string, unknown>, strict = false): Pa
 			options.iconMode = value;
 		else if (
 			key === 'artworkStyle' &&
-			(value === 'cover' || value === 'cassette' || value === 'record' || value === 'turntable')
+			(value === 'cover' || value === 'cassette' || value === 'record' || value === 'turntable' || value === 'cd')
 		)
-			options.artworkStyle = value;
+			options.artworkStyle = value === 'record' ? 'turntable' : value;
+		else if (
+			(key === 'mediaOrientation' || key === 'buttonOrientation' || key === 'textOrientation') &&
+			(value === 'horizontal' || value === 'vertical')
+		) options[key] = value;
+		else if (key === 'deckDesign' && value === 'halo') options.deckDesign = value;
+		else if (key === 'cassetteDesign' && (value === 'original' || value === 'portable' || value === 'deck'))
+			options.cassetteDesign = value;
+		else if (key === 'cdDesign' && (value === 'clear' || value === 'portable'))
+			options.cdDesign = value;
+		else if (key === 'mediaLabel' && (value === 'artwork' || value === 'track'))
+			options.mediaLabel = value;
 		else if ((key === 'deckDesign' || key === 'armDesign') && (value === 'classic' || value === 'listening-room'))
 			options[key] = value;
 		else if (key === 'recordCoverage' && (value === 'label' || value === 'full'))
@@ -247,8 +271,8 @@ export function playerOptions(item: Record<string, unknown>, strict = false): Pa
 			options.recordSpeed = value;
 		else if (key === 'knobStyle' && value === 'listening-room') options.knobStyle = value;
 		else if (key === 'spinArtwork' && typeof value === 'boolean') options.spinArtwork = value;
-		else if (key === 'artworkFinish' && (value === 'theme' || value === 'silver' || value === 'graphite' || value === 'walnut'))
-			options.artworkFinish = value;
+		else if (key === 'artworkFinish' && mediaFinishes.some((finish) => finish === value))
+			options.artworkFinish = value as MediaFinish;
 		else if (key === 'artworkBehind' && typeof value === 'boolean')
 			options.artworkBehind = value;
 		else if (
@@ -266,9 +290,11 @@ export function playerOptions(item: Record<string, unknown>, strict = false): Pa
 			options[key] = value;
 		else if (
 			key === 'buttonStyle' &&
-			(value === 'outline' || value === 'deck' || value === 'round' || value === 'rocker' || value === 'square' || value === 'bar')
+			(value === 'outline' || value === 'deck' || value === 'round' || value === 'rocker' || value === 'square' || value === 'bar' || value === 'piano' || value === 'lit' || value === 'keycap' || value === 'glass' || value === 'glass-round' || value === 'recessed' || value === 'push')
 		)
 			options.buttonStyle = value;
+		else if (key === 'infoStyle' && (value === 'plain' || value === 'display' || value === 'engraved' || value === 'label' || value === 'sleeve'))
+			options.infoStyle = value;
 		else if (
 			key === 'buttonFinish' &&
 			(value === 'silver' || value === 'graphite' || value === 'bronze' || value === 'gold' || value === 'black' || value === 'piano-black')
@@ -283,7 +309,7 @@ export function playerOptions(item: Record<string, unknown>, strict = false): Pa
 			options.labelPosition = value;
 		else if (
 			key === 'seekStyle' &&
-			(value === 'standard' || value === 'animated' || value === 'waveform' || value === 'fader')
+			(value === 'standard' || value === 'animated' || value === 'waveform' || value === 'fader' || value === 'meter' || value === 'glow' || value === 'lcd')
 		)
 			options.seekStyle = value;
 		else if (key === 'lyricsMode' && (value === 'artwork' || value === 'sheet'))

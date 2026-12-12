@@ -7,27 +7,31 @@ import Capacitor
 #endif
 
 enum DNReadKind: String {
-    case artwork, preview, search, auth
+    case artwork, preview, search, json, auth
+    case providerPreview = "provider-preview"
+    var isJSON: Bool { self == .search || self == .json || self == .auth }
     var limit: Int {
         switch self {
         case .auth: return 256 * 1024
-        case .preview: return 2 * 1024 * 1024
-        case .artwork, .search: return 8 * 1024 * 1024
+        case .preview, .providerPreview: return 2 * 1024 * 1024
+        case .artwork, .search, .json: return 8 * 1024 * 1024
         }
     }
     var accept: String {
         switch self {
         case .artwork: return "image/*"
-        case .preview: return "audio/*, application/octet-stream"
-        case .search, .auth: return "application/json"
+        case .preview, .providerPreview: return "audio/*, application/octet-stream"
+        case .search, .json, .auth: return "application/json"
         }
+    }
+    static func jsonMIME(_ mime: String) -> Bool {
+        mime.range(of: #"^application/(json|[\w.+-]+\+json)$"#, options: .regularExpression) != nil
     }
     func accepts(_ mime: String) -> Bool {
         switch self {
         case .artwork: return ["image/jpeg", "image/png", "image/webp", "image/avif", "image/gif"].contains(mime)
-        case .preview: return mime.hasPrefix("audio/") || ["application/octet-stream", "application/ogg", "application/flac"].contains(mime)
-        case .search: return mime == "application/json"
-        case .auth: return mime == "application/json" || (mime.hasPrefix("application/") && mime.hasSuffix("+json"))
+        case .preview, .providerPreview: return mime.hasPrefix("audio/") || ["application/octet-stream", "application/ogg", "application/flac"].contains(mime)
+        case .search, .json, .auth: return Self.jsonMIME(mime)
         }
     }
 }
@@ -39,10 +43,41 @@ final class DNReadTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendabl
     private var status = 0, limit = 0
     private var mime = "", readBody = false, accepted = false
     typealias Reply = (Int, String, String?)
-    private let completion: (Reply?) -> Void
-    init(kind: DNReadKind, completion: @escaping (Reply?) -> Void) {
+    typealias Body = (status: Int, mime: String, data: Data?)
+    private let completion: (Body?) -> Void
+    private let budget: Int
+    private let allowed: () -> Bool
+
+    private init(kind: DNReadKind, budget: Int, allowed: @escaping () -> Bool, receive: @escaping (Body?) -> Void) {
         self.kind = kind
-        self.completion = completion
+        self.budget = min(budget, kind.limit)
+        self.allowed = allowed
+        self.completion = receive
+    }
+
+    convenience init(kind: DNReadKind, completion: @escaping (Reply?) -> Void) {
+        self.init(kind: kind, budget: kind.limit, allowed: { true }) { body in
+            guard let body else { completion(nil); return }
+            let text = !(200...299).contains(body.status) || kind.isJSON
+            let data = body.data.flatMap { text ? String(data: $0, encoding: .utf8) : $0.base64EncodedString() }
+            completion((body.status, body.mime, data))
+        }
+    }
+
+    // Deliver at most one bounded reply. Cancelling the waiting task also stops the network read.
+    static func companion(_ request: URLRequest, configuration: URLSessionConfiguration, kind: DNReadKind,
+                          budget: Int, allowed: @escaping () -> Bool) async -> Body? {
+        guard !Task.isCancelled, allowed(), budget > 0 else { return nil }
+        let (replies, receiver) = AsyncStream<Body>.makeStream()
+        let delegate = DNReadTransfer(kind: kind, budget: budget, allowed: allowed) { body in
+            if let body { receiver.yield(body) }
+            receiver.finish()
+        }
+        let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        session.dataTask(with: request).resume()
+        for await body in replies { return Task.isCancelled ? nil : body }
+        return nil
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
@@ -52,24 +87,23 @@ final class DNReadTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendabl
         status = http.statusCode
         mime = http.mimeType?.lowercased() ?? ""
         let ok = (200...299).contains(status)
-        let warming = kind == .artwork && status == 202
-        readBody = !warming && (ok || mime == "application/json" || (kind == .auth && kind.accepts(mime)))
-        limit = ok ? kind.limit : 32768
-        guard warming || !ok || (status == (kind == .preview ? 206 : 200) && kind.accepts(mime)),
+        let noBody = (kind == .artwork && status == 202) || (kind.isJSON && status == 204)
+        readBody = !noBody && (ok && !kind.isJSON || DNReadKind.jsonMIME(mime))
+        limit = ok ? budget : min(budget, 32768)
+        let validStatus = kind == .providerPreview ? status == 200 || status == 206 : status == (kind == .preview ? 206 : 200)
+        guard noBody || !ok || kind.isJSON || (validStatus && kind.accepts(mime)),
               !readBody || response.expectedContentLength <= Int64(limit) else { completionHandler(.cancel); return }
         accepted = true
         completionHandler(readBody ? .allow : .cancel)
     }
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         guard accepted, readBody else { return }
-        guard data.count <= limit - buffer.count else { accepted = false; dataTask.cancel(); return }
+        guard allowed(), data.count <= limit - buffer.count else { accepted = false; dataTask.cancel(); return }
         buffer.append(data)
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard accepted, error == nil || !readBody else { completion(nil); return }
-        let text = !(200...299).contains(status) || kind == .search || kind == .auth
-        let data = text ? String(data: buffer, encoding: .utf8) : buffer.base64EncodedString()
-        completion((status, mime, readBody ? data : nil))
+        completion((status, mime, readBody ? buffer : nil))
     }
 }
 
@@ -96,29 +130,37 @@ public final class DNReadPlugin: CAPPlugin, CAPBridgedPlugin {
               url.user == nil, url.password == nil, url.fragment == nil else { call.reject("Invalid DroppedNeedle read."); return }
         let prefix = base.percentEncodedPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         let api = (prefix.isEmpty ? "" : "/" + prefix) + "/api/v3/"
-        guard url.percentEncodedPath.hasPrefix(api),
+        let provider = kind == .providerPreview
+        let publicHost = host.hasSuffix(".dzcdn.net") || host.hasSuffix(".mzstatic.com") ||
+            host == "audio-ssl.itunes.apple.com"
+        guard provider ? (base.scheme == "https" && (url.port ?? 443) == 443 && publicHost && token.isEmpty)
+                       : url.percentEncodedPath.hasPrefix(api),
               url.percentEncodedPath.split(separator: "/").allSatisfy({ part in
                 guard let decoded = part.removingPercentEncoding else { return false }
                 return decoded != ".." && decoded != "." && !decoded.contains("/") && !decoded.contains("\\")
               }) else { call.reject("Invalid DroppedNeedle read."); return }
         var request = URLRequest(url: endpoint)
         request.httpShouldHandleCookies = false
-        if kind == .auth {
-            let operation = String(url.percentEncodedPath.dropFirst(api.count))
-            guard base.scheme == "https", url.query == nil, token.isEmpty,
-                  ["auth/app-connect/device", "auth/app-connect/token"].contains(operation),
-                  call.getString("method") == "POST",
-                  call.getString("contentType") == "application/x-www-form-urlencoded",
-                  let body = call.getString("body"), !body.isEmpty, body.utf8.count <= 4096 else {
-                call.reject("Invalid DroppedNeedle sign-in request."); return
-            }
-            request.httpMethod = "POST"
-            request.httpBody = Data(body.utf8)
-            request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        } else {
-            guard !token.isEmpty else { call.reject("Invalid DroppedNeedle read."); return }
-            request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        let method = call.getString("method") ?? "GET"
+        let body = call.getString("body")
+        let contentType = call.getString("contentType") ?? "application/json"
+        let operation = String(url.percentEncodedPath.dropFirst(api.count))
+        let form = kind == .auth && base.scheme == "https" && url.query == nil && token.isEmpty &&
+            ["auth/app-connect/device", "auth/app-connect/token"].contains(operation) &&
+            method == "POST" && contentType == "application/x-www-form-urlencoded" &&
+            body.map { !$0.isEmpty && $0.utf8.count <= 4096 } == true
+        guard ["GET", "POST", "PUT", "PATCH", "DELETE"].contains(method),
+              method != "GET" || body == nil,
+              kind.isJSON || ((provider || !token.isEmpty) && method == "GET"),
+              contentType == "application/json" || form else {
+            call.reject("Invalid DroppedNeedle read."); return
         }
+        request.httpMethod = method
+        if let body {
+            request.httpBody = Data(body.utf8)
+            request.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        }
+        if !token.isEmpty { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
         request.setValue(kind.accept, forHTTPHeaderField: "Accept")
         if kind == .preview { request.setValue("bytes=0-2097151", forHTTPHeaderField: "Range") }
         let config = URLSessionConfiguration.ephemeral

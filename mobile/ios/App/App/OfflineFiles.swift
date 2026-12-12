@@ -1,5 +1,51 @@
 import Foundation
 
+// Corrupt metadata is different from a locked device or an I/O error. Never
+// reset an account just because its protected files are temporarily unreadable.
+enum OfflineIndex {
+    // fileExists also returns false on access errors. Treat only a confirmed
+    // missing entry as a new account before running orphan-file cleanup.
+    static func exists(_ url: URL) throws -> Bool {
+        do {
+            _ = try FileManager.default.attributesOfItem(atPath: url.path)
+            return true
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            return false
+        }
+    }
+
+    static func read<T: Codable>(_ type: T.Type, at file: URL, limit: Int, recovery: T,
+                                 preserveMedia: Bool = false) throws -> T {
+        let manager = FileManager.default
+        let attributes = try file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        guard attributes.isRegularFile == true, let size = attributes.fileSize else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        if size <= limit {
+            let bytes = try Data(contentsOf: file)
+            do { return try JSONDecoder().decode(type, from: bytes) }
+            catch is DecodingError { /* Quarantine only a confirmed decoding failure. */ }
+        }
+        let folder = file.deletingLastPathComponent()
+        let backup = folder.appendingPathComponent(".recovery-" + UUID().uuidString, isDirectory: true)
+        try manager.createDirectory(at: backup, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        // The atomic replacement below leaves this hard link pointing at the original bytes.
+        try manager.linkItem(at: file, to: backup.appendingPathComponent(file.lastPathComponent))
+        if preserveMedia {
+            for item in try manager.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
+                where item.lastPathComponent != file.lastPathComponent {
+                try manager.moveItem(at: item, to: backup.appendingPathComponent(item.lastPathComponent))
+            }
+        }
+        var options: Data.WritingOptions = [.atomic]
+        #if os(iOS)
+        options.insert(.completeFileProtectionUntilFirstUserAuthentication)
+        #endif
+        try JSONEncoder().encode(recovery).write(to: file, options: options)
+        return recovery
+    }
+}
+
 /// One instance per signed-in library. All index changes are atomic and a track
 /// is visible only while its complete audio matches the length recorded here.
 final class OfflineFiles {
@@ -113,6 +159,28 @@ final class OfflineFiles {
     private let owner = UUID()
     private let files = FileManager.default
     private let changed: () -> Void
+    private var pendingChange = false
+
+    // Callbacks may re-enter the store. Complete the transaction and unlock first.
+    private func finishAccess() {
+        let notify = pendingChange
+        pendingChange = false
+        lock.unlock()
+        if notify { changed() }
+    }
+
+    static func validToken(_ value: String) -> Bool {
+        !value.isEmpty && value.utf8.allSatisfy { (33...126).contains($0) }
+    }
+
+    private static var writeOptions: Data.WritingOptions {
+        #if os(iOS)
+        return [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
+        #else
+        return .atomic
+        #endif
+    }
+
     static let mib: Int64 = 1_048_576
     static let maxAudioBytes = 512 * mib
     static func hasDiskRoom(at folder: URL, for bytes: Int64) -> Bool {
@@ -129,17 +197,21 @@ final class OfflineFiles {
         self.indexURL = folder.appendingPathComponent("library.json")
         self.changed = changed
         try files.createDirectory(at: folder, withIntermediateDirectories: true)
-        if files.fileExists(atPath: indexURL.path) {
-            index = try JSONDecoder().decode(Index.self, from: Data(contentsOf: indexURL))
+        if try OfflineIndex.exists(indexURL) {
+            var safe = Index()
+            safe.options.offlineOnly = true
+            index = try OfflineIndex.read(Index.self, at: indexURL, limit: 64 * 1024 * 1024,
+                                          recovery: safe, preserveMedia: true)
         } else { index = Index() }
         let names = Set(index.rows.values.flatMap { [$0.name, $0.name + ".lyrics", $0.name + ".artwork", $0.name + ".peaks"] })
         for file in try files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-            where file.lastPathComponent != "library.json" && !names.contains(file.lastPathComponent) {
+            where file.lastPathComponent != "library.json" && !file.lastPathComponent.hasPrefix(".recovery-")
+                && !names.contains(file.lastPathComponent) {
             try? files.removeItem(at: file)
         }
     }
     func diagnostics(version: String, system: String, network: String, pendingListens: Int) throws -> String {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock(); defer { finishAccess() }
         let rows = index.rows.values.filter { file($0) != nil }
         var storage = [String: [String: Int64]]()
         for origin in [Origin.cached, .automatic, .downloaded] {
@@ -157,10 +229,10 @@ final class OfflineFiles {
         return text
     }
     func reviewed(_ text: String) -> Bool {
-        lock.lock(); defer { lock.unlock() }; return reviewedReport == text && !text.isEmpty
+        lock.lock(); defer { finishAccess() }; return reviewedReport == text && !text.isEmpty
     }
     func refresh(_ track: Track, expected: String) throws -> Bool {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock(); defer { finishAccess() }
         guard !index.options.offlineOnly else { throw Failure("Reconnect to update saved music.") }
         guard var row = index.rows[track.id], row.name == expected, file(row) != nil else { return false }
         let oldArtwork = Self.coverPath(row.track.artworkUrl), oldRating = row.track.rating
@@ -171,10 +243,10 @@ final class OfflineFiles {
         return true
     }
     func manualQueue() -> ManualQueue {
-        lock.lock(); defer { lock.unlock() }; return index.manual ?? ManualQueue()
+        lock.lock(); defer { finishAccess() }; return index.manual ?? ManualQueue()
     }
     func enqueue(_ tracks: [Track]) throws -> (added: Int, saved: Int, already: Int) {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock(); defer { finishAccess() }
         var next = index, queue = index.manual ?? ManualQueue()
         if queue.jobs.isEmpty { queue.saved = 0 }
         var ids = Set(queue.jobs.map { $0.track.id }), added = 0, saved = 0, already = 0
@@ -190,14 +262,14 @@ final class OfflineFiles {
         return (added, saved, already)
     }
     func finishManual(_ id: String, failure: String?) throws {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock(); defer { finishAccess() }
         guard var queue = index.manual, let i = queue.jobs.firstIndex(where: { $0.track.id == id }) else { return }
         if let failure { queue.jobs[i].failure = failure }
         else { queue.jobs.remove(at: i); queue.saved += 1 }
         var next = index; next.manual = queue; try commit(next, notify: false)
     }
     func retryManual() throws {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock(); defer { finishAccess() }
         var next = index
         if var queue = next.manual {
             for i in queue.jobs.indices { queue.jobs[i].failure = nil }
@@ -205,14 +277,14 @@ final class OfflineFiles {
         }
     }
     func cancelManual() throws {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock(); defer { finishAccess() }
         var next = index
         for job in next.manual?.jobs ?? [] { next.revisions[job.track.id, default: 0] += 1 }
         next.manual = nil; try commit(next, notify: false)
     }
-    func options() -> Options { lock.lock(); defer { lock.unlock() }; return index.options }
+    func options() -> Options { lock.lock(); defer { finishAccess() }; return index.options }
     func onlineRevision() -> Int? {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock(); defer { finishAccess() }
         return index.options.offlineOnly ? nil : transferRevision
     }
     private func file(_ row: Row) -> URL? {
@@ -223,12 +295,14 @@ final class OfflineFiles {
         return path
     }
     func rows() -> [Row] {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock(); defer { finishAccess() }
         return index.rows.values.filter { file($0) != nil }.sorted { $0.used > $1.used }
     }
     private static func now() -> Double { Date().timeIntervalSince1970 * 1000 }
     private func commit(_ next: Index, notify: Bool = true) throws {
-        try JSONEncoder().encode(next).write(to: indexURL, options: .atomic)
+        let data = try JSONEncoder().encode(next)
+        guard data.count <= 64 * 1024 * 1024 else { throw Failure("Offline library metadata is too large.") }
+        try data.write(to: indexURL, options: Self.writeOptions)
         let old = index
         index = next
         for (id, row) in old.rows where next.rows[id]?.name != row.name {
@@ -237,7 +311,7 @@ final class OfflineFiles {
                 if let url = sidecar(row, kind) { try? files.removeItem(at: url) }
             }
         }
-        if notify { changed() }
+        if notify { pendingChange = true }
     }
     static func coverPath(_ value: String?) -> String? {
         guard let value, let url = URLComponents(string: value), url.scheme == nil, url.host == nil,
@@ -254,13 +328,13 @@ final class OfflineFiles {
         return folder.appendingPathComponent(row.name + "." + kind)
     }
     func preparation(_ id: String) -> Row? {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock(); defer { finishAccess() }
         guard index.options.completeDownloads != false, !index.options.offlineOnly,
               let row = index.rows[id], row.origin != .cached, file(row) != nil else { return nil }
         return row
     }
     func companion(_ kind: String, key: String) -> String? {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock(); defer { finishAccess() }
         if (kind == "lyrics" || kind == "peaks"), let row = index.rows[key], file(row) != nil, let url = sidecar(row, kind) {
             return try? String(contentsOf: url, encoding: .utf8)
         }
@@ -272,20 +346,25 @@ final class OfflineFiles {
         return nil
     }
     func retainCompanion(_ kind: String, value: String, for row: Row, reuseArtwork: Bool = true) throws {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock(); defer { finishAccess() }
         guard index.rows[row.track.id]?.name == row.name, index.options.completeDownloads != false,
               !index.options.offlineOnly, file(row) != nil, let dest = sidecar(row, kind) else { return }
+        guard value.utf8.count <= (kind == "artwork" ? 1_048_640 : 262_144) else { return }
+        let data = Data(value.utf8)
         if reuseArtwork, kind == "artwork", let path = Self.coverPath(row.track.artworkUrl) {
+            // Keep an existing hard link intact on repeated preparation. Explicit
+            // artwork refreshes bypass reuse and atomically replace just this row.
+            if let size = try? dest.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+               size == data.count, files.contents(atPath: dest.path) == data { return }
             for other in index.rows.values where other.name != row.name && Self.coverPath(other.track.artworkUrl) == path {
                 if let existing = sidecar(other, kind), files.fileExists(atPath: existing.path),
                    (try? files.linkItem(at: existing, to: dest)) != nil { return }
             }
         }
-        guard value.utf8.count <= (kind == "artwork" ? 1_048_640 : 262_144) else { return }
-        try Data(value.utf8).write(to: dest, options: .atomic)
+        try data.write(to: dest, options: Self.writeOptions)
     }
     func peaks(_ id: String, file current: URL) -> [Float]? {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock(); defer { finishAccess() }
         guard let row = index.rows[id], file(row) == current, let dataURL = sidecar(row, "peaks"),
               let data = try? Data(contentsOf: dataURL), data.count <= 4096,
               let values = try? JSONDecoder().decode([Float].self, from: data), values.count == 112,
@@ -293,16 +372,16 @@ final class OfflineFiles {
         return values
     }
     func representation(_ id: String, file current: URL) -> Row? {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock(); defer { finishAccess() }
         guard let row = index.rows[id], file(row) == current else { return nil }
         return row
     }
     func playable(_ id: String) -> URL? {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock(); defer { finishAccess() }
         return playable(id, touch: true)
     }
     func source(_ id: String, touch: Bool = false) -> PlaybackSource {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock(); defer { finishAccess() }
         if let url = playable(id, touch: touch) { return .saved(url) }
         return index.options.offlineOnly ? .unavailable : .network
     }
@@ -359,7 +438,7 @@ final class OfflineFiles {
         guard pins.allSatisfy({ $0.valid }), Set(pins.map(\.key)).count == pins.count else {
             throw Failure("Choose valid offline collections.")
         }
-        lock.lock(); defer { lock.unlock() }
+        lock.lock(); defer { finishAccess() }
         let connectionChanged = options.offlineOnly != index.options.offlineOnly || options.unmeteredOnly != index.options.unmeteredOnly
         var next = index
         if (index.options.autoCache && !options.autoCache) || options.readAheadWifi != index.options.readAheadWifi ||
@@ -381,7 +460,7 @@ final class OfflineFiles {
         if connectionChanged { transferRevision += 1 }
     }
     func remove(_ ids: [String]) throws {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock(); defer { finishAccess() }
         var next = index
         let removed = Set(ids)
         next.manual?.jobs.removeAll { removed.contains($0.track.id) }
@@ -389,18 +468,18 @@ final class OfflineFiles {
         try commit(next)
     }
     func clearCache() throws {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock(); defer { finishAccess() }
         var next = index; next.cacheGeneration += 1
         prune(.cached, limit: 0, in: &next)
         try commit(next)
     }
     func cancelAutomatic() throws {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock(); defer { finishAccess() }
         var next = index; next.autoGeneration += 1
         try commit(next, notify: false)
     }
     func active(_ ticket: Ticket, bytes: Int64 = 0) -> Bool {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock(); defer { finishAccess() }
         guard bytes >= 0, bytes <= Self.maxAudioBytes, ticket.revision == (index.revisions[ticket.id] ?? 0), permitsTransfer(ticket) else { return false }
         switch ticket.origin {
         case .cached: return bytes <= Int64(index.options.cacheMiB) * Self.mib
@@ -423,7 +502,7 @@ final class OfflineFiles {
         }
     }
     func plan(_ source: String, ids: [String], keepExisting: Bool = false) throws -> [String] {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock(); defer { finishAccess() }
         if source == "off" { return [] }
         guard Self.enabledSource(source) else { throw Failure("Choose a valid automatic download source.") }
         guard source == index.options.autoDownload, !index.options.offlineOnly else { return [] }
@@ -444,14 +523,14 @@ final class OfflineFiles {
         }
     }
     func pinnedPlaylists() -> [[String: Any]] {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock(); defer { finishAccess() }
         return (index.memberships ?? [:]).values.filter { $0.kind == "playlist" }.map {
             ["id": $0.id, "name": $0.name, "ids": $0.ids]
         }
     }
 
     func planPins(expected: [Pin], source: String, members: [Membership]) throws -> [String] {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock(); defer { finishAccess() }
         guard !index.options.offlineOnly, expected == (index.options.offlinePins ?? []), !expected.isEmpty,
               source == index.options.autoDownload else { throw Failure("Offline collections changed. Update them again.") }
         var keys = Set(expected.map(\.key))
@@ -490,7 +569,7 @@ final class OfflineFiles {
         for (id, row) in index.rows where row.origin == .automatic && !wanted.contains(id) { remove(id, from: &next) }
     }
     func clearAutomaticPlaylist(_ source: String) throws -> Options {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock(); defer { finishAccess() }
         guard Self.playlistSource(source), source == index.options.autoDownload else { throw Failure("The selected download playlist changed.") }
         var next = index
         next.autoGeneration += 1
@@ -518,7 +597,7 @@ final class OfflineFiles {
     }
     /// A stronger request can retain the exact same verified bytes offline.
     func begin(_ track: Track, origin: Origin, source: String? = nil) throws -> Ticket? {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock(); defer { finishAccess() }
         guard allowed(track.id, origin, source) else { return nil }
         if var row = index.rows[track.id], file(row) != nil {
             if origin == .cached || (origin == .automatic && row.origin != .cached) { return nil }
@@ -539,7 +618,7 @@ final class OfflineFiles {
     }
     @discardableResult
     func install(_ temporary: URL, bytes: Int64, ext: String, track: Track, ticket: Ticket, mime: String? = nil) throws -> URL? {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock(); defer { finishAccess() }
         guard ticket.id == track.id, ticket.revision == (index.revisions[track.id] ?? 0) else { throw Failure("The offline copy was removed.") }
         guard permitsTransfer(ticket) else {
             if ticket.origin == .downloaded { throw Failure("Download stopped by offline settings.") }
@@ -553,7 +632,13 @@ final class OfflineFiles {
         let suffix = !ext.isEmpty && ext.count <= 8 && ext.allSatisfy({ $0.isLetter || $0.isNumber }) ? ext : "audio"
         guard hasDiskRoom(for: bytes) else { throw Failure("Insufficient space for this audio file.") }
         let dest = folder.appendingPathComponent(UUID().uuidString + "." + suffix)
-        do { try files.copyItem(at: temporary, to: dest) }
+        do {
+            try files.copyItem(at: temporary, to: dest)
+            #if os(iOS)
+            try files.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication,
+                                     .posixPermissions: 0o600], ofItemAtPath: dest.path)
+            #endif
+        }
         catch { try? files.removeItem(at: dest); throw error }
         var next = index
         next.rows[track.id] = Row(track: track, origin: ticket.origin, name: dest.lastPathComponent, bytes: bytes, used: Self.now(), mime: mime)

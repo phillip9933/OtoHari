@@ -2,7 +2,7 @@ import { Capacitor } from '@capacitor/core';
 import { playbackAddresses, type PlayerAccess, type PlayerTrack } from '../player';
 import { queueSizeCheck } from '../catalog/libraryQueue';
 import type { LibraryContinuation } from './libraryWindow';
-import { nativePlayer } from './native';
+import { nativePlayer, withSmartQueueStage } from './native';
 
 const pageSize = 100;
 type Batch = {
@@ -41,30 +41,32 @@ export async function stageNamedQueue(
 	});
 	const snapshot = crypto.randomUUID(),
 		total = tracks.length;
-	const encode = new TextEncoder();
-	for (let start = 0; start < total; start += pageSize) {
-		signal.throwIfAborted();
-		const page = playbackAddresses(source.slice(start, start + pageSize), access);
-		if (encode.encode(JSON.stringify(page)).length > 512 * 1024)
-			throw Error('The track details exceed the saved queue page size.');
-		await nativePlayer.storeSmartPage({ ...access, snapshot, start, total, tracks: page });
-	}
-	signal.throwIfAborted();
-	const start = Math.max(0, index - 25),
-		loaded = Math.min(total, index + 26);
-	const window = tracks.slice(start, loaded);
-	window.forEach(queueSizeCheck(access.serverUrl));
-	return {
-		tracks: window,
-		index: index - start,
-		continuation: {
-			smartSnapshot: snapshot,
-			smartOrder: order ? pack(order) : undefined,
-			smartShuffled: !!order,
-			filters: {},
-			loaded,
-			total,
-			after: loaded < total ? String(loaded) : null
+	return withSmartQueueStage(access, snapshot, async () => {
+		const encode = new TextEncoder();
+		for (let start = 0; start < total; start += pageSize) {
+			signal.throwIfAborted();
+			const page = playbackAddresses(source.slice(start, start + pageSize), access);
+			if (encode.encode(JSON.stringify(page)).length > 512 * 1024)
+				throw Error('The track details exceed the saved queue page size.');
+			await nativePlayer.storeSmartPage({ ...access, snapshot, start, total, tracks: page });
 		}
-	};
+		signal.throwIfAborted();
+		const start = Math.max(0, index - 25),
+			loaded = Math.min(total, index + 26);
+		const window = tracks.slice(start, loaded);
+		window.forEach(queueSizeCheck(access.serverUrl));
+		return {
+			tracks: window,
+			index: index - start,
+			continuation: {
+				smartSnapshot: snapshot,
+				smartOrder: order ? pack(order) : undefined,
+				smartShuffled: !!order,
+				filters: {},
+				loaded,
+				total,
+				after: loaded < total ? String(loaded) : null
+			}
+		};
+	});
 }

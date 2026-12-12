@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 /// AVFoundation asks for byte ranges while seeking. Stream those bytes from DN
 /// through an ephemeral session so credentials never enter a media URL or cookie jar.
 final class LibraryStream: NSObject, AVAssetResourceLoaderDelegate, URLSessionDataDelegate {
-    private let token: String
+    private var token: String
     private let url: URL
     private var pending: [Int: AVAssetResourceLoadingRequest] = [:]
     private var tasks: [ObjectIdentifier: URLSessionDataTask] = [:]
@@ -41,9 +41,17 @@ final class LibraryStream: NSObject, AVAssetResourceLoaderDelegate, URLSessionDa
             conversion = ConvertedTrack(original: url, converted: converted, token: token, capture: capture, received: { [weak self] mime, kind in
                 DispatchQueue.main.async { self?.openedMIME = mime; self?.deliveryKind = kind }
             }, direct: { [weak self] url, loading in
-                _ = self?.loadDirect(loading, from: url)
+                if self?.loadDirect(loading, from: url) != true && !loading.isCancelled {
+                    loading.finishLoading(with: URLError(.cancelled))
+                }
             }, error: { [weak self] message, cause in self?.errorMessage = message; self?.failure = cause })
         }
+    }
+
+    // Existing responses may finish. Future range reads use the new session.
+    func refreshToken(_ value: String) {
+        token = value
+        conversion?.refreshToken(value)
     }
 
     func close() {
@@ -53,8 +61,12 @@ final class LibraryStream: NSObject, AVAssetResourceLoaderDelegate, URLSessionDa
         conversion = nil
         session?.invalidateAndCancel()
         session = nil
+        let outstanding = Array(pending.values)
         pending.removeAll()
         tasks.removeAll()
+        for loading in outstanding where !loading.isCancelled {
+            loading.finishLoading(with: URLError(.cancelled))
+        }
     }
 
     func resourceLoader(_ resourceLoader: AVAssetResourceLoader,

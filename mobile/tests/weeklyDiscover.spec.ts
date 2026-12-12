@@ -27,7 +27,7 @@ test('weekly previews and Dig further keep their query parameters on an older We
 	await page.route(clipUrl, async route => {
 		clipReads++;
 		expect(route.request().headers().authorization).toBeUndefined();
-		await route.fulfill({contentType: 'audio/wav', body: silentWav(1)});
+		await route.fulfill({contentType: 'audio/wav', headers: { 'access-control-allow-origin': '*' }, body: silentWav(1)});
 	});
 	await page.addInitScript((server) => {
 		Reflect.deleteProperty(URLSearchParams.prototype, 'size');
@@ -162,7 +162,7 @@ test('weekly previews and Dig further keep their query parameters on an older We
 	await expect(preview).toHaveText('Preview');
 	await expect(preview.locator('svg.lucide-headphones')).toBeVisible();
 	await preview.click();
-	await expect(june.getByLabel('Album sample')).toHaveAttribute('src', clipUrl);
+	await expect(june.getByLabel('Album sample')).toHaveAttribute('src', /^blob:/);
 	await expect.poll(() => clipReads).toBeGreaterThan(0);
 	await page.getByLabel('Actions · June rain').click();
 	await page.getByRole('button', { name: 'Save for later' }).click();

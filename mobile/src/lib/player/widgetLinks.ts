@@ -12,6 +12,10 @@ export function widgetLinks(account: () => Session | null | undefined, showPlaye
 		if (!current?.userId || !pending || stopped) return;
 		const url = pending;
 		pending = '';
+		// The widget build registers the installed bundle ID plus ".widgets".
+		// The native handler also verifies the account and current queue occurrence.
+		const { id } = await App.getInfo();
+		if (stopped || account() !== current || !url.startsWith(id + '.widgets://player/')) return;
 		const result = await nativePlayer.widgetAction({
 			url,
 			serverUrl: current.serverUrl,
@@ -20,7 +24,7 @@ export function widgetLinks(account: () => Session | null | undefined, showPlaye
 		if (!stopped && result.opened && account() === current) showPlayer();
 	}
 	function receive(url?: string) {
-		if (!url || stopped || !/^[a-z0-9.-]+\.widgets:\/\/player\//i.test(url)) return;
+		if (!url || stopped || !url.includes('.widgets://player/')) return;
 		pending = url;
 		void consume().catch(() => {});
 	}

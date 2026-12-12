@@ -13,12 +13,17 @@ test('Library opens its five categories, shows a true count and switches between
 		if (p === '/auth/providers') return send({ local: true, oidc: false });
 		if (p === '/auth/login') return send({ token: 'fixture' });
 		if (p === '/me') return send({ id: 'member', display_name: 'Listener', role: 'user' });
-		if (p === '/library/artists')
+		if (p === '/library/artists') {
+			const scope = new URL(route.request().url()).searchParams.get('scope');
+			const lead = { id: 'a', name: 'North Shore', album_count: 2 };
+			const guest = { id: 'guest', name: 'Guest Artist', album_count: 0, appearance_album_count: 1 };
+			if (scope === 'contributors') return send({ items: [guest], total: 1, next: null });
 			return send({
-				items: [{ id: 'a', name: 'North Shore', album_count: 2 }],
+				items: scope === 'album_artists' ? [lead] : [lead, guest],
 				total: 143,
 				next: 'cursor'
 			});
+		}
 		if (p.includes('/artwork')) return route.fulfill({ status: 404 });
 		if (await emptyBoardRead(route)) return;
 		throw Error(p);
@@ -45,7 +50,21 @@ test('Library opens its five categories, shows a true count and switches between
 	await expect(banner.getByRole('heading', { name: 'Artists', exact: true })).toBeVisible();
 	await expect(banner.getByRole('button', { name: 'Settings', exact: true })).toBeVisible();
 	await expect(b('North Shore')).toBeVisible();
+	await expect(b('Guest Artist')).toHaveCount(0);
 	await page.screenshot({ path: test.info().outputPath('library-artists.png') });
+	await b('Collection filters').click();
+	await expect(b('Album Artists')).toHaveAttribute('aria-pressed', 'true');
+	await b('Contributors').click();
+	await expect(b('Guest Artist')).toBeVisible();
+	await b('Switch to list view').click();
+	await expect(b('Guest Artist')).toContainText('1 appearance');
+	await b('Switch to grid view').click();
+	await expect(b('North Shore')).toHaveCount(0);
+	await b('Collection filters').click();
+	await expect(b('Collection filters')).toHaveAccessibleDescription('Contributors');
+	await b('Clear filters').click();
+	await expect(b('North Shore')).toBeVisible();
+	await expect(b('Guest Artist')).toHaveCount(0);
 	await b('Collection filters').click();
 	await page.getByRole('switch', { name: 'Favorites only' }).check();
 	await b('Collection filters').click();
@@ -432,8 +451,10 @@ test('offline categories retain their groups, playlist membership and classified
 				const track = {
 					id: t.id,
 					title: t.title,
-					artist: t.artist_name,
-					artistId: t.artist_id,
+					artist: i === 1 ? 'Guest Artist' : t.artist_name,
+					artistId: i === 1 ? 'guest' : t.artist_id,
+					albumArtist: t.artist_name,
+					albumArtistId: t.artist_id,
 					album: t.album_title,
 					albumId: t.album_id,
 					genre: t.genre,
@@ -510,6 +531,14 @@ test('offline categories retain their groups, playlist membership and classified
 	await b('In rotation').click();
 	await expect(names).toHaveText(['Night Passage', 'Arrival', 'Night Passage']);
 	await b('Back to Playlists').click();
+	await b('Back to Library').click();
+	await b('Browse Artists').click();
+	await expect(b('North Shore')).toBeVisible();
+	await expect(b('Guest Artist')).toHaveCount(0);
+	await b('Collection filters').click();
+	await b('Contributors').click();
+	await expect(b('Guest Artist')).toBeVisible();
+	await expect(b('North Shore')).toHaveCount(0);
 	await b('Back to Library').click();
 	await b('Browse Genres').click();
 	await expect(b('Jazz')).toBeVisible();

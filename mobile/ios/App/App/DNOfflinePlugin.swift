@@ -12,7 +12,7 @@ final class DeviceOffline {
     static let mediaChanged = Notification.Name("DNOfflineMediaChanged")
     static let historyChanged = Notification.Name("DNOfflineHistoryChanged")
     static let connectionChanged = Notification.Name("DNOfflineConnectionChanged")
-    private let guardLock = NSLock(), monitor = NWPathMonitor()
+    private let guardLock = NSLock(), historyLock = NSLock(), monitor = NWPathMonitor()
     private var stores = [String: OfflineFiles]()
     private var journals = [String: OfflineListenJournal]()
     private init() {
@@ -51,7 +51,7 @@ final class DeviceOffline {
     }
     func history(_ address: String?, _ user: String?) throws -> OfflineListenJournal {
         let (_, folder) = try Self.directory("DNListenHistory", address: address, user: user)
-        guardLock.lock(); defer { guardLock.unlock() }
+        historyLock.lock(); defer { historyLock.unlock() }
         if let journal = journals[folder.lastPathComponent] { return journal }
         let journal = try OfflineListenJournal(folder: folder, changed: {
             DispatchQueue.main.async { NotificationCenter.default.post(name: Self.historyChanged, object: nil) }
@@ -64,10 +64,10 @@ final class DeviceOffline {
               let folders = try? FileManager.default.contentsOfDirectory(at: support.appendingPathComponent("DNListenHistory"),
                   includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else { return }
         for folder in folders where folder.lastPathComponent.count == 64 && folder.lastPathComponent.allSatisfy(\.isHexDigit) {
-            guardLock.lock()
+            historyLock.lock()
             if let journal = journals[folder.lastPathComponent] { _ = try? journal.status() }
             else { _ = try? OfflineListenJournal(folder: folder) }
-            guardLock.unlock()
+            historyLock.unlock()
         }
     }
     var networkName: String { PlaybackNetwork(monitor.currentPath).rawValue }
@@ -84,7 +84,7 @@ final class DeviceOffline {
     func cacheUpcoming(server: String, user: String?, token: String, tracks: [[String: Any]],
                        network: PlaybackNetwork, profile: StreamProfile) {
         aheadQueue.async {
-            guard let user, !token.isEmpty, !tracks.isEmpty,
+            guard let user, OfflineFiles.validToken(token), !tracks.isEmpty,
                   let (base, store) = try? self.account(server, user) else {
                 self.aheadKey = nil; self.aheadRevision = UUID(); self.aheadTransfer?.cancel(); self.aheadTransfer = nil; return
             }
@@ -168,8 +168,32 @@ private final class OfflineTransfer: NSObject, URLSessionDownloadDelegate, @unch
     private let lock = NSLock()
     private var task: URLSessionDownloadTask?, cancelled = false
     private var rawRetry: URLRequest?
+    private var delayed: DispatchWorkItem?
     func cancel() {
-        lock.lock(); cancelled = true; task?.cancel(); lock.unlock()
+        lock.lock()
+        cancelled = true
+        let waiting = delayed
+        delayed = nil
+        let active = task
+        lock.unlock()
+        active?.cancel()
+        waiting?.cancel()
+        if waiting != nil { done(URLError(.cancelled)) }
+    }
+    private func finishAfterPacing(_ wait: TimeInterval) {
+        lock.lock()
+        guard !cancelled else { lock.unlock(); done(URLError(.cancelled)); return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            let finish = self.delayed != nil
+            self.delayed = nil
+            self.lock.unlock()
+            if finish { self.done(nil) }
+        }
+        delayed = work
+        lock.unlock()
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + wait, execute: work)
     }
     func start(_ url: URL, _ token: String, profile: StreamProfile) {
         guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
@@ -217,8 +241,8 @@ private final class OfflineTransfer: NSObject, URLSessionDownloadDelegate, @unch
         let wait = pace.wait(bytes: received, elapsed: ProcessInfo.processInfo.systemUptime - started)
         if wait > 0.05 && downloadTask.state == .running {
             downloadTask.suspend()
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + wait) {
-                if downloadTask.state == .suspended { downloadTask.resume() }
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + wait) { [weak downloadTask] in
+                if downloadTask?.state == .suspended { downloadTask?.resume() }
             }
         }
     }
@@ -258,14 +282,9 @@ private final class OfflineTransfer: NSObject, URLSessionDownloadDelegate, @unch
         let fallback: Error? = installed ? nil : OfflineFiles.Failure("The audio download was incomplete.")
         let issue = failure ?? error ?? fallback
         let wait = issue == nil ? pace.wait(bytes: received, elapsed: ProcessInfo.processInfo.systemUptime - started) : 0
-        if wait > 0.05 { DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + wait) { self.done(nil) } }
+        if wait > 0.05 { finishAfterPacing(wait) }
         else { done(issue) }
     }
-}
-
-private final class DownloadRedirects: NSObject, URLSessionTaskDelegate {
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
 }
 
 private enum DownloadExtras {
@@ -279,8 +298,6 @@ private enum DownloadExtras {
         config.timeoutIntervalForRequest = 10; config.timeoutIntervalForResource = 20
         let allow = !store.options().unmeteredOnly
         config.allowsCellularAccess = allow; config.allowsConstrainedNetworkAccess = allow; config.allowsExpensiveNetworkAccess = allow
-        let session = URLSession(configuration: config, delegate: DownloadRedirects(), delegateQueue: nil)
-        defer { session.invalidateAndCancel() }
         for kind in ["artwork", "lyrics"] {
             guard enabled() else { return }
             let url: URL, limit: Int
@@ -300,19 +317,15 @@ private enum DownloadExtras {
             var request = URLRequest(url: url)
             request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
             do {
-                let (bytes, response) = try await session.bytes(for: request)
-                guard let http = response as? HTTPURLResponse, enabled() else { return }
-                if kind == "lyrics" && http.statusCode == 404 {
+                guard let reply = await DNReadTransfer.companion(request, configuration: config,
+                        kind: kind == "artwork" ? .artwork : .json, budget: limit, allowed: enabled) else { continue }
+                guard enabled() else { return }
+                if kind == "lyrics" && reply.status == 404 {
                     try store.retainCompanion(kind, value: "null", for: row); continue
                 }
-                guard http.statusCode == 200, http.expectedContentLength <= limit, let mime = http.mimeType?.lowercased(),
+                let mime = reply.mime
+                guard reply.status == 200, let data = reply.data, !data.isEmpty,
                       kind == "artwork" ? ["image/jpeg", "image/png", "image/webp", "image/avif"].contains(mime) : mime == "application/json" else { continue }
-                var data = Data()
-                for try await byte in bytes {
-                    if data.count >= limit || (data.count.isMultiple(of: 16384) && !enabled()) { break }
-                    data.append(byte)
-                }
-                guard enabled(), !data.isEmpty, data.count < limit else { continue }
                 let value: String
                 if kind == "artwork" {
                     guard let source = CGImageSourceCreateWithData(data as CFData, nil),
@@ -366,9 +379,15 @@ public final class DNOfflinePlugin: CAPPlugin, CAPBridgedPlugin, NotificationHan
             self?.worker.async { [weak self] in self?.advanceManual(); self?.notifyManual() }
         })
         lifecycle.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.worker.async { [weak self] in
-                guard let self, self.activeJob != nil else { return }
-                DispatchQueue.main.async { self.beginFinishingTime() }
+            // Acquire time before returning to UIKit, even when the worker is busy.
+            guard let self else { return }
+            self.beginFinishingTime()
+            let task = self.finishingTime
+            self.worker.async {
+                guard self.activeJob == nil else { return }
+                DispatchQueue.main.async {
+                    if self.finishingTime == task { self.endFinishingTime() }
+                }
             }
         })
         lifecycle.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -440,7 +459,7 @@ public final class DNOfflinePlugin: CAPPlugin, CAPBridgedPlugin, NotificationHan
     @objc func applyMetadata(_ call: CAPPluginCall) {
         worker.async {
             do {
-                guard let token = call.getString("token"), !token.isEmpty,
+                guard let token = call.getString("token"), OfflineFiles.validToken(token),
                       let batch = call.getArray("updates", [String: Any].self), batch.count <= 100 else { throw OfflineFiles.Failure("Invalid metadata batch.") }
                 let (base, store) = try DeviceOffline.shared.account(call.getString("serverUrl"), call.getString("userId"))
                 guard let refreshID = call.getString("transferId").flatMap(UUID.init(uuidString:)), self.extras[refreshID] == nil else {
@@ -539,7 +558,7 @@ public final class DNOfflinePlugin: CAPPlugin, CAPBridgedPlugin, NotificationHan
         do {
             guard transfers[id] == nil, extras[id] == nil else { throw OfflineFiles.Failure("Download already in progress.") }
             @Sendable func finish() {
-                guard !token.isEmpty, let row = store.preparation(track.id), DeviceOffline.shared.permitted(store.options()) else {
+                guard OfflineFiles.validToken(token), let row = store.preparation(track.id), DeviceOffline.shared.permitted(store.options()) else {
                     done(nil); return
                 }
                 let task = Task {
@@ -549,7 +568,7 @@ public final class DNOfflinePlugin: CAPPlugin, CAPBridgedPlugin, NotificationHan
                 self.extras[id] = (store, task)
             }
             guard let ticket = try store.begin(track, origin: source == nil ? .downloaded : .automatic, source: source) else { finish(); return }
-            guard !token.isEmpty else { throw OfflineFiles.Failure("Reconnect to download this song.") }
+            guard OfflineFiles.validToken(token) else { throw OfflineFiles.Failure("Reconnect to download this song.") }
             let options = store.options()
             guard !options.offlineOnly, DeviceOffline.shared.permitted(options) else { throw OfflineFiles.Failure("Connect to a permitted network or change Offline settings.") }
             let profile = StreamProfile(options.downloadQuality.map { ["format": $0.format, "rate": $0.rate] as [String: Any] })
@@ -643,7 +662,7 @@ public final class DNOfflinePlugin: CAPPlugin, CAPBridgedPlugin, NotificationHan
     }
     private func setOwner(_ call: CAPPluginCall) throws -> ManualOwner {
         guard let server = call.getString("serverUrl"), let user = call.getString("userId"),
-              let token = call.getString("token"), !token.isEmpty else { throw OfflineFiles.Failure("Reconnect to resume downloads.") }
+              let token = call.getString("token"), OfflineFiles.validToken(token) else { throw OfflineFiles.Failure("Reconnect to resume downloads.") }
         let (base, store) = try DeviceOffline.shared.account(server, user)
         if manualOwner?.store !== store || manualOwner?.token != token {
             if let activeJob { cancel(activeJob.id); self.activeJob = nil }
@@ -667,7 +686,8 @@ public final class DNOfflinePlugin: CAPPlugin, CAPBridgedPlugin, NotificationHan
                 self.activeJob = nil
                 if error == nil || (DeviceOffline.shared.permitted(owner.store.options()) && !owner.store.options().offlineOnly) {
                     do {
-                        try owner.store.finishManual(job.track.id, failure: error == nil ? nil : "DN could not save this song. Reconnect and retry.")
+                        let failure = error.map { ($0 as? OfflineFiles.Failure)?.message ?? "DN could not save this song. Reconnect and retry." }
+                        try owner.store.finishManual(job.track.id, failure: failure)
                         self.notifyDownloadCompletion(owner.store)
                     }
                     catch { self.notifyManual(); return }

@@ -17,6 +17,7 @@
 	import { sectionTitle, type PlayerLayoutTarget, type Section } from '../boards/layout';
 	import PlayerView from '../PlayerView.svelte';
 	import PlayerItemPicker from './PlayerItemPicker.svelte';
+	import { deckKey } from './buttonStyle';
 	import PlayerCellAppearance from './PlayerCellAppearance.svelte';
 	import PlayerLayoutPresets from './PlayerLayoutPresets.svelte';
 
@@ -706,7 +707,11 @@
 			{:else if panel === 'pick'}
 				<PlayerItemPicker {items} {choose} hasSpace={!!space} />
 			{:else if field}
-				<PlayerCellAppearance {field} change={modify} />
+				<PlayerCellAppearance
+					{field}
+					defaultKey={deckKey(items.find((item) => item.id === 'player-artwork'), field.id)}
+					change={modify}
+				/>
 				<details>
 					<summary>{uiText('Grid placement')}<small>{field.grid.w} × {field.grid.h}</small></summary
 					>

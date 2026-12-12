@@ -16,7 +16,7 @@ run offline OfflineFiles
 run library OfflineFiles LibraryContinuation PlayerQueueOrder SmartQueueFiles PlaybackArchive
 run loudness OfflineFiles LibraryContinuation PlayerLoudness
 run playback OfflineFiles LibraryContinuation PlayerQueueOrder SmartQueueFiles PlaybackArchive
-run history PlaybackHistory PlaybackReportSender OfflineListenJournal OfflineListenReplay
+run history OfflineFiles PlaybackHistory PlaybackReportSender OfflineListenJournal OfflineListenReplay
 run artwork OfflineFiles PlaybackArtwork
 run export PlaylistExports
 run share SharedSongInbox

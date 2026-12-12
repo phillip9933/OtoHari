@@ -2,8 +2,10 @@ import type { components } from '../../../../frontend/src/lib/api/v3/openapi';
 
 type Schema = components['schemas'];
 export type LibraryKind = 'albums' | 'artists' | 'songs';
+export type ArtistBrowseScope = Exclude<Schema['ArtistListScope'], 'all'>;
 export type LibraryFilter = {
 	kind: LibraryKind;
+	artistScope?: ArtistBrowseScope;
 	query: string;
 	favorites: boolean;
 	sort: string;
@@ -36,8 +38,12 @@ export const sorts = {
 export const isFilteredSection = (id: string) => /^library-filter-[a-z0-9-]{1,64}$/i.test(id);
 export function libraryFilter(value: Partial<LibraryFilter> = {}): LibraryFilter {
 	const kind = value.kind === 'artists' || value.kind === 'albums' ? value.kind : 'songs';
+	const { artistScope } = value;
 	return {
 		kind,
+		...(kind === 'artists' && (artistScope === 'album_artists' || artistScope === 'contributors')
+			? { artistScope }
+			: {}),
 		query: typeof value.query === 'string' ? value.query.trim().slice(0, 150) : '',
 		favorites: value.favorites === true,
 		sort: sorts[kind].some(([key]) => key === value.sort) ? value.sort! : sorts[kind][0][0],
@@ -81,7 +87,12 @@ export function filterFromFields(config: LibraryFilter, formats: string): Librar
 }
 
 export function filterSummary(filter: LibraryFilter) {
-	const kind = { songs: 'Songs', artists: 'Artists', albums: 'Albums' }[filter.kind];
+	const kind =
+		filter.kind === 'artists' && filter.artistScope
+			? filter.artistScope === 'contributors'
+				? 'Contributors'
+				: 'Album Artists'
+			: { songs: 'Songs', artists: 'Artists', albums: 'Albums' }[filter.kind];
 	return [
 		kind,
 		filter.query ? '“' + filter.query + '”' : null,

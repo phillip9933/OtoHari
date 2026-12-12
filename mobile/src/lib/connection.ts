@@ -1,5 +1,6 @@
-import { readSmallResponse } from './readSmallResponse';
-import { Capacitor, CapacitorHttp } from '@capacitor/core';
+import { safeApiPath } from './apiPath';
+import { isJsonType, readSmallResponse } from './readSmallResponse';
+import { Capacitor } from '@capacitor/core';
 import { combineSignals } from './abortSignals';
 import { SecureStorage, KeychainAccess } from '@aparajita/capacitor-secure-storage';
 
@@ -67,11 +68,7 @@ function connectionAddress(address: string, allowHttp: boolean) {
 
 export function apiAddress(server: string, path: string) {
 	const base = serverAddress(server);
-	if (
-		!path.startsWith('/api/v3/') ||
-		path.includes('\\') ||
-		/%(?:2e|2f|5c)/i.test(path.split('?')[0])
-	) {
+	if (!path.startsWith('/api/v3/') || !safeApiPath(path)) {
 		throw new Error('Invalid DroppedNeedle API address.');
 	}
 	const target = new URL(base + path);
@@ -157,57 +154,32 @@ async function request<T>(
 	const { session, method = 'GET', body, artwork, signal } = options;
 	signal?.throwIfAborted();
 	const url = apiAddress(server, path);
-	const headers: Record<string, string> = { Accept: artwork ? 'image/*' : 'application/json' };
-	if (session) headers.Authorization = 'Bearer ' + session.token;
-	if (body !== undefined) headers['Content-Type'] = 'application/json';
-	let status: number;
-	let data: unknown;
-	let contentType: string;
-	const nativeSearch =
-		method === 'GET' &&
-		signal &&
-		Capacitor.isNativePlatform() &&
-		/^\/api\/v3\/search(?:[/?]|$)/.test(path);
-	if (session && (artwork || nativeSearch)) {
-		const result = await overNetwork(
-			readSmallResponse(server, url, session.token, artwork ? 'artwork' : 'search', signal),
-			signal
-		);
-		status = result.status;
-		contentType = result.type;
-		data = result.data;
-		if (contentType === 'application/json' && typeof data === 'string') {
-			try {
-				data = JSON.parse(data);
-			} catch {
-				if (status >= 200 && status < 300) throw Error('Invalid JSON from DroppedNeedle.');
-			}
-		}
-	} else if (Capacitor.isNativePlatform()) {
-		const result = await overNetwork(
-			CapacitorHttp.request({
+	const {
+		status,
+		type: contentType,
+		data: raw
+	} = await overNetwork(
+		readSmallResponse(
+			server,
+			url,
+			session?.token ?? '',
+			artwork ? 'artwork' : path.startsWith('/api/v3/auth/') ? 'auth' : 'json',
+			signal,
+			{
 				method,
-				url,
-				headers,
-				data: body,
-				disableRedirects: true,
-				responseType: 'json',
-				connectTimeout: 10_000,
-				readTimeout: 30_000
-			}),
-			signal
-		);
-		signal?.throwIfAborted();
-		status = result.status;
-		data = result.data;
-		contentType =
-			Object.entries(result.headers).find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? '';
-	} else {
-		const response = await webRequest(url, method, headers, body, signal);
-		status = response.status;
-		contentType = response.headers.get('content-type') ?? '';
-		if (contentType.includes('json')) {
-			data = await response.json();
+				...(body === undefined
+					? {}
+					: { body: JSON.stringify(body), contentType: 'application/json' })
+			}
+		),
+		signal
+	);
+	let data: unknown = raw;
+	if (isJsonType(contentType) && typeof raw === 'string') {
+		try {
+			data = JSON.parse(raw);
+		} catch {
+			if (status >= 200 && status < 300) throw Error('Invalid JSON from DroppedNeedle.');
 		}
 	}
 	if (status < 200 || status >= 300) {
@@ -233,7 +205,7 @@ async function request<T>(
 		}
 		return ('data:' + mime + ';base64,' + data) as T;
 	}
-	if (status !== 204 && !contentType.toLowerCase().includes('json')) {
+	if (status !== 204 && !isJsonType(contentType)) {
 		throw new Error('This address did not return a DroppedNeedle API response.');
 	}
 	return data as T;

@@ -45,6 +45,8 @@ function snapshot(state: PlayerState): TransferQueue {
 export function connectMobileDevice(session: Session) {
 	if (!session.userId) return;
 	let lastTracks: PlayerState['tracks'] | undefined,
+		lastWindow: PlayerState['libraryWindow'],
+		lastIndex = -1,
 		possible = false;
 	const read: DeviceAdapter['heartbeat'] = async (body, signal) => {
 		try {
@@ -69,8 +71,10 @@ export function connectMobileDevice(session: Session) {
 		status: () => {
 			const s = get(player),
 				current = s.tracks[s.index];
-			if (lastTracks !== s.tracks) {
+			if (lastTracks !== s.tracks || lastIndex !== s.index || lastWindow !== s.libraryWindow) {
 				lastTracks = s.tracks;
+				lastIndex = s.index;
+				lastWindow = s.libraryWindow;
 				try {
 					possible = transferableQueue(snapshot(s));
 				} catch {

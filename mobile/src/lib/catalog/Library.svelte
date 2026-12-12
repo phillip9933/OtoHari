@@ -287,7 +287,7 @@
 			} else if (kind === 'artists') {
 				const result = await getJson<Schema['ArtistPage']>(
 					session,
-					path('/api/v3/library/artists', {}, params)
+					path('/api/v3/library/artists', {}, { ...params, scope: fixedFilter?.artistScope })
 				);
 				if (version !== generation) return;
 				artists = [...artists, ...result.items.filter((a) => !artists.some((v) => v.id === a.id))];

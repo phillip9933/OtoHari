@@ -1,4 +1,4 @@
-// swiftc mobile/ios/App/App/{PlaybackHistory,PlaybackReportSender,OfflineListenJournal,OfflineListenReplay}.swift mobile/tests/ios/history/main.swift -o /tmp/dn-history-test
+// swiftc mobile/ios/App/App/{OfflineFiles,PlaybackHistory,PlaybackReportSender,OfflineListenJournal,OfflineListenReplay}.swift mobile/tests/ios/history/main.swift -o /tmp/dn-history-test
 import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
@@ -26,6 +26,27 @@ _ = history.observe(b, id: "song", position: 50_000, length: 100_000, playing: f
 _ = history.observe(b, id: "song", position: 50_000, length: 100_000, playing: true, now: 180_000)
 let end = history.finish(b, position: 100_000, length: 100_000, now: 230_000)
 precondition(end.count == 1 && end[0].ignoreScrobble == false)
+
+// A queue advance may arrive before the end notification, with no usable
+// clock on the detached item. DN checks position even when ignore_scrobble is false.
+func finishTrack(_ reason: PlaybackHistory.Finish, clock: Int64?, heard: Int64 = 36_000,
+                 route: PlaybackHistory.Route = .live) -> [PlaybackHistory.Event] {
+    var h = PlaybackHistory()
+    let key = UUID()
+    _ = h.observe(key, id: "outgoing", position: 0, length: 36_000, playing: true, now: 0, route: route)
+    _ = h.observe(key, id: "outgoing", position: 35_000, length: 36_000, playing: true, now: heard - 1000, heartbeat: true)
+    let result = h.finish(key, position: clock, length: 0, now: heard, reason: reason)
+    precondition(h.finish(key, position: nil, length: nil, now: heard + 1, reason: .ended).isEmpty)
+    return result
+}
+for clock: Int64? in [nil, 0, 36_000] {
+    let finished = finishTrack(.advanced, clock: clock)
+    precondition(finished.count == 1 && finished[0].position == 36_000 && finished[0].ignoreScrobble == false)
+}
+precondition(finishTrack(.ended, clock: nil)[0].position == 36_000)
+precondition(finishTrack(.stopped, clock: 0)[0].position == 0)
+precondition(finishTrack(.stopped, clock: 8000)[0].position == 8000)
+precondition(finishTrack(.advanced, clock: 0, heard: 3000)[0].ignoreScrobble == true)
 
 final class ReceivedRequests: @unchecked Sendable {
     private let lock = NSLock()
@@ -140,10 +161,24 @@ let owner = session(alice, token: "old-alice-token", mode: offlineMode)
 replay.authorize(owner)
 offlineMode.set(false)
 precondition(event(replay.route(owner, title: "Unknown path", artist: "", album: "")).isEmpty)
+var delayed = PlaybackHistory()
+let delayedID = UUID()
+func firstSample(_ now: Int64) -> [PlaybackHistory.Event] {
+    delayed.observe(delayedID, id: "delayed", position: now, length: 36_000, playing: true, now: now,
+                    route: replay.route(owner, title: "Delayed", artist: "", album: ""))
+}
+precondition(firstSample(0).isEmpty && delayed.occurrence == nil)
+replay.connection(true)
+precondition(firstSample(250).map(\.operation) == ["start"])
+precondition(firstSample(500).isEmpty)
+precondition(delayed.finish(delayedID, position: 0, length: nil, now: 36_000, reason: .advanced).first?.ignoreScrobble == false)
 offlineMode.set(true); replay.connection(false)
 let route = replay.route(owner, title: "Été", artist: "Fixture", album: "Night")
 precondition(event(route, position: 99_999, heard: 50_000).isEmpty)
 precondition(event(route, position: 50_000, heard: 99_999).isEmpty)
+precondition(finishTrack(.advanced, clock: 0, route: route).map(\.operation) == ["submit"])
+precondition(finishTrack(.advanced, clock: nil, heard: 2000, route: route).isEmpty)
+precondition(finishTrack(.stopped, clock: 0, route: route).isEmpty)
 let complete = event(route)
 precondition(complete.map(\.operation) == ["submit"])
 let liveEvents = event(.live, later: route)
@@ -329,3 +364,17 @@ with http.server.HTTPServer(("127.0.0.1", 0), Fixture) as host:
     precondition(OfflineListenPost.submit(unreachable, body, OfflineListenPermission { true }), "Connection refused before the body must be retryable.")
     print("Real loopback submissions delivered one body per play and handled rejection, authentication, redirect, a dropped reply and a refused connection.")
 }
+
+let damaged = root.appendingPathComponent("damaged-history")
+try FileManager.default.createDirectory(at: damaged, withIntermediateDirectories: true)
+let damagedBytes = Data("{broken".utf8)
+try damagedBytes.write(to: damaged.appendingPathComponent("listens.json"))
+let recovered = try OfflineListenJournal(folder: damaged)
+let recoveredStatus = try recovered.status()
+precondition(!recoveredStatus.enabled && recoveredStatus.pending == 0)
+let backup = try FileManager.default.contentsOfDirectory(at: damaged, includingPropertiesForKeys: nil)
+    .first { $0.lastPathComponent.hasPrefix(".recovery-") }!
+let preserved = try Data(contentsOf: backup.appendingPathComponent("listens.json"))
+precondition(preserved == damagedBytes)
+_ = try recovered.discard()
+precondition(!FileManager.default.fileExists(atPath: backup.path))

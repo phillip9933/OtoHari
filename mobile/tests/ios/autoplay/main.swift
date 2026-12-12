@@ -20,3 +20,15 @@ let result = try PlayerAutoplay.suggestions(data:data, base:base, excluding:trac
 precondition(result.count == 1 && result[0]["id"] as? String == "cover + 1")
 precondition(result[0]["streamUrl"] as? String == "https://music.invalid/prefix/api/v3/stream/local/cover%20%2B%201")
 print("Account radio seeds, exclusions and scoped playback URLs passed.")
+
+let domain = "test.autoplay." + UUID().uuidString
+let defaults = UserDefaults(suiteName: domain)!
+defer { defaults.removePersistentDomain(forName: domain) }
+defaults.set(true, forKey: "legacy")
+precondition(PlayerAutoplay.preference(defaults, key: "current", legacy: "legacy", enabled: nil))
+precondition(defaults.object(forKey: "legacy") == nil)
+precondition(!PlayerAutoplay.preference(defaults, key: "current", legacy: "legacy", enabled: false))
+defaults.set(true, forKey: "legacy")
+precondition(!PlayerAutoplay.preference(defaults, key: "current", legacy: "legacy", enabled: nil))
+precondition(defaults.object(forKey: "legacy") == nil)
+precondition(!PlayerAutoplay.preference(defaults, key: "other", legacy: "other-legacy", enabled: nil))

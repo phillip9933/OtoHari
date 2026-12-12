@@ -4,7 +4,7 @@ import FoundationNetworking
 #endif
 
 let server = "https://fixture.invalid/dn"
-let url = URL(string: server + "/api/v3/library/albums/a/cover?size=500")!
+let url = URL(string: server + "/api/v3/library/albums/a/artwork?size=500")!
 let file = FileManager.default.temporaryDirectory.appendingPathComponent("dn-artwork-" + UUID().uuidString)
 try Data([1, 2, 3]).write(to: file)
 defer { try? FileManager.default.removeItem(at: file) }
@@ -17,6 +17,8 @@ precondition(plan(true, URL(string: "https://elsewhere.invalid/cover")).remote =
 precondition(plan(true, URL(string: "https://fixture.invalid/other/api/v3/cover")).remote == nil)
 precondition(plan(true, URL(string: server + "/api/v3/../other")).remote == nil)
 precondition(plan(true, URL(string: server + "/api/v3/%2e%2e/other")).remote == nil)
+precondition(plan(true, URL(string: server + "/api/v3/me")).remote == nil)
+precondition(plan(true, URL(string: server + "/api/v3/covers/release-group/a?size=500")).remote != nil)
 precondition(plan(false, nil, url).saved == nil)
 precondition(plan(true) != PlaybackArtworkPlan(server: server, user: "other", occurrence: occurrence, remote: url, saved: file, online: true))
 precondition(plan(true) != PlaybackArtworkPlan(server: server, user: "listener", occurrence: UUID(), remote: url, saved: file, online: true))
