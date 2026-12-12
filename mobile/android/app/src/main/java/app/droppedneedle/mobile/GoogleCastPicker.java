@@ -94,6 +94,7 @@ final class GoogleCastPicker implements SessionManagerListener<CastSession> {
         CastDevice device = session.getCastDevice();
         if (expectedKey != null && (device == null || device.getDeviceId() == null
                 || !expectedKey.equals(NetworkRenderer.visibilityKey("cast", device.getDeviceId())))) {
+            if (sessions.getCurrentCastSession() == session) sessions.endCurrentSession(false);
             finish("The Cast selection changed. Select the device again.");
             return;
         }

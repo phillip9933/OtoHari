@@ -266,8 +266,9 @@ final class ManualDownloads {
             if (sinceRatings >= 100) {
                 enrich(run, owner, store, http);
                 sinceRatings = 0;
-                synchronized (this) { item = queue.next(run.owner); }
-                if (item == null || run.stopped) return false;
+                // The queue can change during the ratings request. Re-select under
+                // the lock and repeat the owner, file and network checks.
+                continue;
             }
             sinceRatings++;
             try {
@@ -338,7 +339,10 @@ final class ManualDownloads {
             Call.Factory http) throws Exception {
         long revision = store.itemRevision(item.id());
         StreamProfiles.Quality quality = store.downloadQuality();
-        currentTrack = ManualDownloadQueue.summary(item.track());
+        synchronized (this) {
+            if (run.stopped || active != run) return;
+            currentTrack = ManualDownloadQueue.summary(item.track());
+        }
         changed();
         try (Response response = DownloadRepresentation.open(store.original(item.id()), owner.token, quality.format, quality.rate, request -> {
             Call call = http.newCall(CloudflareAccess.attach(context, owner.server, request));

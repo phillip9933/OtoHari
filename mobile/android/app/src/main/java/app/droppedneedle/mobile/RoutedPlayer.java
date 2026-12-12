@@ -28,6 +28,7 @@ final class RoutedPlayer extends ForwardingSimpleBasePlayer {
     private final Sources sources;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService control = Executors.newSingleThreadExecutor();
+    private final ExecutorService volumeIo = Executors.newSingleThreadExecutor();
     private final Runnable poll = this::poll;
     private final Runnable idleTimeout = () -> disconnect(true, "The paused cast expired.");
     private final PowerManager.WakeLock networkPlayback;
@@ -334,7 +335,8 @@ final class RoutedPlayer extends ForwardingSimpleBasePlayer {
     }
 
     private void attachCastVolume(NetworkRenderer selected) {
-        castVolumeControl = selected.volumeControl();
+        castVolumeControl = selected instanceof DlnaRenderer sonos && sonos.hasPlaybackVolume()
+                ? new DlnaVolumeControl(sonos, main, volumeIo) : selected.volumeControl();
         if (castVolumeControl == null) return;
         castVolumeControl.watchVolume(() -> {
             if (device == selected) reportCastVolume();
@@ -381,7 +383,7 @@ final class RoutedPlayer extends ForwardingSimpleBasePlayer {
 
     private void setCastVolume(double requested) throws IOException {
         if (castVolumeControl == null || castVolume == null) return;
-        if (!Double.isFinite(requested)) throw new IOException("Invalid Cast volume.");
+        if (!Double.isFinite(requested)) throw new IOException("Invalid speaker volume.");
         double level = Math.max(0, Math.min(1, requested));
         if (Math.abs(castVolume.level() - level) < 0.0001) return;
         NetworkRenderer.Volume next = new NetworkRenderer.Volume(level, castVolume.muted());
@@ -513,6 +515,7 @@ final class RoutedPlayer extends ForwardingSimpleBasePlayer {
     @Override protected ListenableFuture<?> handleRelease() {
         disconnect(true, "");
         control.shutdown();
+        volumeIo.shutdown();
         return super.handleRelease();
     }
 }

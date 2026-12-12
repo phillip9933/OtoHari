@@ -2,6 +2,7 @@
 	import { readable } from 'svelte/store';
 	import { ListMusic } from '@lucide/svelte';
 	import type { Session } from '../connection';
+	import { smartArtwork } from './smartPlaylistArtwork';
 	import { playlistCoverOverride } from './playlistCoverOverrides';
 	import Cover from './Cover.svelte';
 
@@ -18,13 +19,15 @@
 	} = $props();
 	const empty = readable<string | undefined>();
 	const override = $derived(id.startsWith('smart:') ? playlistCoverOverride(session, id) : empty);
-	const collage = $derived(covers.length > 1 && !$override);
+	const automatic = $derived(smartArtwork(session, id));
+	const images = $derived(covers.length ? covers : $automatic);
+	const collage = $derived(images.length > 1 && !$override);
 </script>
 
 <span class="playlist-cover" class:collage aria-hidden="true">
 	{#if $override}<img src={$override} alt="" />
-	{:else if covers.length}
-		{#each collage ? Array.from({ length: 4 }, (_, i) => covers[i % covers.length]) : covers as art, i (i)}
+	{:else if images.length}
+		{#each collage ? Array.from({ length: 4 }, (_, i) => images[i % images.length]) : images as art, i (i)}
 			<Cover {session} {cacheOnly} path={art} seed={art} />
 		{/each}
 	{:else}<ListMusic strokeWidth={1.3} size="48%" />{/if}

@@ -21,6 +21,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -28,6 +29,11 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import okhttp3.OkHttpClient;
+import okhttp3.Protocol;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
@@ -118,16 +124,79 @@ public final class ConversionPlaybackTest {
     public void opusReopensAtBothRequestedTimesAndDecodesAtAbsolutePosition() throws Exception {
         seek("opus");
     }
+    @Test
+    public void missingQueueDurationStillAllowsSeekingConvertedFlac() throws Exception {
+        seek("mp3", "flac");
+        seek("opus", "flac");
+    }
+    @Test
+    public void missingFormatUsesTheExactLibraryTrackAmongDuplicateTitles() throws Exception {
+        seek("mp3", "");
+    }
+    @Test
+    public void deniedRangeAndUnrelatedCatalogEntryLeaveAudioAlone() throws Exception {
+        PlaybackAccess owner = new PlaybackAccess(context, ADDRESS, "fixture", null);
+        owner.metadata.put("track", new JSONObject().put("format", "flac").put("title", "Same title"));
+        List<Request> requests = new CopyOnWriteArrayList<>();
+        OkHttpClient http = new OkHttpClient.Builder().addInterceptor(chain -> {
+            Request request = chain.request();
+            requests.add(request);
+            boolean range = request.header("Range") != null;
+            return new Response.Builder().request(request).protocol(Protocol.HTTP_1_1).message("fixture")
+                    .code(range ? 403 : 200).body(ResponseBody.create(null,
+                            range ? "" : "{\"items\":[{\"id\":\"other\",\"duration_seconds\":42}]}")).build();
+        }).build();
+        ConversionSource.Timeline timeline = new ConversionSource.Timeline(C.TIME_UNSET);
+        byte[] bytes = sample("mp3");
+        OfflineDataSource source = new OfflineDataSource(owner,
+                () -> new Gateway("mp3", bytes, new CopyOnWriteArrayList<>(), false, false), timeline, null,
+                uri -> ConversionDuration.lookup(http, owner, uri));
+        for (int i = 0; i < 2; i++) {
+            try {
+                source.open(new DataSpec(Uri.parse(STREAM + "?format=mp3")));
+                assertTrue(source.read(new byte[42], 0, 42) > 0);
+                assertEquals(C.TIME_UNSET, timeline.getDurationUs());
+            } finally {
+                source.close();
+            }
+        }
+        assertEquals(2, requests.size());
+    }
     private void seek(String format) throws Exception {
+        seek(format, null);
+    }
+    private void seek(String format, String missingDurationFormat) throws Exception {
         byte[] bytes = sample(format);
         List<DataSpec> requests = new CopyOnWriteArrayList<>();
         CompletableFuture<Boolean> initial = new CompletableFuture<>();
         ExoPlayer[] holder = new ExoPlayer[1];
-        JSONObject track = new JSONObject().put("duration", 180);
+        JSONObject track = new JSONObject().put("title", "Same title").put("albumId", "release-group");
+        if (missingDurationFormat == null) track.put("duration", 180);
+        else track.put("format", missingDurationFormat);
+        PlaybackAccess owner = new PlaybackAccess(context, ADDRESS, "fixture", null);
+        owner.metadata.put("track", track);
+        StreamProfiles profiles = new StreamProfiles(context, ADDRESS, "conversion-test", () -> StreamProfiles.Path.WIFI);
+        JSONObject quality = new JSONObject().put("format", format).put("rate", 320);
+        profiles.set(quality, quality);
+        List<Request> lookups = new CopyOnWriteArrayList<>();
+        OkHttpClient http = new OkHttpClient.Builder().addInterceptor(chain -> {
+            Request request = chain.request();
+            lookups.add(request);
+            Response.Builder reply = new Response.Builder().request(request).protocol(Protocol.HTTP_1_1).message("OK");
+            if ("flac".equals(missingDurationFormat)) {
+                // FLAC STREAMINFO, 44.1 kHz stereo 16-bit, 180 seconds.
+                byte[] header = ByteBuffer.allocate(42).putInt(0x664c6143).putInt(34)
+                        .putLong(18, (44100L << 44) | (1L << 41) | (15L << 36) | (44100L * 180)).array();
+                return reply.code(206).body(ResponseBody.create(null, header)).build();
+            }
+            return reply.code(200).body(ResponseBody.create(null,
+                    "{\"items\":[{\"id\":\"other\",\"duration_seconds\":42},{\"id\":\"track\",\"duration_seconds\":180}]}")).build();
+        }).build();
         instrument.runOnMainSync(() -> {
             ConversionSource source = new ConversionSource(timeline
                     -> new OfflineDataSource(
-                            null, () -> new Gateway(format, bytes, requests, false, true), timeline));
+                            owner, () -> new Gateway(format, bytes, requests, false, true), timeline, profiles.track(),
+                            uri -> ConversionDuration.lookup(http, owner, uri)));
             ExoPlayer player = new ExoPlayer.Builder(context).setMediaSourceFactory(source).build();
             holder[0] = player;
             player.setVolume(0);
@@ -143,7 +212,7 @@ public final class ConversionPlaybackTest {
                 }
             });
             player.setMediaItem(new MediaItem.Builder()
-                            .setUri(STREAM + "?format=" + format + "&max_bitrate=128")
+                            .setUri(STREAM)
                             .setTag(track)
                             .build());
             player.prepare();
@@ -182,8 +251,24 @@ public final class ConversionPlaybackTest {
                         played);
                 instrument.runOnMainSync(() -> holder[0].pause());
             }
-            for (DataSpec s : requests)
+            for (DataSpec s : requests) {
                 assertEquals("The server receives a time seek at byte zero", 0, s.position);
+                assertEquals(format, s.uri.getQueryParameter("format"));
+                assertEquals("320", s.uri.getQueryParameter("max_bitrate"));
+            }
+            assertEquals(missingDurationFormat == null ? 0 : 1, lookups.size());
+            if (missingDurationFormat != null) {
+                Request lookup = lookups.get(0);
+                assertSame(owner, lookup.tag(PlaybackAccess.class));
+                if ("flac".equals(missingDurationFormat)) {
+                    assertEquals(STREAM + "?format=raw", lookup.url().toString());
+                    assertEquals("bytes=0-41", lookup.header("Range"));
+                } else {
+                    assertEquals("/dn/api/v3/library/tracks", lookup.url().encodedPath());
+                    assertEquals("Same title", lookup.url().queryParameter("q"));
+                    assertNull(lookup.url().queryParameter("album_id"));
+                }
+            }
         } finally {
             instrument.runOnMainSync(() -> holder[0].release());
         }

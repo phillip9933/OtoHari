@@ -81,7 +81,7 @@
 				>{uiText('Edit smart playlist')}</button
 			>{/if}
 		<HomePinButton {session} compact pin={browsePin(row, category)} ondone={onclose} />
-		{#if category === 'Playlists' && onpin && !row.dnSmart}<button onclick={onpin}
+		{#if category === 'Playlists' && onpin && (!offline || !row.dnSmart)}<button onclick={onpin}
 				>{tr('Add Android launcher shortcut', 'Androidのホーム画面にショートカットを追加')}</button
 			>{/if}
 	</div>

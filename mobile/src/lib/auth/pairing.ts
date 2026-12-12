@@ -71,13 +71,23 @@ function revokeToken(server: string, token: string) {
 	return signOut({ serverUrl: server, token, displayName: '' });
 }
 
-export async function cancelPairing() {
-	const pending = await change(async () => {
+// Only abandon an unfinished attempt. Successful handoff removes PENDING
+// inside ifCurrent and transfers ownership of the token to the saved session.
+async function replaceAttempt(next?: Pending, expectedState?: string) {
+	const result = await change(async () => {
 		const current = await readSecret<Pending>(PENDING);
-		await removeSecret(PENDING);
-		return current;
+		if (expectedState !== undefined && current?.state !== expectedState) return;
+		if (next) await writeSecret(PENDING, next);
+		else await removeSecret(PENDING);
+		return { current };
 	});
-	if (pending && 'token' in pending) await revokeToken(pending.server, pending.token);
+	const previous = result?.current;
+	if (previous && 'token' in previous) await revokeToken(previous.server, previous.token);
+	return !!result;
+}
+
+export async function cancelPairing() {
+	await replaceAttempt();
 }
 
 async function ifCurrent(state: string, edit: (pending: Pending) => Promise<void>) {
@@ -106,14 +116,12 @@ export async function startDeviceSignIn(address: string) {
 	const server = serverAddress(address);
 	await cancelPairing();
 	const grant = await requestDeviceGrant(server, await deviceName());
-	await change(() =>
-		writeSecret(PENDING, {
-			...grant,
-			server,
-			state: randomValue(),
-			started: Date.now()
-		} satisfies Pending)
-	);
+	await replaceAttempt({
+		...grant,
+		server,
+		state: randomValue(),
+		started: Date.now()
+	});
 }
 
 export async function openSignIn(address: string) {
@@ -132,18 +140,16 @@ export async function openSignIn(address: string) {
 		state,
 		name: await deviceName()
 	}).toString();
-	await change(() =>
-		writeSecret(PENDING, {
-			server,
-			state,
-			started: Date.now(),
-			verifier
-		} satisfies Pending)
-	);
+	await replaceAttempt({
+		server,
+		state,
+		started: Date.now(),
+		verifier
+	});
 	try {
 		await Browser.open({ url: url.href });
 	} catch (error) {
-		await ifCurrent(state, () => removeSecret(PENDING));
+		await replaceAttempt(undefined, state);
 		throw error;
 	}
 }
@@ -236,7 +242,7 @@ export function watchSignIn(
 		if (closed || !pending || verifying === pending.state) return;
 		if (!('verifier' in pending || 'token' in pending || 'deviceCode' in pending)) {
 			// Updates can still have an unfinished, pre-App Connect handoff.
-			await ifCurrent(pending.state, () => removeSecret(PENDING));
+			await replaceAttempt(undefined, pending.state);
 			return;
 		}
 		const device = 'deviceCode' in pending;
@@ -245,7 +251,7 @@ export function watchSignIn(
 		const savedCode = 'verifier' in pending ? pending.code : undefined;
 		if (!fresh(pending)) {
 			if (
-				(await ifCurrent(pending.state, () => removeSecret(PENDING))) &&
+				(await replaceAttempt(undefined, pending.state)) &&
 				!closed &&
 				(reply || savedCode || device || 'token' in pending)
 			)
@@ -321,10 +327,13 @@ export function watchSignIn(
 			const terminal =
 				error instanceof StartAgain ||
 				(error instanceof DnError && error.status === 401 && error.code === 'UNAUTHORIZED');
-			await ifCurrent(pending.state, async () => {
-				if (terminal) await removeSecret(PENDING);
-				if (!closed) failed(error, !terminal);
-			});
+			if (terminal) {
+				if ((await replaceAttempt(undefined, pending.state)) && !closed) failed(error, false);
+			} else {
+				await ifCurrent(pending.state, async () => {
+					if (!closed) failed(error, true);
+				});
+			}
 		} finally {
 			if (verifying === pending.state) verifying = undefined;
 		}

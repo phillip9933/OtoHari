@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { playBuild } from '../distribution';
 	import { Capacitor } from '@capacitor/core';
 	import {
@@ -72,6 +72,7 @@
 		onback,
 		onplayerlayoutclose,
 		onsignout,
+		preview = false,
 		initial = 'menu'
 	}: {
 		session: Session | null;
@@ -79,6 +80,7 @@
 		onback: () => void;
 		onplayerlayoutclose: () => void;
 		onsignout: () => Promise<void>;
+		preview?: boolean;
 		initial?: Page;
 	} = $props();
 	let page = $state<Page>('menu'),
@@ -208,6 +210,9 @@
 		void tick().then(reveal);
 		return stop;
 	});
+	export function atMenu() {
+		return page === 'menu';
+	}
 	export function goBack() {
 		if (page === 'menu') {
 			if (!returnQuery) return false;
@@ -241,7 +246,11 @@
 	}
 	onMount(() => {
 		if (initial !== 'menu') page = initial;
-		void readRole();
+	});
+	$effect(() => {
+		// A tentative swipe should not refresh account or updater state.
+		if (preview) return;
+		untrack(() => void readRole());
 		if (android && !playBuild) {
 			updateFeed = watchAndroidUpdates(
 				(state) => {

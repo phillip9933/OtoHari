@@ -1,3 +1,4 @@
+import { rememberSmartArtwork } from './smartPlaylistArtwork';
 import { forgetPlaylistCover } from './playlistCoverOverrides';
 import { accountId } from '../boards/layout';
 import { libraryFilter } from '../boards/filteredSections';
@@ -129,6 +130,7 @@ export async function writeSmartPlaylist(
 	else {
 		localStorage.removeItem(key);
 		await forgetPlaylistCover(session, 'smart:' + id);
+		rememberSmartArtwork(session, 'smart:' + id, []);
 	}
 	// During edits, keep observed per-track history and ratings for offline evaluation.
 	// Verified membership is reused only when the current rules, sort and limit still agree.

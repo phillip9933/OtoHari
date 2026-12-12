@@ -58,7 +58,7 @@ public class DNLauncherPlugin extends Plugin {
             try {
                 call.resolve(new JSObject().put("completed", new CarSmartPlaylists(getContext(), owner)
                         .replace(call.getArray("lists"))));
-            } catch (Exception error) { call.reject("Could not update car playlists.", error); }
+            } catch (Exception error) { call.reject("Could not update car playlists."); }
         });
     }
     @PluginMethod public void carPlaylistReady(PluginCall call) {
@@ -69,7 +69,7 @@ public class DNLauncherPlugin extends Plugin {
                 new CarSmartPlaylists(getContext(), owner).publish(call.getString("id"), call.getString("definition"),
                         call.getString("snapshot"), call.getInt("total", -1), call.getData().getLong("completedAt"));
                 call.resolve();
-            } catch (Exception error) { call.reject("Could not save car playlist.", error); }
+            } catch (Exception error) { call.reject("Could not save car playlist."); }
         });
     }
     @PluginMethod public void replaceHomePins(PluginCall call) {

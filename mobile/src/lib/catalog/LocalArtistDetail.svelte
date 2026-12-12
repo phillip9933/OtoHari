@@ -5,7 +5,12 @@
 		Partial<
 			Pick<
 				ArtistView,
-				'favorite' | 'artist_mbid' | 'album_count' | 'track_count' | 'disambiguation'
+				| 'favorite'
+				| 'artist_mbid'
+				| 'album_count'
+				| 'track_count'
+				| 'appearance_track_count'
+				| 'disambiguation'
 			>
 		>;
 </script>
@@ -26,6 +31,7 @@
 	import { ArrowLeft, Disc3, ListMusic, Play, Search, Shuffle } from '@lucide/svelte';
 	import { artistProfile } from './artistProfile.svelte';
 	import ArtistOverview from './ArtistOverview.svelte';
+	import ArtistAppearanceTracks from './ArtistAppearanceTracks.svelte';
 	import ArtistPersonalTracks from './ArtistPersonalTracks.svelte';
 	import PreviewItem from '../boards/PreviewItem.svelte';
 	let {
@@ -302,6 +308,14 @@
 					/>
 				{/if}
 			</SelectionHost>
+			{#if current.appearance_track_count !== 0}
+				<ArtistAppearanceTracks
+					{session}
+					artistId={artist.id}
+					active={active && view === 'overview'}
+					{onplay}
+				/>
+			{/if}
 		</section>
 		<div class="artist-section">
 			<ArtistPersonalTracks

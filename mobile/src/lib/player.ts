@@ -1,3 +1,4 @@
+import { safeApiPath } from './apiPath';
 import { Capacitor } from '@capacitor/core';
 import { writable } from 'svelte/store';
 import { streamAddress, streamProfiles, original, type Profiles } from './player/streaming';
@@ -7,6 +8,7 @@ import type { EqualizerBridge } from './player/equalizer';
 import { nativePlayer as native, withSmartQueueStage } from './player/native';
 import { tr } from './i18n';
 import { stageNamedQueue } from './player/stageNamedQueue';
+import { validateQueue } from './player/queuePlan';
 
 export interface PlayerTrack {
 	/** Original occurrence in a smart playback snapshot, independent of duplicate song IDs. */
@@ -307,6 +309,7 @@ async function editOccurrence(
 function mediaUrl(base: URL, address: string, prefix: string) {
 	const url = new URL(address.replace(/^\/(?!\/)/, ''), base);
 	if (
+		!safeApiPath(address) ||
 		url.origin !== base.origin ||
 		url.username ||
 		url.password ||
@@ -353,11 +356,10 @@ async function submitTracks(
 	name?: QueueName
 ) {
 	return withSmartQueueStage(continuation?.smartSnapshot, async () => {
-		window.dispatchEvent(new Event('dn-playback-intent'));
-		if (!Number.isInteger(index) || index < 0 || index >= tracks.length)
-			throw new Error('Choose a track to play.');
+		validateQueue({ ...access, tracks, index, placement, continuation, ...start });
 		const profiles = streamProfiles(access);
 		const queue = playbackAddresses(tracks, access);
+		window.dispatchEvent(new Event('dn-playback-intent'));
 		queueRevision++;
 		return update(() =>
 			backend.setQueue({
@@ -413,6 +415,7 @@ export const player = {
 		savedUpNext?: number[],
 		name?: QueueName
 	) => {
+		validateQueue({ ...access, tracks, index, savedOrder, savedUpNext, savedRepeat, positionSeconds });
 		const initial = queueRevision;
 		const batch = await stageNamedQueue(
 			access,
@@ -422,11 +425,13 @@ export const player = {
 			signal,
 			!!savedUpNext?.length
 		);
-		await withSmartQueueStage(batch.continuation?.smartSnapshot, async () => {
-			if (initial !== queueRevision)
+		// Check and submit in the same turn so a new queue can't slip between them.
+		if (initial !== queueRevision || signal.aborted) {
+			return withSmartQueueStage(batch.continuation?.smartSnapshot, async () => {
+				signal.throwIfAborted();
 				throw Error(tr('The queue changed during restore.', '復元中にキューが変更されました。'));
-			signal.throwIfAborted();
-		});
+			});
+		}
 		return submitTracks(batch.tracks, batch.index, access, undefined, batch.continuation, {
 			positionSeconds,
 			playing: false,

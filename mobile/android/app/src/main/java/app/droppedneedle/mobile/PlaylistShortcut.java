@@ -22,7 +22,9 @@ final class PlaylistShortcut {
     }
     static boolean valid(String id) {
         return id != null && id.length() <= 320 && (id.startsWith("playlist:") && id.length() > 9
-                || id.matches("smart:smart-[a-zA-Z0-9-]{1,64}")) && id.chars().noneMatch(Character::isISOControl);
+                || id.matches("smart:smart-[a-zA-Z0-9-]{1,64}")
+                || id.startsWith("dn-smart:") && id.length() > 9 && id.indexOf('/') == -1 && id.indexOf('\\') == -1)
+                && id.chars().noneMatch(Character::isISOControl);
     }
     static String account(HeadsetAccount owner) { return OfflineStore.digest(owner.server + "\n" + owner.userId); }
     static boolean pin(Context context, HeadsetAccount owner, String id, String name) throws JSONException {

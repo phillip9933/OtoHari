@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { uiText } from '../i18n';
 	import SampleTransport from './SampleTransport.svelte';
-	import { onDestroy, tick } from 'svelte';
+	import { tick } from 'svelte';
 	import { Headphones } from '@lucide/svelte';
 	import { readSmallResponse } from '../readSmallResponse';
 	import { apiAddress, type Session } from '../connection';
@@ -11,9 +11,24 @@
 		busy = $state(false),
 		error = $state(''),
 		audio = $state<HTMLAudioElement>();
-	const controller = new AbortController();
+	let controller = new AbortController();
+	$effect(() => {
+		// The same review row can be reused for another file or account.
+		void fileId;
+		void session.serverUrl;
+		void session.token;
+		controller = new AbortController();
+		busy = false;
+		src = error = '';
+		return () => {
+			controller.abort();
+			audio?.pause();
+			if (src) URL.revokeObjectURL(src);
+		};
+	});
 	async function listen() {
 		if (busy) return;
+		const { signal } = controller;
 		busy = true;
 		error = '';
 		try {
@@ -27,29 +42,24 @@
 					url,
 					session.token,
 					'preview',
-					controller.signal
+					signal
 				);
 				if (result.status !== 206 || !result.data)
 					throw Error('DN did not return a playable preview.');
 				const blob = new Blob([Uint8Array.from(atob(result.data), (c) => c.charCodeAt(0))], {
 					type: result.type
 				});
-				controller.signal.throwIfAborted();
+				signal.throwIfAborted();
 				src = URL.createObjectURL(blob);
 				await tick();
 			}
-			if (!controller.signal.aborted && !document.hidden) await audio?.play();
+			if (!signal.aborted && !document.hidden) await audio?.play();
 		} catch (e) {
-			if (!controller.signal.aborted) error = errorMessage(e);
+			if (!signal.aborted) error = errorMessage(e);
 		} finally {
-			busy = false;
+			if (!signal.aborted) busy = false;
 		}
 	}
-	onDestroy(() => {
-		controller.abort();
-		audio?.pause();
-		if (src) URL.revokeObjectURL(src);
-	});
 </script>
 
 {#if !src}<button

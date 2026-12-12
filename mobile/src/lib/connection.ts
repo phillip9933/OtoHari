@@ -1,3 +1,4 @@
+import { safeApiPath } from './apiPath';
 import { playBuild, serverAcquisitionRoute } from './distribution';
 import { isJsonType, readSmallResponse } from './readSmallResponse';
 import { Capacitor } from '@capacitor/core';
@@ -70,11 +71,7 @@ function connectionAddress(address: string, allowHttp: boolean) {
 
 export function apiAddress(server: string, path: string) {
 	const base = serverAddress(server);
-	if (
-		!path.startsWith('/api/v3/') ||
-		path.includes('\\') ||
-		/%(?:2e|2f|5c)/i.test(path.split('?')[0])
-	) {
+	if (!path.startsWith('/api/v3/') || !safeApiPath(path)) {
 		throw new Error('Invalid DroppedNeedle API address.');
 	}
 	const target = new URL(base + path);

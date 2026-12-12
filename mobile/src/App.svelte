@@ -6,9 +6,11 @@
 	import { App as NativeApp } from '@capacitor/app';
 	import { Menu } from '@lucide/svelte';
 	import Navigation from './lib/Navigation.svelte';
+	import { swipeSettings } from './lib/player/swipeTracks';
 	import {
 		cancelScreenMotion,
 		changeScreen,
+		motionDuration,
 		interfacePreferences,
 		libraryDestinations,
 		readStartScreen,
@@ -166,7 +168,54 @@
 	const peekingCatalog = $derived(surface !== 'base' && pull.includes('base'));
 	const baseVisible = $derived(surface === 'base' || peekingCatalog);
 	const layers = ['player', 'queue'] as const;
-	let settings = $state<{ goBack: () => boolean }>();
+	let settings = $state<Appearance>();
+	const settingsGesture = $derived.by(() => {
+		if (!session || loading || pull.route) return;
+		if (panel === 'catalog') return 'open';
+		if (panel === 'settings' && settingsOrigin === 'catalog' && settings?.atMenu()) return 'close';
+	});
+	type SettingsDirection = 'open' | 'close';
+	let slide = $state<{ direction: SettingsDirection; offset: number; top: number; settling: boolean }>();
+	function moveSettings(direction: SettingsDirection, offset: number) {
+		if (!slide) {
+			if (!motionDuration()) return;
+			cancelScreenMotion();
+			slide = { direction, offset, top: main.scrollTop, settling: false };
+			// The destination is a separate, clipped scroller until it takes over main.
+			if (direction === 'close') void tick().then(() => {
+				const preview = main?.querySelector<HTMLElement>('.incoming');
+				if (preview && slide?.direction === 'close') preview.scrollTop = catalogScroll;
+			});
+		} else if (!slide.settling) slide.offset = offset;
+	}
+	async function settleSettings(direction: SettingsDirection, commit: boolean) {
+		const drag = slide;
+		if (drag?.settling) return;
+		if (drag) {
+			drag.settling = true;
+			await tick();
+			const width = main.clientWidth;
+			const end = commit ? (direction === 'open' ? -width : width) : 0;
+			const duration = motionDuration();
+			if (duration && typeof main.animate === 'function' && slide === drag) {
+				const moves = Array.from(main.querySelectorAll<HTMLElement>(':scope > .base-page')).map((el) => {
+					const start = el.classList.contains('incoming') ? (direction === 'open' ? width : -width) : 0;
+					return el.animate(
+						[drag.offset, end].map((x) => ({ transform: 'translateX(' + (start + x) + 'px)' })),
+						{ duration, easing: 'ease-out', fill: 'forwards' }
+					);
+				});
+				await Promise.allSettled(moves.map((move) => move.finished));
+				for (const move of moves) move.cancel();
+			}
+			if (slide !== drag) return;
+		}
+		if (commit && settingsGesture === direction) {
+			if (direction === 'open') openPanel('settings');
+			else closePanel();
+		}
+		slide = undefined;
+	}
 	let catalog = $state<Catalog>();
 	const catalogHeader = $derived(
 		(panel === 'catalog' || peekingCatalog) && session ? catalog?.getHeader() : undefined
@@ -189,7 +238,8 @@
 	}
 	function switchPanel(update: () => void, to?: PlayerSurface) {
 		const apply = () => {
-			const animate = !pull.route;
+			const animate = !pull.route && !slide;
+			slide = undefined;
 			pull.clear();
 			changeScreen(() => {
 				update();
@@ -631,7 +681,7 @@
 		return () => {
 			pull.clear();
 			window.removeEventListener('resize', resetPull);
-			void listener?.then((handle) => handle.remove());
+			void listener?.then((handle) => handle.remove()).catch(() => {});
 			window.removeEventListener('dn-open-offline', openOffline);
 			window.removeEventListener('dn-download-notification', openDownloadNotification);
 			window.removeEventListener('dn-player-notification', openPlayerNotification);
@@ -651,6 +701,7 @@
 	data-part="app"
 	bind:this={shell}
 	use:playerGestures={gestures}
+	use:swipeSettings={settingsGesture && { direction: settingsGesture, move: moveSettings, release: settleSettings }}
 	class:pulling={!!pull.route}
 	class:glass-background={glassApp && !!glassCover}
 	style:--footer-height={footerHeight + 'px'}
@@ -690,14 +741,23 @@
 			<p role="alert">{issue}</p>
 			<button class="text-button" onclick={() => (issue = '')}>{uiText('Dismiss')}</button>
 		</div>{/if}
-	<main bind:this={main} tabindex="-1">
+	<main
+		bind:this={main}
+		tabindex="-1"
+		class:settings-surface={!!settingsGesture}
+		data-settings-slide={slide?.direction}
+		class:from-home={tab === 'home'}
+		style:--slide-x={slide && slide.offset + 'px'}
+		style:--slide-top={slide && slide.top + 'px'}
+	>
 		{#if loading}<p role="status" class="pad">{uiText('Opening OtoHari…')}</p>
 		{:else}
 			{#if session}
 				<div
-					hidden={panel !== 'catalog' && !peekingCatalog}
-					inert={peekingCatalog}
-					aria-hidden={peekingCatalog || undefined}
+					hidden={panel !== 'catalog' && !peekingCatalog && slide?.direction !== 'close'}
+					class:incoming={slide?.direction === 'close'}
+					inert={peekingCatalog || slide?.direction === 'close'}
+					aria-hidden={peekingCatalog || slide?.direction === 'close' || undefined}
 					class="pad base-page"
 				>
 					{#key catalogVisit}{#if tab === 'offline'}<OfflineLibrary
@@ -720,10 +780,16 @@
 			{:else if panel !== 'settings'}
 				<div class="pad"><Connect onconnected={connected} /></div>
 			{/if}
-			{#if panel === 'settings'}
-				<div class="pad base-page">
+			{#if panel === 'settings' || slide?.direction === 'open'}
+				<div
+					class="pad base-page"
+					class:incoming={slide?.direction === 'open'}
+					inert={slide?.direction === 'open'}
+					aria-hidden={slide?.direction === 'open' || undefined}
+				>
 					{#key settingsVisit}<Appearance
 							bind:this={settings}
+							preview={slide?.direction === 'open'}
 							onnavigate={choose}
 							initial={fromPlayer ? 'player' : 'menu'}
 							{session}
@@ -800,6 +866,8 @@
 
 <style>
 	.shell {
+		--mast-height: 3.75rem;
+		--home-mast-height: 44px;
 		position: relative;
 		isolation: isolate;
 		overflow: clip;
@@ -856,7 +924,7 @@
 		display: flex;
 		align-items: center;
 		gap: 0.4rem;
-		min-height: 3.75rem;
+		min-height: var(--mast-height);
 		margin: 0 var(--gap);
 	}
 	.shell:has(:global([data-part='layout-preview'])) > .mast {
@@ -865,7 +933,7 @@
 	/* Album art provides its own back and settings controls. Keep the same frame
 	   while the catalog is exposed beneath a moving player. */
 	.shell:has(
-			> main > .base-page:not([hidden]) :global(:is([data-part='album-page'], [data-detail-header]))
+			> main > .base-page:not([hidden], .incoming) :global(:is([data-part='album-page'], [data-detail-header]))
 		)
 		> .mast {
 		display: none;
@@ -875,7 +943,7 @@
 		padding-top: 0;
 	}
 	.mast.home-mast {
-		min-height: 44px;
+		min-height: var(--home-mast-height);
 	}
 	.pad.base-page:has(:global([data-home-feed]:not([hidden]))) {
 		padding-top: 0;
@@ -906,6 +974,41 @@
 	main:has(> .base-page:not([hidden]) :global([data-part='album-page'])) {
 		overflow-x: hidden;
 		overscroll-behavior-x: none;
+	}
+	/* The browser handles vertical scroll and zoom. Nested scrollers retain
+	   their own horizontal gestures, and the player keeps its own touch rules. */
+	main.settings-surface {
+		touch-action: pan-y pinch-zoom;
+	}
+	main[data-settings-slide] {
+		position: relative;
+		overflow: hidden;
+		overflow-anchor: none;
+	}
+	main[data-settings-slide] > .base-page {
+		transform: translateX(var(--slide-x));
+		will-change: transform;
+	}
+	main[data-settings-slide] > .incoming {
+		position: absolute;
+		top: calc(var(--slide-top) + var(--mast-adjust, 0px));
+		left: 0;
+		width: 100%;
+		height: calc(100% - var(--mast-adjust, 0px));
+		box-sizing: border-box;
+		overflow: hidden;
+		pointer-events: none;
+		transform: translateX(calc(100% + var(--slide-x)));
+	}
+	/* Home's shorter header must not move the incoming page when the drag ends. */
+	main.from-home[data-settings-slide='open'] > .incoming {
+		--mast-adjust: calc(var(--mast-height) - var(--home-mast-height));
+	}
+	main.from-home[data-settings-slide='close'] > .incoming {
+		--mast-adjust: calc(var(--home-mast-height) - var(--mast-height));
+	}
+	main[data-settings-slide='close'] > .incoming {
+		transform: translateX(calc(-100% + var(--slide-x)));
 	}
 	main:focus {
 		outline: none;

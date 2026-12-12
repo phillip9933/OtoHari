@@ -493,6 +493,7 @@ async function androidBridge(page: Page, pausedTrack = false) {
 				'downloadNotificationSettings'
 			],
 			DNPlayer: [
+				'command',
 				'restore',
 				'getState',
 				'signalPath',

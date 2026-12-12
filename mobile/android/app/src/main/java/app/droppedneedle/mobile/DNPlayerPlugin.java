@@ -1,11 +1,7 @@
 package app.droppedneedle.mobile;
 
-import android.content.ComponentName;
-import android.content.Context;
 import android.content.Intent;
-import android.content.ServiceConnection;
 import android.os.Handler;
-import android.os.IBinder;
 import android.os.Looper;
 import android.provider.Settings;
 import android.view.HapticFeedbackConstants;
@@ -16,7 +12,6 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.IOException;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.UUID;
@@ -25,10 +20,8 @@ import java.util.concurrent.Executors;
 
 @CapacitorPlugin(name = "DNPlayer")
 public final class DNPlayerPlugin extends Plugin {
-    private PlaybackService service;
-    private boolean bound;
+    private final PlaybackBinding playback = new PlaybackBinding(this::getContext);
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final ArrayList<Runnable> waiting = new ArrayList<>();
     private final HashMap<String, DlnaRenderer> outputs = new HashMap<>();
     private final ExecutorService discovery = Executors.newSingleThreadExecutor();
     private boolean looking;
@@ -39,51 +32,21 @@ public final class DNPlayerPlugin extends Plugin {
     private android.app.AlertDialog castConfirmation;
     private long castVisit;
 
-    private final ServiceConnection connection = new ServiceConnection() {
-        @Override public void onServiceConnected(ComponentName name, IBinder binder) {
-            service = PlaybackService.running();
-            flush();
-        }
-        @Override public void onServiceDisconnected(ComponentName name) { service = null; }
-        @Override public void onBindingDied(ComponentName name) { disconnect(); }
-        @Override public void onNullBinding(ComponentName name) { disconnect(); }
-    };
-
-    private void flush() {
-        for (Runnable run : waiting) run.run();
-        waiting.clear();
-    }
-
-    private void disconnect() {
-        if (bound) getContext().unbindService(connection);
-        bound = false;
-        service = null;
-        flush();
-    }
-
     private interface Action { void run(PlaybackService playback) throws Exception; }
 
     private void execute(PluginCall call, Action action) {
-        main.post(() -> {
-            Runnable run = () -> {
-                if (service == null) {
-                    call.reject("The playback service is unavailable.");
-                    return;
-                }
-                try {
-                    action.run(service);
-                } catch (Exception e) {
-                    call.reject("OtoHari could not complete this playback command.");
-                }
-            };
-            if (service != null) { run.run(); return; }
-            waiting.add(run);
-            if (!bound) {
-                Intent intent = PlaybackService.bindIntent(getContext());
-                bound = getContext().bindService(intent, connection, Context.BIND_AUTO_CREATE);
-                if (!bound) flush();
+        main.post(() -> playback.whenReady(connected -> {
+            PlaybackService service = connected ? PlaybackService.running() : null;
+            if (service == null) {
+                call.reject("The playback service is unavailable.");
+                return;
             }
-        });
+            try {
+                action.run(service);
+            } catch (Exception e) {
+                call.reject("OtoHari could not complete this playback command.");
+            }
+        }));
     }
 
     @PluginMethod
@@ -91,7 +54,7 @@ public final class DNPlayerPlugin extends Plugin {
         SavedQueue.shuffleSelection(getContext(), call.getString("serverUrl"), call.getString("userId"),
                 call.getArray("ids"), call.getBoolean("serverOrder", false), (indices, error) -> {
                     if (error != null) {
-                        call.reject(error.getMessage(), error);
+                        call.reject("Could not shuffle the selection.");
                         return;
                     }
                     JSObject result = new JSObject();
@@ -108,7 +71,7 @@ public final class DNPlayerPlugin extends Plugin {
                         call.getInt("total", -1), call.getArray("tracks"));
                 call.resolve();
             } catch (Exception error) {
-                call.reject("Could not store this smart playlist page.", error);
+                call.reject("Could not store this smart playlist page.");
             }
         });
     }
@@ -119,7 +82,7 @@ public final class DNPlayerPlugin extends Plugin {
                 new SmartQueueStore(getContext()).discard(call.getString("snapshot"));
                 call.resolve();
             } catch (IOException error) {
-                call.reject("Could not discard this staged playlist.", error);
+                call.reject("Could not discard this staged playlist.");
             }
         });
     }
@@ -133,7 +96,7 @@ public final class DNPlayerPlugin extends Plugin {
                         call.getInt("start", -1), call.getInt("total", -1)));
                 call.resolve(result);
             } catch (Exception error) {
-                call.reject("Could not read the saved queue page.", error);
+                call.reject("Could not read the saved queue page.");
             }
         });
     }
@@ -278,7 +241,7 @@ public final class DNPlayerPlugin extends Plugin {
                     result.put("volume", volume == null ? 0 : volume.level());
                     result.put("adjustable", volume != null);
                 } catch (IOException error) {
-                    call.reject("Could not change the Chromecast volume.", error);
+                    call.reject("Could not change the speaker volume.");
                     return;
                 }
             }
@@ -315,7 +278,7 @@ public final class DNPlayerPlugin extends Plugin {
             if (looking || destroyed) { call.reject("A speaker search is already in progress."); return; }
             looking = true;
             outputs.clear();
-            discovery.execute(() -> {
+            discover(call, () -> {
                 try {
                     List<DlnaRenderer> found = DlnaDiscovery.find(getContext());
                     main.post(() -> {
@@ -356,7 +319,7 @@ public final class DNPlayerPlugin extends Plugin {
                 return;
             }
             HashMap<String, DlnaRenderer> rooms = new HashMap<>(outputs);
-            discovery.execute(() -> {
+            discover(call, () -> {
                 try {
                     call.resolve(action.run(rooms));
                 } catch (Exception e) {
@@ -409,11 +372,18 @@ public final class DNPlayerPlugin extends Plugin {
         });
     }
 
+    private void discover(PluginCall call, Runnable task) {
+        try { discovery.execute(task); }
+        catch (java.util.concurrent.RejectedExecutionException closed) {
+            call.reject("Speaker discovery is closing.");
+        }
+    }
+
     // Confirmation belongs to this call and the exact discovered renderer.
     // Re-read membership after the listener accepts a transfer to a coordinator.
     private void resolveCast(PluginCall call, DlnaRenderer room, DlnaRenderer approved, long visit) {
         HashMap<String, DlnaRenderer> rooms = new HashMap<>(outputs);
-        discovery.execute(() -> {
+        discover(call, () -> {
             try {
                 DlnaRenderer target = SonosRooms.route(rooms, room);
                 boolean confirm = SonosRooms.needsConfirmation(room, target, approved);
@@ -450,7 +420,7 @@ public final class DNPlayerPlugin extends Plugin {
                         else call.reject(error);
                     }));
                 });
-            } catch (Exception error) { call.reject(error.getMessage()); }
+            } catch (Exception error) { call.reject("Could not connect to the selected speaker."); }
         });
     }
 
@@ -517,16 +487,18 @@ public final class DNPlayerPlugin extends Plugin {
     }
 
     @Override protected void handleOnDestroy() {
-        main.post(() -> {
+        Runnable teardown = () -> {
             destroyed = true;
+            playback.close();
             if (castDiscovery != null) castDiscovery.cancel();
             castKeys.clear();
             if (googlePicker != null) googlePicker.cancel();
             if (castConfirmation != null) castConfirmation.cancel();
             outputs.clear();
             discovery.shutdownNow();
-            disconnect();
-        });
+        };
+        if (android.os.Looper.myLooper() == main.getLooper()) teardown.run();
+        else main.post(teardown);
         super.handleOnDestroy();
     }
 }

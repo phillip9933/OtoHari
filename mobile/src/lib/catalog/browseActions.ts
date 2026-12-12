@@ -61,7 +61,7 @@ export function playbackFilter(
 	// An album/artist favorite or search applies to that entity, not its individual tracks.
 	if (filters.q.trim() || filters.favorites || filters.rating || filters.formats.length) return;
 	if (category === 'Genres') return { sort: 'album', order: 'asc' };
-	if (category === 'Artists' && filters.sort === 'name')
+	if (category === 'Artists' && filters.sort === 'name' && filters.artistScope !== 'contributors')
 		return { sort: 'artist', order: filters.order };
 	if (category === 'Albums' && (filters.sort === 'name' || filters.sort === 'artist'))
 		return { sort: filters.sort === 'name' ? 'album' : 'artist', order: filters.order };

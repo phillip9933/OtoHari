@@ -1,5 +1,6 @@
 import { playerWithoutFeedback } from './fixtures/playerWithoutFeedback';
 import { emptyBoardRead } from './fixtures/emptyBoardRead';
+import { chooseOption } from './fixtures/inlineChoice';
 import { expect, test } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 import type { components } from '../../frontend/src/lib/api/v3/openapi';
@@ -15,12 +16,14 @@ test('personal history keeps repeated listens and only replays unique local reco
 	const server = 'https://music.example/dn';
 	await playerWithoutFeedback(page, server, 'owner');
 	const melody = 'f921927a-9dd9-453c-aa4c-431ae00dab84';
+	const coverGroup = 'bba665a1-f793-4aca-aba7-888e10d9d921';
 	const track = (title: string, listened_at: string, musicbrainz_id: string | null) => ({
 		kind: 'track' as const,
 		title,
 		artist_name: 'Night Train',
 		album_name: 'Return Trip',
 		listened_at,
+		cover_url: musicbrainz_id ? '/api/v3/covers/release-group/' + coverGroup + '?size=250' : null,
 		musicbrainz_id
 	});
 	const shelf: Schema['ChartSection'] = {
@@ -65,6 +68,14 @@ test('personal history keeps repeated listens and only replays unique local reco
 					{ key: 'recently_played', content: { shape: 'shelf', shelf } }
 				]
 			});
+		if (path === '/covers/release-group/' + coverGroup)
+			return route.fulfill({
+				contentType: 'image/png',
+				body: Buffer.from(
+					'iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAAFElEQVR4nGMUCehhgAEmBiSAwgEAItQA9m5S+84AAAAASUVORK5CYII=',
+					'base64'
+				)
+			});
 		if (path === '/library/tracks') {
 			const title = url.searchParams.get('q') ?? '';
 			lookups.push(title);
@@ -102,7 +113,29 @@ test('personal history keeps repeated listens and only replays unique local reco
 	await page.getByLabel('Username').fill('owner');
 	await page.getByLabel('Password', { exact: true }).fill('fixture');
 	await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-	await page.getByRole('button', { name: 'Browse Recently played' }).click();
+	const button = (name: string) => page.getByRole('button', { name, exact: true });
+	const preview = page.locator('[data-widget="library-recently-played"] [data-preview]');
+	const inlineCover = preview.locator('[data-part="cover"] img').first();
+	async function setLayout(layout: 'grid' | 'list') {
+		await button('Settings').click();
+		await button('Home layout').click();
+		await button('Customize Recently played').click();
+		await chooseOption(page.getByRole('combobox', { name: 'Display', exact: true }), layout);
+		await chooseOption(page.getByRole('combobox', { name: 'Columns', exact: true }), '2');
+		await button('Save layout').click();
+		await button('Back').click();
+		await expect(preview).toHaveAttribute('data-preview', layout);
+		await preview.scrollIntoViewIfNeeded();
+		await expect(inlineCover).toBeVisible();
+		await expect
+			.poll(() => inlineCover.evaluate((img: HTMLImageElement) => img.naturalWidth))
+			.toBe(4);
+	}
+	await setLayout('grid');
+	const gridCoverWidth = (await inlineCover.boundingBox())!.width;
+	await setLayout('list');
+	expect(gridCoverWidth).toBeGreaterThan((await inlineCover.boundingBox())!.width);
+	await button('Browse Recently played').click();
 	const history = page.locator('[data-part="recent-listens"]:visible');
 	await expect(history.locator('strong')).toHaveText([
 		'Main line',
@@ -112,6 +145,9 @@ test('personal history keeps repeated listens and only replays unique local reco
 		'Gone'
 	]);
 	await expect(history.locator('time')).toHaveCount(5);
+	const withoutCover = history.locator('li').filter({ hasText: 'No ID' });
+	await expect(withoutCover.locator('[data-part="cover"]')).toBeVisible();
+	await expect(withoutCover.locator('img')).toHaveCount(0);
 	await expect(history.getByRole('button', { name: 'Replay No ID' })).toHaveCount(0);
 	expect(lookups).toEqual([]);
 	const first = history.getByRole('button', { name: 'Replay Main line' }).first();

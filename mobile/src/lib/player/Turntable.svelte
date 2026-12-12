@@ -8,6 +8,7 @@
 	let {
 		playing,
 		deckDesign = 'classic',
+		cropped = false,
 		armDesign = 'classic',
 		recordCoverage = 'label',
 		spinArtwork = true,
@@ -19,6 +20,7 @@
 	}: {
 		playing: boolean;
 		deckDesign?: Section['deckDesign'];
+		cropped?: boolean;
 		armDesign?: Section['armDesign'];
 		recordCoverage?: Section['recordCoverage'];
 		spinArtwork?: boolean;
@@ -37,7 +39,7 @@
 	const armAngle = $derived(travel[0] + progress * (travel[1] - travel[0]));
 </script>
 
-<div class="turntable" data-deck={deckDesign} data-arm={armDesign} class:playing style:--record-tint={tint} style:--turn-period={(60 / rpm) + 's'}>
+<div class="turntable" data-deck={deckDesign} data-arm={armDesign} class:playing class:cropped style:--record-tint={tint} style:--turn-period={(60 / rpm) + 's'}>
 	<div class="stage" style:--arm-angle={armAngle + 'deg'}>
 		<div class="platter">
 			<div class="vinyl" class:playing class:stationary={!spinArtwork} data-coverage={recordCoverage} data-part="turntable-vinyl">
@@ -379,6 +381,73 @@
 	[data-deck='listening-room'] .power.playing {
 		background: var(--dn-action, var(--light));
 		box-shadow: 0 0 6px var(--dn-action, var(--light));
+	}
+	[data-deck='halo'] {
+		border-radius: 4%;
+		background:
+			linear-gradient(145deg, #ffffff20, transparent 28%) padding-box,
+			linear-gradient(155deg, var(--body-top), var(--well) 88%) padding-box;
+		box-shadow: inset 0 0 0 1px var(--deck-trim), inset 0 -4px 7px #0008, 0 4px 10px #0006;
+	}
+	[data-deck='halo']::before {
+		inset: 0;
+		border-radius: inherit;
+		background: radial-gradient(circle closest-side,
+			transparent 81%, var(--record-tint, var(--light)) 89%, transparent);
+	}
+	[data-deck='halo'] .platter {
+		background: radial-gradient(closest-side, #090d12 87%, #2b3842 91%, #0a0d13 96%, #8c9ba8 99%);
+		box-shadow: 0 2px 6px #000e, 0 0 12px color-mix(in srgb, var(--record-tint, var(--light)) 60%, transparent);
+	}
+	[data-deck='halo'] .vinyl::after {
+		background:
+			conic-gradient(from 24deg, transparent, #a2bad744 12%, transparent 23% 67%, #e4d8cc29 80%, transparent 86%),
+			repeating-radial-gradient(circle closest-side, transparent 0 1%, #687f8d31 1.2% 1.6%, #0005 1.9% 2.4%);
+	}
+	[data-deck='halo'] .power.playing {
+		background: var(--record-tint, var(--light));
+		box-shadow: 0 0 7px var(--record-tint, var(--light));
+	}
+	[data-deck='halo'].cropped {
+		background: none;
+		box-shadow: none;
+	}
+	[data-deck='halo'].cropped::before {
+		inset: -12%;
+		background: radial-gradient(circle closest-side, #050a13 65%, var(--record-tint, var(--light)) 73%, transparent 92%);
+		opacity: 0.68;
+	}
+	[data-deck='halo'].cropped.playing::before { opacity: 1; }
+	[data-deck='halo'].cropped .platter {
+		background: radial-gradient(closest-side, #101114 83%, #181a1c 91%, #080a0c 95%, #17191a 99%);
+		box-shadow:
+			0 8px 18px #000d,
+			0 0 18px 3px var(--record-tint, var(--light)),
+			inset 0 0 0 1px #ffffff19;
+	}
+	[data-deck='halo'].cropped .vinyl {
+		border-color: #050607;
+		background: radial-gradient(circle, #171719 0 48%, #242425 62%, #111214 88%, #1a1b1b);
+		box-shadow: inset 0 0 0 1px #393a3a, inset 0 0 18px #000a;
+	}
+	[data-deck='halo'].cropped .vinyl::after {
+		background:
+			conic-gradient(from 8deg, transparent, #e4ddd51b 12%, transparent 23% 52%, #d4e0df18 64%, transparent 74%),
+			repeating-radial-gradient(circle closest-side, transparent 0 0.8%, #8c92930a 0.9% 1%, #0002 1.1% 1.3%),
+			radial-gradient(circle closest-side, transparent 49%, #05060744 50% 51%, transparent 52% 75%, #03040538 76% 77%, transparent 78%);
+	}
+	[data-deck='halo'].cropped .sheen {
+		background: conic-gradient(from 15deg, transparent 0 4%, #f6f1e629 10%, transparent 21% 46%, #cadce21c 60%, transparent 73%);
+	}
+	[data-deck='halo'].cropped .pivot {
+		background:
+			radial-gradient(circle, #171d20 0 35%, #465154 38% 43%, transparent 47%),
+			conic-gradient(#e5e5dd, #6b7473 18%, #242b2d 36%, #a1a8a5 56%, #444b4b 73%, #e5e5dd);
+		box-shadow: 0 0 0 1px #0a1012, 0 4px 9px #000c, inset 0 1px 2px #fff9;
+	}
+	[data-deck='halo'].cropped .shaft {
+		background: linear-gradient(90deg, #3b4345, #d4d9d6 39%, #838c8a 66%, #293135);
+		box-shadow: 2px 3px 4px #000d;
 	}
 	@keyframes spin {
 		to {

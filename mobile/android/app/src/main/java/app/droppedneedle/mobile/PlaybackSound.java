@@ -7,16 +7,21 @@ import androidx.annotation.Nullable;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.Metadata;
+import androidx.media3.common.MimeTypes;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.audio.AudioProcessor;
 import androidx.media3.common.audio.BaseAudioProcessor;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.audio.AudioSink;
 import androidx.media3.exoplayer.audio.DefaultAudioSink;
+import androidx.media3.exoplayer.mediacodec.MediaCodecInfo;
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector;
 import androidx.media3.extractor.metadata.flac.VorbisComment;
 import androidx.media3.extractor.metadata.id3.TextInformationFrame;
 import com.getcapacitor.JSObject;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.WeakHashMap;
 import java.util.function.Consumer;
@@ -156,6 +161,23 @@ final class PlaybackSound {
         return factor(mode, item == null ? null : loudness.get(item.mediaId), info, embedded.get(info));
     }
 
+    // Some Samsung FLAC codecs can deliver 16-bit samples while advertising float PCM,
+    // making the sink consume two frames as one. Prefer Android's decoder when available.
+    static List<MediaCodecInfo> preferPlatformFlac(String mime, List<MediaCodecInfo> decoders) {
+        if (!MimeTypes.AUDIO_FLAC.equals(mime) || decoders.size() < 2) return decoders;
+        String first = decoders.get(0).name.toLowerCase(Locale.ROOT);
+        if (!first.startsWith("c2.sec.") && !first.startsWith("omx.sec.")) return decoders;
+        for (int i = 1; i < decoders.size(); i++) {
+            String name = decoders.get(i).name.toLowerCase(Locale.ROOT);
+            if (name.startsWith("c2.android.") || name.startsWith("omx.google.")) {
+                List<MediaCodecInfo> preferred = new ArrayList<>(decoders);
+                preferred.add(0, preferred.remove(i));
+                return preferred;
+            }
+        }
+        return decoders;
+    }
+
     static DefaultRenderersFactory renderers(
             Context context, GainProcessor gain, @Nullable Consumer<AudioTrack> output) {
         return new DefaultRenderersFactory(context) {
@@ -175,7 +197,9 @@ final class PlaybackSound {
                 AudioSink sink = new PrecisionAudioSink(builder.build(), gain);
                 return output == null ? sink : gain.meter.observe(sink);
             }
-        }.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON);
+        }.setMediaCodecSelector((mime, secure, tunneling) -> preferPlatformFlac(mime,
+                MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunneling)))
+                .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON);
     }
 
     static final class GainProcessor extends BaseAudioProcessor {

@@ -19,6 +19,8 @@
 	import { offlineInventory } from '../offline/media';
 	import { availableTracks } from '../offline/library';
 	import { type Album, type OnPlay, errorMessage } from '../catalog/catalog';
+	import { dnSmartItem, type BrowseItem } from '../catalog/libraryBrowse';
+	import { dnSmartPlaylists } from '../catalog/dnSmartPlaylists';
 	import { libraryRadio, type DiscoverArtistRef } from '../catalog/discovery';
 	import { rememberedPlaylistCovers } from '../catalog/playlistOffline';
 	import { playlistArtwork, playlists, type Playlist } from '../catalog/playlists';
@@ -52,6 +54,7 @@
 		onlocal,
 		onsmart,
 		onplaylist,
+		ondnsmart,
 		ongenre,
 		onplay,
 		onnetworkerror
@@ -66,6 +69,7 @@
 		onlocal: (a: { id: string; name: string }) => void;
 		onsmart: (rule: SmartPlaylist) => void;
 		onplaylist: (p: Playlist) => void;
+		ondnsmart: (item: BrowseItem) => void;
 		ongenre?: (name: string) => void;
 		onplay: OnPlay;
 		onnetworkerror: (cause: unknown) => boolean;
@@ -78,6 +82,7 @@
 		genre: Tags,
 		playlist: ListMusic,
 		smart: ListMusic,
+		'dn-smart': ListMusic,
 		mix: ListMusic,
 		station: Radio
 	};
@@ -153,6 +158,25 @@
 				const rule = (await readSmartPlaylists(session)).find((r) => r.id === pin.id);
 				if (signal.aborted) return;
 				if (rule) onsmart(rule);
+				else
+					status = tr(
+						'This playlist is no longer available.',
+						'このプレイリストは利用できません。'
+					);
+				return;
+			}
+			if (pin.kind === 'dn-smart') {
+				if (offline) {
+					status = tr(
+						'Reconnect to DroppedNeedle to open this smart playlist.',
+						'このスマートプレイリストを開くには DroppedNeedle に再接続してください。'
+					);
+					return;
+				}
+				const lists = await dnSmartPlaylists(session, signal);
+				if (signal.aborted) return;
+				const list = lists?.find((row) => row.id === pin.id);
+				if (list) ondnsmart(dnSmartItem(list));
 				else
 					status = tr(
 						'This playlist is no longer available.',
@@ -252,7 +276,7 @@
 						onclick={() => open(pin)}
 					>
 						<span class="art"
-							>{#if pin.kind === 'playlist' || pin.kind === 'smart'}<PlaylistCover
+							>{#if pin.kind === 'playlist' || pin.kind === 'smart' || pin.kind === 'dn-smart'}<PlaylistCover
 									{session}
 									id={pin.kind + ':' + pin.id}
 									covers={pin.kind === 'playlist' ? (playlistCovers.get(pin.id) ?? []) : []}

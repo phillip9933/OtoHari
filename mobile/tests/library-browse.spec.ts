@@ -52,6 +52,7 @@ test('browse a library artist, open their album and keep a favorite across views
 				],
 				next: null
 			});
+		if (/^\/library\/artists\/artist-(?:one|two)\/appearances$/.test(path)) return json({ items: [], total: 0 });
 		if (path === '/library/artists/artist-one/albums')
 			return json({
 				items: [
@@ -375,6 +376,7 @@ test('quick filters and smart rules stay visible and match tracks beyond the fir
 	page
 }) => {
 	const server = 'https://browse-rules.example';
+	let largeCatalog = false;
 	const song = (id: string, title: string, artist_name: string, year: number) => ({
 		id,
 		title,
@@ -403,6 +405,8 @@ test('quick filters and smart rules stay visible and match tracks beyond the fir
 			case '/library/stats':
 				return send({ format_breakdown: { flac: 3 } });
 			case '/library/tracks':
+				if (largeCatalog && url.searchParams.get('limit') === '200')
+					return send({ items: [song('1', 'Northern Sky', 'Solar', 1975)], total: 105_000, next: 'page2' });
 				return send(
 					url.searchParams.has('after')
 						? { items: [song('3', 'Daybreak', 'Sól', 2004)], next: null }
@@ -489,6 +493,12 @@ test('quick filters and smart rules stay visible and match tracks beyond the fir
 	await button('Add rule').click();
 	await group.getByLabel('Value', { exact: true }).fill('Daybreak');
 	await group.getByRole('button', { name: 'Apply', exact: true }).click();
+	await expect(button('Play Daybreak')).toBeVisible();
+	largeCatalog = true;
+	await button('Reverse sort order').click();
+	await expect(page.getByRole('alert')).toContainText('Narrow the search and try again');
+	largeCatalog = false;
+	await button('Retry').click();
 	await expect(button('Play Daybreak')).toBeVisible();
 	const stream = page.waitForRequest(server + '/api/v3/stream/local/3');
 	await button('Play all').click();

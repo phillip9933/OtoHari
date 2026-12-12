@@ -45,10 +45,23 @@ final class PlaybackAccess implements OfflineDataSource.Library {
 
     boolean allowsOnlineMedia() { return offline == null || !offline.offlineOnly(); }
 
+    // Check before HttpUrl normalizes away dot segments. Query values are not path components.
+    static boolean safeMediaPath(String raw) {
+        if (raw == null || raw.indexOf('#') >= 0) return false;
+        int query = raw.indexOf('?');
+        String path = query < 0 ? raw : raw.substring(0, query);
+        if (path.indexOf('\\') >= 0) return false;
+        for (String part : path.split("/")) {
+            if (!part.isEmpty() && !OfflineStore.validTrackId(android.net.Uri.decode(part))) return false;
+        }
+        return true;
+    }
+
     boolean permits(HttpUrl url, String path) {
         return url != null && url.scheme().equals(base.scheme()) && url.host().equals(base.host())
                 && url.port() == base.port() && url.username().isEmpty() && url.password().isEmpty()
-                && url.encodedPath().startsWith(apiPath + path);
+                && url.fragment() == null && url.encodedPath().startsWith(apiPath + path)
+                && safeMediaPath(url.encodedPath());
     }
 
     // The credential is part of playback ownership, including after a token rotation.

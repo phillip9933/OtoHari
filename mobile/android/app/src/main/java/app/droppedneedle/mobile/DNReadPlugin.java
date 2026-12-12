@@ -36,17 +36,19 @@ public class DNReadPlugin extends Plugin {
             String token = bridge.getString("token", "");
             HttpUrl base = HttpUrl.get(bridge.getString("server", ""));
             HttpUrl url = HttpUrl.get(bridge.getString("url", ""));
+            boolean provider = kind.equals("provider-preview");
             String prefix = base.encodedPath().replaceFirst("/+$", "") + "/api/v3/";
             if (!token.matches("[!-~]*") || !base.username().isEmpty() || !base.password().isEmpty()
                 || base.query() != null || base.fragment() != null || !url.username().isEmpty()
-                || !url.password().isEmpty() || url.fragment() != null || !url.encodedPath().startsWith(prefix)
+                || !url.password().isEmpty() || url.fragment() != null || (!provider && !url.encodedPath().startsWith(prefix))
                 || !base.host().equals(url.host()) || base.port() != url.port() || !base.scheme().equals(url.scheme())
                 || url.encodedPath().toLowerCase(Locale.ROOT).matches(".*%(2e|2f|5c).*")) throw new IllegalArgumentException();
             boolean json = kind.equals("json") || kind.equals("auth");
             String method = bridge.getString("method", "GET");
             String body = bridge.getString("body");
             String requestType = bridge.getString("contentType", "application/json");
-            if ((!json && (token.isEmpty() || !"GET".equals(method) || body != null))
+            if ((provider && (!publicPreviewHost(url) || !token.isEmpty()))
+                || (!json && ((!provider && token.isEmpty()) || !"GET".equals(method) || body != null))
                 || !method.matches("GET|POST|PUT|PATCH|DELETE")
                 || ("GET".equals(method) && body != null)
                 || (!requestType.equals("application/json") && !(kind.equals("auth")
@@ -59,6 +61,7 @@ public class DNReadPlugin extends Plugin {
                 case "artwork": accept = "image/*"; break;
                 case "json":
                 case "auth": accept = "application/json"; break;
+                case "provider-preview":
                 case "preview": accept = "audio/*, application/octet-stream"; break;
                 default: throw new IllegalArgumentException();
             }
@@ -68,7 +71,7 @@ public class DNReadPlugin extends Plugin {
             request.method(method, body != null || requiresBody
                 ? RequestBody.create(body == null ? "" : body, body == null ? null : MediaType.get(requestType)) : null);
             if (kind.equals("preview")) request.header("Range", "bytes=0-2097151");
-            Call call = HTTP.newCall(CloudflareAccess.attach(getContext(), base, request.build()));
+            Call call = HTTP.newCall(provider ? request.build() : CloudflareAccess.attach(getContext(), base, request.build()));
             if (active.putIfAbsent(id, call) != null) throw new IllegalArgumentException();
             call.enqueue(new Callback() {
                 public void onFailure(Call ignored, IOException error) {
@@ -83,13 +86,16 @@ public class DNReadPlugin extends Plugin {
                         boolean jsonType = mime.matches("application/(json|[\\w.+-]+\\+json)");
                         boolean noBody = kind.equals("artwork") && response.code() == 202
                                 || json && response.code() == 204;
-                        if (ok && !noBody && !json && (response.code() != (kind.equals("preview") ? 206 : 200)
-                            || (kind.equals("artwork") && !mime.matches("image/(jpeg|png|webp|avif|gif)"))
-                            || (kind.equals("preview") && !(mime.startsWith("audio/") || mime.matches("application/(octet-stream|ogg|flac)")))))
+                        boolean audio = provider || kind.equals("preview");
+                        boolean validStatus = provider ? response.code() == 200 || response.code() == 206
+                            : response.code() == (audio ? 206 : 200);
+                        if (ok && !noBody && !json && (!validStatus
+                            || (!audio && !mime.matches("image/(jpeg|png|webp|avif|gif)"))
+                            || (audio && !(mime.startsWith("audio/") || mime.matches("application/(octet-stream|ogg|flac)")))))
                             throw new IOException();
                         if (!noBody && (ok && !json || jsonType)) {
                             boolean text = !ok || json;
-                            int limit = !ok ? 32768 : kind.equals("preview") ? 2097152
+                            int limit = !ok ? 32768 : audio ? 2097152
                                     : kind.equals("auth") ? 262144 : 8388608;
                             if (response.body() == null || response.body().contentLength() > limit) throw new IOException();
                             byte[] bytes = readLimited(response.body().byteStream(), limit);
@@ -106,6 +112,12 @@ public class DNReadPlugin extends Plugin {
         } catch (RuntimeException invalid) {
             bridge.reject("Invalid DroppedNeedle read.");
         }
+    }
+
+    private static boolean publicPreviewHost(HttpUrl url) {
+        String host = url.host();
+        return url.isHttps() && url.port() == 443
+                && (host.endsWith(".dzcdn.net") || host.endsWith(".mzstatic.com") || host.equals("audio-ssl.itunes.apple.com"));
     }
 
     static byte[] readLimited(InputStream stream, int limit) throws IOException {

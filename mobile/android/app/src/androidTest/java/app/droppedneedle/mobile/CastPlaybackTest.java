@@ -167,6 +167,56 @@ public final class CastPlaybackTest {
         }
     }
 
+    @Test public void sonosSharesGroupVolumeBetweenNowPlayingAndAndroidMediaSession() throws Exception {
+        CompletableFuture<String> connected = new CompletableFuture<>();
+        MediaSession[] mediaSession = new MediaSession[1];
+        try (SyntheticSpeaker speaker = new SyntheticSpeaker("RINCON_00112233445501400")) {
+            speaker.groupVolumeService = true;
+            DlnaRenderer device = speaker.describe();
+            try {
+                instrumentation.runOnMainSync(() -> {
+                    var local = new ExoPlayer.Builder(context).build();
+                    local.setVolume(0.6f);
+                    player = new RoutedPlayer(context, local, item -> null);
+                    mediaSession[0] = new MediaSession.Builder(context, player).build();
+                    player.connect(device, connected::complete);
+                });
+                assertEquals("", connected.get(5, TimeUnit.SECONDS));
+                MediaController system = new MediaController(context, mediaSession[0].getPlatformToken());
+                await("Sonos reports adjustable Android media volume", () -> {
+                    MediaController.PlaybackInfo info = system.getPlaybackInfo();
+                    return info != null && info.getPlaybackType() == MediaController.PlaybackInfo.PLAYBACK_TYPE_REMOTE
+                            && info.getVolumeControl() == android.media.VolumeProvider.VOLUME_CONTROL_ABSOLUTE
+                            && info.getCurrentVolume() == 32;
+                });
+                system.adjustVolume(AudioManager.ADJUST_RAISE, 0);
+                system.adjustVolume(AudioManager.ADJUST_RAISE, 0);
+                await("Two volume-key presses reach the Sonos group", () -> speaker.groupVolume == 42);
+                CompletableFuture<NetworkRenderer.Volume> knob = new CompletableFuture<>();
+                instrumentation.runOnMainSync(() -> {
+                    try { knob.complete(player.playbackCastVolume(0.23)); }
+                    catch (Exception error) { knob.completeExceptionally(error); }
+                });
+                assertEquals(23, knob.get(2, TimeUnit.SECONDS).percent());
+                await("Now Playing changes the Sonos group and Android control",
+                        () -> speaker.groupVolume == 23 && system.getPlaybackInfo().getCurrentVolume() == 23);
+                assertEquals(27, speaker.volume);
+                speaker.groupVolume = 31;
+                await("External volume changes appear in Android", () -> system.getPlaybackInfo().getCurrentVolume() == 31);
+                instrumentation.runOnMainSync(() -> {
+                    player.disconnect(false, "");
+                    assertEquals(DeviceInfo.PLAYBACK_TYPE_LOCAL, player.getDeviceInfo().playbackType);
+                    assertEquals(0.6f, player.local.getVolume(), 0.001f);
+                });
+            } finally {
+                instrumentation.runOnMainSync(() -> {
+                    if (mediaSession[0] != null) mediaSession[0].release();
+                    if (player != null) player.release();
+                });
+            }
+        }
+    }
+
     private static final class VolumeReceiver extends NetworkRenderer implements NetworkRenderer.VolumeControl {
         Runnable listener;
         Volume volume = new Volume(0.40, false);

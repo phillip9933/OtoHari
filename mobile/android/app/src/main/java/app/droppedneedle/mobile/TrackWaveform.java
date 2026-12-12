@@ -30,6 +30,17 @@ final class TrackWaveform {
     static final long EDGE_PCM_BYTES = 48L * 1024 * 1024;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private Job active;
+    private static final java.util.concurrent.atomic.AtomicBoolean swept = new java.util.concurrent.atomic.AtomicBoolean();
+
+    // Run before this process can create its first file, never on a service restart mid-decode.
+    void start(File directory) {
+        if (swept.compareAndSet(false, true)) worker.execute(() -> cleanAbandoned(directory));
+    }
+
+    static void cleanAbandoned(File directory) {
+        File[] leftovers = directory.listFiles((dir, name) -> name.startsWith("dn-wave-") && name.endsWith(".audio"));
+        if (leftovers != null) for (File file : leftovers) if (file.isFile()) file.delete();
+    }
 
     static final class Job {
         final String request;
@@ -56,14 +67,18 @@ final class TrackWaveform {
         if (active != null && active.request.equals(request)) active.cancel();
     }
 
-    void close() {
+    synchronized void close() {
         if (active != null) active.cancel();
         worker.shutdown();
     }
 
-    void read(String request, File directory, PlaybackAccess owner, Uri stream, double seconds,
+    synchronized void read(String request, File directory, PlaybackAccess owner, Uri stream, double seconds,
               OkHttpClient http, Consumer<JSObject> complete) {
         if (active != null) active.cancel();
+        if (worker.isShutdown()) {
+            complete.accept(new JSObject().put("peaks", new JSArray()));
+            return;
+        }
         Job job = new Job(request);
         active = job;
         worker.execute(() -> {

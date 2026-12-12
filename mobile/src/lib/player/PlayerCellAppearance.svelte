@@ -6,34 +6,67 @@
 	import type { Section } from '../boards/layout';
 	import { gridIconSize } from './grid';
 	import RecordSpeedWheel from './RecordSpeedWheel.svelte';
-	import { defaultRecordRpm, defaultFieldLabel, supportsPlayerLines, isPlayerMetadata } from './layout';
-	let { field, change }: { field: Section; change: (patch: Partial<Section>) => void } = $props();
+	import { defaultRecordRpm, defaultFieldLabel, supportsPlayerLines, isPlayerMetadata, mediaFinishes, type MediaFinish } from './layout';
+	let { field, change, defaultKey }: { field: Section; defaultKey?: Section['buttonStyle']; change: (patch: Partial<Section>) => void } = $props();
 	const horizontal = $derived(field.align ?? (isPlayerMetadata(field.id) ? 'start' : 'center'));
 	const labelShown = $derived(!!field.title || (field.showLabel ?? defaultFieldLabel(field)));
 	const labelName = $derived(field.labelName?.trim() || field.title);
 	const hasIcon = $derived(supportsButtonStyle(field.id));
-	const feedback = $derived(hasIcon ? buttonFeedback(field) : (field.buttonHaptics ?? 'soft'));
+	const effectiveKey = $derived(field.buttonStyle ?? defaultKey ?? 'outline');
+	const feedback = $derived(hasIcon ? buttonFeedback({ ...field, buttonStyle: effectiveKey }) : (field.buttonHaptics ?? 'soft'));
 	const artwork = [
 		['cover', 'Album cover', Image],
 		['cassette', 'Cassette deck', CassetteTape],
-		['record', tr('Record jog wheel', 'レコードジョグホイール'), DiscAlbum],
-		['turntable', 'Turntable', Disc3]
+		['turntable', 'Turntable', Disc3],
+		['cd', tr('CD player', 'CDプレーヤー'), DiscAlbum]
 	] as const;
+	const finishNames: Record<MediaFinish, string> = {
+		theme: tr('Match player surface', 'プレイヤーの背景に合わせる'),
+		graphite: uiText('Graphite'),
+		silver: uiText('Silver'),
+		walnut: tr('Walnut', 'ウォールナット'),
+		ivory: tr('Ivory', 'アイボリー'),
+		cobalt: tr('Cobalt blue', 'コバルトブルー'),
+		berry: tr('Berry', 'ベリー')
+	};
 	const keys = [
 		['outline', 'Outline'],
 		['deck', 'Deck key'],
 		['round', 'Round key'],
+		['piano', tr('Piano key', 'ピアノキー')],
+		['lit', tr('Illuminated key', 'イルミネーションキー')],
+		['push', tr('Push button', '押しボタン')],
+		['keycap', tr('Mechanical key', 'メカニカルキー')],
+		['glass', tr('Glass key', 'ガラスキー')],
+		['glass-round', tr('Glass button', 'ガラスボタン')],
+		['recessed', tr('Recessed button', '埋め込みボタン')],
 		['rocker', tr('Rectangular key', '長方形キー')],
 		['square', tr('Square key · sharp corners', '角型の正方形キー')],
 		['bar', tr('Rectangular key · sharp corners', '角型の長方形キー')]
 	] as const;
-	const hasButtonFace = $derived(!!field.buttonStyle && field.buttonStyle !== 'outline');
+	const hasButtonFace = $derived(effectiveKey !== 'outline');
 	function number(input: HTMLInputElement, min: number, max: number) {
 		return Number.isFinite(input.valueAsNumber)
 			? Math.max(min, Math.min(max, input.valueAsNumber))
 			: undefined;
 	}
 </script>
+
+{#snippet orientation(key: 'mediaOrientation' | 'buttonOrientation' | 'textOrientation', label: string, automatic = false)}
+	<label>{label}
+		<InlineChoice {label} selected={field[key] ?? (automatic ? '' : 'horizontal')}>
+			<select value={field[key] ?? (automatic ? '' : 'horizontal')}
+				onchange={(event) => {
+					const value = event.currentTarget.value;
+					change({ [key]: value === 'vertical' || value === 'horizontal' ? value : undefined });
+				}}>
+				{#if automatic}<option value="">{uiText('Auto')}</option>{/if}
+				<option value="horizontal">{tr('Horizontal', '横向き')}</option>
+				<option value="vertical">{tr('Vertical', '縦向き')}</option>
+			</select>
+		</InlineChoice>
+	</label>
+{/snippet}
 
 {#snippet colorPalette(key: 'buttonColor' | 'buttonIconColor' | 'controlFaceColor' | 'controlIndicatorColor', label: string)}
 	<fieldset class="palette"><legend>{label}</legend>
@@ -152,14 +185,54 @@
 							onchange={(e) =>
 								change({ artworkFinish: e.currentTarget.value as Section['artworkFinish'] })}
 						>
-							<option value="theme">{tr('Match player surface', 'プレイヤーの背景に合わせる')}</option>
-							<option value="graphite">{uiText('Graphite')}</option><option value="silver">{uiText('Silver')}</option>
-							<option value="walnut">{tr('Walnut', 'ウォールナット')}</option>
+							{#each mediaFinishes as finish (finish)}
+								<option value={finish}>{finishNames[finish]}</option>
+							{/each}
 						</select>
 					</InlineChoice>
 				</label>
 			</div>
-			{#if field.artworkStyle === 'turntable'}
+			{#if field.artworkStyle !== 'turntable'}
+				<div class="styles">
+					{#if field.artworkStyle === 'cassette'}
+						<label>{tr('Cassette design', 'カセットのデザイン')}
+							<InlineChoice selected={field.cassetteDesign ?? 'original'}>
+								<select value={field.cassetteDesign ?? 'original'}
+									onchange={(event) => change({ cassetteDesign: event.currentTarget.value as Section['cassetteDesign'] })}>
+									<option value="original">{tr('Original', 'オリジナル')}</option>
+									<option value="portable">{tr('Portable', 'ポータブル')}</option>
+									<option value="deck">{tr('Brushed deck', 'ヘアラインデッキ')}</option>
+								</select>
+							</InlineChoice>
+						</label>
+						{@render orientation('mediaOrientation', tr('Tape orientation', 'テープの向き'))}
+					{/if}
+					{#if field.artworkStyle === 'cd'}
+						<label>{tr('CD player design', 'CDプレーヤーのデザイン')}
+							<InlineChoice label={tr('CD player design', 'CDプレーヤーのデザイン')} selected={field.cdDesign ?? 'clear'}>
+								<select value={field.cdDesign ?? 'clear'}
+									onchange={(event) => change({ cdDesign: event.currentTarget.value as Section['cdDesign'] })}>
+									<option value="clear">{tr('Clear lid', '透明なふた')}</option>
+									<option value="portable">{tr('Portable', 'ポータブル')}</option>
+								</select>
+							</InlineChoice>
+						</label>
+						<label class="check"><input type="checkbox" role="switch" checked={field.spinArtwork ?? true}
+							onchange={(e) => change({ spinArtwork: e.currentTarget.checked })} />
+							{tr('Spin CD', 'CDを回転')}
+						</label>
+					{/if}
+					<label>{tr('Media label', 'メディアのラベル')}
+						<InlineChoice selected={field.mediaLabel ?? 'artwork'}>
+							<select value={field.mediaLabel ?? 'artwork'}
+								onchange={(e) => change({ mediaLabel: e.currentTarget.value === 'track' ? 'track' : 'artwork' })}>
+								<option value="artwork">{uiText('Album artwork')}</option>
+								<option value="track">{tr('Track and artist', '曲名とアーティスト')}</option>
+							</select>
+						</InlineChoice>
+					</label>
+				</div>
+			{:else}
 				<div class="styles">
 					{#each ['deckDesign', 'armDesign'] as key (key)}
 						{@const design = key as 'deckDesign' | 'armDesign'}
@@ -168,6 +241,7 @@
 								<select value={field[design] ?? 'classic'} onchange={(e) => change({ [design]: e.currentTarget.value })}>
 									<option value="classic">{tr('Original', 'オリジナル')}</option>
 									<option value="listening-room">{tr('DN Listening Room', 'DN リスニングルーム')}</option>
+									{#if design === 'deckDesign'}<option value="halo">{tr('Halo', 'ヘイロー')}</option>{/if}
 								</select>
 							</InlineChoice>
 						</label>
@@ -187,7 +261,7 @@
 					</label>
 				</div>
 			{/if}
-			{#if field.artworkStyle !== 'turntable'}{@render haptics(tr('Knob click feedback', 'ノブのクリック感'))}{/if}
+			{#if field.artworkStyle === 'cassette'}{@render haptics(tr('Knob click feedback', 'ノブのクリック感'))}{/if}
 		{/if}
 	</details>
 {/if}
@@ -195,13 +269,22 @@
 	<details>
 		<summary
 			>{uiText('Style')}<small
-				>{uiText(keys.find(([id]) => id === field.buttonStyle)?.[1] ?? 'Outline')}</small
+				>{uiText(keys.find(([id]) => id === effectiveKey)?.[1] ?? 'Outline')}</small
 			></summary
 		>
 		<div class="variants" role="group" aria-label={uiText('Button style')}>
+			{#if defaultKey}
+				<button
+					aria-pressed={!field.buttonStyle}
+					onclick={() => change({ buttonStyle: undefined })}
+				>
+					<span class="key-sample" data-key={defaultKey}><Play size={14} /></span>
+					{tr('Match player', 'プレーヤーに合わせる')}
+				</button>
+			{/if}
 			{#each keys as [id, label] (id)}
 				<button
-					aria-pressed={(field.buttonStyle ?? 'outline') === id}
+					aria-pressed={(field.buttonStyle ?? (defaultKey ? undefined : 'outline')) === id}
 					onclick={() => change({ buttonStyle: id })}
 				>
 					<span class="key-sample" data-key={id}><Play size={14} /></span>{uiText(label)}
@@ -210,6 +293,7 @@
 		</div>
 		{#if hasButtonFace}
 			<div class="styles">
+				{@render orientation('buttonOrientation', tr('Key orientation', 'キーの向き'), true)}
 				<label>
 					{tr('Button finish', 'ボタンの仕上げ')}
 					<InlineChoice selected={field.buttonFinish ?? ''}>
@@ -385,6 +469,26 @@
 		{/if}
 	</div>
 </details>
+{#if isPlayerMetadata(field.id) || ['player-heading', 'player-elapsed', 'player-duration', 'player-remaining'].includes(field.id)}
+	<details>
+		<summary>{tr('Information style', '情報のスタイル')}</summary>
+		<div class="styles">
+			{@render orientation('textOrientation', tr('Text orientation', 'テキストの向き'))}
+			<label>{tr('Text finish', 'テキストの仕上げ')}
+				<InlineChoice selected={field.infoStyle ?? 'plain'}>
+					<select value={field.infoStyle ?? 'plain'}
+						onchange={(e) => change({ infoStyle: e.currentTarget.value as Section['infoStyle'] })}>
+						<option value="plain">{uiText('Standard')}</option>
+						<option value="display">{tr('Backlit display', 'バックライト表示')}</option>
+						<option value="engraved">{tr('Engraved lettering', '刻印文字')}</option>
+						<option value="label">{tr('Printed label', '印刷ラベル')}</option>
+						<option value="sleeve">{tr('Compact sleeve text', 'コンパクトなスリーブ文字')}</option>
+					</select>
+				</InlineChoice>
+			</label>
+		</div>
+	</details>
+{/if}
 {#if field.id === 'player-seek' || field.id === 'player-timeline'}
 	<details>
 		<summary>{uiText('Style')}</summary>
@@ -396,7 +500,10 @@
 					<option value="rotary">{tr('Rotary knob', '回転ノブ')}</option><option value="standard">{uiText('Standard')}</option><option value="animated"
 							>{uiText('Animated')}</option
 						><option value="waveform">{uiText('Waveform')}</option>
-						<option value="fader">{tr('Fader', 'フェーダー')}</option></select
+						<option value="fader">{tr('Fader', 'フェーダー')}</option>
+						<option value="meter">{tr('Segmented meter', 'セグメントメーター')}</option>
+						<option value="glow">{tr('Glowing rail', '光るレール')}</option>
+						<option value="lcd">{tr('LCD display', 'LCDディスプレイ')}</option></select
 					></InlineChoice
 				></label
 			>
@@ -573,6 +680,48 @@
 		box-shadow:
 			inset 0 1px #fff3,
 			0 2px #0007;
+	}
+	.key-sample[data-key='piano'] {
+		width: 1.25rem;
+		height: 1.65rem;
+		border-radius: 3px;
+		background: linear-gradient(#6b797f, #293439 78%, #11191c 81%);
+		color: #fff;
+	}
+	.key-sample[data-key='lit'] {
+		border-radius: 36%;
+		background: radial-gradient(ellipse at 40% 30%, #52868d, #152a38);
+		color: #dcfff0;
+		box-shadow: inset 0 0 0 1px #a0e0d2, 0 0 5px #a0e0d266;
+	}
+	.key-sample[data-key='keycap'] {
+		border-radius: 2px;
+		background: linear-gradient(#929695, #303c3f 87%, #10181d 88%);
+		color: #fff2e0;
+	}
+	.key-sample[data-key='glass'] {
+		border-radius: 999px;
+		background: linear-gradient(#d2e9fb5c, #4a67862e);
+		box-shadow: inset 0 0 0 1px #b1c9db70;
+	}
+	.key-sample[data-key='glass-round'] {
+		width: 1.45rem;
+		height: 1.45rem;
+		border-radius: 50%;
+		background: linear-gradient(#ffffff45, #17232ed9);
+		box-shadow: inset 0 0 0 1px #eef6ff70;
+	}
+	.key-sample[data-key='push'] {
+		border-radius: 3px;
+		background: linear-gradient(#e8e3d6, #aaa99f 84%, #73716c 85%);
+		box-shadow: 0 2px 0 #141719, 0 0 0 1px #060709;
+		color: #1e2223;
+	}
+	.key-sample[data-key='recessed'] {
+		border-radius: 50%;
+		background: linear-gradient(145deg, #737b7d, #272d2e 70%);
+		box-shadow: inset 0 1px 1px #c3c8c766, 0 0 0 2px #0b1012;
+		color: #f3f1e8;
 	}
 	.key-sample[data-key='round'] {
 		width: 1.45rem;

@@ -32,6 +32,8 @@ with ZipFile(args.bundle) as bundle:
     marker = "base/assets/public/otohari-play-channel.txt"
     require(marker in bundle.namelist() and bundle.read(marker) == b"play\n",
             "The bundle does not contain Play-mode web assets.")
+    mapping = "BUNDLE-METADATA/com.android.tools.build.obfuscation/proguard.map"
+    require(mapping in names and bundle.getinfo(mapping).file_size, "Missing Play R8 mapping.")
     manifest = bundle.read("base/manifest/AndroidManifest.xml")
     for forbidden in (b"REQUEST_INSTALL_PACKAGES", b"UpdateFileProvider", b".android-updates"):
         require(forbidden not in manifest, f"Install/update manifest entry present: {forbidden!r}")

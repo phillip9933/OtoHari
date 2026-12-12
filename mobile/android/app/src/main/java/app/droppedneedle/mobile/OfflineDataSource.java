@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.function.ToLongFunction;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -29,6 +30,7 @@ final class OfflineDataSource implements DataSource {
     private final DataSource.Factory online;
     private final ConversionSource.Timeline timeline;
     @Nullable private final StreamProfiles.Selection selection;
+    @Nullable private final ToLongFunction<Uri> durationLookup;
     private boolean originalFallback;
     private final List<TransferListener> listeners = new ArrayList<>();
     private DataSource source;
@@ -45,6 +47,11 @@ final class OfflineDataSource implements DataSource {
     }
     OfflineDataSource(Library library, DataSource.Factory online, ConversionSource.Timeline timeline,
             @Nullable StreamProfiles.Selection selection) {
+        this(library, online, timeline, selection, null);
+    }
+    OfflineDataSource(Library library, DataSource.Factory online, ConversionSource.Timeline timeline,
+            @Nullable StreamProfiles.Selection selection, @Nullable ToLongFunction<Uri> durationLookup) {
+        this.durationLookup = durationLookup;
         this.selection = selection;
         this.timeline = timeline;
         this.library = library;
@@ -83,11 +90,14 @@ final class OfflineDataSource implements DataSource {
             expected = openSource(online.createDataSource(), physical.withUri(representation));
             originalFallback = true;
         }
-        if (timeline.audioRetry && !ConversionSource.converted(source.getResponseHeaders())) {
+        boolean converted = file == null && ConversionSource.requested(representation)
+                && ConversionSource.converted(source.getResponseHeaders());
+        if (timeline.audioRetry && !converted) {
             throw androidx.media3.common.ParserException.createForUnsupportedContainerFeature(
                     "DroppedNeedle did not convert the audio.");
         }
-        opened = new ConversionSource.OpenedAudio(file);
+        if (converted && durationLookup != null) timeline.recoverDuration(representation, durationLookup);
+        opened = new ConversionSource.OpenedAudio(file, converted);
         timeline.opened = opened;
         if (file == null && selection != null && !timeline.audioRetry) selection.opened(representation);
         if (timeline.audioRetry) {

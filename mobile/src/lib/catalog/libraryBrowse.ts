@@ -1,6 +1,7 @@
 import type { components } from '../../../../frontend/src/lib/api/v3/openapi';
 import type { PlayerTrack } from '../player';
 import { tr, uiText } from '../i18n';
+import { combineSignals } from '../abortSignals';
 import { DnError, getJson, type Session } from '../connection';
 import { albumTracks, localAlbum, localSong, path, type Album, type SearchBucket, type search } from './catalog';
 import { playlistArtwork, playlists, readPlaylist, type Playlist } from './playlists';
@@ -57,6 +58,13 @@ export type BrowsePage = { dnSmartUnavailable?: boolean; items: BrowseItem[]; to
 function albumCount(count: number) {
 	if (!Number.isFinite(count)) return undefined;
 	return tr(count + (count === 1 ? ' album' : ' albums'), count.toLocaleString() + '枚のアルバム');
+}
+function appearanceCount(count: number) {
+	if (!Number.isFinite(count)) return undefined;
+	return tr(
+		count + (count === 1 ? ' appearance' : ' appearances'),
+		count.toLocaleString() + '件の参加作品'
+	);
 }
 export const defaultSort: Record<Category, string> = {
 	Playlists: 'name',
@@ -117,6 +125,16 @@ export function playlistItem(p: Playlist): BrowseItem {
 		},
 		covers: playlistArtwork(p),
 		playlist: p
+	};
+}
+export function dnSmartItem(list: DnSmartPlaylist): BrowseItem {
+	return {
+		id: 'dn-smart:' + list.id,
+		title: list.name,
+		dnSmart: list,
+		get subtitle() {
+			return uiText('Smart playlist · DroppedNeedle') + ' · ≥ ' + list.min_rating + ' ★';
+		}
 	};
 }
 export function albumItem(album: Album): BrowseItem {
@@ -230,7 +248,10 @@ export function localBrowse(
 			id,
 			title,
 			get subtitle() {
-				return category === 'Artists' ? albumCount(this.count ?? 0) : subtitle;
+				if (category !== 'Artists') return subtitle;
+				return f.artistScope === 'contributors'
+					? appearanceCount(this.count ?? 0)
+					: albumCount(this.count ?? 0);
 			},
 			art: track.artworkUrl,
 			localTracks: [],
@@ -252,8 +273,13 @@ export function localBrowse(
 				(t.albumArtist && t.albumArtist !== t.artist ? artist : t.artistId) ||
 				artist ||
 				'Unknown artist';
-			group(key, displayArtist, t);
-			if (t.artist && t.artist.toLocaleLowerCase() !== artist.toLocaleLowerCase()) {
+			if (f.artistScope !== 'contributors') group(key, displayArtist, t);
+			if (f.artistScope === 'album_artists' || !t.artist) continue;
+			const distinctCredit =
+				f.artistScope === 'contributors' && t.artistId && t.albumArtistId
+					? t.artistId !== t.albumArtistId
+					: t.artist.toLocaleLowerCase() !== artist.toLocaleLowerCase();
+			if (distinctCredit) {
 				const credited = t.artistId || t.artist;
 				if (credited !== key) group(credited, t.artist, t);
 			}
@@ -282,6 +308,11 @@ export function localPage(items: BrowseItem[], after?: string | null, size = 48)
 		next: end < items.length ? String(end) : null
 	};
 }
+const smartScanMaxRows = 100_000;
+const smartScanMaxPages = 1024;
+const smartScanMaxChars = 64 * 1024 * 1024;
+const smartScanMaxCursor = 8192;
+
 export type BrowseSnapshot = { items?: BrowseItem[]; inventory?: OfflineInventory };
 export async function browsePage(
 	session: Session,
@@ -306,6 +337,13 @@ export async function browsePage(
 		const matches: BrowseItem[] = [];
 		const seen = new Set<string>();
 		const cursors = new Set<string>();
+		const deadline = AbortSignal.timeout(120_000);
+		const scan = combineSignals(signal, deadline);
+		const tooLarge = () => Error(tr(
+			'This smart filter scans too much of the library. Narrow the search and try again.',
+			'このスマートフィルターの検索範囲が広すぎます。範囲を狭めて再試行してください。'
+		));
+		let scanned = 0, pages = 0, retained = 0;
 		const availabilitySets = new Map<string, Set<string>>();
 		for (const value of new Set(category === 'Tracks' ? [] : availabilityRules(filters.smart))) {
 			const tracks = snapshot?.inventory
@@ -317,7 +355,7 @@ export async function browsePage(
 				category,
 				{ ...base, q: '', favorites: false, rating: 0, formats: [] },
 				null,
-				signal,
+				scan,
 				tracks,
 				undefined,
 				local
@@ -327,18 +365,22 @@ export async function browsePage(
 
 		let cursor: string | null = null;
 		do {
-			signal.throwIfAborted();
+			scan.throwIfAborted();
+			if (++pages > smartScanMaxPages) throw tooLarge();
 			const page = await browsePage(
 				session,
 				category,
 				base,
 				cursor,
-				signal,
+				scan,
 				available,
 				progress,
 				source,
 				200
 			);
+			scan.throwIfAborted();
+			scanned += page.items.length;
+			if (scanned > smartScanMaxRows || (page.total ?? 0) > smartScanMaxRows) throw tooLarge();
 			dnSmartUnavailable ||= !!page.dnSmartUnavailable;
 			for (const item of page.items) {
 				if (
@@ -352,12 +394,15 @@ export async function browsePage(
 					}) &&
 					!seen.has(item.id)
 				) {
+					retained += JSON.stringify(item).length;
+					if (retained > smartScanMaxChars) throw tooLarge();
 					seen.add(item.id);
 					matches.push(item);
 				}
 			}
 			cursor = page.next ?? null;
-			if (cursor && cursors.has(cursor))
+			if (cursor && (typeof cursor !== 'string' || cursor.length > smartScanMaxCursor ||
+				!page.items.length || cursors.has(cursor)))
 				throw Error('The collection changed while loading. Try again.');
 			if (cursor) cursors.add(cursor);
 		} while (cursor);
@@ -381,7 +426,7 @@ export async function browsePage(
 	if (category === 'Artists') {
 		const p = await getJson<Schema['ArtistPage']>(
 			session,
-			path('/api/v3/library/artists', {}, params),
+			path('/api/v3/library/artists', {}, { ...params, scope: filters.artistScope }),
 			signal
 		);
 		return {
@@ -390,7 +435,9 @@ export async function browsePage(
 				id: 'artist:' + a.id,
 				title: a.name,
 				get subtitle() {
-					return albumCount(a.album_count);
+					return filters.artistScope === 'contributors'
+						? appearanceCount(a.appearance_album_count)
+						: albumCount(a.album_count);
 				},
 				...artistArtwork(a.artist_mbid, a.id, a.art_missing),
 				artist: a
@@ -431,10 +478,7 @@ export async function browsePage(
 		})
 	]);
 	const all: BrowseItem[] = regular.map(playlistItem);
-	for (const list of serverLists ?? []) {
-		all.push({ id: 'dn-smart:' + list.id, title: list.name, dnSmart: list,
-			get subtitle() { return uiText('Smart playlist · DroppedNeedle') + ' · ≥ ' + list.min_rating + ' ★'; } });
-	}
+	all.push(...(serverLists ?? []).map(dnSmartItem));
 	if (available) all.push(...offlinePlaylists(session, available));
 	for (const rule of smart) {
 		signal.throwIfAborted();

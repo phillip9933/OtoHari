@@ -1264,6 +1264,19 @@ test('a sustained player swipe survives a native playback-state refresh', async 
 	}
 });
 
+test('an expired pairing revokes its unused device session', async ({ page }) => {
+	await page.clock.install();
+	await page.addInitScript(() => sessionStorage.setItem('proxy-denied', '1'));
+	await deliverApproval(page);
+	const retry = page.getByRole('button', { name: 'Retry connection' });
+	await expect(retry).toBeVisible();
+	expect(await page.evaluate(() => sessionStorage.getItem('revoked-device'))).toBeNull();
+	await page.clock.fastForward(11 * 60_000);
+	await retry.click();
+	await expect.poll(() => page.evaluate(() => sessionStorage.getItem('revoked-device'))).toBe('1');
+	await expect(retry).toBeHidden();
+});
+
 test('a proxy denial preserves the pairing reply for retry', async ({ page }) => {
 	await page.addInitScript(() => {
 		sessionStorage.setItem('proxy-denied', '1');

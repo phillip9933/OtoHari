@@ -130,6 +130,44 @@ async function connect(
 		}
 	};
 }
+test('Weekly Mix uses only matching local files to recover omitted durations', async ({ page }) => {
+	await connect(page);
+	const rows = [0, 1, 2].map((n) => ({
+		id: 'weekly-' + n,
+		track_name: songs[n].title,
+		artist_name: 'Ada',
+		album_name: album.title,
+		album_id: 'release-group',
+		track_number: n + 1,
+		disc_number: 1,
+		source_type: 'local',
+		library_file_id: songs[n].id,
+		duration: n === 2 ? 185 : null
+	}));
+	await page.route(server + '/api/v3/playlists/repeat', (route) =>
+		route.fulfill({ json: { ...playlist, kind: 'weekly_mix', track_count: 3, tracks: rows } })
+	);
+	await page.route(server + '/api/v3/library/resolve-tracks', (route) => {
+		expect(route.request().postDataJSON().items).toEqual([
+			{ release_group_mbid: 'release-group', track_number: 1, disc_number: 1 },
+			{ release_group_mbid: 'release-group', track_number: 2, disc_number: 1 }
+		]);
+		return route.fulfill({
+			json: {
+				items: [
+					{ source: 'local', track_source_id: songs[0].id, duration: 177, format: 'flac' },
+					{ source: 'local', track_source_id: 'different-edition', duration: 369 }
+				]
+			}
+		});
+	});
+	await button(page, 'Browse Playlists').click();
+	await button(page, playlist.name).click();
+	await expect(page.locator('[data-entry="weekly-0"]')).toContainText('2:57');
+	await expect(page.locator('[data-entry="weekly-1"]')).not.toContainText('6:09');
+	await expect(page.locator('[data-entry="weekly-2"]')).toContainText('3:05');
+});
+
 const availability = (page: Page) =>
 	page.getByRole('combobox', { name: 'Track availability', exact: true });
 async function queue(page: Page) {
@@ -747,7 +785,8 @@ test('album flames use DN listener counts and follow mobile and web appearance c
 				recordings: Object.fromEntries(
 					ids.map((id, i) => [
 						id,
-						{ listens: [30000, 20000, 80, 40][i], listeners: [100, 12000, 15, 10][i] }
+						i === 3 ? { listens: '50000', listeners: 100 } :
+							{ listens: [30000, 20000, 80][i], listeners: [100, 12000, 15][i] }
 					])
 				)
 			}
