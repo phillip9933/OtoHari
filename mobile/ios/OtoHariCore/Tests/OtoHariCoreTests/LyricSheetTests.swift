@@ -1,0 +1,87 @@
+import XCTest
+@testable import OtoHariCore
+
+final class LyricSheetTests: XCTestCase {
+    func testBrowseUsesTimedRowsAndCannotSeekPastAnEarlierEndingEdition() {
+        let rows = [LyricLine(text: "translation", start: nil), LyricLine(text: "late", start: 12),
+                    LyricLine(text: "first", start: 2.5), LyricLine(text: "second", start: 5.6)].lyricSheet()
+        let clock = LyricTimeline(rows)
+        XCTAssertEqual(clock.browseIndex(at: 0), 2)
+        XCTAssertEqual(clock.browseIndex(at: 5.7), 3)
+        XCTAssertEqual(clock.browseIndex(at: 2.5), 2)
+        XCTAssertNil(LyricTimeline(Array(rows.prefix(1))).browseIndex(at: 0))
+        XCTAssertNil(rows[0].seekTarget(duration: 12))
+        XCTAssertNil(rows[1].seekTarget(duration: 12))
+        XCTAssertNil(rows[1].seekTarget(duration: 11))
+        XCTAssertEqual(rows[1].seekTarget(duration: 12.001), 12)
+        XCTAssertEqual(rows[2].seekTarget(duration: 0), 2.5)
+        XCTAssertEqual(AppLanguage.ja[.fullLyrics], "歌詞を全画面表示")
+    }
+
+    func testClockFollowsWordAndLineBoundariesAcrossChangesOfSpeedAndSeeks() {
+        let timeline = LyricTimeline([LyricLine(text: "<00:01.120>two <00:01.200>words<00:01.280>", start: 1),
+                                     LyricLine(text: "line", start: 1.4)].lyricSheet())
+        let intro = timeline.frame(at: 0.9, rate: 2)
+        XCTAssertNil(intro.current)
+        XCTAssertEqual(intro.next, 0)
+        XCTAssertEqual(intro.waitMs, 50)
+        XCTAssertEqual(timeline.frame(at: 1, rate: 1).waitMs, 120)
+        XCTAssertEqual(timeline.frame(at: 1.12, rate: 2).waitMs, 40)
+        XCTAssertEqual(timeline.frame(at: 1.2, rate: 0.5).waitMs, 160)
+        XCTAssertEqual(timeline.frame(at: 1.2, rate: 0.5).word, 1)
+        XCTAssertEqual(timeline.frame(at: 1.279, rate: 1).waitMs, 16)
+        XCTAssertNil(timeline.frame(at: 1.28, rate: 1).word)
+        XCTAssertEqual(timeline.frame(at: 1.28, rate: 1).waitMs, 120)
+        XCTAssertNil(timeline.frame(at: 1.5, rate: 1).next)
+        XCTAssertEqual(timeline.frame(at: 1.13, rate: 1).word, 0)
+        XCTAssertEqual(timeline.frame(at: 1.15, rate: 0).waitMs, 200)
+        XCTAssertEqual(timeline.frame(at: 1.15, rate: .nan).waitMs, 200)
+    }
+
+    func testTimelineIntroTranslationTiedCuesAndReverseSeek() {
+        let timeline = LyricTimeline([LyricLine(text: "later", start: 6), LyricLine(text: "first", start: 1),
+                                      LyricLine(text: "note", start: nil), LyricLine(text: "echo", start: 1)].lyricSheet())
+        XCTAssertNil(timeline.at(0.9).current)
+        XCTAssertEqual(timeline.at(0.9).next, 1)
+        XCTAssertEqual(timeline.at(1).current, 3)
+        XCTAssertEqual(timeline.at(1).next, 0)
+        XCTAssertEqual(timeline.at(6.1).current, 0)
+        XCTAssertNil(timeline.at(6.1).next)
+        XCTAssertEqual(timeline.at(5.999).current, 3)
+        XCTAssertFalse(LyricTimeline([LyricLine(text: "note", start: nil)].lyricSheet()).timed)
+    }
+
+    func testAbsoluteTimesStopAtNextTimedLineOrEmptyStamp() {
+        let sheet = [LyricLine(text: "🎵 <00:02.5>one <00:02.55>two", start: 2), LyricLine(text: "translation", start: nil),
+                     LyricLine(text: "<00:03.100>三<00:04>", start: 3), LyricLine(text: "<00:05>", start: 5)].lyricSheet()
+        XCTAssertEqual(sheet.map(\.text), ["🎵 one two", "translation", "三"])
+        let words = sheet[0].phrases
+        XCTAssertTrue(words[0].active(at: 2.499))
+        XCTAssertFalse(words[0].active(at: 2.5))
+        XCTAssertTrue(words[1].active(at: 2.5))
+        XCTAssertTrue(words[2].active(at: 2.999))
+        XCTAssertFalse(words[2].active(at: 3))
+        XCTAssertFalse(sheet[2].phrases[0].active(at: 4))
+    }
+
+    func testWordOnlyTimestampsCanDriveFollowingAndSeeking() {
+        let rows = [LyricLine(text: "<00:01.2>One <00:01.5>two", start: nil),
+                    LyricLine(text: "<00:03>Three", start: nil),
+                    LyricLine(text: "<00:07>bad<00:06>order", start: nil)].lyricSheet()
+        let clock = LyricTimeline(rows)
+        XCTAssertNil(clock.frame(at: 1.199, rate: 1).current)
+        XCTAssertEqual(rows[0].seekTarget(duration: 5), 1.2)
+        XCTAssertEqual(clock.frame(at: 1.2, rate: 1).word, 0)
+        XCTAssertEqual(clock.frame(at: 1.5, rate: 1).word, 1)
+        XCTAssertEqual(rows[0].phrases.last?.end, 3)
+        XCTAssertEqual(clock.frame(at: 3, rate: 1).current, 1)
+        XCTAssertNil(rows[2].start)
+    }
+
+    func testMalformedStampsKeepTextButNeverHighlightAcrossLines() {
+        let rows = [LyricLine(text: "<00:04>A<00:03>B", start: 2), LyricLine(text: "C<00:09>D", start: 5),
+                    LyricLine(text: "E <00:72>F", start: 8)].lyricSheet()
+        XCTAssertEqual(rows.map(\.text), ["AB", "CD", "E <00:72>F"])
+        XCTAssertTrue(rows.allSatisfy { $0.phrases.isEmpty })
+    }
+}

@@ -1,3 +1,5 @@
+import { uiText } from '../i18n';
+import { forgetPlaylistCover } from './playlistCoverOverrides';
 import type { components } from '../../../../frontend/src/lib/api/v3/openapi';
 import type { PlayerTrack } from '../player';
 import { validLocalFileId } from '../offline/tracks';
@@ -302,13 +304,27 @@ export function removePlaylistEntry(session: Session, id: string, entry: string)
 	);
 }
 
-export async function deletePlaylist(session: Session, id: string) {
+export async function deletePlaylist(session: Session, original: Playlist) {
+	// List actions can outlive a web edit or a permission change. Read only the
+	// playlist document here, without resolving sources or starting playback.
+	const { id } = original;
+	const url = path('/api/v3/playlists/{playlist_id}', { playlist_id: id });
+	const current = await getJson<Schema['PlaylistDetail']>(session, url);
+	if (
+		original.can_delete !== true || current.can_delete !== true || current.is_redacted !== false ||
+		current.id !== id || current.name !== original.name || current.updated_at !== original.updated_at ||
+		current.track_count !== original.track_count || current.is_owner !== original.is_owner
+	) {
+		window.dispatchEvent(new Event('dn-playlists-updated'));
+		throw Error(uiText('This playlist changed. Reopen it before saving your edits.'));
+	}
 	const result = await mutateJson<Schema['StatusResponse']>(
 		session,
-		path('/api/v3/playlists/{playlist_id}', { playlist_id: id }),
+		url,
 		'DELETE'
 	);
 	forgetPlaylist(session, id);
+	await forgetPlaylistCover(session, 'playlist:' + id);
 	return result;
 }
 

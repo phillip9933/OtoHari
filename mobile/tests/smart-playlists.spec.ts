@@ -222,6 +222,24 @@ async function edit(page: Page, name: string) {
 	return page.getByRole('dialog');
 }
 
+test('delete a smart playlist directly from its actions without deleting any DN songs', async ({ page }) => {
+	const env = await fixture(page);
+	await localSignIn(page, server);
+	await playlists(page);
+	await create(page);
+	const remove = page.getByRole('dialog').getByRole('button', { name: 'Delete playlist' });
+	await button(page, 'More options for Night driving').click();
+	await remove.click();
+	await expect(page.getByRole('dialog')).toContainText('from this device?');
+	await button(page, 'Cancel').click();
+	await button(page, 'Night driving').click();
+	const actions = await openPlaylistActions(page);
+	await actions.getByRole('button', { name: 'Delete playlist' }).click();
+	await remove.click();
+	await expect(page.getByText('No matching playlists.')).toBeVisible();
+	expect(env.playlistWrites).toEqual([]);
+});
+
 test('New playlist carries its name to a full-screen rule editor and previews library matches before saving', async ({
 	page
 }) => {
@@ -265,6 +283,7 @@ test('shuffling a saved smart playlist after closing the app gives a fresh order
 		if (i === 0) await create(app);
 		await button(app, 'Night driving').click();
 		await button(app, 'Shuffle all').click();
+		await expect(button(app, 'Restore original order')).toHaveAttribute('aria-pressed', 'true');
 		await button(app, 'Show play queue').click();
 		const rows = app.locator('[data-part=play-queue] strong');
 		await expect(rows).toHaveCount(2);
@@ -272,6 +291,8 @@ test('shuffling a saved smart playlist after closing the app gives a fresh order
 		expect([...order].sort()).toEqual(['North Coast', 'North Star']);
 		if (i > 0) expect(order).not.toEqual(previous);
 		previous = order;
+		await button(app, 'Restore original order').click();
+		await expect(rows).toHaveText(['North Star', 'North Coast']);
 		await app.close();
 	}
 });
@@ -588,6 +609,10 @@ test('DN 3.4 rating playlists can pin to Home and play matches across cursor pag
 	await page.reload();
 	await localSignIn(page, server);
 	await playlists(page);
+	await button(page, 'More options for Account stars').click();
+	await dialog.getByRole('button', {name: 'Delete playlist'}).click();
+	await expect(dialog).toContainText('from DroppedNeedle?');
+	await dialog.getByRole('button', { name: 'Cancel' }).click();
 	await edit(page, 'Account stars');
 	await dialog.getByRole('button', {name: 'Delete playlist'}).click();
 	await expect(dialog).toContainText('from DroppedNeedle?');

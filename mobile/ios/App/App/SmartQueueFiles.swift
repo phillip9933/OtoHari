@@ -5,6 +5,11 @@ struct SmartQueueFiles {
     let root: URL
     private let fm = FileManager.default
     static let limit = 512 * 1024
+    // 100 immutable pages plus two small markers per snapshot. Reserve the
+    // maximum up front so concurrent stages cannot exhaust the store mid-queue.
+    private static let maxSnapshots = (256 * 1024 * 1024) / (100 * limit + 10)
+    var hasRoom: (URL, Int64) -> Bool = OfflineFiles.hasDiskRoom(at:for:)
+    private var full: Error { OfflineFiles.Failure("Free up space to prepare this play queue.") }
     private var invalid: Error { OfflineFiles.Failure("The saved queue page is invalid or incomplete.") }
     private func directory(_ id: String) throws -> URL {
         guard let uuid = UUID(uuidString: id), uuid.uuidString.lowercased() == id else { throw invalid }
@@ -41,16 +46,26 @@ struct SmartQueueFiles {
                 .filter { !retaining.contains($0.lastPathComponent) && UUID(uuidString: $0.lastPathComponent) != nil }
                 .sorted { modified($0) > modified($1) }
             for orphan in others.dropFirst(1) { try fm.removeItem(at: orphan) }
+            let snapshots = try fm.contentsOfDirectory(atPath: root.path).filter { UUID(uuidString: $0) != nil }
+            guard snapshots.count < Self.maxSnapshots else { throw full }
             try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        }
+        let target = folder.appendingPathComponent(String(start))
+        if !fm.fileExists(atPath: target.path) && !hasRoom(root, Int64(data.count + 10)) {
+            if start == 0 && !fm.fileExists(atPath: totalFile.path) { try? fm.removeItem(at: folder) }
+            throw full
         }
         if start == 0 && !fm.fileExists(atPath: totalFile.path) { try write(count, totalFile) }
         guard try boundedRead(totalFile, limit: 5) == count,
               start == 0 || fm.fileExists(atPath: folder.appendingPathComponent(String(start - 100)).path) else { throw invalid }
-        let target = folder.appendingPathComponent(String(start))
         if fm.fileExists(atPath: target.path) {
             guard try boundedRead(target) == data else { throw invalid }
         } else { try write(data, target) }
-        if start + tracks.count == total { try write(count, folder.appendingPathComponent("complete")) }
+        let marker = folder.appendingPathComponent("complete")
+        if start + tracks.count == total && !fm.fileExists(atPath: marker.path) {
+            guard hasRoom(root, Int64(count.count)) else { throw full }
+            try write(count, marker)
+        }
     }
     func requireComplete(_ id: String, total: Int) throws {
         try check(0, total)

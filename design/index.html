@@ -1,0 +1,1357 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>OtoHari · Design language</title>
+		<style>
+			@font-face {
+				font-family: Inter;
+				src: url(../frontend/static/fonts/inter-latin.woff2);
+				font-weight: 100 900;
+			}
+			* {
+				box-sizing: border-box;
+			}
+			body {
+				margin: 0;
+				background: #f4f3ed;
+				color: #1b1b19;
+				font:
+					16px/1.5 Inter,
+					system-ui,
+					sans-serif;
+			}
+			header,
+			main {
+				width: min(1080px, 92%);
+				margin: auto;
+			}
+			header {
+				display: flex;
+				align-items: center;
+				justify-content: space-between;
+				border-bottom: 1px solid #d2d1cb;
+				padding: 22px 0;
+			}
+			header img {
+				width: 148px;
+			}
+			small,
+			dt {
+				font-size: 0.73rem;
+				letter-spacing: 0.12em;
+				text-transform: uppercase;
+				font-weight: 700;
+			}
+			main {
+				display: grid;
+				grid-template-columns: 1fr minmax(359px, 405px);
+				align-items: center;
+				gap: 5%;
+				padding: 36px 0 52px;
+			}
+			section {
+				max-width: 535px;
+			}
+			h1 {
+				font-size: clamp(2.4rem, 4.3vw, 3.36rem);
+				line-height: 1.03;
+				letter-spacing: -0.058em;
+				margin: 0 0 16px;
+				font-weight: 720;
+			}
+			p {
+				margin: 8px 0 20px;
+				color: #555550;
+			}
+			button,
+			select {
+				font: inherit;
+				color: inherit;
+				cursor: pointer;
+				border: none;
+				background: none;
+				font-weight: 600;
+				min-height: 46px;
+				padding: 0 12px;
+				border-radius: 10px;
+			}
+			button:focus-visible,
+			select:focus-visible {
+				outline: 3px solid currentColor;
+				outline-offset: 3px;
+			}
+			button:active {
+				transform: translateY(1px);
+			}
+			.fields {
+				display: grid;
+				gap: 12px;
+				margin: 26px 0;
+			}
+			.setting {
+				display: flex;
+				align-items: center;
+				justify-content: space-between;
+				gap: 12px;
+				font-size: 0.93rem;
+				font-weight: 600;
+			}
+			.segment,
+			select {
+				display: flex;
+				padding: 3px;
+				background: #eae9e4;
+				border-radius: 12px;
+				width: 216px;
+				border: 1px solid #d2d1cb;
+			}
+			select {
+				padding: 0 12px;
+				min-height: 52px;
+				background: #fffefa;
+			}
+			.segment button {
+				flex: 1;
+				font-size: 0.88rem;
+				min-height: 44px;
+			}
+			.segment [aria-pressed='true'] {
+				background: #20201e;
+				color: white;
+			}
+			aside {
+				padding: 18px 20px;
+				background: #ebeae4;
+				border-left: 4px solid #b8ef64;
+				border-radius: 0 12px 12px 0;
+				min-height: 144px;
+			}
+			aside h2 {
+				letter-spacing: -0.03em;
+				font-size: 1.22rem;
+				margin: 4px 0;
+			}
+			aside p {
+				font-size: 0.94rem;
+				margin: 0;
+				color: #363632;
+			}
+			dl {
+				display: grid;
+				grid-template-columns: repeat(4, 1fr);
+				gap: 12px 6px;
+				margin-bottom: 0;
+			}
+			dt {
+				font-size: 0.625rem;
+				letter-spacing: 0.055em;
+			}
+			dd {
+				font:
+					0.77rem/1.55 ui-monospace,
+					monospace;
+				margin: 0;
+			}
+			dd:before {
+				content: '';
+				display: block;
+				background: var(--swatch);
+				border: 1px solid #0002;
+				height: 16px;
+				border-radius: 4px;
+				margin: 3px 0;
+			}
+			.phone {
+				background: var(--bg);
+				color: var(--text);
+				padding: 16px;
+				overflow: hidden;
+				border-radius: 32px;
+				box-shadow:
+					0 24px 44px #14141224,
+					0 0 0 1px #14141222;
+				max-width: 405px;
+				width: 100%;
+				justify-self: center;
+			}
+			.phone button {
+				display: inline-flex;
+				align-items: center;
+				justify-content: center;
+				gap: 8px;
+				min-width: 48px;
+				min-height: 48px;
+				font-size: 0.9rem;
+			}
+			.phone button:focus-visible {
+				outline-color: var(--accent);
+				outline-offset: 1px;
+			}
+			.phone button:hover {
+				filter: brightness(0.94);
+			}
+			.top,
+			.actions,
+			.meta,
+			.track,
+			nav {
+				display: flex;
+				align-items: center;
+				justify-content: space-between;
+				gap: 6px;
+			}
+			.top {
+				margin-bottom: 12px;
+			}
+			.top strong {
+				color: var(--muted);
+				font-weight: 500;
+				font-size: 0.9rem;
+			}
+			.icon {
+				width: 22px;
+				height: 22px;
+				fill: none;
+				stroke: currentColor;
+				stroke-width: 1.85;
+				stroke-linecap: round;
+				stroke-linejoin: round;
+				flex: none;
+			}
+			.phone [data-icon='more'] svg {
+				stroke-width: 3;
+			}
+			.cover {
+				width: 100%;
+				display: block;
+				border-radius: var(--radius);
+				background: #233b50;
+			}
+			.title {
+				text-align: center;
+				font-size: 1.58rem;
+				font-weight: 700;
+				letter-spacing: -0.04em;
+				line-height: 1.2;
+				margin-top: 15px;
+			}
+			.artist {
+				display: flex;
+				justify-content: center;
+			}
+			.artist button {
+				color: var(--accent);
+				text-decoration: underline;
+				text-underline-offset: 4px;
+			}
+			.actions {
+				justify-content: center;
+				flex-wrap: nowrap;
+				gap: 9px;
+			}
+			.actions button,
+			.top button {
+				background: var(--raised);
+				border-radius: 999px;
+			}
+			.actions .primary {
+				background: var(--action, var(--accent));
+				color: var(--on-action, var(--on-accent));
+
+				padding: 0 23px;
+			}
+			.actions span {
+				display: none;
+			}
+			.labels .actions span {
+				display: inline;
+			}
+			.meta {
+				font-size: 0.85rem;
+				color: var(--muted);
+				padding: 10px 0 0 4px;
+			}
+			.meta button {
+				color: var(--text);
+			}
+			.track {
+				border-top: 1px solid var(--line);
+				padding: 4px 0;
+			}
+			.track .song {
+				justify-content: flex-start;
+				flex: 1;
+				padding: 0 6px;
+				text-align: left;
+				font-size: 1rem;
+			}
+			.song span,
+			.track time {
+				color: var(--muted);
+				font-size: 0.875rem;
+				font-weight: 450;
+				font-variant-numeric: tabular-nums;
+			}
+			.song span {
+				min-width: 24px;
+			}
+			.track .song.playing {
+				color: var(--accent);
+				box-shadow: inset 3px 0 var(--accent);
+				border-radius: 0;
+			}
+			nav {
+				border-top: 1px solid var(--line);
+				padding: 12px 0 0;
+				gap: 2px;
+				display: grid;
+				grid-template-columns: repeat(5, 1fr);
+			}
+			.phone nav button {
+				flex-direction: column;
+				gap: 3px;
+				font-size: 0.72rem;
+				min-height: 56px;
+				color: var(--muted);
+				padding: 2px 0;
+				position: relative;
+			}
+			.phone nav [aria-current] {
+				background: var(--action, var(--accent));
+				color: var(--on-action, var(--on-accent));
+			}
+			.phone.marker nav [aria-current] {
+				background: none;
+
+				color: var(--accent);
+			}
+			.marker nav [aria-current]:before {
+				position: absolute;
+				content: '';
+				top: -6px;
+				width: 24px;
+				height: 3px;
+				border-radius: 4px;
+				background: currentColor;
+			}
+			@media (max-width: 820px) {
+				main {
+					grid-template-columns: 1fr;
+					gap: 26px;
+					padding: 22px 0;
+				}
+				main {
+					grid-template-columns: minmax(0, 535px);
+					justify-content: center;
+					gap: 0;
+				}
+				section {
+					display: contents;
+				}
+				section > p {
+					margin: 0;
+				}
+				aside {
+					position: sticky;
+					top: 4px;
+					z-index: 1;
+					margin-bottom: 16px;
+					box-shadow: 0 3px 12px #20201e14;
+					padding: 10px 14px;
+				}
+				aside h2 {
+					font-size: 1.05rem;
+				}
+				aside p {
+					font-size: 0.84rem;
+				}
+				dl {
+					order: 5;
+				}
+				header img {
+					width: 144px;
+				}
+				header small {
+					font-size: 0.63rem;
+				}
+				aside {
+					min-height: 0;
+				}
+				.setting {
+					font-size: 0.81rem;
+				}
+				.segment,
+				select {
+					width: 54%;
+				}
+				.segment button {
+					padding: 0 4px;
+					font-size: 0.78rem;
+				}
+				.fields {
+					margin: 16px 0;
+					gap: 8px;
+				}
+				.phone {
+					padding: 12px;
+				}
+				.phone nav button {
+					font-size: 0.65rem;
+				}
+			}
+			@media (max-height: 570px) {
+				aside {
+					position: static;
+				}
+			}
+			@media (max-width: 380px) {
+				nav {
+					grid-template-columns: repeat(3, 1fr);
+					gap: 6px;
+				}
+				.phone button {
+					padding: 0 8px;
+				}
+				.actions .primary {
+					padding: 0 14px;
+				}
+			}
+			.phone {
+				container-type: inline-size;
+			}
+			.phone:not(.marker) nav [aria-current]::after {
+				content: '';
+				position: absolute;
+				bottom: 2px;
+				background: currentColor;
+				width: 15px;
+				height: 2px;
+				border-radius: 2px;
+			}
+			.phone nav [aria-current] {
+				font-weight: 750;
+			}
+			@container (max-width:350px) {
+				.labels .actions [data-key='download'] {
+					display: none;
+				}
+			}
+			@container (max-width:270px) {
+				.labels .actions span {
+					display: none;
+				}
+			}
+			#gallery-link {
+				display: inline-flex;
+				align-items: center;
+				min-height: 44px;
+				font-weight: 600;
+			}
+			a {
+				color: inherit;
+				text-underline-offset: 4px;
+			}
+			#controls {
+				width: min(1080px, 92%);
+				margin: auto;
+				padding: 32px 0 64px;
+				border-top: 1px solid #cbc9c2;
+			}
+			.gallery-heading,
+			.spread,
+			.command-row,
+			.choice,
+			.counter,
+			.end,
+			#segments,
+			#chips,
+			.gallery-heading label {
+				display: flex;
+				align-items: center;
+				gap: 10px;
+			}
+			.gallery-heading,
+			.spread {
+				justify-content: space-between;
+				flex-wrap: wrap;
+			}
+			.gallery-heading h2 {
+				font-size: clamp(2rem, 4vw, 3rem);
+				line-height: 1.08;
+				letter-spacing: -0.05em;
+				margin: 4px 0;
+			}
+			.gallery-heading label {
+				font-weight: 600;
+			}
+			.samples {
+				display: grid;
+				grid-template-columns: repeat(2, minmax(0, 1fr));
+				gap: 16px;
+				margin-top: 16px;
+			}
+			#controls article,
+			.limits {
+				background: var(--surface);
+				color: var(--text);
+				padding: clamp(16px, 3vw, 30px);
+				border-radius: var(--radius);
+				min-width: 0;
+			}
+			#controls article > small,
+			#controls article p,
+			.limits p,
+			#controls output {
+				color: var(--muted);
+			}
+			#controls h3,
+			.limits > strong {
+				font-size: 1.45rem;
+				letter-spacing: -0.035em;
+				margin: 4px 0;
+			}
+			#controls article p,
+			.limits p {
+				font-size: 0.94rem;
+				margin: 6px 0 16px;
+			}
+			#controls button,
+			#controls article select,
+			#list-name {
+				background: var(--raised);
+				color: var(--text);
+				border-radius: var(--radius);
+				min-width: 48px;
+				min-height: 48px;
+				font: inherit;
+				font-weight: 600;
+			}
+			#controls article select {
+				width: auto;
+				max-width: 100%;
+				border: none;
+				display: block;
+				padding: 0 12px;
+			}
+			#controls button {
+				display: inline-flex;
+				justify-content: center;
+				align-items: center;
+				gap: 6px;
+			}
+			#controls .lead,
+			#segments button[aria-pressed='true'],
+			#chips button[aria-pressed='true'] {
+				background: var(--action, var(--accent));
+				color: var(--on-action, var(--on-accent));
+			}
+			#controls .lead {
+				padding: 0 20px;
+			}
+			#controls button:disabled {
+				opacity: 0.5;
+				cursor: default;
+			}
+			#controls :is(input, button, select):focus-visible {
+				outline: 3px solid var(--accent);
+				outline-offset: 3px;
+			}
+			#controls .gallery-heading select:focus-visible {
+				outline-color: #232320;
+			}
+			#controls output {
+				font-size: 0.875rem;
+				display: block;
+				margin-top: 10px;
+			}
+			#controls label,
+			legend {
+				font-weight: 550;
+			}
+			#controls .choice {
+				cursor: pointer;
+				min-height: 48px;
+				padding-block: 4px;
+			}
+			#controls fieldset {
+				min-width: 0;
+				padding: 0;
+				border: 0;
+				margin: 0;
+			}
+			#controls legend {
+				padding: 0;
+				margin: 0 0 6px;
+			}
+			#controls input {
+				margin: 0;
+				cursor: pointer;
+				accent-color: var(--accent);
+			}
+			#controls input:is([type='checkbox'], [type='radio']) {
+				width: 21px;
+				height: 21px;
+				flex: none;
+			}
+			#controls input[role='switch'] {
+				appearance: none;
+				width: 52px;
+				height: 30px;
+				border-radius: 18px;
+				background: var(--muted);
+				padding: 4px;
+			}
+			#controls input[role='switch']:before {
+				content: '';
+				display: block;
+				width: 22px;
+				height: 22px;
+				border-radius: 50%;
+				background: var(--surface);
+			}
+			#controls input[role='switch']:checked {
+				background: var(--action, var(--accent));
+			}
+			#controls input[role='switch']:checked:before {
+				margin-inline-start: auto;
+				background: var(--on-action, var(--on-accent));
+			}
+			#controls #heart {
+				border-radius: 50%;
+			}
+			#heart[aria-pressed='true'] svg {
+				fill: var(--accent);
+				stroke: var(--accent);
+			}
+			#segments {
+				gap: 4px;
+				padding: 4px;
+				background: var(--raised);
+				border-radius: var(--radius);
+			}
+			#segments button {
+				flex: 1;
+			}
+			#segments [aria-pressed='true']:before,
+			#chips [aria-pressed='true']:before {
+				content: '✓';
+				font-weight: bold;
+			}
+			#controls input[type='range'] {
+				display: block;
+				width: 100%;
+				height: 48px;
+			}
+			#controls .counter output {
+				color: var(--text);
+				font-size: 1rem;
+				margin: 0;
+				min-width: 2ch;
+				text-align: center;
+			}
+			#controls .counter button {
+				font-size: 1.4rem;
+			}
+			#chips {
+				gap: 8px;
+				flex-wrap: wrap;
+			}
+			#controls #chips button {
+				border-radius: 30px;
+				font-size: 0.88rem;
+			}
+			#controls #list-name {
+				display: block;
+				width: 100%;
+				cursor: text;
+				margin-top: 6px;
+				padding: 8px 12px;
+				font-weight: 450;
+				border: 0;
+				border-bottom: 2px solid var(--muted);
+			}
+			.end {
+				justify-content: end;
+				margin-top: 12px;
+			}
+			#controls #reset {
+				background: none;
+			}
+			#controls .command-row button {
+				border-radius: 40px;
+			}
+			.command-row {
+				gap: 8px;
+			}
+			.limit-example {
+				display: flex;
+				align-items: center;
+				gap: 8px 30px;
+				flex-wrap: wrap;
+				position: relative;
+			}
+			#more-items {
+				order: 3;
+				flex: 0 0 100%;
+				max-width: 380px;
+				background: var(--raised);
+				border-radius: var(--radius);
+				padding: 6px;
+			}
+			#more-items button {
+				width: 100%;
+				justify-content: flex-start;
+			}
+			#more-items button:hover {
+				background: var(--surface);
+			}
+			#controls [hidden] {
+				display: none;
+			}
+			#controls .command-row .lead {
+				padding: 0 16px;
+			}
+			@media (max-width: 740px) {
+				.samples {
+					grid-template-columns: minmax(0, 1fr);
+				}
+				.gallery-heading label {
+					width: 100%;
+					justify-content: space-between;
+				}
+				.command-row {
+					gap: 6px;
+				}
+				#controls .command-row .lead {
+					padding: 0 10px;
+				}
+			}
+			@media (max-width: 380px) {
+				.command-row {
+					gap: 4px;
+				}
+				#controls .command-row .lead {
+					padding: 0 8px;
+				}
+			}
+		</style>
+	</head>
+	<body>
+		<header>
+			<img src="../mobile/brand/otohari-horizontal-black.svg" alt="OtoHari" /><small
+				>Design language</small
+			>
+		</header>
+		<main id="album">
+			<section>
+				<h1>What does a tap do?</h1>
+				<p>
+					Try the controls on the album. Each tap explains the intended behavior. This example uses
+					fictional music and plays no audio. <br /><a id="gallery-link" href="#controls"
+						>Try the control gallery ↓</a
+					>
+				</p>
+				<div class="fields">
+					<label class="setting">App theme<select id="theme"></select></label>
+					<div class="setting">
+						Selected tab
+						<div role="group" aria-label="Selected tab" class="segment" data-class="marker">
+							<button aria-pressed="true">Filled</button
+							><button aria-pressed="false">Marker</button>
+						</div>
+					</div>
+					<div class="setting">
+						Secondary actions
+						<div class="segment" role="group" aria-label="Secondary actions" data-class="labels">
+							<button aria-pressed="true">Icons</button><button aria-pressed="false">Labels</button>
+						</div>
+					</div>
+				</div>
+				<aside role="status" aria-live="polite" aria-atomic="true">
+					<small id="kind">Primary action</small>
+					<h2 id="name">Play the album</h2>
+					<p id="why">
+						One solid button leads the action row. Shuffle and Download stay close, with quieter
+						backgrounds. The track count and durations are plain text.
+					</p>
+				</aside>
+				<dl id="colors"></dl>
+			</section>
+			<div class="phone" role="group" aria-label="Album detail example">
+				<div class="top">
+					<button data-key="back" aria-label="Back to albums" data-icon="back"></button>
+					<strong>Album</strong>
+					<button data-key="album" aria-label="More actions for Signals" data-icon="more"></button>
+				</div>
+				<svg
+					class="cover"
+					viewBox="0 0 370 192"
+					role="img"
+					aria-label="Signals cover, a pale sun over blue mountain ranges"
+				>
+					<defs>
+						<linearGradient id="sky" x2="0" y2="1">
+							<stop stop-color="#35346a" />
+							<stop offset=".48" stop-color="#ca797a" />
+							<stop offset="1" stop-color="#ffcb88" />
+						</linearGradient>
+						<linearGradient id="sea" x2="1" y2=".2">
+							<stop stop-color="#242946" />
+							<stop offset="1" stop-color="#253657" />
+						</linearGradient>
+					</defs>
+					<path fill="url(#sky)" d="M0 0H370V192H0Z" />
+					<circle cx="256" cy="95" r="59" fill="#ffdf9a" />
+					<g fill="none" stroke="#ffddac" opacity=".38">
+						<circle cx="256" cy="95" r="66" />
+						<circle cx="256" cy="95" r="75" />
+						<circle cx="256" cy="95" r="84" />
+					</g>
+					<path fill="#805879" d="M0 88Q76 141 138 100T258 115T370 72V192H0Z" />
+					<path fill="#584776" d="M0 60C68 62 110 157 189 117S290 95 370 137V192H0Z" />
+					<path fill="#414272" d="M0 108Q38 77 125 124T280 127T370 102V192H0Z" />
+					<path fill="url(#sea)" d="M0 128Q59 112 134 147T279 151T370 127V192H0Z" />
+					<path fill="#141a38" d="M0 176Q35 116 123 161T296 166T370 158V192H0Z" />
+					<g font-family="Inter, system-ui" fill="#ffe8c8">
+						<text x="18" y="30" font-weight="650" font-size="15" letter-spacing="4">SIGNALS</text>
+						<text x="18" y="45" font-size="7" letter-spacing="2">THE SLOW HOURS</text>
+					</g>
+				</svg>
+				<div class="title">Signals</div>
+				<div class="artist"><button data-key="artist">The Slow Hours</button></div>
+				<div class="actions">
+					<button data-key="shuffle" aria-label="Shuffle" data-icon="shuffle">
+						<span>Shuffle</span>
+					</button>
+					<button data-key="play" class="primary" data-icon="play">Play</button>
+					<button data-key="download" aria-label="Download" data-icon="download">
+						<span>Download</span>
+					</button>
+				</div>
+				<div class="meta">
+					3 tracks · 11 min<button data-key="sort" data-icon="sort">Track number</button>
+				</div>
+				<div id="tracks"></div>
+				<nav aria-label="Example destinations"></nav>
+			</div>
+		</main>
+		<div id="controls" aria-labelledby="controls-title" role="region">
+			<div class="gallery-heading">
+				<div>
+					<small>Component guide</small>
+					<h2 id="controls-title">Which control fits?</h2>
+				</div>
+				<label
+					>Theme
+					<select id="gallery-theme"></select
+				></label>
+			</div>
+			<p>Try each example. Changes stay in this page. <a href="#album">Back to the album ↑</a></p>
+			<div class="limits">
+				<strong>One row per action group</strong>
+				<p>
+					On a phone, allow up to four album commands including More. A list can have one separate
+					row of up to three tools. Move extra commands into More before they wrap.
+				</p>
+				<div class="limit-example">
+					<div class="command-row">
+						<button data-icon="shuffle" aria-label="Shuffle" data-action="Shuffle"></button>
+						<button class="lead" data-icon="play" data-action="Play">Play</button>
+						<button
+							data-icon="download"
+							aria-label="Download"
+							data-action="Download"
+							id="wide-download"
+						></button>
+						<button
+							id="overflow"
+							aria-expanded="false"
+							aria-controls="more-items"
+							aria-label="More album actions"
+							data-icon="more"
+						></button>
+					</div>
+					<div id="more-items" hidden>
+						<button data-action="Download" id="narrow-download">Download</button>
+						<button data-action="Add to playlist">Add to playlist</button>
+						<button data-action="Play next">Play next</button>
+						<button data-action="Share">Share</button>
+					</div>
+					<label class="choice"
+						><input type="checkbox" id="compact" />Simulate a narrow width</label
+					>
+				</div>
+				<output id="command-result">Try More to find the remaining commands.</output>
+			</div>
+			<div class="samples">
+				<article>
+					<small>One preference · immediate</small>
+					<h3>Switch</h3>
+					<p>Use for an on/off setting. Tap anywhere on the row to change it once.</p>
+					<label class="choice spread"
+						>Autoplay next song<input id="autoplay" type="checkbox" role="switch" checked
+					/></label>
+					<output id="autoplay-state">On · Applies immediately</output>
+				</article>
+				<article>
+					<small>One object · immediate</small>
+					<h3>Toggle button</h3>
+					<p>Keep the icon in place. A filled heart means this song is a favorite.</p>
+					<div class="choice spread">
+						Northbound<button id="heart" aria-label="Favorite Northbound" aria-pressed="false">
+							<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+								<path d="M12 21 3 12a5.5 5.5 0 0 1 9-7 5.5 5.5 0 0 1 9 7Z" />
+							</svg>
+						</button>
+					</div>
+					<output id="heart-state">Not in Favorites</output>
+				</article>
+				<article>
+					<small>One value · compact</small>
+					<h3>Dropdown</h3>
+					<p>Show the current value. Selecting an option closes the picker and updates the list.</p>
+					<label class="choice spread"
+						>Sort by<select id="sort-choice">
+							<option>Track number</option>
+							<option>Title</option>
+							<option>Artist</option>
+							<option>Duration</option>
+							<option>Date added</option>
+						</select></label
+					>
+					<output id="sort-state">Sorted by track number</output>
+				</article>
+				<article>
+					<small>One view · immediate</small>
+					<h3>Segmented control</h3>
+					<p>Keep two or three short choices visible. Only one view can be active.</p>
+					<div id="segments" role="group" aria-label="Album layout">
+						<button aria-pressed="true">Grid</button><button aria-pressed="false">List</button>
+					</div>
+					<output id="layout-state">Grid · Cover artwork first</output>
+				</article>
+				<article>
+					<small>One value · compare</small>
+					<h3>Radio group</h3>
+					<p>
+						Show all choices when the listener needs to compare them. Picking one clears the others.
+					</p>
+					<fieldset id="quality">
+						<legend>Streaming quality</legend>
+						<label class="choice"
+							><input type="radio" name="quality" value="Automatic" checked />Automatic</label
+						>
+						<label class="choice"
+							><input type="radio" name="quality" value="Data saver" />Data saver</label
+						>
+						<label class="choice"
+							><input type="radio" name="quality" value="Original" />Original</label
+						>
+					</fieldset>
+					<output id="quality-state">Automatic selected</output>
+				</article>
+				<article>
+					<small>Multiple items · review first</small>
+					<h3>Checkboxes</h3>
+					<p>
+						Choose songs independently. A dash means some are selected. Only Add commits the batch.
+					</p>
+					<fieldset id="batch">
+						<legend>Tracks on Signals</legend>
+						<label class="choice"><input type="checkbox" id="all" />Select all tracks</label>
+						<label class="choice"><input class="pick" type="checkbox" checked />Northbound</label>
+						<label class="choice"><input class="pick" type="checkbox" />A Different View</label>
+						<label class="choice"><input class="pick" type="checkbox" />Light on the Water</label>
+					</fieldset>
+					<div class="spread">
+						<output id="batch-state"></output><button id="add" class="lead">Add</button>
+					</div>
+				</article>
+				<article>
+					<small>Adjust a range</small>
+					<h3>Slider</h3>
+					<p>Show the value and units. Drag the thumb, tap the track or use arrow keys.</p>
+					<label>Volume<input id="volume" type="range" min="0" max="100" value="60" /></label>
+					<output for="volume" id="volume-state">60%</output>
+				</article>
+				<article>
+					<small>Exact increments</small>
+					<h3>Stepper</h3>
+					<p>Step one unit at a time. Disable the corresponding button at each limit.</p>
+					<div class="spread">
+						Grid columns
+						<div class="counter">
+							<button id="minus" aria-label="Fewer columns">−</button><output id="columns">3</output
+							><button id="plus" aria-label="More columns">+</button>
+						</div>
+					</div>
+					<output id="columns-state">2 to 5 columns</output>
+				</article>
+				<article>
+					<small>Multiple conditions · immediate</small>
+					<h3>Filter chips</h3>
+					<p>Tap to combine or remove filters. Keep a visible count beside the results.</p>
+					<div id="chips">
+						<button aria-pressed="false">Favorites</button
+						><button aria-pressed="false">Downloaded</button>
+					</div>
+					<output id="filter-state">12 tracks</output>
+				</article>
+				<article>
+					<small>Free text · save a draft</small>
+					<h3>Text field</h3>
+					<p>
+						Keep the label visible. Save becomes available after a valid edit. Cancel restores the
+						saved name.
+					</p>
+					<form id="rename">
+						<label
+							>Playlist name<input
+								type="text"
+								id="list-name"
+								value="Evening drive"
+								maxlength="48"
+								required
+						/></label>
+						<div class="end">
+							<button type="button" id="reset">Cancel</button
+							><button class="lead" id="save" disabled>Save</button>
+						</div>
+						<output id="name-state">Saved as Evening drive</output>
+					</form>
+				</article>
+			</div>
+		</div>
+
+		<script src="palettes.js"></script>
+		<script>
+			const $ = (selector) => document.querySelector(selector);
+			const phone = $('.phone');
+			const icons = {
+				back: 'M20 12H4m7-7-7 7 7 7',
+				more: 'M12 4v.5M12 12v.5M12 20v.5',
+				shuffle: 'M3 6h3c5 0 7 12 12 12h3m-3-3 3 3-3 3M3 18h3q2 0 4-3m4-6q2-3 4-3h3m-3-3 3 3-3 3',
+				play: 'M6 4l14 8-14 8Z',
+				pause: 'M8 5v14M16 5v14',
+				download: 'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',
+				sort: 'M6 4v16m-4-4 4 4 4-4M12 6h10m-10 5h7m-7 5h4',
+				Home: 'M3 10l9-8 9 8v11h-6v-7H9v7H3Z',
+				Library: 'M4 3v18M9 3v18m5-17 5 16',
+				Search: 'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0m-2 5 6 6',
+				Discover: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M16 8l-3 6-5 2 3-6Z',
+				Requests: 'M3 7l2 2 4-5M3 17l2 2 4-5M12 7h9m-9 10h9'
+			};
+			function glyph(id) {
+				return (
+					'<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="' +
+					icons[id] +
+					'"/></svg>'
+				);
+			}
+			const songs = [
+				['Northbound', '3:23'],
+				['A Different View', '4:01'],
+				['Light on the Water', '3:36']
+			];
+			songs.forEach(([title, time], index) => {
+				$('#tracks').insertAdjacentHTML(
+					'beforeend',
+					'<div class="track"><button class="song" data-song="' +
+						index +
+						'" aria-label="Play ' +
+						title +
+						'"><span>0' +
+						(index + 1) +
+						'</span>' +
+						title +
+						'</button><time>' +
+						time +
+						'</time><button aria-label="More actions for ' +
+						title +
+						'" data-track="' +
+						index +
+						'" data-icon="more"></button></div>'
+				);
+			});
+			for (const tab of ['Home', 'Library', 'Search', 'Discover', 'Requests']) {
+				const button = document.createElement('button');
+				button.dataset.tab = tab;
+				button.innerHTML = glyph(tab) + tab;
+				if (tab === 'Library') button.setAttribute('aria-current', 'page');
+				$('nav').append(button);
+			}
+			document
+				.querySelectorAll('[data-icon]')
+				.forEach((el) => el.insertAdjacentHTML('afterbegin', glyph(el.dataset.icon)));
+			function paint() {
+				$('#gallery-theme').value = $('#theme').value;
+				const { colors, corners } = palettes[$('#theme').selectedIndex];
+				for (const role of ['action', 'on-action'])
+					document.documentElement.style.removeProperty('--' + role);
+				document.documentElement.style.setProperty('--radius', corners + 'px');
+				$('#colors').replaceChildren();
+				for (const [role, color] of Object.entries(colors)) {
+					document.documentElement.style.setProperty('--' + role, color);
+					const pair = document.createElement('div');
+					pair.style.setProperty('--swatch', color);
+					pair.innerHTML = '<dt>' + role + '</dt><dd>' + color + '</dd>';
+					$('#colors').append(pair);
+				}
+			}
+			for (const select of [$('#theme'), $('#gallery-theme')]) {
+				palettes.forEach(({ name }) => select.add(new Option(name, name)));
+				select.onchange = () => {
+					$('#theme').value = select.value;
+					paint();
+				};
+			}
+			if (location.hash === '#Light' || location.hash === '#controls') $('#theme').value = 'Light';
+
+			paint();
+			function explain(kind, name, why) {
+				$('#kind').textContent = kind;
+				$('#name').textContent = name;
+				$('#why').textContent = why;
+			}
+			for (const group of document.querySelectorAll('.segment')) {
+				group.onclick = (event) => {
+					const button = event.target.closest('button');
+					if (!button) return;
+					for (const item of group.children)
+						item.setAttribute('aria-pressed', String(item === button));
+					phone.classList.toggle(group.dataset.class, button === group.lastElementChild);
+					if (group.dataset.class === 'marker')
+						explain(
+							'Navigation',
+							'Which tab is current?',
+							'OtoHari uses a filled tab with a label. Compare the thin marker to see how the current destination competes with Play.'
+						);
+					else
+						explain(
+							'Secondary action',
+							'Which symbols need words?',
+							'OtoHari uses icons for familiar secondary actions. Label unfamiliar commands. On narrow screens keep Play visible and move lower-priority commands into More.'
+						);
+				};
+			}
+			const notes = {
+				back: [
+					'Navigation',
+					'Back to Albums',
+					'Return to the same cover, sort order and scroll position. Keep the current song playing.'
+				],
+				artist: [
+					'Linked information',
+					'Open the artist',
+					'The underline signals that this credit opens another page. A plain credit has no hit area.'
+				],
+				album: [
+					'Page menu',
+					'Actions for Signals',
+					'This menu belongs to the entire album. On narrow layouts it also holds Download. Name the album in the sheet and keep track-only commands in the row menu.'
+				],
+				shuffle: [
+					'Secondary action',
+					'Shuffle this album',
+					'An alternative way to play the same album. Use a quieter control next to Play.'
+				],
+				download: [
+					'Secondary action',
+					'Download Signals',
+					'Show progress in place. When complete, show a check and an accessible “Downloaded” state. Confirm before removing a device copy.'
+				],
+				sort: [
+					'View control',
+					'Change the order',
+					'Keep the sort menu beside the results it changes. The adjacent count is a fact. Sorting the list leaves the queue alone.'
+				]
+			};
+			let playing = false;
+			let current = 0;
+			phone.onclick = (event) => {
+				const b = event.target.closest('button');
+				if (!b) return;
+				const { key, song, track, tab } = b.dataset;
+				if (tab) {
+					$('nav [aria-current]').removeAttribute('aria-current');
+					b.setAttribute('aria-current', 'page');
+					explain(
+						'Destination',
+						tab,
+						'This would open ' +
+							tab +
+							' and restore its last location. The sample keeps the album in view so you can compare the two tab styles.'
+					);
+				} else if (track !== undefined) {
+					explain(
+						'Item menu',
+						'Actions for ' + songs[track][0],
+						'Play next or add just this song to a playlist. The action belongs to this row, even when another copy appears on the same album.'
+					);
+				} else if (song !== undefined || key === 'play') {
+					if (song !== undefined) current = Number(song);
+					playing = song !== undefined || !playing;
+					$('[data-key="play"]').innerHTML = playing
+						? glyph('pause') + 'Pause'
+						: glyph('play') + 'Play';
+					document.querySelectorAll('.song').forEach((row, i) => {
+						row.classList.toggle('playing', playing && i === current);
+						row.querySelector('span').textContent = playing && i === current ? '▶' : '0' + (i + 1);
+					});
+					explain(
+						'Playback',
+						(playing ? 'Playing · ' : 'Paused · ') + songs[current][0],
+						'The lead button now names the next action. A playing row uses a symbol and a marker alongside color. The current navigation tab stays put.'
+					);
+				} else explain(...notes[key]);
+			};
+			const report = (id, text) => {
+				$(id).textContent = text;
+			};
+			const more = $('#more-items');
+			function closeMore() {
+				more.hidden = true;
+				$('#overflow').setAttribute('aria-expanded', 'false');
+			}
+			$('#overflow').onclick = () => {
+				if (!more.hidden) return closeMore();
+				more.hidden = false;
+				$('#overflow').setAttribute('aria-expanded', 'true');
+			};
+			document.addEventListener('click', (event) => {
+				if (!event.target.closest('#more-items,#overflow')) closeMore();
+			});
+			document.addEventListener('keydown', (event) => {
+				if (event.key === 'Escape' && !more.hidden) {
+					closeMore();
+					$('#overflow').focus();
+				}
+			});
+			const narrow = matchMedia('(max-width: 359px)');
+			function fitCommands() {
+				const compact = $('#compact').checked || narrow.matches;
+				$('#compact').disabled = narrow.matches;
+				$('#wide-download').hidden = compact;
+				$('#narrow-download').hidden = !compact;
+				closeMore();
+				report(
+					'#command-result',
+					compact
+						? 'Download moved into More. All six commands are still available.'
+						: 'Four controls fit. Open More for three additional commands.'
+				);
+			}
+			narrow.onchange = fitCommands;
+			$('#compact').onchange = fitCommands;
+			fitCommands();
+			document.querySelectorAll('[data-action]').forEach(
+				(button) =>
+					(button.onclick = () => {
+						if (!more.hidden) {
+							closeMore();
+							$('#overflow').focus();
+						}
+						report(
+							'#command-result',
+							'Selected “' +
+								button.dataset.action +
+								'” for Signals. This example leaves your library unchanged.'
+						);
+					})
+			);
+			$('#autoplay').onchange = (e) =>
+				report('#autoplay-state', (e.target.checked ? 'On' : 'Off') + ' · Applies immediately');
+			function toggle(button) {
+				const active = button.getAttribute('aria-pressed') !== 'true';
+				button.setAttribute('aria-pressed', String(active));
+				return active;
+			}
+			$('#heart').onclick = (e) =>
+				report(
+					'#heart-state',
+					toggle(e.currentTarget) ? 'Added to Favorites' : 'Removed from Favorites'
+				);
+			$('#sort-choice').onchange = (e) =>
+				report('#sort-state', 'Sorted by ' + e.target.value.toLowerCase());
+			$('#segments').onclick = (e) => {
+				if (!e.target.matches('button')) return;
+				for (const item of e.currentTarget.children)
+					item.setAttribute('aria-pressed', String(item === e.target));
+				report(
+					'#layout-state',
+					e.target.textContent === 'Grid'
+						? 'Grid · Cover artwork first'
+						: 'List · Track details first'
+				);
+			};
+			$('#quality').onchange = (e) => report('#quality-state', e.target.value + ' selected');
+			const picks = [...document.querySelectorAll('.pick')];
+			function updateBatch() {
+				const count = picks.filter((p) => p.checked).length;
+				$('#all').checked = count === picks.length;
+				$('#all').indeterminate = count > 0 && count < picks.length;
+				$('#add').disabled = !count;
+				report('#batch-state', count + ' of ' + picks.length + ' selected');
+				return count;
+			}
+			$('#batch').onchange = (e) => {
+				if (e.target === $('#all')) for (const pick of picks) pick.checked = e.target.checked;
+				updateBatch();
+			};
+			updateBatch();
+			$('#add').onclick = () => {
+				const count = updateBatch();
+				for (const pick of picks) pick.checked = false;
+				updateBatch();
+				report('#batch-state', 'Added ' + count + (count === 1 ? ' track' : ' tracks'));
+				$('#all').focus();
+			};
+			$('#volume').oninput = (e) => report('#volume-state', e.target.value + '%');
+			let columns = 3;
+			function step(delta) {
+				columns = Math.min(5, Math.max(2, columns + delta));
+				report('#columns', columns);
+				$('#minus').disabled = columns === 2;
+				$('#plus').disabled = columns === 5;
+				report(
+					'#columns-state',
+					columns === 2 ? 'Minimum reached' : columns === 5 ? 'Maximum reached' : '2 to 5 columns'
+				);
+			}
+			$('#minus').onclick = () => step(-1);
+			$('#plus').onclick = () => step(1);
+			$('#chips').onclick = (e) => {
+				if (!e.target.matches('button')) return;
+				toggle(e.target);
+				const flags = [...e.currentTarget.children].map((b) => b.matches('[aria-pressed=true]'));
+				const count = flags[0] ? (flags[1] ? 2 : 5) : flags[1] ? 8 : 12;
+				report('#filter-state', count + ' tracks');
+			};
+			const field = $('#list-name');
+			let saved = field.value;
+			function checkName() {
+				const value = field.value.trim();
+				$('#save').disabled = !value || value === saved;
+				field.setAttribute('aria-invalid', String(!value));
+				report(
+					'#name-state',
+					!value ? 'Enter a name.' : value === saved ? 'Saved as ' + saved : 'Unsaved changes'
+				);
+			}
+			field.oninput = checkName;
+			$('#reset').onclick = () => {
+				field.value = saved;
+				checkName();
+			};
+			$('#rename').onsubmit = (e) => {
+				e.preventDefault();
+				if ($('#save').disabled) return;
+				saved = field.value.trim();
+				field.value = saved;
+				checkName();
+			};
+		</script>
+	</body>
+</html>

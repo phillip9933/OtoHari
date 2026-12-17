@@ -596,7 +596,8 @@
 		tracks: PlayerTrack[],
 		index: number,
 		continuation?: LibraryContinuation,
-		presentation: 'player' | 'current' = 'player'
+		presentation: 'player' | 'current' = 'player',
+		order?: number[]
 	) {
 		const account = session;
 		if (!account) return;
@@ -610,7 +611,7 @@
 					: catalog?.getPlaybackAvailability()
 				: undefined;
 		try {
-			await player.setQueue(tracks, index, account, continuation);
+			await player.setQueue(tracks, index, account, continuation, order);
 			if (session === account) {
 				queueScope = origin;
 				rememberQueueSource(account, origin, tracks);

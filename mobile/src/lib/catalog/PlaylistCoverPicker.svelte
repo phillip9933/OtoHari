@@ -58,10 +58,9 @@
 		bind:this={input}
 		type="file"
 		accept="image/jpeg,image/png,image/webp,image/gif,image/avif"
-		onchange={() => {
-			if (!input) return;
-			const file = input.files?.[0];
-			input.value = '';
+		onchange={(event) => {
+			const file = event.currentTarget.files?.[0];
+			event.currentTarget.value = '';
 			if (file) void save(file);
 		}}
 	/>
@@ -86,6 +85,12 @@
 		>
 			{tr('Use automatic artwork', '自動アートワークに戻す')}
 		</button>{/if}
+	{#if owner}<small
+			>{tr(
+				'Artwork is visible to everyone who can open this playlist.',
+				'このプレイリストを開ける人には、この画像が表示されます。'
+			)}</small
+		>{/if}
 	{#if error}<p role="alert">{error}</p>{/if}
 {/if}
 

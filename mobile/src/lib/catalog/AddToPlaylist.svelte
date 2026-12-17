@@ -30,12 +30,31 @@
 		error = $state(''),
 		failed = $state(false),
 		receipt = $state('');
+	// Keep a listener's explicit choice local. A rename or cover edit on DN also
+	// changes updated_at, so the server timestamp cannot tell us the last add.
+	const recentKey = $derived(
+		session.userId
+			? 'otohari.playlist-destination.v1.' + JSON.stringify([session.serverUrl, session.userId])
+			: null
+	);
+	function ordered(choices: Playlist[]) {
+		const compare = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+		choices.sort((a, b) => compare.compare(a.name, b.name));
+		try {
+			const recent = recentKey && localStorage.getItem(recentKey);
+			const index = choices.findIndex((item) => item.id === recent);
+			if (index > 0) choices.unshift(...choices.splice(index, 1));
+		} catch {
+			// Storage is optional. Keep the alphabetical order.
+		}
+		return choices;
+	}
 	async function load() {
 		loading = true;
 		error = '';
 		failed = false;
 		try {
-			items = (await playlists(session)).filter((item) => item.can_edit);
+			items = ordered((await playlists(session)).filter((item) => item.can_edit));
 			selected = items[0]?.id ?? '';
 		} catch (cause) {
 			error = errorMessage(cause);
@@ -49,7 +68,7 @@
 	});
 	async function create(name: string) {
 		const item = await createPlaylist(session, name);
-		items = [item, ...items];
+		items = ordered([item, ...items]);
 		selected = item.id;
 		creating = false;
 		error = '';
@@ -60,10 +79,18 @@
 		busy = true;
 		error = '';
 		try {
+			const key = recentKey;
 			const added = recording
 				? await addRecording(session, target.id, recording)
 				: await addLocalTracks(session, target.id, tracks);
 			const n = added.tracks.length;
+			if (key && n > 0) {
+				try {
+					localStorage.setItem(key, target.id);
+				} catch {
+					// DN has already accepted the tracks. Don't invite a duplicate retry.
+				}
+			}
 			receipt = 'Added ' + n + (n === 1 ? ' track to ' : ' tracks to ') + target.name + '.';
 		} catch (cause) {
 			error = errorMessage(cause);

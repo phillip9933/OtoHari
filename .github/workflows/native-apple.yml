@@ -1,0 +1,61 @@
+name: Native Apple checks
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    runs-on: macos-26
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version-file: .github/node-version
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        with:
+          package_json_file: mobile/package.json
+      - run: pnpm install --frozen-lockfile
+      - run: node ios/SimulatorTests/verify-projects.mjs
+      - name: Test distribution policy and the isolated server
+        run: |
+          python3 -m unittest discover -s ios/OtoHariNative -p 'test_verify_signed.py'
+          python3 -m unittest discover -s scripts -p 'test_simulator_listening.py'
+      - run: swift test --package-path ios/OtoHariCore
+      # The portable suite cannot exercise AVFoundation or iOS directory URL
+      # semantics. Keep these tests independent of a working audio output.
+      - name: Verify iPhone playback, reporting and community imports on iOS
+        working-directory: mobile/ios/OtoHariCore
+        run: |
+          set -euo pipefail
+          suite=$(xcodebuild -list -json | python3 -c 'import json,sys; names=next(iter(json.load(sys.stdin).values()))["schemes"]; print(next(s for s in ("OtoHariCore-Package","OtoHariCore") if s in names))')
+          python3 ../../scripts/simulator-listening.py --timeout 900 iOS xcodebuild \
+            -scheme "$suite" -configuration Debug -derivedDataPath "$RUNNER_TEMP/ios-tests" \
+            -destination "platform=iOS Simulator,id=FIXTURE_UDID,arch=$(uname -m)" \
+            -only-testing:OtoHariCoreTests/AppleRuntimeTests \
+            -only-testing:OtoHariCoreTests/LiveReportsTests \
+            -only-testing:OtoHariCoreTests/OfflineListenTests \
+            -only-testing:OtoHariCoreTests/PlaybackGainTests \
+            -only-testing:OtoHariCoreTests/CommunityLayoutsTests \
+            -parallel-testing-enabled NO ONLY_ACTIVE_ARCH=YES ARCHS="$(uname -m)" \
+            COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGN_IDENTITY="-" -quiet test
+      - name: Compile native apps without signing
+        working-directory: mobile/ios
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          build() {
+            xcodebuild -project "$1/$1.xcodeproj" -scheme "$2" -configuration Release \
+              -destination "generic/platform=$3" -derivedDataPath "$RUNNER_TEMP/$3" \
+              CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO -quiet build
+          }
+          build OtoHariNative OtoHariNative iOS
+          build OtoHariNative OtoHariNativeWidgets iOS
+          build OtoHariTV OtoHariTV tvOS

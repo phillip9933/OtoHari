@@ -12,7 +12,8 @@ export type OnPlay = (
 	tracks: PlayerTrack[],
 	index: number,
 	continuation?: LibraryContinuation,
-	presentation?: 'player' | 'current'
+	presentation?: 'player' | 'current',
+	order?: number[]
 ) => Promise<void> | void;
 export type Edition = Schema['AlbumEditionItem'];
 export type RequestItem = Schema['RequestItem'];
@@ -345,14 +346,41 @@ export function editions(session: Session, albumId: string, signal?: AbortSignal
 	);
 }
 
-export function editionTracks(session: Session, albumId: string, release: string) {
-	return getJson<Schema['AlbumTracksInfo']>(
+export async function editionTracks(
+	session: Session,
+	albumId: string,
+	release?: string,
+	signal?: AbortSignal
+) {
+	if (!release) {
+		// Search results often identify the group but not the library's chosen edition.
+		try {
+			return await getJson<Schema['AlbumTracksInfo']>(
+				session,
+				path('/api/v3/albums/{album_id}/tracks', { album_id: albumId }),
+				signal
+			);
+		} catch (error) {
+			if (!(error instanceof DnError && error.status === 404)) throw error;
+			// Older servers may only expose the edition-specific endpoint.
+			const choices = await editions(session, albumId, signal);
+			release =
+				choices.selected_release_mbid ||
+				choices.owned_release_mbid ||
+				choices.items.find((item) => item.is_owned)?.release_mbid ||
+				choices.items[0]?.release_mbid;
+			if (!release) throw error;
+		}
+	}
+	const list = await getJson<Schema['AlbumTracksInfo']>(
 		session,
 		path('/api/v3/albums/{album_id}/editions/{release_mbid}/tracks', {
 			album_id: albumId,
 			release_mbid: release
-		})
+		}),
+		signal
 	);
+	return { ...list, selected_release_mbid: list.selected_release_mbid || release };
 }
 
 export function editionLabel(e: Edition) {

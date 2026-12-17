@@ -153,7 +153,7 @@ final class PlayerSound {
     private var revision = UUID()
     func invalidate() { revision = UUID() }
 
-    func apply(to item: AVPlayerItem, metadata: [String: Any]) {
+    func apply(to item: AVPlayerItem, metadata: [String: Any], prepared: (() -> Void)? = nil) {
         var eq = equalizer(route)
         eq.levels = music.applying(to: eq.levels, enabled: eq.enabled)
         eq.enabled = eq.enabled || music.enabled
@@ -161,13 +161,22 @@ final class PlayerSound {
         let prefix = mode == "album" ? "replayGainAlbum" : "replayGainTrack"
         let lookup = mode != "off" && (metadata[prefix + "Db"] as? Double == nil || metadata[prefix + "Peak"] as? Double == nil)
         let meter = self.meter(for: item)
-        guard !external && (meter != nil || eq.enabled || lookup || gain(metadata) != 1) else { item.audioMix = nil; return }
+        guard !external && (meter != nil || eq.enabled || lookup || gain(metadata) != 1) else { item.audioMix = nil; prepared?(); return }
         let levels = (eq.enabled ? eq.levels : Self.flat).map { NSNumber(value: $0) }
         let revision = self.revision
         Task { @MainActor [weak item, weak self] in
             guard let asset = item?.asset,
                   let tracks = try? await asset.loadTracks(withMediaType: .audio),
                   let track = tracks.first, let item, let self, self.revision == revision, self.meter(for: item) === meter else { return }
+            // A second deck can wait for tags. Install its tap exactly once before starting it.
+            if let prepared {
+                let tags = lookup ? await Self.embeddedGain(asset, missingFrom: metadata) : metadata
+                guard self.revision == revision, self.meter(for: item) === meter else { return }
+                let amplitude = self.gain(tags)
+                item.audioMix = (meter != nil || eq.enabled || amplitude != 1) ? DNProcessingMix(track, levels, amplitude, meter) : nil
+                prepared()
+                return
+            }
             let initial = self.gain(metadata)
             item.audioMix = (meter != nil || eq.enabled || initial != 1) ? DNProcessingMix(track, levels, initial, meter) : nil
             guard lookup else { return }

@@ -1,0 +1,221 @@
+#if os(tvOS) || os(iOS)
+import SwiftUI
+import OtoHariCore
+import OtoHariPlayback
+
+struct EditStatus: View {
+    @ObservedObject var store: SavedMusic
+    var id: String? = nil
+
+    var body: some View {
+        let edits = store.feedback.outstanding.filter { id == nil || $0.id == id }
+        let blocked = edits.filter { $0.state == .blocked }.count
+        let waiting = edits.count - blocked
+        if store.feedbackUnreadable { Text("Saved ratings and favorites couldn’t be read.").foregroundStyle(.orange) }
+        if !edits.isEmpty {
+            if store.syncingFeedback {
+                Text("Syncing song changes…").foregroundStyle(.secondary)
+            } else {
+                if store.feedbackOffline {
+                    Text("Connect to retry sync.").foregroundStyle(.secondary)
+                } else if store.feedbackUnauthorized {
+                    Text("Sign-in expired. Song changes haven’t synced.").foregroundStyle(.orange)
+                } else if waiting > 0 {
+                    Text("Waiting to sync · \(waiting)").foregroundStyle(.secondary)
+                }
+                if blocked > 0 { Text("Song changes declined by DroppedNeedle · \(blocked)").foregroundStyle(.orange) }
+                Button("Retry sync") { store.syncFeedback(manual: true, only: id) }
+            }
+        }
+    }
+}
+
+struct Feedback: View {
+    let session: DroppedNeedle.LibrarySession
+    let track: Track
+    let store: SavedMusic?
+    let changed: () -> Void
+    var compact = false
+
+    var body: some View {
+        if let store {
+            StoredFeedback(session: session, track: track, store: store, changed: changed, compact: compact)
+        } else {
+            SongChoices(session: session, track: track, store: nil, changed: changed, compact: compact)
+        }
+    }
+}
+
+private struct StoredFeedback: View {
+    let session: DroppedNeedle.LibrarySession
+    let track: Track
+    @ObservedObject var store: SavedMusic
+    let changed: () -> Void
+    var compact = false
+
+    var body: some View {
+        if !store.ready {
+            ProgressView()
+        } else if store.keepsFeedback(track.id) {
+            if !store.feedbackUnreadable {
+                SongChoices(session: session, track: track, store: store, changed: changed, ledger: store.feedback, compact: compact)
+            }
+            EditStatus(store: store, id: track.id)
+        } else {
+            SongChoices(session: session, track: track, store: nil, changed: changed, compact: compact)
+        }
+    }
+}
+
+private struct SongChoices: View {
+    let session: DroppedNeedle.LibrarySession
+    let track: Track
+    let store: SavedMusic?
+    let changed: () -> Void
+    var ledger = FeedbackLedger()
+    var compact = false
+    @Environment(\.listeningColors) private var colors
+    @State private var stars: Int?
+    @State private var liked: Bool?
+    @State private var checking = true
+    @State private var favoriteCheck = 0
+    @State private var busy = false
+    @State private var failed = false
+
+    var body: some View {
+        let selection = store == nil ? liked : ledger[track.id, .favorite].map { $0.value == 1 }
+        let rating = store == nil ? stars : ledger[track.id, .rating]?.value
+        VStack(spacing: 16) {
+            if compact {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) { heart(selection); ratingKeys(rating) }
+                    VStack(alignment: .leading) { heart(selection); ratingKeys(rating) }
+                }
+                if store != nil && rating == nil {
+                    Text("Rating unknown").foregroundStyle(.secondary)
+                    Button("Clear rating") { save(.rating, 0) }
+                }
+            } else {
+                standardChoices(selection, rating: rating)
+            }
+            if busy { ProgressView() }
+            if failed { Text("Couldn’t save this change. Try again.").foregroundStyle(.orange) }
+        }
+        .disabled(busy)
+        .task(id: track.id) {
+            let before = ledger[track.id, .rating]
+            guard store?.online != false, let result = try? await session.rating(track) else { return }
+            if let store { try? await store.observe(track.id, .rating, result, before: before) }
+            else { stars = result }
+        }
+        .task(id: track.id + ":" + String(favoriteCheck)) {
+            checking = true
+            defer { if !Task.isCancelled { checking = false } }
+            let before = ledger[track.id, .favorite]
+            guard store?.online != false, let result = try? await session.favoriteStatus(track) else { return }
+            if let store { try? await store.observe(track.id, .favorite, result ? 1 : 0, before: before) }
+            else { liked = result }
+        }
+    }
+
+    @ViewBuilder private func heart(_ selected: Bool?) -> some View {
+        if let selected {
+            favoriteButton(selected)
+        } else if checking {
+            ProgressView().frame(width: 44, height: 44).accessibilityLabel("Checking favorite")
+        } else {
+            Menu {
+                Section("Favorite status unknown") {
+                    Button { save(.favorite, 1) } label: { Label("Add to favorites", systemImage: "heart.fill") }
+                    Button { save(.favorite, 0) } label: { Label("Remove favorite", systemImage: "heart") }
+                    if store?.online != false && !session.offlineOnly {
+                        Button { favoriteCheck += 1 } label: { Label("Check again", systemImage: "arrow.clockwise") }
+                    }
+                }
+            } label: {
+                HStack(spacing: 2) {
+                    AppGlyph(name: "heart").frame(width: 19, height: 19)
+                    AppGlyph(name: "chevron_down").frame(width: 12, height: 12)
+                }.frame(width: 44, height: 44).foregroundStyle(colors.muted)
+                    .background(colors.raised, in: Circle()).contentShape(Circle())
+            }.accessibilityLabel("Favorite options")
+        }
+    }
+
+    private func favoriteButton(_ selected: Bool) -> some View {
+        Button { save(.favorite, selected ? 0 : 1) } label: {
+            AppGlyph(name: selected ? "heart_filled" : "heart")
+                .frame(width: 19, height: 19).foregroundStyle(selected ? colors.accent : colors.text)
+                .frame(width: 44, height: 44).background(colors.raised, in: Circle())
+                .overlay { Circle().stroke(colors.line) }.contentShape(Circle())
+        }.buttonStyle(.plain)
+        .accessibilityLabel(selected ? "Remove favorite" : "Add to favorites")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    @ViewBuilder private func ratingKeys(_ rating: Int?) -> some View {
+        if rating != nil || store != nil {
+            HStack(spacing: 0) {
+                ForEach(1...5, id: \.self) { value in
+                    let selected = value <= (rating ?? 0)
+                    Button { save(.rating, value == rating ? 0 : value) } label: {
+                        AppGlyph(name: selected ? "star_filled" : "star")
+                            .frame(width: 20, height: 20).foregroundStyle(selected ? colors.accent : colors.muted)
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                    .accessibilityLabel(Text(value == rating ? "Clear rating" : value == 1 ? "Rate 1 star" : "Rate \(value) stars"))
+                    .accessibilityAddTraits(value == rating ? .isSelected : [])
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func standardChoices(_ selection: Bool?, rating: Int?) -> some View {
+        Group {
+            Text("Your DroppedNeedle account").font(.headline)
+            if let selection {
+                Button { save(.favorite, selection ? 0 : 1) } label: {
+                    Label(selection ? "Remove favorite" : "Add to favorites", systemImage: selection ? "heart.fill" : "heart")
+                }
+            } else if checking && store == nil {
+                Text("Checking favorite…").foregroundStyle(.secondary)
+            } else {
+                Text(checking ? "Checking favorite…" : "Favorite status unavailable").foregroundStyle(.secondary)
+                Button("Add to favorites") { save(.favorite, 1) }
+                Button("Remove favorite") { save(.favorite, 0) }
+            }
+            if rating != nil || store != nil {
+                if let rating { Text(rating == 0 ? "Unrated" : String(repeating: "★", count: rating)) }
+                else { Text("Rating unknown").foregroundStyle(.secondary) }
+                HStack(spacing: television ? 22 : 4) {
+                    ForEach(1...5, id: \.self) { value in
+                        Button("\(value) ★") { save(.rating, value == rating ? 0 : value) }
+                            .frame(minWidth: 42, minHeight: 44)
+                            .accessibilityLabel(Text(value == rating ? "Clear rating" : value == 1 ? "Rate 1 star" : "Rate \(value) stars"))
+                    }
+                }
+                if rating != 0 { Button("Clear rating") { save(.rating, 0) } }
+            }
+        }
+    }
+
+    private func save(_ field: FeedbackField, _ value: Int) {
+        guard !busy else { return }
+        busy = true
+        failed = false
+        Task { @MainActor in
+            do {
+                if let store { try await store.edit(track.id, field, value) }
+                else {
+                    switch field {
+                    case .favorite: liked = try await session.favorite(track, enabled: value == 1)
+                    case .rating: stars = try await session.rate(track, stars: value)
+                    }
+                    changed()
+                }
+            } catch { failed = true }
+            busy = false
+        }
+    }
+}
+#endif

@@ -1,0 +1,109 @@
+// !$*UTF8*$!
+{
+    archiveVersion = 1;
+    classes = {};
+    objectVersion = 56;
+    objects = {
+        DD0000000000000000000000 = { isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = "Assets.xcassets"; sourceTree = "<group>"; };
+        DD0000000000000000000001 = { isa = PBXFileReference; lastKnownFileType = text.xml; path = "PrivacyInfo.xcprivacy"; sourceTree = "<group>"; };
+        DD000000000000000000000A = { isa = PBXBuildFile; fileRef = DD0000000000000000000000; };
+        DD000000000000000000000B = { isa = PBXBuildFile; fileRef = DD0000000000000000000001; };
+        A10000000000000000000001 /* Project */ = {
+            isa = PBXProject;
+            attributes = { LastUpgradeCheck = 1600; };
+            buildConfigurationList = A10000000000000000000002;
+            compatibilityVersion = "Xcode 14.0";
+            developmentRegion = en;
+            hasScannedForEncodings = 0;
+            knownRegions = (en, Base, );
+            mainGroup = A10000000000000000000003;
+            packageReferences = (A10000000000000000000010, );
+            productRefGroup = A10000000000000000000004;
+            projectDirPath = "";
+            projectRoot = "";
+            targets = (C30000000000000000000001, A10000000000000000000005, );
+        };
+        A10000000000000000000002 = {
+            isa = XCConfigurationList;
+            buildConfigurations = (A10000000000000000000006, A10000000000000000000007, );
+            defaultConfigurationIsVisible = 0;
+            defaultConfigurationName = Release;
+        };
+        A10000000000000000000003 = {
+            isa = PBXGroup;
+            children = (DD0000000000000000000000, DD0000000000000000000001, C30000000000000000000002, A10000000000000000000008, A10000000000000000000009, A10000000000000000000004, );
+            sourceTree = "<group>";
+        };
+        A10000000000000000000004 = {
+            isa = PBXGroup;
+            children = (C30000000000000000000003, A1000000000000000000000A, );
+            name = Products;
+            sourceTree = "<group>";
+        };
+        A10000000000000000000005 /* OtoHariTV */ = {
+            isa = PBXNativeTarget;
+            buildConfigurationList = A1000000000000000000000B;
+            buildPhases = (A1000000000000000000000C, A1000000000000000000000D, A1000000000000000000000E, );
+            buildRules = ();
+            dependencies = ();
+            name = OtoHariTV;
+            packageProductDependencies = (A10000000000000000000011, A10000000000000000000012, A10000000000000000000017, );
+            productName = OtoHariTV;
+            productReference = A1000000000000000000000A;
+            productType = "com.apple.product-type.application";
+        };
+        A10000000000000000000006 = {
+            isa = XCBuildConfiguration;
+            buildSettings = { SDKROOT = appletvos; ONLY_ACTIVE_ARCH = YES; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG; };
+            name = Debug;
+        };
+        A10000000000000000000007 = {
+            isa = XCBuildConfiguration;
+            buildSettings = { SDKROOT = appletvos; SWIFT_COMPILATION_MODE = wholemodule; };
+            name = Release;
+        };
+        A10000000000000000000008 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OtoHariTV.swift; sourceTree = "<group>"; };
+        A10000000000000000000009 = { isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = TV.xcconfig; sourceTree = "<group>"; };
+        A1000000000000000000000A = { isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OtoHariTV.app; sourceTree = BUILT_PRODUCTS_DIR; };
+        A1000000000000000000000B = {
+            isa = XCConfigurationList;
+            buildConfigurations = (A10000000000000000000013, A10000000000000000000014, );
+            defaultConfigurationIsVisible = 0;
+            defaultConfigurationName = Release;
+        };
+        A1000000000000000000000C = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A1000000000000000000000F, ); runOnlyForDeploymentPostprocessing = 0; };
+        A1000000000000000000000D = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000015, A10000000000000000000016, A10000000000000000000018, ); runOnlyForDeploymentPostprocessing = 0; };
+        A1000000000000000000000E = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (DD000000000000000000000A, DD000000000000000000000B, ); runOnlyForDeploymentPostprocessing = 0; };
+        A1000000000000000000000F = { isa = PBXBuildFile; fileRef = A10000000000000000000008; };
+        A10000000000000000000010 = { isa = XCLocalSwiftPackageReference; relativePath = ../OtoHariCore; };
+        A10000000000000000000011 = { isa = XCSwiftPackageProductDependency; package = A10000000000000000000010; productName = OtoHariCore; };
+        A10000000000000000000012 = { isa = XCSwiftPackageProductDependency; package = A10000000000000000000010; productName = OtoHariPlayback; };
+        A10000000000000000000013 = { isa = XCBuildConfiguration; baseConfigurationReference = A10000000000000000000009; buildSettings = {}; name = Debug; };
+        A10000000000000000000014 = { isa = XCBuildConfiguration; baseConfigurationReference = A10000000000000000000009; buildSettings = {}; name = Release; };
+        A10000000000000000000015 = { isa = PBXBuildFile; productRef = A10000000000000000000011; };
+        A10000000000000000000016 = { isa = PBXBuildFile; productRef = A10000000000000000000012; };
+        A10000000000000000000017 = { isa = XCSwiftPackageProductDependency; package = A10000000000000000000010; productName = OtoHariListening; };
+        A10000000000000000000018 = { isa = PBXBuildFile; productRef = A10000000000000000000017; };
+        C30000000000000000000001 /* ListeningJourneys */ = {
+            isa = PBXNativeTarget;
+            buildConfigurationList = C30000000000000000000005;
+            buildPhases = (C30000000000000000000004, );
+            buildRules = ();
+            dependencies = (C30000000000000000000008, );
+            name = ListeningJourneys;
+            productName = ListeningJourneys;
+            productReference = C30000000000000000000003;
+            productType = "com.apple.product-type.bundle.ui-testing";
+        };
+        C30000000000000000000002 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../SimulatorTests/ListeningJourney.swift; sourceTree = "<group>"; };
+        C30000000000000000000003 = { isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ListeningJourneys.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+        C30000000000000000000004 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (C30000000000000000000009, ); runOnlyForDeploymentPostprocessing = 0; };
+        C30000000000000000000005 = { isa = XCConfigurationList; buildConfigurations = (C30000000000000000000006, C30000000000000000000007, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+        C30000000000000000000006 = { isa = XCBuildConfiguration; buildSettings = { TVOS_DEPLOYMENT_TARGET = 16.0; TARGETED_DEVICE_FAMILY = 3; SUPPORTED_PLATFORMS = "appletvsimulator"; GENERATE_INFOPLIST_FILE = YES; SWIFT_VERSION = 5.0; PRODUCT_BUNDLE_IDENTIFIER = app.otohari.tv.journeys; TEST_TARGET_NAME = OtoHariTV; PRODUCT_NAME = ListeningJourneys; }; name = Debug; };
+        C30000000000000000000007 = { isa = XCBuildConfiguration; buildSettings = { TVOS_DEPLOYMENT_TARGET = 16.0; TARGETED_DEVICE_FAMILY = 3; SUPPORTED_PLATFORMS = "appletvsimulator"; GENERATE_INFOPLIST_FILE = YES; SWIFT_VERSION = 5.0; PRODUCT_BUNDLE_IDENTIFIER = app.otohari.tv.journeys; TEST_TARGET_NAME = OtoHariTV; PRODUCT_NAME = ListeningJourneys; }; name = Release; };
+        C30000000000000000000008 = { isa = PBXTargetDependency; target = A10000000000000000000005; targetProxy = C3000000000000000000000A; };
+        C30000000000000000000009 = { isa = PBXBuildFile; fileRef = C30000000000000000000002; };
+        C3000000000000000000000A = { isa = PBXContainerItemProxy; containerPortal = A10000000000000000000001; proxyType = 1; remoteGlobalIDString = A10000000000000000000005; remoteInfo = OtoHariTV; };
+    };
+    rootObject = A10000000000000000000001;
+}

@@ -439,6 +439,13 @@
 					{/if}
 					{#if owner && board === 'home'}<HomePins
 							ondnsmart={(row) => openGroup(undefined, row)}
+							onsmart={(rule) =>
+								openGroup(undefined, {
+									id: 'smart:' + rule.id,
+									title: rule.name,
+									subtitle: '',
+									smart: rule
+								})}
 							{session}
 							{owner}
 							active={active && !expanded && !group}

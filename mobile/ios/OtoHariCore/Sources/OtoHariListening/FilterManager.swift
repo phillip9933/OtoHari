@@ -1,0 +1,211 @@
+#if os(iOS) || os(tvOS)
+import SwiftUI
+import OtoHariCore
+import OtoHariHome
+
+struct FilterManager: View {
+    @ObservedObject var model: HomeModel
+    let initial: FilteredSection?
+    let close: () -> Void
+    @State private var draft: FilteredSection?
+    @State private var removal: FilteredSection?
+    @State private var failed = false
+
+    var body: some View {
+        VStack(spacing: television ? 30 : 12) {
+            if failed { Text("Couldn’t save the sections on this device.") }
+            if let item = draft ?? initial {
+                FilterForm(model: model, row: item, cancel: back) { changed in
+                    var list = model.filters
+                    if let index = list.firstIndex(where: { $0.id == changed.id }) { list[index] = changed }
+                    else { list.append(changed) }
+                    do { try model.saveFilters(list); back() } catch { failed = true }
+                }
+            } else {
+                manager
+            }
+        }
+        .font(television ? .caption : .body)
+        .confirmationDialog("Delete section?", isPresented: Binding(get: { removal != nil },
+            set: { if !$0 { removal = nil } }), titleVisibility: .visible, presenting: removal) { item in
+            Button("Delete", role: .destructive) {
+                do { try model.saveFilters(model.filters.filter { $0.id != item.id }) } catch { failed = true }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { item in
+            Text("Remove “\(item.name)” from Home and Library on this device? Your music stays in DN.")
+        }
+    }
+
+    private var manager: some View {
+        VStack(alignment: .leading) {
+            HStack {
+                Button("Back", action: close)
+                Text("Saved filters").font(.headline)
+            }
+            if !model.filtersAvailable {
+                Text("These sections couldn’t be read. Your saved data is unchanged.")
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: television ? 32 : 16) {
+                        Text("Save a search or filter as a section on Home or Library. It updates as your music changes.").foregroundStyle(.secondary)
+                        if model.filters.count < 64 {
+                            Text("New section").font(.headline)
+                            HStack {
+                                ForEach(SectionKind.allCases, id: \.self) { kind in
+                                    Button(kind.rawValue) {
+                                        var value = FilteredSection()
+                                        value.kind = kind
+                                        draft = value
+                                    }
+                                }
+                            }
+                        } else { Text("64 sections saved. Delete one to add another.") }
+                        ForEach(model.filters) { item in
+                            let places = [item.home == nil ? nil : "Home", item.library == nil ? nil : "Library"].compactMap { $0 }
+                            Text(item.name).font(.headline)
+                            Text(item.kind.rawValue + " · " + (places.isEmpty ? "Hidden" : places.joined(separator: " and ")))
+                                .foregroundStyle(.secondary)
+                            HStack {
+                                Button("Edit") { draft = item }
+                                Button("Delete") { removal = item }
+                            }
+                        }
+                    }.padding(television ? 28 : 4)
+                }
+            }
+        }
+        #if os(tvOS)
+        .onExitCommand(perform: close)
+        #endif
+    }
+
+    private func back() {
+        failed = false
+        if initial != nil { close() } else { draft = nil }
+    }
+}
+
+#if os(iOS)
+extension View {
+    func withLayoutFilterForm(_ model: HomeModel) -> some View {
+        layoutFilterComposer { row, cancel, add in
+            FilterForm(model: model, row: row, cancel: cancel, save: add, layoutDraft: true)
+        }
+    }
+}
+#endif
+
+private struct FilterForm: View {
+    let model: HomeModel
+    @State var row: FilteredSection
+    let cancel: () -> Void
+    let save: (FilteredSection) -> Void
+    var layoutDraft = false
+    @State private var editing = false
+
+    var body: some View {
+        if editing {
+            TrackFilters(rules: row.rules, favorites: row.favoritesOnly, advanced: true, cancel: { editing = false }) {
+                row.rules = $0
+                editing = false
+            }
+        } else {
+            VStack {
+                HStack {
+                    Button("Cancel", action: cancel)
+                    Spacer()
+                    Text(row.kind.rawValue).foregroundStyle(.tint)
+                    Spacer()
+                    Button(layoutDraft ? "Add to draft" : "Save section") { save(row) }.disabled(!row.valid)
+                }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: television ? 32 : 16) {
+                        TextField("Section name", text: $row.name)
+                        TextField("Search text (optional)", text: $row.query)
+                        if row.kind == .songs { songs }
+                        else { CollectionFilters(row: $row) }
+                        if layoutDraft {
+                            Text("Save the layout to keep this section.").font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            Text("Show on this device").font(.headline)
+                            FilterPosition(section: $row, home: true, titles: model.layout.shelves.map(\.title), label: "Home")
+                            FilterPosition(section: $row, home: false, titles: model.library.visible.map(\.title), label: "Library")
+                        }
+                        if !row.valid {
+                            Text(row.name.isEmpty ? "Enter a section name." : "Check your filters. Use up to 100 characters for the name and 150 for search.")
+                        }
+                    }.padding(television ? 28 : 4)
+                }
+            }
+            #if os(tvOS)
+            .onExitCommand(perform: cancel)
+            #endif
+        }
+    }
+
+    @ViewBuilder private var songs: some View {
+        if row.favoritesOnly { Button("Within Favorites · Remove restriction") { row.favoritesOnly = false } }
+        Button("Filter and sort") { editing = true }
+        if row.rules.count > 0 { Text(row.rules.ruleSummary).foregroundStyle(.secondary) }
+        let filter = row.rules.filter
+        if filter.sort != .standard { Text(filter.sort.label + (filter.descending ? " ↓" : " ↑")) }
+    }
+}
+
+private struct CollectionFilters: View {
+    @Binding var row: FilteredSection
+    private var formats: String { row.rules.extras.values.first ?? "" }
+    private var excluding: Bool { row.rules.extras[.without] != nil }
+
+    private func changeFormats(_ value: String, excluding: Bool) {
+        let fields = value.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let key: SmartCondition = excluding ? .without : .formats
+        let list = fields.joined(separator: ",")
+        row.rules.extras = list.isEmpty ? [:] : [key: list]
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: television ? 32 : 14) {
+            if row.kind == .artists {
+                choices(ArtistScope.allCases, row.scope, label: { $0.title }) { row.scope = $0 }
+            }
+            Toggle("Only favorites", isOn: $row.rules.filter.favorites)
+            Text("Your rating").font(.headline)
+            choices(Array(0...5), row.rules.filter.rating, label: { $0 == 0 ? "Any" : String($0) + " ★" }) {
+                row.rules.filter.rating = $0
+            }
+            if row.rules.filter.rating > 0 {
+                Toggle(row.rules.filter.atMost ? "At most" : "At least", isOn: $row.rules.filter.atMost)
+            }
+            if row.kind == .albums {
+                TextField("Formats (optional), e.g. flac,mp3", text: Binding(get: { formats },
+                    set: { changeFormats($0, excluding: excluding) }))
+                if !formats.isEmpty {
+                    Toggle("Exclude these formats", isOn: Binding(get: { excluding },
+                        set: { changeFormats(formats, excluding: $0) }))
+                }
+            }
+            Text("Sort by").font(.headline)
+            choices(SectionOrder.allCases.filter { $0.supports(row.kind) }, row.order, label: { $0.label }) { order in
+                row.order = order
+                row.rules.filter.descending = order != .name && order != .artist
+            }
+            Toggle("Descending", isOn: $row.rules.filter.descending)
+        }
+    }
+
+    private func choices<T: Hashable>(_ options: [T], _ selection: T, label: @escaping (T) -> String,
+                                      select: @escaping (T) -> Void) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: television ? 340 : 122), spacing: television ? 32 : 8)],
+                  spacing: television ? 28 : 8) {
+            ForEach(options, id: \.self) { value in
+                Button { select(value) } label: {
+                    Text((selection == value ? "✓ " : "") + label(value)).frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .accessibilityAddTraits(selection == value ? .isSelected : [])
+            }
+        }
+    }
+}
+#endif

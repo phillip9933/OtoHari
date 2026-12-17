@@ -37,13 +37,14 @@ final class OfflineListenReplay: @unchecked Sendable {
         }
     }
     typealias Submit = @Sendable (URLRequest, Data, OfflineListenPermission) -> Bool
-    private let send: Submit, clock: @Sendable () -> Int64
+    private let send: Submit, nowMs: @Sendable () -> Int64
     private let lock = NSLock(), worker = DispatchQueue(label: "app.droppedneedle.offline-listens")
     private let writes = DispatchQueue(label: "app.droppedneedle.completed-listens")
     private var session: Session?, connected: Bool?, active: OfflineListenPermission?
     private var eligible = false, sending = false, again = false
-    init(send: @escaping Submit = OfflineListenPost.submit, clock: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970) }) {
-        self.send = send; self.clock = clock
+    init(send: @escaping Submit = { OfflineListenPost.submit($0, $1, $2) },
+         nowMs: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }) {
+        self.send = send; self.nowMs = nowMs
     }
     func authorize(_ next: Session?) {
         lock.lock(); let old = active; session = next; eligible = false; lock.unlock()
@@ -76,7 +77,7 @@ final class OfflineListenReplay: @unchecked Sendable {
         guard offline || connected == false, let journal = owner.journal else { return .silent }
         let revision = journal.revision
         guard revision.isMultiple(of: 2) else { return .silent }
-        return .offline(.init(account: journal.account, revision: revision, timestamp: clock(), title: title, artist: artist, album: album))
+        return .offline(.init(account: journal.account, revision: revision, timestamp: nowMs() / 1000, title: title, artist: artist, album: album))
     }
     func policyChanged() {
         let owner = state().0
@@ -115,6 +116,11 @@ final class OfflineListenReplay: @unchecked Sendable {
         guard let journal = owner.journal else { return }
         let through = journal.last
         while permitted(owner), let claim = try journal.claim(through: through) {
+            // DN 3.5 uses both clocks. Keep the original start in seconds on disk and
+            // add the current milliseconds to each outgoing attempt, including retries.
+            guard var payload = try? JSONSerialization.jsonObject(with: claim.row.body) as? [String: Any] else { continue }
+            payload["sent_at_ms"] = nowMs()
+            let body = try JSONSerialization.data(withJSONObject: payload)
             let attempt = OfflineListenPermission { [weak self] in self?.permitted(owner) == true && journal.permits(claim) }
             lock.lock(); active = attempt; lock.unlock()
             var request = URLRequest(url: owner.base.appendingPathComponent("api/v3/scrobble/submit"))
@@ -123,7 +129,7 @@ final class OfflineListenReplay: @unchecked Sendable {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.setValue("application/json", forHTTPHeaderField: "Accept")
             request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-            let retry = !attempt.allows || send(request, claim.row.body, attempt)
+            let retry = !attempt.allows || send(request, body, attempt)
             lock.lock(); active = nil; lock.unlock()
             if retry { try journal.retry(claim); return }
         }

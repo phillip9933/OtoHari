@@ -1,0 +1,245 @@
+import Foundation
+import CoreFoundation
+
+func requestCount(_ value: Any?) -> Int? {
+    guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+          let count = number as? Int, count >= 0 else { return nil }
+    return count
+}
+
+public enum RequestHistoryStatus: String, CaseIterable, Sendable {
+    case any = "All statuses", imported = "Imported", incomplete = "Incomplete", failed = "Failed"
+    case cancelled = "Cancelled", rejected = "Rejected", reimportable = "Can reimport"
+    var key: String { self == .reimportable ? "reimportable" : rawValue.lowercased() }
+}
+
+public enum RequestHistoryOrder: String, CaseIterable, Sendable {
+    case newest = "Newest first", oldest = "Oldest first", status = "By status"
+}
+
+public struct RequestHistoryFilter: Hashable, Sendable {
+    public var status: RequestHistoryStatus = .any
+    public var order: RequestHistoryOrder = .newest
+    public init() {}
+}
+
+public struct RequestEntry: Sendable {
+    public let title, detail, status: String
+    public let progress: Int?
+
+    public let request: RequestHandle?
+    public let requester: String
+    public let kind: CatalogKind?
+    public let artworkGroup: String?
+    public let sample: CatalogItem?
+    public let date: Date?
+    public let completed: Bool
+
+    init(_ row: Row, viewer: RequestViewer?, lane: RequestLane, page: Int, filter: RequestHistoryFilter = .init()) {
+        request = viewer.flatMap { RequestHandle(row, viewer: $0, lane: lane, page: page, filter: filter) }
+        requester = viewer?.admin == true ? row.text("requested_by_name") : ""
+        func text(_ key: String) -> String { row.text(key).trimmingCharacters(in: .whitespacesAndNewlines) }
+        let album = text("album_title")
+        let track = text("request_kind") == "track" ? text("track_title") : ""
+        kind = CatalogKind(rawValue: text("request_kind"))
+        if let kind {
+            artworkGroup = UUID(uuidString: text(kind == .track ? "track_release_group_mbid" : "musicbrainz_id"))?.uuidString.lowercased()
+            let name = kind == .track ? track : album
+            let artist = text("artist_name")
+            sample = text("status") != "imported" && !name.isEmpty && !artist.isEmpty
+                ? CatalogItem(kind: kind, title: name, artist: artist, context: "", requested: true) : nil
+        } else { artworkGroup = nil; sample = nil }
+        func timestamp(_ key: String) -> Date? {
+            guard let value = requestCount(row[key]), (1...253402300799).contains(value) else { return nil }
+            return Date(timeIntervalSince1970: TimeInterval(value))
+        }
+        let finished = timestamp("completed_at")
+        completed = finished != nil
+        date = finished ?? timestamp("requested_at")
+        title = !track.isEmpty ? track : album.isEmpty ? "Untitled" : album
+        detail = [text("artist_name"), track.isEmpty ? "" : album, text("quality")]
+            .filter { !$0.isEmpty }.joined(separator: " · ")
+        let state = text("status")
+        let task = text("task_state")
+        switch state {
+        case "pending", "queued", "downloading":
+            let tasks = ["awaiting_review": "Waiting for release selection", "importing": "Importing",
+                         "searching": "Searching", "downloading": "Downloading", "queued": "Queued"]
+            let waiting = ["no_download_source": "Waiting for a download source",
+                           "request_quota_full": "Waiting for request quota",
+                           "storage_full": "Waiting for storage space", "waiting_to_start": "Waiting to start"]
+            status = tasks[task] ?? waiting[text("waiting_reason")] ?? state.capitalized
+        case "awaiting_review": status = "Waiting for release selection"
+        case "awaiting_approval": status = "Awaiting approval"
+        case "rejected": status = "Declined"
+        case "cancelling", "cancelled", "failed", "imported", "incomplete": status = state.capitalized
+        default: status = "Status unavailable"
+        }
+        if status == "Downloading", let value = row["progress"] as? Double, (0...100).contains(value) {
+            progress = Int(value)
+        } else { progress = nil }
+    }
+}
+
+public struct RequestActivity: Sendable {
+    public let items: [RequestEntry]
+    public let page, pages: Int
+    public let admin: Bool
+    public let total: Int?
+}
+
+public enum RequestLane: String, CaseIterable, Sendable {
+    case mine = "My active", history = "History", all = "All active", approvals = "Approvals"
+}
+
+public enum RequestAction: String, Sendable {
+    case withdraw = "Withdraw", cancel = "Cancel request", retry = "Retry", approve = "Approve", reject = "Decline"
+    public var effect: String {
+        switch self {
+        case .withdraw: return "Remove your request. Other listeners keep theirs."
+        case .cancel: return "Ask DroppedNeedle to stop this request for all listeners."
+        case .retry: return "Submit this request again under the server’s approval rules."
+        case .approve: return "Allow DroppedNeedle to start this request."
+        case .reject: return "Decline this request for its listeners."
+        }
+    }
+}
+
+public struct RequestChanged: Error {}
+
+struct RequestViewer: Equatable, Sendable {
+    let id: String
+    let admin, reviewOthers: Bool
+    func mayReview(_ owner: String) -> Bool { owner == id || reviewOthers }
+}
+
+public struct RequestHandle: Equatable, Sendable {
+    let viewer: RequestViewer
+    let lane: RequestLane
+    let filter: RequestHistoryFilter
+    let page: Int
+    let id, kind, owner, task: String
+    let group: String?
+    private let state, taskState, edition: String
+    private let requestedAt, others: Int
+
+    init?(_ row: Row, viewer: RequestViewer, lane: RequestLane, page: Int, filter: RequestHistoryFilter = .init()) {
+        guard let mbid = UUID(uuidString: row.text("musicbrainz_id")),
+              ["track", "album"].contains(row.text("request_kind")),
+              !row.text("user_id").isEmpty, let timestamp = row["requested_at"] as? Int else { return nil }
+        self.viewer = viewer
+        self.lane = lane
+        self.filter = filter
+        self.page = page
+        requestedAt = timestamp
+        others = row["requester_count"] as? Int ?? 0
+        id = mbid.uuidString.lowercased()
+        kind = row.text("request_kind")
+        owner = row.text("user_id")
+        group = kind == "album" ? id : UUID(uuidString: row.text("track_release_group_mbid"))?.uuidString.lowercased()
+        task = row.text("task_id")
+        state = row.text("status")
+        taskState = row["task_state"] as? String ?? state
+        edition = row.text("release_mbid")
+    }
+    private var active: Bool { lane == .mine || lane == .all }
+    public var canReview: Bool {
+        active && viewer.mayReview(owner) && group != nil && !task.isEmpty && taskState == "awaiting_review"
+            && ["queued", "pending", "downloading", "awaiting_review"].contains(state)
+    }
+    public var actions: [RequestAction] {
+        if lane == .approvals && viewer.admin && state == "awaiting_approval" { return [.approve, .reject] }
+        if active && ["pending", "queued", "downloading", "awaiting_approval"].contains(state) && taskState != "importing" {
+            return [!viewer.admin && viewer.id != owner ? .withdraw : .cancel]
+        }
+        if lane == .history && ["failed", "cancelled", "incomplete"].contains(state) { return [.retry] }
+        return []
+    }
+}
+
+extension DroppedNeedle.LibrarySession {
+    private func optionalRequestField(_ path: String) async throws -> Row? {
+        do { return try await read(path) }
+        catch DNError.signedOut { throw DNError.signedOut }
+        catch { try Task.checkCancellation(); return nil }
+    }
+
+    func requestViewer() async throws -> RequestViewer? {
+        guard let profile = try await optionalRequestField("me"), !profile.text("id").isEmpty,
+              ["user", "trusted", "admin"].contains(profile.text("role")) else { return nil }
+        let admin = profile.text("role") == "admin"
+        var others = false
+        // Reviewing another listener's search requires stable DN 3.4 or newer.
+        if admin, let version = try await optionalRequestField("version")?.text("version"),
+           version.range(of: #"^v?[0-9]+\.[0-9]+\.[0-9]+(?:\+[\w.-]+)?$"#, options: .regularExpression) != nil {
+            let parts = version.drop(while: { $0 == "v" }).split(separator: ".")
+            let major = Int(parts[0]) ?? 0
+            others = major > 3 || (major == 3 && (Int(parts[1]) ?? 0) >= 4)
+        }
+        return RequestViewer(id: profile.text("id"), admin: admin, reviewOthers: others)
+    }
+
+    public func requestActivity(_ lane: RequestLane, page: Int = 1, filter: RequestHistoryFilter = .init()) async throws -> RequestActivity {
+        guard lane == .history || filter == RequestHistoryFilter() else { throw DNError.invalidResponse }
+        guard page >= 1, lane == .history || page == 1 else { throw DNError.invalidResponse }
+        let viewer = try await requestViewer()
+        guard lane == .mine || lane == .history || viewer?.admin == true else { throw DNError.denied }
+        guard filter.status != .reimportable || viewer?.admin == true else { throw DNError.denied }
+        let data: Row
+        switch lane {
+        case .history:
+            var query = [
+                URLQueryItem(name: "page", value: String(page)), URLQueryItem(name: "page_size", value: "30")
+            ]
+            if filter.status != .any { query.append(.init(name: "status", value: filter.status.key)) }
+            if filter.order != .newest { query.append(.init(name: "sort", value: filter.order == .oldest ? "oldest" : "status")) }
+            data = try await read("requests/history", query: query)
+        case .mine: data = try await read("requests/active", query: [URLQueryItem(name: "mine_only", value: "true")])
+        case .all: data = try await read("requests/active")
+        case .approvals: data = try await read("requests/approvals")
+        }
+        let pages = lane == .history ? data["total_pages"] as? Int ?? 0 : 1
+        guard let items = data["items"] as? [Row], lane != .history || (data["page"] as? Int == page && pages >= page)
+        else { throw DNError.invalidResponse }
+        // Older servers may ignore mine_only for administrators. Keep other users in All active.
+        let rows = items.filter { lane != .mine || viewer?.admin != true || $0.text("user_id") == viewer?.id }
+        return RequestActivity(items: rows.map { RequestEntry($0, viewer: viewer, lane: lane, page: page, filter: filter) },
+                               page: page, pages: pages, admin: viewer?.admin == true, total: lane == .history ? requestCount(data["total"]) : nil)
+    }
+
+    func checkRequest(_ handle: RequestHandle) async throws {
+        let current = try await requestActivity(handle.lane, page: handle.page, filter: handle.filter).items.compactMap(\.request)
+            .filter { $0.id == handle.id && $0.kind == handle.kind }
+        guard current == [handle] else { throw RequestChanged() }
+    }
+
+    func submitRequest(_ path: String, kind: String? = nil, delete: Bool = false, body: Data? = nil,
+                       query: [URLQueryItem] = []) async throws -> Row {
+        var call = request(path, query: query + (kind.map { [URLQueryItem(name: "kind", value: $0)] } ?? []))
+        call.httpMethod = delete ? "DELETE" : "POST"
+        if let body {
+            call.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            call.httpBody = body
+        }
+        try Task.checkCancellation()
+        let reply = try await client.fetch(call, 65536)
+        guard reply.status == 200, let data = try JSONSerialization.jsonObject(with: reply.data) as? Row else {
+            throw DNError.invalidResponse
+        }
+        return data
+    }
+
+    public func changeRequest(_ handle: RequestHandle, action: RequestAction) async throws {
+        guard handle.actions.contains(action) else { throw DNError.denied }
+        try await checkRequest(handle)
+        let path: String
+        switch action {
+        case .approve: path = "approvals/\(handle.id)/approve"
+        case .reject: path = "approvals/\(handle.id)/reject"
+        case .retry: path = "retry/" + handle.id
+        default: path = "active/" + handle.id
+        }
+        let reply = try await submitRequest("requests/" + path, kind: handle.kind, delete: action == .cancel || action == .withdraw)
+        guard reply["success"] as? Bool == true else { throw RequestChanged() }
+    }
+}

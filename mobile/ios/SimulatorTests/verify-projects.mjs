@@ -1,0 +1,58 @@
+// Local preflight with the mobile checkout's existing Node dependencies. No SDK or signing required.
+import '../OtoHariNative/verify-widget.mjs';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const cli = createRequire(require.resolve('@capacitor/cli/package.json'));
+for (const [name, platform] of [['OtoHariNative', 'iphonesimulator'], ['OtoHariTV', 'appletvsimulator']]) {
+    const file = path => fileURLToPath(new URL('../' + name + '/' + path, import.meta.url));
+    const bundle = name + '.xcodeproj/';
+    const project = cli('xcode').project(file(bundle + 'project.pbxproj'));
+    project.parseSync();
+    const { objects, rootObject } = project.hash.project;
+    const targets = objects[rootObject].targets;
+    const app = targets.find(id => objects[id].name === name);
+    const tests = targets.find(id => objects[id].name === 'ListeningJourneys');
+    assert.ok(app && tests, name);
+    assert.ok(objects[tests].dependencies.some(id => objects[id].target === app), name);
+    const resources = objects[app].buildPhases.map(id => objects[id]).find(p => p.isa === 'PBXResourcesBuildPhase');
+    const bundled = resources.files.map(id => objects[objects[id].fileRef].path.replaceAll('"', ''));
+    for (const path of ['PrivacyInfo.xcprivacy', 'Assets.xcassets']) {
+        assert.ok(bundled.includes(path) && existsSync(file(path)), name + ' needs ' + path);
+    }
+    const info = cli('plist').parse(readFileSync(file('Info.plist'), 'utf8'));
+    assert.equal(info.ITSAppUsesNonExemptEncryption, false);
+    assert.equal(info.AVInitialRouteSharingPolicy, 'LongFormAudio');
+    const catalog = platform === 'iphonesimulator' ? 'AppIcon.appiconset' : 'AppIcon.brandassets';
+    const checkAssets = dir => {
+        const entry = JSON.parse(readFileSync(file(dir + '/Contents.json'), 'utf8'));
+        for (const asset of [...entry.images ?? [], ...entry.layers ?? [], ...entry.assets ?? []]) {
+            const resource = dir + '/' + asset.filename;
+            assert.ok(existsSync(file(resource)), resource);
+            if (resource.endsWith('.imagestacklayer')) checkAssets(resource + '/Content.imageset');
+            else if (!resource.endsWith('.png')) checkAssets(resource);
+        }
+    };
+    checkAssets('Assets.xcassets/' + catalog);
+    const products = objects[app].packageProductDependencies.map(id => objects[id].productName);
+    for (const product of ['OtoHariCore', 'OtoHariListening', 'OtoHariPlayback']) {
+        assert.ok(products.includes(product), name + ' needs ' + product);
+    }
+    for (const [target, source] of [[app, name + '.swift'], [tests, '../SimulatorTests/ListeningJourney.swift']]) {
+        const phase = objects[target].buildPhases.map(id => objects[id]).find(p => p.isa === 'PBXSourcesBuildPhase');
+        assert.ok(phase.files.some(id => objects[objects[id].fileRef].path === source) && existsSync(file(source)), source);
+    }
+    const configs = objects[objects[tests].buildConfigurationList].buildConfigurations.map(id => objects[id]);
+    assert.deepEqual(configs.map(c => c.name).sort(), ['Debug', 'Release']);
+    for (const config of configs) {
+        assert.equal(config.buildSettings.TEST_TARGET_NAME, name);
+        assert.equal(config.buildSettings.SUPPORTED_PLATFORMS.replaceAll('"', ''), platform);
+    }
+    const scheme = readFileSync(file(bundle + 'xcshareddata/xcschemes/' + name + '.xcscheme'), 'utf8');
+    const enabled = scheme.match(/<TestableReference\s+skipped="NO">[\s\S]*?<\/TestableReference>/g) ?? [];
+    assert.ok(enabled.some(block => block.includes('BlueprintIdentifier="' + tests + '"')), name);
+    console.log('Verified ' + name + ' app, shared package products and ListeningJourneys test target.');
+}

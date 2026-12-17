@@ -1,0 +1,1 @@
+../../../OtoHariNative/Widget/PlayerWidgetSnapshot.swift

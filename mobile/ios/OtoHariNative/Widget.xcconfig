@@ -1,0 +1,6 @@
+#include "Native.xcconfig"
+
+DN_WIDGET_HOST_ID = app.otohari.phone
+PRODUCT_BUNDLE_IDENTIFIER = $(DN_WIDGET_HOST_ID)
+SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) DN_PLAYER_WIDGET
+CODE_SIGN_ENTITLEMENTS = WidgetHost.entitlements

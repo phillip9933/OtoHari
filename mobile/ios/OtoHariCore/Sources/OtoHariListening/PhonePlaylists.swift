@@ -1,0 +1,661 @@
+#if os(iOS)
+import SwiftUI
+import OtoHariCore
+import OtoHariHome
+import OtoHariPlayback
+
+/// Match the Android jacket color for a playlist that has no cover or album art.
+struct PlaylistLandscape: View {
+    let key: String
+
+    var body: some View {
+        // Stable across launches, including IDs with multi-unit characters.
+        let hash = key.utf16.reduce(UInt32.zero) { ($0 &* 31) &+ UInt32($1) }
+        let degrees = Double(hash % 360)
+        let hue = degrees / 360
+        let end = (degrees + 55).truncatingRemainder(dividingBy: 360) / 360
+        return Canvas { context, size in
+            let side = size.width
+            let gradient = Gradient(colors: [Color(hue: hue, saturation: 0.56, brightness: 0.42),
+                                             Color(hue: end, saturation: 0.55, brightness: 0.96)])
+            context.fill(Path(CGRect(origin: .zero, size: size)),
+                         with: .linearGradient(gradient, startPoint: .zero, endPoint: CGPoint(x: 0, y: side)))
+            let sun = CGRect(x: 0.18 * side, y: 0.20 * side, width: 0.34 * side, height: 0.34 * side)
+            context.fill(Path(ellipseIn: sun), with: .color(Color(red: 1, green: 0.875, blue: 0.64)))
+            for layer in 0..<5 {
+                let y = (0.54 + 0.09 * CGFloat(layer)) * side
+                var wave = Path()
+                wave.move(to: CGPoint(x: 0, y: y))
+                wave.addCurve(to: CGPoint(x: 0.62 * side, y: y - 0.04 * side),
+                              control1: CGPoint(x: 0.25 * side, y: y),
+                              control2: CGPoint(x: 0.22 * side, y: y - 0.32 * side))
+                wave.addCurve(to: CGPoint(x: side, y: y - 0.12 * side),
+                              control1: CGPoint(x: 0.81 * side, y: y + 0.10 * side),
+                              control2: CGPoint(x: 0.84 * side, y: y - 0.08 * side))
+                wave.addLine(to: CGPoint(x: side, y: side))
+                wave.addLine(to: CGPoint(x: 0, y: side))
+                wave.closeSubpath()
+                context.fill(wave, with: .color(Color(hue: hue, saturation: 0.50, brightness: 0.51 - Double(layer) * 0.097)))
+            }
+        }.accessibilityHidden(true)
+    }
+}
+
+struct PhonePlaylistDisplay {
+    var ascending = true
+    var searching = false
+    var shelf: String?
+
+    func groups(_ picks: [Pick]) -> [(name: String, rows: [Pick])] {
+        let grouped = Dictionary(grouping: picks, by: \.shelf)
+        var seen = Set<String>()
+        return picks.map(\.shelf).compactMap { name in
+            guard seen.insert(name).inserted, shelf == nil || shelf == name, let items = grouped[name] else { return nil }
+            let order: ComparisonResult = ascending ? .orderedAscending : .orderedDescending
+            return (name, items.sorted { $0.pin.title.localizedStandardCompare($1.pin.title) == order })
+        }
+    }
+}
+
+struct PhonePlaylistToolbar<Options: View>: View {
+    @Environment(\.listeningColors) private var colors
+    @Binding var display: PhonePlaylistDisplay
+    let grid: Bool
+    let toggleGrid: () -> Void
+    let picks: [Pick]
+    let importFile: (() -> Void)?
+    let create: () -> Void
+    let smart: () -> Void
+    let hasQuery: Bool
+    let clear: () -> Void
+    let options: Options
+
+    private func icon(_ name: String, active: Bool = false) -> some View {
+        AppGlyph(name: name).frame(width: 18, height: 18)
+            .foregroundStyle(active ? colors.accent : colors.text)
+            .frame(width: 44, height: 44).contentShape(Rectangle())
+    }
+
+    private func prominent(_ label: String, _ glyph: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                AppGlyph(name: glyph).frame(width: 18, height: 18)
+                Text(label).font(.subheadline.bold())
+            }.foregroundStyle(colors.onAction).padding(.horizontal, 13).frame(minHeight: 44)
+                .phoneSurface(colors.action, in: Capsule(), role: .action)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                prominent("New playlist", "plus", create)
+                Spacer(minLength: 0)
+                if let importFile {
+                    Button(action: importFile) {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 6) {
+                                AppGlyph(name: "upload").frame(width: 18, height: 18)
+                                Text("Import").font(.subheadline.bold())
+                            }.fixedSize().padding(.horizontal, 12)
+                            icon("upload")
+                        }.frame(minWidth: 44, minHeight: 44)
+                            .foregroundStyle(colors.text)
+                            .phoneSurface(colors.phoneRaised, in: Capsule(), role: .control)
+                    }.accessibilityLabel("Import playlist")
+                }
+                Menu {
+                    Section("Playlists") {
+                        Button("Smart playlists", action: smart)
+                        Button(action: toggleGrid) {
+                            Label(grid ? "List view" : "Grid view", systemImage: grid ? "list.bullet" : "square.grid.2x2")
+                        }
+                        options
+                    }
+                } label: { icon("ellipsis_vertical") }.accessibilityLabel("More playlist options")
+            }.padding(.vertical, 8)
+            Rectangle().fill(colors.line).frame(height: 1)
+            HStack(spacing: 8) {
+                Button(display.ascending ? "Title ↑" : "Title ↓") { display.ascending.toggle() }
+                    .font(.subheadline).foregroundStyle(colors.muted).frame(minHeight: 44)
+                    .accessibilityHint("Reverse sort order")
+                Spacer(minLength: 0)
+                Menu {
+                    Picker("Filter playlists", selection: $display.shelf) {
+                        Text("All playlists").tag(String?.none)
+                        ForEach(Set(picks.map(\.shelf)).sorted(), id: \.self) { name in
+                            Text(name).tag(Optional(name))
+                        }
+                    }
+                } label: { icon("filter", active: display.shelf != nil) }
+                    .accessibilityLabel("Filter playlists")
+                let searching = display.searching || hasQuery
+                Button {
+                    display.searching = !searching
+                    if searching { clear() }
+                } label: { icon(searching ? "x" : "search") }
+                    .accessibilityLabel(searching ? "Close search" : "Search playlists")
+            }
+            if let shelf = display.shelf {
+                Button { display.shelf = nil } label: { Label(shelf, systemImage: "xmark.circle") }
+                    .foregroundStyle(colors.accent).frame(minHeight: 44)
+            }
+        }.buttonStyle(.plain)
+    }
+}
+
+struct PhonePlaylistGrid: View {
+    @Environment(\.listeningColors) private var colors
+    let session: DroppedNeedle.LibrarySession
+    @ObservedObject var model: HomeModel
+    let picks: [Pick]
+    let display: PhonePlaylistDisplay
+    let remember: Bool
+    let open: (Pick, [Pick]) -> Void
+    let editSmart: (Pin) -> Void
+    let player: LibraryPlayer
+    let expired: () -> Void
+    private struct PlayRequest {
+        let pin: Pin
+        let shuffle: Bool
+        let token: UUID
+    }
+    @State private var pending: PlayRequest?
+    @State private var problem: String?
+
+    @MainActor private func start() async {
+        guard let request = pending else { return }
+        defer { if pending?.token == request.token { pending = nil } }
+        do {
+            guard let selection = CollectionSelection([Pick(request.pin, "")], start: request.pin) else { return }
+            let songs = try await selection.review(session, layout: model.layout).selected()
+            guard !Task.isCancelled, pending?.token == request.token, player.acceptPlay(request.token) else { return }
+            if request.shuffle { player.playShuffled(songs, session: session) }
+            else { player.play(songs, at: 0, session: session) }
+        } catch DNError.signedOut { if !Task.isCancelled { expired() } }
+        catch {
+            if !Task.isCancelled, pending?.token == request.token, player.acceptPlay(request.token) {
+                problem = "Couldn’t play “" + request.pin.title + "”. Open the playlist to check its tracks."
+            }
+        }
+    }
+
+
+    let page: ShelfDisplay
+    private var grid: Bool { page.grid }
+    private var compact: Bool { page.density == .compact }
+
+    private func tile(_ pick: Pick, rows: [Pick]) -> some View {
+        let pin = pick.pin
+        let art = pick.art.parts.isEmpty ? model.gallery.art(pin.id).parts : pick.art.parts
+        let candidate = remember ? pin.remembering(pick.tracks) : pin
+        let pinned = model.layout.contains(candidate)
+        let subtitle = pick.playlistTrackCount.map { $0 == 1 ? "1 track" : "\($0) tracks" } ?? pick.subtitle
+        let caption = VStack(alignment: .leading, spacing: 2) {
+            Text(pin.title).font(.body.weight(.medium)).foregroundStyle(colors.text).lineLimit(2)
+            Text(subtitle).font(.subheadline).foregroundStyle(colors.muted).lineLimit(1)
+        }.frame(maxWidth: .infinity, alignment: .leading).multilineTextAlignment(.leading)
+        let smart = pin.kind == .smart || pin.kind == .localSmart
+        let playable = pin.selectableCollection && !session.offlineOnly && player.downloads?.online != false
+        let hasActions = smart || model.canPin || playable
+        let actions = Menu {
+            if playable {
+                Button { pending = PlayRequest(pin: pin, shuffle: false, token: player.requestPlay()) } label: {
+                    Label("Play", systemImage: "play.fill")
+                }
+                Button { pending = PlayRequest(pin: pin, shuffle: true, token: player.requestPlay()) } label: {
+                    Label("Shuffle", systemImage: "shuffle")
+                }
+            }
+            if smart { Button { editSmart(pin) } label: { Label("Edit smart playlist", systemImage: "pencil") } }
+            if model.canPin {
+                Button { model.toggle(candidate) } label: {
+                    Label(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin")
+                }
+            }
+        } label: {
+            AppGlyph(name: "ellipsis_vertical").frame(width: 19, height: 19)
+                .foregroundStyle(colors.text).frame(width: 44, height: 44)
+                .phoneSurface(colors.raised, in: Circle(), role: .control)
+        }.accessibilityLabel("More for " + pin.title)
+        return HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                Button { open(pick, rows) } label: {
+                    if grid {
+                        VStack(alignment: .leading, spacing: 6) {
+                            RoundedRectangle(cornerRadius: 12).fill(colors.surface).aspectRatio(1, contentMode: .fit)
+                                .overlay {
+                                    GeometryReader { geo in
+                                        CollectionCover(session: session, parts: art, side: geo.size.width, pin: pin, landscape: true)
+                                    }
+                                }
+                            caption
+                        }.contentShape(Rectangle())
+                    } else {
+                        HStack {
+                            CollectionCover(session: session, parts: art, side: compact ? 44 : 56, pin: pin, landscape: true)
+                            caption
+                        }.contentShape(Rectangle())
+                    }
+                }.buttonStyle(.plain)
+                    .overlay(alignment: .topTrailing) {
+                        if hasActions && grid && page.columns <= 4 {
+                            GeometryReader { geo in
+                                actions.position(x: max(geo.size.width / 2, geo.size.width - 25), y: max(geo.size.width / 2, geo.size.width - 25))
+                            }
+                        }
+                    }
+                if hasActions && grid && page.columns > 4 { actions }
+            }
+            if hasActions && !grid { actions }
+        }.id("item:rows:" + pick.shelf + ":" + pin.id)
+    }
+
+    var body: some View {
+        // A long playlist list recycles the count label. Keep the request with the grid.
+        LazyVStack(alignment: .leading, spacing: 10) { sections }
+            .task(id: pending?.token) { await start() }
+            .alert("Playlist playback", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
+                Button("Close", role: .cancel) {}
+            } message: { Text(problem ?? "") }
+    }
+
+    @ViewBuilder private var sections: some View {
+        let groups = display.groups(picks)
+        let ordered = groups.flatMap { $0.rows }
+        let count = ordered.count
+        let indices = Dictionary(ordered.indices.map { (ordered[$0].pin.id, $0) }, uniquingKeysWith: { first, _ in first })
+        Text(count == 1 ? "1 item" : "\(count) items").font(.subheadline)
+            .foregroundStyle(colors.muted).frame(maxWidth: .infinity, alignment: .leading)
+        ForEach(groups, id: \.name) { group in
+            if groups.count > 1 || group.name != "Playlists" {
+                Text(group.name).font(.headline).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: compact ? 4 : 8, alignment: .top),
+                                     count: grid ? page.columns : 1), spacing: compact ? 5 : 14) {
+                ForEach(group.rows, id: \.pin.id) { pick in
+                    if let index = indices[pick.pin.id] {
+                        tile(pick, rows: group.rows).selectCollection(ordered, at: index)
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct PhonePlaylistTitle: View {
+    @Environment(\.listeningColors) private var colors
+    let session: DroppedNeedle.LibrarySession
+    let pin: Pin
+    let parts: [String]
+    let backTitle: String
+    let back: () -> Void
+    var pinModel: HomeModel? = nil
+    var rename: ((String) -> Void)? = nil
+    var artworkTracks: [Track]? = nil
+    var expired: () -> Void = {}
+    var changed: (Pick) -> Void = { _ in }
+    @State private var renaming = false
+    @State private var name = ""
+    private var cleanName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Button(action: back) {
+                HStack(spacing: 8) {
+                    AppGlyph(name: "arrow_left").frame(width: 17, height: 17)
+                    Text(backTitle).font(.body.weight(.semibold))
+                }.frame(minHeight: 44).foregroundStyle(colors.accent)
+            }.accessibilityLabel("Back")
+            HStack(spacing: 12) {
+                CollectionCover(session: session, parts: parts, side: artworkTracks == nil ? 60 : 72, pin: pin, landscape: true)
+                    .overlay(alignment: .bottomTrailing) {
+                        if let artworkTracks {
+                            PlaylistCoverButton(session: session, pin: pin, tracks: artworkTracks,
+                                                expired: expired, pencil: true, changed: changed).buttonStyle(.plain)
+                        }
+                    }
+                Text(pin.title).font(.largeTitle.bold()).foregroundStyle(colors.accent)
+                    .lineLimit(3).minimumScaleFactor(0.75).accessibilityAddTraits(.isHeader)
+                if let rename {
+                    PhoneAlbumButton(label: "Rename playlist", icon: "pencil", raised: false) {
+                        name = pin.title
+                        renaming = true
+                    }
+                    .alert("Rename playlist", isPresented: $renaming) {
+                        TextField("Playlist name", text: $name)
+                        Button("Cancel", role: .cancel) {}
+                        Button("Rename") { rename(cleanName) }
+                            .disabled(cleanName.isEmpty || cleanName == pin.title ||
+                                      cleanName.rangeOfCharacter(from: .controlCharacters) != nil)
+                    }
+                }
+                if let pinModel, pinModel.canPin {
+                    Spacer(minLength: 0)
+                    let pinned = pinModel.layout.contains(pin)
+                    PhoneAlbumButton(label: pinned ? "Unpin from Home" : "Pin to Home", icon: "pin", active: pinned) {
+                        pinModel.toggle(pin)
+                    }
+                }
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+enum SmartDeletion {
+    case local(DeviceList)
+    case account(AccountList)
+}
+
+struct SmartDeleteAction: View {
+    let pin: Pin
+    let session: DroppedNeedle.LibrarySession
+    @ObservedObject var model: HomeModel
+    let online: Bool
+    let expired: () -> Void
+    let delete: (SmartDeletion) -> Void
+    @State private var remote: AccountList?
+
+    var body: some View {
+        if pin.kind == .localSmart, model.canSaveSmart, let list = model.layout.smart.first(where: { $0.pin.id == pin.id }) {
+            Divider()
+            DeletePlaylistButton(name: list.title, local: true) { delete(.local(list)) }
+        } else if pin.kind == .smart && online && !session.offlineOnly {
+            Group {
+                if let remote, remote.pin.id == pin.id, remote.editable {
+                    Divider()
+                    DeletePlaylistButton(name: remote.title) { delete(.account(remote)) }
+                } else { Color.clear.frame(height: 0) }
+            }.task(id: pin.id) {
+                do {
+                    let lists = try await session.accountLists()
+                    try Task.checkCancellation()
+                    remote = lists?.first { $0.pin.id == pin.id }
+                } catch DNError.signedOut { if !Task.isCancelled { expired() } }
+                catch { if !Task.isCancelled { remote = nil } }
+            }
+        }
+    }
+}
+
+struct DeletePlaylistButton: View {
+    let name: String
+    var local = false
+    let delete: () -> Void
+    @State private var asking = false
+
+    var body: some View {
+        Button(role: .destructive) { asking = true } label: {
+            Label("Delete playlist", systemImage: "trash")
+        }
+        .confirmationDialog(local ? "Delete “\(name)” from this device?" : "Delete “\(name)” from DroppedNeedle?", isPresented: $asking, titleVisibility: .visible) {
+            Button("Delete playlist", role: .destructive, action: delete)
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("This won’t delete the songs from your library.") }
+    }
+}
+
+/// DN positions include unplayable entries. Filtering or using file IDs here would move the wrong occurrence.
+struct PhonePlaylistEditRows: View {
+    let document: PlaylistDocument
+    let order: [PlaylistSlot]?
+    let done: () -> Void
+    let edit: (PlaylistChange) -> Void
+    @Environment(\.listeningColors) private var colors
+    @State private var scope = UUID()
+    @State private var moving: PlaylistEntry?
+    @State private var removing: PlaylistEntry?
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Edit tracks").font(.headline)
+                Text("Drag a handle or tap it to choose a position. Changes save immediately.")
+                    .font(.caption).foregroundStyle(colors.muted)
+            }
+            Spacer()
+            Button("Done", action: done).listeningPrimary()
+        }
+        LazyVStack(spacing: 0) {
+            ForEach(document.entries) { row in
+                if document.entries.count > 1 {
+                    MoveRow(scope: $scope, index: row.position, editable: document.entries.indices,
+                            title: row.trackName, trailingGrip: true, exact: { moving = row }, move: { from, to in
+                        move(document.entries[from], to: to)
+                    }) { entry(row) }
+                } else {
+                    entry(row)
+                }
+            }
+        }
+        .onChange(of: document) { _ in scope = UUID(); moving = nil; removing = nil }
+        .confirmationDialog("Remove track?", isPresented: Binding(
+            get: { removing != nil }, set: { if !$0 { removing = nil } }
+        ), titleVisibility: .visible, presenting: removing) { row in
+            Button("Remove track", role: .destructive) { edit(.remove(row.id)) }
+            Button("Cancel", role: .cancel) {}
+        } message: { row in
+            Text("Remove track \(row.position + 1), “\(row.trackName)”, from “\(document.pin.title)”?")
+        }
+        .fullScreenCover(item: $moving) { row in
+            if let choices = document.moves(row) {
+                MoveDialog(title: row.trackName, scope: document.pin.title, range: choices,
+                           entry: { document.entries[$0].trackName + " · " + document.entries[$0].artistName },
+                           cancel: { moving = nil }) { destination in
+                    moving = nil
+                    move(row, to: destination)
+                }
+            }
+        }
+    }
+
+    private func move(_ row: PlaylistEntry, to: Int) {
+        guard document.moves(row) != nil, document.entries.indices.contains(to), to != row.position else { return }
+        scope = UUID()
+        edit(.move(row.id, to: to))
+    }
+
+    private func entry(_ row: PlaylistEntry) -> some View {
+        HStack(spacing: 8) {
+            Button(role: .destructive) { removing = row } label: {
+                Image(systemName: "minus.circle.fill").font(.title3).foregroundStyle(.red)
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel("Remove track \(row.position + 1), " + row.trackName)
+            Text(String(row.position + 1)).font(.caption.monospacedDigit()).foregroundStyle(colors.muted)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(row.trackName.isEmpty ? "Untitled track" : row.trackName)
+                    .font(.body.weight(.medium)).foregroundStyle(colors.text).lineLimit(2)
+                if !row.artistName.isEmpty { Text(row.artistName).font(.subheadline).foregroundStyle(colors.muted).lineLimit(1) }
+                if let order, order.indices.contains(row.position), case .missing = order[row.position] {
+                    Text("Unavailable in library").font(.caption).foregroundStyle(colors.muted)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }.padding(.vertical, 6).frame(minHeight: 60)
+            .overlay(alignment: .bottom) { Rectangle().fill(colors.line).frame(height: 1) }
+    }
+}
+
+struct PlaylistPlayButton: View {
+    @Environment(\.listeningColors) private var colors
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                AppGlyph(name: "play").frame(width: 18, height: 18)
+                Text("Play")
+            }.font(.body.bold()).padding(.horizontal, 12).frame(minHeight: 44)
+                .foregroundStyle(colors.onAction).phoneSurface(colors.action, in: Capsule(), role: .action)
+        }.buttonStyle(.plain)
+    }
+}
+
+struct PhonePlaylistQueueActions: View {
+    enum Action { case select, next, upNext, end, playlist }
+    let online: Bool
+    let choose: (Action) -> Void
+
+    var body: some View {
+        Button { choose(.select) } label: { Label("Select tracks", systemImage: "checklist") }
+        Button { choose(.next) } label: { Label("Play next", systemImage: "forward.end") }
+        Button { choose(.upNext) } label: { Label("Add to Up Next", systemImage: "text.insert") }
+        Button { choose(.end) } label: { Label("Add to queue", systemImage: "text.append") }
+        if online {
+            Button { choose(.playlist) } label: { Label("Add to playlist", systemImage: "music.note.list") }
+        }
+    }
+}
+
+private struct PlaylistMenuButton: ButtonStyle {
+    @Environment(\.listeningColors) private var colors
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+            .foregroundStyle(configuration.role == .destructive ? Color.red : colors.text).contentShape(Rectangle())
+            .background(configuration.isPressed ? colors.raised : Color.clear)
+    }
+}
+
+struct PhonePlaylistSongs<Actions: View, Shuffle: View>: View {
+    let session: DroppedNeedle.LibrarySession
+    let player: LibraryPlayer
+    let order: [PlaylistSlot]?
+    let unavailable: (MissingPlaylistTrack, Int) -> UnavailablePlaylistRow
+    @Environment(\.listeningColors) private var colors
+    let tracks: [Track]
+    let paged: Bool
+    let downloads: SavedMusic?
+    let fallback: OfflineBatchButton?
+    let queue: [Track]
+    let playingIndex: Int
+    let refresh: (() -> Void)?
+    let refreshing: Bool
+    let play: ([Track], Int, Bool) -> Void
+    let more: (Track) -> Void
+    let actions: ([Track], Binding<Bool>) -> Actions
+    let shuffle: ([Track]) -> Shuffle
+    @State private var expanded = false
+    @State private var offline = Set<String>()
+    @State private var ready = false
+    private var canFilter: Bool { downloads != nil && ready }
+    private var natural: Bool { !canFilter || availability == .all }
+    @State private var availability = Availability.all
+    @Environment(\.musicSelection) private var selection
+
+    private enum Availability: String, CaseIterable {
+        case all = "All tracks", offline = "Available offline", online = "Online only"
+    }
+
+    private func row(_ song: Track, index: Int, position: Int, in songs: [Track], active: Bool) -> some View {
+        let saved = offline.contains(song.id)
+        return HStack(spacing: 2) {
+            Button { play(songs, index, natural) } label: {
+                HStack(spacing: 8) {
+                    Text(String(position + 1)).font(.caption.monospacedDigit()).frame(minWidth: 25)
+                    QueueCover(track: song, session: session, player: player, side: 44)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(song.title).font(.headline).foregroundStyle(active ? colors.accent : colors.text).lineLimit(2)
+                        Text(song.artistName).font(.subheadline).lineLimit(1)
+                        if canFilter {
+                            Label(saved ? "Available offline" : "Online only", systemImage: saved ? "arrow.down.circle" : "cloud")
+                                .font(.caption)
+                        }
+                    }.multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                    if let value = song.durationSeconds, (0...604800).contains(value) {
+                        Text(String(format: "%d:%02d", Int(value) / 60, Int(value) % 60)).font(.caption.monospacedDigit())
+                    }
+                    if active { AppGlyph(name: "audio_lines").frame(width: 15, height: 15) }
+                }.foregroundStyle(colors.muted).frame(minHeight: 52).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+                .accessibilityAddTraits(active ? .isSelected : [])
+            PhoneAlbumButton(label: "More for " + song.title, icon: "ellipsis_vertical", raised: false) { more(song) }
+        }.selectSong(songs, at: index)
+            .padding(.vertical, 6).overlay(alignment: .bottom) { Rectangle().fill(colors.line).frame(height: 1) }
+    }
+
+    var body: some View {
+        let songs = natural ? tracks :
+            tracks.filter { offline.contains($0.id) == (availability == .offline) }
+        VStack(alignment: .leading, spacing: 10) {
+            if !tracks.isEmpty {
+                let total = paged
+                    ? (tracks.count == 1 ? "1 track loaded" : "\(tracks.count) tracks loaded")
+                    : (tracks.count == 1 ? "1 playable track in DN" : "\(tracks.count) playable tracks in DN")
+                let saved = tracks.lazy.filter { offline.contains($0.id) }.count
+                Text(canFilter ? total + " · \(saved) available offline" : total)
+                    .font(.subheadline).foregroundStyle(colors.muted)
+                if canFilter {
+                    HStack {
+                        Text("Track availability").foregroundStyle(colors.muted)
+                        Spacer()
+                        Picker("Track availability", selection: $availability) {
+                            ForEach(Availability.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        }.labelsHidden().pickerStyle(.menu).frame(minHeight: 44)
+                            .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 12))
+                            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(colors.line))
+                    }.font(.subheadline)
+                }
+            }
+            HStack(spacing: 8) {
+                if !tracks.isEmpty {
+                    PlaylistPlayButton { play(songs, 0, natural) }.disabled(songs.isEmpty)
+                    shuffle(songs).disabled(songs.isEmpty)
+                } else if let fallback {
+                    fallback
+                }
+                if let refresh {
+                    PageAction(label: refreshing ? "Refreshing…" : "Refresh matches", icon: "refresh_cw", action: refresh)
+                        .disabled(refreshing)
+                }
+                Spacer(minLength: 0)
+                PageAction(label: "Playlist actions", icon: "ellipsis_vertical") { expanded = true }
+            }
+            .sheet(isPresented: $expanded) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Playlist actions").font(.headline).foregroundStyle(colors.text)
+                        .accessibilityAddTraits(.isHeader).padding(.vertical, 14)
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 0) { actions(songs, $expanded) }
+                            .buttonStyle(PlaylistMenuButton()).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    Divider()
+                    HStack {
+                        Spacer()
+                        Button("Close") { expanded = false }.listeningSecondary().frame(minHeight: 48)
+                    }.padding(.vertical, 6)
+                }.padding(.horizontal, 16).padding(.top, 12).background(colors.surface)
+                    .presentationDetents([.height(530), .large]).presentationDragIndicator(.visible)
+            }
+            if songs.isEmpty && !tracks.isEmpty { Text("No tracks match this filter.").foregroundStyle(colors.muted) }
+        }
+        .onChange(of: availability) { _ in selection?.close() }
+        .onChange(of: offline) { _ in if !natural { selection?.close() } }
+        .background {
+            if let downloads {
+                Color.clear
+                    .onReceive(downloads.$songs) { saved in offline = Set(saved.map { $0.track.id }) }
+                    .onReceive(downloads.$ready) { ready = $0 }
+            }
+        }
+        LazyVStack(spacing: 0) {
+            let current = songs.playingRow(in: queue, at: playingIndex)
+            if natural, let order {
+                ForEach(order.indices, id: \.self) { position in
+                    switch order[position] {
+                    case .missing(let entry):
+                        unavailable(entry, position)
+                    case .playable(let index):
+                        if songs.indices.contains(index) {
+                            row(songs[index], index: index, position: position, in: songs, active: current == index)
+                        }
+                    }
+                }
+            } else {
+                ForEach(songs.indices, id: \.self) { index in
+                    row(songs[index], index: index, position: index, in: songs, active: current == index)
+                }
+            }
+        }
+    }
+}
+#endif

@@ -39,7 +39,8 @@ struct TrackFades: Equatable {
                                 output > 0 && duration > 0 ? (duration - position) / (output * scale) : 1)))
     }
     private static func quiet(_ bins: [Double]) -> Double {
-        let count = bins.prefix(while: { $0 <= 0.063 }).count
+        let threshold = min(0.063, max(0.00316, (bins.max() ?? 0) * 0.45))
+        let count = bins.prefix(while: { $0 <= threshold }).count
         return count >= 2 ? Double(count) / 10 : 0
     }
     private static func pulses(_ bins: [Double]) -> (hits: [Int], period: Double)? {
@@ -55,18 +56,43 @@ struct TrackFades: Equatable {
               zip(hits.dropFirst(), hits).allSatisfy({ abs(Double($0.0 - $0.1) - period) <= 1 }) else { return nil }
         return (hits, period)
     }
-    static func overlap(tail: [Double], head: [Double], outgoing: Double, incoming: Double,
-                        maximum: Double = Double(TrackFades.defaultMaxMs) / 1000) -> Double {
+    enum Plan: Equatable {
+        case clean
+        case quiet(seconds: Double, tail: Double, head: Double)
+        case rhythmic(seconds: Double)
+
+        var seconds: Double {
+            switch self {
+            case .clean: return 0
+            case let .quiet(seconds, _, _), let .rhythmic(seconds): return seconds
+            }
+        }
+
+        // The incoming player's actual start, not the request time, defines length.
+        func progress(elapsed: Double, length: Double) -> Double {
+            if elapsed >= length { return 1 }
+            guard case let .quiet(_, tail, head) = self else { return max(0, elapsed / length) }
+            let cut = (min(head, length) + length - min(tail, length)) / 2
+            let radius = head > 0 && tail > 0 ? 0.18 : 0.08
+            let start = max(0, cut - radius), end = min(length, cut + radius)
+            let t = min(1, max(0, (elapsed - start) / (end - start)))
+            return t * t * (3 - 2 * t)
+        }
+    }
+
+    static func plan(tail: [Double], head: [Double], outgoing: Double, incoming: Double,
+                        maximum: Double = Double(TrackFades.defaultMaxMs) / 1000) -> Plan {
         let cap = min(maximum, outgoing / 2, incoming / 2)
-        let quietTime = min(cap, quiet(tail) + quiet(head))
-        if quietTime >= 0.4 { return quietTime }
+        let tailTime = quiet(tail), headTime = quiet(head)
+        let quietTime = min(cap, tailTime + headTime)
+        if quietTime >= 0.4 { return .quiet(seconds: quietTime, tail: tailTime, head: headTime) }
         guard let a = pulses(Array(tail.reversed())), let b = pulses(head),
-              abs(a.period - b.period) <= 0.1 * min(a.period, b.period) else { return 0 }
+              abs(a.period - b.period) <= 0.1 * min(a.period, b.period) else { return .clean }
         for count in (2...4).reversed() {
             let seconds = Double(tail.count - a.hits[a.hits.count - count] + b.hits[0]) / 10
-            if seconds >= 0.4 && seconds <= cap { return seconds }
+            if seconds >= 0.4 && seconds <= cap { return .rhythmic(seconds: seconds) }
         }
-        return 0
+        return .clean
     }
     static func preservesAlbumBoundary(_ a: [String: Any], _ b: [String: Any],
                                        shuffled: Bool, repeatingTrack: Bool) -> Bool {

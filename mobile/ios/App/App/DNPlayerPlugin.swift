@@ -140,13 +140,17 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
     private let transitionReader = PlaybackWaveform()
     private var fades = TrackFades(0, 0, smart: false)
     private weak var keepIntro: AVPlayerItem?
+    private weak var promotedMixItem: AVPlayerItem?
     private weak var albumSuccessor: AVPlayerItem?
     private weak var albumIntro: AVPlayerItem?
     private final class Mix {
         let outgoing: AVPlayerItem
         let queued: AVPlayerItem
         var incoming: AVQueuePlayer?
-        var overlap: Double?
+        var plan: TrackFades.Plan?
+        var manualTail = false
+        var soundReady = false
+        var requested = false
         var start: Double?
         init(_ outgoing: AVPlayerItem, _ queued: AVPlayerItem) { self.outgoing = outgoing; self.queued = queued }
     }
@@ -181,25 +185,26 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
         if let mix, !smart || mix.outgoing !== item || mix.queued !== next { cancelMix() }
         let at = position, length = duration, remaining = length - at
         let maximum = Double(fades.smartMaxMs) / 1000
-        if smart, mix == nil, length > 0, remaining <= max(16, maximum * 2), let next,
+        if smart, mix == nil, length > 0, remaining <= 40, let next,
            let entry = streams[ObjectIdentifier(next)], let nextTrack = queue.first(where: { $0.key == entry.key }),
            nextTrack.key != queue[index].key {
             let transition = Mix(item, next)
             mix = transition
             if TrackFades.albumSequence(queue[index].data, nextTrack.data) {
-                transition.overlap = 0; keepIntro = next
+                transition.plan = .clean; keepIntro = next
             } else {
-                transitionReader.overlap(item.asset, next.asset, maximum: maximum) { [weak self, weak transition] seconds in
+                transitionReader.overlap(item.asset, next.asset, maximum: maximum) { [weak self, weak transition] plan in
                     guard let self, let transition, self.mix === transition, self.player.currentItem === transition.outgoing else { return }
-                    transition.overlap = seconds
-                    if seconds != nil { self.keepIntro = transition.queued }
-                    if let seconds, seconds > 0 {
+                    guard !transition.manualTail else { return }
+                    transition.plan = plan
+                    if plan != nil { self.keepIntro = transition.queued }
+                    if let plan, plan.seconds > 0 {
                         let incomingItem = AVPlayerItem(asset: transition.queued.asset)
-                        self.applySound(to: incomingItem, track: nextTrack)
                         let incoming = AVQueuePlayer(items: [incomingItem])
                         incoming.allowsExternalPlayback = false
                         incoming.volume = 0
                         transition.incoming = incoming
+                        self.prepareMixSound(transition, item: incomingItem, track: nextTrack)
                     }
                     self.applyFade()
                 }
@@ -207,21 +212,32 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         var gain = timing.gain(position: at, duration: length,
                               keepIntro: albumIntro === item || (timing.smart && protectedIntro === item),
-                              keepTail: continuesAlbum || mix?.overlap != nil)
-        if let mix, let seconds = mix.overlap, let incoming = mix.incoming, !player.isExternalPlaybackActive {
+                              keepTail: continuesAlbum || mix?.plan != nil)
+        if let mix, mix.plan == nil, timing.fadeOutMs > 0, remaining < Double(timing.fadeOutMs) / 1000,
+           timing.gain(position: at, duration: length, keepIntro: true, keepTail: false) < 1 {
+            mix.manualTail = true
+        }
+        if let mix, let plan = mix.plan, let incoming = mix.incoming, !player.isExternalPlaybackActive {
             if incoming.currentItem?.status == .failed {
-                mix.incoming = nil; mix.overlap = nil; keepIntro = nil
+                incoming.pause()
+                mix.incoming = nil; mix.plan = .clean; mix.requested = false
                 player.actionAtItemEnd = .advance
-            } else if remaining > 0 && remaining <= seconds && player.timeControlStatus == .playing {
-                if mix.start == nil && incoming.currentItem?.status == .readyToPlay {
-                    incoming.playImmediately(atRate: max(0.01, player.rate))
-                    mix.start = at
+            } else if remaining <= plan.seconds {
+                if !mix.requested && remaining > 0 && mix.soundReady && player.timeControlStatus == .playing
+                    && incoming.currentItem?.status == .readyToPlay {
+                    mix.requested = true
                     player.actionAtItemEnd = .pause
+                    incoming.playImmediately(atRate: max(0.01, player.rate))
                 }
-                if let start = mix.start, incoming.timeControlStatus == .playing {
-                    let progress = min(1, max(0, (at - start) / max(0.001, length - start)))
+                if mix.requested && incoming.timeControlStatus == .playing {
+                    let start = mix.start ?? at
+                    mix.start = start
+                    let progress = plan.progress(elapsed: at - start, length: length - start)
                     gain *= Float(cos(progress * .pi / 2))
                     incoming.volume = volume * Float(sin(progress * .pi / 2))
+                } else if mix.requested {
+                    incoming.volume = 0
+                    mix.start = nil
                 }
             }
         }
@@ -230,10 +246,10 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
 
     // Promote the already-playing queue. Its clock and decoded intro continue across the boundary.
     private func finishMix(_ ended: AVPlayerItem) -> Bool {
-        guard let mix, mix.outgoing === ended, mix.start != nil, let incoming = mix.incoming,
+        guard let mix, mix.outgoing === ended, mix.requested, let incoming = mix.incoming,
               let item = incoming.currentItem, incoming.timeControlStatus == .playing,
               let next = streams[ObjectIdentifier(mix.queued)], intent.canPlay, !player.isExternalPlaybackActive else {
-            if let mix, mix.start != nil, mix.outgoing === ended {
+            if let mix, mix.requested, mix.outgoing === ended {
                 cancelMix(); player.advanceToNextItem(); updateCurrentItem(); playWhenReady(); return true
             }
             return false
@@ -243,6 +259,7 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
         player.pause(); player.removeAllItems()
         streams.removeValue(forKey: ObjectIdentifier(mix.queued))
         streams[ObjectIdentifier(item)] = next
+        promotedMixItem = item
         player = incoming
         player.allowsExternalPlayback = true
         player.actionAtItemEnd = .advance
@@ -366,7 +383,7 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
                 guard let self else { return }
                 if self.player.timeControlStatus != .paused && !self.playbackAllowed() { self.player.pause() }
                 if self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate {
-                    if self.mix?.start != nil { self.cancelMix() }
+                    if self.mix?.requested == true { self.cancelMix() }
                     self.scheduleReconnectIfNeeded()
                 }
                 self.sampleHistory(); self.publishNowPlaying()
@@ -662,6 +679,13 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
         sound.apply(to: item, metadata: loudness.metadata(id: track.saved.id, inline: track.data))
     }
 
+    private func prepareMixSound(_ mix: Mix, item: AVPlayerItem, track: Track) {
+        mix.soundReady = false
+        sound.apply(to: item, metadata: loudness.metadata(id: track.saved.id, inline: track.data)) { [weak mix] in
+            mix?.soundReady = true
+        }
+    }
+
     private func updateLoudness() {
         guard sound.replayGain != "off", !sound.external else { loudness.clear(); return }
         let ids = Set(player.items().compactMap { item in
@@ -669,18 +693,26 @@ public final class DNPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
         })
         let store = (try? DeviceOffline.shared.account(serverAddress, userID))?.1
         let online = network != .offline && (store.map { !$0.options().offlineOnly } ?? (userID == nil))
-        loudness.update(ids: ids, server: serverAddress, token: token, online: online) { [weak self] in self?.refreshItemMixes() }
+        loudness.update(ids: ids, server: serverAddress, token: token, online: online) { [weak self] in self?.refreshItemMixes(metadataOnly: true) }
     }
 
-    private func refreshItemMixes() {
+    private func refreshItemMixes(metadataOnly: Bool = false) {
         sound.invalidate()
         for item in player.items() {
+            // Fetching the next track's tags must not rebuild an audible deck's tap
+            // during a handoff or immediately after its promotion.
+            if metadataOnly && (item === promotedMixItem || (mix?.requested == true && item === mix?.outgoing)) {
+                continue
+            }
             if let entry = streams[ObjectIdentifier(item)], let track = queue.first(where: { $0.key == entry.key }) {
                 applySound(to: item, track: track)
             }
         }
         if let mix, let item = mix.incoming?.currentItem, let next = streams[ObjectIdentifier(mix.queued)],
-           let track = queue.first(where: { $0.key == next.key }) { applySound(to: item, track: track) }
+           let track = queue.first(where: { $0.key == next.key }) {
+            if !mix.requested { prepareMixSound(mix, item: item, track: track) }
+            else if !metadataOnly { applySound(to: item, track: track) }
+        }
     }
 
     private func refreshSound() {

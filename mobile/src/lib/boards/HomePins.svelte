@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { prepareSmartPlayback } from '../player/smartPlayback';
 	import { onDestroy } from 'svelte';
 	import {
 		Pin,
@@ -23,9 +22,9 @@
 	import { dnSmartItem, type BrowseItem } from '../catalog/libraryBrowse';
 	import { dnSmartPlaylists } from '../catalog/dnSmartPlaylists';
 	import { libraryRadio, type DiscoverArtistRef } from '../catalog/discovery';
-	import { playlistArtwork, playlists, type Playlist } from '../catalog/playlists';
 	import { rememberedPlaylistCovers } from '../catalog/playlistOffline';
-	import { readSmartPlaylists, smartPlaylistTracks } from '../catalog/smartPlaylists';
+	import { playlistArtwork, playlists, type Playlist } from '../catalog/playlists';
+	import { readSmartPlaylists, type SmartPlaylist } from '../catalog/smartPlaylists';
 	import { beginPlaybackPreparation } from '../catalog/browseActions';
 	import { playMix } from '../catalog/mixBuilder';
 	import {
@@ -53,6 +52,7 @@
 		onopen,
 		onartist,
 		onlocal,
+		onsmart,
 		onplaylist,
 		ondnsmart,
 		ongenre,
@@ -67,6 +67,7 @@
 		onopen: (album: Album) => void;
 		onartist: (a: DiscoverArtistRef) => void;
 		onlocal: (a: { id: string; name: string }) => void;
+		onsmart: (rule: SmartPlaylist) => void;
 		onplaylist: (p: Playlist) => void;
 		ondnsmart: (item: BrowseItem) => void;
 		ongenre?: (name: string) => void;
@@ -153,6 +154,17 @@
 			let songs: PlayerTrack[] = [];
 			const fromDevice =
 				offline || ((pin.kind === 'artist' || pin.kind === 'album') && !pin.localId && !pin.mbid);
+			if (pin.kind === 'smart') {
+				const rule = (await readSmartPlaylists(session)).find((r) => r.id === pin.id);
+				if (signal.aborted) return;
+				if (rule) onsmart(rule);
+				else
+					status = tr(
+						'This playlist is no longer available.',
+						'このプレイリストは利用できません。'
+					);
+				return;
+			}
 			if (pin.kind === 'dn-smart') {
 				if (offline) {
 					status = tr(
@@ -206,11 +218,6 @@
 							);
 						return;
 					}
-					case 'smart': {
-						const rule = (await readSmartPlaylists(session)).find((r) => r.id === pin.id);
-						if (rule) songs = await smartPlaylistTracks(session, rule, signal);
-						break;
-					}
 					case 'station':
 						if (pin.stationType)
 							songs = await libraryRadio(session, pin.stationType, pin.id, signal);
@@ -232,13 +239,8 @@
 				return;
 			}
 			if (!offline && (pin.kind === 'station' || pin.kind === 'mix')) rememberPlan(key, pin, songs);
-			const batch =
-				pin.kind === 'smart'
-					? await prepareSmartPlayback(session, songs, 0, false, signal)
-					: { tracks: songs, index: 0, continuation: undefined };
-			signal.throwIfAborted();
 			finish();
-			await onplay(batch.tracks, batch.index, batch.continuation);
+			await onplay(songs, 0);
 		} catch (e) {
 			if (!signal.aborted)
 				status = onnetworkerror(e)

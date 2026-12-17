@@ -75,6 +75,7 @@ test('browse a library artist, open their album and keep a favorite across views
 		if (path === '/albums/group-two/editions') return json({ items: [] });
 		if (path === '/discover/album-preview') return json({ tracks: [] });
 		if (path === '/albums/group-two/lastfm') return json({ tags: [] });
+		if (path === '/albums/group-one/tracks') return json({ tracks: [], total_tracks: 0 });
 		if (path === '/albums/group-one/lastfm')
 			return json({ summary: notes, tags: [{ name: 'Soul' }] });
 		if (path === '/library/tracks' && url.searchParams.has('artist_id'))

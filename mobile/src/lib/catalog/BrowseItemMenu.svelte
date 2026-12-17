@@ -4,6 +4,8 @@
 </script>
 
 <script lang="ts">
+	import PlaylistDelete, { type DeleteTarget } from './PlaylistDelete.svelte';
+	import { Trash2 } from '@lucide/svelte';
 	import { tr, uiText } from '../i18n';
 	import { isPlaylistPinned, playlistShortcutLabel } from './launcherShortcuts';
 	import type { BrowseItem, Category } from './libraryBrowse';
@@ -54,6 +56,15 @@
 			current = false;
 		};
 	});
+	let deleting = $state.raw<DeleteTarget | null>(null);
+	const target = $derived<DeleteTarget | null>(
+		category !== 'Playlists' ? null
+			: row.smart ? { kind: 'device', value: row.smart }
+			: offline ? null
+			: row.dnSmart ? { kind: 'dn', value: row.dnSmart }
+			: row.playlist?.can_delete === true ? { kind: 'playlist', value: row.playlist }
+			: null
+	);
 	const singular = {
 		Albums: 'album',
 		Artists: 'artist',
@@ -63,6 +74,9 @@
 	};
 </script>
 
+{#if deleting}
+	<PlaylistDelete {session} target={deleting} {offline} {onclose} ondeleted={onclose} />
+{:else}
 <PlaylistDialog title={row.title} {onclose}>
 	<div class="choices">
 		<button onclick={() => onopen(row)}
@@ -98,12 +112,24 @@
 				disabled={pinned === undefined}
 				onclick={() => onpin?.(pinned === true)}>{playlistShortcutLabel(pinned === true)}</button
 			>{/if}
+		{#if target}
+			<button class="delete" onclick={() => deleting = target}>
+				<Trash2 size={18} aria-hidden="true" />{uiText('Delete playlist')}
+			</button>
+		{/if}
 	</div>
 </PlaylistDialog>
+{/if}
 
 <style>
 	.choices {
 		display: grid;
+	}
+	.choices button.delete {
+		display: flex;
+		align-items: center;
+		gap: 0.55rem;
+		color: var(--danger, var(--text));
 	}
 	.choices button {
 		min-height: 44px;

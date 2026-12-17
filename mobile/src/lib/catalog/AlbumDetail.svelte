@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { SvelteMap } from 'svelte/reactivity';
 	import { accountTheme } from '../appearance/accountTheme';
+	import { editionSongs } from './editionSongs';
 	import { albumFlames } from './albumFlames.svelte';
 	import { trackRatings } from './trackRatings.svelte';
 	import TrackFlameLegend from './TrackFlameLegend.svelte';
@@ -83,6 +84,8 @@
 	let listed = $state<Awaited<ReturnType<typeof editionTracks>> | null>(null),
 		listError = $state(''),
 		listBusy = $state(false);
+	const groupId = $derived(album.group || tracks[0]?.releaseGroupMbid);
+	const songs = $derived(listed ? editionSongs(listed, tracks) : []);
 	const flameMode = $derived(
 		$accountTheme?.session.userId === session.userId &&
 		$accountTheme?.session.serverUrl === session.serverUrl
@@ -199,6 +202,7 @@
 			)
 	);
 	const ordered = $derived(descending ? [...rows].reverse() : rows);
+	const editionRows = $derived(tracks.length && descending ? [...songs].reverse() : songs);
 	const shown = $derived(ordered.map((r) => r.track));
 	const choicesInView = $derived(shown.map((track) => trackChoice(track)));
 	const eligible = $derived(new Set(choicesInView.map((c) => c.id)));
@@ -209,11 +213,11 @@
 		return availability === 'all' ? undefined : availability;
 	}
 	async function loadChoices() {
-		if (!album.group) return;
+		if (!groupId || loadingEditions) return;
 		loadingEditions = true;
 		editionsError = '';
 		try {
-			const answer = await editions(session, album.group);
+			const answer = await editions(session, groupId, read?.signal);
 			if (!active) return;
 			choices = answer.items;
 			selected =
@@ -279,30 +283,29 @@
 		};
 	});
 	$effect(() => {
-		const id = selected || (!tracks.length ? choices[0]?.release_mbid : undefined),
-			group = album.group,
-			account = session;
+		const group = groupId;
+		const fallback = tracks.length ? album.release : choices[0]?.release_mbid;
+		const id = selected || (tracks.length && showEditions ? undefined : fallback);
+		const account = session;
 		listed = null;
 		listError = '';
 		listBusy = false;
-		if (!id || !group) return;
+		if (!group || (!id && !tracks.length)) return;
 		listBusy = true;
-		let current = true;
-		void editionTracks(account, group, id)
+		const request = new AbortController();
+		void editionTracks(account, group, id || undefined, request.signal)
 			.then(
 				(rows) => {
-					if (current) listed = rows;
+					if (!request.signal.aborted && Array.isArray(rows?.tracks)) listed = rows;
 				},
 				(e) => {
-					if (current) listError = errorMessage(e);
+					if (!request.signal.aborted) listError = errorMessage(e);
 				}
 			)
 			.finally(() => {
-				if (current) listBusy = false;
+				if (!request.signal.aborted) listBusy = false;
 			});
-		return () => {
-			current = false;
-		};
+		return () => request.abort();
 	});
 </script>
 
@@ -506,34 +509,43 @@
 		<p role="status">{receipt || uiText('This album has been requested.')}</p>
 		<button class="primary" onclick={onrequests}>{uiText('View requests')}</button>
 	{:else if !album.group}<p>{uiText('This album has no playable tracks.')}</p>{/if}
-	{#if album.group && ((showEditions && tracks.length > 0) || (!busy && !error && !tracks.length && !copies && !album.imported))}
-		{#if editionsError}<p role="alert">{uiText('Editions could not be loaded.')} {editionsError}</p>
-			<button class="secondary" disabled={loadingEditions || sending} onclick={loadChoices}
-				>{uiText('Reload editions')}</button
-			>{/if}
-		<label id={editionId}
-			>{uiText('Edition')}
-			<InlineChoice {selected}
-				><select bind:value={selected} disabled={sending || loadingEditions}>
-					<option value="">{uiText('Server preference')}</option>
-					{#each choices as edition (edition.release_mbid)}<option value={edition.release_mbid}
-							>{editionLabel(edition)}</option
-						>{/each}
-				</select></InlineChoice
-			>
-		</label>
-		{#if !tracks.length && !album.requested && !receipt}<button
-				class="primary"
-				disabled={sending || loadingEditions}
-				onclick={submit}>{sending ? uiText('Requesting…') : uiText('Request album')}</button
-			>{/if}
-		{#if requestError}<p role="alert">{requestError}</p>{/if}
-		{#if listBusy}<p role="status">{uiText('Loading track list…')}</p>
-		{:else if listError}<p role="alert">{listError}</p>
-		{:else if listed?.tracks.length}<h2>{uiText('Tracks')}</h2>
-			{#if editionFlames.tiers}<TrackFlameLegend mode={flameMode} />{/if}
-			<ol>
-				{#each listed.tracks as t (t)}
+	{#if groupId && !busy && !error && (tracks.length || (!copies && !album.imported))}
+		{#if !tracks.length || (showEditions && availability === 'all')}
+			{#if editionsError}<p role="alert">{uiText('Editions could not be loaded.')} {editionsError}</p>
+				<button class="secondary" disabled={loadingEditions || sending} onclick={loadChoices}
+					>{uiText('Reload editions')}</button
+				>{/if}
+			<label id={editionId}
+				>{uiText('Edition')}
+				<InlineChoice {selected}
+					><select bind:value={selected} disabled={sending || loadingEditions}>
+						<option value="">{uiText('Server preference')}</option>
+						{#each choices as edition (edition.release_mbid)}<option value={edition.release_mbid}
+								>{editionLabel(edition)}</option
+							>{/each}
+					</select></InlineChoice
+				>
+			</label>
+			{#if !tracks.length && !album.requested && !receipt}<button
+					class="primary"
+					disabled={sending || loadingEditions}
+					onclick={submit}>{sending ? uiText('Requesting…') : uiText('Request album')}</button
+				>{/if}
+			{#if requestError}<p role="alert">{requestError}</p>{/if}
+			{#if listBusy}<p role="status">{uiText('Loading track list…')}</p>
+			{:else if listError}<p role="alert">{listError}</p>
+			{:else if tracks.length && listed && !songs.length}
+				<p>{tr('No missing songs on this edition.', 'このエディションに不足している曲はありません。')}</p>
+			{/if}
+		{/if}
+		{#if listed && editionRows.length}
+			{#if availability === 'all'}
+				<h2>{tracks.length ? tr('Missing songs', '不足している曲') : uiText('Tracks')}</h2>
+				{#if editionFlames.tiers}<TrackFlameLegend mode={flameMode} />{/if}
+			{/if}
+			<!-- Keep request receipts when the listener filters the playable files. -->
+			<ol hidden={availability !== 'all'}>
+				{#each editionRows as t (t)}
 					{@const tier = t.recording_id ? editionFlames.tiers?.[t.recording_id.toLowerCase()] : undefined}
 					<li class:with-flames={!!editionFlames.tiers}>
 						{#if editionFlames.tiers}<TrackFlame {tier} />{/if}
@@ -543,24 +555,30 @@
 							{#if t.length}<small>{trackDuration(t.length / 1000)}</small>{/if}
 						</div>
 						<div class="edition-actions">
-							{#if !tracks.some(track => t.recording_id && track.recordingMbid ? track.recordingMbid === t.recording_id : track.title === t.title) && album.artist}
-								<CatalogSample {session} active={foreground} compact song={{ title:t.title, artist:album.artist }} />
+							{#if album.artist}
+								<CatalogSample
+									{session}
+									active={foreground && availability === 'all'}
+									compact
+									song={{ title: t.title, artist: album.artist }}
+								/>
 							{/if}
-							{#if !tracks.length && !album.requested && !receipt && t.recording_id}<RequestSong
+							{#if !album.requested && !receipt && t.recording_id}<RequestSong
 									{session}
 									song={{
 										recording_mbid: t.recording_id,
 										track_title: t.title,
 										artist_name: album.artist,
 										album_title: album.title,
-										release_group_mbid: album.group,
-										release_mbid: selected || choices[0]?.release_mbid,
+										release_group_mbid: groupId,
+										release_mbid: listed.selected_release_mbid,
 										duration_seconds: t.length == null ? null : Math.round(t.length / 1000)
 									}}
 								/>{/if}
 						</div>
 					</li>{/each}
-			</ol>{/if}
+			</ol>
+		{/if}
 	{/if}
 	{#if !busy && !error && !tracks.length && !copies && !listBusy && album.artist && !listed?.tracks.length}
 		<AlbumSamples {session} {album} active={foreground}/>

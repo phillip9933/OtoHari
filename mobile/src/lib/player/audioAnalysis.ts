@@ -149,6 +149,57 @@ function mediaEvent(media: HTMLAudioElement, name: string, signal: AbortSignal) 
 		signal.addEventListener('abort', fail, { once: true });
 	});
 }
+// Play a compressed edge once in chronological order. Keep enough history for
+// a full RMS bin and modest timer jitter. A missed bin invalidates the plan.
+async function streamedEdge(
+	media: HTMLAudioElement,
+	context: AudioContext,
+	analyser: AnalyserNode,
+	shape: 'head' | 'tail',
+	edgeSeconds: number,
+	signal: AbortSignal
+) {
+	const duration = media.duration;
+	const count = positions(duration, shape, edgeSeconds).length;
+	if (!count) return null;
+	const rate = context.sampleRate;
+	const frames = Math.round(rate * edgeStep);
+	const size = 2 ** Math.ceil(Math.log2(frames * 2));
+	if (size > 32768) return null;
+	analyser.fftSize = size;
+	const samples = new Float32Array(size);
+	const start = shape === 'tail' ? Math.max(0, duration - count * edgeStep) : 0;
+	// Prime the decoder before the first measured tail bin.
+	if (start > 0.15) {
+		const moved = mediaEvent(media, 'seeked', signal);
+		media.currentTime = start - 0.15;
+		await moved;
+	}
+	signal.throwIfAborted();
+	await media.play();
+	const levels: number[] = [];
+	for (let bin = 1; bin <= count; bin++) {
+		const end = Math.min(duration, start + bin * edgeStep);
+		while (media.currentTime < end - 0.001 && !media.ended) {
+			signal.throwIfAborted();
+			if (media.error || media.paused) return null;
+			await new Promise<void>((resolve) =>
+				setTimeout(resolve, Math.max(4, Math.floor((end - media.currentTime) * 1000)))
+			);
+		}
+		signal.throwIfAborted();
+		const late = media.currentTime - end;
+		if (late < -0.001 || context.state !== 'running') return null;
+		const stop = size - Math.max(0, Math.round(late * rate));
+		if (stop < frames) return null;
+		analyser.getFloatTimeDomainData(samples);
+		let energy = 0;
+		for (let i = stop - frames; i < stop; i++) energy += samples[i] * samples[i];
+		levels.push(Math.sqrt(energy / frames));
+	}
+	return { duration, levels: shape === 'tail' ? levels.reverse() : levels };
+}
+
 async function streamedLevels(blob: Blob, shape: Shape, signal: AbortSignal, edgeSeconds: number) {
 	const media = document.createElement('audio');
 	const context = new AudioContext();
@@ -192,6 +243,8 @@ async function streamedLevels(blob: Blob, shape: Shape, signal: AbortSignal, edg
 				.finally(() => signal.removeEventListener('abort', aborted));
 		});
 		signal.throwIfAborted();
+		if (shape !== 'wave')
+			return await streamedEdge(media, context, analyser, shape, edgeSeconds, signal);
 		await media.play();
 		const samples = new Float32Array(analyser.fftSize),
 			levels = [];
@@ -208,9 +261,8 @@ async function streamedLevels(blob: Blob, shape: Shape, signal: AbortSignal, edg
 			signal.throwIfAborted();
 			analyser.getFloatTimeDomainData(samples);
 			let level = 0;
-			for (const sample of samples)
-				level = shape === 'wave' ? Math.max(level, Math.abs(sample)) : level + sample * sample;
-			levels.push(shape === 'wave' ? level : Math.sqrt(level / samples.length));
+			for (const sample of samples) level = Math.max(level, Math.abs(sample));
+			levels.push(level);
 		}
 		return { duration, levels };
 	} finally {

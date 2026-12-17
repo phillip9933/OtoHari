@@ -250,6 +250,7 @@ test('owned playlist artwork syncs in both directions and can be restored from t
 	const artwork = page.getByRole('button', { name: 'Change playlist artwork' });
 	await artwork.click();
 	const dialog = page.getByRole('dialog', { name: 'Playlist artwork' });
+	await expect(dialog.getByText('Artwork is visible to everyone who can open this playlist.')).toBeVisible();
 	const png = await page.evaluate(() => {
 		const canvas = document.createElement('canvas');
 		canvas.width = 920;
@@ -289,6 +290,49 @@ test('owned playlist artwork syncs in both directions and can be restored from t
 	]);
 });
 
+test('a private device cover never shadows DN and moves to DN only when the owner chooses it', async ({
+	page
+}) => {
+	const state = await connect(page);
+	const oldCover = await page.evaluate(async (server) => {
+		const canvas = document.createElement('canvas');
+		canvas.width = canvas.height = 3;
+		const image = canvas.toDataURL('image/png');
+		const db = await new Promise<IDBDatabase>((resolve, reject) => {
+			const req = indexedDB.open('dn.mobile.playlist-covers', 1);
+			req.onupgradeneeded = () => req.result.createObjectStore('covers');
+			req.onerror = () => reject(req.error);
+			req.onsuccess = () => resolve(req.result);
+		});
+		const key = JSON.stringify([server, 'listener', 'playlist:mine']);
+		await new Promise<void>((resolve, reject) => {
+			const tx = db.transaction('covers', 'readwrite');
+			tx.objectStore('covers').put(image, key);
+			tx.oncomplete = () => resolve();
+			tx.onabort = () => reject(tx.error);
+		});
+		db.close();
+		return image;
+	}, server);
+	await page.getByRole('button', { name: 'Library', exact: true }).click();
+	await page.getByRole('button', { name: 'Browse Playlists' }).click();
+	const playlist = page.getByRole('button', { name: 'My mix', exact: true });
+	await expect(playlist.locator('img')).toHaveCount(0);
+	await playlist.click();
+	const artwork = page.getByRole('button', { name: 'Change playlist artwork' });
+	await artwork.click();
+	const dialog = page.getByRole('dialog', { name: 'Playlist artwork' });
+	const use = dialog.getByRole('button', { name: 'Use previous device artwork on DroppedNeedle' });
+	await expect(use).toBeVisible();
+	await expect(artwork.locator('img')).toHaveCount(0);
+	expect(state.covers.size).toBe(0);
+	await use.click();
+	await expect(artwork.locator('img')).toHaveJSProperty('naturalWidth', 3);
+	expect(state.covers.get('mine')?.image_base64).toBe(oldCover.split(',')[1]);
+	await artwork.click();
+	await expect(use).toHaveCount(0);
+});
+
 test('a pinned playlist shows the current DN cover when Home opens', async ({ page }) => {
 	const state = await connect(page);
 	const nav = (name: string) => page.getByRole('button', { name, exact: true });
@@ -326,13 +370,50 @@ test('shared editors and listeners see playlist artwork without owner controls',
 	for (const title of ['Shared mix', 'Listening room']) {
 		await page.getByRole('button', { name: 'More options for ' + title }).click();
 		const dialog = page.getByRole('dialog');
-		await expect(dialog.getByRole('button', { name: /artwork/i })).toHaveCount(0);
+		await expect(dialog.getByRole('button', { name: /artwork|Delete playlist/i })).toHaveCount(0);
 		await page.keyboard.press('Escape');
 		await page.getByRole('button', { name: title, exact: true }).click();
 		await expect(page.getByRole('heading', { name: title })).toBeVisible();
 		await expect(page.getByRole('button', { name: 'Change playlist artwork' })).toHaveCount(0);
 		await page.getByRole('button', { name: 'Back to playlists' }).click();
 	}
+});
+
+test('delete from the Library menu confirms scope and rechecks permission before writing', async ({ page }) => {
+	const state = await connect(page);
+	await page.getByRole('button', { name: 'Library', exact: true }).click();
+	await page.getByRole('button', { name: 'Browse Playlists' }).click();
+	const options = page.getByRole('button', { name: 'More options for My mix' });
+	const dialog = page.getByRole('dialog');
+	const remove = dialog.getByRole('button', { name: 'Delete playlist', exact: true });
+	await options.click();
+	await remove.click();
+	await expect(dialog).toContainText('Delete “My mix” from DroppedNeedle?');
+	await dialog.getByRole('button', { name: 'Cancel' }).click();
+	expect(state.writes).not.toContain('DELETE /playlists/mine');
+	await options.click();
+	await remove.click();
+	state.lists[0].can_delete = false;
+	await remove.click();
+	await expect(dialog.getByRole('alert')).toContainText('playlist changed');
+	expect(state.writes).not.toContain('DELETE /playlists/mine');
+	await dialog.getByRole('button', { name: 'Cancel' }).click();
+	await options.click();
+	await expect(remove).toHaveCount(0);
+});
+
+test('delete from the Library menu works for an empty playlist without opening it', async ({ page }) => {
+	const state = await connect(page);
+	await page.getByRole('button', { name: 'Library', exact: true }).click();
+	await page.getByRole('button', { name: 'Browse Playlists' }).click();
+	const options = page.getByRole('button', { name: 'More options for My mix' });
+	await options.click();
+	const remove = page.getByRole('dialog').getByRole('button', { name: 'Delete playlist' });
+	await remove.click();
+	await remove.click();
+	await expect(options).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Shared mix', exact: true })).toBeVisible();
+	expect(state.writes.filter((item) => item.startsWith('DELETE'))).toEqual(['DELETE /playlists/mine']);
 });
 
 test('an owner creates, renames, shares and confirms deletion of a playlist', async ({ page }) => {
@@ -364,9 +445,46 @@ test('an owner creates, renames, shares and confirms deletion of a playlist', as
 	await dialog.getByRole('button', { name: 'Cancel' }).click();
 	expect(state.writes).not.toContain('DELETE /playlists/created');
 	await choosePlaylistAction(page, 'Delete playlist');
-	await dialog.getByRole('button', { name: 'Delete playlist' }).click();
+	const confirmation = page.getByRole('dialog', { name: 'Delete playlist?', exact: true });
+	await expect(confirmation).toContainText('Sunday');
+	await confirmation.getByRole('button', { name: 'Delete playlist' }).click();
+	await expect.poll(() => state.writes.filter((item) => item === 'DELETE /playlists/created')).toHaveLength(1);
 	await expect(page.getByRole('button', { name: 'My mix', exact: true })).toBeVisible();
 	await expect(page.getByRole('button', { name: /Sunday/ })).toHaveCount(0);
+});
+
+test('only a successful add moves a writable playlist ahead of the alphabetical choices', async ({ page }) => {
+	const state = await connect(page);
+	state.lists.push(playlist('late', 'Zebra', true, true), playlist('first', 'April', true, true));
+	await page.getByRole('button', { name: /In transit/ }).click();
+	const dialog = page.getByRole('dialog', { name: 'Add to playlist' });
+	const picker = dialog.getByRole('combobox', { name: 'Playlist', exact: true });
+	async function open(expected: string[]) {
+		await page.getByRole('button', { name: 'More options for Signal' }).click();
+		await page.getByRole('button', { name: 'Add to playlist', exact: true }).click();
+		await expect(picker).toContainText(expected[0]);
+		await expect((await choiceList(picker)).getByRole('option')).toHaveText(expected);
+	}
+	const first = ['April', 'My mix', 'Shared mix', 'Zebra'];
+	await open(first);
+	await chooseOption(picker, 'late');
+	await dialog.getByRole('button', { name: 'Cancel' }).click();
+	await open(first);
+	await chooseOption(picker, 'shared');
+	await dialog.getByRole('button', { name: 'Add track', exact: true }).click();
+	await dialog.getByRole('button', { name: 'Done' }).click();
+	state.lists[1].name = 'Renamed mix';
+	await open(['Renamed mix', 'April', 'My mix', 'Zebra']);
+	await chooseOption(picker, 'late');
+	state.lists[3].can_edit = false;
+	await dialog.getByRole('button', { name: 'Add track', exact: true }).click();
+	await expect(dialog.getByRole('alert')).toBeVisible();
+	await dialog.getByRole('button', { name: 'Cancel' }).click();
+	await open(['Renamed mix', 'April', 'My mix']);
+	await chooseOption(picker, 'mine');
+	await dialog.getByRole('button', { name: 'Cancel' }).click();
+	state.lists[1].can_edit = false;
+	await open(['April', 'My mix']);
 });
 
 test('a shared editor adds an album, reorders tracks and removes one occurrence', async ({

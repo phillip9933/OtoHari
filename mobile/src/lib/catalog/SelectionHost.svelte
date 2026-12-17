@@ -143,7 +143,7 @@
 				);
 				controller.signal.throwIfAborted();
 				finish?.();
-				await onplay(batch.tracks, batch.index, batch.continuation);
+				await onplay(batch.tracks, batch.index, batch.continuation, undefined, batch.order);
 				if (!controller.signal.aborted) group.close();
 				return;
 			}

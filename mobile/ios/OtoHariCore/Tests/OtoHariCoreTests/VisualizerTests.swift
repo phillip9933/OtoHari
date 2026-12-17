@@ -1,0 +1,92 @@
+import XCTest
+@testable import OtoHariCore
+
+final class VisualizerTests: XCTestCase {
+    func testSpoolsConserveTapeAndDiscKeepsItsOwnPeriod() {
+        for step in 0...100 {
+            let tape = TapeWind(Double(step) / 100)
+            let frame = DeckMotion().advance(0.1, tape: tape)
+            XCTAssertEqual(tape.supply * tape.supply + tape.takeup * tape.takeup, 115 * 115 + 69 * 69, accuracy: 1e-7)
+            XCTAssertEqual(frame.first * tape.supply, frame.second * tape.takeup, accuracy: 1e-8)
+            XCTAssertTrue((69...115).contains(tape.supply) && (69...115).contains(tape.takeup))
+            XCTAssertEqual(frame.advance(.nan), frame)
+            XCTAssertEqual(frame.advance(4, tape: tape), frame)
+        }
+        XCTAssertEqual(TapeWind(.nan).supply, 115)
+        XCTAssertEqual(TapeWind(5).supply, 69)
+        var frame = DeckMotion()
+        for _ in 0..<11 { frame = frame.advance(0.1) }
+        XCTAssertEqual(frame.first, 180, accuracy: 1e-7)
+        XCTAssertEqual(frame.second, 0)
+        XCTAssertEqual(Visualizer.allCases.filter { $0.cassette || $0.disc }.map { $0.rawValue },
+                       ["tape.original", "tape.portable", "tape.deck", "cd.clear", "cd.portable"])
+    }
+
+    func testPlatterMotionAndArmFollowTheSameGeometryAsAndroid() {
+        XCTAssertEqual(RecordSpeed.choices.count, 44)
+        XCTAssertEqual(RecordSpeed.restore("missing").advance(350, seconds: 0.1), 10, accuracy: 1e-8)
+        XCTAssertEqual(RecordSpeed.restore("off").advance(7, seconds: 1), 7, accuracy: 1e-8)
+        XCTAssertEqual(RecordSpeed.restore("ludicrous").advance(0, seconds: 0.1), 108, accuracy: 1e-8)
+        for step in 0...100 {
+            let progress = Double(step) / 100
+            let angle = RecordSpeed.armAngle(progress) * .pi / 180
+            let x = 452 - 571 * sin(angle)
+            let y = 571 * cos(angle) - 349
+            XCTAssertEqual(hypot(x, y), 349 - 169 * progress, accuracy: 1e-6)
+        }
+        XCTAssertEqual(RecordSpeed.armAngle(0), RecordSpeed.armAngle(.nan))
+    }
+
+    func testAllDisplaysFollowRealValuesAndStayInsideTheCover() {
+        for mode in Visualizer.allCases {
+            var trace = VisualTrace(mode)
+            let count = mode.bands ? 8 : 2
+            XCTAssertTrue(trace.paths().isEmpty)
+            for _ in 0..<50 { trace.sample(Array(repeating: 0, count: count)) }
+            if mode == .none || mode.turntable || mode.cassette || mode.disc {
+                XCTAssertEqual(trace.size, 0)
+                XCTAssertTrue(trace.paths().isEmpty)
+                continue
+            }
+            let silent = trace.paths().map(\.points)
+            XCTAssertEqual(trace.size, 48)
+            for _ in 0..<50 { trace.sample(Array(repeating: 1, count: count)) }
+            XCTAssertNotEqual(silent, trace.paths().map(\.points))
+            for line in trace.paths() {
+                XCTAssertTrue((0...1).contains(line.alpha) && (0...1).contains(line.fill) && line.width > 0)
+                XCTAssertGreaterThan(line.points.count, 1)
+                for p in line.points {
+                    XCTAssertTrue((0...1000).contains(p.x) && (0...1000).contains(p.y))
+                }
+            }
+            let invalid: [[Double]?] = [nil, [], Array(repeating: .nan, count: count), Array(repeating: 1.1, count: count)]
+            for bad in invalid {
+                trace.sample(Array(repeating: 0, count: count))
+                trace.sample(bad)
+                XCTAssertTrue(trace.paths().isEmpty)
+            }
+        }
+    }
+
+    func testStereoUsesDecibelsAndBandsKeepTheirOwnScale() throws {
+        var trace = VisualTrace(.stereo)
+        trace.sample([0.001, 0.1])
+        XCTAssertEqual(try XCTUnwrap(trace.paths()[1].points.last).x, 160, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(trace.paths()[3].points.last).x, 640, accuracy: 0.001)
+        trace.sample([1.0, 0.1])
+        XCTAssertEqual(try XCTUnwrap(trace.paths(blend: 0.5)[1].points.last).x, 520, accuracy: 0.001)
+        var bands = VisualTrace(.mirror)
+        bands.sample([1,0,0,0,0,0,0,0])
+        XCTAssertEqual(try XCTUnwrap(bands.paths()[1].points.last).y, 111, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(bands.paths().last?.points.last).y, 505, accuracy: 0.001)
+    }
+
+    func testTrailsUseOnlyTheCurrentWindow() {
+        var trace = VisualTrace(.aurora)
+        for _ in 0..<14 { trace.sample(Array(repeating: 0.5, count: 8)) }
+        XCTAssertEqual(trace.paths().count, 11)
+        trace.sample(nil)
+        trace.sample(Array(repeating: 0, count: 8))
+        XCTAssertEqual(trace.paths().count, 1)
+    }
+}

@@ -1,0 +1,110 @@
+import Foundation
+
+public enum ArtistSection: String, CaseIterable, Sendable {
+    case songs = "Songs", albums = "Albums", appearances = "Appears on", favorites = "Favorites", rated = "Rated", related = "Similar artists"
+
+    public var collections: Bool { self == .albums || self == .appearances || self == .related }
+    public var personal: Bool { self == .favorites || self == .rated }
+    var filter: TrackFilter {
+        var value = TrackFilter()
+        value.favorites = self == .favorites
+        value.rating = self == .rated ? 1 : 0
+        return value
+    }
+}
+
+public struct ArtistProfile: Sendable {
+    public let summary: String
+    public let tags: [String]
+    public let biography: String
+    public let radio: Pin?
+    public let catalog: CatalogArtist?
+    public let portrait: PortraitLink?
+}
+
+extension DroppedNeedle.LibrarySession {
+    private func artistSummary(_ pin: Pin) async throws -> Row {
+        guard pin.kind == .artist, validID(pin.key) else { throw DNError.invalidResponse }
+        let local = try await read("library/artists/" + pin.key)
+        guard local.text("id") == pin.key else { throw DNError.invalidResponse }
+        return local
+    }
+
+    func optionalInfo(_ path: String) async throws -> Row {
+        do { return try await read(path) }
+        catch DNError.signedOut { throw DNError.signedOut }
+        catch { try Task.checkCancellation(); return [:] }
+    }
+
+    public func artistProfile(_ pin: Pin) async throws -> ArtistProfile {
+        let local = try await artistSummary(pin)
+        let id = RadioSeed(local)?.artist ?? pin.radioID
+        let catalog = id.flatMap { CatalogArtist(id: $0, name: pin.title, detail: pin.detail, local: pin) }
+        return try await artistDetails(local, catalog)
+    }
+
+    public func catalogProfile(_ artist: CatalogArtist) async throws -> ArtistProfile {
+        try await artistDetails([:], artist)
+    }
+
+    private func artistDetails(_ local: Row, _ catalog: CatalogArtist?) async throws -> ArtistProfile {
+        var info = Row()
+        var extended = Row()
+        if let id = catalog?.id {
+            info = try await optionalInfo("artists/" + id)
+            extended = try await optionalInfo("artists/" + id + "/extended")
+        }
+        let identity = info.text("disambiguation")
+        let hint = local.text("disambiguation")
+        var parts = [identity.isEmpty ? (hint.isEmpty ? catalog?.detail ?? "" : hint) : identity, info.text("type"), info.text("country")]
+        for name in ["album", "track"] {
+            if let count = local[name + "_count"] as? Int, count >= 0 {
+                parts.append(String(count) + " " + name + (count == 1 ? "" : "s"))
+            }
+        }
+        var seen = Set<String>()
+        let tags = (info["tags"] as? [String] ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && seen.insert($0).inserted }
+        return ArtistProfile(summary: parts.filter { !$0.isEmpty }.joined(separator: " · "), tags: tags,
+                             biography: extended.text("description").trimmingCharacters(in: .whitespacesAndNewlines),
+                             radio: catalog?.radio, catalog: catalog, portrait: PortraitLink(extended.text("image")))
+    }
+
+    func artistCollections(_ pin: Pin, section: ArtistSection, cursor: String?) async throws -> BrowsePage {
+        guard pin.kind == .artist, validID(pin.key), section.collections else { throw DNError.invalidResponse }
+        if section == .related {
+            var artist = pin.radioID
+            if artist == nil { artist = RadioSeed(try await artistSummary(pin))?.artist }
+            guard let artist, let id = UUID(uuidString: artist) else { return BrowsePage() }
+            let data = try await read("artists/" + id.uuidString.lowercased() + "/similar", query: [.init(name: "count", value: "12")])
+            guard let rows = data["similar_artists"] as? [Row] else { throw DNError.invalidResponse }
+            var seen: Set<String> = [pin.key]
+            return BrowsePage(picks: rows.compactMap { row -> Pick? in
+                let name = row.text("name").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard let key = row.local("local_id"), !name.isEmpty, seen.insert(key).inserted else { return nil }
+                return Pick(Pin(.artist, key, name, radioID: row.text("musicbrainz_id")), "Similar artists in your library")
+            })
+        }
+        var params = [URLQueryItem(name: "limit", value: section == .appearances ? "6" : "40")]
+        if let cursor { params.append(.init(name: "after", value: cursor)) }
+        let path = "library/artists/" + pin.key + (section == .albums ? "/albums" : "/appearances")
+        let data = try await read(path, query: params)
+        let albums = try BrowseSource(.albums).collections(data, cursor: cursor)
+        if section == .albums { return albums }
+        guard albums.picks.count <= 6 else { throw DNError.invalidResponse }
+        var songs = [Track]()
+        var seen = Set<String>()
+        for album in albums.picks {
+            var visited = Set<String>()
+            var after: String?
+            repeat {
+                try Task.checkCancellation()
+                let rows = try await tracks(favorites: false, cursor: after, source: album.pin, contributor: pin.key)
+                songs += rows.items.filter { $0.albumId == album.pin.key && seen.insert($0.id).inserted }
+                after = rows.next
+                if let after, visited.count >= 100 || !visited.insert(after).inserted { throw DNError.invalidResponse }
+            } while after != nil
+        }
+        return BrowsePage(TrackPage(items: songs, next: nil), picks: albums.picks, next: albums.next)
+    }
+}

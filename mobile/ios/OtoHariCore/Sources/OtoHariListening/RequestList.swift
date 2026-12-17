@@ -1,0 +1,555 @@
+#if os(tvOS) || os(iOS)
+import SwiftUI
+import OtoHariCore
+import OtoHariPlayback
+
+struct RequestDecision {
+    let label: String
+    let explanation: String
+    let send: () async throws -> Void
+}
+
+#if os(iOS)
+struct RequestPhoneHeader: View {
+    @Environment(\.appLanguage) private var language
+    @Environment(\.listeningColors) private var colors
+    @Environment(\.verticalSizeClass) private var heightClass
+    let downloads: Bool
+    let close: () -> Void
+    let switchTab: () -> Void
+
+    var body: some View {
+        VStack(spacing: heightClass == .compact ? 4 : 16) {
+            HStack(spacing: 4) {
+                Button(action: close) {
+                    AppGlyph(name: "arrow_left").frame(width: 22, height: 22)
+                        .foregroundStyle(colors.text)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }.accessibilityLabel(Text(language[.back]))
+                Text(language[.requests]).font(heightClass == .compact ? .headline : .largeTitle.bold())
+                    .tracking(-1).foregroundStyle(colors.accent).accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+            }
+            HStack(spacing: 4) {
+                tab("Activity", selected: !downloads)
+                tab(language[.downloads], selected: downloads)
+            }
+            .padding(4).phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 12))
+        }.buttonStyle(.plain)
+    }
+
+    private func tab(_ label: String, selected: Bool) -> some View {
+        Button { if !selected { switchTab() } } label: {
+            Text(label).font(.subheadline.weight(.semibold))
+                .foregroundStyle(selected ? colors.onAction : colors.text)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .phoneSurface(colors.action, in: RoundedRectangle(cornerRadius: 10), role: .action, visible: selected)
+                .contentShape(Rectangle())
+        }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+#endif
+
+struct RequestList: View {
+    @Environment(\.appLanguage) private var language
+    @Environment(\.listeningColors) private var uiColors
+    let session: DroppedNeedle.LibrarySession
+    let player: LibraryPlayer
+    let expired: () -> Void
+    let close: () -> Void
+
+    private struct Query: Hashable {
+        var lane = RequestLane.mine
+        var page = 1
+        var refresh = 0
+    }
+    @FocusState private var focused: Int?
+    @State private var playlists = false
+    @State private var wanted = false
+    @State private var downloads = false
+    @State private var query = Query()
+    @State private var result: RequestActivity?
+    @State private var failed = false
+    @State private var reviewing: RequestEntry?
+    @State private var decision: RequestDecision?
+    @State private var sending: Task<Void, Never>?
+    @State private var notice: String?
+    #if os(iOS)
+    private struct HistoryQuery: Hashable {
+        var filter = RequestHistoryFilter()
+        var page = 1
+        var retry = 0
+    }
+    @State private var historyQuery = HistoryQuery()
+    @State private var history: RequestActivity?
+    @State private var historyFailed = false
+    @State private var filtersOpen = false
+    #endif
+
+    var body: some View {
+        VStack {
+            if downloads {
+                ServerDownloadList(session: session, player: player, expired: expired) {
+                    downloads = false
+                    change(Query(lane: query.lane, page: query.page, refresh: query.refresh + 1))
+                }
+            } else if sending != nil { ProgressView("Updating request…") }
+            else if playlists {
+                PlaylistApprovals(session: session, notice: notice, expired: expired, confirm: { decision = $0 },
+                                  close: { playlists = false; notice = nil })
+            }
+            else if wanted {
+                WantedScreen(session: session, player: player, suspended: decision != nil, notice: notice, expired: expired,
+                             confirm: { decision = $0 }, close: { wanted = false; notice = nil })
+            }
+            else if let reviewing, let handle = reviewing.request {
+                MatchReview(session: session, title: reviewing.title, load: { try await session.releaseReview(handle) }, expired: expired,
+                            close: { self.reviewing = nil }, confirm: { decision = $0 }, submit: submit)
+            } else { list }
+        }
+        .onDisappear { sending?.cancel() }
+        .confirmationDialog("Confirm request change", isPresented: Binding(
+            get: { decision != nil }, set: { if !$0 { decision = nil } }
+        ), titleVisibility: .visible, presenting: decision) { change in
+            Button(change.label) { submit(change.send) }
+            Button("Back", role: .cancel) {}
+        } message: { change in Text(change.explanation) }
+        .task(id: wanted || playlists ? nil : query) { [query] in
+            guard !wanted, !playlists else { return }
+            do {
+                let response = try await session.requestActivity(query.lane, page: query.page)
+                try Task.checkCancellation()
+                result = response
+            } catch DNError.signedOut { if !Task.isCancelled { expired() } }
+            catch { if !Task.isCancelled { failed = true } }
+        }
+    }
+
+    private var lanes: [RequestLane] {
+        RequestLane.allCases.filter { $0 == .mine || $0 == .history || $0 == query.lane || result?.admin == true }
+    }
+
+    private func confirm(_ action: RequestAction, entry: RequestEntry, handle: RequestHandle) {
+        decision = RequestDecision(label: action.rawValue, explanation: entry.title + "\n" + entry.detail + "\n\n" + action.effect) {
+            try await session.changeRequest(handle, action: action)
+        }
+    }
+
+    #if os(iOS)
+    private var list: some View {
+        VStack(spacing: 14) {
+            RequestPhoneHeader(downloads: false, close: close, switchTab: { downloads = true })
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 10) {
+                        link("Wanted watches", icon: "eye") { wanted = true; notice = nil }
+                        if query.lane != .mine {
+                            link("My active", icon: "list_checks") { change(Query()) }
+                        }
+                        if query.lane == .approvals {
+                            link("Playlist approvals", icon: "list_music") { playlists = true; notice = nil }
+                        }
+                        if let notice { Text(notice).font(.footnote).foregroundStyle(uiColors.muted) }
+                        HStack {
+                            Text(query.lane == .mine ? "Active" : query.lane.rawValue)
+                                .font(.headline).foregroundStyle(uiColors.accent)
+                                .accessibilityAddTraits(.isHeader)
+                            Spacer()
+                            if let result, result.pages == 1 {
+                                Text(String(result.items.count)).font(.footnote.weight(.semibold)).foregroundStyle(uiColors.muted)
+                            }
+                        }.padding(.top, 6)
+                        if failed {
+                            Text("Couldn’t load requests. Check your connection, access or server version.")
+                            if query.page > 1 { Button("First page") { change(Query(lane: .history)) } }
+                        } else if let result {
+                            if result.items.isEmpty {
+                                Text(query.lane == .approvals ? "No individual approvals." : "No requests here.")
+                                    .font(.subheadline).foregroundStyle(uiColors.muted)
+                            }
+                            ForEach(result.items.indices, id: \.self) { index in
+                                activityRow(result.items[index], historical: query.lane == .history)
+                                Divider().overlay(uiColors.line)
+                            }
+                            if result.pages > 1 {
+                                HStack {
+                                    if result.page > 1 { Button(language[.previous]) { change(Query(lane: .history, page: result.page - 1)) } }
+                                    Spacer()
+                                    Text("\(result.page) / \(result.pages)")
+                                    Spacer()
+                                    if result.page < result.pages { Button(language[.next]) { change(Query(lane: .history, page: result.page + 1)) } }
+                                }.listeningSecondary()
+                            }
+                        } else { ProgressView().frame(maxWidth: .infinity) }
+                        if query.lane == .mine {
+                            recentHistory(proxy)
+                        }
+                        ForEach(lanes.filter { $0 != .mine && $0 != query.lane && (query.lane != .mine || $0 != .history) }, id: \.self) { lane in
+                            link(lane.rawValue, icon: lane == .history ? "clock_arrow_left" : lane == .all ? "users_round" : "list_checks") {
+                                change(Query(lane: lane))
+                            }
+                        }
+                    }.padding(.bottom, 16)
+                }
+                .refreshable {
+                    change(Query(lane: query.lane, page: query.page, refresh: query.refresh + 1))
+                    while result == nil && !failed && !Task.isCancelled {
+                        try? await Task.sleep(nanoseconds: 80_000_000)
+                    }
+                }
+                .task(id: historyQuery) { [historyQuery] in
+                    guard query.lane == .mine else { return }
+                    history = nil
+                    historyFailed = false
+                    do {
+                        let response = try await session.requestActivity(.history, page: historyQuery.page, filter: historyQuery.filter)
+                        try Task.checkCancellation()
+                        history = response
+                    } catch DNError.signedOut { if !Task.isCancelled { expired() } }
+                    catch { if !Task.isCancelled { historyFailed = true } }
+                }
+            }.id(query)
+            .onChange(of: historyQuery.filter) { _ in historyQuery.page = 1 }
+        }
+    }
+
+    @ViewBuilder private func recentHistory(_ proxy: ScrollViewProxy) -> some View {
+        HStack {
+            Text("History").font(.headline).foregroundStyle(uiColors.accent).accessibilityAddTraits(.isHeader)
+            Spacer()
+            if let history, let total = history.total ?? (history.pages == 1 ? history.items.count : nil) {
+                Text(String(total)).font(.footnote.weight(.semibold)).foregroundStyle(uiColors.muted)
+            }
+        }.padding(.top, 6).id("history")
+        link("Filter and sort history", icon: "filter", disclosure: filtersOpen) { filtersOpen.toggle() }
+        if filtersOpen {
+            Picker("History status", selection: $historyQuery.filter.status) {
+                ForEach(RequestHistoryStatus.allCases.filter { $0 != .reimportable || result?.admin == true || history?.admin == true || historyQuery.filter.status == $0 },
+                        id: \.self) { Text($0.rawValue).tag($0) }
+            }.pickerStyle(.menu).frame(maxWidth: .infinity, alignment: .leading)
+            Picker("History order", selection: $historyQuery.filter.order) {
+                ForEach(RequestHistoryOrder.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }.pickerStyle(.menu).frame(maxWidth: .infinity, alignment: .leading)
+        } else if historyQuery.filter != RequestHistoryFilter() {
+            Text([historyQuery.filter.status == .any ? nil : historyQuery.filter.status.rawValue,
+                  historyQuery.filter.order == .newest ? nil : historyQuery.filter.order.rawValue]
+                .compactMap { $0 }.joined(separator: " · ")).font(.footnote).foregroundStyle(uiColors.muted)
+        }
+        if historyFailed {
+            Text("Couldn’t load request history.").font(.subheadline).foregroundStyle(uiColors.muted)
+            if historyQuery.page > 1 { Button("First page") { historyQuery.page = 1 } }
+            else { Button("Retry history") { historyQuery.retry += 1 } }
+        } else if let history {
+            if history.items.isEmpty {
+                Text(historyQuery.filter.status == .any ? "No request history yet." : "No requests match this status.")
+                    .font(.subheadline).foregroundStyle(uiColors.muted)
+            }
+            ForEach(history.items.indices, id: \.self) { index in
+                activityRow(history.items[index], historical: true)
+                Divider().overlay(uiColors.line)
+            }
+            if history.pages > 1 {
+                HStack {
+                    Button(language[.previous]) {
+                        historyQuery.page = history.page - 1
+                        proxy.scrollTo("history", anchor: .top)
+                    }.disabled(history.page == 1)
+                    Spacer()
+                    Text("\(history.page) / \(history.pages)")
+                    Spacer()
+                    Button(language[.next]) {
+                        historyQuery.page = history.page + 1
+                        proxy.scrollTo("history", anchor: .top)
+                    }.disabled(history.page >= history.pages)
+                }.listeningSecondary()
+            }
+        } else { ProgressView().frame(maxWidth: .infinity) }
+    }
+
+    private func link(_ label: String, icon: String, disclosure: Bool? = nil, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                AppGlyph(name: icon).frame(width: 19, height: 19)
+                Text(label).font(.callout.weight(.semibold))
+                Spacer()
+                AppGlyph(name: disclosure == nil ? "chevron_right" : "chevron_down")
+                    .frame(width: 16, height: 16).foregroundStyle(uiColors.muted)
+                    .rotationEffect(.degrees(disclosure == true ? 180 : 0))
+            }
+            .padding(.horizontal, 16).frame(minHeight: 50).foregroundStyle(uiColors.text)
+            .phoneSurface(uiColors.surface, in: RoundedRectangle(cornerRadius: 12))
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+
+    private func activityRow(_ entry: RequestEntry, historical: Bool) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            if let group = entry.artworkGroup {
+                CollectionCover(session: session, parts: ["group:" + group], side: 44)
+                    .clipShape(RoundedRectangle(cornerRadius: 11)).padding(.top, 9)
+            } else {
+                AppGlyph(name: "disc_3").frame(width: 24, height: 24).foregroundStyle(uiColors.muted)
+                    .frame(width: 44, height: 44).phoneSurface(uiColors.raised, in: RoundedRectangle(cornerRadius: 11), role: .control)
+                    .padding(.top, 9)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(entry.title).font(.callout.weight(.semibold)).foregroundStyle(uiColors.text)
+                let detail = [entry.detail, entry.kind.map { $0 == .track ? "Track" : "Album" } ?? ""]
+                    .filter { !$0.isEmpty }.joined(separator: " · ")
+                if !detail.isEmpty { Text(detail).font(.footnote).foregroundStyle(uiColors.muted) }
+                if !entry.requester.isEmpty { Text("Requested by " + entry.requester).font(.footnote).foregroundStyle(uiColors.muted) }
+                statusChip(entry)
+                if let progress = entry.progress { ProgressView(value: Double(progress), total: 100) }
+                if entry.request?.canReview == true {
+                    Button { reviewing = entry } label: {
+                        HStack(spacing: 6) {
+                            AppGlyph(name: "eye").frame(width: 17, height: 17)
+                            Text(language[.reviewQueue])
+                        }.font(.subheadline.bold()).padding(.horizontal, 16).frame(minHeight: 44)
+                            .foregroundStyle(uiColors.onAction)
+                            .phoneSurface(uiColors.action, in: RoundedRectangle(cornerRadius: 12), role: .action)
+                    }.buttonStyle(.plain)
+                }
+                if let sample = entry.sample, !session.offlineOnly, player.downloads?.online != false, player.listeningAlong == nil {
+                    MixSampleButton(session: session, player: player, sample: sample, expired: expired, onCard: true)
+                        .buttonStyle(.plain).frame(width: 44, height: 44)
+                        .phoneSurface(uiColors.raised, in: Circle(), role: .control)
+                }
+                if historical, let date = entry.date {
+                    Text((entry.completed ? "Finished " : "Requested ") + date.formatted(date: .abbreviated, time: .omitted))
+                        .font(.footnote).foregroundStyle(uiColors.muted)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            if let handle = entry.request, !handle.actions.isEmpty {
+                Menu {
+                    ForEach(handle.actions, id: \.self) { action in
+                        Button { confirm(action, entry: entry, handle: handle) } label: {
+                            Label(action.rawValue, systemImage: action == .retry ? "arrow.clockwise" : action == .approve ? "checkmark" : "xmark")
+                        }
+                    }
+                } label: {
+                    AppGlyph(name: "ellipsis_vertical").frame(width: 19, height: 19)
+                        .foregroundStyle(uiColors.muted).frame(width: 44, height: 44).contentShape(Rectangle())
+                }.accessibilityLabel(Text(language[.more] + " · " + entry.title))
+            }
+        }
+    }
+
+    private func statusChip(_ entry: RequestEntry) -> some View {
+        let imported = entry.status == "Imported"
+        let stopped = ["Declined", "Cancelled", "Failed", "Incomplete"].contains(entry.status)
+        let color = imported ? uiColors.accent : uiColors.text
+        return HStack(spacing: 5) {
+            Image(systemName: imported ? "checkmark.circle" : stopped ? "exclamationmark.circle" : "clock")
+                .accessibilityHidden(true)
+            Text(entry.status + (entry.progress.map { " · \($0)%" } ?? ""))
+        }
+        .font(.caption.weight(.semibold)).foregroundStyle(color)
+        .padding(.horizontal, 8).padding(.vertical, 4)
+        .background(imported ? color.opacity(0.14) : uiColors.raised, in: RoundedRectangle(cornerRadius: 12))
+    }
+    #else
+    private var list: some View {
+        VStack(alignment: .leading, spacing: television ? 24 : 14) {
+            HStack {
+                Button("Back", action: close)
+                Text("Requests").font(.headline).foregroundStyle(.tint)
+                Spacer()
+                Button("Refresh") { change(Query(lane: query.lane, page: query.page, refresh: query.refresh + 1)) }
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 24) {
+                    Button("DN downloads") { downloads = true }
+                    Button("Wanted") { wanted = true; notice = nil }
+                    ForEach(lanes, id: \.self) { lane in
+                        Button(lane.rawValue) { change(Query(lane: lane)) }.tint(lane == query.lane ? uiColors.accent : .gray)
+                    }
+                }.padding(22)
+            }
+            if query.lane == .approvals {
+                Button("Playlist approvals") { playlists = true; notice = nil }
+            }
+            if let notice { Text(notice).font(.caption) }
+            if failed {
+                Text("Couldn’t load requests. Check your connection, access or server version.")
+                if query.page > 1 { Button("First page") { change(Query(lane: .history)) } }
+                Spacer()
+            } else if let result {
+                if result.items.isEmpty { Text(query.lane == .approvals ? "No individual approvals." : "No requests here.") }
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: television ? 26 : 12) {
+                        ForEach(result.items.indices, id: \.self) { index in
+                            row(result.items[index], index: index)
+                            Divider()
+                        }
+                    }.padding(television ? 30 : 6)
+                }.id(query)
+                if result.pages > 1 {
+                    HStack {
+                        if result.page > 1 { Button("Previous") { change(Query(lane: .history, page: result.page - 1)) } }
+                        Text("\(result.page) / \(result.pages)")
+                        if result.page < result.pages { Button("Next") { change(Query(lane: .history, page: result.page + 1)) } }
+                    }
+                }
+            } else { ProgressView(); Spacer() }
+        }
+        .onExitCommand(perform: close)
+    }
+
+    private func row(_ entry: RequestEntry, index: Int) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(entry.title).font(.headline)
+            if !entry.detail.isEmpty { Text(entry.detail).foregroundStyle(.secondary) }
+            if !entry.requester.isEmpty { Text("Requested by " + entry.requester).foregroundStyle(.secondary) }
+            Text(entry.status + (entry.progress.map { " · \($0)%" } ?? "")).foregroundStyle(.tint)
+            if let progress = entry.progress { ProgressView(value: Double(progress), total: 100) }
+            if let handle = entry.request {
+                HStack(spacing: television ? 24 : 12) {
+                    if handle.canReview { Button("Review") { reviewing = entry } }
+                    ForEach(handle.actions, id: \.self) { action in
+                        Button(action.rawValue) { confirm(action, entry: entry, handle: handle) }
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .background(focused == index ? uiColors.accent.opacity(0.15) : Color.clear)
+        .focusable(entry.request?.canReview != true && entry.request?.actions.isEmpty != false)
+        .focused($focused, equals: index)
+    }
+
+    #endif
+
+    private func change(_ next: Query) {
+        guard query != next else { return }
+        failed = false
+        notice = nil
+        result = nil
+        query = next
+    }
+
+    private func submit(_ send: @escaping () async throws -> Void) {
+        guard sending == nil else { return }
+        decision = nil
+        sending = Task { @MainActor in
+            defer { sending = nil }
+            let message: String
+            do {
+                try await send()
+                message = "Request updated."
+            } catch DNError.signedOut { expired(); return }
+            catch is RequestChanged { message = "The request changed. Check the latest status before trying again." }
+            catch { message = "Couldn’t confirm the change. Check DroppedNeedle before trying again." }
+            guard !Task.isCancelled else { return }
+            reviewing = nil
+            change(Query(lane: query.lane, page: query.page, refresh: query.refresh + 1))
+            notice = message
+        }
+    }
+}
+
+struct MatchReview: View {
+    @Environment(\.listeningColors) private var uiColors
+    let session: DroppedNeedle.LibrarySession
+    let title: String
+    let load: () async throws -> ReleaseReview
+    let expired: () -> Void
+    let close: () -> Void
+    let confirm: (RequestDecision) -> Void
+    let submit: (@escaping () async throws -> Void) -> Void
+    @State private var refresh = 0
+    @State private var review: ReleaseReview?
+    @State private var selected: ReleaseMatch?
+    @State private var failed = false
+    @FocusState private var fileFocus: Int?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: television ? 24 : 14) {
+            HStack {
+                Button("Back", action: back)
+                Text(title).font(.headline).foregroundStyle(.tint).lineLimit(2)
+                Spacer()
+                if selected == nil {
+                    Button("Refresh") { review = nil; failed = false; refresh += 1 }
+                }
+            }
+            if failed { Text("Couldn’t load matches. Refresh requests to check the current status.") }
+            else if let review {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: television ? 26 : 12) {
+                        if let selected { detail(selected, review) }
+                        else { options(review) }
+                    }.padding(television ? 30 : 6)
+                }.id(selected?.index)
+            } else { ProgressView() }
+            Spacer(minLength: 0)
+        }
+        #if os(tvOS)
+        .onExitCommand(perform: back)
+        #endif
+        .task(id: refresh) {
+            do {
+                let job = try await load()
+                try Task.checkCancellation()
+                review = job
+            } catch DNError.signedOut { if !Task.isCancelled { expired() } }
+            catch { if !Task.isCancelled { failed = true } }
+        }
+    }
+
+    private func back() {
+        if selected != nil { selected = nil } else { close() }
+    }
+
+    @ViewBuilder private func options(_ job: ReleaseReview) -> some View {
+        if !job.reason.isEmpty { Text(job.reason) }
+        if job.matches.isEmpty {
+            Text(["searching": "Search in progress.", "completed": "No matches found.",
+                  "matched": "A download already started.", "failed": "The search failed."][job.status] ?? "Search closed.")
+        }
+        ForEach(job.matches, id: \.index) { match in
+            info(match)
+            Button("View match") { selected = match }
+            Divider()
+        }
+        ForEach(job.choices, id: \.self) { choice in
+            Button(choice.rawValue) {
+                confirm(RequestDecision(label: choice.rawValue, explanation: title + "\n\n" + choice.effect) {
+                    try await session.endSearch(job, choice: choice)
+                })
+            }
+        }
+    }
+
+    @ViewBuilder private func detail(_ match: ReleaseMatch, _ job: ReleaseReview) -> some View {
+        info(match)
+        if match.canPick {
+            Button(match.warnings.isEmpty ? "Start download" : "Download anyway") {
+                submit { try await session.selectRelease(job, match: match, overrideSettings: !match.warnings.isEmpty) }
+            }
+        } else { Text("Check this match in DroppedNeedle before downloading.") }
+        ForEach(match.files.indices, id: \.self) { index in
+            Text(match.files[index])
+                .frame(maxWidth: .infinity, alignment: .leading)
+                #if os(tvOS)
+                .padding(10)
+                .background(fileFocus == index ? uiColors.accent.opacity(0.15) : Color.clear)
+                .focusable().focused($fileFocus, equals: index)
+                #endif
+        }
+    }
+
+    private func info(_ match: ReleaseMatch) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(match.label).foregroundStyle(.tint)
+            Text(match.title).font(.headline)
+            if !match.source.isEmpty { Text(match.source).foregroundStyle(.secondary) }
+            if !match.summary.isEmpty { Text(match.summary).foregroundStyle(.secondary) }
+            if !match.note.isEmpty { Text(match.note) }
+            if !match.warnings.isEmpty { Text(match.warnings.joined(separator: "\n")).foregroundStyle(.orange) }
+        }
+    }
+}
+#endif

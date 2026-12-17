@@ -1,0 +1,32 @@
+{
+  "info": {
+    "author": "xcode",
+    "version": 1
+  },
+  "assets": [
+    {
+      "filename": "App Store.imagestack",
+      "role": "primary-app-icon",
+      "idiom": "tv",
+      "size": "1280x768"
+    },
+    {
+      "filename": "App Icon.imagestack",
+      "role": "primary-app-icon",
+      "idiom": "tv",
+      "size": "400x240"
+    },
+    {
+      "filename": "Top Shelf.imageset",
+      "role": "top-shelf-image",
+      "idiom": "tv",
+      "size": "1920x720"
+    },
+    {
+      "filename": "Top Shelf Wide.imageset",
+      "role": "top-shelf-image-wide",
+      "idiom": "tv",
+      "size": "2320x720"
+    }
+  ]
+}

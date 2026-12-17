@@ -1,0 +1,136 @@
+#if os(iOS) || os(tvOS)
+import AVFoundation
+import SwiftUI
+import XCTest
+@testable import OtoHariCore
+@testable import OtoHariPlayback
+@testable import OtoHariListening
+
+final class AppleRuntimeTests: ClientFixture {
+    private func sample(frames: AVAudioFrameCount = 4410) throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2))
+        let file = try AVAudioFile(forWriting: url, settings: format.settings)
+        let silence = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frames))
+        silence.frameLength = frames
+        let channels = try XCTUnwrap(silence.floatChannelData)
+        for channel in 0..<2 { channels[channel].update(repeating: 0, count: Int(frames)) }
+        try file.write(from: silence)
+        return url
+    }
+
+    #if OTOHARI_LOOPBACK_TEST && targetEnvironment(simulator)
+    // A CI machine may be able to decode samples but have no working audio
+    // output. Exercise a plain local file independently of DN and LibraryPlayer.
+    @MainActor func testSimulatorLocalAudioClock() async throws {
+        let url = try sample(frames: 132300)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let item = AVPlayerItem(url: url)
+        let player = AVQueuePlayer(items: [item])
+        defer { player.pause() }
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playback)
+        try session.setActive(true)
+        defer { try? session.setActive(false) }
+        player.play()
+        for _ in 0..<150 {
+            if item.playbackSeconds > 0.1 { return }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        XCTFail("Plain audio did not advance. Outputs \(session.currentRoute.outputs.count), " +
+                "rate \(player.rate), state \(player.timeControlStatus.rawValue), item \(item.status.rawValue), " +
+                "timebase \(item.playbackSeconds), time \(item.currentTime().seconds)")
+    }
+    #endif
+
+    @MainActor func testAlreadyPromotedItemKeepsTheSeededReplayGain() async throws {
+        let url = try sample()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let item = AVPlayerItem(url: url)
+        let sound = ItemSound()
+        defer { sound.reset() }
+        sound.apply(item, SoundSettings(gain: .track), Loudness(trackGain: -12.0412),
+                    fades: FadeWindow(TrackFades(), duration: 0.1), external: false)
+        sound.started()
+        XCTAssertEqual(sound.gain, 0.25, accuracy: 0.00001)
+        for _ in 0..<100 where !sound.ready { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertTrue(sound.ready)
+        XCTAssertEqual(sound.gain, 0.25, accuracy: 0.00001)
+    }
+
+    @MainActor func testRetriedStreamInstallsHeldGainOnTheReplacementMix() async throws {
+        let url = try sample()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let first = ItemSound(), original = AVPlayerItem(url: url)
+        let settings = SoundSettings(gain: .track)
+        let fades = FadeWindow(TrackFades(), duration: 0.1)
+        first.apply(original, settings, Loudness(trackGain: -6.0206, trackPeak: 1), fades: fades, external: false)
+        for _ in 0..<100 where !first.ready { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertTrue(first.ready)
+        first.started()
+        let held = try XCTUnwrap(first.gainForRetry)
+        first.reset()
+        let second = ItemSound(), replacement = AVPlayerItem(url: url)
+        defer { second.reset() }
+        second.restoreGain(held)
+        second.apply(replacement, settings, Loudness(trackGain: -12.0412, trackPeak: 1), fades: fades, external: false)
+        for _ in 0..<100 where !second.ready { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertTrue(second.ready)
+        XCTAssertNotNil(replacement.audioMix)
+        XCTAssertEqual(second.gain, 0.5, accuracy: 0.00001)
+    }
+
+    @MainActor func testCachedStartAndVisualizerReuseTheProcessingMix() async throws {
+        let url = try sample()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let item = AVPlayerItem(url: url)
+        let sound = ItemSound()
+        defer { sound.reset() }
+        let options = SoundSettings(gain: .track, enabled: true, levels: SoundSettings.presets[1].levels)
+        let tags = Loudness(trackGain: -12.0412, trackPeak: 1)
+        let fades = FadeWindow(TrackFades(), duration: 0.1)
+        sound.apply(item, options, tags, fades: fades, external: false)
+        var started = false
+        sound.startWhenPrepared {
+            XCTAssertNotNil(item.audioMix)
+            sound.started()
+            started = true
+        }
+        XCTAssertFalse(started)
+        XCTAssertEqual(sound.gain, 0.25, accuracy: 0.00001)
+        for _ in 0..<100 where !started { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertTrue(started)
+        let mix = try XCTUnwrap(item.audioMix)
+        for visible in [true, false, true] {
+            sound.apply(item, options, tags, fades: fades, external: false, metering: visible)
+            XCTAssertTrue(sound.ready)
+            XCTAssertTrue(item.audioMix === mix)
+        }
+    }
+
+    @MainActor func testReplacingVisibleQueueRejectsStaleEdits() async throws {
+        let session = DroppedNeedle.LibrarySession(client: try fixture(), token: "local", device: "Fixture")
+        let player = LibraryPlayer()
+        defer { player.stop() }
+        func load(_ count: Int) {
+            let records = (0..<count).map { Track(id: String($0), title: "Song", artistName: "Artist", albumId: "", albumTitle: "") }
+            let snapshot = QueueSnapshot(tracks: records, index: 0, offsetMs: 0, repeatMode: 0, next: nil)
+            player.load(QueueName(id: UUID(), name: "Fixture", count: count), state: snapshot, session: session)
+        }
+        load(20)
+        let queue = QueueView(player: player, prefs: player.preferences, session: session, expired: {}, canSave: false,
+                              showSaved: {}, savePlaylist: { _ in }, more: { _ in })
+        let host = UIHostingController(rootView: VStack { queue })
+        host.view.frame = CGRect(x: 0, y: 0, width: 430, height: 900)
+        host.view.layoutIfNeeded()
+        let target = try XCTUnwrap(player.editTarget(19, wholeQueue: true))
+        for size in [2, 20, 3, 2] {
+            load(size)
+            await Task.yield()
+            host.view.layoutIfNeeded()
+            XCTAssertEqual(player.queue.count, size)
+            XCTAssertFalse(player.editQueue(target, to: nil))
+        }
+    }
+}
+#endif

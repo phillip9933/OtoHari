@@ -1,0 +1,134 @@
+#if os(iOS)
+import SwiftUI
+import OtoHariCore
+import OtoHariPlayback
+
+/// Shared menu field for phone settings, including VoiceOver's current value.
+struct PhoneSettingsChoice<Value: Hashable>: View {
+    @Environment(\.listeningColors) private var colors
+    let label: String
+    let options: [Value]
+    @Binding var selection: Value
+    let name: (Value) -> String
+    var radius: CGFloat = 12
+    var filled = true
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: radius)
+        Menu {
+            Picker(label, selection: $selection) {
+                ForEach(options, id: \.self) { value in Text(name(value)).tag(value) }
+            }
+        } label: {
+            HStack(spacing: 8) {
+                Text(name(selection)).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                AppGlyph(name: "chevron_down").frame(width: 18, height: 18).foregroundStyle(colors.accent)
+            }.padding(.horizontal, 12).frame(minHeight: 49)
+                .foregroundStyle(colors.text).phoneSurface(colors.phoneRaised, in: shape, role: .control, visible: filled)
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(Text(label)).accessibilityValue(Text(name(selection)))
+    }
+}
+
+struct PhoneLanguageSettings: View {
+    @Environment(\.appLanguage) private var language
+    @Environment(\.listeningColors) private var colors
+    @Binding var code: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(language[.language]).font(.largeTitle.bold()).tracking(-1)
+                .foregroundStyle(colors.accent).accessibilityAddTraits(.isHeader)
+                .padding(.bottom, 5)
+            Text(language[.language]).foregroundStyle(colors.text)
+            PhoneSettingsChoice(label: language[.language], options: [""] + AppLanguage.allCases.map(\.rawValue),
+                                selection: $code, name: { AppLanguage(rawValue: $0)?.title ?? language[.deviceLanguage] })
+        }
+    }
+}
+
+@MainActor
+struct PhoneMiniSettings: View {
+    @ObservedObject var prefs: PlaybackPreferences
+    @Environment(\.appLanguage) private var language
+    @Environment(\.listeningColors) private var colors
+    @Environment(\.dynamicTypeSize) private var size
+
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: CGFloat(prefs.theme.style?.corners ?? 12)) }
+    private var divider: some View { Rectangle().fill(colors.line).frame(height: 1) }
+
+    private func edit(_ change: (inout MiniLayout) -> Void) {
+        var layout = prefs.mini
+        change(&layout)
+        prefs.setMini(layout)
+    }
+
+    private func toggle(_ label: InterfaceLabel, _ key: WritableKeyPath<MiniLayout, Bool>) -> some View {
+        Toggle(language[label], isOn: Binding(get: { prefs.mini[keyPath: key] },
+            set: { value in edit { $0[keyPath: key] = value } }))
+            .toggleStyle(.switch).tint(colors.action).frame(minHeight: 48).padding(.horizontal, 10)
+    }
+
+    private func field<T: Hashable>(_ label: InterfaceLabel, _ options: [T], value: Binding<T>,
+                                    name: @escaping (T) -> String) -> some View {
+        let flow = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) :
+            AnyLayout(HStackLayout(spacing: 8))
+        return flow {
+            Text(language[label]).frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+            PhoneSettingsChoice(label: language[label], options: options, selection: value, name: name, filled: false)
+                .frame(maxWidth: .infinity)
+        }.padding(.horizontal, 10).padding(.vertical, 4)
+    }
+
+    private func buttonField(left: Bool) -> some View {
+        let value = Binding(get: { left ? prefs.mini.before : prefs.mini.after }, set: { action in
+            edit { $0.place(left: left, button: action) }
+        })
+        return field(left ? .miniBefore : .miniAfter, MiniButton.allCases, value: value) { action in
+            switch action {
+            case .none: return language[.miniNone]
+            case .next: return language[.nextTrack]
+            case .previous: return language[.previousTrack]
+            case .queue: return language[.queue]
+            }
+        }
+    }
+
+    private var secondary: some View {
+        let value = Binding(get: { prefs.mini.secondary }, set: { text in edit { $0.secondary = text } })
+        return field(.miniSecondary, MiniText.allCases, value: value) { text in
+            switch text {
+            case .artist: return language[.miniArtist]
+            case .album: return language[.miniAlbum]
+            case .both: return language[.miniBoth]
+            case .hidden: return language[.miniHidden]
+            }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(language[.mini]).font(.largeTitle.bold()).tracking(-1)
+                .foregroundStyle(colors.accent).accessibilityAddTraits(.isHeader)
+            VStack(spacing: 0) {
+                toggle(.miniCover, \.artwork)
+                divider
+                secondary
+                divider
+                toggle(.miniProgress, \.progress)
+                divider
+                buttonField(left: true)
+                divider
+                buttonField(left: false)
+            }.phoneSurface(colors.surface, in: shape)
+            Button { prefs.setMini(MiniLayout()) } label: {
+                Text(language[.restoreMini]).font(.body.weight(.semibold))
+                    .padding(.horizontal, 16).frame(minHeight: 44)
+                    .phoneSurface(colors.raised, in: shape, role: .control)
+            }.buttonStyle(.plain)
+        }.foregroundStyle(colors.text)
+    }
+}
+#endif

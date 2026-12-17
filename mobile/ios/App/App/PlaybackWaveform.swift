@@ -115,15 +115,15 @@ final class PlaybackWaveform {
     }
 
     // Analyze only the two edges. Missing or incomplete buffers must not be mistaken for silence.
-    func overlap(_ outgoing: AVAsset, _ incoming: AVAsset, maximum: Double, complete: @escaping (Double?) -> Void) {
+    func overlap(_ outgoing: AVAsset, _ incoming: AVAsset, maximum: Double, complete: @escaping (TrackFades.Plan?) -> Void) {
         stop()
         let job = Job(UUID().uuidString, timeLimit: 30)
         active = job
         worker.async {
-            let result: Double?
+            let result: TrackFades.Plan?
             if let tail = try? self.rmsEdge(outgoing, tail: true, maximum: maximum, job: job),
                let head = try? self.rmsEdge(incoming, tail: false, maximum: maximum, job: job) {
-                result = TrackFades.overlap(tail: tail.levels, head: head.levels, outgoing: tail.duration, incoming: head.duration, maximum: maximum)
+                result = TrackFades.plan(tail: tail.levels, head: head.levels, outgoing: tail.duration, incoming: head.duration, maximum: maximum)
             } else { result = nil }
             DispatchQueue.main.async { if self.active === job { complete(job.cancelled ? nil : result) } }
         }

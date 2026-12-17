@@ -166,3 +166,24 @@ try publish.commit()
 mustReject { try publish.commit() }
 let afterCommit = try archive.load()
 precondition(afterCommit?.cursor.revision == newRevision && afterCommit?.cursor.index == 10)
+
+var limited = store
+limited.hasRoom = { _, _ in false }
+let blocked = UUID().uuidString.lowercased()
+mustReject { try limited.stage(id: blocked, start: 0, total: 101, tracks: (0..<100).map(smartTrack), retaining: [smartID]) }
+precondition(!FileManager.default.fileExists(atPath: limited.root.appendingPathComponent(blocked).path))
+try store.stage(id: blocked, start: 0, total: 101, tracks: (0..<100).map(smartTrack), retaining: [smartID])
+mustReject { try limited.stage(id: blocked, start: 100, total: 101, tracks: [smartTrack(100)], retaining: [smartID]) }
+mustReject { try limited.requireComplete(blocked, total: 101) }
+try limited.discard(blocked, retaining: [smartID])
+try store.requireComplete(smartID, total: sourceCount)
+let bounded = SmartQueueFiles(root: directory.appendingPathComponent("bounded"))
+var protectedIDs = Set<String>()
+for _ in 0..<5 {
+    let key = UUID().uuidString.lowercased()
+    try bounded.stage(id: key, start: 0, total: 1, tracks: [smartTrack(0)], retaining: protectedIDs)
+    protectedIDs.insert(key)
+}
+mustReject { try bounded.stage(id: UUID().uuidString.lowercased(), start: 0, total: 1, tracks: [smartTrack(0)], retaining: protectedIDs) }
+for id in protectedIDs { try bounded.requireComplete(id, total: 1) }
+print("Low-space refusal, incomplete queue rollback and retained snapshot budget passed.")
