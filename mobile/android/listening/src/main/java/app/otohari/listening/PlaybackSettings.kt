@@ -1,0 +1,662 @@
+package app.otohari.listening
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Slider
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import kotlin.math.roundToInt
+import androidx.compose.material3.Text
+import androidx.compose.material3.Switch
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import app.otohari.core.*
+import app.otohari.playback.LibraryPlayer
+import app.otohari.playback.EarlierCurve
+import app.otohari.playback.Equalization
+import kotlinx.coroutines.launch
+
+internal val phonePlaybackTopics = linkedSetOf(
+    SettingsTopic.Speed, SettingsTopic.PlayQueue, SettingsTopic.Screen, SettingsTopic.Offline
+)
+
+@Composable
+internal fun PlaybackSettings(session: DroppedNeedle.Session, library: LibraryPlayer, television: Boolean,
+                              settingsTopic: MutableState<SettingsTopic?>,
+                              back: () -> Unit, expired: () -> Unit, editGrid: (LayoutTarget) -> Unit, history: () -> Unit,
+                              navigate: (Destination?) -> Unit, layoutEditor: ((Destination) -> Unit)?,
+                              downloadOptions: (() -> Unit)?, signOut: () -> Unit) {
+    var query by remember(session) { mutableStateOf("") }
+    var selection by settingsTopic
+    val directoryScroll = rememberScrollState()
+    var profile by remember(session) { mutableStateOf(false) }
+    if (profile) {
+        AccountProfileScreen(session, television, expired) { profile = false }
+        return
+    }
+    var access by remember { mutableStateOf(false) }
+    if (access) {
+        AccountAccess(session, television, expired) { access = false }
+        return
+    }
+    var listening by remember { mutableStateOf(false) }
+    if (listening) {
+        ListeningSettings(session, television, expired) { listening = false }
+        return
+    }
+    val languages = LocalLanguage.current
+    val language = languages.active
+    val prefs = library.preferences
+    var editing by remember(session) { mutableStateOf<ThemeDraft?>(null) }
+    editing?.let { draft ->
+        ThemeEditor(draft, television, { prefs.setTheme(it); editing = null }, { editing = null })
+        return
+    }
+    val profiles by prefs.values.collectAsState()
+    val layoutOverride by prefs.layoutOverride.collectAsState()
+    val layoutTarget = layoutOverride ?: windowTarget(television)
+    val speed by prefs.speed.collectAsState()
+    val offline by prefs.offlineOnly.collectAsState()
+    val field = remember { FocusRequester() }
+    val focus = LocalFocusManager.current
+    fun clearSearch() {
+        query = ""
+        if (television) field.requestFocus() else focus.clearFocus()
+    }
+    fun topics(search: String) = SettingsTopic.matching(search, downloads = library.downloads != null,
+        online = !offline && !session.offlineOnly, cache = session.viewedMedia != null,
+        listener = prefs.hasListener, history = library.offlineHistory != null, speakerPicker = !television)
+        .let { if (television) it - SettingsTopic.ButtonStyle else it }
+    val detail = selection?.takeIf { it in topics("") }
+    PhoneRouteMotion(detail)
+    LaunchedEffect(detail, selection) { if (detail == null) selection = null }
+    BackHandler(detail != null || query.isNotEmpty()) {
+        if (detail != null) selection = null else clearSearch()
+    }
+    if (!television && detail == null) {
+        SettingsGesture(open = false, enabled = query.isEmpty(), perform = back)
+        val pinned = PhoneTab.Settings.key in LocalInterface.current.tabs
+        Column(Modifier.fillMaxSize()) {
+            BrowseDock(pinned && LocalInterface.current.floating, controls = {
+                if (pinned) PhoneNavigation(null, offline || session.offlineOnly, requests = { navigate(null) },
+                    downloads = library.downloads != null, inSettings = true, go = navigate)
+            }) {
+                PhoneSettingsDirectory(session, library, directoryScroll, offline || session.offlineOnly, topics(query), query, { query = it },
+                    ::clearSearch, back, navigate, layoutEditor, downloadOptions, expired, signOut) { topic ->
+                    focus.clearFocus()
+                    when (topic) {
+                        SettingsTopic.Profile -> profile = true
+                        SettingsTopic.Devices -> access = true
+                        SettingsTopic.Listening -> listening = true
+                        SettingsTopic.Discover -> history()
+                        SettingsTopic.Layout -> editGrid(layoutTarget)
+                        else -> selection = topic
+                    }
+                }
+            }
+        }
+        return
+    }
+    val matches = when (detail) {
+        null -> topics(query)
+        SettingsTopic.Speed -> phonePlaybackTopics.intersect(topics(""))
+        else -> setOf(detail)
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!television) {
+            SettingsHeader(language[InterfaceLabel.Settings]) { selection = null }
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Key(language[InterfaceLabel.Back], click = back)
+                Spacer(Modifier.weight(1f))
+                Key(language[InterfaceLabel.SignOut], click = signOut)
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(query, { if (it.length <= 160) query = it },
+                    Modifier.weight(1f).focusRequester(field).remoteSearchNavigation(television), singleLine = true,
+                    label = { Text(language[InterfaceLabel.SearchSettings]) },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }))
+                if (query.isNotEmpty()) LabeledKey(language[InterfaceLabel.Clear], language[InterfaceLabel.ClearSearch], click = ::clearSearch)
+            }
+        }
+        val layouts = if (television && layoutEditor != null) {
+            val labels = language.settingsLabels()
+            val words = query.trim().split(' ').filter { it.isNotBlank() }
+            listOf(labels.home to Destination.Home, labels.library to Destination.Library,
+                labels.discover to Destination.Discover).filter { (title, destination) ->
+                (destination != Destination.Discover || !(offline || session.offlineOnly)) &&
+                    words.all { title.contains(it, ignoreCase = true) }
+            }
+        } else emptyList()
+        for ((title, destination) in layouts) key(destination) {
+            Key(title) { layoutEditor?.invoke(destination) }
+        }
+        if (matches.isEmpty() && layouts.isEmpty()) Text(language[InterfaceLabel.Empty], color = muted)
+        for (topic in matches) key(topic) {
+            when (topic) {
+                SettingsTopic.Language -> if (!television) {
+                    PhoneSettingTitle(language[InterfaceLabel.Language])
+                    Text(language[InterfaceLabel.Language], color = lettering)
+                    PhoneChoice(language[InterfaceLabel.Language], listOf(null) + AppLanguage.entries, languages.choice,
+                        { it?.title ?: language[InterfaceLabel.DeviceLanguage] }, languages.choose)
+                } else {
+                    Heading(language[InterfaceLabel.Language])
+                    Choices(listOf(null) + AppLanguage.entries, languages.choice,
+                        { it?.title ?: language[InterfaceLabel.System] }, languages.choose)
+                }
+                SettingsTopic.Offline -> if (!television) {
+                    StoragePanel {
+                        DownloadToggle(language[InterfaceLabel.Offline], offline) { library.setOfflineOnly(it) }
+                        Text("Only play music saved on this device. Turning this on pauses playback and transfers.", color = muted)
+                    }
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) { Heading(language[InterfaceLabel.Offline]) }
+                        ListeningSwitch(offline, library::setOfflineOnly, Modifier.semantics { contentDescription = language[InterfaceLabel.Offline] })
+                    }
+                    Text("Play only downloaded songs. Turning this on pauses playback and stops current transfers. Pending listens and song edits wait until you go online.", color = muted)
+                }
+                SettingsTopic.Volume -> {
+                    if (!television) {
+                        PhoneSettingTitle(if (language == AppLanguage.en) "Volume and audio output" else language[InterfaceLabel.Volume])
+                        SpeakerButton(library)
+                        val speaker = library.speakers?.state?.collectAsState()?.value?.destination
+                        if (speaker != null)
+                            Text("Speed, equalizer, ReplayGain and fades apply to local playback only.", color = muted)
+                        if (speaker != null) Heading(language[InterfaceLabel.Speaker])
+                    } else SpeakerButton(library)
+                    PlayerVolume(library, television)
+                }
+                SettingsTopic.Profile -> Key(language[InterfaceLabel.Profile] + " · DN") { profile = true }
+                SettingsTopic.Devices -> Key(language[InterfaceLabel.Devices] + " · DN") { access = true }
+                SettingsTopic.Listening -> Key(language[InterfaceLabel.Listening] + " · DN") { listening = true }
+                SettingsTopic.Discover -> Key(language[InterfaceLabel.DiscoverHistory] + " · DN", click = history)
+                SettingsTopic.Screen -> if (television) ScreenSetting(prefs, true)
+                    else StoragePanel { ScreenSetting(prefs, false) }
+                SettingsTopic.Cache -> {
+                    session.viewedMedia?.let { cache ->
+                        var expanded by remember(cache) { mutableStateOf(false) }
+                        if (television) Key(if (expanded) language[InterfaceLabel.Close] + " · " + language[InterfaceLabel.Cache] else language[InterfaceLabel.Cache]) { expanded = !expanded }
+                        else {
+                            PhoneSettingTitle(if (language == AppLanguage.en) "Device storage" else language[InterfaceLabel.Cache])
+                            library.downloads?.let { DeviceStorage(it) { navigate(Destination.Downloads) } }
+                        }
+                        if (!television || expanded) {
+                            if (television) Text("Keep recently viewed artwork and lyrics on this device. Clearing them leaves downloads intact.", color = muted)
+                            for (kind in ViewedKind.entries) MediaLimit(session, cache, kind, television, expired)
+                        }
+                    }
+                }
+                SettingsTopic.Theme -> ThemeSettings(session, prefs, expired, standalone = !television) { editing = it }
+                SettingsTopic.Start -> if (!television) PhoneNavigationSettings(prefs, library.downloads != null) else {
+                    val start by prefs.startScreen.collectAsState()
+                    Heading(language[InterfaceLabel.Start])
+                    Choices(StartScreen.entries, start, { it.title }, prefs::setStartScreen)
+                    if (start == StartScreen.Automatic) Text("Open Home.", color = muted)
+                    if (start == StartScreen.Player) Text("Open the saved queue paused, or Library when empty.", color = muted)
+                }
+                SettingsTopic.Layout -> {
+                    Heading(language[InterfaceLabel.Layout])
+                    Key("Edit " + layoutTarget.title) { editGrid(layoutTarget) }
+                }
+                SettingsTopic.Mini -> if (!television) {
+                    PhoneSettingTitle(language[InterfaceLabel.Mini])
+                    PhoneMiniSettings(prefs)
+                } else {
+                    var open by remember { mutableStateOf(false) }
+                    Key(if (open) language[InterfaceLabel.Close] + " · " + language[InterfaceLabel.Mini] else language[InterfaceLabel.Mini], open) { open = !open }
+                    if (open) {
+                        val layout by prefs.mini.collectAsState()
+                        Text("For this listener on this device", color = muted)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Cover art", Modifier.weight(1f))
+                            ListeningSwitch(layout.artwork, { prefs.setMini(layout.copy(artwork = it)) },
+                                Modifier.semantics { contentDescription = "Cover art" })
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Track progress", Modifier.weight(1f))
+                            ListeningSwitch(layout.progress, { prefs.setMini(layout.copy(progress = it)) },
+                                Modifier.semantics { contentDescription = "Track progress" })
+                        }
+                        Text("Second line")
+                        Choices(MiniText.entries, layout.secondary, { it.title }) { prefs.setMini(layout.copy(secondary = it)) }
+                        Text("Before Play/Pause")
+                        Choices(MiniButton.entries, layout.before, { it.title }) { prefs.setMini(layout.placing(true, it)) }
+                        Text("After Play/Pause")
+                        Choices(MiniButton.entries, layout.after, { it.title }) { prefs.setMini(layout.placing(false, it)) }
+                        Key("Reset mini-player") { prefs.setMini(MiniLayout()) }
+                    }
+                }
+                SettingsTopic.Speed -> {
+                    if (television) {
+                        Heading(language[InterfaceLabel.Speed])
+                        Choices(prefs.speeds, speed, ::speedLabel, library::setSpeed)
+                    } else {
+                        PhoneSettingTitle(language[InterfaceLabel.PlaybackOptions])
+                        StoragePanel {
+                            Text(language[InterfaceLabel.Speed])
+                            PhoneChoice(language[InterfaceLabel.Speed], prefs.speeds, speed, ::speedLabel, library::setSpeed)
+                        }
+                    }
+                }
+                SettingsTopic.ButtonStyle -> {
+                    PhoneSettingTitle(language[InterfaceLabel.ButtonStyle])
+                    PhoneInterfaceSettings(prefs)
+                }
+                SettingsTopic.PlayQueue -> {
+                    val hint = language[InterfaceLabel.AutoplayExplanation]
+                    if (television) Heading(language[InterfaceLabel.PlayQueue])
+                    AutoplaySetting(library, hint)
+                }
+                SettingsTopic.Fades -> FadeControls(library, standalone = !television)
+                SettingsTopic.Gain -> GainControls(library, television)
+                SettingsTopic.Equalizer -> EqualizerControls(library, television)
+                SettingsTopic.History -> library.offlineHistory?.let { HistorySettings(it) }
+                SettingsTopic.Quality -> {
+                    if (television) Heading(language[InterfaceLabel.Quality]) else PhoneSettingTitle(language[InterfaceLabel.Quality])
+                    Text("Direct play keeps the original file. Turn on transcoding to reduce data use for new streams.", color = muted)
+                    QualityProfile(language[InterfaceLabel.Wifi], profiles.wifi, television) { prefs.set(false, it) }
+                    QualityProfile(if (television) language[InterfaceLabel.Networks] else language[InterfaceLabel.Mobile], profiles.cellular, television) { prefs.set(true, it) }
+                    StreamingStatus(session, offline || session.offlineOnly, television, expired)
+                    Text("Download quality is set separately.", color = muted)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun <T> SettingChoice(television: Boolean, title: String, options: List<T>, current: T, label: (T) -> String, apply: (T) -> Unit) {
+    if (television) Choices(options, current, label, apply)
+    else PhoneChoice(title, options, current, label, apply)
+}
+
+@Composable
+internal fun QualityProfile(title: String, quality: StreamQuality, television: Boolean, apply: (StreamQuality) -> Unit) {
+    if (!television) {
+        val language = LocalLanguage.current.active
+        var previous by remember(title) { mutableStateOf(Codec.MP3) }
+        val transcode = quality.codec != Codec.Original
+        StoragePanel {
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .semantics { contentDescription = language[InterfaceLabel.TranscodeAudio] + " " + title }
+                .toggleable(transcode, role = Role.Switch) { enabled ->
+                    if (!enabled) previous = quality.codec
+                    apply(quality.copy(codec = if (enabled) previous else Codec.Original))
+                }, verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(title, color = lettering, style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
+                    Text(language[if (transcode) InterfaceLabel.TranscodeAudio else InterfaceLabel.DirectPlayback], color = muted)
+                }
+                ListeningSwitch(transcode, onCheckedChange = null)
+            }
+            if (transcode) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(language[InterfaceLabel.AudioFormat], color = muted)
+                    PhoneChoice(title + " · " + language[InterfaceLabel.AudioFormat], listOf(Codec.MP3, Codec.Opus), quality.codec, { it.name }) {
+                        apply(quality.copy(codec = it))
+                    }
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(language[InterfaceLabel.AudioBitrate], color = muted)
+                    PhoneChoice(title + " · " + language[InterfaceLabel.AudioBitrate], StreamQuality.rates, quality.kbps, { "$it kbps" }) {
+                        apply(quality.copy(kbps = it))
+                    }
+                }
+            }
+        }
+        return
+    }
+    Text(title)
+    SettingChoice(television, title, Codec.entries, quality.codec, { it.name }) { apply(quality.copy(codec = it)) }
+    if (quality.codec != Codec.Original) {
+        Text("Bitrate · ${quality.kbps} kbps", color = muted)
+        SettingChoice(television, "$title bitrate", StreamQuality.rates, quality.kbps, { it.toString() }) { apply(quality.copy(kbps = it)) }
+    }
+}
+
+@Composable
+private fun MediaLimit(session: DroppedNeedle.Session, cache: ViewedMedia, kind: ViewedKind, television: Boolean, expired: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var current by remember(cache, kind) { mutableStateOf<ViewedUsage?>(null) }
+    var confirm by remember(cache, kind) { mutableStateOf<Int?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    LaunchedEffect(cache, kind) { current = cache.usage(kind) }
+    val usage = current
+    if (usage == null) {
+        Text(kind.name + "…", color = muted)
+        return
+    }
+    fun apply(limit: Int, clear: Boolean) {
+        if (busy) return
+        busy = true
+        confirm = null
+        scope.launch {
+            failed = false
+            try { cache.configure(kind, limit, clear) }
+            catch (_: java.io.IOException) { failed = true }
+            current = cache.usage(kind)
+            busy = false
+        }
+    }
+    if (!television) {
+        val art = kind == ViewedKind.Artwork
+        val label = kind.name + " cache limit"
+        Heading(if (art) "Cover artwork" else kind.name)
+        StoragePanel {
+            Text(label, color = lettering)
+            if (busy) Text("Updating…", color = muted)
+            else PhoneChoice(label, kind.limits, usage.limitMiB, { if (it == 0) "Off" else "$it MiB" }) {
+                if (it < usage.limitMiB && usage.bytes > it * 1048576L) confirm = it else apply(it, false)
+            }
+            Text(usage.count.toString() + (if (art) " covers" else " lyrics") + " · " + storageSize(usage.bytes) +
+                (if (art) ". Covers you’ve viewed are available offline." else ""), color = muted)
+            if (art && !busy && confirm == null && usage.limitMiB > 0 && !session.offlineOnly) {
+                ArtistArtworkSync(session, cache, expired) { scope.launch { current = cache.usage(kind) } }
+            }
+            androidx.compose.material3.TextButton(enabled = !busy && (usage.count > 0 || failed),
+                onClick = { confirm = usage.limitMiB }) { Text("Clear " + kind.name.lowercase() + " cache") }
+            if (failed) Text("Couldn’t update the cache. Try again.")
+        }
+        confirm?.let { limit ->
+            val clear = limit == 0 || limit == usage.limitMiB
+            AlertDialog(onDismissRequest = { confirm = null },
+                title = { Text(when {
+                    limit == 0 -> "Turn off caching and clear cached " + kind.name.lowercase() + "?"
+                    clear -> "Clear cached " + kind.name.lowercase() + "?"
+                    else -> "Reduce the cache to $limit MiB?"
+                }) },
+                text = { Text("Cached files may be removed. Downloads stay on this device.") },
+                confirmButton = { Key(if (clear) "Clear" else "Reduce") { apply(limit, clear) } },
+                dismissButton = { Key("Cancel") { confirm = null } })
+        }
+        return
+    }
+    Heading(kind.name)
+    Text("${usage.count} cached · " + android.text.format.Formatter.formatFileSize(
+        androidx.compose.ui.platform.LocalContext.current, usage.bytes), color = muted)
+    SettingChoice(television, kind.name, kind.limits, usage.limitMiB, { if (it == 0) "Off" else "$it MB" }) {
+        if (it == 0 && usage.count > 0) confirm = 0 else apply(it, false)
+    }
+    val pending = confirm
+    if (pending != null) {
+        Text(if (pending == 0) "Turn off caching and clear cached ${kind.name.lowercase()}?" else "Clear cached ${kind.name.lowercase()}?")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Key(LocalLanguage.current.active[InterfaceLabel.Cancel]) { confirm = null }
+            Key(LocalLanguage.current.active[InterfaceLabel.Clear]) { apply(pending, true) }
+        }
+    } else if (usage.count > 0 || failed) {
+        Key("Clear cached ${kind.name.lowercase()}") { confirm = usage.limitMiB }
+    }
+    if (failed) Text("Couldn’t clear every file. Try again.")
+}
+
+@Composable
+private fun <T> Choices(options: List<T>, value: T, label: (T) -> String, apply: (T) -> Unit) {
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (option in options) Key(label(option), option == value) { apply(option) }
+    }
+}
+
+internal fun speedLabel(rate: Float) = rate.toString().removeSuffix(".0") + "×"
+
+@Composable
+internal fun PlaybackSpeed(library: LibraryPlayer, phoneMenu: Boolean = false) {
+    // Network receivers play at their own speed. Leave local preferences in Settings.
+    if (library.speakers?.state?.collectAsState()?.value?.destination != null) return
+    val speed by library.preferences.speed.collectAsState()
+    var open by remember(library) { mutableStateOf(false) }
+    MenuAction(!phoneMenu, R.drawable.oh_gauge, LocalLanguage.current.active[InterfaceLabel.Speed] + " · " + speedLabel(speed), speed != 1f) { open = true }
+    if (!open) return
+    val initial = remember { speed.takeIf { it in library.preferences.speeds } ?: 1f }
+    val focus = remember { FocusRequester() }
+    AlertDialog(
+        onDismissRequest = { open = false },
+        title = { Text(LocalLanguage.current.active[InterfaceLabel.Speed]) },
+        text = {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                for (rate in library.preferences.speeds) {
+                    val label = speedLabel(rate) + if (rate == 1f) " · Normal" else ""
+                    val target = if (rate == initial) Modifier.focusRequester(focus) else Modifier
+                    Box(target) {
+                        Key((if (rate == speed) "✓  " else "") + label, rate == speed) {
+                            library.setSpeed(rate)
+                            open = false
+                        }
+                    }
+                }
+            }
+            LaunchedEffect(Unit) { withFrameNanos { }; focus.requestFocus() }
+        },
+        confirmButton = { Key(LocalLanguage.current.active[InterfaceLabel.Cancel]) { open = false } }
+    )
+}
+
+@Composable
+internal fun SleepPanel(library: LibraryPlayer, television: Boolean, close: () -> Unit) {
+    BackHandler(onBack = close)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(if (television) 24.dp else 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.widthIn(max = 540.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Key(LocalLanguage.current.active[InterfaceLabel.Back], click = close)
+            SleepControls(library, television, close)
+        }
+    }
+}
+
+@Composable
+private fun SleepControls(library: LibraryPlayer, television: Boolean, applied: () -> Unit = {}) {
+    val sleep = library.sleep
+    val status by sleep.label.collectAsState()
+    var draft by remember { mutableStateOf(SleepDraft()) }
+    val minutes = draft.minutes
+    val count = draft.count
+    val unit = if (minutes) "min" else if (count == 1) "track" else "tracks"
+    Heading(LocalLanguage.current.active[InterfaceLabel.Timer])
+    status?.let {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(it, Modifier.weight(1f), color = lime)
+            Key("Cancel timer") { sleep.cancel(); applied() }
+        }
+    }
+    Choices(listOf(true, false), minutes, { if (it) "Minutes" else "Tracks" }) {
+        draft = draft.copy(minutes = it)
+    }
+    Choices(if (minutes) listOf(15, 30, 45, 60, 90) else listOf(1, 2, 3, 5, 10),
+        count, { it.toString() }) { draft = draft.selecting(it) }
+    if (!television) Slider(
+        value = count.toFloat(), onValueChange = { draft = draft.selecting(it.roundToInt()) },
+        valueRange = 1f..draft.limit.toFloat(),
+        modifier = Modifier.semantics { contentDescription = if (minutes) "Minutes" else "Tracks before sleep" }
+    )
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Key("−") { draft = draft.selecting(count - 1) }
+        Text("$count $unit", color = lime)
+        Key("+") { draft = draft.selecting(count + 1) }
+    }
+    if (minutes) Key("Finish last track · " + if (draft.finish) "On" else "Off", draft.finish) {
+        draft = draft.copy(finish = !draft.finish)
+    }
+    Key(if (status == null) "Start timer" else "Replace timer") { sleep.start(count, minutes, minutes && draft.finish); applied() }
+}
+
+@Composable
+internal fun FadeControls(library: LibraryPlayer, id: String? = null, standalone: Boolean = false) {
+    val profile by library.preferences.fades.collectAsState()
+    val smart by library.preferences.smartFade.collectAsState()
+    val custom = id != null && id in profile.songs
+    val pair = if (id == null) profile.defaults else profile.resolve(id)
+    var expanded by remember(id) { mutableStateOf(false) }
+    fun duration(ms: Int) = when (ms) {
+        0 -> "Off"
+        500 -> "0.5 s"
+        else -> "${ms / 1000} s"
+    }
+    val title = if (id == null) LocalLanguage.current.active[InterfaceLabel.Fades] else "Song fades"
+    val summary = if (id == null && smart > 0) "Smart · " + duration(smart) else if (id != null && !custom) "Default" else if (!pair.enabled) "Off"
+        else "${duration(pair.input)} in · ${duration(pair.output)} out"
+    if (standalone && id == null) {
+        PhoneSettingTitle(title)
+        val shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
+        Column(Modifier.fillMaxWidth().phonePanel(panel, shape).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Smart fades", Modifier.weight(1f))
+                ListeningSwitch(smart > 0, { library.setSmartFade(if (it) library.preferences.preferredSmartFade else 0) },
+                    Modifier.semantics { contentDescription = "Smart fades" })
+            }
+            Text("Smart fades overlap quiet endings and intros up to your chosen limit. Albums played in order and individual song fades take priority.", color = muted)
+            if (smart > 0) {
+                Text("Maximum smart fade")
+                PhoneChoice("Maximum smart fade", listOf(2000, 4000, 6000, 8000, 10000, 12000), smart,
+                    ::duration, library::setSmartFade)
+                Text("Streaming can use extra data to check each transition.", color = muted)
+            }
+            androidx.compose.material3.HorizontalDivider(color = muted.copy(alpha = .4f))
+            Text(if (smart > 0) "Fallback fades" else "Manual fades", color = lime)
+            Text("Fade in raises the volume at the start of a song. Fade out lowers it at the end.", color = muted)
+            Text("Fade in")
+            PhoneChoice("Fade in", TrackFades.durations, pair.input, ::duration) { library.setFades(null, pair.copy(input = it)) }
+            Text("Fade out")
+            PhoneChoice("Fade out", TrackFades.durations, pair.output, ::duration) { library.setFades(null, pair.copy(output = it)) }
+        }
+        return
+    }
+    if (standalone) Heading(title)
+    else {
+        Key(if (expanded) "Close fades" else "$title · $summary", expanded) { expanded = !expanded }
+        if (!expanded) return
+    }
+    if (id != null) {
+        Choices(listOf(false, true), custom, { if (it) "This song" else "Use default" }) {
+            library.setFades(id, if (it) pair else null)
+        }
+        if (!custom) return
+    } else {
+        Text("Smart Fade · maximum overlap")
+        Choices(listOf(0, 2000, 4000, 6000, 8000, 10000, 12000), smart, ::duration, library::setSmartFade)
+        Text("Smart fades overlap quiet endings and intros up to your chosen limit. Albums played in order and individual song fades take priority.", color = muted)
+        if (smart > 0) Text("Streaming can use extra data to check each transition. Other tracks use the fades below.", color = muted)
+    }
+    Text("Fade in raises the volume at the start of a song. Fade out lowers it at the end.", color = muted)
+    Text("Fade in")
+    Choices(TrackFades.durations, pair.input, ::duration) { library.setFades(id, pair.copy(input = it)) }
+    Text("Fade out")
+    Choices(TrackFades.durations, pair.output, ::duration) { library.setFades(id, pair.copy(output = it)) }
+}
+
+@Composable
+private fun GainControls(library: LibraryPlayer, television: Boolean) {
+    val eq by library.preferences.equalizer.collectAsState()
+    val sound = eq.curve
+    val title = LocalLanguage.current.active[InterfaceLabel.Gain]
+    if (television) Heading(title) else PhoneSettingTitle(title)
+    Text("Balance track volume or preserve differences within an album.", color = muted)
+    SettingChoice(television, title, ReplayGain.entries, sound.gain, { it.name }, library::setReplayGain)
+}
+
+@Composable
+private fun EarlierEqualizerControls(library: LibraryPlayer, eq: Equalization) {
+    val earlier = remember(library, eq.output, library.preferences.hasListener) {
+        library.preferences.earlierEqualizer()
+    } ?: return
+    var reviewing by remember(library, eq.output) { mutableStateOf(false) }
+    Key(if (reviewing) "Close 1.8 review" else "Review 1.8 equalizer") { reviewing = !reviewing }
+    if (!reviewing) return
+    Text("Choose what to copy. Each choice replaces that setting on this device.", color = muted)
+    earlier.music?.let { name ->
+        if (eq.music == name) Text("$name · Current music preset", color = lime)
+        else Key("Use $name music preset") { library.setMusicPreset(name) }
+    }
+    @Composable fun curve(item: EarlierCurve, label: String, current: SoundSettings?) {
+        val sound = item.settings
+        Text(label + if (sound.enabled) " · On" else " · Off")
+        Text(sound.levels.mapIndexed { i, level -> "${SoundSettings.bands[i]} Hz  $level dB" }
+            .joinToString("  ·  "), color = muted)
+        if (item.estimated) Text("Estimated for ten bands, limited to ±12 dB.", color = muted)
+        if (current?.enabled == sound.enabled && current.levels == sound.levels)
+            Text("Already in use", color = lime)
+        else Key("Copy $label") { library.restoreEarlierCurve(item) }
+    }
+    earlier.defaults?.let { curve(it, "Default EQ", eq.defaults) }
+    val output = eq.output
+    if (output != null) earlier.output?.let {
+        curve(it, "Separate EQ for " + output.name, eq.curve.takeIf { eq.assigned })
+    }
+}
+
+@Composable
+internal fun EqualizerControls(library: LibraryPlayer, television: Boolean) {
+    val eq by library.preferences.equalizer.collectAsState()
+    val language = LocalLanguage.current.active
+    if (!television) {
+        PhoneSettingTitle(language[InterfaceLabel.Equalizer])
+        EarlierEqualizerControls(library, eq)
+    }
+    val sound = eq.curve
+    val presets = SoundSettings.presets
+    if (library.preferences.hasListener) {
+        Heading(LocalLanguage.current.active[InterfaceLabel.Preset])
+        Text("Saved for this listener on this device.", color = muted)
+        SettingChoice(television, language[InterfaceLabel.Preset], listOf("Off") + presets.keys, eq.music ?: "Off", { it }) {
+            library.setMusicPreset(it.takeUnless { value -> value == "Off" })
+        }
+    }
+    Heading(if (television) language[InterfaceLabel.Equalizer] else "Output settings")
+    val device = eq.output
+    if (device != null) {
+        Text("Last detected · " + device.name, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+        if (device.format.isNotEmpty()) Text(device.format, color = muted)
+        if (television) Key(if (eq.assigned) "Separate EQ on" else "Use separate EQ", eq.assigned) {
+            library.setOutputProfile(device.key, !eq.assigned)
+        } else DownloadToggle("Use separate EQ", eq.assigned) { library.setOutputProfile(device.key, it) }
+    }
+    Text(when {
+        eq.assigned -> "Changes apply to this output. Turn off separate EQ to return to the default."
+        device == null -> "Editing the device default. Start playback to set up a specific output."
+        else -> "Editing the default for outputs without their own EQ."
+    }, color = muted)
+    if (television) Key(if (sound.enabled) "Output EQ on" else "Output EQ off", sound.enabled) {
+        library.setOutputCurve(eq, sound.copy(enabled = !sound.enabled))
+    } else DownloadToggle("Enable output EQ", sound.enabled) {
+        library.setOutputCurve(eq, sound.copy(enabled = it))
+    }
+    if (!sound.enabled) return
+    if (eq.music != null) Text("Both curves are combined with headroom for boosts.", color = muted)
+    val selected = presets.entries.firstOrNull { it.value == sound.levels }?.key ?: "Custom"
+    if (television) Text(selected, color = lime) else Text("Output preset")
+    SettingChoice(television, "Output preset", presets.keys.toList(), selected, { it }) {
+        library.setOutputCurve(eq, sound.copy(levels = presets.getValue(it)))
+    }
+    var editing by remember { mutableStateOf(false) }
+    Key(if (editing) "Hide bands" else "Adjust bands", editing) { editing = !editing }
+    if (editing) SoundSettings.bands.forEachIndexed { index, hz ->
+        val level = sound.levels[index]
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("$hz Hz", Modifier.weight(1f))
+            Key("−") { library.setOutputCurve(eq, sound.adjust(index, -1)) }
+            Text("$level dB", color = lime, modifier = Modifier.width(64.dp))
+            Key("+") { library.setOutputCurve(eq, sound.adjust(index, 1)) }
+        }
+    }
+}

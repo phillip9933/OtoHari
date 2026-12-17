@@ -1,0 +1,53 @@
+apply plugin: 'com.android.library'
+apply plugin: 'org.jetbrains.kotlin.android'
+
+def alacSource = rootProject.file('third_party/alac')
+def alacWork = layout.buildDirectory.dir('intermediates/alac')
+def alacLibraries = layout.buildDirectory.dir('generated/alac/jni')
+
+android {
+    namespace = 'app.otohari.playback'
+    compileSdk = rootProject.ext.compileSdkVersion
+    ndkVersion '28.2.13676358'
+    sourceSets {
+        main.java.srcDir rootProject.file('shared/playback/main/java')
+        test.java.srcDir rootProject.file('shared/playback/test/java')
+        main.java.srcDir new File(alacSource, 'java')
+        main.assets.srcDir new File(alacSource, 'assets')
+        main.jniLibs.srcDir alacLibraries
+    }
+    defaultConfig {
+        minSdk = rootProject.ext.minSdkVersion
+        consumerProguardFiles 'consumer-rules.pro'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_21
+        targetCompatibility JavaVersion.VERSION_21
+    }
+}
+
+def alacNdk = androidComponents.sdkComponents.ndkDirectory
+def buildAlacDecoder = tasks.register('buildAlacDecoder', Exec) {
+    inputs.files new File(alacSource, 'build.sh'), new File(alacSource, 'ffmpeg_jni.cc')
+    inputs.property 'ndkVersion', android.ndkVersion
+    inputs.property 'minSdk', rootProject.ext.minSdkVersion
+    outputs.dir alacLibraries
+    doFirst {
+        commandLine 'bash', new File(alacSource, 'build.sh'), alacNdk.get().asFile,
+                alacWork.get().asFile, alacLibraries.get().asFile, rootProject.ext.minSdkVersion.toString()
+    }
+}
+tasks.named('preBuild').configure { dependsOn buildAlacDecoder }
+
+dependencies {
+    implementation 'androidx.annotation:annotation:1.9.1'
+    compileOnly 'org.checkerframework:checker-qual:3.43.0'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20250517'
+    implementation 'androidx.annotation:annotation-experimental:1.4.1'
+    api project(':core')
+    api 'androidx.media3:media3-exoplayer:1.8.0'
+    implementation 'androidx.media3:media3-datasource-okhttp:1.8.0'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
+}

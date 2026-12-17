@@ -1,0 +1,8 @@
+<resources>
+    <string name="qr_image_error">Choose a clear PNG or JPEG with the full QR code.</string>
+    <string name="qr_instruction">Point the camera at the QR code</string>
+    <string name="qr_open_image">Open QR image</string>
+    <string name="qr_no_picker">No image picker available.</string>
+    <string name="qr_cancel">Cancel</string>
+    <string name="qr_camera_error">Camera unavailable. Open a QR image or go back to enter the address or code.</string>
+</resources>

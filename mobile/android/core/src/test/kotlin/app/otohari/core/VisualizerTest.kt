@@ -1,0 +1,94 @@
+package app.otohari.core
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class VisualizerTest {
+    @Test fun spoolsConserveTapeAndDiscKeepsItsOwnPeriod() {
+        for (step in 0..100) {
+            val tape = TapeWind(step / 100.0)
+            val frame = DeckMotion().advance(0.1, tape)
+            assertEquals(115.0 * 115 + 69 * 69, tape.supply * tape.supply + tape.takeup * tape.takeup, 1e-7)
+            assertEquals(frame.first * tape.supply, frame.second * tape.takeup, 1e-8)
+            assertTrue(tape.supply in 69.0..115.0 && tape.takeup in 69.0..115.0)
+            assertEquals(frame, frame.advance(Double.NaN))
+            assertEquals(frame, frame.advance(4.0, tape))
+        }
+        assertEquals(115.0, TapeWind(Double.NaN).supply, 0.0)
+        assertEquals(69.0, TapeWind(5.0).supply, 0.0)
+        var frame = DeckMotion()
+        repeat(11) { frame = frame.advance(0.1) }
+        assertEquals(180.0, frame.first, 1e-7)
+        assertEquals(0.0, frame.second, 0.0)
+        assertEquals(listOf("tape.original", "tape.portable", "tape.deck", "cd.clear", "cd.portable"),
+            Visualizer.entries.filter { it.cassette || it.disc }.map { it.key })
+    }
+
+    @Test fun platterMotionAndArmFollowTheSameGeometryAsApple() {
+        val lp = RecordSpeed.restore("missing")
+        assertEquals(44, RecordSpeed.choices.size)
+        assertEquals(10.0, lp.advance(350.0, 0.1), 1e-8)
+        assertEquals(7.0, RecordSpeed.restore("off").advance(7.0, 1.0), 1e-8)
+        assertEquals(108.0, RecordSpeed.restore("ludicrous").advance(0.0, 0.1), 1e-8)
+        for (step in 0..100) {
+            val progress = step / 100.0
+            val angle = Math.toRadians(RecordSpeed.armAngle(progress))
+            val x = 452 - 571 * kotlin.math.sin(angle)
+            val y = 571 * kotlin.math.cos(angle) - 349
+            assertEquals(349 - 169 * progress, kotlin.math.hypot(x, y), 1e-6)
+        }
+        assertEquals(RecordSpeed.armAngle(0.0), RecordSpeed.armAngle(Double.NaN), 1e-8)
+    }
+
+    @Test fun allDisplaysFollowRealValuesAndStayInsideTheCover() {
+        assertEquals(Visualizer.None, Visualizer.restore("future"))
+        for (mode in Visualizer.entries) {
+            assertEquals(mode, Visualizer.restore(mode.key))
+            val trace = VisualTrace(mode)
+            val count = if (mode.bands) 8 else 2
+            assertTrue(trace.paths().isEmpty())
+            repeat(50) { trace.sample(DoubleArray(count)) }
+            if (mode == Visualizer.None || mode.turntable || mode.cassette || mode.disc) {
+                assertEquals(0, trace.size)
+                assertTrue(trace.paths().isEmpty())
+                continue
+            }
+            val silent = trace.paths()
+            assertEquals(48, trace.size)
+            repeat(50) { trace.sample(DoubleArray(count) { 1.0 }) }
+            assertNotEquals(silent, trace.paths())
+            for (line in trace.paths()) {
+                assertTrue(line.alpha in 0.0..1.0 && line.fill in 0.0..1.0 && line.width > 0)
+                assertTrue(line.points.size > 1)
+                for (point in line.points) assertTrue(point.x in 0.0..1000.0 && point.y in 0.0..1000.0)
+            }
+            for (bad in listOf(null, doubleArrayOf(), DoubleArray(count) { Double.NaN }, DoubleArray(count) { 1.1 })) {
+                trace.sample(DoubleArray(count))
+                trace.sample(bad)
+                assertTrue(trace.paths().isEmpty())
+            }
+        }
+    }
+
+    @Test fun stereoUsesDecibelsAndBandsKeepTheirOwnScale() {
+        val trace = VisualTrace(Visualizer.Stereo)
+        trace.sample(doubleArrayOf(0.001, 0.1))
+        assertEquals(160.0, trace.paths()[1].points.last().x, 0.001)
+        assertEquals(640.0, trace.paths()[3].points.last().x, 0.001)
+        trace.sample(doubleArrayOf(1.0, 0.1))
+        assertEquals(520.0, trace.paths(0.5)[1].points.last().x, 0.001)
+        val bands = VisualTrace(Visualizer.Mirror)
+        bands.sample(DoubleArray(8) { if (it == 0) 1.0 else 0.0 })
+        assertEquals(111.0, bands.paths()[1].points.last().y, 0.001)
+        assertEquals(505.0, bands.paths().last().points.last().y, 0.001)
+    }
+
+    @Test fun trailsUseOnlyTheCurrentWindow() {
+        val trace = VisualTrace(Visualizer.Aurora)
+        repeat(14) { trace.sample(DoubleArray(8) { 0.5 }) }
+        assertEquals(11, trace.paths().size)
+        trace.sample(null)
+        trace.sample(DoubleArray(8))
+        assertEquals(1, trace.paths().size)
+    }
+}

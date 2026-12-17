@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">OtoHari Beta</string>
+    <bool name="dn_updates_supported">false</bool>
+</resources>

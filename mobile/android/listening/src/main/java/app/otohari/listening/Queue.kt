@@ -1,0 +1,583 @@
+package app.otohari.listening
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.media3.common.Player
+import app.otohari.core.InterfaceLabel
+import app.otohari.core.QueueHit
+import app.otohari.core.UpcomingOrder
+import app.otohari.core.upcomingPositions
+import app.otohari.core.UpcomingEdit
+import app.otohari.core.OfflineQueueReview
+import app.otohari.core.QueueSnapshot
+import app.otohari.core.Track
+import app.otohari.playback.LibraryPlayer
+import kotlinx.coroutines.launch
+
+@Composable
+internal fun QueueCover(library: LibraryPlayer, song: Track?, size: Int) {
+    val album = song?.artworkId
+    // Rows are keyed by queue position, which can be reassigned by a move or shuffle.
+    var cover by remember(library, album) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    LaunchedEffect(library, album) { cover = song?.let { library.queueThumbnail(it) } }
+    Box(Modifier.size(size.dp).clip(RoundedCornerShape(6.dp)).background(panel),
+        contentAlignment = Alignment.Center) {
+        val image = cover
+        if (image == null) Icon(painterResource(R.drawable.oh_eighth_note), null, Modifier.size(18.dp), tint = muted)
+        else Image(image.asImageBitmap(), null, Modifier.fillMaxSize().testTag("queue-cover"), contentScale = ContentScale.Crop)
+    }
+}
+
+@Composable
+private fun QueueHeading(group: UpcomingOrder.Group?) {
+    val language = LocalLanguage.current.active
+    when (group) {
+        UpcomingOrder.Group.Picks -> Text(language[InterfaceLabel.UpNext], color = lime)
+        UpcomingOrder.Group.Original -> Text(language[InterfaceLabel.ContinueQueue], color = muted)
+        null -> Unit
+    }
+}
+
+/** A scrollable layout tile. The separate Up next tile follows repeat and sleep rules. */
+@Composable
+internal fun EmbeddedQueue(library: LibraryPlayer, songs: List<Track>, current: Int, television: Boolean, open: () -> Unit) {
+    val language = LocalLanguage.current.active
+    val order by library.upcoming.collectAsState()
+    val start by library.windowStart.collectAsState()
+    val paged by library.hasMoreSongs.collectAsState()
+    val live by library.listeningAlong.collectAsState()
+    val generation = library.queueID
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val iconOnly = maxWidth < 120.dp
+        val showArt = maxWidth >= 220.dp
+        val headerOnly = live != null || maxHeight < 100.dp || iconOnly
+        val showCount = maxWidth >= 220.dp && current in songs.indices && live == null
+        var focused by remember { mutableStateOf(false) }
+        Column(Modifier.fillMaxSize()) {
+            Button(onClick = open, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).onFocusChanged { focused = it.isFocused },
+                colors = ButtonDefaults.buttonColors(if (focused) lime else panel, if (focused) ink else lime),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
+                Icon(painterResource(R.drawable.oh_list_music), if (iconOnly) language[InterfaceLabel.PlayQueue] else null,
+                    Modifier.size(20.dp))
+                if (!iconOnly) {
+                    Text(language[InterfaceLabel.PlayQueue], Modifier.weight(1f).padding(horizontal = 8.dp),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (showCount) {
+                        Text("${start + current + 1} / ${start + songs.size}" + if (paged) "+" else "", fontSize = 13.sp)
+                    }
+                }
+            }
+            if (headerOnly || current !in songs.indices) return@Column
+            // Anchor on open or replacement only. Advances shouldn't steal the remote's focus.
+            key(generation) {
+                val scroll = rememberLazyListState(initialFirstVisibleItemIndex = current)
+                // Keep the last song legible when the list reaches its end.
+                val fade = if (!scroll.canScrollForward) Modifier else Modifier
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .drawWithCache {
+                        val edge = minOf(size.height * .18f, 24.dp.toPx())
+                        val mask = Brush.verticalGradient(listOf(Color.Black, Color.Transparent),
+                            startY = size.height - edge, endY = size.height)
+                        onDrawWithContent {
+                            drawContent()
+                            drawRect(mask, blendMode = BlendMode.DstIn)
+                        }
+                    }
+                LazyColumn(Modifier.fillMaxWidth().weight(1f).then(fade), state = scroll) {
+                    itemsIndexed(songs, key = { position, _ -> start + position }) { position, song ->
+                        val active = position == current
+                        val destination = QueueHit(position, song.id, start)
+                        QueueHeading(order.heading(position, current))
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.widthIn(min = 30.dp), contentAlignment = Alignment.Center) {
+                                if (active) Icon(painterResource(R.drawable.oh_audio_lines),
+                                    language[InterfaceLabel.NowPlaying], Modifier.size(18.dp), tint = lime)
+                                else Text((start + position + 1).toString(), color = muted, fontSize = 13.sp)
+                            }
+                            MusicRow(song.title, song.artist, active, compact = !television, queueRow = true,
+                                leading = if (showArt) ({ QueueCover(library, song, if (television) 48 else 34) }) else null) {
+                                if (generation == library.queueID && library.listeningAlong.value == null &&
+                                    destination.matches(library.queue, library.windowStart.value)) library.jump(position)
+                            }
+                        }
+                        HorizontalDivider(color = muted.copy(alpha = .2f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun QueueRefill(library: LibraryPlayer, status: LibraryPlayer.Refill) {
+    val language = LocalLanguage.current.active
+    when (status) {
+        LibraryPlayer.Refill.Loading -> Text(language[InterfaceLabel.LoadingSongs], color = muted)
+        LibraryPlayer.Refill.Retry -> Key(language[InterfaceLabel.RetryLoadingSongs], click = library::retryRefill)
+    }
+}
+
+@Composable
+internal fun ColumnScope.Queue(library: LibraryPlayer, tracks: List<Track>, index: Int, television: Boolean,
+                               session: app.otohari.core.DroppedNeedle.Session, expired: () -> Unit, savePlaylist: (List<Track>) -> Unit, more: (Track) -> Unit) {
+    Queue(library, tracks, index, television, session, expired, savePlaylist, back = null, more = more)
+}
+
+@Composable
+internal fun ColumnScope.Queue(library: LibraryPlayer, tracks: List<Track>, index: Int, television: Boolean,
+                               session: app.otohari.core.DroppedNeedle.Session, expired: () -> Unit, savePlaylist: (List<Track>) -> Unit,
+                               back: (() -> Unit)?, backLabel: String = "Now Playing", headerModifier: Modifier = Modifier,
+                               jamLayout: app.otohari.core.HomeLayout? = null,
+                               more: (Track) -> Unit) {
+    val live by library.listeningAlong.collectAsState()
+    val saved by library.savedQueues.collectAsState()
+    val name by library.queueName.collectAsState()
+    val previous by library.previousTitle.collectAsState(initial = null)
+    val order by library.upcoming.collectAsState()
+    var finding by remember(library.queueID, live != null) { mutableStateOf(false) }
+    var options by remember { mutableStateOf(false) }
+    var showJam by remember(session) { mutableStateOf(false) }
+    // Joining changes the queue and removes its options. Keep the Jam dialog alive until dismissed.
+    if (showJam) JamPanel(session, library, expired, null, jamLayout ?: app.otohari.core.HomeLayout.restore()) { showJam = false }
+    var offline by remember(library) { mutableStateOf<OfflineQueueReview?>(null) }
+    var confirming by remember(library) { mutableStateOf(false) }
+    var changed by remember(library) { mutableStateOf(false) }
+    var restored by remember { mutableIntStateOf(0) }
+    var showSaved by remember { mutableStateOf(false) }
+    if (showSaved && saved != null) {
+        SavedQueueList(library, checkNotNull(saved), session, expired, { songs, _ -> savePlaylist(songs) }, television) {
+            showSaved = false
+        }
+        if (television) return
+    }
+    val paged by library.hasMoreSongs.collectAsState()
+    val start by library.windowStart.collectAsState()
+    val list = if (live == null && index in tracks.indices) rememberLazyListState(initialFirstVisibleItemIndex = index) else null
+    val scope = rememberCoroutineScope()
+    val language = LocalLanguage.current.active
+    val positionLabel = language[if (paged) InterfaceLabel.QueuePositionLoaded else InterfaceLabel.QueuePosition]
+        .replace("{n}", (start + index + 1).toString()).replace("{total}", (start + tracks.size).toString()) +
+        (if (start > 0) " · " + language[InterfaceLabel.QueueFrom] + (start + 1) else "")
+    fun openOptions() {
+        offline = library.reviewOfflineQueue()
+        options = true
+    }
+    val savedLabel = language[InterfaceLabel.SavedQueues]
+    val station by library.stationStatus.collectAsState()
+    val wholeQueue = station == null && (tracks.size > 1 || !paged)
+    val canEdit = !television && list != null && (wholeQueue || index < tracks.lastIndex) && order.count == tracks.size
+    // A track can occur more than once. Bind selected positions to this queue window.
+    val selection = if (television || list == null) null else remember(list, library.queueID, tracks, order, start) {
+        InlineSelection(list)
+    }
+    val rows = selection?.let { remember(it) { InlineRows(tracks) } }
+    val selecting = selection?.rows != null
+    var inlineEditing by remember(library.queueID, canEdit) { mutableStateOf(false) }
+    if (!television) BackHandler(inlineEditing && !showSaved && !finding) { inlineEditing = false }
+    Row(headerModifier, verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (television) 6.dp else 0.dp)) {
+        val title = live?.jam?.name ?: name?.name
+        if (television) {
+            Text(title ?: language[InterfaceLabel.Queue], Modifier.weight(1f), color = lime, fontSize = 20.sp,
+                fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (live == null && tracks.isNotEmpty()) Key(language[InterfaceLabel.QueueMenu], click = ::openOptions)
+            if (live == null && saved != null) Key(savedLabel) { showSaved = true }
+        } else {
+            if (back != null) AlbumIcon(backLabel, R.drawable.oh_chevron_down, raised = false) {
+                if (selecting) selection?.close() else back()
+            }
+            Column(Modifier.weight(1f)) {
+                Text(title ?: language[InterfaceLabel.PlayQueue], color = lime, fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                    lineHeight = 22.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (list != null && (title != null || paged || start > 0)) Text(positionLabel, color = muted, style = MaterialTheme.typography.bodySmall)
+            }
+            if (list == null && live == null && saved != null) AlbumIcon(savedLabel, R.drawable.oh_list_video) { showSaved = true }
+            if (canEdit && !selecting) AlbumIcon(if (inlineEditing) "Done editing queue" else "Edit queue",
+                if (inlineEditing) R.drawable.oh_check else R.drawable.oh_pencil, active = inlineEditing) { inlineEditing = !inlineEditing }
+            if (!selecting && live == null && (tracks.isNotEmpty() || !session.offlineOnly)) AlbumIcon(language[InterfaceLabel.QueueMenu], R.drawable.oh_ellipsis_vertical, click = ::openOptions)
+        }
+    }
+
+    if (!session.offlineOnly && (television || live != null)) Row(verticalAlignment = Alignment.CenterVertically) {
+        if (television) JamButton(session, library, expired)
+        else SecondaryButton({ showJam = true }, Modifier.weight(1f)) {
+            Icon(painterResource(R.drawable.oh_users_round), null, Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Jams")
+        }
+        if (live == null) AccountQueueButton(session, library, true, expired, {}, "Shared play queue")
+        else {
+            val stop = if (live?.jam?.host == true) "Stop hosting" else "Stop listening"
+            if (television) Key(stop) { library.stopListeningAlong() }
+            else {
+                Spacer(Modifier.width(8.dp))
+                TextButton({ library.stopListeningAlong() }, Modifier.weight(1f).heightIn(min = 48.dp)) { Text(stop) }
+            }
+        }
+    }
+
+    val jam = live?.jam
+    if (jam != null) {
+        val held by library.jamPaused.collectAsState()
+        if (!television) Spacer(Modifier.height(10.dp))
+        if (jam.host) {
+            if (television) JamHostKeys(library, held) else JamHostTransport(library, held)
+        } else {
+            JamPlaybackAction(if (held) "Rejoin live" else "Pause here", if (held) R.drawable.oh_play else R.drawable.oh_pause) { library.pauseJam(!held) }
+            Text(if (held) "Paused here" else if (jam.playing) "Listening along" else "Host paused", color = muted)
+        }
+        LazyColumn(Modifier.weight(1f)) {
+            itemsIndexed(jam.upcoming, key = { _, song -> song.id }) { index, song ->
+                val label = song.track?.let { it.title + " · " + it.artist } ?: "Unavailable song"
+                val playable = jam.host && !held && index > 0 && song.track != null
+                if (!television) JamTrack(library, song.track, current = index == 0,
+                    click = if (playable) ({ library.playJamSong(jam.id, jam.upcoming.first().id, song.id) }) else null,
+                    directPlay = playable)
+                else RequestRow(!playable) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        QueueCover(library, song.track, if (television) 52 else 44)
+                        if (playable) Key(label) {
+                            library.playJamSong(jam.id, jam.upcoming.first().id, song.id)
+                        } else Text(label, color = if (index == 0) lime else MaterialTheme.colorScheme.onSurface)
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    val refill by library.queueRefill.collectAsState()
+    val origin = library.queueID
+    if (!finding) refill?.let { QueueRefill(library, it) }
+    if (options) AlertDialog(onDismissRequest = { options = false },
+        title = { Text(language[InterfaceLabel.QueueOptions]) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (list != null) {
+                    if (!television && live == null) {
+                        if (saved != null) MenuAction(false, R.drawable.oh_list_video, savedLabel) {
+                            options = false
+                            showSaved = true
+                        }
+                        if (selection != null && rows != null) MenuAction(false, R.drawable.oh_list_checks, "Select tracks") {
+                            options = false
+                            selection.activate(rows)
+                        }
+                        if (order.canToggle(index)) MenuAction(false, R.drawable.oh_shuffle,
+                            language[if (order.shuffled) InterfaceLabel.RestoreOrder else InterfaceLabel.ShuffleUpcoming],
+                            active = order.shuffled) {
+                            options = false
+                            library.toggleShuffle()
+                        }
+                    }
+                    MenuAction(television, R.drawable.oh_search, language[InterfaceLabel.FindInQueue]) { options = false; finding = true }
+                    if (!television) MenuAction(false, R.drawable.oh_list_music, language[InterfaceLabel.QueueJump]) {
+                        options = false
+                        scope.launch { list.scrollToItem(index) }
+                    }
+                }
+                if (!session.offlineOnly && !television) {
+                    MenuAction(false, R.drawable.oh_users_round, "Jams") { options = false; showJam = true }
+                    AccountQueueButton(session, library, true, expired, { options = false }, "Shared play queue")
+                }
+                if (!session.offlineOnly && tracks.isNotEmpty()) {
+                    if (paged && refill == null) MenuAction(television, R.drawable.oh_plus, language[InterfaceLabel.LoadMoreSongs]) {
+                        options = false
+                        library.loadMoreSongs(origin)
+                    }
+                    MenuAction(television, R.drawable.oh_list_video, if (paged || start > 0) "Add loaded songs to playlist" else "Add to playlist") { options = false; savePlaylist(tracks) }
+                }
+                if (offline != null) MenuAction(television, R.drawable.oh_download, "Keep downloaded tracks") { options = false; confirming = true }
+                previous?.let { title ->
+                    MenuAction(television, R.drawable.oh_list_music, "Restore previous queue") {
+                        options = false
+                        library.restorePrevious()
+                        restored++
+                    }
+                    Text(title, maxLines = 1, color = muted)
+                }
+            }
+        }, confirmButton = { Key(if (television) "Close" else "Close queue options") { options = false } })
+
+    if (confirming) offline?.let { review ->
+        val result = review.result
+        val resume = result.tracks[result.index]
+        fun dismiss() { confirming = false; offline = null }
+        AlertDialog(onDismissRequest = ::dismiss,
+            title = { Text("Keep " + result.tracks.size + " of " + review.total + " tracks?") },
+            text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("Queue will pause on " + resume.title + " · " + clockText(result.offsetMs), maxLines = 3)
+                Text("You can restore the full queue from Options. This replaces the previous undo.")
+            } },
+            confirmButton = { Key("Keep downloads") {
+                if (library.keepDownloads(review)) restored++ else changed = true
+                dismiss()
+            } },
+            dismissButton = { Key("Cancel") { dismiss() } })
+    }
+    if (changed) AlertDialog(onDismissRequest = { changed = false },
+        title = { Text("Queue or downloads changed") },
+        text = { Text("Open Options again to review the latest tracks.") },
+        confirmButton = { Key("Close") { changed = false } })
+
+    val autoplay by library.preferences.autoplay.collectAsState()
+    val status by library.radioStatus.collectAsState()
+    val token by library.occurrence.collectAsState()
+    val repeat = repeatMode(library.player)
+    val message = when {
+        autoplay && session.offlineOnly -> language[InterfaceLabel.AutoplayOffline]
+        autoplay && repeat != Player.REPEAT_MODE_OFF -> language[InterfaceLabel.AutoplayRepeat]
+        else -> status?.let { language[it.message] }
+    }
+    val canRetry = status?.canRetry == true && library.canAutoplayNext
+    val retryFocus = remember { FocusRequester() }
+    val findFocus = remember { FocusRequester() }
+    if (station != null && tracks.size > QueueSnapshot.STATION_LIMIT) Text(
+        if (tracks.size - index > QueueSnapshot.STATION_LIMIT) "Stations with over 5,000 tracks left won’t resume automatically."
+        else "Earlier station history will be trimmed on restart.", color = muted)
+    else if (tracks.size > QueueSnapshot.RESTORE_LIMIT)
+        Text("Queues over 10,000 tracks won’t resume automatically.", color = muted)
+    if (station != null) StationControls(library)
+    else if (television) Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(language[InterfaceLabel.Autoplay])
+            Text(message ?: language[InterfaceLabel.AutoplayHint], color = muted)
+        }
+        if (canRetry) {
+            Box(Modifier.padding(end = 12.dp).focusRequester(retryFocus).focusProperties { down = findFocus }) {
+                Key(language[InterfaceLabel.RetryAutoplay]) {
+                    // Retry disappears while loading. Return focus before removing it.
+                    findFocus.requestFocus()
+                    library.retryAutoplay(origin, token)
+                }
+            }
+        }
+        ListeningSwitch(checked = autoplay, onCheckedChange = library::setAutoplay)
+    } else {
+        AutoplaySetting(library, message)
+        if (canRetry) Key(language[InterfaceLabel.RetryAutoplay]) { library.retryAutoplay(origin, token) }
+    }
+    if (list == null) {
+        Text(language[InterfaceLabel.EmptyQueueHint], color = muted)
+        return
+    }
+    var target by remember(start) { mutableStateOf<Int?>(null) }
+    val requester = remember { FocusRequester() }
+    fun jumpTo(position: Int) {
+        scope.launch {
+            list.scrollToItem(position)
+            if (television) target = position
+        }
+    }
+    if (finding) QueueFinder(tracks, index, windowStart = start, television = television, hasMore = paged, refill = refill,
+        loadMore = if (session.offlineOnly) null else ({
+            if (origin == library.queueID) {
+                if (refill == LibraryPlayer.Refill.Retry) library.retryRefill() else library.loadMoreSongs(origin)
+            }
+        }), close = { finding = false }) { hit ->
+        if (origin == library.queueID && hit.matches(library.queue, library.windowStart.value)) {
+            finding = false
+            jumpTo(hit.position)
+        }
+    }
+    val returningToPlayer = LocalPlayerOrigin.current != null
+    LaunchedEffect(restored) {
+        val current = library.player.currentMediaItemIndex
+        if (current in tracks.indices && (television || restored > 0)) {
+            // Keep the song visible without taking focus back from the player.
+            if (returningToPlayer) list.scrollToItem(current) else jumpTo(current)
+        }
+    }
+    var editing by remember { mutableStateOf<UpcomingEdit?>(null) }
+    if (television) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(positionLabel, Modifier.weight(1f), color = lime)
+        Box(Modifier.focusRequester(findFocus).focusProperties { if (canRetry) up = retryFocus }) {
+            Key(language[InterfaceLabel.QueueFind]) { finding = true }
+        }
+        ShuffleButton(library, index)
+        Key(language[InterfaceLabel.QueueJump]) { jumpTo(index) }
+    }
+    var exact by remember(token, order, tracks, start) { mutableStateOf<UpcomingEdit?>(null) }
+    fun targetAt(position: Int) = UpcomingEdit.open(position, index, token, tracks, order, wholeQueue)
+    val moves = if (!television && station == null && tracks.size > 1 && order.count == tracks.size)
+        remember(list, token, index, tracks, order, start) {
+            RowMoves(list, 0, tracks.indices) { from, to ->
+                val edit = targetAt(from)
+                if (edit != null && start == library.windowStart.value && library.stationStatus.value == null)
+                    library.editQueue(edit, to)
+            }
+        } else null
+    exact?.let { edit ->
+        MoveEditor(edit.song.title, "Loaded queue", edit.moves.shifted(start), edit::entry, { exact = null }) { to ->
+            exact = null
+            if (moves != null && start == library.windowStart.value && library.stationStatus.value == null &&
+                library.editQueue(edit, to)) {
+                jumpTo(to)
+            }
+        }
+        return
+    }
+    SelectionViewport(selection) {
+        val dock = if (selecting) 0.dp else LocalDockInset.current
+        LazyColumn(Modifier.weight(1f).then(moves?.surface() ?: Modifier), state = list, contentPadding = PaddingValues(bottom = 16.dp + dock)) {
+            itemsIndexed(tracks, key = { position, _ -> start + position }) { position, track ->
+                QueueHeading(order.heading(position, index))
+                val marker = moves?.marker(position) ?: Modifier
+                val accent = lime
+                val row = if (television || position != index) marker else marker.drawBehind {
+                    drawRect(accent.copy(alpha = .14f))
+                    drawRect(accent, size = Size(3.dp.toPx(), size.height))
+                }
+                SelectionCell(rows, position) { hold ->
+                    Row(row, verticalAlignment = Alignment.CenterVertically) {
+                        if (television) Text(if (position == index) "♫" else (start + position + 1).toString(),
+                            Modifier.widthIn(min = 28.dp).padding(end = 6.dp), color = if (position == index) lime else muted)
+                        else Box(Modifier.widthIn(min = 34.dp), contentAlignment = Alignment.Center) {
+                            if (position == index) Icon(painterResource(R.drawable.oh_audio_lines), "Now playing",
+                                Modifier.size(18.dp), tint = lime)
+                            else Text((start + position + 1).toString(), color = lettering)
+                        }
+                        val focus = if (target == position) Modifier.focusRequester(requester) else Modifier
+                        val editable = wholeQueue || position > index
+                        val edit = { editing = targetAt(position) }
+                        MusicRow(track.title, track.artist, position == index, focus,
+                            hold = if (television) null else hold, queueRow = !television,
+                            leading = { QueueCover(library, track, if (television) 52 else if (inlineEditing) 36 else 44) }
+                        ) { library.jump(position) }
+                        if (target == position) LaunchedEffect(position) {
+                            withFrameNanos { }
+                            requester.requestFocus()
+                            target = null
+                        }
+                        if (television) {
+                            if (editable) Key("Edit", click = edit) else Key("More") { more(track) }
+                        } else if (selecting) {
+                            Spacer(Modifier.width(48.dp))
+                        } else {
+                            val entry = if (inlineEditing && editable) targetAt(position) else null
+                            if (entry != null) {
+                                IconButton(onClick = { if (start == library.windowStart.value) library.editQueue(entry, null) },
+                                    modifier = Modifier.semantics { contentDescription = "Remove from queue · " + track.title }) {
+                                    val color = MaterialTheme.colorScheme.error
+                                    Canvas(Modifier.size(18.dp)) {
+                                        drawLine(color, Offset(2.dp.toPx(), center.y), Offset(size.width - 2.dp.toPx(), center.y),
+                                            2.dp.toPx(), StrokeCap.Round)
+                                    }
+                                }
+                            }
+                            AlbumIcon("More actions for " + track.title, R.drawable.oh_ellipsis_vertical, raised = false) {
+                                if (editable) edit() else more(track)
+                            }
+                            moves?.Grip(position, track.title, R.drawable.oh_menu) { exact = targetAt(position) }
+                        }
+                    }
+                }
+                if (!television) HorizontalDivider(color = muted.copy(alpha = .35f))
+            }
+        }
+    }
+    if (selection != null && selecting) {
+        Column(Modifier.padding(bottom = LocalDockInset.current)) {
+            SelectionBar(selection, session, jamLayout ?: app.otohari.core.HomeLayout.restore(), library, expired, playlist = savePlaylist)
+        }
+    }
+    editing?.let {
+        QueueEditDialog(library, it, close = { editing = null }, moved = ::jumpTo, more = more, phone = !television)
+    }
+}
+
+@Composable
+internal fun AutoplaySetting(library: LibraryPlayer, subtitle: String?) {
+    val autoplay by library.preferences.autoplay.collectAsState()
+    Surface(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 10.dp), color = panel,
+        shape = RoundedCornerShape(12.dp)) {
+        Row(Modifier.toggleable(autoplay, role = Role.Switch, onValueChange = library::setAutoplay)
+            .heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = if (subtitle != null) 10.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                Text(LocalLanguage.current.active[InterfaceLabel.QueueAutoplay], color = lettering)
+                subtitle?.let { Text(it, color = muted, style = MaterialTheme.typography.bodySmall) }
+            }
+            ListeningSwitch(checked = autoplay, onCheckedChange = null)
+        }
+    }
+}
+
+@Composable
+internal fun QueueEditDialog(library: LibraryPlayer, edit: UpcomingEdit, close: () -> Unit,
+                             moved: (Int) -> Unit = {}, more: ((Track) -> Unit)? = null, phone: Boolean = false) {
+    val token by library.occurrence.collectAsState()
+    val order by library.upcoming.collectAsState()
+    val start by library.windowStart.collectAsState()
+    // A position typed before a page rollover must never target another occurrence.
+    val openedAt = remember(edit) { start }
+    fun current() = openedAt == library.windowStart.value &&
+        edit.matches(library.player.currentMediaItemIndex, library.occurrence.value, library.queue, library.upcoming.value) &&
+        (more != null || library.stationStatus.value == null && edit.position in upcomingPositions(
+            library.player.currentMediaItemIndex, library.queue.size, library.player.repeatMode, library.sleep.remainingTracks.value))
+    LaunchedEffect(edit, token, order, start) { if (!current()) close() }
+    fun move(to: Int, prioritize: Boolean = false) {
+        if (current() && library.editQueue(edit, to, prioritize)) moved(to)
+        close()
+    }
+    var positioning by remember(edit) { mutableStateOf(false) }
+    if (positioning) {
+        MoveDialog(edit.song.title, "Loaded queue", edit.moves.shifted(start), edit::entry, close) { move(it) }
+        return
+    }
+    AlertDialog(onDismissRequest = close, title = { Text(edit.song.title, maxLines = 1) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                edit.playNext?.let { MenuAction(!phone, R.drawable.oh_skip_forward, "Play next") { move(it, true) } }
+                edit.afterPicks?.let { MenuAction(!phone, R.drawable.oh_list_start, "Add to Up Next") { move(it, true) } }
+                edit.up?.let { MenuAction(!phone, R.drawable.oh_list_start, "Move up") { move(it) } }
+                edit.down?.let { MenuAction(!phone, R.drawable.oh_chevron_down, "Move down") { move(it) } }
+                if (edit.moves.first < edit.moves.last) MenuAction(!phone, R.drawable.oh_arrow_down_up, "Move to position…") { positioning = true }
+                if (more != null) MenuAction(!phone, R.drawable.oh_eighth_note, "Song details") { close(); more(edit.song) }
+                TextButton(onClick = {
+                    if (current() && library.editQueue(edit, null) && library.queue.isNotEmpty())
+                        moved(minOf(edit.position, library.queue.lastIndex))
+                    close()
+                }) { Text("Remove from queue", color = MaterialTheme.colorScheme.error) }
+            }
+        }, confirmButton = { Key("Cancel", click = close) })
+}

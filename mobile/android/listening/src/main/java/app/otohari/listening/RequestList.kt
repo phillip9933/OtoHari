@@ -1,0 +1,506 @@
+package app.otohari.listening
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import app.otohari.playback.LibraryPlayer
+import java.text.DateFormat
+import java.util.Date
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import app.otohari.core.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+
+internal class Decision(val label: String, val effect: String, val send: suspend () -> Unit)
+
+@Composable
+internal fun ColumnScope.RequestList(account: DroppedNeedle.Session, player: app.otohari.playback.LibraryPlayer, television: Boolean, foreground: Boolean,
+                                     expired: () -> Unit, close: () -> Unit) {
+    var lane by remember { mutableStateOf(RequestLane.Mine) }
+    var page by remember { mutableIntStateOf(1) }
+    var refresh by remember { mutableIntStateOf(0) }
+    var entry by remember { mutableStateOf<RequestEntry?>(null) }
+    var decision by remember { mutableStateOf<Decision?>(null) }
+    var writing by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    var playlists by remember { mutableStateOf(false) }
+    var wanted by remember { mutableStateOf(false) }
+    var downloads by remember { mutableStateOf(false) }
+    var historyPage by remember { mutableIntStateOf(1) }
+    var filter by remember { mutableStateOf(RequestHistoryFilter()) }
+    var expanded by remember { mutableStateOf(false) }
+    if (downloads) {
+        ServerDownloadList(account, player, television, foreground, expired) { downloads = false; refresh++ }
+        return
+    }
+    fun submit(send: suspend () -> Unit) {
+        if (writing) return
+        writing = true
+        decision = null
+        scope.launch {
+            try {
+                send()
+                message = "Request updated."
+            } catch (e: CancellationException) { throw e }
+            catch (_: SessionExpired) { expired() }
+            catch (_: RequestChanged) { message = "The request changed. Check the latest status before trying again." }
+            catch (_: Exception) { message = "Couldn’t confirm the change. Check DroppedNeedle before trying again." }
+            finally {
+                entry = null
+                refresh++
+                writing = false
+            }
+        }
+    }
+    if (writing) {
+        BackHandler {}
+        Text("Updating request…")
+        LinearProgressIndicator(Modifier.fillMaxWidth())
+        return
+    }
+    decision?.let { action ->
+        AlertDialog(onDismissRequest = { decision = null }, title = { Text(action.label) }, text = { Text(action.effect) },
+            confirmButton = { Key(action.label) { submit(action.send) } },
+            dismissButton = { Key("Back") { decision = null } })
+    }
+    if (playlists) {
+        PlaylistApprovals(account, expired, message, { decision = it }) { playlists = false; refresh++; message = "" }
+        return
+    }
+    if (wanted) {
+        WantedScreen(account, player, television, foreground && decision == null, expired, message,
+            { decision = it }, { wanted = false; message = ""; refresh++ })
+        return
+    }
+    key(lane, page, refresh) {
+        val scroll = rememberLazyListState()
+        var result by remember { mutableStateOf<RequestActivity?>(null) }
+        var failed by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+            try {
+                val response = account.requestActivity(lane, page)
+                ensureActive()
+                result = response
+            } catch (e: CancellationException) { throw e }
+            catch (_: SessionExpired) { ensureActive(); expired() }
+            catch (_: Exception) { failed = true }
+        }
+        val inlineHistory = !television && lane == RequestLane.Mine
+        var history by remember(historyPage, filter) { mutableStateOf<RequestActivity?>(null) }
+        var historyFailed by remember(historyPage, filter) { mutableStateOf(false) }
+        if (inlineHistory) LaunchedEffect(historyPage, filter) {
+            try {
+                val response = account.requestActivity(RequestLane.History, historyPage, filter)
+                ensureActive()
+                history = response
+            } catch (e: CancellationException) { throw e }
+            catch (_: SessionExpired) { ensureActive(); expired() }
+            catch (_: Exception) { ensureActive(); historyFailed = true }
+        }
+        fun confirm(row: RequestEntry, action: RequestAction) {
+            val handle = row.request ?: return
+            decision = Decision(action.label, row.title + "\n" + row.detail + "\n\n" + action.effect) {
+                account.changeRequest(handle, action)
+            }
+        }
+        val reviewing = entry
+        if (reviewing != null) {
+            ReviewMatches(account, reviewing.title, { account.releaseReview(requireNotNull(reviewing.request)) },
+                television, expired, { entry = null }, { decision = it }, ::submit)
+        } else {
+            BackHandler(onBack = close)
+            val activity = result
+            val lanes = RequestLane.entries.filter { it == RequestLane.Mine || it == RequestLane.History || activity?.admin == true || it == lane }
+            fun select(section: RequestLane) {
+                lane = section
+                page = 1
+                message = ""
+            }
+            fun showDownloads() { downloads = true; message = "" }
+            fun reload() { refresh++; message = "" }
+            if (television) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    EntryKey("Back", television, click = close)
+                    Text("Requests", Modifier.weight(1f), color = lime)
+                    Key("Refresh", click = ::reload)
+                }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item { Key("DN downloads", click = ::showDownloads) }
+                    item { Key("Wanted") { wanted = true; message = "" } }
+                    items(lanes) { section -> Key(section.label, lane == section) { select(section) } }
+                }
+                if (lane == RequestLane.Approvals) Key("Playlist approvals") { playlists = true; message = "" }
+            } else PhoneRequestHeader(false, close, ::showDownloads)
+            if (message.isNotEmpty()) Text(message, color = muted)
+            if (failed) {
+                Text("Couldn’t load requests. Check your connection, access or server version.", color = muted)
+                if (page > 1) Key("First page") { page = 1 }
+            } else if (activity == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (!television || activity != null) {
+                val empty = if (lane == RequestLane.Approvals) "No individual approvals." else "No requests here."
+                if (television && activity?.items?.isEmpty() == true) Text(empty, color = muted)
+                BrowseViewport(!television, activity == null && !failed && refresh > 0, ::reload) {
+                    LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = PaddingValues(
+                        top = if (television) 14.dp else 0.dp,
+                        bottom = if (activity != null && activity.pages > 1) 14.dp else 14.dp + LocalDockInset.current)) {
+                        if (!television) {
+                            item { RequestLink("Wanted watches", R.drawable.oh_eye) { wanted = true; message = "" } }
+                            if (lane == RequestLane.Approvals) item {
+                                RequestLink("Playlist approvals", R.drawable.oh_list_music) { playlists = true; message = "" }
+                            }
+                            item {
+                                Row(Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 38.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(if (lane == RequestLane.Mine) "Active" else lane.label,
+                                        Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold, color = lime)
+                                    if (activity?.pages == 1) Text(activity.items.size.toString(), Modifier.padding(end = 6.dp),
+                                        style = MaterialTheme.typography.labelLarge, color = muted)
+                                    if (!inlineHistory || activity?.admin == true) Box {
+                                        var options by remember { mutableStateOf(false) }
+                                        IconButton(onClick = { options = true }) {
+                                            Icon(painterResource(R.drawable.oh_sliders_horizontal), "Request views", tint = muted)
+                                        }
+                                        ListeningMenu(options, onDismissRequest = { options = false }) {
+                                            for (section in lanes) DropdownMenuItem(text = { Text(section.label) }, onClick = {
+                                                options = false
+                                                select(section)
+                                            })
+                                        }
+                                    }
+                                }
+                            }
+                            if (activity?.items?.isEmpty() == true) item { Text(empty, color = muted) }
+                        }
+                        items(activity?.items.orEmpty()) { row ->
+                            val handle = row.request
+                            val passive = handle == null || (!handle.canReview && handle.actions.isEmpty())
+                            if (!television) PhoneRequestRow(account, player, expired, row, lane == RequestLane.History,
+                                { entry = row }) { confirm(row, it) }
+                            else RequestRow(passive) {
+                                Text(row.title, style = MaterialTheme.typography.titleMedium)
+                                if (row.detail.isNotEmpty()) Text(row.detail, color = muted)
+                                if (row.requester.isNotBlank()) Text("Requested by " + row.requester, color = muted)
+                                Text(row.status + (row.progress?.let { " · $it%" } ?: ""), color = lime)
+                                row.progress?.let { LinearProgressIndicator(progress = { it / 100f }, modifier = Modifier.fillMaxWidth()) }
+                                if (handle != null && !passive) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    if (handle.canReview) Key("Review") { entry = row }
+                                    handle.actions.forEach { action -> Key(action.label) { confirm(row, action) } }
+                                }
+                            }
+                            HorizontalDivider()
+                        }
+                        if (inlineHistory) {
+                            val past = history
+                            item(key = "history") {
+                                Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text("History", Modifier.weight(1f).semantics { heading() }, color = lime,
+                                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    (past?.total ?: past?.items?.size?.takeIf { past.pages == 1 })?.let {
+                                        Text(it.toString(), Modifier.padding(end = 6.dp), style = MaterialTheme.typography.labelLarge, color = muted)
+                                    }
+                                }
+                                RequestFilters(filter, past?.admin == true || activity?.admin == true, expanded,
+                                    { expanded = !expanded }) { filter = it; historyPage = 1 }
+                                when {
+                                    historyFailed -> {
+                                        Text("Couldn’t load request history.", color = muted)
+                                        if (historyPage > 1) Key("First page") { historyPage = 1 }
+                                        else TextButton(onClick = ::reload) { Text("Retry history") }
+                                    }
+                                    past == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                                    past.items.isEmpty() -> Text(if (filter.status == RequestHistoryStatus.Any)
+                                        "No request history yet." else "No requests match this status.", Modifier.padding(vertical = 12.dp), color = muted)
+                                }
+                            }
+                            items(past?.items.orEmpty()) { row ->
+                                PhoneRequestRow(account, player, expired, row, true, { entry = row }) { confirm(row, it) }
+                                HorizontalDivider()
+                            }
+                            if (past != null && past.pages > 1) item {
+                                fun go(number: Int) {
+                                    historyPage = number
+                                    scope.launch { scroll.scrollToItem(2 + (activity?.items?.size ?: 0)) }
+                                }
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween) {
+                                    TextButton({ go(past.page - 1) }, enabled = past.page > 1) { Text("Previous") }
+                                    Text(past.page.toString() + " / " + past.pages)
+                                    TextButton({ go(past.page + 1) }, enabled = past.page < past.pages) { Text("Next") }
+                                }
+                            }
+                        } else if (!television) item {
+                            RequestLink("My active", R.drawable.oh_list_checks) { select(RequestLane.Mine) }
+                        }
+                    }
+                }
+                if (activity != null && activity.pages > 1) Row(Modifier.padding(bottom = LocalDockInset.current),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (page > 1) Key("Previous") { page--; message = "" }
+                    Text("$page / " + activity.pages)
+                    if (page < activity.pages) Key("Next") { page++; message = "" }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PhoneRequestHeader(downloads: Boolean, back: () -> Unit, switchTab: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val corners = RoundedCornerShape((LocalDeviceStyle.current?.corners ?: 12).dp)
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = back) {
+            Icon(painterResource(R.drawable.oh_arrow_left), LocalLanguage.current.active[InterfaceLabel.Back], tint = lettering)
+        }
+        Box(Modifier.weight(1f)) { PageTitle(false, LocalLanguage.current.active[InterfaceLabel.Requests]) }
+    }
+    Row(Modifier.fillMaxWidth().selectableGroup().background(panel, corners)
+        .padding(3.dp)) {
+        for (tab in listOf(false, true)) {
+            val active = tab == downloads
+            Box(Modifier.weight(1f).heightIn(min = 44.dp).clip(corners)
+                .background(if (active) actionFill else Color.Transparent)
+                .selectable(active, role = Role.Tab) { if (!active) switchTab() },
+                contentAlignment = Alignment.Center) {
+                Text(if (tab) LocalLanguage.current.active[InterfaceLabel.Downloads] else "Activity",
+                    color = if (active) actionInk else lettering,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RequestLink(title: String, icon: Int, disclosure: Boolean? = null, open: () -> Unit) {
+    val corners = RoundedCornerShape((LocalDeviceStyle.current?.corners ?: 12).dp)
+    Surface(onClick = open, modifier = Modifier.fillMaxWidth().padding(top = if (disclosure == null) 14.dp else 0.dp), shape = corners, color = panel) {
+        Row(Modifier.heightIn(min = 50.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Icon(painterResource(icon), null, Modifier.size(19.dp), tint = lettering)
+            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = lettering)
+            Icon(painterResource(if (disclosure == null) R.drawable.oh_chevron_right else R.drawable.oh_chevron_down),
+                null, Modifier.size(18.dp).rotate(if (disclosure == true) 180f else 0f), tint = muted)
+        }
+    }
+}
+
+@Composable
+private fun RequestFilters(filter: RequestHistoryFilter, admin: Boolean, expanded: Boolean, toggle: () -> Unit,
+                           change: (RequestHistoryFilter) -> Unit) {
+    RequestLink("Filter and sort history", R.drawable.oh_filter, expanded, toggle)
+    if (expanded) {
+        RequestChoice("History status", filter.status.label,
+            RequestHistoryStatus.entries.filter { admin || it != RequestHistoryStatus.Reimportable }, { it.label }) {
+            change(filter.copy(status = it))
+        }
+        RequestChoice("History order", filter.order.label, RequestHistoryOrder.entries, { it.label }) {
+            change(filter.copy(order = it))
+        }
+    } else if (filter != RequestHistoryFilter()) {
+        Text(listOfNotNull(filter.status.takeIf { it != RequestHistoryStatus.Any }?.label,
+            filter.order.takeIf { it != RequestHistoryOrder.Newest }?.label).joinToString(" · "),
+            Modifier.padding(vertical = 6.dp), color = muted, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+private fun <T> RequestChoice(title: String, selected: String, choices: List<T>, label: (T) -> String, choose: (T) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f), color = muted)
+        Box {
+            TextButton(onClick = { expanded = true }) {
+                Text(selected)
+                Icon(painterResource(R.drawable.oh_chevron_down), null, Modifier.size(16.dp))
+            }
+            ListeningMenu(expanded, onDismissRequest = { expanded = false }) {
+                for (choice in choices) DropdownMenuItem(text = { Text(label(choice)) }, onClick = {
+                    expanded = false
+                    choose(choice)
+                })
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhoneRequestRow(account: DroppedNeedle.Session, player: LibraryPlayer, expired: () -> Unit,
+                            row: RequestEntry, historical: Boolean, review: () -> Unit, act: (RequestAction) -> Unit) {
+    val handle = row.request
+    val actions = handle?.actions.orEmpty()
+    val media = row.media
+    val imported = row.status == "Imported"
+    val tint = if (imported) lime else lettering
+    val sample = remember(media, imported) { if (imported) null else media?.sample() }
+    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        val cover = Modifier.padding(top = 9.dp).size(44.dp).clip(RoundedCornerShape(12.dp))
+        val group = media?.group
+        if (group != null) Cover(account, "", cover, tile = "group:" + group)
+        else Box(cover.background(panel), contentAlignment = Alignment.Center) {
+            Icon(painterResource(R.drawable.oh_disc_3), null, Modifier.size(24.dp), tint = muted)
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(row.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = lettering)
+            val kind = when (media?.kind) {
+                CatalogKind.Album -> "Album"
+                CatalogKind.Track -> "Track"
+                null -> ""
+            }
+            val detail = listOf(row.detail, kind).filter(String::isNotEmpty).joinToString(" · ")
+            if (detail.isNotEmpty()) Text(detail, style = MaterialTheme.typography.bodyMedium, color = muted)
+            if (row.requester.isNotBlank()) Text("Requested by " + row.requester, style = MaterialTheme.typography.bodyMedium, color = muted)
+            Row(Modifier.background(if (imported) lime.copy(alpha = .14f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+                RoundedCornerShape(12.dp)).padding(horizontal = 7.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Icon(painterResource(if (imported) R.drawable.oh_check else R.drawable.oh_clock_arrow_left),
+                    null, Modifier.size(14.dp), tint = tint)
+                Text(row.status + (row.progress?.let { " · $it%" } ?: ""), color = tint, style = MaterialTheme.typography.labelMedium)
+            }
+            row.progress?.let { LinearProgressIndicator(progress = { it / 100f }, modifier = Modifier.fillMaxWidth()) }
+            if (handle?.canReview == true) TextButton(onClick = review) {
+                Icon(painterResource(R.drawable.oh_eye), null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Review")
+            }
+            if (sample != null && !account.offlineOnly && player.downloads?.online != false && player.listeningAlong.collectAsState().value == null) {
+                var showing by remember(sample) { mutableStateOf(false) }
+                IconButton(onClick = {
+                    if (!account.offlineOnly && player.downloads?.online != false && player.listeningAlong.value == null) {
+                        showing = player.preview.open(sample)
+                    }
+                }, modifier = Modifier.size(44.dp).background(panel, RoundedCornerShape(50))
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(50))) {
+                    Icon(painterResource(R.drawable.oh_headphones), LocalLanguage.current.active[InterfaceLabel.PreviewMusic] + " " + sample.title, Modifier.size(18.dp), tint = muted)
+                }
+                if (showing) SampleDialog(sample, player, false, expired) { showing = false }
+            }
+            if (historical && media != null) media.timestamp?.let {
+                val label = if (media.completed) "Finished " else "Requested "
+                Text(label + DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(it * 1000)),
+                    style = MaterialTheme.typography.bodyMedium, color = muted)
+            }
+        }
+        if (actions.isNotEmpty()) {
+            var expanded by remember(row) { mutableStateOf(false) }
+            Box {
+                IconButton(onClick = { expanded = true }) {
+                    Icon(painterResource(R.drawable.oh_ellipsis_vertical), "Actions for " + row.title, tint = muted)
+                }
+                ListeningMenu(expanded, onDismissRequest = { expanded = false }) {
+                    for (action in actions) DropdownMenuItem(text = { Text(action.label) }, leadingIcon = {
+                        val icon = when (action) {
+                            RequestAction.Approve -> R.drawable.oh_check
+                            RequestAction.Retry -> R.drawable.oh_refresh_cw
+                            else -> R.drawable.oh_x
+                        }
+                        Icon(painterResource(icon), null, Modifier.size(18.dp))
+                    }, onClick = { expanded = false; act(action) })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun RequestRow(focusable: Boolean, content: @Composable ColumnScope.() -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().onFocusChanged { focused = it.hasFocus }.focusable(focusable)
+        .background(if (focused) panel else Color.Transparent)
+        .padding(horizontal = 8.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
+}
+
+@Composable
+internal fun ColumnScope.ReviewMatches(account: DroppedNeedle.Session, title: String,
+                                      load: suspend () -> ReleaseReview, television: Boolean,
+                                      expired: () -> Unit, close: () -> Unit, confirm: (Decision) -> Unit,
+                                      submit: (suspend () -> Unit) -> Unit) {
+    var refresh by remember { mutableIntStateOf(0) }
+    var response by remember(refresh) { mutableStateOf<ReleaseReview?>(null) }
+    var failed by remember(refresh) { mutableStateOf(false) }
+    var selected by remember(refresh) { mutableStateOf<ReleaseMatch?>(null) }
+    val scroll = rememberLazyListState()
+    fun back() { if (selected != null) selected = null else close() }
+    BackHandler { back() }
+    LaunchedEffect(refresh) {
+        try {
+            val job = load()
+            ensureActive()
+            response = job
+        } catch (e: CancellationException) { throw e }
+        catch (_: SessionExpired) { ensureActive(); expired() }
+        catch (_: Exception) { failed = true }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Key("Back", click = ::back)
+        Text(title, Modifier.weight(1f), maxLines = 2, color = lime)
+        if (selected == null) Key("Refresh") { refresh++ }
+    }
+    if (failed) { Text("Couldn’t load matches. Refresh requests to check the current status."); return }
+    val job = response
+    if (job == null) { LinearProgressIndicator(Modifier.fillMaxWidth()); return }
+    val pick = selected
+    if (pick != null) {
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = LocalDockInset.current)) {
+            item {
+                RequestRow(television) { MatchInfo(pick) }
+                if (pick.canPick) Key(if (pick.warnings.isEmpty()) "Start download" else "Download anyway") {
+                    submit { account.selectRelease(job, pick, pick.warnings.isNotEmpty()) }
+                } else Text("Check this match in DroppedNeedle before downloading.")
+            }
+            items(pick.files) { file -> RequestRow(television) { Text(file) } }
+        }
+    } else {
+        LazyColumn(Modifier.weight(1f), state = scroll, contentPadding = PaddingValues(bottom = LocalDockInset.current)) {
+            if (job.reason.isNotEmpty()) item { Text(job.reason) }
+            if (job.matches.isEmpty()) item {
+                Text(when (job.status) {
+                    "searching" -> "Search in progress."
+                    "completed" -> "No matches found."
+                    "matched" -> "A download already started."
+                    "failed" -> "The search failed."
+                    else -> "Search closed."
+                })
+            }
+            items(job.matches) { match ->
+                RequestRow(false) {
+                    MatchInfo(match)
+                    Key("View match") { selected = match }
+                }
+                HorizontalDivider()
+            }
+            items(job.choices) { action ->
+                Key(action.label) { confirm(Decision(action.label, title + "\n\n" + action.effect) { account.endSearch(job, action) }) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MatchInfo(match: ReleaseMatch) {
+    Text(match.label, color = lime)
+    Text(match.title, style = MaterialTheme.typography.titleMedium)
+    for (text in listOf(match.source, match.summary, match.note)) if (text.isNotEmpty()) Text(text, color = muted)
+    match.warnings.forEach { Text(it, color = MaterialTheme.colorScheme.error) }
+}

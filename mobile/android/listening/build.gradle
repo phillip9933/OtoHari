@@ -1,0 +1,44 @@
+apply plugin: 'com.android.library'
+apply plugin: 'org.jetbrains.kotlin.android'
+apply plugin: 'org.jetbrains.kotlin.plugin.compose'
+
+android {
+    namespace = 'app.otohari.listening'
+    compileSdk = rootProject.ext.compileSdkVersion
+    defaultConfig { minSdk = 24 }
+    buildFeatures { compose = true }
+    testOptions { unitTests.includeAndroidResources = true }
+    // Reuse the shipping decoder's synthetic samples only on the host test classpath.
+    sourceSets.testDebug.resources.srcDir(rootProject.file('shared/androidTest/assets/offline'))
+    // Only an in-place phone update can access 1.8 storage. Include the real reader
+    // in debug for the package guard and migration tests, even under tvOnly.
+    def upgrade = rootProject.findProject(':phone') != null &&
+        ['otohari.direct', 'otohari.upgrade18'].any { providers.gradleProperty(it).orNull == 'true' }
+    sourceSets.debug.java.srcDir('src/legacy/java')
+    sourceSets.release.java.srcDir(upgrade ? 'src/legacy/java' : 'src/standalone/java')
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_21
+        targetCompatibility JavaVersion.VERSION_21
+    }
+}
+
+dependencies {
+    implementation 'androidx.core:core-ktx:1.17.0'
+    implementation 'androidx.exifinterface:exifinterface:1.4.2'
+    implementation project(':core')
+    implementation project(':home')
+    implementation project(':playback')
+    implementation 'androidx.media3:media3-session:1.8.0'
+    implementation platform('androidx.compose:compose-bom:2025.12.01')
+    implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.compose.foundation:foundation'
+    api 'androidx.activity:activity-compose:1.10.1'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
+    implementation 'com.google.zxing:core:3.5.3'
+    testImplementation 'junit:junit:4.13.2'
+    debugImplementation 'androidx.compose.ui:ui-test-manifest'
+    testDebugImplementation 'androidx.compose.ui:ui-test-junit4'
+    testDebugImplementation 'org.robolectric:robolectric:4.18.1'
+    testDebugImplementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    testImplementation 'org.json:json:20250517'
+}

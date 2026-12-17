@@ -1,0 +1,184 @@
+package app.otohari.core
+
+import kotlinx.coroutines.ensureActive
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.coroutines.coroutineContext
+import kotlin.math.roundToInt
+
+enum class HeldAction(val key: String, val label: String, val effect: String) {
+    Import("import", "Import", "Import despite the failed check. DN still compares existing copies."),
+    Retry("retry", "Retry import", "Try importing the selected files again."),
+    Version("use_this_version", "Use this version", "Replace the library copy with this version, even if its quality is lower. The old copy moves to the recycle bin."),
+    Replace("use_this_file", "Use this file", "Replace the library copy. The old copy moves to the recycle bin."),
+    Recheck("recheck", "Recheck fingerprint", "DN can import files it identifies."),
+    Album("get_from_album", "Get from album", "Request this recording from its album."),
+    Match("match", "Match to album", "Import these files into the chosen album."),
+    Discard("discard", "Discard", "Delete these held copies. Automatic download retries can resume.")
+}
+
+class HeldAlbum internal constructor(val id: String, val label: String)
+
+@ConsistentCopyVisibility
+data class HeldFile internal constructor(
+    val id: Long, val name: String, val title: String, val detail: String, val reason: String,
+    internal val stamp: Long, internal val source: String, internal val task: String, internal val recording: String?,
+    internal val cause: String, internal val actions: Set<String>, internal val disc: Int, internal val number: Int
+) {
+    fun sample(artist: String) = CatalogItem(CatalogKind.Track, title, artist, "Held file", false, heldID = id)
+}
+
+@ConsistentCopyVisibility
+data class HeldEntry internal constructor(
+    val id: Long, val title: String, val artist: String, val origin: String, val expires: Long?,
+    val files: List<HeldFile>, val state: String, internal val stamp: Long, internal val recording: String?,
+    internal val group: String?, val checkAlbum: String?, internal val curator: Boolean
+) {
+    fun editionFiles(ids: Set<Long>) = files.filter { curator && state == "held" && checkAlbum != null &&
+        origin in listOf("download", "upload", "import_folder") && it.id in ids && it.cause == "album_needs_check" }
+
+    val source get() = when (origin) {
+        "download" -> "Download"
+        "upload" -> "Upload"
+        "import_folder" -> "Import folder"
+        else -> "Unknown source"
+    }
+    fun eligible(ids: Set<Long>, action: HeldAction): List<HeldFile> {
+        if (state != "held" || origin !in listOf("download", "upload", "import_folder")) return emptyList()
+        val offered = files.filter { file ->
+            file.id in ids && when (action) {
+                HeldAction.Discard -> true
+                HeldAction.Match -> curator
+                HeldAction.Album -> action.key in file.actions && (file.recording ?: recording) != null
+                else -> action.key in file.actions
+            }
+        }
+        return if (action == HeldAction.Album && offered.size != 1) emptyList() else offered
+    }
+    fun effect(action: HeldAction) = if (action == HeldAction.Discard && origin == "import_folder")
+        "Permanently delete these original files from the import folder." else action.effect
+}
+
+class HeldReview internal constructor(val entries: List<HeldEntry>, internal val task: String?,
+                                      internal val viewer: String, internal val role: String) {
+    val rechecks = if (task != null) emptyList() else entries.filter { entry ->
+        entry.eligible(entry.files.mapTo(hashSetOf()) { it.id }, HeldAction.Recheck).isNotEmpty()
+    }.take(25)
+    val scope get() = if (role == "admin") "All listeners" else "Your files"
+    internal fun matches(other: HeldReview) = viewer == other.viewer && role == other.role && task == other.task
+}
+
+private fun JSONObject.field(key: String) = (opt(key) as? String).orEmpty()
+internal fun JSONObject.heldCount(key: String): Long = when (val value = opt(key)) {
+    is Int -> value.toLong()
+    is Long -> value
+    else -> throw RequestChanged()
+}.also { if (it < 0) throw RequestChanged() }
+
+private fun JSONObject.heldFile(): HeldFile {
+    val name = field("original_name").ifBlank { throw RequestChanged() }
+    val artist = listOf(field("evidence_title"), field("evidence_artist")).filter(String::isNotEmpty).joinToString(" · ")
+    fun duration(key: String, prefix: String) = (opt(key) as? Number)?.toDouble()?.takeIf { it in 0.0..604800.0 }
+        ?.let { prefix + it.roundToInt() + " s" }.orEmpty()
+    val detail = listOf(field("file_format"), duration("duration_seconds", "Length "), duration("expected_duration_seconds", "Expected "),
+        artist, field("reason_detail")).filter(String::isNotEmpty).joinToString(" · ")
+    val reason = listOf(field("reason_text"), field("reason_action")).filter(String::isNotEmpty).joinToString(" ")
+    val keys = getJSONArray("actions")
+    return HeldFile(heldCount("id").also { require(it > 0) }, name, field("track_title").ifEmpty { name }, detail,
+        reason, heldCount("created_at"), field("source"), field("source_task_id"), mbid("recording_mbid"),
+        field("reason"), List(keys.length()) { keys.getString(it) }.toSet(), optInt("disc_number", 1), optInt("track_number", 0))
+}
+
+suspend fun DroppedNeedle.Session.heldReview(task: String? = null): HeldReview {
+    val me = read("me")
+    val viewer = me.field("id")
+    val role = me.field("role")
+    if (viewer.isEmpty() || role !in listOf("admin", "trusted", "user")) throw RequestChanged()
+    val params = buildMap {
+        if (task != null) {
+            require(task.matches(Regex("[A-Za-z0-9_-]{1,256}")))
+            put("task_id", task)
+        }
+        if (role == "admin") put("all", "true")
+    }
+    val rows = read("held", params = params).getJSONArray("entries")
+    val seen = hashSetOf<Long>()
+    val fileIDs = hashSetOf<Long>()
+    val entries = (0 until rows.length()).mapNotNull { index ->
+        val row = rows.getJSONObject(index)
+        val id = row.heldCount("id")
+        require(id > 0 && seen.add(id))
+        val raw = row.getJSONArray("files")
+        val files = List(raw.length()) { raw.getJSONObject(it).heldFile() }.onEach { require(fileIDs.add(it.id)) }
+            .filter { task == null || it.task == task }.sortedWith(compareBy({ it.disc }, { it.number }, { it.id }))
+        if (files.isEmpty()) return@mapNotNull null
+        HeldEntry(id, row.field("album_title").ifBlank { files.first().name.substringAfterLast('/').substringAfterLast('\\') },
+            row.field("artist_name"), row.field("origin"), if (row.isNull("expires_at")) null else row.heldCount("expires_at"),
+            files, row.field("state"), row.heldCount("created_at"), row.mbid("recording_mbid"), row.mbid("release_group_mbid"),
+            row.field("check_album_id").ifEmpty { null }, role != "user")
+    }
+    return HeldReview(entries, task, viewer, role)
+}
+
+suspend fun DroppedNeedle.Session.heldAlbums(query: String): List<HeldAlbum> {
+    require(query.trim().length in 1..256)
+    return read("search/albums", params = mapOf("q" to query.trim(), "limit" to "20", "offset" to "0"))
+        .getJSONArray("results").objects().mapNotNull { row ->
+            val group = row.mbid("musicbrainz_id") ?: return@mapNotNull null
+            val title = row.field("title").ifEmpty { return@mapNotNull null }
+            HeldAlbum(group, listOf(title, row.field("artist"), row.optInt("year").takeIf { it in 1..9999 }?.toString().orEmpty())
+                .filter(String::isNotEmpty).joinToString(" · "))
+        }.distinctBy { it.id }.take(20)
+}
+
+internal suspend fun DroppedNeedle.Session.heldPost(route: List<String>, body: JSONObject? = null): JSONObject {
+    coroutineContext.ensureActive()
+    val reply = mutate("POST", route, body)
+    if (reply.status != 200) throw RequestChanged()
+    return reply.json()
+}
+
+suspend fun DroppedNeedle.Session.applyHeld(review: HeldReview, entry: HeldEntry, ids: Set<Long>, action: HeldAction,
+                                          album: HeldAlbum? = null): String {
+    val files = entry.eligible(ids, action)
+    if (entry !in review.entries || files.isEmpty() || files.size != ids.size || (action == HeldAction.Match) != (album != null))
+        throw RequestChanged()
+    val now = heldReview(review.task)
+    if (!review.matches(now) || entry !in now.entries) throw RequestChanged()
+    if (action == HeldAction.Album) {
+        val recording = files.single().recording ?: entry.recording ?: throw RequestChanged()
+        val answer = heldPost(listOf("requests", "tracks", recording, "from-album"))
+        if (answer.opt("success") != true) throw RequestChanged()
+        return answer.field("message").ifBlank { "Requested from the album." }
+    }
+    val route = if (action in listOf(HeldAction.Match, HeldAction.Discard, HeldAction.Recheck)) action.key else "import"
+    val body = JSONObject().put("file_ids", JSONArray(files.map { it.id }))
+    if (album != null) body.put("release_group_mbid", album.id)
+    val answer = heldPost(listOf("held", entry.id.toString(), route), body)
+    return heldReceipt(answer)
+}
+
+internal fun heldReceipt(answer: JSONObject): String {
+    val summary = listOf("imported", "discarded", "already_owned", "still_held").mapNotNull { key ->
+        answer.heldCount(key).takeIf { it > 0 }?.let { it.toString() + " " + key.replace('_', ' ') }
+    }.joinToString(", ").ifEmpty { "No files changed" }
+    return (summary + ". " + answer.field("message")).trim()
+}
+
+suspend fun DroppedNeedle.Session.recheckHeld(review: HeldReview): String {
+    if (review.rechecks.isEmpty()) throw RequestChanged()
+    val now = heldReview()
+    if (!review.matches(now) || review.rechecks != now.rechecks) throw RequestChanged()
+    val results = heldPost(listOf("held", "recheck"), JSONObject().put("entry_ids", JSONArray(review.rechecks.map { it.id })))
+        .getJSONArray("results")
+    val eligible = review.rechecks.associate { entry ->
+        entry.id to entry.eligible(entry.files.mapTo(hashSetOf()) { it.id }, HeldAction.Recheck).mapTo(hashSetOf()) { it.id }
+    }
+    val counts = List(results.length()) {
+        val row = results.getJSONObject(it)
+        if (eligible[row.heldCount("entry_id")]?.remove(row.heldCount("file_id")) != true) throw RequestChanged()
+        row.field("status")
+    }.groupingBy { it }.eachCount()
+    if (counts.keys.any { it !in setOf("imported", "still_held", "error") }) throw RequestChanged()
+    return "${counts["imported"] ?: 0} imported · ${counts["still_held"] ?: 0} still held · ${counts["error"] ?: 0} failed"
+}
