@@ -29,8 +29,11 @@ android {
         main.assets.srcDir new File(alacSource, 'assets')
         main.jniLibs.srcDir alacLibraries
         main.java.srcDir(playBuild ? 'src/play/java' : 'src/direct/java')
-        test.java.srcDir 'src/testSupport/java'
-        androidTest.java.srcDir 'src/testSupport/java'
+        // Both phone implementations use the same receiver and offline protocols.
+        ['core', 'playback', 'phone'].each { main.java.srcDir rootProject.file("shared/$it/main/java") }
+        ['playback/test', 'phone/test', 'phone/testSupport'].each { test.java.srcDir rootProject.file("shared/$it/java") }
+        androidTest.java.srcDir rootProject.file('shared/phone/testSupport/java')
+        androidTest.assets.srcDir rootProject.file('shared/androidTest/assets')
         androidTest.assets.srcDir rootProject.file('../tests/fixtures')
         if (!playBuild) {
             test.java.srcDir 'src/directTest/java'

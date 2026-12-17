@@ -10,7 +10,8 @@ import {
 	readFileSync,
 	readdirSync,
 	rmSync,
-	statSync
+	statSync,
+	writeFileSync
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -93,8 +94,53 @@ export function checkPublishedVersion(candidate, previous, repository) {
 		throw Error(`Increase the version code above Android build ${previous.code} on ${repository}.`);
 }
 
+const apkName = (version) => `otohari-android-${version}.apk`;
+const oldApkName = (version) => `droppedneedle-android-${version}.apk`;
+
+export function publishedAsset(version, assets) {
+	const apks = assets.filter((item) => /\.apk$/i.test(item.name));
+	const asset = apks.find((item) => [apkName(version), oldApkName(version)].includes(item.name));
+	if (asset && apks.length !== 1)
+		throw Error(`Android ${version} has multiple APKs. The updater requires exactly one.`);
+	return asset;
+}
+
+export function releaseFiles(version, stable) {
+	const mirrored = releaseRepositories(version).includes(legacy);
+	const label = mirrored ? oldApkName(version) : apkName(version);
+	// 1.8.0 only recognizes one exact APK name. The first stable successor
+	// carries the new updater. Keep its original filename on retries, too.
+	const bridge = !version.includes('-') && stable?.version === '1.8.0';
+	const asset =
+		stable?.version === version ? stable.asset.name : bridge ? oldApkName(version) : label;
+	return { asset, label, checksum: label + '.sha256' };
+}
+
+export async function stageRelease(apk, directory, candidate, stable) {
+	const { asset, label, checksum } = releaseFiles(candidate.version, stable);
+	mkdirSync(directory, { recursive: true });
+	const output = resolve(directory, asset);
+	if (apk !== output) {
+		try {
+			copyFileSync(apk, output, constants.COPYFILE_EXCL);
+		} catch (error) {
+			if (error.code !== 'EEXIST') throw error;
+		}
+	}
+	if ((await sha256(output)) !== candidate.digest)
+		throw Error('Staged APK differs from the verified release.');
+	const checksumPath = resolve(directory, checksum);
+	const line = `${candidate.digest}  ${asset}\n`;
+	try {
+		writeFileSync(checksumPath, line, { flag: 'wx' });
+	} catch (error) {
+		if (error.code !== 'EEXIST' || readFileSync(checksumPath, 'utf8') !== line) throw error;
+	}
+	return { output, checksumPath, upload: asset === label ? output : `${output}#${label}` };
+}
+
 async function latestPublished(repository) {
-	let latest;
+	let latest, stable;
 	for (let page = 1; ; page++) {
 		const response = await fetch(
 			`https://api.github.com/repos/${repository}/releases?per_page=100&page=${page}`,
@@ -112,18 +158,19 @@ async function latestPublished(repository) {
 			if (release.draft || !release.published_at || !release.tag_name.startsWith('android-v'))
 				continue;
 			const version = release.tag_name.slice('android-v'.length);
-			const asset = release.assets.find(
-				(item) => item.name === `droppedneedle-android-${version}.apk`
-			);
-			if (asset && (!latest || release.published_at > latest.date))
-				latest = { version, date: release.published_at, asset };
+			const asset = publishedAsset(version, release.assets);
+			if (!asset) continue;
+			const entry = { version, date: release.published_at, asset };
+			if (!latest || entry.date > latest.date) latest = entry;
+			if (!release.prerelease && !version.includes('-') && (!stable || entry.date > stable.date))
+				stable = entry;
 		}
-		if (releases.length < 100) return latest;
+		if (releases.length < 100) return { latest, stable };
 	}
 }
 
 async function publishedApk(repository, tools, signer) {
-	const latest = await latestPublished(repository);
+	const { latest, stable } = await latestPublished(repository);
 	if (!latest) return;
 	const { version, asset } = latest;
 	const expected = `https://github.com/${repository}/releases/download/${encodeURIComponent('android-v' + version)}/${encodeURIComponent(asset.name)}`;
@@ -156,7 +203,8 @@ async function publishedApk(repository, tools, signer) {
 		return {
 			version,
 			code: inspect(previous, tools, signer, version),
-			digest: await sha256(previous)
+			digest: await sha256(previous),
+			stable
 		};
 	} finally {
 		rmSync(folder, { recursive: true, force: true });
@@ -213,22 +261,15 @@ async function prepare(input, directory) {
 	}
 	const candidate = { version, code, digest: await sha256(apk) };
 	const destinations = releaseRepositories(version);
+	let stable;
 	for (const repository of destinations) {
 		const previous = await publishedApk(repository, tools, signer);
 		if (previous) checkPublishedVersion(candidate, previous, repository);
+		if (repository === canonical) stable = previous?.stable;
 	}
-	const asset = `droppedneedle-android-${version}.apk`;
-	mkdirSync(directory, { recursive: true });
-	const output = resolve(directory, asset);
-	if (apk !== output) {
-		try {
-			copyFileSync(apk, output, constants.COPYFILE_EXCL);
-		} catch (error) {
-			if (error.code !== 'EEXIST' || (await sha256(output)) !== candidate.digest) throw error;
-		}
-	}
+	const { output, checksumPath, upload } = await stageRelease(apk, directory, candidate, stable);
 	console.log(
-		`GitHub tag: android-v${version}\nRelease asset: ${output}\nSHA-256: ${candidate.digest}\nPublish the same file to: ${destinations.join(', ')}`
+		`GitHub tag: android-v${version}\nRelease asset: ${output}\nSHA-256: ${candidate.digest}\nGitHub CLI file arguments: "${upload}" "${checksumPath}"\nPublish to: ${destinations.join(', ')}`
 	);
 }
 

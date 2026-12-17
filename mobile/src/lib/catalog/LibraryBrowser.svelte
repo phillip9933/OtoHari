@@ -622,7 +622,7 @@
 				);
 				signal.throwIfAborted();
 				finish?.();
-				await onplay(batch.tracks, batch.index, batch.continuation);
+				await onplay(batch.tracks, batch.index, batch.continuation, undefined, batch.order);
 				return;
 			}
 			const query =
@@ -676,7 +676,7 @@
 				const batch = await prepareSmartPlayback(session, tracks, 0, action === 'shuffle', signal);
 				signal.throwIfAborted();
 				finish?.();
-				await onplay(batch.tracks, batch.index, batch.continuation);
+				await onplay(batch.tracks, batch.index, batch.continuation, undefined, batch.order);
 				return;
 			}
 			if (row && forQueue) {

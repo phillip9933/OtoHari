@@ -6,6 +6,7 @@ import static org.junit.Assert.assertEquals;
 
 import androidx.media3.common.Format;
 import androidx.media3.common.MimeTypes;
+import androidx.media3.common.Metadata;
 import androidx.media3.exoplayer.audio.DefaultAudioSink;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -26,9 +27,16 @@ public final class AlacReuseTest {
                 .setChannelCount(1).setInitializationData(Collections.singletonList(cookie)).build();
         Format second = first.buildUpon().setId("next").setAverageBitrate(250000).build();
         assertEquals(REUSE_RESULT_YES_WITHOUT_RECONFIGURATION, renderer.canReuseDecoder("alac", first, second).result);
+        Object occurrence = new Object();
+        Format tagged = first.buildUpon().setCustomData(occurrence).build();
+        assertEquals(REUSE_RESULT_YES_WITHOUT_RECONFIGURATION, renderer.canReuseDecoder(
+                "alac", tagged, second.buildUpon().setCustomData(occurrence).build()).result);
+        assertEquals(REUSE_RESULT_NO, renderer.canReuseDecoder(
+                "alac", tagged, second.buildUpon().setCustomData(new Object()).build()).result);
         byte[] changed = cookie.clone();
         changed[5] = 24;
         Format[] incompatible = {
+                second.buildUpon().setMetadata(new Metadata()).build(),
                 second.buildUpon().setInitializationData(Collections.singletonList(changed)).build(),
                 second.buildUpon().setInitializationData(Collections.emptyList()).build(),
                 second.buildUpon().setChannelCount(2).build(), second.buildUpon().setSampleRate(48000).build(),

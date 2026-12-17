@@ -1,0 +1,667 @@
+package app.otohari.listening
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.style.TextAlign
+import kotlin.math.roundToInt
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.sp
+import app.otohari.core.*
+import app.otohari.playback.PlaybackPreferences
+
+@Composable
+internal fun PlayerCanvas(grid: PlayerGrid, modifier: Modifier, tiles: List<PlayerTile> = grid.displayTiles,
+                          headings: Boolean = true, draw: @Composable (PlayerTile) -> Unit) {
+    CompositionLocalProvider(LocalDeckKeys provides grid.needsToggle) {
+        CanvasTiles(tiles, modifier, headings, draw)
+    }
+}
+
+@Composable
+private fun CanvasTiles(tiles: List<PlayerTile>, modifier: Modifier, headings: Boolean, draw: @Composable (PlayerTile) -> Unit) {
+    BoxWithConstraints(modifier.clipToBounds()) {
+        val dx = maxWidth / 30
+        val dy = maxHeight / 40
+        for (tile in tiles.sortedBy { it.layer }) key(tile.field) {
+            Box(Modifier.absoluteOffset(dx * tile.x, dy * tile.y).size(dx * tile.w, dy * tile.h)
+                .clipToBounds(), contentAlignment = Alignment.Center) {
+                // Leave the full hit area for small controls and editor drag handles.
+                val heading = tile.heading
+                if (headings && heading != null && !tile.backdrop && dy * tile.h - tile.padding.dp * 2 >= 72.dp) {
+                    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(heading, color = muted, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, modifier = Modifier.heightIn(max = 22.dp))
+                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { draw(tile) }
+                    }
+                } else draw(tile)
+            }
+        }
+    }
+}
+
+private enum class EditorOrigin { Library, Add, Edit, Bar }
+
+@Composable
+internal fun GridEditor(prefs: PlaybackPreferences, initialProfile: LayoutTarget, television: Boolean,
+                        readEarlier: (suspend (LayoutTarget, Int) -> EarlierLayouts)? = null, close: () -> Unit) {
+    var profile by remember { mutableStateOf(initialProfile) }
+    var destination by remember { mutableStateOf<LayoutTarget?>(null) }
+    val baseline = remember(profile) { profile.editorBase(prefs.grids.value, prefs.timeline.value) }
+    val restored = remember(profile) { prefs.draft(profile) }
+    var history by remember(profile) { mutableStateOf(GridHistory(restored ?: baseline)) }
+    var selected by remember(profile) {
+        val initial = if (!television && profile == LayoutTarget.PhonePortrait) history.grid.item(PlayerField.Toggle) else null
+        mutableStateOf(initial?.field ?: history.grid.tiles.first().field)
+    }
+    var editing by remember { mutableStateOf<PlayerTile?>(null) }
+    var preview by remember { mutableStateOf(false) }
+    var discard by remember { mutableStateOf(false) }
+    var reset by remember { mutableStateOf(false) }
+    var library by remember { mutableStateOf(false) }
+    var transfer by remember { mutableStateOf(false) }
+    var add by remember { mutableStateOf(false) }
+    // Keep the picker outside the orientation-dependent content and item detail pane.
+    var category by remember(add) { mutableStateOf<ItemCategory?>(null) }
+    var returning by remember(add) { mutableStateOf<PlayerField?>(null) }
+    var origin by remember(profile) { mutableStateOf(EditorOrigin.Library) }
+    val grid = history.grid
+    val current = grid.item(selected) ?: grid.tiles.first()
+    val bar = current.takeIf { it.field.progress } ?: grid.tiles.firstOrNull { it.field.progress }
+    val candidate = editing
+    var drag by remember { mutableStateOf<PlayerTile?>(null) }
+    var zoom by remember { mutableFloatStateOf(1f) }
+    val target = drag ?: candidate
+    val placement = target?.let { if (add) grid.adding(it) else grid.placing(it) }
+    val adjusted = placement != null && !grid.accepts(target)
+    val swapping = adjusted && !add
+    val display = placement?.tiles ?: if (target == null) grid.tiles else grid.tiles.filterNot { it.field == target.field } + target
+
+    fun replace(next: GridHistory) {
+        history = next
+        prefs.keepDraft(profile, next.grid)
+        editing = null
+        add = false
+    }
+    fun finish(save: Boolean) {
+        if (save) prefs.saveGrid(profile, grid) else prefs.keepDraft(profile, null)
+        discard = false
+        val next = destination
+        if (television && next != null) prefs.setLayoutOverride(next.takeUnless { it == LayoutTarget.TV })
+        destination = null
+        if (next == null) close() else {
+            zoom = 1f
+            profile = next
+        }
+    }
+    fun leave(next: LayoutTarget? = null) {
+        if (next == profile) return
+        destination = next
+        if (grid.tiles != baseline.tiles) discard = true else finish(false)
+    }
+    fun back() {
+        when {
+            library -> library = false
+            transfer -> transfer = false
+            preview -> preview = false
+            editing != null -> editing = null
+            add -> add = false
+            else -> leave()
+        }
+    }
+    BackHandler { back() }
+    if (library) {
+        LayoutBrowser(prefs, profile, grid, television, if (readEarlier == null) null else ({ offset -> readEarlier(profile, offset) }),
+            { library = false; transfer = true }, { library = false }) {
+            replace(history.edit(it))
+            selected = it.tiles.first().field
+            library = false
+            zoom = 1f
+        }
+        return
+    }
+    if (transfer) {
+        LayoutTransfer(grid, television, { transfer = false }) {
+            replace(history.edit(it))
+            selected = it.tiles.first().field
+            transfer = false
+            preview = true
+        }
+        return
+    }
+    if (discard) {
+        fun resume() { discard = false; destination = null }
+        AlertDialog(onDismissRequest = ::resume, containerColor = panel,
+            title = { Text("Save changes to " + profile.title + "?", color = lettering) },
+            text = { Text(if (destination == null) "Save before exiting the editor?"
+                else "Save before switching to " + destination?.title + "?", color = muted) },
+            confirmButton = { PrimaryButton({ finish(true) }) { Text("Save changes") } },
+            dismissButton = {
+                TextButton({ finish(false) }) { Text("Discard changes", color = warning) }
+                TextButton(::resume) { Text("Cancel", color = lettering) }
+            })
+    }
+    if (reset) AlertDialog(onDismissRequest = { reset = false }, title = { Text("Reset " + profile.title + "?") },
+        text = { Text("Remove this layout and its draft. " + (profile.fallback?.let {
+            "If saved, " + it.title + " will be used instead."
+        } ?: "The built-in player will return.")) },
+        confirmButton = { Key("Reset layout") { prefs.saveGrid(profile, null); close() } },
+        dismissButton = { Key("Cancel") { reset = false } })
+    val window = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
+    val compactTools = !television && !preview && !add && editing == null &&
+        with(androidx.compose.ui.platform.LocalDensity.current) {
+            window.width < window.height && window.width.toDp() >= 360.dp && window.height.toDp() >= 550.dp && fontScale <= 1.15f
+        }
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (preview) {
+            EditorBack("Back to editing", television, ::back)
+        } else if (editing == null && !add) {
+            val forced by prefs.layoutOverride.collectAsState()
+            if (compactTools) PhoneEditorHeader(history, restored != null, ::replace) { preview = true }
+            if (!television) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    EditorChoice("Screen", profile.title, LayoutTarget.entries.map { it.title }, Modifier.weight(1f),
+                        extra = { dismiss ->
+                            HorizontalDivider(color = muted.copy(alpha = .3f))
+                            DropdownMenuItem(text = { Text(if (forced != null) "Use automatic layout" else "Always use this layout", color = lettering) },
+                                onClick = { dismiss(); prefs.setLayoutOverride(if (forced == null) profile else null) })
+                            DropdownMenuItem(text = { Text("Reset layout", color = warning) },
+                                onClick = { dismiss(); reset = true })
+                        }) { leave(LayoutTarget.entries[it]) }
+                    EditorChoice("Selected item", current.field.title, grid.tiles.map { it.field.title },
+                        Modifier.weight(1f)) { selected = grid.tiles[it].field }
+                }
+            }
+            if (!compactTools) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(::back) { Text("Exit", color = warning) }
+                if (television) Text(profile.title, color = lime)
+                Spacer(Modifier.weight(1f))
+                PrimaryButton({ finish(true) }) { Text("Apply layout") }
+            }
+        } else {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(::back, Modifier.editorEntry(television && candidate != null)) { Text("Cancel", color = lettering) }
+                Text(candidate?.field?.title ?: "Add item", Modifier.weight(1f), color = lime,
+                    style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (candidate != null) PrimaryButton({
+                    if (placement != null) { selected = candidate.field; replace(history.edit(placement)) }
+                }, enabled = placement != null) { Text(if (swapping) "Swap items" else "Apply item") }
+            }
+        }
+        val canvas: @Composable (Modifier) -> Unit = { modifier ->
+            val pinch = if (television || preview) Modifier else Modifier.pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    do {
+                        val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                        if (event.changes.count { it.pressed } >= 2) {
+                            val ratio = event.calculateZoom()
+                            if (ratio.isFinite()) zoom = (zoom * ratio).coerceIn(1f, 3f)
+                            event.changes.forEach { it.consume() }
+                        }
+                    } while (event.changes.any { it.pressed })
+                }
+            }
+            BoxWithConstraints(modifier.then(pinch), contentAlignment = Alignment.Center) {
+                val full = preview && windowTarget(television) == profile
+                val scale = if (preview) 1f else zoom
+                val ratio = profile.ratio
+                val width = if (full) maxWidth else minOf(maxWidth, maxHeight * ratio) * scale
+                val height = if (full) maxHeight else width / ratio
+                val gesture = if (television || preview || candidate != null || add) Modifier else Modifier.pointerInput(grid) {
+                    var initial: PlayerTile? = null
+                    var resize = false
+                    var shift = Offset.Zero
+                    val cellWidth = size.width / 30f
+                    val cellHeight = size.height / 40f
+                    detectDragGesturesAfterLongPress(onDragStart = { at ->
+                        val x = at.x / cellWidth
+                        val y = at.y / cellHeight
+                        shift = Offset.Zero
+                        initial = grid.tiles.sortedByDescending { it.layer }.firstOrNull { x >= it.x && x < it.x + it.w && y >= it.y && y < it.y + it.h }
+                        initial?.let { tile ->
+                            resize = selected == tile.field && x >= tile.x + tile.w * .70f && y >= tile.y + tile.h * .65f
+                            selected = tile.field
+                        }
+                    }, onDrag = { change, amount ->
+                        change.consume()
+                        shift += amount
+                        drag = initial?.dragged((shift.x / cellWidth).roundToInt(), (shift.y / cellHeight).roundToInt(), resize)
+                    }, onDragCancel = { drag = null }, onDragEnd = {
+                        drag?.let { grid.placing(it) }?.let { replace(history.edit(it)) }
+                        drag = null
+                    })
+                }
+                Box(Modifier.horizontalScroll(rememberScrollState()).verticalScroll(rememberScrollState())) {
+                    val finish = display.firstOrNull { it.field == PlayerField.Artwork }?.playerFinish ?: PlayerFinish.Theme
+                    val frosted = finish == PlayerFinish.Frosted
+                    WithPalette(if (frosted) PlayerFinish.Graphite.palette else finish.palette) {
+                        Box(Modifier.size(width, height).border(1.dp, muted.copy(alpha = .65f)).background(ink).then(gesture)) {
+                            if (frosted) {
+                                Box(Modifier.matchParentSize().background(Brush.linearGradient(listOf(
+                                    Color(0xff393058), Color(0xff101527), Color(0xff204343)))))
+                            } else FinishBackground(finish)
+                            val surface = if (preview || television) Modifier else Modifier.editorGuides(lettering)
+                            // Shrink text and keys with the sheet preview. Keep gestures in window pixels.
+                            val device = LocalDensity.current
+                            val sample = if (television || preview || width.value <= 0) device else {
+                                val base = if (profile.wide) 720f else 360f
+                                Density(device.density * (width.value / base).coerceIn(.05f, 1f), 1f)
+                            }
+                            CompositionLocalProvider(LocalDensity provides sample) {
+                                PlayerCanvas(grid, Modifier.fillMaxSize().then(surface), if (preview) grid.displayTiles else display, headings = preview) { tile ->
+                                    val style = tile.keyStyle(display.firstOrNull { it.field == PlayerField.Artwork }?.artwork)
+                                    SampleTile(tile, style?.let { DeckKey(it, tile.buttonFinish, tile) }, preview, tile.field == (target?.field ?: current.field),
+                                        target == tile && placement == null, !television && !add && editing == null, phone = !television,
+                                        selectable = editing == null && !add) {
+                                        if (!preview && editing == null && !add) selected = tile.field
+                                    }
+                                }
+                            }
+                            if (drag != null && (swapping || placement == null)) {
+                                Surface(Modifier.align(Alignment.Center), shape = RoundedCornerShape(10.dp),
+                                    color = if (swapping) lime else warning, contentColor = ink) {
+                                    Text(if (swapping) "Swap" else "Occupied", Modifier.padding(horizontal = 12.dp, vertical = 5.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        val controls: @Composable (Modifier) -> Unit = { modifier ->
+            key(add, candidate?.field) {
+                Column(modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    when {
+                        candidate != null -> {
+                            if (placement == null) Text(if (add) "No room here. Move or resize this item, or cancel and make space first."
+                                else "Check for overlap, group size or items outside the grid.", color = warning)
+                            else if (add && adjusted) Text("Applying this item will shorten the queue panel.", color = lime)
+                            TileControls(candidate, grid.item(candidate.field)?.customTitle != null) { editing = it }
+                            if (!add) grid.removing(candidate.field)?.let { result ->
+                                TextButton({ selected = result.tiles.first().field; replace(history.edit(result)) }) {
+                                    Text("Remove " + candidate.field.title, color = warning)
+                                }
+                            }
+                        }
+                        add -> {
+                            EditorAddItems(grid, television, category, { category = it; returning = null }, returning) {
+                                returning = it
+                                editing = grid.suggestedItem(it) ?: PlayerTile(it, 0, 0, 5, 3)
+                            }
+                        }
+                        else -> {
+                            if (television) EntryKey("Layout library", origin == EditorOrigin.Library, selected = true) { origin = EditorOrigin.Library; library = true }
+                            else PhoneEditorTools({ add = true },
+                                { editing = current }, { library = true }, { preview = true })
+                            if (restored != null && !history.canUndo) Text("Recovered draft", color = lime)
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (television) Key("Preview") { preview = true }
+                                if (history.canUndo) Key("Undo") { replace(history.undo()) }
+                                if (history.canRedo) Key("Redo") { replace(history.redo()) }
+                            }
+                            if (!television) Text("Pinch to zoom. Hold to move or resize from the corner.", color = muted, fontSize = 12.sp)
+                            if (television) {
+                                Text(current.field.title + "  ·  " + current.w + " × " + current.h, color = lime)
+                                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    EntryKey("Edit item", origin == EditorOrigin.Edit, selected = true) { origin = EditorOrigin.Edit; editing = current }
+                                    EntryKey("Add item", origin == EditorOrigin.Add) { origin = EditorOrigin.Add; add = true }
+                                    grid.removing(current.field)?.let { result -> Key("Remove") { replace(history.edit(result)) } }
+                                }
+                                if (bar != null) EntryKey(LocalLanguage.current.active[InterfaceLabel.Timeline],
+                                    origin == EditorOrigin.Bar) { origin = EditorOrigin.Bar; editing = bar }
+                                Heading("Select item")
+                                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    for (tile in grid.tiles) Key(tile.field.title, tile == current) { selected = tile.field }
+                                }
+                                Heading("Layout on this device")
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    LayoutTarget.entries.forEach { option ->
+                                        Key(if (option == LayoutTarget.TV) "Automatic" else option.title, profile == option) {
+                                            leave(option)
+                                        }
+                                    }
+                                }
+                                Key("Reset layout") { reset = true }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (preview) canvas(Modifier.fillMaxSize())
+        else if (compactTools) {
+            key(profile) { canvas(Modifier.weight(1f).fillMaxWidth()) }
+            PhoneEditorFooter({ add = true }, { editing = current },
+                ::back, { library = true }, { finish(true) })
+        }
+        else if (windowTarget(television).wide) Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            canvas(Modifier.weight(1.2f).fillMaxHeight())
+            controls(Modifier.weight(1f).fillMaxHeight())
+        } else {
+            canvas(Modifier.weight(if (!television && !add && candidate == null) 2.95f else .80f).fillMaxWidth())
+            controls(Modifier.weight(1f).fillMaxWidth())
+        }
+    }
+}
+
+@Composable
+internal fun windowTarget(television: Boolean): LayoutTarget {
+    val size = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
+    return with(androidx.compose.ui.platform.LocalDensity.current) {
+        LayoutTarget.automatic(size.width.toDp().value, size.height.toDp().value, television)
+    }
+}
+
+@Composable
+private fun TileControls(tile: PlayerTile, hadTitle: Boolean, change: (PlayerTile) -> Unit) {
+    val field = tile.field
+    if (field.adjustable) EditorProperties(if (field.progress) "Playback bar" else "Volume") {
+        val styles = if (field.progress) SeekStyle.entries.map { it.title } else listOf("Slider")
+        val selected = if (tile.rotary == true) "Rotary knob" else if (field.progress) tile.timeline.style.title else "Slider"
+        EditorChoice(if (field.progress) "Seek style" else "Volume style", selected, styles + "Rotary knob") {
+            change(when {
+                it == styles.size -> tile.copy(rotary = true)
+                field.progress -> tile.withSeekStyle(SeekStyle.entries[it])
+                else -> tile.copy(rotary = false, knobOnly = false)
+            })
+        }
+        if (tile.rotary == true) {
+            if (field == PlayerField.Volume) EditorSwitch("Knob only", tile.knobOnly) { change(tile.copy(knobOnly = it)) }
+            EditorSwitch("Listening room", tile.knobStyle == "listening-room") {
+                change(tile.copy(knobStyle = if (it) "listening-room" else null))
+            }
+            AppearanceChoices("Knob sizing", listOf("fixed", "fill"), tile.appearance.iconMode) {
+                change(tile.copy(appearance = tile.appearance.copy(iconMode = it)))
+            }
+            if (tile.appearance.iconMode != "fill") Step("Diameter", tile.diameter, 12..512) { change(tile.copy(knobSize = it)) }
+            if (field.progress) TimeSettings(tile.timeline) { change(tile.copy(timeline = it)) }
+        } else if (field.progress) {
+            TimelineDetails(tile.timeline) { change(tile.copy(timeline = it)) }
+            if (tile.showsFader) {
+                val levels = listOf(0, 25, 50, 75, 100)
+                EditorChoice("Fader background", "${tile.appearance.faderOpacity ?: 100}%", levels.map { "$it%" }) {
+                    change(tile.copy(appearance = tile.appearance.copy(faderOpacity = levels[it])))
+                }
+            }
+        }
+    }
+    if (hadTitle || field == PlayerField.UpNext || field == PlayerField.Text) EditorProperties("Content") {
+        if (hadTitle || field == PlayerField.UpNext) {
+            OutlinedTextField(tile.sectionTitle, { if (it.length <= 64) change(tile.copy(sectionTitle = it)) },
+                Modifier.fillMaxWidth(), label = { Text("Section title") }, placeholder = { Text(field.title) }, singleLine = true)
+        }
+        if (field == PlayerField.UpNext) EditorSwitch("Show upcoming tracks", tile.preview) { change(tile.copy(preview = it)) }
+        if (field == PlayerField.Text) {
+            OutlinedTextField(tile.template, { if (it.length <= 512) change(tile.copy(template = it)) },
+                Modifier.fillMaxWidth(), label = { Text("Custom text") })
+            Text("{title} · {artist} · {album} · {position}/{count}", color = muted, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+    if (field == PlayerField.Lyrics) EditorProperties("Lyrics") {
+        val options = listOf("In artwork", "Full screen")
+        EditorChoice("Display", options[if (tile.lyricsMode == LyricsMode.Sheet) 1 else 0], options) {
+            change(tile.copy(lyricsMode = if (it == 0) LyricsMode.Artwork else LyricsMode.Sheet))
+        }
+        Text("If there isn’t room over the artwork, lyrics open full screen.", color = muted,
+            style = MaterialTheme.typography.bodySmall)
+    }
+    if (field.ambient) EditorProperties(field.title) { AmbientControls(tile, change) }
+    if (field == PlayerField.Artwork) ArtworkProperties(tile, change)
+    if (field.button) ButtonProperties(tile, change)
+    if (field.metadata) EditorProperties("Text & alignment") {
+        EditorChoice("Text style", (tile.infoStyle ?: InfoStyle.Plain).name, InfoStyle.entries.map { it.name }) {
+            change(tile.copy(infoStyle = InfoStyle.entries[it]))
+        }
+        AppearanceChoices("Text size", listOf("small", "normal", "large"), tile.appearance.textSize) {
+            change(tile.copy(appearance = tile.appearance.copy(textSize = it)))
+        }
+        EditorChoice("Horizontal alignment", tile.align.name, TileAlign.entries.map { it.name }) {
+            change(tile.copy(align = TileAlign.entries[it]))
+        }
+        AppearanceChoices("Vertical alignment", listOf("start", "center", "end"), tile.appearance.vAlign) {
+            change(tile.copy(appearance = tile.appearance.copy(vAlign = it)))
+        }
+        Step("Lines", tile.maxLines, 1..8) { change(tile.copy(maxLines = it)) }
+    }
+    EditorProperties("Size & position") {
+        Step("Width", tile.w, 1..30) { change(tile.copy(w = it)) }
+        Step("Height", tile.h, 1..40) { change(tile.copy(h = it)) }
+        HorizontalDivider(color = muted.copy(alpha = .2f))
+        Step("Column", tile.x + 1, 1..30) { change(tile.copy(x = it - 1)) }
+        Step("Row", tile.y + 1, 1..40) { change(tile.copy(y = it - 1)) }
+        Step("Padding", tile.padding, 0..32) { change(tile.copy(padding = it)) }
+    }
+}
+
+@Composable
+private fun ArtworkProperties(tile: PlayerTile, change: (PlayerTile) -> Unit) {
+    val art = tile.artwork
+    fun update(next: GridArtwork) = change(tile.copy(artwork = next))
+    EditorProperties("Artwork") {
+        val styles = listOf("cover", "turntable", "cassette", "cd")
+        val labels = listOf("Cover", "Turntable", "Cassette", "CD")
+        EditorChoice("Style", labels[styles.indexOf(art.style ?: "cover").coerceAtLeast(0)], labels) {
+            update(art.copy(style = styles[it]).compatibleColors())
+        }
+        if (art.style == "cassette") {
+            val types = listOf("original", "portable", "deck")
+            val names = listOf("Original", "Portable", "Silver deck")
+            EditorChoice("Cassette player", names[types.indexOf(art.cassette ?: "original").coerceAtLeast(0)], names) {
+                update(art.copy(cassette = types[it]))
+            }
+            EditorChoice("Orientation", if (art.vertical) "Vertical" else "Horizontal", listOf("Horizontal", "Vertical")) {
+                update(art.copy(orientation = if (it == 0) "horizontal" else "vertical"))
+            }
+        }
+        if (art.style == "cd") {
+            EditorChoice("CD player", if (art.cd == "portable") "Portable" else "Clear lid", listOf("Clear lid", "Portable")) {
+                update(art.copy(cd = if (it == 0) "clear" else "portable"))
+            }
+        }
+        if (art.hasTransport) {
+            EditorChoice("Media label", if (art.trackLabel) "Track details" else "Album artwork", listOf("Album artwork", "Track details")) {
+                update(art.copy(mediaLabel = if (it == 0) "artwork" else "track"))
+            }
+        }
+        if (art.style == "turntable") {
+            EditorChoice("Record artwork", if (art.fullRecord) "Full record" else "Center label", listOf("Center label", "Full record")) {
+                update(art.copy(recordCoverage = if (it == 0) "label" else "full"))
+            }
+            EditorSwitch("Halo lighting", art.halo) { update(art.copy(deckDesign = if (it) "halo" else "classic")) }
+        }
+        EditorSwitch("Allow controls over artwork", art.behind == true) { update(art.copy(behind = it)) }
+        Text("In Visuals, choose Use layout or cover to see this design during playback.", color = muted,
+            style = MaterialTheme.typography.bodySmall)
+    }
+    if (art.style == "cd" || art.style == "turntable") EditorProperties("Motion") {
+        val motion = when {
+            art.spin == false -> "Stationary"
+            art.spin == true || art.style == "turntable" && art.rpm != null -> "Spin"
+            else -> "Device default"
+        }
+        EditorChoice("Rotation", motion, listOf("Device default", "Spin", "Stationary")) {
+            update(when (it) {
+                0 -> if (art.style == "cd") art.copy(spin = null) else art.copy(spin = null, rpm = null)
+                else -> art.copy(spin = it == 1)
+            })
+        }
+        if (art.style == "turntable" && art.spin != false) {
+            val speeds = RecordSpeed.choices.drop(1)
+            EditorChoice("Speed", art.speed?.title ?: "Device speed", listOf("Device speed") + speeds.map { it.title }) {
+                update(art.copy(rpm = speeds.getOrNull(it - 1)?.rpm, spin = true))
+            }
+        }
+    }
+    EditorProperties("Finish & colors") {
+        if (art.style in listOf("cd", "cassette", "turntable")) {
+            AppearanceChoices("Artwork finish", listOf("theme", "graphite", "silver", "walnut", "ivory", "cobalt", "berry"), art.finish) {
+                change(tile.withArtworkFinish(it))
+            }
+            tile.extendMaterial?.let { material ->
+                EditorSwitch("Extend " + material.key + " across player", tile.finishLinked) { change(tile.extendingFinish(it)) }
+            }
+        }
+        EditorChoice("Background finish", (tile.playerFinish ?: PlayerFinish.Theme).title, PlayerFinish.entries.map { it.title }) {
+            change(tile.withBackground(PlayerFinish.entries[it]))
+        }
+        if (art.hasTransport) {
+            KeyColor("Player housing", art.deckColor) { update(art.copy(deckColor = it)) }
+            if (art.style == "cassette") KeyColor("Cassette shell", art.tapeColor) { update(art.copy(tapeColor = it)) }
+        }
+    }
+}
+
+private fun String.propertyTitle() = replace('-', ' ').replaceFirstChar { it.uppercase() }
+
+@Composable
+private fun ButtonProperties(tile: PlayerTile, change: (PlayerTile) -> Unit) {
+    val look = tile.appearance
+    fun set(next: TileAppearance) = change(tile.copy(appearance = next))
+    EditorProperties("Appearance") {
+        EditorChoice("Button style", tile.buttonStyle?.key?.propertyTitle() ?: "Follow player",
+            listOf("Follow player") + DeckKeyStyle.entries.map { it.key.propertyTitle() }) {
+            change(tile.copy(buttonStyle = DeckKeyStyle.entries.getOrNull(it - 1)))
+        }
+        EditorChoice("Key finish", tile.buttonFinish?.key?.propertyTitle() ?: "Automatic",
+            listOf("Automatic") + DeckKeyFinish.entries.map { it.key.propertyTitle() }) {
+            change(tile.copy(buttonFinish = DeckKeyFinish.entries.getOrNull(it - 1)))
+        }
+        AppearanceChoices("Key shape", listOf("vertical", "horizontal"), look.buttonOrientation) { set(look.copy(buttonOrientation = it)) }
+        AppearanceChoices("Icon sizing", listOf("fixed", "fill"), look.iconMode) { set(look.copy(iconMode = it)) }
+        if (look.iconMode != "fill") Step("Icon size", tile.iconSize ?: if (tile.field in listOf(PlayerField.Toggle, PlayerField.Play, PlayerField.Pause)) 28 else 24, 12..64) { change(tile.copy(iconSize = it)) }
+        if (tile.field in listOf(PlayerField.Play, PlayerField.Toggle, PlayerField.Transport)) {
+            EditorSwitch("Outline play icon", tile.playIcon) { change(tile.copy(playIcon = it)) }
+        }
+    }
+    EditorProperties("Colors & label") {
+        KeyColor("Key color", look.buttonColor) { set(look.copy(buttonColor = it)) }
+        KeyColor("Icon color", look.buttonIconColor) { set(look.copy(buttonIconColor = it)) }
+        EditorSwitch("Show label", look.showLabel == true) { set(look.copy(showLabel = it)) }
+        if (look.showLabel == true) {
+            OutlinedTextField(look.labelName.orEmpty(), { if (it.length <= 64) set(look.copy(labelName = it.ifBlank { null })) },
+                Modifier.fillMaxWidth(), label = { Text("Label") }, placeholder = { Text(tile.displayTitle) }, singleLine = true)
+            AppearanceChoices("Label position", listOf("above", "below"), look.labelPosition) { set(look.copy(labelPosition = it)) }
+        }
+    }
+}
+
+@Composable
+private fun AppearanceChoices(title: String, options: List<String>, current: String?, set: (String?) -> Unit) {
+    EditorChoice(title, current?.propertyTitle() ?: "Automatic", listOf("Automatic") + options.map { it.propertyTitle() }) {
+        set(options.getOrNull(it - 1))
+    }
+}
+
+@Composable
+private fun KeyColor(title: String, value: String?, set: (String?) -> Unit) {
+    val palette = listOf("Teal" to "#247976", "Orange" to "#c76722", "Red" to "#a32d25",
+        "Blue" to "#335b70", "Cream" to "#fff2d9", "Black" to "#191b20")
+    val selected = palette.firstOrNull { it.second.equals(value, true) }?.first ?: value ?: "Automatic"
+    EditorChoice(title, selected, listOf("Automatic") + palette.map { it.first }) { set(palette.getOrNull(it - 1)?.second) }
+}
+
+@Composable
+private fun Step(label: String, n: Int, range: IntRange, change: (Int) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("$label  $n", Modifier.weight(1f))
+        IconButton({ change(n - 1) }, enabled = n > range.first,
+            modifier = Modifier.semantics { contentDescription = "Decrease $label" }) { Text("−") }
+        IconButton({ change(n + 1) }, enabled = n < range.last,
+            modifier = Modifier.semantics { contentDescription = "Increase $label" }) { Text("+") }
+    }
+}
+
+@Composable
+internal fun SampleTile(tile: PlayerTile, deckKey: DeckKey?, preview: Boolean, selected: Boolean, invalid: Boolean, handle: Boolean, phone: Boolean = false, selectable: Boolean = true, choose: () -> Unit) {
+    var focus by remember { mutableStateOf(false) }
+    val color = when { invalid -> warning; selected || focus -> lime; phone -> muted.copy(alpha = .28f); else -> muted }
+    val shape = RoundedCornerShape(6.dp)
+    val modifier = if (preview) Modifier else Modifier.padding(1.dp).border(if (selected || focus) 2.dp else 1.dp, color, shape)
+        .background(if (phone) Color.Transparent else if (focus) lime else panel, shape).onFocusChanged { focus = it.isFocused }
+        .then(if (selectable) Modifier.clickable(onClick = choose) else Modifier).semantics { contentDescription = tile.field.title }
+    Box(Modifier.fillMaxSize().then(modifier).padding(tile.padding.dp), contentAlignment = Alignment.Center) {
+        if (tile.field == PlayerField.Fireplace) Fireplace(tile, active = false)
+        else if (tile.field == PlayerField.Clock) PlayerClock(tile, active = false)
+        else if (tile.field == PlayerField.Artwork) {
+            val mode = tile.artwork.mode(tile.playerFinish)
+            if (mode.turntable) SampleTurntable(mode, tile.artwork)
+            else if (mode.disc || mode.cassette) SampleDeck(mode, tile.artwork, Modifier.aspectRatio(1f))
+            else if (phone) SampleSunset()
+            else Box(Modifier.aspectRatio(1f).background(Brush.linearGradient(listOf(Color(0xff6154ab),
+                Color(0xff152745), Color(0xff499db6))), shape), contentAlignment = Alignment.Center) {
+                Text("♫", fontSize = if (preview) 68.sp else 30.sp, color = Color.White)
+            }
+        } else if ((phone || preview) && tile.rotary == true) {
+            DialFace(tile, .38f, if (tile.field == PlayerField.Volume) "38%" else tile.timeline.stamp(84000, 222000))
+        } else if ((phone || preview) && tile.field == PlayerField.Volume) {
+            Rail(SeekStyle.Standard, .38f, 0f, emptyList(), false, Modifier.fillMaxWidth())
+        } else if ((phone || preview) && tile.field.progress) {
+            Box(Modifier.background(if (tile.showsFader)
+                Color(0xff1b2328).copy(alpha = (tile.appearance.faderOpacity ?: 100) / 100f) else Color.Transparent, shape)) {
+                PlaybackBarPreview(tile.timeline)
+            }
+        } else if (phone) PhoneTileSample(tile, deckKey, preview)
+        else {
+            val text = if (!preview) tile.displayTitle else when (tile.field) {
+                PlayerField.Toggle, PlayerField.Play -> if (tile.playIcon) "▷" else "▶"
+                PlayerField.Pause -> "Ⅱ"
+                PlayerField.Previous -> "◀◀"
+                PlayerField.Next -> "▶▶"
+                PlayerField.UpNext -> tile.displayTitle + if (tile.preview) "\n02   Daylight\n03   After Hours" else ""
+                PlayerField.QueuePanel -> "Play queue\n\n♫   Midnight\n\n02   Daylight\n\n03   After Hours"
+                PlayerField.Elapsed -> "1:24"
+                PlayerField.Duration -> "3:42"
+                PlayerField.Remaining -> "−2:18"
+                else -> tile.caption("Midnight Lines", "Mira", "Night Signals", 0, 12)
+            }
+            if (preview && deckKey != null) DeckFaceplate(deckKey) { fg ->
+                if (tile.field == PlayerField.Levels) {
+                    val size = if (tile.appearance.iconMode == "fill") Modifier.fillMaxSize(.58f) else Modifier.size((tile.iconSize ?: 24).dp)
+                    TransportGlyph(Transport.Visuals, fg, size.aspectRatio(1f), false)
+                } else Text(text, fontSize = 13.sp, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            } else if (preview && tile.field.metadata) DeckCaption(tile, text, television = false)
+            else Text(text,
+                textAlign = if (!preview) TextAlign.Center else when (tile.align) {
+                    TileAlign.Start -> TextAlign.Start
+                    TileAlign.Center -> TextAlign.Center
+                    TileAlign.End -> TextAlign.End
+                }, fontSize = if (preview) 15.sp else 10.sp, lineHeight = if (preview) 17.sp else 11.sp,
+                fontWeight = FontWeight.Bold, maxLines = if (tile.field == PlayerField.QueuePanel || tile.field == PlayerField.UpNext) 8 else tile.maxLines,
+                overflow = TextOverflow.Ellipsis, color = if (focus) ink else if (preview) lettering else color)
+        }
+        if (selected && handle && !preview) {
+            val foreground = MaterialTheme.colorScheme.onPrimary
+            Canvas(Modifier.align(Alignment.BottomEnd).size(18.dp).background(color)) {
+                val s = size.minDimension
+                fun line(x: Float, y: Float, x2: Float, y2: Float) =
+                    drawLine(foreground, Offset(x * s, y * s), Offset(x2 * s, y2 * s), 1.dp.toPx())
+                line(.24f, .76f, .76f, .24f)
+                line(.24f, .76f, .24f, .5f)
+                line(.24f, .76f, .5f, .76f)
+                line(.76f, .24f, .5f, .24f)
+                line(.76f, .24f, .76f, .5f)
+            }
+        }
+    }
+}

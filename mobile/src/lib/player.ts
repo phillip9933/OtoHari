@@ -1,6 +1,6 @@
 import { safeApiPath } from './apiPath';
 import { Capacitor } from '@capacitor/core';
-import { writable } from 'svelte/store';
+import { get, writable } from 'svelte/store';
 import { streamAddress, streamProfiles, original, type Profiles } from './player/streaming';
 import type { LibraryContinuation, LibraryWindowStatus } from './player/libraryWindow';
 import { browserPlayer } from './player/browser';
@@ -395,8 +395,19 @@ export const player = {
 		tracks: PlayerTrack[],
 		index: number,
 		access: PlayerAccess,
-		continuation?: LibraryContinuation
-	) => submitTracks(tracks, index, access, undefined, continuation),
+		continuation?: LibraryContinuation,
+		order?: number[]
+	) =>
+		submitTracks(
+			tracks,
+			index,
+			access,
+			undefined,
+			continuation,
+			order
+				? { positionSeconds: 0, playing: true, savedOrder: order, savedRepeat: get(state).repeat }
+				: undefined
+		),
 	namedQueueState: () => backend.getState(),
 	queueRevision: () => queueRevision,
 	nameQueue: (queue: QueueName, expected: number) => {

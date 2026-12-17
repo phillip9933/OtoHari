@@ -1,5 +1,7 @@
 # Working on OtoHari
 
+Before changing UI, read [DESIGN.md](DESIGN.md). Reuse its control roles, check both mobile platforms and update the shared examples with any new pattern. Run `pnpm design:check` from `mobile/` for the theme and brand checks.
+
 Use main for Android and ios for the iPhone. Work in mobile/ for the app. Keep changes to the shared DN sources in frontend/ and the corresponding upstream contribution small enough to review independently.
 
 When implementing a feature also available on DroppedNeedle, check the released API for its account scope, stable IDs and read/write semantics. Use the same server object for shared edits from mobile and web. Offer an explicit device or account choice where a device-only equivalent exists. Preserve existing local data and unsupported fields, rules, ordering and limits. Only enable a mapping the connected server can represent. Keep physical player layouts device-specific unless the listener opts into a supported shared setting. Cover changes made from both clients, older-server fallback and conflicting edits in the relevant tests.

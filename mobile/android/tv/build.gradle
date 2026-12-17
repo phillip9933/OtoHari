@@ -1,0 +1,36 @@
+apply plugin: 'com.android.application'
+apply plugin: 'org.jetbrains.kotlin.android'
+
+android {
+    namespace = 'app.otohari.tv'
+    compileSdk = rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId = 'app.otohari.tv'
+        minSdk = 26
+        targetSdk = rootProject.ext.targetSdkVersion
+        versionCode = 1
+        versionName = '0.1.0'
+    }
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_21
+        targetCompatibility JavaVersion.VERSION_21
+    }
+}
+
+dependencies {
+    implementation project(':listening')
+}
+
+androidComponents.finalizeDsl { config ->
+    def release = config.buildTypes.getByName('release')
+    if (!release.minifyEnabled || !release.shrinkResources) {
+        throw new GradleException('Native release builds require R8 and resource shrinking.')
+    }
+}

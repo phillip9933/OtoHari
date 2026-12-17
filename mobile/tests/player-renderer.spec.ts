@@ -134,7 +134,7 @@ test('six live player columns fit 320px and action, alignment and text settings 
 		[cell('player-slot-2', { minHeight: 26 })]
 	]);
 	const audio = await readFile(
-		new URL('../android/app/src/androidTest/assets/offline/silence.mp3', import.meta.url)
+		new URL('../android/shared/androidTest/assets/offline/silence.mp3', import.meta.url)
 	);
 	await page.addInitScript(
 		({ server, sections }) =>

@@ -1,0 +1,91 @@
+package app.otohari.listening
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
+import app.otohari.core.InterfaceAppearance
+import app.otohari.core.PanelSurface
+
+internal fun InterfaceAppearance.blurBehindDock(floatingDock: Boolean, sdk: Int): Boolean =
+    floatingDock && surface == PanelSurface.Blur && blur > 0 && sdk >= 31
+
+private class DockBackdrop(val page: GraphicsLayer) {
+    var origin by mutableStateOf(Offset.Zero)
+}
+
+private val LocalBackdrop = staticCompositionLocalOf<DockBackdrop?> { null }
+
+// Record the page once, without its controls. Only the area behind each panel
+// needs an offscreen blur pass. Foreground text and artwork stay sharp.
+private fun Modifier.capturePage(backdrop: DockBackdrop?) = if (backdrop == null) this else
+    onGloballyPositioned { backdrop.origin = it.positionInRoot() }.drawWithContent {
+        backdrop.page.record { this@drawWithContent.drawContent() }
+        drawLayer(backdrop.page)
+    }
+
+@Composable
+internal fun Modifier.dockBlur(radius: Int): Modifier {
+    val backdrop = LocalBackdrop.current ?: return this
+    val position = remember { mutableStateOf(Offset.Zero) }
+    val canvas = ink
+    return onGloballyPositioned { position.value = it.positionInRoot() }.drawWithCache {
+        val pixels = radius.dp.toPx()
+        val strip = obtainGraphicsLayer().apply {
+            renderEffect = BlurEffect(pixels, pixels, TileMode.Clamp)
+        }
+        onDrawBehind {
+            val offset = backdrop.origin - position.value
+            strip.record {
+                // Cover the sharp original even where the page itself is transparent.
+                drawRect(canvas)
+                translate(offset.x, offset.y) { drawLayer(backdrop.page) }
+            }
+            drawLayer(strip)
+        }
+    }
+}
+
+// Scroll content owns this inset, never its viewport. The last row clears both
+// floating panels even with large text, a custom mini player or no track loaded.
+internal val LocalDockInset = compositionLocalOf { 0.dp }
+
+@Composable
+internal fun ColumnScope.BrowseDock(
+    floating: Boolean,
+    controls: @Composable ColumnScope.() -> Unit,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    var height by remember { mutableIntStateOf(0) }
+    val inset = if (floating && height > 0) with(LocalDensity.current) { height.toDp() + 8.dp } else 0.dp
+    val backdrop = if (LocalInterface.current.blurBehindDock(floating, android.os.Build.VERSION.SDK_INT)) {
+        val page = rememberGraphicsLayer()
+        remember(page) { DockBackdrop(page) }
+    } else null
+    Box(Modifier.weight(1f).fillMaxWidth()) {
+        Column(Modifier.fillMaxSize()) {
+            CompositionLocalProvider(LocalDockInset provides inset) {
+                Column(Modifier.fillMaxWidth().weight(1f).capturePage(backdrop), content = content)
+            }
+            if (!floating) controls()
+        }
+        if (floating) CompositionLocalProvider(LocalBackdrop provides backdrop) {
+            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .onSizeChanged { height = it.height }, content = controls)
+        }
+    }
+}

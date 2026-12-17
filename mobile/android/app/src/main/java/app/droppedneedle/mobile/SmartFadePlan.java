@@ -14,10 +14,15 @@ final class SmartFadePlan {
         }
     }
 
-    private static int quiet(float[] bins) {
+    static int quiet(float[] bins) {
+        // A quiet master still needs a real drop from the local program level.
+        // Below -50 dBFS treat the edge as silence even without a louder reference.
+        float reference = 0;
+        for (float rms : bins) reference = Math.max(reference, rms);
+        float threshold = Math.min(.063f, Math.max(.00316f, reference * .45f));
         int ms = 0;
         for (float rms : bins) {
-            if (!(rms <= .063f)) break;
+            if (!(rms <= threshold)) break;
             ms += BIN_MS;
         }
         return ms < 200 ? 0 : ms;
@@ -50,16 +55,33 @@ final class SmartFadePlan {
 
     static final class Handoff {
         private final int overlapMs;
+        private final int headMs, tailMs;
+        private long anchor = -1;
         private double progress;
 
-        Handoff(int overlapMs) { this.overlapMs = overlapMs; }
+        Handoff(int overlapMs, int tailMs, int headMs) {
+            this.overlapMs = overlapMs;
+            this.tailMs = tailMs;
+            this.headMs = headMs;
+        }
 
         Levels blend(long tailElapsed, boolean tailAvailable, boolean incomingPlaying,
                 float outgoingPeak, float incomingPeak) {
             // The outgoing clock owns the deadline. An unavailable deck cannot carry any of the mix.
             if (!tailAvailable) return Levels.INCOMING_ONLY;
-            if (!incomingPlaying) return Levels.OUTGOING_ONLY;
-            progress = Math.max(progress, tailElapsed / (double) overlapMs);
+            if (tailElapsed >= overlapMs) return Levels.INCOMING_ONLY;
+            if (!incomingPlaying) {
+                anchor = -1;
+                progress = 0;
+                return Levels.OUTGOING_ONLY;
+            }
+            if (anchor < 0) anchor = Math.max(0, tailElapsed);
+            // Align the taper with the two quiet edges, never with time spent buffering.
+            long length = overlapMs - anchor;
+            long cut = (Math.min(headMs, length) + length - Math.min(tailMs, length)) / 2;
+            int radius = headMs == 0 || tailMs == 0 ? 80 : 180;
+            long start = Math.max(0, cut - radius), end = Math.min(length, cut + radius);
+            progress = Math.max(progress, (tailElapsed - anchor - start) / (double) (end - start));
             if (progress >= 1) return Levels.INCOMING_ONLY;
             if (progress == 0) return Levels.OUTGOING_ONLY;
 

@@ -40,7 +40,7 @@ public final class SmartFadePlanTest {
     }
 
     @Test public void unrelatedTracksKeepTheirCombinedPowerThroughAnOverlap() {
-        SmartFadePlan.Handoff handoff = new SmartFadePlan.Handoff(1000);
+        SmartFadePlan.Handoff handoff = new SmartFadePlan.Handoff(1000, 500, 500);
         for (int elapsed = 0; elapsed <= 1000; elapsed += 25) {
             SmartFadePlan.Levels levels = handoff.blend(elapsed, true, true, .25f, .30f);
             assertEquals("Power at " + elapsed, 1f,
@@ -49,30 +49,54 @@ public final class SmartFadePlanTest {
     }
 
     @Test public void fullScalePeaksCannotSumAboveUnityButPlaybackVolumeLeavesHeadroom() {
-        SmartFadePlan.Levels loud = new SmartFadePlan.Handoff(1000).blend(500, true, true, 1, 1);
+        SmartFadePlan.Handoff handoff = new SmartFadePlan.Handoff(1000, 500, 500);
+        handoff.blend(0, true, true, 1, 1);
+        SmartFadePlan.Levels loud = handoff.blend(500, true, true, 1, 1);
         assertEquals(.5f, loud.outgoing, .001f);
         assertEquals(.5f, loud.incoming, .001f);
-        SmartFadePlan.Levels quieter = new SmartFadePlan.Handoff(1000).blend(500, true, true, .65f, .65f);
+        SmartFadePlan.Levels quieter = handoff.blend(500, true, true, .65f, .65f);
         assertEquals(Math.sqrt(.5), quieter.outgoing, .001);
         assertEquals(Math.sqrt(.5), quieter.incoming, .001);
         assertEquals(.7f, SmartFadePlan.peak(new float[]{.2f, .7f, .5f, 1}, 290), .001f);
     }
 
     @Test public void aBufferingIncomingTrackLeavesTheRemainingTailAtFullLevel() {
-        SmartFadePlan.Handoff handoff = new SmartFadePlan.Handoff(1000);
+        SmartFadePlan.Handoff handoff = new SmartFadePlan.Handoff(1000, 500, 500);
         assertSame(SmartFadePlan.Levels.OUTGOING_ONLY, handoff.blend(400, true, false, .2f, .2f));
         SmartFadePlan.Levels started = handoff.blend(650, true, true, .2f, .2f);
-        assertTrue(started.incoming > .7f);
+        assertEquals(0f, started.incoming, 0f);
+        assertTrue(handoff.blend(825, true, true, .2f, .2f).incoming > .6f);
         assertSame(SmartFadePlan.Levels.OUTGOING_ONLY, handoff.blend(900, true, false, .2f, .2f));
-        assertTrue(handoff.blend(950, true, true, .2f, .2f).incoming > started.incoming);
+        assertEquals(0f, handoff.blend(950, true, true, .2f, .2f).incoming, 0f);
         assertSame(SmartFadePlan.Levels.INCOMING_ONLY, handoff.blend(1000, true, true, .2f, .2f));
     }
 
     @Test public void anEndedOrUnavailableTailSetsFullLevelBeforeTheIncomingTrackResumes() {
-        SmartFadePlan.Handoff handoff = new SmartFadePlan.Handoff(1000);
+        SmartFadePlan.Handoff handoff = new SmartFadePlan.Handoff(1000, 500, 500);
         assertTrue(handoff.blend(200, true, true, .2f, .2f).incoming < .5f);
         assertSame(SmartFadePlan.Levels.INCOMING_ONLY, handoff.blend(0, false, false, .2f, .2f));
         assertSame(SmartFadePlan.Levels.INCOMING_ONLY, handoff.blend(0, false, true, .2f, .2f));
+    }
+
+    @Test public void steadyQuietMusicIsNotSilence() {
+        float[] master = new float[80];
+        java.util.Arrays.fill(master, .06f);
+        assertEquals(0, SmartFadePlan.overlap(master, master, 30000, 30000, 8000));
+        assertEquals(200, SmartFadePlan.quiet(new float[]{.002f, .002f, .006f}));
+    }
+
+    @Test public void asymmetricEdgesProtectTheStrongSideEvenWhenTheIncomingPlayerIsLate() {
+        for (int delay : new int[]{0, 100, 500, 1500}) {
+            SmartFadePlan.Handoff intro = new SmartFadePlan.Handoff(5000, 5000, 0);
+            SmartFadePlan.Handoff ending = new SmartFadePlan.Handoff(5000, 0, 5000);
+            for (SmartFadePlan.Handoff handoff : new SmartFadePlan.Handoff[]{intro, ending}) {
+                handoff.blend(delay, true, false, .4f, .4f);
+                assertEquals(0f, handoff.blend(delay, true, true, .4f, .4f).incoming, 0f);
+            }
+            assertEquals(1f, intro.blend(delay + 100, true, true, .4f, .4f).incoming, 0f);
+            assertEquals(1f, ending.blend(4800, true, true, .4f, .4f).outgoing, 0f);
+            assertEquals(0f, ending.blend(5000, true, true, .4f, .4f).outgoing, 0f);
+        }
     }
 
     @Test public void aLatePlanCanDetectThatTheExistingManualTailHasAlreadyStarted() {

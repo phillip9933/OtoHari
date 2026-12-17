@@ -832,6 +832,9 @@ test('a queued track uses the new network profile without interrupting the track
 });
 
 for (const example of [
+	{ name: 'late analysis after manual fade starts', tail: 2, head: 0, album: false, expected: 0, late: true },
+	{ name: 'quiet ending and strong intro', tail: 2, head: 0, album: false, expected: 2 },
+	{ name: 'strong ending and quiet intro', tail: 0, head: 2, album: false, expected: 2 },
 	{ name: 'quiet ending and intro', tail: 1.4, head: 1, album: false, expected: 2.4 },
 	{
 		name: 'quiet edges within a two-second cap',
@@ -884,6 +887,12 @@ for (const example of [
 			}, 30);
 		}, example.limit);
 		const fixture = await connect(page, true, undefined, false, 'listener', example);
+		if (example.late) {
+			await page.route(server + '/api/v3/stream/local/next**', async (route) => {
+				await page.waitForFunction(() => window.transitionPosition() > 4.6);
+				await route.fallback();
+			});
+		}
 		await page
 			.getByRole('button', { name: /Nightfall/ })
 			.first()
@@ -898,7 +907,11 @@ for (const example of [
 		if (example.expected) {
 			expect(6 - overlap[0].time).toBeCloseTo(example.expected, 0);
 			expect(Math.max(...overlap.map((sample) => sample.left + sample.right))).toBeLessThanOrEqual(1.001);
-			expect(
+			if (!example.head) {
+				expect(overlap.some((s) => s.nextTime > 0.15 && s.nextTime < 0.4 && s.right > 0.99)).toBe(true);
+			} else if (!example.tail) {
+				expect(overlap.some((s) => s.time > 5.6 && s.time < 5.85 && s.left > 0.99)).toBe(true);
+			} else expect(
 				overlap.some(
 					(s) => s.left > 0.2 && s.left < 0.9 && s.right > 0.2 && s.right < 0.9 && s.nextTime > 0
 				)
@@ -909,7 +922,10 @@ for (const example of [
 			);
 		} else {
 			expect(overlap).toHaveLength(0);
-			expect(samples.filter((s) => s.time > 5.3).some((s) => s.left === 1)).toBe(true);
+			const ending = samples.filter((s) => s.time > 5.3);
+			expect(ending.length).toBeGreaterThan(0);
+			if (example.late) expect(Math.max(...ending.map((s) => s.left))).toBeLessThan(0.45);
+			else expect(ending.some((s) => s.left === 1)).toBe(true);
 		}
 		expect(fixture.streams).toHaveLength(2);
 	});
@@ -942,7 +958,7 @@ test('pausing during an overlap silences both tracks and keeps the current queue
 		.click();
 	await page.getByRole('button', { name: 'Play album', exact: true }).click();
 	const now = page.getByRole('region', { name: 'Now playing' });
-	await expect.poll(() => page.evaluate(() => window.liveDecks()), { timeout: 9000 }).toBe(2);
+	await expect.poll(() => page.evaluate(() => window.liveDecks()), { timeout: 9000, intervals: [40] }).toBe(2);
 	await now.getByRole('button', { name: 'Pause', exact: true }).click();
 	await expect.poll(() => page.evaluate(() => window.liveDecks())).toBe(0);
 	await expect(now.getByText('Reflections', { exact: true }).first()).toBeVisible();

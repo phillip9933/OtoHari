@@ -1,0 +1,372 @@
+package app.otohari.core
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class PlayerGridTest {
+    @Test fun fullWideLayoutCanMakeRoomAndUndoBothChangesTogether() {
+        val base = PlayerGrid.starter(true)
+        val tile = requireNotNull(base.suggestedItem(PlayerField.Clock))
+        assertNull(base.free(PlayerField.Clock))
+        assertNull(base.placing(tile))
+        val next = requireNotNull(base.adding(tile))
+        assertEquals(22, next.item(PlayerField.QueuePanel)?.h)
+        assertEquals(28, base.item(PlayerField.QueuePanel)?.h)
+        assertEquals(base.tiles, GridHistory(base).edit(next).undo().grid.tiles)
+        assertEquals(next.tiles, PlayerGrid.decode(next.encode())?.tiles)
+        assertNull(base.adding(tile.copy(y = 10)))
+        assertNull(base.adding(tile.copy(x = 14)))
+        assertNull(base.suggestedItem(PlayerField.Transport))
+        val extra = requireNotNull(next.suggestedItem(PlayerField.Favorite))
+        assertTrue(next.accepts(extra))
+        assertEquals(next.item(PlayerField.QueuePanel), next.adding(extra)?.item(PlayerField.QueuePanel))
+    }
+
+    @Test fun editorStartsWithThePlayingBarUnlessTheLayoutOwnsIt() {
+        val bar = TimelineOptions(SeekStyle.Animated, false, true, true)
+        for (target in LayoutTarget.entries) {
+            val grid = target.editorBase(emptyMap(), bar)
+            assertEquals(bar, grid.item(PlayerField.Timeline)?.timeline)
+            val saved = PlayerGrid.starter(target.wide)
+            assertSame(saved, target.editorBase(mapOf(target to saved), bar))
+            target.fallback?.let { assertSame(saved, target.editorBase(mapOf(it to saved), bar)) }
+        }
+    }
+
+    @Test fun queueShortcutAndDownloadPreserveDialSizingAcrossEdits() {
+        val raw = """{"format":"droppedneedle-player-layout","version":3,"sections":[
+{"id":"player-up-next","title":"","preview":false,"grid":{"x":0,"y":0,"w":10,"h":5},"buttonStyle":"deck"},
+{"id":"player-download","title":"","preview":true,"grid":{"x":10,"y":0,"w":5,"h":5},"iconSize":64},
+{"id":"player-volume","title":"","preview":true,"grid":{"x":0,"y":6,"w":10,"h":9},"rotary":true,"iconMode":"fill","knobSize":12},
+{"id":"player-seek","title":"","preview":true,"grid":{"x":11,"y":6,"w":10,"h":9},"rotary":false,"iconMode":"fixed","knobSize":512}]}"""
+        val grid = requireNotNull(PlayerGrid.decode(raw))
+        val queue = grid.item(PlayerField.UpNext)!!
+        assertFalse(queue.preview)
+        assertEquals(DeckKeyStyle.Deck, queue.buttonStyle)
+        assertEquals(64, grid.item(PlayerField.Download)!!.iconSize)
+        assertEquals("fill", grid.item(PlayerField.Volume)!!.appearance.iconMode)
+        assertEquals("fixed", grid.item(PlayerField.Seek)!!.appearance.iconMode)
+        assertEquals(grid.tiles, PlayerLayoutCode.read(PlayerLayoutCode.encode(grid)!!)!!.tiles)
+        val expanded = grid.putting(queue.copy(preview = true))!!
+        assertEquals(expanded.tiles, PlayerGrid.decode(expanded.encode())!!.tiles)
+        assertNull(PlayerGrid.decode(raw.replace("player-up-next", "player-queue")))
+        assertNull(PlayerGrid.decode(raw.replace("fill", "stretch")))
+        assertNull(grid.putting(grid.item(PlayerField.Volume)!!.copy(appearance = TileAppearance(buttonColor = "#778899"))))
+    }
+
+    @Test fun materialLinkIsInferredFromExistingFieldsAndOnlyForHardware() {
+        val grid = PlayerGrid.record(false, false)
+        val art = grid.item(PlayerField.Artwork)!!
+        val independent = art.copy(artwork = art.artwork.copy(finish = "silver"), playerFinish = PlayerFinish.Walnut)
+        assertFalse(independent.finishLinked)
+        val linked = independent.extendingFinish(true)
+        assertTrue(linked.finishLinked)
+        assertEquals(PlayerFinish.Silver, linked.playerFinish)
+        val raw = grid.putting(linked)!!.encode()
+        assertFalse(raw.contains("extendFinish"))
+        val saved = PlayerGrid.decode(raw)!!.item(PlayerField.Artwork)!!
+        assertTrue(saved.finishLinked)
+        assertEquals("graphite", saved.withBackground(PlayerFinish.Graphite).artwork.finish)
+        assertEquals(PlayerFinish.Walnut, saved.withArtworkFinish("walnut").playerFinish)
+        assertEquals(PlayerFinish.Theme, saved.withArtworkFinish("theme").playerFinish)
+        assertEquals("silver", saved.withBackground(PlayerFinish.Frosted).artwork.finish)
+        val separate = saved.withArtworkFinish("berry")
+        assertFalse(separate.finishLinked)
+        assertEquals(PlayerFinish.Silver, separate.playerFinish)
+        assertEquals(saved, separate.extendingFinish(true))
+        assertEquals(saved.copy(playerFinish = PlayerFinish.Theme), saved.extendingFinish(false))
+        assertNull(saved.copy(artwork = saved.artwork.copy(style = "cover")).extendMaterial)
+    }
+
+    @Test fun visualsInheritDeckKeysUnlessExplicitAndRotaryHidesInactiveFader() {
+        val grid = PlayerGrid.decode("""{"format":"droppedneedle-player-layout","version":3,"sections":[
+            {"id":"player-levels","title":"","preview":true,"grid":{"x":0,"y":0,"w":5,"h":5},"buttonStyle":"outline"},
+            {"id":"player-seek","title":"","preview":true,"grid":{"x":0,"y":6,"w":30,"h":5},"seekStyle":"fader","rotary":true,"knobSize":512,"showRemaining":true},
+            {"id":"player-volume","title":"","preview":true,"grid":{"x":0,"y":12,"w":30,"h":5},"rotary":false}]}""")!!
+        val key = grid.item(PlayerField.Levels)!!
+        val art = GridArtwork(style = "cd", cd = "portable", behind = true)
+        assertEquals(DeckKeyStyle.Outline, key.keyStyle(art))
+        assertEquals(DeckKeyStyle.Recessed, key.copy(buttonStyle = null).keyStyle(art))
+        assertNull(key.copy(buttonStyle = null).keyStyle(art.copy(behind = false)))
+        val dial = grid.item(PlayerField.Seek)!!
+        assertFalse(dial.showsFader)
+        assertEquals(SeekStyle.Fader, dial.timeline.style)
+        assertEquals(false, grid.item(PlayerField.Volume)!!.rotary)
+        for (style in SeekStyle.entries) {
+            val next = dial.withSeekStyle(style)
+            assertEquals(false, next.rotary)
+            assertEquals(512, next.diameter)
+            assertTrue(next.timeline.remaining)
+            assertEquals(style == SeekStyle.Fader, next.showsFader)
+            val layout = grid.putting(next)!!
+            assertEquals(layout.tiles, PlayerLayoutCode.read(PlayerLayoutCode.encode(layout)!!)!!.tiles)
+        }
+    }
+
+    @Test fun groupedKeysKeepTheirGridAndFinishThroughJsonAndQr() {
+        val raw = """{"format":"droppedneedle-player-layout","version":3,"sections":[
+{"id":"player-artwork","title":"","preview":true,"grid":{"x":0,"y":0,"w":30,"h":40},"artworkStyle":"cassette","artworkFinish":"berry","artworkBehind":true},
+{"id":"player-track","title":"","preview":true,"grid":{"x":0,"y":0,"w":30,"h":7},"textSize":"small","vAlign":"end"},
+{"id":"player-timeline","title":"","preview":true,"grid":{"x":0,"y":20,"w":30,"h":5},"seekStyle":"fader","faderOpacity":0},
+{"id":"player-transport","title":"","preview":true,"grid":{"x":1,"y":27,"w":28,"h":6},"buttonColor":"#247976","buttonIconColor":"#fff2d9","buttonStyle":"piano","buttonOrientation":"vertical","iconMode":"fill","icon":"play"},
+{"id":"player-modes","title":"","preview":true,"grid":{"x":0,"y":34,"w":30,"h":6},"buttonStyle":"glass"}]}"""
+        val grid = requireNotNull(PlayerGrid.decode(raw))
+        assertEquals(5, grid.tiles.size)
+        assertFalse(grid.needsToggle)
+        val toggle = grid.displayTiles.single { it.field == PlayerField.Toggle }
+        assertEquals(10, toggle.x)
+        assertEquals("#247976", toggle.appearance.buttonColor)
+        assertEquals(0, grid.item(PlayerField.Timeline)?.appearance?.faderOpacity)
+        assertEquals("berry", grid.item(PlayerField.Artwork)?.artwork?.finish)
+        assertNull(grid.free(PlayerField.Toggle))
+        assertEquals(grid.tiles, PlayerLayoutCode.read(requireNotNull(PlayerLayoutCode.encode(grid)))?.tiles)
+        for (bad in listOf(raw.replace("#247976", "red"), raw.replace("berry", "unknown"),
+            raw.replace("Opacity\":0", "Opacity\":101"), raw.replace("player-modes", "player-next"),
+            raw.replace("droppedneedle-player-layout", "otohari-layout-variants"))) assertNull(PlayerGrid.decode(bad))
+    }
+
+    @Test fun layoutsFollowTheAvailableWindowAndFallbackWithoutCopying() {
+        val t = LayoutTarget
+        assertEquals(LayoutTarget.TV, t.automatic(400f, 800f, true))
+        assertEquals(LayoutTarget.PhonePortrait, t.automatic(420f, 900f, false))
+        assertEquals(LayoutTarget.PhoneLandscape, t.automatic(540f, 300f, false))
+        assertEquals(LayoutTarget.TabletPortrait, t.automatic(834f, 1112f, false))
+        assertEquals(LayoutTarget.TabletLandscape, t.automatic(900f, 600f, false))
+        val grids = mapOf(LayoutTarget.PhonePortrait to PlayerGrid.starter(false))
+        assertNull(LayoutTarget.TV.resolve(grids))
+        assertEquals(LayoutTarget.PhonePortrait, LayoutTarget.TabletPortrait.source(grids))
+        assertEquals(5, LayoutTarget.entries.map { it.suffix }.distinct().size)
+        assertNull(LayoutTarget.restore("future"))
+    }
+
+    @Test fun everyMechanismHasPlayablePhoneAndTvLayoutsWithPortableStyling() {
+        for (wide in listOf(false, true)) {
+            val designs = MediaPreset.entries.map { preset ->
+                val grid = PlayerGrid.deck(wide, preset)
+                val art = grid.item(PlayerField.Artwork)!!.artwork
+                assertTrue(art.hasTransport)
+                assertTrue(grid.needsToggle)
+                assertNotNull(grid.item(PlayerField.Lyrics)!!.keyStyle(art))
+                assertNotNull(grid.item(PlayerField.Title)!!.infoStyle)
+                assertNull(grid.putting(grid.item(PlayerField.Repeat)!!.copy(infoStyle = InfoStyle.Label)))
+                assertEquals(grid.tiles, PlayerLayoutCode.read(PlayerLayoutCode.encode(grid)!!)!!.tiles)
+                art
+            }
+            assertEquals(7, designs.distinct().size)
+        }
+    }
+
+    @Test fun recordControlsCanOverlayOnlyTheBackdropAndPreserveOverrides() {
+        for (wide in listOf(false, true)) for (halo in listOf(false, true)) {
+            val grid = PlayerGrid.record(wide, halo)
+            assertEquals(grid.tiles, PlayerGrid.decode(grid.encode())?.tiles)
+            assertEquals(grid.tiles, PlayerLayoutCode.read(PlayerLayoutCode.encode(grid)!!)!!.tiles)
+            val art = grid.item(PlayerField.Artwork)!!
+            val favorite = grid.item(PlayerField.Favorite)!!
+            assertEquals(halo, art.artwork.halo)
+            assertEquals(if (halo) DeckKeyStyle.Glass else DeckKeyStyle.Push, favorite.keyStyle(art.artwork))
+            assertFalse(grid.needsToggle)
+            assertEquals(wide, grid.item(PlayerField.QueuePanel) != null)
+            assertNull(grid.putting(favorite.copy(field = PlayerField.Shuffle)))
+            assertNull(grid.putting(favorite.copy(artwork = art.artwork)))
+            if (!wide) assertNull(grid.putting(art.copy(artwork = art.artwork.copy(behind = false))))
+            assertNull(grid.putting(art.copy(buttonStyle = DeckKeyStyle.Round)))
+            for (style in DeckKeyStyle.entries) {
+                val key = favorite.copy(buttonStyle = style, buttonFinish = DeckKeyFinish.Bronze)
+                val raw = grid.putting(key)!!.encode()
+                val read = PlayerGrid.decode(raw)!!.item(PlayerField.Favorite)!!
+                assertEquals(key, read)
+                assertEquals(style, read.keyStyle(art.artwork))
+                assertNull(PlayerGrid.decode(raw.replace("bronze", "unknown")))
+            }
+        }
+    }
+
+
+    @Test fun lyricsDisplayTravelsWithItsButtonAndFallsBackWithoutUsableSpace() {
+        for (wide in listOf(false, true)) {
+            val grid = PlayerGrid.starter(wide)
+            val button = grid.item(PlayerField.Lyrics)!!
+            assertNull(button.lyricsMode)
+            for (mode in LyricsMode.entries) {
+                val next = grid.putting(button.copy(lyricsMode = mode))!!
+                assertEquals(next.tiles, PlayerLayoutCode.read(PlayerLayoutCode.encode(next)!!)!!.tiles)
+                assertNull(PlayerGrid.decode(next.encode().replace("\"" + mode.key + "\"", "\"other\"")))
+                assertNull(grid.putting(grid.item(PlayerField.Title)!!.copy(lyricsMode = mode)))
+            }
+        }
+        assertTrue(LyricsMode.Artwork.fits(300, 180, false))
+        assertTrue(LyricsMode.Artwork.fits(480, 400, true))
+        assertFalse(LyricsMode.Artwork.fits(0, 0, false))
+        assertFalse(LyricsMode.Artwork.fits(300, 140, false))
+        assertFalse(LyricsMode.Artwork.fits(190, 400, true))
+        assertFalse(LyricsMode.Sheet.fits(900, 900, true))
+    }
+
+    @Test fun layoutKeepsInactiveDesignsAndIndependentMotion() {
+        val grid = PlayerGrid.starter(false)
+        val options = GridArtwork("cd", "portable", "portable", "vertical", false, 33.5, "track", "full")
+        assertTrue(options.trackLabel && options.fullRecord)
+        assertFalse(GridArtwork().trackLabel || GridArtwork().fullRecord)
+        val changed = grid.putting(grid.item(PlayerField.Artwork)!!.copy(artwork = options))!!
+        assertEquals(changed.tiles, PlayerLayoutCode.read(PlayerLayoutCode.encode(changed)!!)!!.tiles)
+        assertNull(grid.putting(grid.item(PlayerField.Title)!!.copy(artwork = options)))
+        assertEquals(Visualizer.PortableCD, options.mode(null))
+        assertEquals(Visualizer.Portable, options.copy(style = "cassette").mode(null))
+        val off = RecordSpeed.restore("off")
+        assertEquals(off, options.effectiveSpeed(RecordSpeed.normal))
+        assertEquals(33.5, options.copy(spin = true).effectiveSpeed(off).rpm, 0.0)
+        assertEquals(RecordSpeed.normal, GridArtwork(spin = true).effectiveSpeed(off))
+        assertEquals(off, GridArtwork().effectiveSpeed(off))
+    }
+
+    @Test fun legacyDeckImportsValidateBeforeReplacingTheLayout() {
+        val raw = """{"format":"droppedneedle-player-layout","version":3,"sections":[{"id":"player-artwork","title":"","preview":true,"grid":{"x":0,"y":0,"w":12,"h":12},"artworkStyle":"record","recordSpeed":"single"}]}"""
+        fun art(value: String) = PlayerGrid.decode(raw.replace("single", value))?.item(PlayerField.Artwork)?.artwork
+        assertEquals("turntable", art("single")!!.style)
+        assertEquals(45.0, art("single")!!.rpm!!, 0.0)
+        assertEquals(RecordSpeed.normal.rpm, art("lp")!!.rpm!!, 0.0)
+        assertEquals(180.0, art("ludicrous")!!.rpm!!, 0.0)
+        for (bad in listOf("180", "4", "46", """"30"""", """45,"spinArtwork":1""", """45,"cdDesign":"future"""",
+            """45,"mediaLabel":true""", """45,"mediaLabel":"other"""", """45,"recordCoverage":1""", """45,"recordCoverage":"other"""")) {
+            assertNull(PlayerGrid.decode(raw.replace(""""single"""", bad)))
+        }
+    }
+
+    @Test fun portableDeckLayoutsFitAndLeaveRoomForTheQueue() {
+        for (wide in listOf(true, false)) for (disc in listOf(true, false)) {
+            val grid = PlayerGrid.deck(wide, disc)
+            val tile = grid.item(PlayerField.Artwork)!!
+            assertEquals(if (disc) Visualizer.PortableCD else Visualizer.Portable, tile.artwork.mode(tile.playerFinish))
+            assertEquals(!disc, tile.artwork.vertical)
+            assertNotNull(grid.item(if (wide) PlayerField.QueuePanel else PlayerField.Queue))
+            assertTrue(grid.needsToggle)
+            assertEquals(grid.tiles, PlayerLayoutCode.read(PlayerLayoutCode.encode(grid)!!)!!.tiles)
+        }
+    }
+
+    @Test fun backgroundFinishStaysWithTheArtwork() {
+        val grid = PlayerGrid.starter(false)
+        val art = grid.item(PlayerField.Artwork)!!
+        assertNull(art.playerFinish)
+        for (finish in PlayerFinish.entries) {
+            val changed = grid.putting(art.copy(playerFinish = finish))!!
+            val code = PlayerLayoutCode.encode(changed)!!
+            assertEquals(changed.tiles, PlayerLayoutCode.read(code)!!.tiles)
+            assertTrue(finish.palette?.readable != false)
+            assertNull(grid.putting(grid.tiles.first { it.field != PlayerField.Artwork }.copy(playerFinish = finish)))
+        }
+        assertEquals(ArtworkScope.App, PlayerFinish.Theme.scope(ArtworkScope.App))
+        assertEquals(ArtworkScope.Frosted, PlayerFinish.Frosted.scope(ArtworkScope.Off))
+        assertEquals(ArtworkScope.Off, PlayerFinish.Walnut.scope(ArtworkScope.FrostedApp))
+    }
+
+    @Test fun separateKeysFitBothOrientationsAndFitAShareCode() {
+        for (wide in listOf(false, true)) {
+            val grid = PlayerGrid.separateKeys(wide)
+            assertTrue(grid.splitTransport)
+            assertEquals(wide, grid.item(PlayerField.QueuePanel) != null)
+            assertEquals(!wide, grid.item(PlayerField.Queue) != null)
+            assertEquals(grid.tiles, PlayerLayoutCode.read(PlayerLayoutCode.encode(grid)!!)!!.tiles)
+        }
+    }
+
+    @Test fun dedicatedKeysAndSeekRoundTripWithFallbackForIncompletePairs() {
+        val raw = """{"format":"droppedneedle-player-layout","version":3,"sections":[
+    {"id":"player-play","title":"","preview":true,"grid":{"x":0,"y":0,"w":4,"h":5},"icon":"play"},
+    {"id":"player-pause","title":"","preview":true,"grid":{"x":4,"y":0,"w":4,"h":5}},
+    {"id":"player-track-radio","title":"","preview":true,"grid":{"x":8,"y":0,"w":4,"h":5}},
+    {"id":"player-seek","title":"","preview":true,"grid":{"x":0,"y":5,"w":30,"h":3},"showDuration":false,"seekStyle":"fader"}]}"""
+        val grid = requireNotNull(PlayerGrid.decode(raw))
+        assertTrue(grid.splitTransport)
+        assertFalse(grid.usesWaveform)
+        assertTrue(PlayerGrid.decode(raw.replace("fader", "waveform"))!!.usesWaveform)
+        assertFalse(grid.needsToggle)
+        assertTrue(grid.removing(PlayerField.Pause)!!.needsToggle)
+        assertTrue(grid.removing(PlayerField.Play)!!.needsToggle)
+        val combined = grid.putting(PlayerTile(PlayerField.Toggle, 12, 0, 4, 5))!!
+        assertFalse(combined.needsToggle)
+        assertFalse(combined.splitTransport)
+        assertEquals(TimelineOptions(SeekStyle.Fader, showDuration = false), grid.item(PlayerField.Seek)!!.timeline)
+        assertEquals(grid.tiles, PlayerLayoutCode.read(PlayerLayoutCode.encode(grid)!!)!!.tiles)
+        assertNull(PlayerGrid.decode(raw.replace("player-seek", "player-next")))
+    }
+
+    @Test fun layoutCodesMatchShippingRawDeflateAndRejectDamagedAndOversizedStreams() {
+        val legacy = "OTOHARI1:Lcw7DoMwEADRu0y9FKBUe5UoBYo3iSUHW4uBIOS7R_lU0zzNwS37c6wowXMpFiazkKwradzNuzTueakIq_kc84QOwmzXGvM0o-eDGFD-usaaDOFXBaG4rdE2tPpiwt0__uCF9sL-3W1ofxIe6NDapb0B"
+        assertEquals(28, PlayerLayoutCode.read(legacy)?.tiles?.single()?.w)
+        for (bad in listOf(legacy.dropLast(3), legacy + "AAAA", "OTOHARI1:!", "OTOHARI1:7cw7asNAGIXRrZi_Hhc2qWYrIYWIJo5AkcRobMcI7T3ksYpwTnObj7vF21w_uhY5-jovS-mnUvqxHJexe5R6HLvHfG2R4lbqOsxT5HOKtby2YZ7WyM9bDH3k-Kvb0MYSKX43R6RYarkN5R651WtJcanf_RafkU8pHj9398inpxTvkc_7_rIfAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgMN_8wU",
+            "OTOHARI1:" + "a".repeat(1192))) assertNull(PlayerLayoutCode.read(bad))
+        for (wide in listOf(false, true)) {
+            val grid = PlayerGrid.starter(wide)
+            val payload = PlayerLayoutCode.encode(grid)!!
+            assertEquals(grid.tiles, PlayerLayoutCode.read(payload)?.tiles)
+            assertEquals(grid.tiles, PlayerLayoutCode.read(grid.encode())?.tiles)
+        }
+    }
+
+    @Test fun allPresetsRoundTripWithoutOverlappingAndCanBeEdited() {
+        for (wide in listOf(true, false)) for (focus in listOf(true, false)) {
+            val grid = PlayerGrid.starter(wide, focus)
+            assertEquals(grid.tiles, PlayerGrid.decode(grid.encode())?.tiles)
+            val art = grid.item(PlayerField.Artwork)!!
+            assertNull(grid.putting(art.copy(x = Int.MAX_VALUE)))
+            assertNull(grid.putting(art.copy(h = art.h + 1)))
+            assertNull(grid.free(art.field))
+            val gap = grid.removing(art.field)!!
+            val tile = gap.free(PlayerField.Text)!!.copy(template = "{artist} · {title} {position}/{count}")
+            val updated = gap.putting(tile)!!
+            assertEquals("{title} · Song 2/9", tile.caption("Song", "{title}", "Album", 1, 9))
+            assertEquals(updated.tiles, PlayerGrid.decode(updated.encode())?.tiles)
+            val undo = GridHistory(grid).edit(gap).edit(updated).undo()
+            assertEquals(gap.tiles, undo.grid.tiles)
+            assertEquals(updated.tiles, undo.redo().grid.tiles)
+            assertFalse(undo.edit(grid).canRedo)
+        }
+    }
+
+    @Test fun exactEditorSwapIsOneUndoableMoveAndNeverOverwrites() {
+        val grid = PlayerGrid.starter(false)
+        val title = grid.item(PlayerField.Title)!!
+        val artist = grid.item(PlayerField.Artist)!!
+        val drop = title.copy(y = artist.y)
+        assertNull(grid.putting(drop))
+        assertNull(grid.placing(drop.copy(y = artist.y - 1)))
+        assertNull(grid.placing(drop.copy(w = drop.w - 1)))
+        assertNull(grid.placing(drop.copy(field = PlayerField.Download)))
+        val swapped = grid.placing(drop)!!
+        assertEquals(artist.copy(y = title.y), swapped.item(PlayerField.Artist))
+        assertEquals(drop, swapped.item(PlayerField.Title))
+        assertEquals(grid.tiles.map { it.field }, swapped.tiles.map { it.field })
+        val restored = GridHistory(grid).edit(swapped).undo()
+        assertEquals(grid.tiles, restored.grid.tiles)
+        assertEquals(swapped.tiles, restored.redo().grid.tiles)
+    }
+
+    @Test fun draggingStaysInsideCanvasAndCannotOverwriteAnotherTile() {
+        val grid = PlayerGrid.starter(false)
+        val title = grid.item(PlayerField.Title)!!
+        assertNull(grid.putting(title.dragged(0, -5, false)))
+        assertNull(grid.putting(title.dragged(0, 1, true)))
+        assertEquals(1, title.dragged(Int.MIN_VALUE, 0, true).w)
+        assertEquals(8, title.dragged(Int.MAX_VALUE, 0, false).x)
+        assertEquals(title.copy(w = 17), title.dragged(-5, 0, true))
+    }
+
+    @Test fun olderCoordinatesDoubleAndUnknownOrBrokenLayoutsFailClosed() {
+        val row = """{"id":"player-title","title":"","preview":true,"grid":{"x":1,"y":2,"w":14,"h":2}}"""
+        fun read(data: String) = PlayerGrid.decode("""{"format":"droppedneedle-player-layout","version":2,"sections":[$data]}""")
+        assertNull(read(" ".repeat(65536) + row))
+        assertNull(PlayerGrid.decode(PlayerGrid.starter(false).encode() + " trailing"))
+        val grid = read(row)!!
+        val title = PlayerTile(PlayerField.Title, 2, 4, 28, 4)
+        assertEquals(title, grid.tiles.single())
+        assertEquals(PlayerTile(PlayerField.Album, 2, 8, 28, 2), grid.free(PlayerField.Album, title))
+        assertNull(grid.removing(title.field))
+        assertNull(read("$row,$row"))
+        assertNull(read(row + "," + row.replace("player-title", "player-album")))
+        for (bad in listOf("0","15","-1","true","1.2","99999999999")) assertNull(read(row.replace("14", bad)))
+        assertNull(read(row.replace("player-title", "player-future")))
+        assertNull(read(row.replace("\"grid\"", "\"future\":1,\"grid\"")))
+    }
+}

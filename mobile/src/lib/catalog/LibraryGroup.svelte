@@ -2,7 +2,7 @@
 	import { tr, uiText } from '../i18n';
 	import { onMount, onDestroy } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
-	import { ListFilter, Play, Shuffle } from '@lucide/svelte';
+	import { ListFilter, Play, Shuffle, Trash2 } from '@lucide/svelte';
 	import type { Session } from '../connection';
 	import type { PlayerTrack } from '../player';
 	import { errorMessage, type OnPlay } from './catalog';
@@ -39,6 +39,7 @@
 	import TrackActions from './TrackActions.svelte';
 	import PlaylistHeading from './PlaylistHeading.svelte';
 	import PlaylistControls from './PlaylistControls.svelte';
+	import PlaylistDelete, { type DeleteTarget } from './PlaylistDelete.svelte';
 	import PlaylistEditor from './PlaylistEditor.svelte';
 	import SelectionHost from './SelectionHost.svelte';
 	import BrowseEntries from './BrowseEntries.svelte';
@@ -92,6 +93,7 @@
 	const device = $derived(source ?? ownSource);
 	const inventory = $derived(device.inventory);
 	const isAlbum = $derived(item.id.startsWith('Albums:'));
+	let deleting = $state.raw<DeleteTarget | null>(null);
 	const isSmart = $derived(!!(item.smart || item.dnSmart));
 	const isPlaylist = $derived(item.id.startsWith('playlist:') || isSmart);
 	const showAvailability = $derived(
@@ -305,7 +307,7 @@
 				const batch = await prepareSmartPlayback(session, playable, index, shuffle, job.signal);
 				job.signal.throwIfAborted();
 				finish();
-				await onplay(batch.tracks, batch.index, batch.continuation);
+				await onplay(batch.tracks, batch.index, batch.continuation, undefined, batch.order);
 				return;
 			}
 			if (remoteGenre && item.genre) {
@@ -428,7 +430,7 @@
 				{session}
 				id={item.smart ? 'smart:' + item.smart.id : item.id}
 				title={item.title}
-				playlist={item.playlist}
+				playlist={deviceOnly ? undefined : item.playlist}
 				covers={smartCovers ?? item.covers}
 				cacheOnly={deviceOnly}
 			/>{/if}
@@ -465,6 +467,13 @@
 						}}><ListFilter size={18} aria-hidden="true" />{uiText('Edit smart playlist')}</button>
 					{/if}
 					<HomePinButton {session} compact pin={browsePin(item, 'Playlists')} ondone={closeMenu} />
+					{#if item.smart || (item.dnSmart && !deviceOnly && connected)}
+						<button onclick={() => {
+							closeMenu();
+							if (item.smart) deleting = { kind: 'device', value: item.smart };
+							else if (item.dnSmart) deleting = { kind: 'dn', value: item.dnSmart };
+						}}><Trash2 size={18} aria-hidden="true" />{uiText('Delete playlist')}</button>
+					{/if}
 				{/snippet}
 			</PlaylistControls>
 		{/if}
@@ -611,6 +620,11 @@
 	{@render contents()}
 {/if}
 
+{#if deleting}
+	<PlaylistDelete {session} target={deleting} offline={deviceOnly || !connected}
+		onclose={() => deleting = null}
+		ondeleted={() => { deleting = null; onback?.(); }} />
+{/if}
 {#if editingSmart}
 	<PlaylistEditor
 		{session}

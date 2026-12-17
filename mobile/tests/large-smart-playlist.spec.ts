@@ -78,6 +78,7 @@ test('a pinned smart playlist shows the first page while scanning and plays a so
 		.getByRole('region', { name: 'Pinned to Home' })
 		.getByRole('button', { name: new RegExp(title) })
 		.click();
+	expect(streams).toHaveLength(0);
 	const list = page.getByRole('list', { name: 'Tracks results' });
 	try {
 		await expect(
@@ -114,4 +115,9 @@ test('a pinned smart playlist shows the first page while scanning and plays a so
 		.click();
 	await expect(list).toHaveAttribute('data-loaded', '10000');
 	expect(requested).toHaveLength(firstScanRequests);
+	await page.getByRole('button', { name: 'Shuffle all', exact: true }).click();
+	const restore = page.getByRole('button', { name: 'Restore original order', exact: true });
+	await expect(restore).toHaveAttribute('aria-pressed', 'true');
+	await restore.click();
+	await expect(page.getByRole('button', { name: 'Shuffle loaded upcoming tracks', exact: true })).toHaveAttribute('aria-pressed', 'false');
 });

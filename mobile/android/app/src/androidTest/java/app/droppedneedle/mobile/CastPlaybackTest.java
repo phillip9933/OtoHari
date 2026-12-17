@@ -57,7 +57,9 @@ public final class CastPlaybackTest {
         }
         try (SyntheticSpeaker speaker = new SyntheticSpeaker()) {
             DlnaRenderer device = speaker.describe();
-            MediaItem first = song("First"), next = song("Second");
+            MediaItem first = song("First"), next = song("Second").buildUpon()
+                    .setTag(new Object()).setMediaMetadata(new MediaMetadata.Builder()
+                            .setTitle("Second").setDurationMs(180000L).build()).build();
             CompletableFuture<String> connected = new CompletableFuture<>();
             try {
                 instrumentation.runOnMainSync(() -> {
@@ -88,18 +90,41 @@ public final class CastPlaybackTest {
                 await("The renderer reported the final second", () -> player.getCurrentPosition() >= 119000);
                 speaker.state = "STOPPED";
                 await("The renderer ended without advancing the queue", () -> !player.isPlaying()
-                        && player.getPlaybackState() == androidx.media3.common.Player.STATE_ENDED);
+                        && player.getPlaybackState() == Player.STATE_ENDED && !player.getPlayWhenReady());
                 assertEquals(firstUrl, speaker.uri);
+                speaker.duration = "NOT_IMPLEMENTED";
                 instrumentation.runOnMainSync(() -> { assertEquals(0, player.getCurrentMediaItemIndex());
                     player.pauseRemoteAtEnd(false); player.seekToNextMediaItem(); player.play(); });
                 await("Next item replaced the published media",
                         () -> !speaker.uri.equals(firstUrl) && speaker.state.equals("PLAYING") && player.getCurrentMediaItemIndex() == 1);
                 assertEquals("Second", SyntheticSpeaker.element(speaker.metadata, "dc:title"));
+                speaker.time = "0:00:15";
+                await("Native item duration survives missing receiver duration",
+                        () -> player.remoteDuration() == 180000 && player.getCurrentPosition() >= 15000);
+                speaker.state = "STOPPED";
+                await("External stop mid-song is not queue completion", () -> !player.getPlayWhenReady()
+                        && player.getPlaybackState() == Player.STATE_READY && player.getCurrentMediaItemIndex() == 1);
+                instrumentation.runOnMainSync(() -> player.play());
+                await("Resume after external stop", () -> speaker.state.equals("PLAYING") && player.isPlaying());
+                speaker.time = "0:02:59";
+                await("The second occurrence is almost finished", () -> player.getCurrentPosition() >= 179000);
+                speaker.state = "STOPPED";
+                await("A natural finish retains play intent for Autoplay", () ->
+                        player.getPlaybackState() == Player.STATE_ENDED && player.getPlayWhenReady());
+                MediaItem continuation = song("Third");
+                instrumentation.runOnMainSync(() -> {
+                    player.addMediaItem(continuation);
+                    player.seekToDefaultPosition(2);
+                    player.prepare();
+                });
+                await("A late queue page plays without a second Play command",
+                        () -> player.isPlaying() && player.getCurrentMediaItemIndex() == 2);
+                assertEquals("Third", SyntheticSpeaker.element(speaker.metadata, "dc:title"));
                 instrumentation.runOnMainSync(() -> player.disconnect(true, ""));
                 await("Disconnect stopped the receiver", () -> speaker.state.equals("STOPPED"));
                 instrumentation.runOnMainSync(() -> {
                     assertFalse(player.isPlaying());
-                    assertEquals(1, player.getCurrentMediaItemIndex());
+                    assertEquals(2, player.getCurrentMediaItemIndex());
                     assertEquals(DeviceInfo.PLAYBACK_TYPE_LOCAL, player.getDeviceInfo().playbackType);
                 });
             } finally {
@@ -217,7 +242,79 @@ public final class CastPlaybackTest {
         }
     }
 
+    @Test public void playAcknowledgementIsNotPlaybackAndASeekWarningIsNotDisconnect() throws Exception {
+        File sample = File.createTempFile("dn-start", ".mp3", context.getCacheDir());
+        try (FileOutputStream stream = new FileOutputStream(sample)) {
+            stream.write("ID3fixture".getBytes(StandardCharsets.US_ASCII));
+        }
+        VolumeReceiver receiver = new VolumeReceiver();
+        CompletableFuture<String> connected = new CompletableFuture<>();
+        MediaItem first = song("Initial");
+        try {
+            instrumentation.runOnMainSync(() -> {
+                ExoPlayer local = new ExoPlayer.Builder(context).build();
+                local.setMediaItem(first, 12000);
+                local.setPlayWhenReady(true);
+                player = new RoutedPlayer(context, local, item -> CastRelay.fromFile(sample, "audio/mpeg"));
+                player.connect(receiver, connected::complete);
+            });
+            await("Wait for the receiver to start audio", () -> receiver.reads >= 2);
+            instrumentation.runOnMainSync(() -> {
+                assertFalse(connected.isDone());
+                assertFalse(player.isPlaying());
+                assertEquals(Player.STATE_BUFFERING, player.getPlaybackState());
+                assertEquals(12000, player.getCurrentPosition());
+            });
+            receiver.state = "PLAYING";
+            assertEquals("", connected.get(5, TimeUnit.SECONDS));
+            await("Playback began, with seek warning", () -> player.isPlaying() && player.routeError().contains("seek"));
+            receiver.state = "ERROR_OCCURRED";
+            await("Audio failure is visible and pauses the queue", () -> !player.isPlaying()
+                    && player.getDeviceInfo().playbackType == DeviceInfo.PLAYBACK_TYPE_LOCAL
+                    && player.routeError().contains("speaker"));
+        } finally {
+            if (player != null) instrumentation.runOnMainSync(() -> player.release());
+            sample.delete();
+        }
+    }
+
+    @Test public void pausedCastKeepsResumePointWhenSeekRequiresPlay() throws Exception {
+        File sample = File.createTempFile("dn-paused", ".mp3", context.getCacheDir());
+        try (FileOutputStream stream = new FileOutputStream(sample)) {
+            stream.write("ID3fixture".getBytes(StandardCharsets.US_ASCII));
+        }
+        VolumeReceiver receiver = new VolumeReceiver();
+        receiver.state = "PAUSED_PLAYBACK";
+        receiver.canSeekAfterPlay = true;
+        CompletableFuture<String> connected = new CompletableFuture<>();
+        MediaItem first = song("Paused");
+        try {
+            instrumentation.runOnMainSync(() -> {
+                ExoPlayer local = new ExoPlayer.Builder(context).build();
+                local.setMediaItem(first, 42000);
+                player = new RoutedPlayer(context, local, item -> CastRelay.fromFile(sample, "audio/mpeg"));
+                player.connect(receiver, connected::complete);
+            });
+            assertEquals("", connected.get(5, TimeUnit.SECONDS));
+            await("Paused receiver repeatedly reported zero", () -> receiver.reads >= 2);
+            instrumentation.runOnMainSync(() -> {
+                assertFalse(player.getPlayWhenReady());
+                assertEquals("PAUSED_PLAYBACK", receiver.state);
+                assertEquals(42000, player.getCurrentPosition());
+                player.play();
+            });
+            await("Play restored the requested position", () -> player.isPlaying() && receiver.position == 42000);
+        } finally {
+            if (player != null) instrumentation.runOnMainSync(() -> player.release());
+            sample.delete();
+        }
+    }
+
     private static final class VolumeReceiver extends NetworkRenderer implements NetworkRenderer.VolumeControl {
+        volatile String state = "STOPPED";
+        volatile int reads;
+        volatile boolean canSeekAfterPlay;
+        volatile long position;
         Runnable listener;
         Volume volume = new Volume(0.40, false);
         volatile double requestedLevel;
@@ -237,11 +334,14 @@ public final class CastPlaybackTest {
             if (listener != null) listener.run();
         }
         @Override void load(String url, String mime, String title, String artist, String album) {}
-        @Override void play() {}
+        @Override void play() { if (canSeekAfterPlay) state = "PLAYING"; }
         @Override void pause() {}
-        @Override void seek(long ms) {}
+        @Override void seek(long ms) throws java.io.IOException {
+            if (!canSeekAfterPlay || !"PLAYING".equals(state)) throw new java.io.IOException("Unsupported");
+            position = ms;
+        }
         @Override void stop() {}
-        @Override Reading read() { return new Reading("STOPPED", "", 0, 0); }
+        @Override Reading read() { reads++; return new Reading(state, "", position, 120000); }
     }
 
     @Test public void googleDefaultReceiverLoadContainsOnlyPhoneMediaAndTrackMetadata() {

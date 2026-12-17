@@ -35,7 +35,7 @@ export async function emptyTrackRating(route: Route) {
 export async function emptyAlbumEnrichment(route: Route) {
 	const req = route.request();
 	const path = new URL(req.url()).pathname.split('/api/v3/')[1];
-	if (req.method() !== 'GET' || !/^albums\/[0-9a-f-]{36}\/(lastfm|basic)$/i.test(path))
+	if (req.method() !== 'GET' || !/^albums\/[0-9a-f-]{36}\/(lastfm|basic|tracks|editions)$/i.test(path))
 		return false;
 	// Metadata is optional and may be unavailable on older or unconfigured servers.
 	await route.fulfill({ status: 404, json: { error: { code: 'NOT_FOUND' } } });

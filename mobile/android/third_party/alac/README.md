@@ -7,8 +7,9 @@ handles the M4A container, seeking, and audio output.
 The Java files and JNI wrapper come from [AndroidX Media3
 1.8.0](https://github.com/androidx/media/tree/1.8.0/libraries/decoder_ffmpeg/src/main).
 The decoder class explicitly opts in to Media3's unstable API for lint.
-The renderer reuses its decoder between ALAC tracks with the same configuration
-and no encoder delay or padding. Other transitions keep Media3’s normal
+The renderer reuses its decoder only when the ALAC configuration, per-stream
+sound data and metadata match and neither format needs encoder trimming.
+New occurrences rebind gain and fade state through Media3’s normal
 decoder initialization and trimming. The library advertises only ALAC to match the build. Keep these sources
 in sync with the Media3 dependency in `app/build.gradle`.
 

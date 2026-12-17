@@ -4,7 +4,6 @@ import { isJsonType } from '../readSmallResponse';
 import {
 	browserConnection,
 	browserFade,
-	defaultFades,
 	browserNetwork,
 	streamProfiles,
 	streamAddress
@@ -23,7 +22,7 @@ import { identifyAudio, setBrowserWaveformSource } from './waveform';
 
 import { browserSpeed } from './sound';
 import { similarTracks, type HeardTrack } from './autoplay';
-import { albumSequence, smartFadeGain, smartOverlap } from './smartFades';
+import { albumSequence, smartFadeGain, smartOverlap, type SmartPlan } from './smartFades';
 import { shuffleInPlace, shuffleLocally } from './shuffle';
 
 import { audioBlob } from './audioTransfer';
@@ -32,7 +31,8 @@ import { replacementQueue, validateQueue } from './queuePlan';
 export function browserPlayer(onbuffer?: (state: PlayerState) => void): PlaybackBridge {
 	const volumeKey = 'otohari.playback-volume';
 	const storedVolume = Number(localStorage.getItem(volumeKey) ?? 1);
-	let playbackVolume = Number.isFinite(storedVolume) && storedVolume >= 0 && storedVolume <= 1 ? storedVolume : 1;
+	let playbackVolume =
+		Number.isFinite(storedVolume) && storedVolume >= 0 && storedVolume <= 1 ? storedVolume : 1;
 	let audio = new Audio();
 	audio.volume = playbackVolume;
 	function speed(element: HTMLAudioElement) {
@@ -291,7 +291,9 @@ export function browserPlayer(onbuffer?: (state: PlayerState) => void): Playback
 		media?: HTMLAudioElement;
 		url?: string;
 		source?: Awaited<ReturnType<typeof loadTrack>>;
-		overlap?: number | null;
+		plan?: SmartPlan | null;
+		manualTail?: boolean;
+		requested?: boolean;
 		mixStart?: number;
 	};
 	let prepared: Prepared | undefined;
@@ -328,7 +330,7 @@ export function browserPlayer(onbuffer?: (state: PlayerState) => void): Playback
 			pair.media.volume = 0;
 			pair.url = URL.createObjectURL(source.blob);
 			pair.media.src = pair.url;
-			pair.overlap = await smartOverlap(
+			const plan = await smartOverlap(
 				outgoing,
 				current,
 				source.blob,
@@ -336,8 +338,9 @@ export function browserPlayer(onbuffer?: (state: PlayerState) => void): Playback
 				request.signal,
 				maxOverlap
 			).catch(() => null);
+			if (!pair.manualTail) pair.plan = plan;
 		} catch {
-			pair.overlap = null;
+			pair.plan = null;
 		}
 		if (!request.signal.aborted) fadeVolume();
 	}
@@ -349,7 +352,7 @@ export function browserPlayer(onbuffer?: (state: PlayerState) => void): Playback
 		const position = audio.currentTime || 0;
 		const duration = Number.isFinite(audio.duration) ? audio.duration : (current?.duration ?? 0);
 		const left = duration - position;
-		const prepareWindow = Math.max(defaultFades.smartMaxMs, fades.smartMaxMs) / 500;
+		const prepareWindow = 40 * Math.max(1, audio.playbackRate);
 		if (
 			!prepared &&
 			current &&
@@ -365,8 +368,7 @@ export function browserPlayer(onbuffer?: (state: PlayerState) => void): Playback
 			void prepareNext(prepared, sourceBlob);
 		}
 		const pair = prepared;
-		const controlled =
-			!!next && (typeof pair?.overlap === 'number' || albumSequence(current, next));
+		const controlled = !!next && (!!pair?.plan || albumSequence(current, next));
 		const fadeIn = preserveIntro && fades.smart ? 0 : fades.fadeInMs / 1000;
 		const fadeOut = controlled ? 0 : fades.fadeOutMs / 1000;
 		const scale = duration > 0 && fadeIn + fadeOut > duration ? duration / (fadeIn + fadeOut) : 1;
@@ -376,43 +378,50 @@ export function browserPlayer(onbuffer?: (state: PlayerState) => void): Playback
 			fadeOut && duration > 0 ? Math.max(0, left) / (fadeOut * scale) : 1
 		);
 		if (
-			pair?.overlap &&
+			pair?.plan?.overlap &&
 			pair.media &&
 			!audio.paused &&
 			!audio.ended &&
 			!audio.seeking &&
 			!blockAdvance
 		) {
-			if (
-				pair.mixStart === undefined &&
-				left > 0 &&
-				left <= pair.overlap &&
-				pair.media.readyState >= 3
-			) {
-				pair.mixStart = position;
+			if (!pair.requested && left > 0 && left <= pair.plan.overlap && pair.media.readyState >= 3) {
+				pair.requested = true;
 				pair.media.playbackRate = audio.playbackRate;
 				void pair.media.play().catch(() => {
 					if (pair === prepared) {
-						pair.overlap = null;
-						delete pair.mixStart;
+						if (pair.plan) pair.plan.overlap = 0;
 						fadeVolume();
 					}
 				});
 			}
-			if (pair.mixStart !== undefined && !pair.media.paused) {
+			if (
+				pair.requested &&
+				!pair.media.paused &&
+				pair.media.readyState >= 3 &&
+				pair.media.currentTime > 0
+			) {
+				pair.mixStart ??= position;
 				const incoming = smartFadeGain(
-					(position - pair.mixStart) / Math.max(0.001, duration - pair.mixStart)
+					pair.plan,
+					position - pair.mixStart,
+					duration - pair.mixStart
 				);
 				gain *= 1 - incoming;
 				pair.media.volume = playbackVolume * incoming;
+			} else if (pair.requested) {
+				delete pair.mixStart;
+				pair.media.volume = 0;
 			}
 		}
+		// A slow analysis must never undo an audible manual fade.
+		if (pair && fadeOut && left < fadeOut * scale) pair.manualTail = true;
 		const level = playbackVolume * gain;
 		if (audio.volume !== level) audio.volume = level;
 		if (audio.paused || audio.ended || !sourceBlob || duration <= 0) return;
 		const endWindow = next ? prepareWindow : fadeOut * scale;
 		if (position < fadeIn * scale || (endWindow && left <= endWindow)) {
-			fadeTimer = setTimeout(fadeVolume, 50);
+			fadeTimer = setTimeout(fadeVolume, pair?.requested ? 16 : 50);
 		} else if (endWindow) {
 			fadeTimer = setTimeout(
 				fadeVolume,
@@ -714,7 +723,7 @@ export function browserPlayer(onbuffer?: (state: PlayerState) => void): Playback
 				active = request;
 				state = { ...state, index, error: null, quality: null, delivery: pair.source.delivery };
 				pendingIndices();
-				preserveIntro = typeof pair.overlap === 'number' || gapless;
+				preserveIntro = !!pair.plan || gapless;
 				setBrowserWaveformSource({ serverUrl, userId, id: next.id, blob: sourceBlob });
 				pair.source.cache?.();
 				void identifyAudio(sourceBlob, next.duration)

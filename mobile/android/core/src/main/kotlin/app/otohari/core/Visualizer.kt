@@ -1,0 +1,145 @@
+package app.otohari.core
+
+import kotlin.math.*
+
+enum class Visualizer(val key: String, val title: String, val bands: Boolean = true) {
+    None("none", "Use layout or cover", false),
+    Walnut("vinyl.walnut", "Turntable · Walnut", false),
+    Studio("vinyl.studio", "Turntable · Studio", false),
+    Ivory("vinyl.ivory", "Turntable · Ivory", false),
+    Tape("tape.original", "Cassette · Original", false),
+    Portable("tape.portable", "Cassette · Portable", false),
+    Deck("tape.deck", "Cassette · Silver deck", false),
+    ClearCD("cd.clear", "CD · Clear lid", false),
+    PortableCD("cd.portable", "CD · Portable", false),
+    Stereo("stereo", "Stereo levels", false),
+    Spectrum("spectrum", "Frequency spectrum"),
+    Mirror("mirror", "Mirrored bars"),
+    Radial("radial", "Radial spectrum"),
+    History("history", "Level history", false),
+    Aurora("aurora", "Aurora ribbons"),
+    Prism("prism", "Prism bloom");
+
+    val turntable get() = this == Walnut || this == Studio || this == Ivory
+    val cassette get() = this == Tape || this == Portable || this == Deck
+    val disc get() = this == ClearCD || this == PortableCD
+    val audioReactive get() = this != None && !turntable && !cassette && !disc
+
+    companion object {
+        fun restore(key: String?) = entries.firstOrNull { it.key == key } ?: None
+    }
+}
+
+enum class Light(val colors: List<Int>) {
+    Rainbow(listOf(0xff6555, 0xffc253, 0xd1fa69, 0x52f6b9, 0x49d5ff, 0x5e7eff, 0xb266ff, 0xff6cd2)),
+    Cool(listOf(0x6d69ff, 0x63b8ff, 0x74f9eb)),
+    Warm(listOf(0xff6fca, 0xff7c92, 0xffd16e)),
+    Echo(listOf(0xff6fca, 0xff7c92, 0xffd16e, 0x6d69ff, 0x63b8ff, 0x74f9eb)),
+    Meter(listOf(0x776dff, 0x5ecaff, 0x68ffd5, 0xb3fc84, 0xffce65, 0xff648d)),
+    White(listOf(0xf1f6ff, 0xf1f6ff))
+}
+
+/** 1000-unit square, so the same paths fit the phone cover and TV display. */
+data class PlotPoint(val x: Double, val y: Double)
+data class LightPath(val points: List<PlotPoint>, val light: Light, val width: Double, val alpha: Double,
+                     val dash: Double = 0.0, val fill: Double = 0.0, val base: Double? = null)
+
+class VisualTrace(val mode: Visualizer) {
+    private val frames = ArrayDeque<DoubleArray>()
+    val size get() = frames.size
+
+    /** Band bytes are already scaled from -60 to 0 dB. Stereo input is linear RMS. */
+    fun sample(values: DoubleArray?) {
+        if (!mode.audioReactive || values == null || values.size != (if (mode.bands) 8 else 2) ||
+            values.any { !it.isFinite() || it !in 0.0..1.0 }) {
+            frames.clear()
+            return
+        }
+        val value = if (mode.bands) values.copyOf() else
+            DoubleArray(2) { (1 + log10(max(0.001, values[it])) / 3).coerceIn(0.0, 1.0) }
+        frames.addLast(value)
+        if (frames.size > 48) frames.removeFirst()
+    }
+
+    private fun curve(frame: DoubleArray, t: Double, loop: Boolean = false): Double {
+        val pos = t * (if (loop) 8 else 7)
+        val left = pos.toInt()
+        val u = pos - left
+        val a = frame[left % 8]
+        return a + (frame[(left + 1) % 8] - a) * u * u * (3 - 2 * u)
+    }
+
+    fun paths(blend: Double = 1.0): List<LightPath> {
+        val target = frames.lastOrNull() ?: return emptyList()
+        val before = frames.getOrNull(frames.lastIndex - 1) ?: target
+        val levels = DoubleArray(target.size) { before[it] + (target[it] - before[it]) * blend }
+        val paths = mutableListOf<LightPath>()
+        fun line(x: Double, y: Double, endX: Double, endY: Double, light: Light, width: Double, alpha: Double, dash: Double = 0.0) {
+            paths.add(LightPath(listOf(PlotPoint(x, y), PlotPoint(endX, endY)), light, width, alpha, dash))
+        }
+        when (mode) {
+            Visualizer.None, Visualizer.Walnut, Visualizer.Studio, Visualizer.Ivory,
+            Visualizer.Tape, Visualizer.Portable, Visualizer.Deck, Visualizer.ClearCD, Visualizer.PortableCD -> Unit
+            Visualizer.Stereo -> for (i in 0..1) {
+                val y = 395.0 + 210 * i
+                line(160.0, y, 880.0, y, Light.Meter, 76.0, 0.12, 22.5)
+                line(160.0, y, 160 + 720 * levels[i], y, Light.Meter, 76.0, 1.0, 22.5)
+            }
+            Visualizer.Spectrum, Visualizer.Mirror -> {
+                val mirror = mode == Visualizer.Mirror
+                val base = if (mirror) 500.0 else 655.0
+                line(64.0, base, 936.0, base, Light.Rainbow, 3.0, 0.52)
+                for (i in 0..47) {
+                    val x = 77.0 + 18 * i
+                    val h = curve(levels, i / 47.0).pow(1.22) * (if (mirror) 384 else 510)
+                    line(x, base - 5, x, base - 5 - h, Light.Rainbow, 13.0, 0.98, 18.0)
+                    if (h > 16) line(x, base - 6 - h, x, base - 10 - h, Light.White, 13.0, 0.85)
+                    line(x, base + 5, x, base + 5 + h * (if (mirror) 1.0 else 0.47),
+                        if (mirror) Light.Echo else Light.Rainbow, 13.0, if (mirror) 0.78 else 0.22, if (mirror) 18.0 else 10.0)
+                }
+            }
+            Visualizer.Radial -> for (i in 0..71) {
+                val t = i / 71.0
+                val angle = PI * (0.65 + t * 1.7)
+                val x = cos(angle)
+                val y = sin(angle)
+                val r = 196 + curve(levels, t) * 240
+                line(500 + x * 190, 500 + y * 190, 500 + x * r, 500 + y * r, Light.Rainbow, 11.0, 0.98)
+                line(500 + x * 164, 500 + y * 164, 500 + x * 171, 500 + y * 171, Light.White, 4.0, 0.55)
+            }
+            Visualizer.History -> {
+                line(65.0, 500.0, 935.0, 500.0, Light.White, 2.0, 0.26)
+                if (size > 1) for (channel in 0..1) {
+                    val trace = frames.mapIndexed { i, v ->
+                        val height = (if (i == frames.lastIndex) levels else v)[channel].pow(1.6)
+                        PlotPoint(935 - (frames.lastIndex - i) * 870.0 / 47, 500 + height * (if (channel == 0) -410 else 410))
+                    }
+                    paths.add(LightPath(trace, if (channel == 0) Light.Cool else Light.Warm, 5.0, 1.0, fill = 0.25, base = 500.0))
+                }
+            }
+            Visualizer.Aurora -> for (age in min(10, size - 1) downTo 0) {
+                val data = if (age == 0) levels else frames[frames.lastIndex - age]
+                val depth = age / 10.0
+                val base = 780 - depth * 390
+                val trace = (0..80).map {
+                    val t = it / 80.0
+                    PlotPoint(500 + (t - 0.5) * (860 - 190 * depth), base - curve(data, t) * (505 - 200 * depth))
+                }
+                paths.add(LightPath(trace, Light.Rainbow, if (age == 0) 6.0 else 3.0, 1 - 0.79 * depth,
+                    fill = 0.057 - depth * 0.04, base = base))
+            }
+            Visualizer.Prism -> for ((layer, age) in listOf(8, 4, 2, 0).withIndex()) {
+                if (age >= size) continue
+                val data = if (age == 0) levels else frames[frames.lastIndex - age]
+                val trace = (0..96).map {
+                    val t = it / 96.0
+                    val angle = PI * (2 * t - 0.5)
+                    val radius = (0.70 + layer * 0.10) * (90 + 340 * curve(data, t, true))
+                    PlotPoint(500 + cos(angle) * radius, 500 + sin(angle) * radius)
+                }
+                paths.add(LightPath(trace, Light.Rainbow, 3.0 + layer, 0.34 + 0.21 * layer, fill = 0.045 + 0.036 * layer))
+            }
+        }
+        return paths
+    }
+}

@@ -9,7 +9,9 @@
   },
   "scripts": {
     "dev": "vite",
-    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "design:check": "node scripts/check-design.mjs",
+    "design:update": "node scripts/check-design.mjs --write",
+    "check": "pnpm design:check && svelte-check --tsconfig ./tsconfig.json",
     "build": "vite build",
     "sync": "pnpm build && cap sync",
     "android:prepare-update": "node scripts/prepare-android-update.mjs",

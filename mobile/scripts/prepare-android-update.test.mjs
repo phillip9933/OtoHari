@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { verifyCandidate, verifyRun } from './verify-android-candidate.mjs';
 import {
 	checkPublishedVersion,
+	publishedAsset,
+	releaseFiles,
+	stageRelease,
 	releaseRepositories,
 	signerFingerprint
 } from './prepare-android-update.mjs';
@@ -100,5 +103,61 @@ test('the candidate check binds the file bytes to the approved source', async ()
 		await assert.rejects(verifyCandidate(dir, approved));
 	} finally {
 		await rm(dir, { recursive: true, force: true });
+	}
+});
+
+test('the published baseline recognizes either exact filename and rejects ambiguous releases', () => {
+	const legacy = { name: 'droppedneedle-android-1.8.0.apk' };
+	const current = { name: 'otohari-android-1.8.0.apk' };
+	const checksum = { name: current.name + '.sha256' };
+	for (const file of [legacy, current]) {
+		assert.equal(publishedAsset('1.8.0', [file, checksum]), file);
+		assert.equal(publishedAsset('1.8.1', [file]), undefined);
+	}
+	assert.throws(() => publishedAsset('1.8.0', [legacy, current]), /multiple APKs/);
+});
+
+test('one stable release bridges the filename change and remains repeatable', () => {
+	const stable = { version: '1.8.0', asset: { name: 'droppedneedle-android-1.8.0.apk' } };
+	const bridge = releaseFiles('1.8.1', stable);
+	assert.equal(bridge.asset, 'droppedneedle-android-1.8.1.apk');
+	assert.equal(bridge.label, 'otohari-android-1.8.1.apk');
+	const next = { version: '1.8.1', asset: { name: bridge.asset } };
+	assert.deepEqual(releaseFiles('1.8.1', next), bridge);
+	for (const version of ['1.9.0-beta.1', '1.9.0']) {
+		const file = `otohari-android-${version}.apk`;
+		assert.deepEqual(releaseFiles(version, next), {
+			asset: file,
+			label: file,
+			checksum: file + '.sha256'
+		});
+	}
+	assert.equal(releaseFiles('1.0.0').checksum, 'droppedneedle-android-1.0.0.apk.sha256');
+});
+
+test('staging prepares a single APK and a checksum for the actual download name', async (t) => {
+	const dir = await mkdtemp(join(tmpdir(), 'otohari-release-test-'));
+	t.after(() => rm(dir, { recursive: true, force: true }));
+	const apk = join(dir, 'signed.apk');
+	await writeFile(apk, 'fixture');
+	const digest = createHash('sha256').update('fixture').digest('hex');
+	for (const [version, previous, prefix] of [
+		['1.8.1', '1.8.0', 'droppedneedle'],
+		['1.9.0', '1.8.1', 'otohari']
+	]) {
+		const out = join(dir, version);
+		const stage = () => stageRelease(apk, out, { version, digest }, { version: previous });
+		const { output, checksumPath, upload } = await stage();
+		const name = `${prefix}-android-${version}.apk`;
+		const label = `otohari-android-${version}.apk`;
+		assert.deepEqual((await readdir(out)).sort(), [name, label + '.sha256']);
+		assert.equal(await readFile(output, 'utf8'), 'fixture');
+		assert.equal(upload, name === label ? output : output + '#' + label);
+		assert.equal(await readFile(checksumPath, 'utf8'), digest + '  ' + name + '\n');
+		await stage();
+		await writeFile(checksumPath, 'conflict');
+		await assert.rejects(stage, { code: 'EEXIST' });
+		await writeFile(output, 'different bytes');
+		await assert.rejects(stage, /Staged APK differs/);
 	}
 });

@@ -5,7 +5,7 @@ import { emptyBoardRead } from './fixtures/emptyBoardRead';
 
 const server = 'https://feedback.example/dn';
 const audio = readFileSync(
-	new URL('../android/app/src/androidTest/assets/offline/silence.mp3', import.meta.url)
+	new URL('../android/shared/androidTest/assets/offline/silence.mp3', import.meta.url)
 );
 const song = {
 	id: 't',

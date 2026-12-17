@@ -43,7 +43,8 @@ class DNUpdatesTest {
         assertEquals("phillip9933", dnUpdateConfig.owner)
         assertEquals("OtoHari", dnUpdateConfig.repository)
         assertNull(dnUpdateConfig.versionFromTag("v2.0.0"))
-        assertEquals("droppedneedle-android-2.0.0-beta.1.apk", dnUpdateConfig.assetName(tag))
+        assertEquals("otohari-android-2.0.0.apk", dnUpdateConfig.assetName("android-v2.0.0"))
+        assertEquals("otohari-android-2.0.0-beta.1.apk", dnUpdateConfig.assetName(tag))
         val state = UpdateState(
             installedVersion = "1.2.3",
             channel = AndroidUpdateChannel.BETA,

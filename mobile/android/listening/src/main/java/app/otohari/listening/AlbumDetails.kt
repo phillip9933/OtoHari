@@ -1,0 +1,328 @@
+package app.otohari.listening
+
+import android.content.Context
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.sp
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.core.content.edit
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Fill
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import app.otohari.core.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+
+internal class AlbumDetails {
+    var profile by mutableStateOf<AlbumProfile?>(null)
+    var profileLoaded by mutableStateOf(false)
+    var notes by mutableStateOf<AlbumNotes?>(null)
+    var flames by mutableStateOf(emptyMap<String, Flame>())
+    var ratings by mutableStateOf(emptyMap<String, Int>())
+    var ratingRevision by mutableIntStateOf(0)
+    var ratingError by mutableStateOf(false)
+}
+
+internal suspend fun <T> optional(expired: () -> Unit, fetch: suspend () -> T): T? {
+    return try {
+        val result = fetch()
+        currentCoroutineContext().ensureActive()
+        result
+    } catch (e: CancellationException) { throw e }
+      catch (_: SessionExpired) { currentCoroutineContext().ensureActive(); expired(); null }
+      catch (_: Exception) { currentCoroutineContext().ensureActive(); null }
+}
+
+@Composable
+internal fun rememberAlbumDetails(session: DroppedNeedle.Session, source: BrowseSource, tracks: List<Track>,
+                                  complete: Boolean, expired: () -> Unit): Pair<AlbumDetails, MutableState<Boolean>> {
+    val prefs = LocalContext.current.getSharedPreferences("display", Context.MODE_PRIVATE)
+    val stars = remember { mutableStateOf(prefs.getBoolean("albumStars", false)) }
+    LaunchedEffect(stars.value) { prefs.edit { putBoolean("albumStars", stars.value) } }
+    val pin = source.detail
+    val state = remember(session, pin?.key) { AlbumDetails() }
+    val album = pin?.kind == Kind.Album
+    if (album) {
+        LaunchedEffect(state) {
+            state.profile = optional(expired) { session.albumProfile(pin) }
+            state.profileLoaded = true
+            val group = state.profile?.group ?: pin.seed?.album
+            if (group != null) state.notes = optional(expired) { session.albumNotes(group) }
+        }
+        LaunchedEffect(state, tracks, complete) {
+            state.flames = if (complete) optional(expired) { session.albumFlames(tracks) }.orEmpty() else emptyMap()
+        }
+    }
+    if (album || source.artistSection == ArtistSection.Rated) {
+        LaunchedEffect(state, tracks, stars.value, source.artistSection, state.ratingRevision) {
+            state.ratingError = false
+            state.ratings = emptyMap()
+            if ((stars.value || !album) && tracks.isNotEmpty()) {
+                val ratings = optional(expired) { session.ratings(tracks) }
+                state.ratingError = ratings == null
+                state.ratings = ratings.orEmpty()
+            }
+        }
+    }
+    return state to stars
+}
+
+@Composable
+internal fun PhoneAlbumHeader(session: DroppedNeedle.Session, pin: Pin, state: AlbumDetails, stars: MutableState<Boolean>,
+                             tracks: List<Track>, count: Int, loadedOnly: Boolean, descending: Boolean, reverse: () -> Unit,
+                             savedCount: Int?, availability: PlaylistAvailability, filter: (PlaylistAvailability) -> Unit,
+                             shuffleLabel: String, back: () -> Unit, settings: () -> Unit,
+                             download: (() -> Unit)?, versions: () -> Unit, open: (Pin) -> Unit,
+                             play: () -> Unit, shuffle: () -> Unit, more: () -> Unit,
+                             artwork: AlbumTurn.Artwork? = null) {
+    val profile = state.profile
+    val name = profile?.artist?.title ?: pin.detail.ifBlank { tracks.firstNotNullOfOrNull { it.albumArtistName }.orEmpty() }
+    val artist = profile?.artist ?: tracks.firstNotNullOfOrNull { if (it.artist == name) TrackLink.Artist.target(it) else null }
+    val stats = remember(profile, pin.year, tracks) {
+        val year = profile?.stats?.substringBefore(" · ")?.toIntOrNull() ?: pin.year ?: tracks.firstNotNullOfOrNull { it.year }
+        val formats = tracks.map { it.format?.trim()?.uppercase() }.toSet()
+        val lossless = setOf("FLAC", "ALAC", "WAV", "PCM", "AIFF", "APE", "WAVPACK-LOSSLESS")
+        val quality = if (formats.isNotEmpty() && formats.all { it != null && it in lossless }) "Lossless" else formats.singleOrNull()
+        listOfNotNull(year?.toString(), quality?.takeIf { it.isNotBlank() }).joinToString(" · ")
+    }
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+            Box(Modifier.requiredWidth(minOf(maxWidth + 32.dp, 520.dp)).aspectRatio(1.22f)) {
+                Cover(session, pin.id, Modifier.fillMaxSize(), turn = artwork)
+                Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+                    0f to Color.Transparent, .52f to Color.Transparent, .92f to ink.copy(alpha = .95f), 1f to ink)))
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) {
+                    AlbumIcon("Back", R.drawable.oh_arrow_left, click = back)
+                    Spacer(Modifier.weight(1f))
+                    AlbumIcon(LocalLanguage.current.active[InterfaceLabel.Settings], R.drawable.oh_menu, click = settings)
+                }
+                Text(pin.title, Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 18.dp),
+                    textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    color = lettering, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.headlineSmall)
+            }
+        }
+        if (artist != null) TextButton(onClick = { open(artist) }) {
+            Text(name, color = lime, fontSize = 17.sp, textAlign = TextAlign.Center)
+        } else if (name.isNotBlank()) Text(name, Modifier.padding(vertical = 10.dp), fontSize = 17.sp, color = lime)
+        if (stats.isNotBlank()) Text(stats, color = muted, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
+        FlowRow(Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            AlbumIcon("More", R.drawable.oh_ellipsis_vertical, click = more)
+            if (count > 0) {
+                val shuffleIcon = when (shuffleLabel) {
+                    "Cancel shuffle" -> R.drawable.oh_x
+                    "Retry shuffle" -> R.drawable.oh_refresh_cw
+                    else -> R.drawable.oh_shuffle
+                }
+                AlbumIcon(shuffleLabel, shuffleIcon, click = shuffle)
+                PrimaryButton(onClick = play, modifier = Modifier.heightIn(min = 48.dp).widthIn(min = 128.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+                    Icon(painterResource(R.drawable.oh_play), null, Modifier.size(20.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Play", fontWeight = FontWeight.Bold)
+                }
+            }
+            if (download != null) AlbumIcon("Save album offline", R.drawable.oh_download, click = download)
+            else AlbumIcon("Browse editions", R.drawable.oh_disc_3, click = versions)
+        }
+        if (tracks.isNotEmpty()) {
+            var filtering by remember(pin.key) { mutableStateOf(false) }
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                itemVerticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = reverse, contentPadding = PaddingValues(horizontal = 2.dp),
+                    modifier = Modifier.semantics { stateDescription = if (descending) "Descending" else "Ascending" }) {
+                    Text("Track number", color = lettering)
+                    Text(if (descending) " ↑" else " ↓", color = lettering, fontSize = 18.sp)
+                }
+                Text((if (count == 1) "1 track" else "$count tracks") + (if (loadedOnly) " loaded" else ""),
+                    color = muted, style = MaterialTheme.typography.bodyMedium)
+                TextButton(onClick = { stars.value = !stars.value }, modifier = Modifier.semantics { selected = stars.value },
+                    contentPadding = PaddingValues(horizontal = 2.dp)) {
+                    val color = if (stars.value) lime else lettering
+                    Icon(painterResource(if (stars.value) R.drawable.oh_star_filled else R.drawable.oh_star), null, Modifier.size(17.dp), tint = color)
+                    Spacer(Modifier.width(4.dp))
+                    Text("Ratings", color = color)
+                }
+                if (savedCount != null) AlbumIcon("Filter album tracks", R.drawable.oh_filter, false,
+                    filtering || availability != PlaylistAvailability.All) { filtering = !filtering }
+            }
+            if (savedCount != null && filtering) {
+                Text("$savedCount available offline", color = muted)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (option in PlaylistAvailability.entries) FilterChip(availability == option, border = null, colors = phoneChipColors(),
+                        onClick = { filter(option); filtering = false }, label = { Text(option.label) })
+                }
+            } else if (availability != PlaylistAvailability.All) {
+                TextButton(onClick = { filter(PlaylistAvailability.All) }) { Text(availability.label + " ×") }
+            }
+            if (count == 0) Text("No tracks match this availability.", color = muted)
+        }
+    }
+    AlbumLegend(state)
+}
+
+internal fun AlbumDetails.trackInfo(track: Track, pin: Pin, stars: Boolean, plays: Long?) = buildList {
+    track.durationSeconds?.let { add(clockText((it * 1000).toLong())) }
+    if (stars) ratings[track.id]?.takeIf { it in 1..5 }?.let { add("★".repeat(it)) }
+    if (track.artist != (profile?.artist?.title ?: pin.detail)) add(track.artist)
+    plays?.let { add(if (it == 1L) "1 server play" else "$it server plays") }
+}.joinToString("  ")
+
+@Composable
+internal fun PhoneAlbumTrack(song: Track, position: Int, active: Boolean, info: String, state: AlbumDetails,
+                             play: () -> Unit, select: () -> Unit, more: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).combinedClickable(role = Role.Button, onClick = play, onLongClick = select,
+            onLongClickLabel = "Select tracks").padding(vertical = 8.dp)) {
+            if (state.flames.isNotEmpty()) FlameIcon(state.flames[song.id])
+            val disc = song.discNumber?.takeIf { it > 1 }?.let { "$it." }.orEmpty()
+            Text(disc + (song.trackNumber ?: position), Modifier.widthIn(min = 27.dp).padding(end = 8.dp),
+                textAlign = TextAlign.Center, color = muted, style = MaterialTheme.typography.bodyMedium)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(song.title, fontSize = 16.sp, lineHeight = 23.sp, fontWeight = FontWeight.Medium,
+                    color = if (active) lime else lettering, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(info, fontSize = 14.sp, lineHeight = 20.sp, color = muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        AlbumIcon("More for " + song.title, R.drawable.oh_ellipsis_vertical, raised = false, click = more)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun PhoneAlbumActions(close: () -> Unit, rows: @Composable ColumnScope.() -> Unit) {
+    ModalBottomSheet(onDismissRequest = close, containerColor = panel,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
+            Text("Album actions", Modifier.padding(vertical = 12.dp), color = lettering,
+                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            rows()
+        }
+        HorizontalDivider()
+        Row(Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.End) {
+            Key("Close", click = close)
+        }
+    }
+}
+
+@Composable
+internal fun AlbumIcon(label: String, @DrawableRes image: Int, raised: Boolean = true, active: Boolean? = null, click: () -> Unit) {
+    val choosing = LocalSelectingCell.current
+    IconButton(onClick = click, enabled = !choosing, modifier = Modifier.alpha(if (choosing) 0f else 1f)
+        .semantics { text = AnnotatedString(label); if (active != null) selected = active }) {
+        Box(Modifier.size(44.dp).background(if (raised) phoneRaised else Color.Transparent, CircleShape),
+            contentAlignment = Alignment.Center) {
+            Icon(painterResource(image), null, Modifier.size(20.dp), tint = if (active == true) lime else if (raised) lettering else muted)
+        }
+    }
+}
+
+@Composable
+internal fun AlbumHeader(session: DroppedNeedle.Session, pin: Pin, state: AlbumDetails, stars: MutableState<Boolean>,
+                         television: Boolean, versions: () -> Unit, transfers: (String) -> Unit, open: (Pin) -> Unit) {
+    Row(Modifier.padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Cover(session, pin.id, Modifier.size(if (television) 124.dp else 104.dp))
+        Column(Modifier.weight(1f)) {
+            val artist = state.profile?.artist
+            if (artist != null) Key(artist.title) { open(artist) }
+            else if (pin.detail.isNotEmpty()) Text(pin.detail)
+            state.profile?.stats?.takeIf { it.isNotBlank() }?.let { Text(it, color = muted) }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                (state.profile?.radio ?: pin.libraryRadio)?.let { radio -> Key("Album radio") { open(radio) } }
+                Key("Copies & editions", click = versions)
+                if (serverRequestsAllowed && !session.offlineOnly) state.profile?.group?.let { group ->
+                    Key("DN downloads") { transfers(group) }
+                }
+                Key(if (stars.value) "Hide ratings" else "Show ratings", stars.value) { stars.value = !stars.value }
+            }
+        }
+    }
+    AlbumLegend(state)
+}
+
+@Composable
+private fun AlbumLegend(state: AlbumDetails) {
+    if (state.ratingError) Text("Ratings unavailable", color = muted)
+    if (state.flames.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        for (tier in Flame.entries) if (tier in state.flames.values) {
+            Row(verticalAlignment = Alignment.CenterVertically) { FlameIcon(tier); Text(tier.label, color = muted) }
+        }
+    }
+}
+
+private val Flame.label get() = if (this == Flame.Standout) "Album standout" else "Widely played"
+
+@Composable
+internal fun FlameIcon(tier: Flame?) {
+    val accent = lime
+    Canvas(Modifier.size(22.dp).semantics { if (tier != null) contentDescription = tier.label }) {
+        if (tier == null) return@Canvas
+        val u = size.width / 24f
+        val flame = Path().apply {
+            moveTo(12*u, 2*u)
+            cubicTo(13*u, 8*u, 4*u, 9*u, 5*u, 15*u)
+            cubicTo(6*u, 24*u, 19*u, 24*u, 19*u, 14*u)
+            quadraticTo(19*u, 10*u, 16*u, 8*u)
+            quadraticTo(16*u, 11*u, 14*u, 12*u)
+            quadraticTo(16*u, 6*u, 12*u, 2*u)
+            close()
+        }
+        drawPath(flame, accent, style = if (tier == Flame.WidelyPlayed) Fill else Stroke(1.8f*u))
+    }
+}
+
+@Composable
+internal fun AlbumFooter(notes: AlbumNotes?, tracks: List<Track>, phone: Boolean) {
+    var reading by remember { mutableStateOf(false) }
+    val summary = notes?.summary.orEmpty()
+    val tags = remember(tracks, notes) {
+        (tracks.mapNotNull { it.seed?.genre } + notes?.tags.orEmpty()).distinctBy { it.lowercase() }
+    }
+    if (summary.isNotEmpty()) {
+        if (phone) {
+            HorizontalDivider(Modifier.padding(vertical = 14.dp))
+            Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { reading = true }) {
+                Text("About this album", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text(summary, Modifier.padding(vertical = 10.dp), color = muted, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
+        } else {
+            Key("About this album") { reading = true }
+            Text(summary, color = muted, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        }
+        if (reading) AlertDialog(onDismissRequest = { reading = false }, title = { Text("About this album") },
+            text = { Text(summary, Modifier.verticalScroll(rememberScrollState())) },
+            confirmButton = { Key("Close") { reading = false } })
+    }
+    if (tags.isNotEmpty()) {
+        Heading("Genres")
+        Text(tags.joinToString(" · "), color = muted)
+    }
+}

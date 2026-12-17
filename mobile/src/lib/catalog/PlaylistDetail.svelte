@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PlaylistDelete from './PlaylistDelete.svelte';
 	import CatalogSample from './CatalogSample.svelte';
 	import { tr, uiText } from '../i18n';
 	import WebDetail from './WebDetail.svelte';
@@ -13,7 +14,6 @@
 		renamePlaylist,
 		movePlaylistEntry,
 		removePlaylistEntry,
-		deletePlaylist,
 		type Playlist
 	} from './playlists';
 	import { entryStatus, importStatus, playlistRequests } from './playlistRequests.svelte';
@@ -146,7 +146,7 @@
 			if (!request.signal.aborted) busy = false;
 		}
 	}
-	async function change(action: () => Promise<unknown>, deleted = false) {
+	async function change(action: () => Promise<unknown>) {
 		if (saving) return false;
 		saving = true;
 		editError = '';
@@ -155,8 +155,7 @@
 			window.dispatchEvent(new Event('dn-playlists-updated'));
 			dialog = null;
 			remove = null;
-			if (deleted) onback();
-			else await load();
+			await load();
 			return !error;
 		} catch (cause) {
 			if (cause instanceof DnError && cause.status === 403) await load();
@@ -437,39 +436,24 @@
 			if (detail) detail.playlist = item;
 		}}
 	/>
-{:else if dialog === 'remove' || dialog === 'delete'}
-	<PlaylistDialog
-		title={dialog === 'remove' ? 'Remove track?' : 'Delete playlist?'}
-		onclose={close}
-		busy={saving}
-	>
-		<p>
-			{dialog === 'remove'
-				? 'Remove “' + remove?.title + '” from “' + current.name + '”?'
-				: 'Permanently delete “' + current.name + '” for everyone who uses it?'}
-		</p>
+{:else if dialog === 'delete'}
+	<PlaylistDelete {session} target={{ kind: 'playlist', value: current }} onclose={close} ondeleted={onback} />
+{:else if dialog === 'remove' && remove}
+	<PlaylistDialog title="Remove track?" onclose={close} busy={saving}>
+		<p>Remove “{remove.title}” from “{current.name}”?</p>
 		{#if editError}<p role="alert">{editError}</p>{/if}
 		<div class="actions">
 			<button class="secondary" disabled={saving} onclick={close}>{uiText('Cancel')}</button>
-			{#if dialog === 'remove' && remove}
-				<button
-					class="primary"
-					disabled={saving}
-					onclick={() => {
-						if (remove) {
-							const id = remove.id;
-							void change(() => removePlaylistEntry(session, current.id, id));
-						}
-					}}>{uiText('Remove track')}</button
-				>
-			{:else}
-				<button
-					class="primary"
-					disabled={saving}
-					onclick={() => change(() => deletePlaylist(session, current.id), true)}
-					>{uiText('Delete playlist')}</button
-				>
-			{/if}
+			<button
+				class="primary"
+				disabled={saving}
+				onclick={() => {
+					if (remove) {
+						const id = remove.id;
+						void change(() => removePlaylistEntry(session, current.id, id));
+					}
+				}}>{uiText('Remove track')}</button
+			>
 		</div>
 	</PlaylistDialog>
 {/if}

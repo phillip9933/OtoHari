@@ -36,6 +36,7 @@ import androidx.media3.exoplayer.audio.AudioSink;
 import androidx.media3.exoplayer.audio.AudioSink.SinkFormatSupport;
 import androidx.media3.exoplayer.audio.DecoderAudioRenderer;
 import androidx.media3.exoplayer.audio.DefaultAudioSink;
+import java.util.Objects;
 
 /** Decodes and renders audio using FFmpeg. */
 @UnstableApi
@@ -116,13 +117,16 @@ public final class FfmpegAudioRenderer extends DecoderAudioRenderer<FfmpegAudioD
   protected DecoderReuseEvaluation canReuseDecoder(String name, Format previous, Format next) {
     // ALAC packets are independently decodable with the same magic cookie. Keep feeding the
     // existing decoder so a natural queue transition does not need to drain and recreate it.
-    // Media3 configures sink trimming when it initializes a decoder, so keep that path for edits.
+    // DecoderAudioRenderer configures the sink only on decoder initialization. A new
+    // occurrence needs its own gain, edge fades and duration even with identical ALAC packets.
     if (MimeTypes.AUDIO_ALAC.equals(previous.sampleMimeType)
         && MimeTypes.AUDIO_ALAC.equals(next.sampleMimeType)
         && previous.sampleRate > 0 && previous.sampleRate == next.sampleRate
         && previous.channelCount > 0 && previous.channelCount == next.channelCount
         && previous.encoderDelay == 0 && previous.encoderPadding == 0
         && next.encoderDelay == 0 && next.encoderPadding == 0
+        && Objects.equals(previous.customData, next.customData)
+        && Objects.equals(previous.metadata, next.metadata)
         && previous.initializationData.size() == 1
         && previous.initializationData.get(0).length == 24
         && previous.initializationDataEquals(next)) {

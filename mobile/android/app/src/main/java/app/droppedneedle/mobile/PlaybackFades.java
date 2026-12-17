@@ -49,7 +49,7 @@ final class PlaybackFades implements Player.Listener {
         ExoPlayer tail;
         final PlaybackSound.GainProcessor gain = new PlaybackSound.GainProcessor();
         SmartFadePlan.Handoff handoff;
-        int overlap, start;
+        int overlap, start, tailMs, headMs;
         long outgoingDuration;
         float outgoingPeak, incomingPeak;
         boolean measured, tailStarted;
@@ -247,7 +247,8 @@ final class PlaybackFades implements Player.Listener {
                         Math.min(limit, outgoing.windowMs));
                 float outgoingPeak = SmartFadePlan.peak(outgoing.peaks, overlap);
                 float incomingPeak = SmartFadePlan.peak(incoming.peaks, overlap);
-                main.post(() -> measured(pair, outgoing, overlap, outgoingPeak, incomingPeak));
+                int tailMs = SmartFadePlan.quiet(outgoing.rms), headMs = SmartFadePlan.quiet(incoming.rms);
+                main.post(() -> measured(pair, outgoing, overlap, outgoingPeak, incomingPeak, tailMs, headMs));
             } catch (IOException | RuntimeException ignored) {
                 // Independent fades continue when an edge cannot be measured.
             }
@@ -255,10 +256,12 @@ final class PlaybackFades implements Player.Listener {
     }
 
     private void measured(Boundary pair, SmartFadeAudio.Edge edge, int overlap,
-            float outgoingPeak, float incomingPeak) {
+            float outgoingPeak, float incomingPeak, int tailMs, int headMs) {
         if (closed || upcoming != pair || !permitsMix.getAsBoolean()) return;
         pair.job = null;
         pair.overlap = overlap;
+        pair.tailMs = tailMs;
+        pair.headMs = headMs;
         pair.outgoingDuration = edge.duration;
         pair.outgoingPeak = outgoingPeak;
         pair.incomingPeak = incomingPeak;
@@ -399,7 +402,7 @@ final class PlaybackFades implements Player.Listener {
                 pair.overlap -= elapsed;
                 pair.tail.seekTo(pair.start);
             }
-            pair.handoff = new SmartFadePlan.Handoff(pair.overlap);
+            pair.handoff = new SmartFadePlan.Handoff(pair.overlap, pair.tailMs, pair.headMs);
             pair.tail.setPlaybackParameters(player.getPlaybackParameters());
             pair.gain.factor = sound.primary.factor;
             level(player, 0);
