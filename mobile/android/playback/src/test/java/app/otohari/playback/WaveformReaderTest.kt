@@ -94,6 +94,23 @@ class WaveformReaderTest {
         assertTrue(directory.root.listFiles()!!.isEmpty())
     }
 
+    @Test fun failedStreamCanRecoverFromALaterPlaybackCacheWithoutAnotherStream() = runBlocking {
+        var local: java.io.File? = null
+        var checks = 0
+        val peaks = List(112) { it / 112f }
+        val input = WaveformAudio(directory.root, OkHttpClient(), { local }, { checks++; null },
+            { peaks }) { _, _ -> error("No stream expected") }
+        val reader = WaveformReader(input::read)
+        assertTrue(reader.read(one, 60000).isEmpty())
+        // The download can disappear between a status event and the local read.
+        assertTrue(reader.read(one, 60000, input::readSaved).isEmpty())
+        local = directory.newFile("audio")
+        assertEquals(peaks, reader.read(one, 60000, input::readSaved))
+        local = null
+        assertEquals(peaks, reader.read(one, 60000))
+        assertEquals(1, checks)
+    }
+
     @Test fun aSavedCopyNeverFallsThroughToTheNetwork() = runBlocking {
         val saved = directory.newFile()
         var profileRead = false
@@ -102,5 +119,23 @@ class WaveformReaderTest {
         }
         assertTrue(WaveformReader(input::read).read(one, 60000).isEmpty())
         assertFalse(profileRead)
+    }
+
+    @Test fun stalledCodecCannotKeepTheUiWaitingOrCacheALateResult() = runBlocking {
+        val entered = CountDownLatch(1)
+        val finish = CountDownLatch(1)
+        val reader = WaveformReader { _, _, _ ->
+            entered.countDown()
+            // Simulate a blocking platform call which does not poll AnalysisJob.
+            finish.await(5, TimeUnit.SECONDS)
+            listOf(.1f)
+        }
+        try {
+            withTimeout(2000) {
+                assertTrue(reader.read(one, 60000, timeoutMs = 250).isEmpty())
+                assertEquals(0L, entered.count)
+            }
+        } finally { finish.countDown() }
+        assertEquals(listOf(.8f), reader.read(one, 60000, source = { _, _, _ -> listOf(.8f) }))
     }
 }

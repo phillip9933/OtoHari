@@ -61,7 +61,7 @@ internal fun GridPlayer(grid: PlayerGrid, account: DroppedNeedle.Session, librar
             delay(300)
         }
     }
-    val peaks = waveformPeaks(library, track, length, active && grid.usesWaveform)
+    val peaks = waveformPeaks(library, track, length, active, requested = grid.usesWaveform)
     val toggle: @Composable (Int?) -> Unit = { glyph ->
         val (label, icon) = when {
             radio == RadioStatus.Finding -> language[InterfaceLabel.StopAutoplay] to Transport.Stop
@@ -81,7 +81,8 @@ internal fun GridPlayer(grid: PlayerGrid, account: DroppedNeedle.Session, librar
     }) {
         PlayerCanvas(grid, Modifier.weight(1f).fillMaxWidth()) { tile ->
             val key = tile.keyStyle(art)?.let { DeckKey(it, tile.buttonFinish, tile) }
-            CompositionLocalProvider(LocalDeckKey provides key) {
+            val phoneButton = tile.takeIf { !television && key == null && it.hasPhoneFace }
+            CompositionLocalProvider(LocalDeckKey provides key, LocalPhoneGridButton provides phoneButton) {
                 val surface = if (tile.showsFader)
                     Modifier.background(Color(0xff1b2328).copy(alpha = (tile.appearance.faderOpacity ?: 100) / 100f), RoundedCornerShape(6.dp))
                 else Modifier
@@ -133,7 +134,7 @@ internal fun GridPlayer(grid: PlayerGrid, account: DroppedNeedle.Session, librar
                         PlayerField.Playlist -> DeckAction("Playlist", playlist)
                         PlayerField.Sleep -> DeckAction("Sleep", timer)
                         PlayerField.Quality -> QualityBadge(account, library, track, active, television)
-                        PlayerField.Output -> SpeakerButton(library, compact = hearth || key != null)
+                        PlayerField.Output -> SpeakerButton(library, compact = !television || hearth || key != null)
                         PlayerField.More -> TransportKey(language[InterfaceLabel.More], Transport.More, glyph = tile.iconSize, click = actions)
                         PlayerField.Download -> GridDownload(library.downloads, track, tile)
                         PlayerField.UpNext -> if (!tile.preview) {

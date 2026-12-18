@@ -24,12 +24,17 @@ import app.otohari.playback.LibraryPlayer
 
 @Composable
 internal fun PhonePlaybackHeader(library: LibraryPlayer, sleep: String?, collapse: () -> Unit,
-                                 timer: () -> Unit, pane: (PlayerPane) -> Unit) {
+                                 timer: () -> Unit, pane: (PlayerPane) -> Unit, grid: PlayerGrid? = null) {
     Row(Modifier.fillMaxWidth().playerSwipe(PlayerPane.Playing, true, pane),
         verticalAlignment = Alignment.CenterVertically) {
         PlaybackIcon("Back to music", R.drawable.oh_chevron_down, click = collapse)
         Spacer(Modifier.weight(1f))
-        SpeakerButton(library, compact = true)
+        if (grid?.item(PlayerField.Output) == null) SpeakerButton(library, compact = true)
+        if (grid != null && grid.item(PlayerField.Queue) == null && grid.item(PlayerField.QueuePanel) == null &&
+            grid.item(PlayerField.UpNext) == null) {
+            PlaybackIcon(LocalLanguage.current.active[InterfaceLabel.Queue], R.drawable.oh_list_music) { pane(PlayerPane.Queue) }
+        }
+        if (grid?.item(PlayerField.Sleep) != null) return@Row
         if (sleep == null) PlaybackIcon("Sleep timer", R.drawable.oh_timer, click = timer)
         else TextButton(onClick = timer) {
             Icon(painterResource(R.drawable.oh_timer), "Sleep timer")

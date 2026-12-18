@@ -6,7 +6,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.focus.FocusRequester
@@ -24,7 +23,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -57,24 +55,13 @@ private enum class CredentialForm { Password, Token }
 private enum class PairStep { Idle, Checking, ConfirmMethod, Browser, Waiting }
 
 @Composable
-private fun StaySignedIn(keep: Boolean, change: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-        .toggleable(keep, role = Role.Switch, onValueChange = change),
-        verticalAlignment = Alignment.CenterVertically) {
-        Text("Stay signed in on this device", color = muted, modifier = Modifier.weight(1f))
-        ListeningSwitch(checked = keep, onCheckedChange = null)
-    }
-}
-
-@Composable
 internal fun PairDevice(name: String, television: Boolean, clientID: String,
                         openBrowser: suspend (String) -> String?,
                         clientFor: (String, String) -> DroppedNeedle = ::DroppedNeedle,
                         pendingPages: List<String> = emptyList(),
                         retrySignOut: () -> Unit = {},
                         foreground: Boolean = true,
-                        linked: (DroppedNeedle.Session, Boolean) -> Unit) {
-    var keep by remember { mutableStateOf(false) }
+                        linked: (DroppedNeedle.Session) -> Unit) {
     var server by remember { mutableStateOf(if (television) "https://" else "") }
     var proxy by remember(server, clientID) { mutableStateOf<DroppedNeedle?>(null) }
     var editProxy by remember { mutableStateOf(false) }
@@ -91,8 +78,8 @@ internal fun PairDevice(name: String, television: Boolean, clientID: String,
     var error by remember { mutableStateOf("") }
     var credentials by remember(client) { mutableStateOf<CredentialForm?>(null) }
     if (client != null && !television) when (credentials) {
-        CredentialForm.Password -> return PasswordSignIn(checkNotNull(method?.passwords), name, keep, linked) { credentials = null }
-        CredentialForm.Token -> return TokenSignIn(client, name, keep, linked) { credentials = null }
+        CredentialForm.Password -> return PasswordSignIn(checkNotNull(method?.passwords), name, linked) { credentials = null }
+        CredentialForm.Token -> return TokenSignIn(client, name, linked) { credentials = null }
         null -> Unit
     }
     var approval by remember { mutableStateOf<Approval?>(null) }
@@ -161,7 +148,7 @@ internal fun PairDevice(name: String, television: Boolean, clientID: String,
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text(offer.address + "\n\nContinue only if you sent this address from your phone.")
-                    Key("Stay signed in on this TV · " + if (keep) "On" else "Off", keep) { keep = !keep }
+                    Text("This TV stays signed in until you sign out.", color = muted)
                 }
             },
             confirmButton = { PrimaryButton(onClick = {
@@ -191,7 +178,7 @@ internal fun PairDevice(name: String, television: Boolean, clientID: String,
                     val choice = checkNotNull(method)
                     val account = choice.browser(name, openBrowser)
                     ensureActive()
-                    if (method === choice && step == PairStep.Browser) linked(account, keep)
+                    if (method === choice && step == PairStep.Browser) linked(account)
                 }
                 PairStep.Waiting -> {
                     val choice = checkNotNull(method)
@@ -202,7 +189,7 @@ internal fun PairDevice(name: String, television: Boolean, clientID: String,
                         }
                     }
                     ensureActive()
-                    if (method === choice) linked(account, keep)
+                    if (method === choice) linked(account)
                 }
                 else -> Unit
             }
@@ -259,9 +246,7 @@ internal fun PairDevice(name: String, television: Boolean, clientID: String,
                     keyboardActions = if (television) KeyboardActions(onDone = { proceedFocus.requestFocus() })
                         else KeyboardActions(onDone = { withServer { step = PairStep.Checking } }))
                 if (error.isNotEmpty()) Text(error, color = warning)
-                if (television) {
-                    Key("Stay signed in · " + if (keep) "On" else "Off", keep) { keep = !keep }
-                }
+                if (television) Text("This TV stays signed in until you sign out.", color = muted)
                 Box(Modifier.focusRequester(proceedFocus)) {
                     PairAction("Continue", television, primary = true) {
                         withServer { retry = true; step = PairStep.Checking }
@@ -287,7 +272,6 @@ internal fun PairDevice(name: String, television: Boolean, clientID: String,
                         }
                         if (client != null) PairAction("Check code sign-in", television) { showCheck = true }
                         if (!television && error.isNotEmpty()) {
-                            StaySignedIn(keep) { keep = it }
                             PairAction("Use a device token", false) { withServer { credentials = CredentialForm.Token } }
                         }
                     }
@@ -320,7 +304,6 @@ internal fun PairDevice(name: String, television: Boolean, clientID: String,
                             Key("Continue with Plex") { step = PairStep.Waiting }
                         }
                     } else {
-                        StaySignedIn(keep) { keep = it }
                         val options = choice.phoneMethods
                         for ((index, option) in options.withIndex()) {
                             if (index > 0 && !more) break

@@ -131,7 +131,7 @@ internal fun ArtworkDisplay(account: DroppedNeedle.Session, library: LibraryPlay
             delay(500)
         }
     }
-    val peaks = waveformPeaks(library, song, length, foreground && timeline.style == SeekStyle.Waveform)
+    val peaks = waveformPeaks(library, song, length, foreground, requested = timeline.style == SeekStyle.Waveform)
     val label = when {
         library.playbackFailed && !reconnecting -> "Retry"
         radio == app.otohari.playback.RadioStatus.Finding -> language[InterfaceLabel.StopAutoplay]

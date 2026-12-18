@@ -35,7 +35,9 @@ internal val LocalDeckKey = compositionLocalOf<DeckKey?> { null }
 @Composable
 internal fun DeckAction(label: String, action: () -> Unit) {
     val key = LocalDeckKey.current
-    if (key == null) Key(label, click = action)
+    val phone = LocalPhoneGridButton.current
+    if (phone != null) PhoneGridControl(phone, phone.field.title, click = action)
+    else if (key == null) Key(label, click = action)
     else DeckButton(key, label, click = action) { color ->
         Text(label, color = color, maxLines = 1, fontSize = 13.sp, overflow = TextOverflow.Ellipsis)
     }

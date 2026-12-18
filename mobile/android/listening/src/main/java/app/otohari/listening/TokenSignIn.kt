@@ -19,8 +19,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun TokenSignIn(server: DroppedNeedle, name: String, keep: Boolean,
-                         linked: (DroppedNeedle.Session, Boolean) -> Unit, close: () -> Unit) {
+internal fun TokenSignIn(server: DroppedNeedle, name: String,
+                         linked: (DroppedNeedle.Session) -> Unit, close: () -> Unit) {
     var token by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf("") }
@@ -37,7 +37,6 @@ internal fun TokenSignIn(server: DroppedNeedle, name: String, keep: Boolean,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             visualTransformation = PasswordVisualTransformation())
         if (problem.isNotEmpty()) Text(problem, color = MaterialTheme.colorScheme.error)
-        Text(if (keep) "Stay signed in on this device" else "Sign in for this session", color = muted)
         PrimaryButton(enabled = !busy && token.isNotBlank(), onClick = {
             if (busy) return@PrimaryButton
             busy = true
@@ -48,7 +47,7 @@ internal fun TokenSignIn(server: DroppedNeedle, name: String, keep: Boolean,
                 try {
                     val account = server.signInWithToken(secret, name)
                     ensureActive()
-                    linked(account, keep)
+                    linked(account)
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { problem = (e as? LinkFailure)?.explanation ?: "Couldn’t verify the token. Check your connection." }
                 finally { busy = false }

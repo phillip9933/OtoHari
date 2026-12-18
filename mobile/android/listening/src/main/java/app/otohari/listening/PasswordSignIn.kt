@@ -18,8 +18,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun PasswordSignIn(server: DroppedNeedle.PasswordOptions, name: String, keep: Boolean,
-                            linked: (DroppedNeedle.Session, Boolean) -> Unit, close: () -> Unit) {
+internal fun PasswordSignIn(server: DroppedNeedle.PasswordOptions, name: String,
+                            linked: (DroppedNeedle.Session) -> Unit, close: () -> Unit) {
     var method by remember(server) { mutableStateOf(server.choices.first()) }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -45,7 +45,6 @@ internal fun PasswordSignIn(server: DroppedNeedle.PasswordOptions, name: String,
             label = { Text("Password") }, modifier = Modifier.fillMaxWidth(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             visualTransformation = PasswordVisualTransformation())
-        Text(if (keep) "Stay signed in on this device" else "Sign in for this session", color = muted)
         PrimaryButton(enabled = !busy && username.isNotBlank() && password.isNotEmpty(), onClick = {
             if (busy) return@PrimaryButton
             busy = true
@@ -56,7 +55,7 @@ internal fun PasswordSignIn(server: DroppedNeedle.PasswordOptions, name: String,
                 try {
                     val account = server.signIn(method, username, secret, name)
                     ensureActive()
-                    linked(account, keep)
+                    linked(account)
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { problem = (e as? LinkFailure)?.explanation ?: "Couldn’t sign in. Check your connection." }
                 finally { busy = false }

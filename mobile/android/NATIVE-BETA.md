@@ -1,4 +1,4 @@
-# OtoHari for Android phones · 2.0.0-beta.10
+# OtoHari for Android phones · 2.0.0-beta.12
 
 The GitHub beta is a native Kotlin and Compose phone app. The direct build can update the GitHub 1.8 package. The legacy app directory in this tag is retained for reference. This standalone phone snapshot builds without the Capacitor project.
 
@@ -17,3 +17,13 @@ For the optional ART check on a disposable emulator, run the script from mobile/
 ```sh
 python3 ../scripts/verify-native-art.py "$APK" --emulator "$SERIAL" --direct-updates --player --mapping phone/build/outputs/mapping/directRelease/mapping.txt
 ```
+
+## Google Play closed testing
+
+To build the unsigned Play bundle for this beta, run from mobile/android with JDK 21.
+
+```sh
+./gradlew --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1g' -Potohari.native=true -Potohari.play=true -Potohari.playVersionCode=66 :phone:testPlayReleaseUnitTest :phone:lintPlayRelease :phone:bundlePlayRelease
+```
+
+The Play app uses the original package and the 1.8 import reader. It includes the Play privacy policy and excludes the direct APK updater. Omitting the Play version code builds a separate preview that cannot update an existing Play installation. Google Play signs installations distributed through its testing track.

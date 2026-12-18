@@ -1,6 +1,7 @@
 package app.otohari.playback
 
 import android.media.AudioFormat
+import android.media.MediaDataSource
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import app.otohari.core.Codec
@@ -16,9 +17,17 @@ import kotlin.math.abs
 import kotlinx.coroutines.*
 import okhttp3.OkHttpClient
 
+/** Progress is scoped to one read. Only a completed waveform may enter the track cache. */
+sealed interface WaveformProgress {
+    data class Reading(val percent: Int?, val bytes: Long = 0) : WaveformProgress
+    data class Decoding(val prefix: List<Float>) : WaveformProgress
+    companion object { const val BINS = 112 }
+}
+
 /** Peak envelope, not a sum of channels. Opposite-polarity stereo must not appear silent. */
-internal class TrackPeaks(private val durationUs: Long) {
-    private val values = FloatArray(112)
+internal class TrackPeaks(private val durationUs: Long, private val report: ((WaveformProgress) -> Unit)? = null) {
+    private val values = FloatArray(WaveformProgress.BINS)
+    private var published = 0
     private var sampled = false
     init { require(durationUs in 1..EdgeDecoder.MAX_DURATION_US) }
 
@@ -27,21 +36,39 @@ internal class TrackPeaks(private val durationUs: Long) {
         val stride = channels * EdgeDecoder.sampleBytes(encoding)
         require(pcm.remaining() % stride == 0 && pcm.remaining() <= 4194304)
         pcm.order(ByteOrder.LITTLE_ENDIAN)
-        var frame = 0L
-        while (pcm.hasRemaining()) {
-            val at = timeUs + frame++ * 1000000L / rate
+        // Most buffers fit a single bin. Find the next boundary once instead of
+        // doing timestamp and bin divisions per frame on high-rate stereo audio.
+        val frames = pcm.remaining() / stride
+        fun frameAt(us: Long) = (((us - timeUs) * rate + 999999L) / 1000000L).coerceIn(0L, frames.toLong()).toInt()
+        var frame = frameAt(0)
+        pcm.position(pcm.position() + frame * stride)
+        while (frame < frames) {
+            val at = timeUs + frame * 1000000L / rate
             if (at >= durationUs) break
-            var peak = 0f
-            repeat(channels) {
-                val value = EdgeDecoder.sampleValue(pcm, encoding)
-                require(value.isFinite())
-                peak = maxOf(peak, abs(value))
+            val bin = (at * values.size / durationUs).toInt()
+            // Don't stretch a partial waveform to fit the song. Publish finished bins only.
+            if (report != null && (bin >= published + 4 || published == 0 && bin > 0)) {
+                published = bin
+                report(WaveformProgress.Decoding(values.take(bin)))
             }
-            if (at >= 0) {
-                val bin = (at * values.size / durationUs).toInt()
-                values[bin] = maxOf(values[bin], minOf(peak, 1f))
-                sampled = true
+            val end = frameAt(((bin + 1) * durationUs + values.size - 1) / values.size)
+            var peak = values[bin]
+            if (encoding == AudioFormat.ENCODING_PCM_16BIT) {
+                var magnitude = 0
+                repeat((end - frame) * channels) {
+                    magnitude = maxOf(magnitude, abs(pcm.short.toInt()))
+                }
+                peak = maxOf(peak, magnitude / 32768f)
+            } else {
+                repeat((end - frame) * channels) {
+                    val value = EdgeDecoder.sampleValue(pcm, encoding)
+                    require(value.isFinite())
+                    peak = maxOf(peak, abs(value))
+                }
             }
+            values[bin] = minOf(peak, 1f)
+            sampled = true
+            frame = end
         }
         return sampled
     }
@@ -70,23 +97,28 @@ internal class WaveformReader(
         cache.clear()
     }
 
-    suspend fun read(track: Track, duration: Long): List<Float> {
+    suspend fun read(track: Track, duration: Long, source: (Track, Long, AnalysisJob) -> List<Float> = load,
+                     report: ((WaveformProgress) -> Unit)? = null, timeoutMs: Long = 30_000L): List<Float> {
         if (closed || duration !in 1..3600000L) return emptyList()
         cache[track.id]?.let { return it }
         active?.cancel()
-        val job = AnalysisJob()
+        val job = AnalysisJob(report)
         active = job
         try {
-            val result = withContext(io) {
-                suspendCancellableCoroutine { continuation ->
+            // A blocking extractor or codec may not return in time to call job.check().
+            // Bound the UI wait independently and keep at most one analysis on this worker.
+            val result = withTimeoutOrNull(timeoutMs) {
+                suspendCancellableCoroutine<List<Float>> { continuation ->
                     continuation.invokeOnCancellation { job.cancel() }
-                    val peaks = try {
-                        job.check()
-                        load(track, duration, job)
-                    } catch (_: Exception) { emptyList() }
-                    continuation.resume(peaks)
+                    io.dispatch(continuation.context) {
+                        val peaks = try {
+                            job.check()
+                            source(track, duration, job)
+                        } catch (_: Exception) { emptyList() }
+                        continuation.resume(peaks)
+                    }
                 }
-            }
+            } ?: return emptyList()
             if (closed || active !== job) return emptyList()
             if (result.isNotEmpty()) {
                 cache[track.id] = result
@@ -99,7 +131,7 @@ internal class WaveformReader(
     }
 }
 
-private const val MAX_BYTES = 128L * 1024 * 1024
+internal const val WAVEFORM_MAX_BYTES = 128L * 1024 * 1024
 
 internal class WaveformAudio(
     private val directory: File, private val http: OkHttpClient, private val file: (String) -> File?,
@@ -110,63 +142,75 @@ internal class WaveformAudio(
         val swept = AtomicBoolean()
     }
 
-    fun read(track: Track, duration: Long, job: AnalysisJob): List<Float> {
+    fun readSaved(track: Track, duration: Long, job: AnalysisJob): List<Float> =
+        read(track, duration, job, savedOnly = true)
+
+    fun read(track: Track, duration: Long, job: AnalysisJob): List<Float> =
+        read(track, duration, job, savedOnly = false)
+
+    private fun read(track: Track, duration: Long, job: AnalysisJob, savedOnly: Boolean): List<Float> {
         job.check()
         file(track.id)?.let { return cached(track.id) ?: decodeWaveform(it, duration, job) }
+        if (savedOnly) return emptyList()
         val quality = checkNotNull(onlineQuality())
         if (swept.compareAndSet(false, true)) directory.listFiles { _, name ->
             name.startsWith("oh-wave-") && name.endsWith(".audio")
         }?.forEach { it.delete() }
         val temporary = File.createTempFile("oh-wave-", ".audio", directory)
         try {
-            fun copy(original: Boolean): Boolean {
+            fun analyze(original: Boolean): List<Float>? {
                 check(quality == onlineQuality())
                 val request = stream(track, if (original) StreamQuality() else quality)
                 job.open(http, request, null).use { response ->
-                    if (!original && response.code == 409 && quality.codec != Codec.Original) return false
+                    if (!original && response.code == 409 && quality.codec != Codec.Original) return null
                     val body = checkNotNull(response.body)
-                    check(response.code == 200 && body.contentLength() <= MAX_BYTES)
-                    val input = body.byteStream()
-                    temporary.outputStream().use { out ->
-                        val buffer = ByteArray(65536)
-                        var count = 0L
-                        var checkAt = 0L
-                        while (true) {
-                            job.check()
-                            val n = input.read(buffer)
-                            if (n < 0) break
-                            if (count >= checkAt) {
-                                check(onlineQuality() == quality)
-                                checkAt = count + 1048576
-                            }
-                            count += n
-                            check(n > 0 && count <= MAX_BYTES)
-                            out.write(buffer, 0, n)
+                    val length = body.contentLength()
+                    check(response.code == 200 && length <= WAVEFORM_MAX_BYTES)
+                    job.report?.invoke(WaveformProgress.Reading(if (length > 0) 0 else null))
+                    WaveformSpool(temporary, body.byteStream(), length, job) { onlineQuality() == quality }.use { spool ->
+                        // Live conversions can omit Content-Length. Only give the extractor
+                        // a seekable stream when we know its precise bounds.
+                        if (length <= 0) {
+                            spool.finish()
+                            return decodeWaveform(temporary, duration, job)
                         }
+                        val data = object : MediaDataSource() {
+                            override fun getSize() = length
+                            override fun readAt(position: Long, dst: ByteArray, offset: Int, size: Int) =
+                                spool.readAt(position, dst, offset, size)
+                            override fun close() = Unit // The enclosing use block owns the spool.
+                        }
+                        val peaks = decodeWaveform(duration, job) { it.setDataSource(data) }
+                        spool.finish()
+                        return peaks
                     }
-                    return true
                 }
             }
-            if (!copy(false)) copy(true)
-            job.check()
-            return decodeWaveform(temporary, duration, job)
+            return analyze(false) ?: requireNotNull(analyze(true))
         } finally { temporary.delete() }
     }
 }
 
 internal fun decodeWaveform(file: File, duration: Long, job: AnalysisJob): List<Float> {
     job.check()
-    require(file.length() in 1..MAX_BYTES)
+    require(file.length() in 1..WAVEFORM_MAX_BYTES)
+    return decodeWaveform(duration, job) { extractor ->
+        file.inputStream().use { extractor.setDataSource(it.fd) }
+    }
+}
+
+private fun decodeWaveform(duration: Long, job: AnalysisJob, open: (MediaExtractor) -> Unit): List<Float> {
     val extractor = MediaExtractor()
     try {
-        extractor.setDataSource(file.absolutePath)
+        open(extractor)
         for (index in 0 until extractor.trackCount) {
             val format = extractor.getTrackFormat(index)
             val mime = format.getString(MediaFormat.KEY_MIME) ?: continue
             if (!mime.startsWith("audio/")) continue
             val length = if (format.containsKey(MediaFormat.KEY_DURATION))
                 format.getLong(MediaFormat.KEY_DURATION).takeIf { it > 0 } ?: duration * 1000 else duration * 1000
-            val peaks = TrackPeaks(length)
+            job.report?.invoke(WaveformProgress.Decoding(emptyList()))
+            val peaks = TrackPeaks(length, job.report)
             extractor.selectTrack(index)
             EdgeDecoder.readPcm(extractor, format, mime, length, 256L * 1024 * 1024, 64_000_000L, job) { data, decoded, at ->
                 val encoding = if (decoded.containsKey(MediaFormat.KEY_PCM_ENCODING))

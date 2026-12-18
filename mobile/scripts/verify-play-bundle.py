@@ -14,6 +14,7 @@ def require(condition, message):
 parser = argparse.ArgumentParser()
 parser.add_argument("bundle", type=Path)
 parser.add_argument("runtime_dependencies", type=Path)
+parser.add_argument("--native", action="store_true", help="Check native phone policy and 1.8 migration assets")
 args = parser.parse_args()
 
 require("io.github.phillip9933:android-updater" not in args.runtime_dependencies.read_text(),
@@ -29,9 +30,17 @@ with ZipFile(args.bundle) as bundle:
     print(f"Unsigned validation ZIP contains {len(native_libs)} native shared libraries.")
     if native_libs:
         print("Check all native ELF segments and APK ZIP alignment on generated device splits.")
-    marker = "base/assets/public/otohari-play-channel.txt"
-    require(marker in bundle.namelist() and bundle.read(marker) == b"play\n",
-            "The bundle does not contain Play-mode web assets.")
+    if args.native:
+        mobile = Path(__file__).resolve().parents[1]
+        for path in ("PRIVACY-PLAY.md", "legacy/earlier_player_layouts.js", "legacy/earlier_saved_queues.js"):
+            root = mobile if path == "PRIVACY-PLAY.md" else mobile / "android/phone/src/legacy/assets"
+            require(bundle.read("base/assets/" + path) == (root / path).read_bytes(),
+                    f"Incorrect native Play asset {path}")
+        require(not any(n.startswith("base/assets/public/") for n in names), "Unexpected web application.")
+    else:
+        marker = "base/assets/public/otohari-play-channel.txt"
+        require(marker in bundle.namelist() and bundle.read(marker) == b"play\n",
+                "The bundle does not contain Play-mode web assets.")
     mapping = "BUNDLE-METADATA/com.android.tools.build.obfuscation/proguard.map"
     require(mapping in names and bundle.getinfo(mapping).file_size, "Missing Play R8 mapping.")
     manifest = bundle.read("base/manifest/AndroidManifest.xml")

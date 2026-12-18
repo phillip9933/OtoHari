@@ -34,7 +34,7 @@ internal fun ProxySignIn(client: DroppedNeedle, configured: Boolean, apply: (Dro
             visualTransformation = PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
         if (invalid) Text("Check both values. Spaces and line breaks aren't allowed.", color = MaterialTheme.colorScheme.error)
-        Text("Saved on this device only if you stay signed in. Signing out removes the token here.", color = muted)
+        Text("Saved securely on this device with your session. Sign out to stop using this token here.", color = muted)
         Key(if (configured) "Replace token" else "Use token") {
             val next = try { client.withProxy(id, secret) } catch (_: IllegalArgumentException) { null }
             if (next == null) invalid = true else apply(next)

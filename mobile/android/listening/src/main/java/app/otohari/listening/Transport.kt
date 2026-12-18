@@ -35,6 +35,11 @@ internal fun ShuffleButton(library: LibraryPlayer, index: Int, glyph: Int? = nul
 internal fun TransportKey(label: String, icon: Transport, modifier: Modifier = Modifier,
                           primary: Boolean = false, enabled: Boolean = true,
                           active: Boolean = false, glyph: Int? = null, outline: Boolean = false, click: () -> Unit) {
+    val phone = LocalPhoneGridButton.current
+    if (phone != null) {
+        PhoneGridControl(phone, label, modifier, icon, active, enabled, click = click)
+        return
+    }
     val key = LocalDeckKey.current
     if (key != null) {
         DeckButton(key, label, modifier, enabled, active, click) { color ->

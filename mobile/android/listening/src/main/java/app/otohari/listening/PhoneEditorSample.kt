@@ -81,26 +81,11 @@ internal fun PhoneTileSample(tile: PlayerTile, deck: DeckKey?, preview: Boolean)
         DeckCaption(tile, text, television = false)
         return
     }
-    val glyph = when (field) {
-        PlayerField.Previous -> R.drawable.oh_skip_back
-        PlayerField.Next -> R.drawable.oh_skip_forward
-        PlayerField.Toggle, PlayerField.Pause -> if (tile.playIcon) R.drawable.oh_pause else R.drawable.oh_pause_filled
-        PlayerField.Play -> if (tile.playIcon) R.drawable.oh_play else R.drawable.oh_play_filled
-        PlayerField.Repeat -> R.drawable.oh_repeat
-        PlayerField.Shuffle -> R.drawable.oh_shuffle
-        PlayerField.Lyrics -> R.drawable.oh_mic_vocal
-        PlayerField.Queue -> R.drawable.oh_list_music
-        PlayerField.Favorite -> R.drawable.oh_heart
-        PlayerField.More -> R.drawable.oh_ellipsis_vertical
-        PlayerField.Playlist -> R.drawable.oh_list_plus
-        PlayerField.Sleep -> R.drawable.oh_timer
-        PlayerField.Levels -> R.drawable.oh_audio_lines
-        PlayerField.Settings -> R.drawable.oh_sliders_horizontal
-        PlayerField.Download -> R.drawable.oh_download
-        PlayerField.Close -> R.drawable.oh_chevron_down
-        PlayerField.TrackRadio -> R.drawable.oh_radio
-        else -> null
+    if (deck == null && tile.hasPhoneFace) {
+        if (field == PlayerField.Rating) PhoneGridStars(tile, 3) else PhoneGridFace(tile)
+        return
     }
+    val glyph = tile.phoneGlyph()
     val content: @Composable (Color) -> Unit = { tint ->
         val large = field in listOf(PlayerField.Toggle, PlayerField.Play, PlayerField.Pause)
         val icon = if (tile.appearance.iconMode == "fill") Modifier.fillMaxSize(.58f)
