@@ -38,13 +38,21 @@ def album_cover(channel):
             chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
-def audio(seconds, hz):
-    pcm = b"".join(struct.pack("<h", round(32 * math.sin(2 * math.pi * hz * i / 44100)))
-                   for i in range(44100))
+def audio(seconds, hz, marker_start=None):
+    def tone(amplitude):
+        return b"".join(struct.pack("<h", round(amplitude * math.sin(2 * math.pi * hz * i / 44100)))
+                        for i in range(44100))
+
+    # The player clock alone cannot prove the requested samples are audible.
+    # Keep both tones quiet, but make the last part distinct on the PCM meter.
+    split = seconds if marker_start is None else marker_start
+    pcm = tone(32) * split
+    if split < seconds:
+        pcm += tone(256) * (seconds - split)
     out = io.BytesIO()
     with wave.open(out, "wb") as sound:
         sound.setparams((1, 2, 44100, 0, "NONE", ""))
-        sound.writeframes(pcm * seconds)
+        sound.writeframes(pcm)
     return out.getvalue()
 
 
@@ -60,6 +68,8 @@ class Fixture(ThreadingHTTPServer):
         self.streams = []
         self.transfers = []
         self.polls = 0
+        self.password_mode = False
+        self.password_sign_ins = 0
         self.allow_code_review = client == "otohari"
         self.reviewed = False
         self.decision = None
@@ -70,7 +80,7 @@ class Fixture(ThreadingHTTPServer):
         self.station_requests = 0
         self.autoplay_retries = 0
         self.finder_requests = 0
-        self.audio = {"1": audio(8, 220), "2": audio(32, 330), "track-record01": audio(12, 262)}
+        self.audio = {"1": audio(8, 220), "2": audio(32, 330, marker_start=23), "track-record01": audio(12, 262)}
 
     def enable_tls(self, directory):
         # A speculative AVFoundation connection can sit idle. Defer the handshake
@@ -147,6 +157,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.client == "otohari" and registration == ["otohari-tv"]
             ):
                 return self.reply({}, 400)
+            if self.server.password_mode:
+                return self.reply(dict(local=True, device_authorization=False))
             return self.reply(dict(device_authorization=True))
         if not self.authorized():
             return self.reply({}, 401)
@@ -360,6 +372,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({}, 400)
         raw = self.rfile.read(size)
         path = urlsplit(self.path).path
+        if self.server.password_mode and path == PREFIX + "auth/login":
+            try:
+                login = json.loads(raw)
+            except ValueError:
+                return self.reply({}, 400)
+            if login != dict(username="listener", password="fixture", transport="bearer"):
+                return self.reply({}, 401)
+            self.server.password_sign_ins += 1
+            return self.reply(dict(token=self.server.token))
         if path == PREFIX + "requests/tracks":
             if not self.authorized():
                 return self.reply({}, 401)
@@ -511,10 +532,13 @@ def simctl(*args, check=True, timeout=None):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--verify-advance", action="store_true")
+    parser.add_argument("--password", action="store_true", help="Use the iPhone password form instead of a code")
     parser.add_argument("--timeout", type=int, help="Total seconds for this platform before cleanup")
     parser.add_argument("platform", choices=["tvOS", "iOS"])
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
+    if args.password and args.platform != "iOS":
+        parser.error("Password sign-in requires iOS")
     started = time.monotonic()
 
     def phase(label):
@@ -537,6 +561,7 @@ def main():
         parser.error("Supply a simulator command containing FIXTURE_UDID")
     with tempfile.TemporaryDirectory() as folder, Fixture("otohari" if args.platform == "iOS" else "otohari-tv") as server:
         directory = Path(folder)
+        server.password_mode = args.password
         server.enable_tls(directory)
         udid = simctl("create", "OtoHari listening test", model, runtime, timeout=phase("create"))
         try:
@@ -550,8 +575,11 @@ def main():
                 if args.verify_advance:
                     expected = ["start:1", "count:1", "start:2"]
                     actual = [e for e in server.events if not e.startswith("progress:")]
-                    if actual[:3] != expected or actual.count("count:1") != 1 or server.polls != 2:
-                        raise RuntimeError("Expected one pairing, one full play and automatic advance")
+                    expected_sign_ins = (1, 0) if args.password else (0, 2)
+                    if (server.password_sign_ins, server.polls) != expected_sign_ins:
+                        raise RuntimeError("Expected one sign-in across all launches")
+                    if actual[:3] != expected or actual.count("count:1") != 1:
+                        raise RuntimeError("Expected one full play and automatic advance")
             finally:
                 server.shutdown()
                 print("[fixture] stream writes", len(server.transfers), "first six", server.transfers[:6], flush=True)

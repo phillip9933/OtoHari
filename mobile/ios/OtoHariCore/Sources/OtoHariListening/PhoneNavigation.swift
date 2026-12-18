@@ -170,11 +170,11 @@ struct PhoneDock<Controls: View>: ViewModifier {
     func body(content: Content) -> some View {
         if appearance.floating {
             // Scroll views can pass behind the bar, with the last row still reachable.
-            content.safeAreaInset(edge: .bottom, spacing: 8) {
-                controls.padding(.bottom, 6)
+            content.clipped().safeAreaInset(edge: .bottom, spacing: 8) {
+                controls
             }
         } else {
-            content
+            content.clipped()
             controls
         }
     }
@@ -257,7 +257,7 @@ struct PhoneNavigation: View {
             .padding(.horizontal, floating ? 6 : 5)
             .padding(.bottom, floating ? 6 : 5)
             .phoneSurface(colors.raised, in: RoundedRectangle(cornerRadius: floating ? corners + 10 : corners),
-                          role: .dock, visible: true)
+                          role: .dock, extendBelow: !floating)
             .alert(language[.offline], isPresented: $offlineNotice) {
                 Button(language[.close], role: .cancel) {}
             } message: { Text(language[.onlineRequired]) }

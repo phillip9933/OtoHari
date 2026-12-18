@@ -160,6 +160,29 @@ final class StreamReaderTests: XCTestCase {
         XCTAssertEqual(tail.bytes, Data("789".utf8))
     }
 
+    @MainActor func testFadeTailScanAndCancellationLeavePlaybackContiguous() async {
+        let reader = StreamReader(capture: nil, configuration: configuration)
+        defer { reader.close() }
+        // Playback has already established the file identity before the fade scan.
+        let metadata = RangeSink(nil)
+        reader.start(metadata, request: request("song"))
+        await fulfillment(of: [metadata.done], timeout: 3)
+        XCTAssertNil(metadata.error)
+        let live = RangeSink(StreamWindow(requested: 2, current: 2, length: 0, throughEnd: true))
+        let scan = RangeSink(StreamWindow(requested: 7, current: 7, length: 0, throughEnd: true))
+        let abandoned = RangeSink(StreamWindow(requested: 7, current: 7, length: 0, throughEnd: true))
+        reader.start(live, request: request("song"))
+        reader.start(abandoned, request: request("pending"))
+        reader.start(scan, request: request("song"))
+        reader.cancel(abandoned)
+        await fulfillment(of: [live.done, scan.done], timeout: 3)
+        XCTAssertNil(live.error)
+        XCTAssertNil(scan.error)
+        XCTAssertEqual(live.bytes, Data("23456789".utf8))
+        XCTAssertEqual(scan.bytes, Data("789".utf8))
+        XCTAssertTrue(abandoned.bytes.isEmpty)
+    }
+
     @MainActor func testCappedResponseContinuesAtFirstMissingByte() async {
         let reader = StreamReader(capture: nil, configuration: configuration)
         defer { reader.close() }

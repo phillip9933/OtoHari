@@ -29,10 +29,43 @@ final class CarPlaySceneDelegate: CarQueueScene {}
 #endif
 
 @MainActor
-final class PhoneSceneDelegate: UIResponder, UIWindowSceneDelegate {
+class PhoneSceneDelegate: UIResponder, UIWindowSceneDelegate {
     func windowScene(_ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem,
                      completionHandler: @escaping (Bool) -> Void) {
         completionHandler(PlaylistActions.shared.receive(shortcutItem))
+    }
+}
+
+// iOS can reconnect a 1.8 window by its saved configuration name without
+// asking for a new scene. Only that UIKit configuration needs a host here.
+// New WindowGroup scenes and CarPlay keep their own delegates and windows.
+@MainActor
+final class RestoredPhoneSceneDelegate: PhoneSceneDelegate {
+    var window: UIWindow?
+
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
+               options: UIScene.ConnectionOptions) {
+        guard session.role == .windowApplication, let scene = scene as? UIWindowScene,
+              !scene.windows.contains(where: { $0.windowLevel == .normal && $0.rootViewController != nil })
+        else { return }
+        if let shortcut = options.shortcutItem { PlaylistActions.shared.receive(shortcut) }
+        let restored = UIWindow(windowScene: scene)
+        restored.rootViewController = UIHostingController(rootView: ListeningRoot())
+        window = restored
+        restored.makeKeyAndVisible()
+        openWidgets(options.urlContexts)
+    }
+
+    func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
+        openWidgets(contexts)
+    }
+
+    private func openWidgets(_ contexts: Set<UIOpenURLContext>) {
+        #if DN_PLAYER_WIDGET
+        for context in contexts where NativeWidget.recognizes(context.url) {
+            WidgetActions.shared.receive(context.url)
+        }
+        #endif
     }
 }
 

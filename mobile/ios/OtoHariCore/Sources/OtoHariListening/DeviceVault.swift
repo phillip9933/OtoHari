@@ -45,14 +45,16 @@ enum DeviceVault {
     }
     #endif
 
-    static func pair(_ session: DroppedNeedle.LibrarySession, remember: Bool, clientID: String) throws {
+    static func pair(_ session: DroppedNeedle.LibrarySession, clientID: String) throws {
         var state = try read(clientID)
-        let trimmed = state.prune(Date())
-        try state.pair(session, remember: remember)
+        state.prune(Date())
+        try state.pair(session, remember: true)
+        try write(state)
+        // Use the cold-start read path before reporting a successful sign-in.
+        try read(clientID).verifyActive(session)
         #if os(iOS)
-        if !remember { EarlierPhoneLogin.retire() }
+        EarlierPhoneLogin.retire()
         #endif
-        if remember || trimmed { try write(state) }
     }
 
     static func signOut(_ session: DroppedNeedle.LibrarySession, remembered: Bool, clientID: String) throws {

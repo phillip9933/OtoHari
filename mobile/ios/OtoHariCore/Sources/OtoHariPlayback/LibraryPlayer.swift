@@ -22,8 +22,9 @@ public final class LibraryPlayer: ObservableObject {
         if let file = active.source.file, let saved = await downloads?.waveform(id, file: file) {
             peaks = saved
         } else {
-            guard !Task.isCancelled, occurrence == token, self.active === active else { return [] }
-            peaks = await timelineReader.waveform(active.item.asset, duration: duration)
+            guard !Task.isCancelled, occurrence == token, self.active === active,
+                  let scan = active.independentAsset() else { return [] }
+            peaks = await timelineReader.waveform(scan, duration: duration)
         }
         guard !Task.isCancelled, occurrence == token, self.active === active, !peaks.isEmpty else { return [] }
         peakCache.removeAll { $0.id == id }
@@ -1310,6 +1311,12 @@ public final class LibraryPlayer: ObservableObject {
 
     #if OTOHARI_LOOPBACK_TEST && targetEnvironment(simulator)
     // Only synthetic tests get transport diagnostics. Never include URLs or titles.
+    var fixtureSettledPosition: Double? {
+        guard !seekState.pending, let item = active?.item, engine.currentItem === item else { return nil }
+        let time = item.playbackSeconds
+        return time.isFinite ? time : nil
+    }
+
     var fixtureTransport: String {
         let item = engine.currentItem
         let wait = engine.reasonForWaitingToPlay?.rawValue ?? "none"
@@ -1374,7 +1381,8 @@ public final class LibraryPlayer: ObservableObject {
                 guard let self, let item, self.active?.item === item, self.engine.currentItem === item,
                       !self.failed, !self.ended else { return }
                 switch self.seekState.complete(target.id, finished: finished, playing: self.playing,
-                                               itemFailed: item.status == .failed || item.error != nil) {
+                                               itemFailed: item.status == .failed || item.error != nil,
+                                               landed: item.playbackSeconds) {
                 case .ignore: return
                 case .seekAgain: self.applySeek(); return
                 case .failed: self.fail(); return
@@ -1399,7 +1407,15 @@ public final class LibraryPlayer: ObservableObject {
 
     private func tick() {
         advanceIfNeeded()
-        guard let item = active?.item, engine.currentItem === item, !ended, !failed else { return }
+        guard let deck = active, !ended, !failed else { return }
+        if !seekState.pending, deck.pendingEnd.takeIfOverdue() {
+            // No automatic promotion followed the end notification. Recheck
+            // the live queue, sleep timer and repeat policy exactly once.
+            finishBoundary(deck)
+            return
+        }
+        let item = deck.item
+        guard engine.currentItem === item else { return }
         // A download may start before NWPathMonitor reports a usable path,
         // or the network can return with this item paused. Refresh metadata
         // without rebuilding the prepared queue or restarting playback.
@@ -1443,9 +1459,13 @@ public final class LibraryPlayer: ObservableObject {
         NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime, object: item)
             .receive(on: DispatchQueue.main).sink { [weak self, weak deck] _ in
                 guard let self, let deck, active === deck else { return }
-                // The end notification and currentItem KVO may arrive in either order.
-                // If AVQueuePlayer has a successor, only its actual advance owns the handoff.
-                if upcoming != nil && engine.currentItem === deck.item { return }
+                if engine.currentItem === deck.item {
+                    guard !seekState.pending else { return }
+                    if upcoming != nil {
+                        deck.pendingEnd.reported()
+                        return
+                    }
+                }
                 finishBoundary(deck)
             }.store(in: &itemObservers)
     }
@@ -1498,6 +1518,13 @@ public final class LibraryPlayer: ObservableObject {
             return
         case .stop:
             ended = true
+            // AVQueuePlayer may already have removed the item. Publish the
+            // decoded end instead of leaving the final half-second tick onscreen.
+            if let end = PlaybackEnd.finalTime(decodedDuration: outgoing.item.duration.seconds) {
+                duration = end
+                position = end
+                elapsed = clock(end) + " / " + clock(end)
+            }
         }
         if guest?.host != nil {
             if shouldPause { jamPaused = true }
@@ -1796,9 +1823,12 @@ public final class LibraryPlayer: ObservableObject {
         seek(to: (preview.target == .sample ? preview.position : position) + seconds)
     }
 
-    public func seek(to seconds: Double) {
-        requests.cancel()
+    public func seek(to seconds: Double, for expected: UUID? = nil) {
+        // The queue can advance before the notification reaches the UI.
+        // Never apply a drag from the outgoing song to its successor.
         advanceIfNeeded()
+        if let expected, expected != occurrence { return }
+        requests.cancel()
         guard preview.target.allowsNavigation else { return }
         if preview.target == .sample { preview.seek(seconds); return }
         guard seconds.isFinite, current != nil, !failed else { return }
@@ -1815,6 +1845,7 @@ public final class LibraryPlayer: ObservableObject {
             publish()
             return
         }
+        active?.pendingEnd.cancel()
         resetTransition()
         stopRadio()
         position = max(0, min(seconds, duration > 0 ? duration - 0.001 : 604800))

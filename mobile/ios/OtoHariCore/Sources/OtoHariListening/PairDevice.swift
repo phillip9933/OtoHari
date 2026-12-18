@@ -11,8 +11,7 @@ struct PairDevice: View {
     let clientID: String
     let pendingPages: [URL]
     let retrySignOut: () -> Void
-    let linked: (DroppedNeedle.LibrarySession, Bool) -> Void
-    @State private var keep = false
+    let linked: (DroppedNeedle.LibrarySession) -> Void
     @State private var proxy: DroppedNeedle?
     @State private var editProxy = false
     @State private var showCheck = false
@@ -74,7 +73,7 @@ struct PairDevice: View {
             if upgrade {
                 EarlierSignInForm(name: name, linked: { session in
                     upgrade = false
-                    linked(session, true)
+                    linked(session)
                 }, manual: { upgrade = false })
                 .onAppear { setDeviceName() }
             } else {
@@ -96,9 +95,9 @@ struct PairDevice: View {
                         switch form.id {
                         case .password:
                             if let options = method?.passwords {
-                                PasswordSignIn(options: options, name: name, keep: keep, linked: linked)
+                                PasswordSignIn(options: options, name: name, linked: linked)
                             }
-                        case .token: TokenSignIn(client: form.client, name: name, keep: keep, linked: linked)
+                        case .token: TokenSignIn(client: form.client, name: name, linked: linked)
                         }
                     }
             }
@@ -192,7 +191,7 @@ struct PairDevice: View {
                             else { withServer { _ in step = .checking } }
                         }
                     if let problem { Text(problem).foregroundStyle(.orange) }
-                    if television { Toggle("Stay signed in on this device", isOn: $keep) }
+                    if television { Text("This TV stays signed in until you sign out.").foregroundStyle(.secondary) }
                     PairAction("Continue", icon: "arrow.right", primary: true) {
                         withServer { _ in step = .checking }
                     }.focused($remoteFocus, equals: .proceed)
@@ -211,7 +210,6 @@ struct PairDevice: View {
                             }
                             #if os(iOS)
                             if problem != nil {
-                                Toggle("Stay signed in on this device", isOn: $keep)
                                 tokenButton
                             }
                             #endif
@@ -342,7 +340,7 @@ struct PairDevice: View {
                     let account = try await method.browser(name: name) { url in try await PhoneBrowser.approve(url) }
                     guard !Task.isCancelled, step == .browser else { return }
                     cancel()
-                    linked(account, keep)
+                    linked(account)
                     #else
                     throw DNError.unsupported
                     #endif
@@ -369,7 +367,7 @@ struct PairDevice: View {
                     }
                     guard !Task.isCancelled, step == .waiting else { return }
                     cancel()
-                    linked(account, keep)
+                    linked(account)
                 case .idle, .confirmMethod: break
                 }
             } catch {
@@ -429,7 +427,6 @@ struct PairDevice: View {
     @ViewBuilder private func phoneSignIn(_ choice: DroppedNeedle.Pairing) -> some View {
         Text("Sign in to DroppedNeedle").font(.title2)
         Text(choice.address).foregroundStyle(colors.accent)
-        Toggle("Stay signed in on this device", isOn: $keep)
         if let problem { Text(problem).foregroundStyle(.orange) }
         if let primary = choice.phoneMethods.first {
             action(primary, for: choice, primary: true)

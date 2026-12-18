@@ -111,12 +111,59 @@ final class PlaybackWindowTests: XCTestCase {
         XCTAssertEqual(seek.complete(latest.id, finished: true, playing: true), .ignore)
     }
 
+    func testMissedScrubRetriesBeforeResumingAndKeepsTheRequestedTime() throws {
+        for playing in [true, false] {
+            for landed in [0.0, 57.678, 60.743, 128.0] {
+                var seek = PlaybackSeek()
+                seek.set(60)
+                let first = try XCTUnwrap(seek.begin(ready: true))
+                XCTAssertEqual(seek.complete(first.id, finished: true, playing: playing, landed: landed), .seekAgain)
+                XCTAssertEqual(seek.position(clock: landed, previous: 0), 60)
+                let retry = try XCTUnwrap(seek.begin(ready: true))
+                XCTAssertNotEqual(first.id, retry.id)
+                XCTAssertEqual(retry.seconds, 60)
+                XCTAssertEqual(seek.complete(first.id, finished: true, playing: playing), .ignore)
+                XCTAssertEqual(seek.complete(retry.id, finished: true, playing: playing, landed: 60.001),
+                               playing ? .resume : .stayPaused)
+                XCTAssertFalse(seek.pending)
+            }
+        }
+    }
+
+    func testScrubWhileCorrectingAlwaysPrefersLatestTarget() throws {
+        var seek = PlaybackSeek()
+        seek.set(150)
+        let first = try XCTUnwrap(seek.begin(ready: true))
+        XCTAssertEqual(seek.complete(first.id, finished: false, playing: true), .seekAgain)
+        let retry = try XCTUnwrap(seek.begin(ready: true))
+        seek.set(37)
+        seek.set(12.25)
+        XCTAssertEqual(seek.complete(retry.id, finished: true, playing: true, landed: 150), .seekAgain)
+        let newest = try XCTUnwrap(seek.begin(ready: true))
+        XCTAssertEqual(newest.seconds, 12.25)
+        XCTAssertEqual(seek.complete(newest.id, finished: true, playing: false, landed: 12.26), .stayPaused)
+    }
+
+    func testRestrictedSeekDoesNotLoopOrPersistAnOffsetThatWasNeverReached() throws {
+        var seek = PlaybackSeek()
+        seek.set(70)
+        for attempt in 0..<2 {
+            let request = try XCTUnwrap(seek.begin(ready: true))
+            XCTAssertEqual(seek.complete(request.id, finished: true, playing: true, landed: 30),
+                           attempt == 0 ? .seekAgain : .resume)
+        }
+        XCTAssertFalse(seek.pending)
+        XCTAssertEqual(seek.position(clock: 30, previous: 70), 30)
+    }
+
     func testRouteChangeCancelsSeekWithoutFailingHealthyTrack() throws {
         for playing in [true, false] {
             var seek = PlaybackSeek()
             seek.set(60)
             let request = try XCTUnwrap(seek.begin(ready: true))
-            XCTAssertEqual(seek.complete(request.id, finished: false, playing: playing),
+            XCTAssertEqual(seek.complete(request.id, finished: false, playing: playing), .seekAgain)
+            let retry = try XCTUnwrap(seek.begin(ready: true))
+            XCTAssertEqual(seek.complete(retry.id, finished: false, playing: playing),
                            playing ? .resume : .stayPaused)
             XCTAssertFalse(seek.pending)
             XCTAssertEqual(seek.position(clock: 15, previous: 60), 15)
@@ -220,6 +267,33 @@ final class PlaybackWindowTests: XCTestCase {
         XCTAssertEqual(PlaybackSource.skip(index: 0, count: 3, repeatMode: 2, forward: false), 2)
         XCTAssertEqual(PlaybackSource.skip(index: 2, count: 3, repeatMode: 2, forward: true), 0)
         XCTAssertNil(PlaybackSource.skip(index: 2, count: 3, repeatMode: 0, forward: true))
+    }
+
+    func testFinalClockUsesOnlyAValidDecodedDuration() {
+        XCTAssertEqual(PlaybackEnd.finalTime(decodedDuration: 32), 32)
+        XCTAssertEqual(PlaybackEnd.finalTime(decodedDuration: 203.375), 203.375)
+        for invalid in [Double.nan, .infinity, -.infinity, 0, -1, 604801] {
+            XCTAssertNil(PlaybackEnd.finalTime(decodedDuration: invalid))
+        }
+    }
+
+    func testConfirmedEndWaitsForPromotionAndFallbackFiresOnce() {
+        let now = ContinuousClock.now
+        var end = PlaybackEnd()
+        XCTAssertFalse(end.takeIfOverdue(now: now))
+        end.reported(now: now)
+        XCTAssertFalse(end.takeIfOverdue(now: now.advanced(by: .milliseconds(499))))
+        end.reported(now: now.advanced(by: .milliseconds(499)))
+        XCTAssertTrue(end.takeIfOverdue(now: now.advanced(by: .milliseconds(500))))
+        XCTAssertFalse(end.takeIfOverdue(now: now.advanced(by: .seconds(1))))
+    }
+
+    func testScrubAwayFromTheEndCancelsOldQueueAdvance() {
+        let now = ContinuousClock.now
+        var end = PlaybackEnd()
+        end.reported(now: now)
+        end.cancel()
+        XCTAssertFalse(end.takeIfOverdue(now: now.advanced(by: .seconds(8))))
     }
 
     func testOnlyPromoteActualNextOccurrence() {

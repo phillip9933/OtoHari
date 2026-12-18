@@ -5,8 +5,7 @@ import OtoHariCore
 struct TokenSignIn: View {
     let client: DroppedNeedle
     let name: String
-    let keep: Bool
-    let linked: (DroppedNeedle.LibrarySession, Bool) -> Void
+    let linked: (DroppedNeedle.LibrarySession) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var token = ""
     @State private var busy = false
@@ -23,8 +22,6 @@ struct TokenSignIn: View {
                 Section {
                     Button(busy ? "Verifying…" : "Sign in") { problem = nil; busy = true }
                         .disabled(busy || token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                } footer: {
-                    Text(keep ? "Stay signed in on this device" : "Sign in for this session")
                 }
             }
             .navigationTitle("Use a device token")
@@ -38,7 +35,7 @@ struct TokenSignIn: View {
             do {
                 let session = try await client.signInWithToken(secret, name: name)
                 try Task.checkCancellation()
-                linked(session, keep)
+                linked(session)
             } catch {
                 guard !Task.isCancelled else { return }
                 problem = "Couldn’t verify the token. Check your server, token and connection."

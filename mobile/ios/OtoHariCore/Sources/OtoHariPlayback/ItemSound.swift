@@ -131,7 +131,7 @@ final class ItemSound {
             }
             let gain = level.resolve(tags.filling(embedded ?? Loudness()))
             let sameSound = applied?.levels == levels && applied?.gain == gain
-            if sameSound && applied?.fades == fades && (!needsMeter || meter != nil) { return }
+            if sameSound && applied?.fades.sameRamps(as: fades) == true && (!needsMeter || meter != nil) { return }
             // Smart Fade changes the timeline, not the filter. Keep the same
             // processing tap for ramp changes on this AVPlayerItem.
             if !sameSound || processor == nil {

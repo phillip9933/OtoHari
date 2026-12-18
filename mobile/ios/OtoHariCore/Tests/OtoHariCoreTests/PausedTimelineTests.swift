@@ -47,6 +47,18 @@ final class PausedTimelineTests: XCTestCase {
         XCTAssertNil(moves.index("13003"))
     }
 
+    func testScrubUsesLocalRailAndPreservesPreviewTime() throws {
+        let middle = try XCTUnwrap(RailScrub(x: 160, width: 320, length: 216))
+        XCTAssertEqual(middle.seconds, 108)
+        XCTAssertEqual(middle.fraction, 0.5)
+        XCTAssertEqual(RailScrub(x: 75, width: 100, length: middle.length)?.seconds, 162)
+        XCTAssertEqual(RailScrub(x: -1, width: 320, length: 216)?.seconds, 0)
+        XCTAssertEqual(RailScrub(x: 330, width: 320, length: 216)?.seconds, 215.999)
+        XCTAssertNil(RailScrub(x: .nan, width: 320, length: 216))
+        XCTAssertNil(RailScrub(x: 1, width: 0, length: 216))
+        XCTAssertNil(RailScrub(x: 1, width: 320, length: .infinity))
+    }
+
     func testTVSeekBeforePlayRetainsOccurrenceAndNewPositionInSnapshot() throws {
         let original = queue()
         let data = try XCTUnwrap(original.encoded())
@@ -164,7 +176,10 @@ final class PausedTimelineTests: XCTestCase {
         XCTAssertFalse(player.playing)
         XCTAssertTrue(player.canSeek)
         XCTAssertEqual(player.elapsed, "0:00 / 0:12")
-        player.seek(to: 7)
+        player.seek(to: 7, for: occurrence)
+        XCTAssertEqual(player.position, 0)
+        player.seek(to: 7, for: player.occurrence)
+        XCTAssertEqual(player.position, 7)
         player.previousTrack()
         XCTAssertEqual(player.index, 0)
         XCTAssertFalse(player.playing)

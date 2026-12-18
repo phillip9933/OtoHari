@@ -477,19 +477,6 @@ final class ListeningJourney: XCTestCase {
         try requireVisible(app.textFields.firstMatch, "server address")
         XCTAssertEqual(app.textFields.firstMatch.value as? String, "https://127.0.0.1:37230/dn")
         #if os(tvOS)
-        // With the simulator address prefilled, focus can start on Continue.
-        // Never send Select until the sign-in toggle has focus.
-        let toggle = app.switches.matching(NSPredicate(format: "label BEGINSWITH %@", "Stay signed in")).firstMatch
-        let keep = toggle.exists ? toggle : button("Stay signed in on this device")
-        try requireVisible(keep, "stay signed in")
-        if !keep.hasFocus {
-            XCUIRemote.shared.press(button("Continue").hasFocus ? .up : .down)
-        }
-        guard keep.hasFocus else {
-            XCTFail("Remote could not focus Stay signed in")
-            throw JourneyError.focus
-        }
-        XCUIRemote.shared.press(.select)
         try select("Continue", toward: [.down])
         try select("Discover", toward: [.right, .left, .left, .left, .left, .right])
         try checkWeeklySamples()
@@ -499,10 +486,20 @@ final class ListeningJourney: XCTestCase {
         try select("Pin", toward: [.left, .left, .left, .up, .right])
         #else
         try tap("Continue")
-        let keep = app.switches.matching(NSPredicate(format: "label BEGINSWITH %@", "Stay signed in")).firstMatch
-        try requireVisible(keep, "stay signed in")
-        keep.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
-        try tap("Sign in with a code")
+        XCTAssertFalse(app.switches.matching(NSPredicate(format: "label BEGINSWITH %@", "Stay signed in")).firstMatch.exists)
+        if button("Use a password").waitForExistence(timeout: 3) {
+            try tap("Use a password")
+            let username = app.textFields["Username"]
+            let password = app.secureTextFields["Password"]
+            try requireVisible(username, "password sign-in")
+            username.tap()
+            username.typeText("listener")
+            password.tap()
+            password.typeText("fixture")
+            try tap("Sign in")
+        } else {
+            try tap("Sign in with a code")
+        }
         let tabs = ["Home", "Library", "Search", "Discover", "Requests"]
         for label in tabs {
             let tab = button(label)

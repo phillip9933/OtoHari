@@ -2,6 +2,22 @@
 import AVFoundation
 import UniformTypeIdentifiers
 
+// Zero seek tolerance alone cannot supply a missing time index. Request
+// precise timing for audible items, including the deck promoted by Smart Fade.
+// Background analysis should not build another full index for each scan.
+enum AudioAssetUse {
+    case playback, analysis
+
+    func asset(at url: URL) -> AVURLAsset {
+        switch self {
+        case .playback:
+            return AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        case .analysis:
+            return AVURLAsset(url: url)
+        }
+    }
+}
+
 extension AVAssetResourceLoadingRequest: StreamSink {
     var window: StreamWindow? {
         guard let data = dataRequest else { return nil }
@@ -28,7 +44,7 @@ extension AVAssetResourceLoadingRequest: StreamSink {
 /// Keep authentication on the original DN request, outside the AVAsset URL.
 final class LibraryStream: NSObject, AVAssetResourceLoaderDelegate {
     private let reader: StreamReader
-    let asset = AVURLAsset(url: URL(string: "otohari-stream://library/" + UUID().uuidString)!)
+    @MainActor private let assets = NSHashTable<AVURLAsset>.weakObjects()
     private let request: URLRequest
     let capture: PlaybackCapture?
     private var conversion: ConvertedTrack?
@@ -43,7 +59,7 @@ final class LibraryStream: NSObject, AVAssetResourceLoaderDelegate {
         }
     }
 
-    init(request: URLRequest, converted: URLRequest? = nil, opusSupported: Bool = true, capture: PlaybackCapture? = nil) {
+    @MainActor init(request: URLRequest, converted: URLRequest? = nil, opusSupported: Bool = true, capture: PlaybackCapture? = nil) {
         self.opusSupported = opusSupported
         self.capture = capture
         self.request = request
@@ -62,13 +78,21 @@ final class LibraryStream: NSObject, AVAssetResourceLoaderDelegate {
                 self.reader.start(loading, request: query)
             }
         }
-        // All delegate-visible state is fixed before the first request. Each
-        // reader serializes its own close and rejects late requests.
-        asset.resourceLoader.setDelegate(self, queue: reader.worker)
     }
 
-    func close() {
-        asset.resourceLoader.setDelegate(nil, queue: nil)
+    /// Independent AVFoundation cursors, one authenticated source. A scan or
+    /// standby seek must never reposition the decoder currently feeding audio.
+    /// ConvertedTrack still stages the conversion just once.
+    @MainActor func makeAsset(for use: AudioAssetUse) -> AVURLAsset {
+        let asset = use.asset(at: URL(string: "otohari-stream://library/" + UUID().uuidString)!)
+        asset.resourceLoader.setDelegate(self, queue: reader.worker)
+        assets.add(asset)
+        return asset
+    }
+
+    @MainActor func close() {
+        for asset in assets.allObjects { asset.resourceLoader.setDelegate(nil, queue: nil) }
+        assets.removeAllObjects()
         capture?.close()
         conversion?.close()
         reader.close()

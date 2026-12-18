@@ -46,6 +46,32 @@ final class PasswordOptionsTests: XCTestCase {
         }
     }
 
+    func testPasswordSignInSurvivesTwoColdStartsThenSignsOut() async throws {
+        for method in [DroppedNeedle.PasswordMethod.local, .jellyfin] {
+            calls.removeAll()
+            let options = try await client([(200, #"{"local":true,"jellyfin":true}"#),
+                                            (200, #"{"token":"fixture"}"#)]).passwordOptions()
+            let account = try await options.signIn(method, username: "listener", password: "private-input", name: "iOS")
+            var journal = try SessionJournal(nil, clientID: "otohari")
+            XCTAssertThrowsError(try journal.verifyActive(account))
+            try journal.pair(account, remember: true)
+            for _ in 0..<2 {
+                let bytes = try XCTUnwrap(journal.encoded())
+                XCTAssertFalse(String(decoding: bytes, as: UTF8.self).contains("private-input"))
+                journal = try SessionJournal(bytes, clientID: "otohari")
+                try journal.verifyActive(account)
+                let request = try XCTUnwrap(journal.active).request("me")
+                XCTAssertEqual(request.url?.absoluteString, "https://dn.example/proxy/music/api/v3/me")
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture")
+            }
+            try journal.signOut(account, now: Date())
+            let signedOut = try SessionJournal(journal.encoded(), clientID: "otohari")
+            XCTAssertNil(signedOut.active)
+            XCTAssertThrowsError(try signedOut.verifyActive(account))
+            XCTAssertEqual(calls.count, 2)
+        }
+    }
+
     func testDisabledOrInvalidMethodsNeverPost() async throws {
         do {
             _ = try await client([(200, #"{"local":"true","jellyfin":false}"#)]).passwordOptions()

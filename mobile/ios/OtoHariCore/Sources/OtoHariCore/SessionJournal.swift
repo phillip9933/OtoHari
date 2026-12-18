@@ -56,6 +56,11 @@ package struct SessionJournal {
         }
     }
 
+    package func verifyActive(_ expected: DroppedNeedle.LibrarySession) throws {
+        guard let active, active.sameLogin(as: expected), active.device == expected.device
+        else { throw JournalError.unavailable }
+    }
+
     package mutating func signOut(_ expected: DroppedNeedle.LibrarySession, now: Date) throws {
         guard let saved = active, saved.sameLogin(as: expected) else { throw JournalError.unavailable }
         pending.insert(Logout(id: UUID(), queued: now, session: saved), at: 0)

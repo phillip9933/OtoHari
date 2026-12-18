@@ -58,6 +58,12 @@ def check_package(info, privacy, host, group):
     require(any(scene.get("UISceneDelegateClassName", "").endswith(".CarPlaySceneDelegate")
                 for scene in roles.get("CPTemplateApplicationSceneSessionRoleApplication", [])),
             "Missing CarPlay scene delegate.")
+    for key in ("UIApplicationSceneManifest", "UIApplicationSceneManifest~ipad"):
+        windows = info.get(key, {}).get("UISceneConfigurations", {}).get("UIWindowSceneSessionRoleApplication", [])
+        require(any(scene.get("UISceneConfigurationName") == "Default Configuration"
+                    and scene.get("UISceneDelegateClassName", "").endswith(".RestoredPhoneSceneDelegate")
+                    and "UISceneStoryboardFile" not in scene for scene in windows),
+                "Missing native window for restored 1.8 sessions in " + key)
     if group:
         require(any(info["CFBundleIdentifier"] + ".widgets" in entry.get("CFBundleURLSchemes", [])
                     for entry in info.get("CFBundleURLTypes", [])), "Widget URL scheme does not match the host.")

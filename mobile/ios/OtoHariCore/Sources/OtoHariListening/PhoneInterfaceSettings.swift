@@ -8,10 +8,14 @@ enum PhoneSurfaceRole { case panel, control, action, dock }
 
 extension View {
     @ViewBuilder func phoneSurface<S: InsettableShape>(_ color: Color, in shape: S, role: PhoneSurfaceRole = .panel,
-                                                       visible: Bool = true, preview: PanelSurface? = nil) -> some View {
+                                                       visible: Bool = true, preview: PanelSurface? = nil,
+                                                       extendBelow: Bool = false) -> some View {
         #if os(iOS)
         background {
-            if visible { PhoneSurface(fill: color, shape: shape, role: role, preview: preview) }
+            if visible {
+                PhoneSurface(fill: color, shape: shape, role: role, preview: preview)
+                    .ignoresSafeArea(.container, edges: extendBelow ? .bottom : [])
+            }
         }
         #else
         background(visible ? color : .clear, in: shape)

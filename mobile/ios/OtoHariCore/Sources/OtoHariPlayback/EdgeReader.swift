@@ -1,7 +1,7 @@
 #if canImport(AVFoundation)
 import AVFoundation
 
-/// Reads PCM from the asset already selected by the player, including local offline copies.
+/// Reads PCM from dedicated scan assets, including local offline copies.
 final class EdgeReader {
     private final class Job: @unchecked Sendable {
         private let lock = NSLock()

@@ -1,5 +1,19 @@
 import Foundation
 
+/// Keep the finger, preview label and released target on one time scale,
+/// even if AVFoundation refines a duration estimate during the drag.
+package struct RailScrub {
+    package let length: Double
+    package let fraction: Double
+    package var seconds: Double { min(length - 0.001, fraction * length) }
+
+    package init?(x: Double, width: Double, length: Double) {
+        guard x.isFinite, width.isFinite, width > 0, (0.001...604800).contains(length) else { return nil }
+        self.length = length
+        fraction = min(1, max(0, x / width))
+    }
+}
+
 /// Bind a pending seek to the occurrence, including repeats of the same file.
 public struct SeekPreview: Identifiable, Sendable {
     public let id: UUID

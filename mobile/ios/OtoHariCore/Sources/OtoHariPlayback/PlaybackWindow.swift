@@ -27,6 +27,7 @@ struct PlaybackSeek {
     struct Request {
         let id = UUID()
         let seconds: Double
+        let correction: Bool
     }
 
     enum Result { case ignore, seekAgain, resume, stayPaused, failed }
@@ -37,7 +38,7 @@ struct PlaybackSeek {
 
     mutating func set(_ seconds: Double) {
         guard seconds.isFinite, seconds >= 0 else { return }
-        latest = Request(seconds: seconds)
+        latest = Request(seconds: seconds, correction: false)
     }
 
     func position(clock: @autoclosure () -> Double, previous: Double) -> Double {
@@ -52,15 +53,48 @@ struct PlaybackSeek {
         return latest
     }
 
-    mutating func complete(_ id: UUID, finished: Bool, playing: Bool, itemFailed: Bool = false) -> Result {
+    mutating func complete(_ id: UUID, finished: Bool, playing: Bool, itemFailed: Bool = false,
+                           landed: Double = .nan) -> Result {
         guard inFlight == id else { return .ignore }
         inFlight = nil
-        guard latest?.id == id else { return .seekAgain }
+        guard let target = latest, target.id == id else { return .seekAgain }
         latest = nil
-        // A route change can cancel a seek on an otherwise healthy item.
-        // Release the optimistic offset and let the next tick read the item clock.
-        if !finished && itemFailed { return .failed }
+        if itemFailed { return .failed }
+        // An interrupted seek or a restricted seekable range can leave the
+        // paused item at the old position. Retry once with a fresh request ID.
+        // A permanently limited stream must still resume at its actual clock.
+        let missed = landed.isFinite && abs(landed - target.seconds) > 0.1
+        if !target.correction && (!finished || missed) {
+            latest = Request(seconds: target.seconds, correction: true)
+            return .seekAgain
+        }
         return playing ? .resume : .stayPaused
+    }
+}
+
+/// The end notification can arrive before AVQueuePlayer switches items.
+/// Give gapless promotion the first opportunity. Never infer an end just
+/// because the scrubber reached the advertised duration.
+struct PlaybackEnd {
+    // Only after a confirmed terminal boundary. Library metadata may be
+    // rounded or stale, so never use it to invent a new playback position.
+    static func finalTime(decodedDuration: Double) -> Double? {
+        guard decodedDuration.isFinite, decodedDuration > 0, decodedDuration <= 604800 else { return nil }
+        return decodedDuration
+    }
+
+    private var deadline: ContinuousClock.Instant?
+
+    mutating func reported(now: ContinuousClock.Instant = .now) {
+        if deadline == nil { deadline = now.advanced(by: .milliseconds(500)) }
+    }
+
+    mutating func cancel() { deadline = nil }
+
+    mutating func takeIfOverdue(now: ContinuousClock.Instant = .now) -> Bool {
+        guard let deadline, now >= deadline else { return false }
+        cancel()
+        return true
     }
 }
 
@@ -200,6 +234,7 @@ final class PlaybackItem {
     let item: AVPlayerItem
     let sound = ItemSound()
     var albumIntro = false
+    var pendingEnd = PlaybackEnd()
     private var signalFormat = ""
     var signal: StreamInfo {
         // Wait for the decoder, then reuse the format across player clock ticks.
@@ -212,12 +247,20 @@ final class PlaybackItem {
     private var stream: LibraryStream?
     var retryable: Bool? { stream?.retryable }
 
-    // AVPlayerItems cannot be shared across players. Borrow the queued item's
-    // asset while preparing, then move loader ownership only on promotion.
-    init(shadowing original: PlaybackItem) {
+    /// Each decoder gets a fresh asset. Never fall back to scanning item.asset
+    /// while the player is using it, even for a locally cached song.
+    func independentAsset(for use: AudioAssetUse = .analysis) -> AVURLAsset? {
+        if let file = source.file { return use.asset(at: file) }
+        return stream?.makeAsset(for: use)
+    }
+
+    // The queued item owns the loader until promotion. Abandoning the
+    // standby must leave the queued item and its normal intro playable.
+    init?(shadowing original: PlaybackItem) {
+        guard let asset = original.independentAsset(for: .playback) else { return nil }
         source = original.source
         routeRevision = original.routeRevision
-        item = AVPlayerItem(asset: original.item.asset)
+        item = AVPlayerItem(asset: asset)
     }
 
     func takeStream(from original: PlaybackItem) {
@@ -241,7 +284,7 @@ final class PlaybackItem {
         self.source = source
         if let file = source.file {
             stream = nil
-            item = AVPlayerItem(url: file)
+            item = AVPlayerItem(asset: AudioAssetUse.playback.asset(at: file))
         } else {
             let opus = AVURLAsset.isPlayableExtendedMIMEType("audio/ogg; codecs=\"opus\"")
             let converted = source.quality.codec == .original ? nil :
@@ -249,7 +292,7 @@ final class PlaybackItem {
             let loader = LibraryStream(request: try session.stream(source.track), converted: converted, opusSupported: opus,
                                        capture: downloads?.capture(source.track))
             stream = loader
-            item = AVPlayerItem(asset: loader.asset)
+            item = AVPlayerItem(asset: loader.makeAsset(for: .playback))
         }
     }
 

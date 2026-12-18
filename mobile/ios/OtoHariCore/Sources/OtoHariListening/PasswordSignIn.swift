@@ -5,8 +5,7 @@ import OtoHariCore
 struct PasswordSignIn: View {
     let options: DroppedNeedle.PasswordOptions
     let name: String
-    let keep: Bool
-    let linked: (DroppedNeedle.LibrarySession, Bool) -> Void
+    let linked: (DroppedNeedle.LibrarySession) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var selected: DroppedNeedle.PasswordMethod?
     private var method: DroppedNeedle.PasswordMethod { selected ?? options.choices[0] }
@@ -35,8 +34,6 @@ struct PasswordSignIn: View {
                 Section {
                     Button(busy ? "Signing in…" : "Sign in") { problem = nil; busy = true }
                         .disabled(busy || username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || password.isEmpty)
-                } footer: {
-                    Text(keep ? "Stay signed in on this device" : "Sign in for this session")
                 }
             }
             .navigationTitle("Password sign-in")
@@ -50,7 +47,7 @@ struct PasswordSignIn: View {
             do {
                 let session = try await options.signIn(method, username: username, password: secret, name: name)
                 try Task.checkCancellation()
-                linked(session, keep)
+                linked(session)
             } catch {
                 guard !Task.isCancelled else { return }
                 problem = (error as? PasswordProblem)?.errorDescription ?? "Couldn’t sign in. Check your connection."

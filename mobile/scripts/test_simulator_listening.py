@@ -1,5 +1,9 @@
 """Local HTTPS fixture regression test. No Xcode or Apple account needed."""
 import http.client
+import io
+import math
+import struct
+import wave
 import json
 import runpy
 import socket
@@ -16,6 +20,42 @@ Fixture = fixture["Fixture"]
 
 
 class FixtureTests(unittest.TestCase):
+    def test_scrub_marker_distinguishes_early_and_late_audio(self):
+        with Fixture("otohari", port=0) as server, wave.open(io.BytesIO(server.audio["2"])) as wav:
+            self.assertEqual(wav.getnframes(), 32 * 44100)
+            for when in (4, 9, 22, 23, 24.5, 28, 31):
+                wav.setpos(int(when * 44100))
+                samples = struct.unpack("<4410h", wav.readframes(4410))
+                rms = math.sqrt(sum(x * x for x in samples) / len(samples)) / 32768
+                low, high = (0.003, 0.008) if when >= 23 else (0.0003, 0.0015)
+                self.assertTrue(low < rms < high, (when, rms))
+
+    def test_password_mode_accepts_one_sign_in_and_reuses_the_bearer(self):
+        with Fixture("otohari", port=0) as server:
+            server.password_mode = True
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                def request(method, path, status, **kwargs):
+                    conn = http.client.HTTPConnection(*server.server_address, timeout=2)
+                    try:
+                        conn.request(method, "/dn/api/v3/" + path, **kwargs)
+                        reply = conn.getresponse()
+                        self.assertEqual(reply.status, status)
+                        return json.load(reply)
+                    finally:
+                        conn.close()
+                providers = request("GET", "auth/providers?client_id=otohari", 200)
+                self.assertEqual(providers, {"local": True, "device_authorization": False})
+                request("POST", "auth/login", 401, body="{}")
+                login = json.dumps(dict(username="listener", password="fixture", transport="bearer"))
+                token = request("POST", "auth/login", 200, body=login)["token"]
+                for _ in range(2):
+                    profile = request("GET", "me", 200, headers={"Authorization": "Bearer " + token})
+                    self.assertEqual(profile["id"], server.listener)
+                self.assertEqual((server.password_sign_ins, server.polls), (1, 0))
+            finally:
+                server.shutdown()
+
     def test_platform_timeout_still_removes_only_the_created_simulator(self):
         calls = []
 

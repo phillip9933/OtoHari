@@ -23,13 +23,17 @@ error path intact. For compile-only device checks use a generic iOS or tvOS
 destination with Release and `CODE_SIGNING_ALLOWED=NO`. A physical device still
 needs a development signature and provisioning profile for its preview ID.
 
+## Upgrade and relaunch checks
+
+Update over 1.8 with a saved window on iPhone and iPad. Check both a saved login and a signed-out install. Confirm that the window opens to Home or a usable sign-in screen. Keep the app installed. Force-quit and relaunch twice, then repeat after a device lock and unlock. On a phone with a home indicator, scroll Home in floating and docked modes. Verify no text below the bar, reachable last row and tappable tabs.
+
 ## Simulator listening checks
 
 Run from `mobile/ios` on a Mac with Python 3, OpenSSL, Xcode and an installed runtime for the selected platform. Leave port 37230 free. The test script creates its own simulator, generates temporary TLS keys and trusts its CA in that simulator alone. It serves two synthetic WAV tracks over loopback. The server mimics device approval after a pending poll. It never contacts a real DN account. Normal builds leave the server address empty after the HTTPS prefix.
 
 Before starting a simulator, run `node SimulatorTests/verify-projects.mjs` from `mobile/ios` with the mobile dependencies installed. This checks the native widget and both projects’ shared playback modules, test sources and simulator targets.
 
-Run the app test for each platform. The extra Swift flag selects the loopback server only in simulator builds. The script checks for one pairing and one counted play before automatic advance. The UI test checks the Home pin after launch, waits for the second track, pauses via touch or the TV remote and verifies the mini player’s title, elapsed time and paused state on another launch.
+Run the app test for each platform. Repeat the iOS run with `--password` before `--verify-advance` to exercise local password sign-in and Keychain restore. The fixture requires exactly one login across launches. The extra Swift flag selects the loopback server only in simulator builds. The script checks for one pairing and one counted play before automatic advance. The UI test checks the Home pin after launch, waits for the second track, pauses via touch or the TV remote and verifies the mini player’s title, elapsed time and paused state on another launch.
 
 ```sh
 for platform in iOS tvOS; do
@@ -107,7 +111,7 @@ Nearby setup currently needs a shared private IPv4 subnet. Guest networks, VPNs 
 
 ### Connect a phone
 
-On a phone, enter the HTTPS address or choose **Scan server QR code**. Scan the address shown in another phone’s **DN profile → Show server QR code** or open a QR image from Files. Only a plain HTTPS server address including the base path is supported. Check the address and tap **Continue**. A new scan clears any proxy credentials. OtoHari checks the server once for available sign-in methods. Confirm the address and choose whether to stay signed in. Code sign-in takes priority, followed by browser SSO, a password and Plex. **Other sign-in methods** shows the remaining choices and manual device token entry. A server with only Jellyfin password access gets a Jellyfin button. Older registrations can still use the browser. **Change server** keeps the typed address and discards the method list. TV continues directly to code pairing when available.
+On a phone, enter the HTTPS address or choose **Scan server QR code**. Scan the address shown in another phone’s **DN profile → Show server QR code** or open a QR image from Files. Only a plain HTTPS server address including the base path is supported. Check the address and tap **Continue**. A new scan clears any proxy credentials. OtoHari checks the server once for available sign-in methods. Confirm the address before signing in. Code sign-in takes priority, followed by browser SSO, a password and Plex. **Other sign-in methods** shows the remaining choices and manual device token entry. A server with only Jellyfin password access gets a Jellyfin button. Older registrations can still use the browser. **Change server** keeps the typed address and discards the method list. TV continues directly to code pairing when available.
 
 For troubleshooting, enter your server address and select **Advanced settings → Check code sign-in**. Available means the server offers a code for that app. Off means the server explicitly declined. Not reported means the server omitted the flag. If this device is available, select **Back** and **Continue**. You can leave the other registration off. If only the other device is available, check the registration for this one. If both are off, check the registrations and HTTPS settings. After a change, use **Check again**, then **Back** and **Continue** to request a code.
 
@@ -139,14 +143,13 @@ reverse proxy base path, the correct server and account after approval, and
 that the shipping app stays closed. Confirm a failed device code never opens
 browser SSO and the TV still offers only device pairing or Plex.
 
-Use **Stay signed in** only on trusted devices.
-Sign-out removes the active login. For a remembered sign-in, the device vault
+Only sign in on a trusted device. The phone or TV keeps the session in protected storage until sign-out, expiry or revocation. It discards the password.
+Sign-out removes the active login. The device vault
 retains the session and any required proxy credentials for logout only. If DN
 is unreachable, OtoHari retries while open and on return to the app. Use
 **Retry server sign-out** on the connection screen to try immediately, or
 remove the device in DN under **Profile → Sessions**. A confirmed logout
-clears that entry. Retries expire after 30 days. A temporary sign-in gets one
-attempt without saving credentials.
+clears that entry. Retries expire after 30 days.
 
 Test with two disposable servers. Disconnect from the first one before signing
 out, reopen the app, then connect to the second. Restore access to the first
@@ -179,14 +182,14 @@ Exercise existing accounts and upgrades before replacing a shipping target.
 - On TV, expand Now Playing. Check the three upcoming songs, select one with the remote, open Full queue and return. Leaving the TV app should pause playback.
 - On phones, scrub a seekable file. Lock the phone, skip a song and pause from the lock screen or headset. Reopen the player and verify that the same queue is active and only one stream is audible. Test a call and headphone removal separately.
 - In Queue, jump to current, move a duplicate to play next, then remove only that occurrence. Playback should continue at the same position.
-- With **Stay signed in**, pause midway through a track and restart the app. Once the server confirms the account, the queue should reopen paused at that occurrence with repeat and paging intact. No play should be reported until music starts. Sign out, pair again and check that the live queue is gone. Temporary sessions skip queue storage.
+- Pause midway through a track and restart the app. Once the server confirms the account, the queue should reopen paused at that occurrence with repeat and paging intact. No play should be reported until music starts. Sign out, pair again and check that the live queue is gone. Temporary sessions skip queue storage.
 - On a disposable test profile, make just one local archive (pins, Mix Builder saves or device smart playlists) unreadable. Reopen the app. Verify the other two collections remain editable and the last song is still paused at the saved position. Reopen again and compare the unreadable bytes to the original. Repeat for each archive.
 - Recovery is best effort. A checkpoint includes display text, library IDs, query and paging state, never the authenticated stream request. It updates on queue changes, pause, backgrounding and every 30 seconds during playback. Ordinary queues and their undo records each support up to 10,000 tracks and 8 MiB. Station recovery retains the 5,000-track and 2 MiB limits and drops played history first. If the current and upcoming songs alone exceed either limit, recovery is skipped. iPhone stores the live queue under Application Support with backup excluded and protection until first unlock. With a remembered profile, verify the first open migrates its former Caches file, including Undo. Check that an existing unreadable checkpoint cannot restore a stale queue. tvOS still uses purgeable Caches storage. Offline listen replay is limited to remembered phone sessions.
 
 
 ## Downloads and TV shelves
 
-Use **Stay signed in** on a phone. Save a track from **More → Download** or save the loaded rows of a collection. The count excludes duplicates and tracks already downloaded. The original file needs DN download permission, a known size of at most 1 GiB and a recognized audio header. Codec support depends on the device. Keep the app open for transfers. Leaving a screen preserves progress, while cancelling retains completed songs. Sign-out removes the device session’s copies.
+Sign in on a phone. Save a track from **More → Download** or save the loaded rows of a collection. The count excludes duplicates and tracks already downloaded. The original file needs DN download permission, a known size of at most 1 GiB and a recognized audio header. Codec support depends on the device. Keep the app open for transfers. Leaving a screen preserves progress, while cancelling retains completed songs. Sign-out removes the device session’s copies.
 
 In **Library → Downloads → Download settings**, confirm **Keep completed streams** starts off. Enable it on an unmetered connection. Play an original and a conversion through to the end. Check the server log for a download permission check and no second audio download. Skip a prepared track before it starts, then seek over the middle of another track. Verify that an unplayed preload and any incomplete file stay out of Downloads. Repeat with download permission denied. Playback should continue without saving a copy.
 
@@ -221,7 +224,7 @@ On TV, browse Home, Discover, Albums and Playlists with left and right inside a 
 - On TV use **Search**, or on phones use **Library → All**. Search for a title with a literal plus sign. Check artist and album shelves, playback, shuffle, song actions, pinning and Back from a detail. Switch to Tracks to narrow a search without typing again. Check that remote-only hits cannot enter playback.
 - On a remembered phone session, download two songs and go offline before starting the first. Verify a full play adds one pending listen under Settings. Seeking to the end on the second should add none. Restart offline, pause reporting and reconnect. Turn reporting back on and confirm one submission with the original start time. Check discard and sign-out with a pending listen. A play that started online should never enter the offline journal. Claims are removed before sending to avoid duplicate plays after a lost reply.
 - Start radio from an album, artist, playlist and genre, then use More on a song to compare Track radio and Radio by sound. Confirm both station modes can be pinned independently, produce new plans when reopened and only play local files. Albums and artists without MusicBrainz IDs should still open normally with no radio action. Back should return to the collection.
-- Sign in on a phone with Remember enabled, download some tracks, then save a queue that mixes downloaded and online tracks. Restart in airplane mode. Under Saved queues, enable Load downloaded tracks only. Confirm repeat entries keep the right play position, missing entries advance or wrap, and an empty match leaves playback unchanged. The toggle filters that load only. It does not disable streaming or change the saved queue. Reconnect, revoke the session and verify a rejected sign-in cannot use the offline profile fallback.
+- Sign in on a phone, download some tracks, then save a queue that mixes downloaded and online tracks. Restart in airplane mode. Under Saved queues, enable Load downloaded tracks only. Confirm repeat entries keep the right play position, missing entries advance or wrap, and an empty match leaves playback unchanged. The toggle filters that load only. It does not disable streaming or change the saved queue. Reconnect, revoke the session and verify a rejected sign-in cannot use the offline profile fallback.
 
 - Use a disposable DroppedNeedle account to create a playlist. Add the loaded tracks of a collection using More, then add a duplicate from Queue. Verify order and durations on the web. Pin it to Home, rename it, then move the second copy across an unavailable song. Remove only that copy. Confirm the pin keeps its place. Cancel deletion and then confirm deletion. Verify the pin disappears.
 - While Manage playlist is open, change the order on the web and try to remove a song on the native client. Check that the native client asks to reload. A targeted edit checks the latest snapshot first, but the API does not support an atomic revision condition. If the reply is lost, check the server before repeating the edit. Verify generated and read-only playlists offer no track edits.
@@ -560,6 +563,10 @@ With track normalization enabled, delay one loudness response until after audio 
 
 In Settings → Track fades, choose a maximum overlap from 2 to 12 seconds. Off is the default. Use two long tracks with known quiet edges, then two loud cuts. Check the measured join with ReplayGain and EQ on and off. Strong edges, ordered album joins, explicit song overrides (even zero), duplicate songs and sleep after the current track should never trigger an overlap. Very short or unknown lengths and late analysis fall back to ordinary playback. Streaming analysis can use extra data.
 
+On iPhone, compare time to first sound and bytes read before playback for a large original, variable bitrate MP3, server conversion and download. With Smart Fade off and on, scrub forward, backward and rapidly between distant cues. Do this while playing and paused, including the final 30 seconds. Check the preview against the settled time and the audible cue. Repeat during a song change and verify the new track does not inherit the old drag. Check the custom rail and rotary control as well as the built-in player.
+
+On iPhone and Apple TV, queue two unrelated tracks. Use a 44.1 kHz original with distinct spoken counts or other unique cues in the last minute. Record from at least 55 seconds before the end through the transition, first with Smart Fade off and then on. Compare the audio itself as the next song loads, particularly with 48 and 30 seconds left. A moving playhead can hide a repeated phrase. Check for backward jumps of any length, including the reported 2.32 s and 0.74 s repeats. Repeat with a converted stream, an offline file and the waveform bar. Confirm each cue plays once, an eligible pair still overlaps and the server only converts each track once.
+
 Repeat at 40%, 70% and 100% player volume and at half, normal and double speed. Keep the physical output at a safe level. With two independent test signals and full-scale peak estimates, a 40% player level should yield about 28.3% per deck at the midpoint. At 100%, the peak ceiling should limit each deck to 50%. Check muting and restoring the level mid-fade without restarting the transition.
 
 Interrupt the incoming track partway through its quiet intro, then resume before the taper. The part already played should count toward the transition. Simulate the outgoing decoder reporting playback while its position stays fixed. Check that the incoming song takes over when its clock moves more than 100 ms ahead of the expected position or the outgoing clock fails to advance for 500 ms. Check a route change between two outputs with identical EQ, including switching during an overlap.
@@ -755,7 +762,7 @@ Use Settings → Playback bar for the built-in player or edit Playback position 
 
 ### Phone password sign-in
 
-Use a test listener with a reverse proxy path. Test a server with only local password sign-in, one with Jellyfin, one offering both, and one offering neither. Changing method should clear both fields. Cancel and reopen, test an incorrect password, then sign in and browse. With Stay signed in disabled, relaunch to verify that credentials were discarded. With it enabled, test relaunch and sign out. Check session removal in DN. Confirm that a failed device approval never submits a password.
+Use a test listener with a reverse proxy path. Test a server with only local password sign-in, one with Jellyfin, one offering both, and one offering neither. Changing method should clear both fields. Cancel and reopen, test an incorrect password, then sign in and browse. Relaunch twice without entering the password again. Sign out and verify that the next launch offers sign-in. Check session removal in DN. Confirm that a failed device approval never submits a password.
 
 ### Home and Discover previews
 
@@ -955,7 +962,7 @@ In the CarPlay simulator choose **Music** on the queue, including when no track 
 - Use a disposable library. Open an album with a failed pinned download. Choose DN downloads and cancel Retry pinned edition. Choose Retry any edition and confirm the new attempt permits another edition. Try manual search with a preferred edition and verify the search stays open to all editions. Change the task on the web during confirmation and check that OtoHari asks for a refresh.
 - Dismiss that album’s settled notices. Check the account or server scope in the prompt. Confirm another album’s history, held files and pending retries remain. On an older DN server or with the public API description blocked, verify no clear request occurs.
 - With an admin account open Artists, Albums, Tracks and Favorites. Toggle Server plays and reverse the ranking. On Tracks add a personal Never played rule, search, then load the next page. Compare with DN. Play, restart and let the queue refill. Shuffle should have an independent cursor. Save a playlist and check it retains its own sorting. Pin a result and verify the total does not travel with it. Confirm listeners and curators see no control.
-- On a compact phone with Stay signed in enabled, open Library → Playlists. Confirm the active tab is fully visible even with Downloads available. Change categories, return from a detail and scroll to Search downloads.
+- On a compact phone, open Library → Playlists. Confirm the active tab is fully visible even with Downloads available. Change categories, return from a detail and scroll to Search downloads.
 - Under Copies & editions cancel a cover refresh, then try it again and confirm. Verify the archive result, local artwork preference and cached album after returning. Change the administrator role or album on DN during confirmation and verify there is no update.
 
 ### Review DN downloads and held files
@@ -1138,7 +1145,7 @@ In Edit Home, add **Library genres** from Library and **Genres** from Discover. 
 
 For a protected server, enter the HTTPS address including its base path. Choose **Advanced settings → Proxy authentication**, check the address, enter a service token’s client ID and secret, and select **Use token**. Continue with the normal DN sign-in. Browser approval may require its own login. Changing the address clears the configured token. To replace or remove it before signing in, reopen **Proxy authentication**.
 
-The native apps send the Cloudflare Access service-token headers only on requests to that server’s DN API. Choosing **Stay signed in on this device** stores them with the existing protected session. Signing out forgets the local copy. Revoking the service token itself is a separate action at the proxy.
+The native apps send the Cloudflare Access service-token headers only on requests to that server’s DN API. Proxy credentials are stored with the protected session. Signing out forgets the local copy. Revoking the service token itself is a separate action at the proxy.
 
 For a live check, use an isolated test server and a short-lived token. Test an incorrect token first, then a working one. Verify the sign-in code, browse Home and Discover, seek in originals and converted tracks, and try an external preview. On a phone, download a track, go offline, record a play with offline listening enabled and reconnect. Confirm the report arrives once. Repeat after a remembered restart, then after signing out. Check header presence without recording credentials.
 

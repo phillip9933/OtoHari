@@ -179,7 +179,7 @@ private struct TouchDial: View {
                         defer { dial = nil }
                         guard !live, let dial, abs(dial.start - dial.value) > 0.00001,
                               player.canSeek, token == player.occurrence, player.duration > 0 else { return }
-                        player.seek(to: min(player.duration - 0.001, dial.value * player.duration))
+                        player.seek(to: min(player.duration - 0.001, dial.value * player.duration), for: token)
                     })
                 .onChange(of: touching) { if !$0 { dial = nil } }
                 .preserveVerticalScroll()

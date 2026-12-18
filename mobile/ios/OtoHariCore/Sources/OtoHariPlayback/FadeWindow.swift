@@ -43,5 +43,11 @@ struct FadeWindow: Equatable {
         ramp(tailStart, end, rising: false)
     }
 
+    // Duration corrections do not change the mix when there is no outro.
+    func sameRamps(as other: FadeWindow) -> Bool {
+        introEnd == other.introEnd && ((tailStart == end && other.tailStart == other.end) ||
+            (tailStart == other.tailStart && end == other.end))
+    }
+
     var enabled: Bool { introEnd > 0 || tailStart < end }
 }

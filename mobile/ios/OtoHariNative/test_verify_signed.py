@@ -65,6 +65,20 @@ class DistributionTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             validate(widget, {}, False, "group." + identifier)
 
+    def test_native_hosts_restore_the_shipping_scene_without_the_web_storyboard(self):
+        root = Path(__file__).parent
+        # Both 1.8 scene manifests registered this name. The native-only CI archive omits the Capacitor target.
+        for filename in ("Info.plist", "WidgetHost-Info.plist"):
+            current = plistlib.loads((root / filename).read_bytes())
+            for key in ("UIApplicationSceneManifest", "UIApplicationSceneManifest~ipad"):
+                with self.subTest(host=filename, manifest=key):
+                    role = "UIWindowSceneSessionRoleApplication"
+                    name = "Default Configuration"
+                    scene, = current[key]["UISceneConfigurations"][role]
+                    self.assertEqual(scene["UISceneConfigurationName"], name)
+                    self.assertEqual(scene["UISceneDelegateClassName"], "$(PRODUCT_MODULE_NAME).RestoredPhoneSceneDelegate")
+                    self.assertNotIn("UISceneStoryboardFile", scene)
+
     def test_carplay_host_only(self):
         check_roles = verify["check"]
         host = {verify["CAR"]: True}

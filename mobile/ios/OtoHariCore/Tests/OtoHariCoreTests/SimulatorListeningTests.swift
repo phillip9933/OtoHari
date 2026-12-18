@@ -187,6 +187,8 @@ final class SimulatorListeningTests: XCTestCase {
             settings.set(previousSpeed, forKey: "playback.speed")
         }
         player.setSpeed(1)
+        let meter = player.observeVisuals()
+        defer { player.stopVisuals(meter) }
         // Refuse every speculative read until the app actually reports failure.
         try await setFirstSong(available: false)
         player.play(tracks, at: 0, session: session)
@@ -246,14 +248,36 @@ final class SimulatorListeningTests: XCTestCase {
         XCTAssertEqual(chorus, 2)
         XCTAssertNil(sheet.last?.seekTarget(duration: 32))
         let target = try XCTUnwrap(sheet[chorus].seekTarget(duration: player.duration))
-        player.seek(to: target)
-        XCTAssertFalse(player.playing)
-        XCTAssertEqual(player.occurrence, secondPlay)
-        XCTAssertEqual(player.lyricPosition, 9, accuracy: 0.1)
-        player.resume()
-        try await waitForPlayback(player, id: "2", past: 9.5)
-        XCTAssertEqual(player.lyricSpeed, 1, accuracy: 0.01)
-        player.pause()
+        // The UI publishes the desired time immediately. Check the actual
+        // paused media clock after a forward scrub and a rapid reversal.
+        for destination in [28.0, target] {
+            player.seek(to: 4, for: secondPlay)
+            player.seek(to: destination, for: secondPlay)
+            for _ in 0..<200 where player.fixtureSettledPosition == nil && !player.failed {
+                try await Task.sleep(nanoseconds: 50_000_000)
+            }
+            let landed = try XCTUnwrap(player.fixtureSettledPosition, player.fixtureTransport)
+            XCTAssertEqual(landed, destination, accuracy: 0.1)
+            XCTAssertEqual(player.position, landed, accuracy: 0.1)
+            XCTAssertFalse(player.playing)
+            XCTAssertEqual(player.lyricPosition, destination, accuracy: 0.1)
+            player.resume()
+            try await waitForPlayback(player, id: "2", past: destination + 0.5)
+            XCTAssertEqual(player.lyricSpeed, 1, accuracy: 0.01)
+            // Track 2 has a distinct level from 23 seconds onward. Require
+            // several fresh readings, not a single buffer from before the seek.
+            let expected = destination >= 23 ? 0.003...0.008 : 0.0003...0.0015
+            var matched = 0
+            for _ in 0..<20 {
+                let level = player.visualSample(bands: false)?.first ?? 0
+                matched = expected.contains(level) ? matched + 1 : 0
+                if matched >= 3 { break }
+                try await Task.sleep(nanoseconds: 50_000_000)
+            }
+            XCTAssertEqual(matched, 3, "Decoded audio did not match the seek to \(destination)s")
+            player.pause()
+            XCTAssertEqual(player.occurrence, secondPlay)
+        }
         let saved = try XCTUnwrap(player.snapshot())
         XCTAssertEqual(saved.index, 1)
         XCTAssertGreaterThanOrEqual(saved.offsetMs, 9500)

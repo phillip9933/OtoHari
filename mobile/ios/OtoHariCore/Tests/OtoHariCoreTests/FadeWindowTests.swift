@@ -14,6 +14,19 @@ final class FadeWindowTests: XCTestCase {
         XCTAssertEqual(profile.resolve("gapless"), TrackFades(4000, 0))
     }
 
+    func testRefiningDurationOnlyChangesTheMixWhenARampMoves() {
+        for intro in [0, 500] {
+            let normal = FadeWindow(TrackFades(intro, 0), duration: 216)
+            let armed = FadeWindow(TrackFades(intro, 2000), duration: 216.014, keepTail: true)
+            let fallback = FadeWindow(TrackFades(intro, 2000), duration: 216.014)
+            XCTAssertTrue(normal.sameRamps(as: armed))
+            XCTAssertTrue(armed.sameRamps(as: normal))
+            XCTAssertFalse(armed.sameRamps(as: fallback))
+            XCTAssertFalse(fallback.sameRamps(as: FadeWindow(TrackFades(intro, 2000), duration: 216)))
+            XCTAssertFalse(armed.sameRamps(as: FadeWindow(TrackFades(2000, 0), duration: 216.014)))
+        }
+    }
+
     func testShortTracksShareOnePeakWithoutOverlappingRamps() {
         let plan = FadeWindow(TrackFades(2000, 8000), duration: 2.5)
         XCTAssertEqual(plan.introEnd, 500_000)

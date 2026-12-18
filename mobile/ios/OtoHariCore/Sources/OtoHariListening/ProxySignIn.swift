@@ -23,7 +23,7 @@ struct ProxySignIn: View {
                 SecureField("Client secret", text: $secret)
                     .autocorrectionDisabled().textInputAutocapitalization(.never)
                 if invalid { Text("Check both values. Spaces and line breaks aren't allowed.").foregroundStyle(.orange) }
-                Text("Saved on this device only if you stay signed in. Signing out removes the token here.")
+                Text("Saved securely on this device with your session. Sign out to stop using this token here.")
                     .font(.callout).foregroundStyle(.secondary)
                 Button(configured ? "Replace token" : "Use token") {
                     guard let next = try? client.withProxy(id: id, secret: secret) else { invalid = true; return }

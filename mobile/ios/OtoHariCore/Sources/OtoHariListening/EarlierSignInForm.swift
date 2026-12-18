@@ -20,7 +20,7 @@ struct EarlierSignInForm: View {
             VStack(alignment: .leading, spacing: 18) {
                 Text("OtoHari").font(.largeTitle.bold()).foregroundStyle(colors.accent)
                 if state == .checking {
-                    if server.isEmpty { ProgressView() } else { ProgressView("Reconnecting…") }
+                    ProgressView(server.isEmpty ? "Checking saved sign-in…" : "Reconnecting…")
                 } else {
                     Text(state == .offline ? "Go online to reconnect to your library?"
                                             : "Couldn’t reconnect. Check your connection or sign in again.")
@@ -30,11 +30,9 @@ struct EarlierSignInForm: View {
                         state = .checking
                     }
                 }
-                if !server.isEmpty {
-                    PairAction("Sign in another way", icon: "person.crop.circle") {
-                        cancelled = true
-                        manual()
-                    }
+                PairAction("Sign in another way", icon: "person.crop.circle") {
+                    cancelled = true
+                    manual()
                 }
             }.padding(20).frame(maxWidth: 540)
         }.task(id: phase == .active && !name.isEmpty && state == .checking) {

@@ -43,6 +43,43 @@ final class AppleRuntimeTests: ClientFixture {
     }
     #endif
 
+    @MainActor func testFadeAnalysisAndStandbyNeverShareThePlayingAsset() throws {
+        let file = try sample()
+        defer { try? FileManager.default.removeItem(at: file) }
+        let session = DroppedNeedle.LibrarySession(client: try fixture(), token: "local", device: "Fixture")
+        let song = Track(id: "a", title: "Song", artistName: "Artist", albumId: "", albumTitle: "")
+        let saved = SavedTrack(track: song, file: file, bytes: 42, automatic: false)
+        for source in [PlaybackSource(index: 0, track: song, saved: saved, quality: StreamQuality()),
+                       PlaybackSource(index: 0, track: song, quality: StreamQuality()),
+                       PlaybackSource(index: 0, track: song, quality: StreamQuality(codec: .mp3))] {
+            let deck = try PlaybackItem(source, session: session, downloads: nil, routeRevision: 0)
+            defer { deck.close() }
+            let live = try XCTUnwrap(deck.item.asset as? AVURLAsset)
+            let scan = try XCTUnwrap(deck.independentAsset())
+            let waveform = try XCTUnwrap(deck.independentAsset())
+            let standby = try XCTUnwrap(PlaybackItem(shadowing: deck))
+            defer { standby.close() }
+            let prepared = try XCTUnwrap(standby.item.asset as? AVURLAsset)
+            let assets = [live, scan, waveform, prepared]
+            XCTAssertEqual(Set(assets.map { ObjectIdentifier($0) }).count, assets.count)
+            if source.file != nil {
+                XCTAssertTrue(assets.allSatisfy { $0.url == file })
+            } else {
+                XCTAssertEqual(Set(assets.map { $0.url }).count, assets.count)
+                XCTAssertTrue(assets.allSatisfy { $0.url.scheme == "otohari-stream" })
+                let loader = try XCTUnwrap(live.resourceLoader.delegate)
+                XCTAssertTrue(assets.allSatisfy { $0.resourceLoader.delegate === loader })
+                standby.takeStream(from: deck)
+                deck.close()
+                XCTAssertNotNil(standby.independentAsset())
+                XCTAssertNil(deck.independentAsset())
+                XCTAssertTrue(prepared.resourceLoader.delegate === loader)
+                standby.close()
+                XCTAssertTrue(assets.allSatisfy { $0.resourceLoader.delegate == nil })
+            }
+        }
+    }
+
     @MainActor func testAlreadyPromotedItemKeepsTheSeededReplayGain() async throws {
         let url = try sample()
         defer { try? FileManager.default.removeItem(at: url) }
@@ -101,8 +138,13 @@ final class AppleRuntimeTests: ClientFixture {
         for _ in 0..<100 where !started { try await Task.sleep(nanoseconds: 20_000_000) }
         XCTAssertTrue(started)
         let mix = try XCTUnwrap(item.audioMix)
+        let refined = FadeWindow(TrackFades(0, 2000), duration: 0.101, keepTail: true)
+        sound.apply(item, options, tags, fades: refined, external: false)
+        for _ in 0..<100 where !sound.ready { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertTrue(sound.ready)
+        XCTAssertTrue(item.audioMix === mix)
         for visible in [true, false, true] {
-            sound.apply(item, options, tags, fades: fades, external: false, metering: visible)
+            sound.apply(item, options, tags, fades: refined, external: false, metering: visible)
             XCTAssertTrue(sound.ready)
             XCTAssertTrue(item.audioMix === mix)
         }

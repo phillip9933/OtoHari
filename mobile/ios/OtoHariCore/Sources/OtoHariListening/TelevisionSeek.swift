@@ -65,7 +65,7 @@ private struct PositionPicker: View {
             Text("← / →  5 seconds        ↓ / ↑  30 seconds").foregroundStyle(.secondary)
             Button("Select to seek") {
                 if let value = preview.commit(target, current: player.occurrence, length: player.duration) {
-                    player.seek(to: value)
+                    player.seek(to: value, for: preview.id)
                 }
                 dismiss()
             }

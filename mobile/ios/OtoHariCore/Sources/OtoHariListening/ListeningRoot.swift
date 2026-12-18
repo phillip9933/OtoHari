@@ -1,5 +1,8 @@
 #if os(tvOS) || os(iOS)
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 import OtoHariCore
 import OtoHariHome
 import OtoHariPlayback
@@ -35,6 +38,7 @@ public struct ListeningRoot: View {
     @Environment(\.colorScheme) private var scheme
     @State private var notice: String?
     @Environment(\.scenePhase) private var phase
+    @State private var confirmForget = false
     @State private var retry = 0
     @State private var pendingPages: [URL] = []
 
@@ -45,11 +49,19 @@ public struct ListeningRoot: View {
             if runtime.busy { ProgressView() }
             else if runtime.locked {
                 VStack {
-                    Text("Couldn’t access saved sign-in. Reopen the app or forget this device and pair again.")
-                    Button("Forget saved sign-in") {
-                        runtime.forget()
-                        if runtime.locked { notice = "Couldn’t clear saved sign-in." }
+                    Text("Couldn’t access saved sign-in. Unlock the device and try again.")
+                    if runtime.restoreFailed {
+                        Button("Try again") { runtime.restore() }
                     }
+                    Button("Forget saved sign-in", role: .destructive) { confirmForget = true }
+                        .confirmationDialog("Forget saved sign-in?", isPresented: $confirmForget, titleVisibility: .visible) {
+                            Button("Forget saved sign-in", role: .destructive) {
+                                guard runtime.locked else { return }
+                                runtime.forget()
+                                if runtime.locked { notice = "Couldn’t clear saved sign-in." }
+                            }
+                            Button("Cancel", role: .cancel) {}
+                        }
                 }
             } else if let account = runtime.account {
                 LibraryHost(account: account, prefs: account.player.preferences, theme: $theme) { signOut(account) }.id(account.id)
@@ -58,10 +70,10 @@ public struct ListeningRoot: View {
                     .tint(colors.accent)
                     #endif
             } else {
-                PairDevice(clientID: runtime.clientID, pendingPages: pendingPages, retrySignOut: { retry += 1 }) { account, keep in
-                    do { try runtime.paired(account, remember: keep) }
+                PairDevice(clientID: runtime.clientID, pendingPages: pendingPages, retrySignOut: { retry += 1 }) { account in
+                    do { try runtime.paired(account) }
                     catch JournalError.signingOut { notice = "This device session is signing out. Use a new sign-in." }
-                    catch { notice = "Couldn’t check saved sign-ins. Retry server sign-out or reopen OtoHari." }
+                    catch { notice = "Couldn’t verify the saved session on this device. Unlock it and try again." }
                 }
             }
         }
@@ -82,6 +94,7 @@ public struct ListeningRoot: View {
         } message: { Text(notice ?? "") }
         // Keep observing even when a full-screen player or editor covers Library.
         .onChange(of: phase) { phase in
+            if phase == .active, runtime.restoreFailed { runtime.restore() }
             guard let player = runtime.account?.player else { return }
             if phase != .active { player.preview.close() }
             #if os(tvOS)
@@ -91,6 +104,11 @@ public struct ListeningRoot: View {
             if phase == .background { player.checkpoint() }
             #endif
         }
+        #if os(iOS)
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+            if runtime.restoreFailed { runtime.restore() }
+        }
+        #endif
         .task { runtime.restore() }
         .task(id: phase == .active && !runtime.locked ? retry : nil) {
             guard phase == .active, !runtime.locked else { return }

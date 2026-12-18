@@ -3,7 +3,7 @@ import AVFoundation
 import OtoHariCore
 
 /// The original queue remains playable throughout preparation. A second player
-/// reads the already authenticated incoming asset, never a second copy of the tail.
+/// reads the authenticated incoming source through its own asset.
 @MainActor
 final class SmartTransition {
     private let reader = EdgeReader()
@@ -74,7 +74,8 @@ final class SmartTransition {
         guard remaining.isFinite, remaining <= 48, remaining > 1.4 else { return }
         cancel()
         candidate = next
-        reader.overlap(active.item.asset, next.item.asset, limit: limit) { [weak self, weak active, weak next, weak player] edges in
+        guard let tailScan = active.independentAsset(), let headScan = next.independentAsset() else { return }
+        reader.overlap(tailScan, headScan, limit: limit) { [weak self, weak active, weak next, weak player] edges in
             guard let self, let (a, b) = edges, let active, let next, let player, candidate === next,
                   let plan = SmartFade(tail: a, head: b, maximum: limit,
                                        outgoing: active.sound.fadeReference, incoming: next.sound.fadeReference),
@@ -82,7 +83,7 @@ final class SmartTransition {
                   plan.inTime(duration: active.item.duration.seconds,
                               remaining: active.item.duration.seconds - active.item.playbackSeconds,
                               manual: profile.defaults.output) else { return }
-            let copy = PlaybackItem(shadowing: next)
+            guard let copy = PlaybackItem(shadowing: next) else { return }
             copy.albumIntro = true
             let second = AVQueuePlayer(items: [copy.item])
             second.defaultRate = player.defaultRate

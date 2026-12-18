@@ -540,7 +540,7 @@ struct Library: View {
                 }
                 Spacer(minLength: 0)
                 phoneDock(split: false)
-            }.padding(screenInset).foregroundStyle(uiColors.text)
+            }.padding([.top, .horizontal], screenInset).foregroundStyle(uiColors.text)
         case .page:
             EmptyView()
         }
@@ -3947,6 +3947,9 @@ struct Library: View {
             }
             #if os(iOS)
             .modifier(PhoneDock(controls: phoneDock(split: split)))
+            // The system safe area is already outside the route. Keep the
+            // common top and side gutters, without a second inset below tabs.
+            .padding(.bottom, -screenInset)
             #endif
             #if os(tvOS)
             if !split {

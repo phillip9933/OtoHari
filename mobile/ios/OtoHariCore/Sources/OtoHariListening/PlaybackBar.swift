@@ -76,8 +76,9 @@ struct PlaybackBar: View {
     let options: TimelineOptions
     let values: [Float]
     var stacked = false
-    @State private var drag: Double?
-    private var position: Double { drag.map { $0 * player.duration } ?? player.position }
+    @State private var drag: RailScrub?
+    private var position: Double { drag?.seconds ?? player.position }
+    private var length: Double { drag?.length ?? player.duration }
 
     var body: some View {
         Group {
@@ -88,12 +89,12 @@ struct PlaybackBar: View {
                     if options.elapsed || options.duration || options.remaining {
                         HStack(spacing: 8) {
                             if options.elapsed {
-                                Text(TimelineOptions(showDuration: false).stamp(position: position, length: player.duration))
+                                Text(TimelineOptions(showDuration: false).stamp(position: position, length: length))
                             }
                             Spacer(minLength: 0)
                             if options.duration || options.remaining {
                                 Text(TimelineOptions(showElapsed: false, showDuration: options.duration,
-                                                     showRemaining: options.remaining).stamp(position: position, length: player.duration))
+                                                     showRemaining: options.remaining).stamp(position: position, length: length))
                             }
                         }
                         .font(.caption.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.68)
@@ -112,7 +113,7 @@ struct PlaybackBar: View {
     private var inline: some View {
         HStack(spacing: 8) {
             rail
-            TimeLabel(text: options.stamp(position: position, length: player.duration))
+            TimeLabel(text: options.stamp(position: position, length: length))
         }
     }
 
@@ -139,30 +140,30 @@ private struct TouchRail: View {
     @ObservedObject var player: LibraryPlayer
     let options: TimelineOptions
     let peaks: [Float]
-    @Binding var drag: Double?
+    @Binding var drag: RailScrub?
     @GestureState private var touching = false
     @State private var intent = SeekGesture.undecided
 
     var body: some View {
         let token = player.occurrence
-        let position = drag ?? player.progress
+        let position = drag?.fraction ?? player.progress
         GeometryReader { area in
             Rail(style: options.style, progress: position, buffered: player.bufferedProgress,
                  peaks: peaks, animate: player.playing && !touching)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
-                .simultaneousGesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                .simultaneousGesture(DragGesture(minimumDistance: 0, coordinateSpace: .local)
                     .updating($touching) { _, state, _ in state = true }
                     .onChanged { value in
                         guard token == player.occurrence, player.canSeek,
-                              let fraction = target(value, in: area, ended: false) else { return }
-                        drag = fraction
+                              let scrub = target(value, in: area, ended: false) else { return }
+                        drag = scrub
                     }
                     .onEnded { value in
                         defer { drag = nil; intent = .undecided }
                         guard token == player.occurrence, player.canSeek,
-                              let fraction = target(value, in: area, ended: true) else { return }
-                        player.seek(to: fraction * player.duration)
+                              let scrub = target(value, in: area, ended: true) else { return }
+                        player.seek(to: scrub.seconds, for: token)
                     })
                 .onChange(of: touching) { if !$0 { drag = nil; intent = .undecided } }
         }
@@ -170,7 +171,8 @@ private struct TouchRail: View {
         .accessibilityElement()
         .accessibilityLabel("Track position")
         .accessibilityIdentifier("player-seek-rail")
-        .accessibilityValue(TimelineOptions().stamp(position: position * player.duration, length: player.duration))
+        .accessibilityValue(TimelineOptions().stamp(position: drag?.seconds ?? player.position,
+                                                     length: drag?.length ?? player.duration))
         .accessibilityAdjustableAction { direction in
             guard token == player.occurrence, player.canSeek else { return }
             switch direction {
@@ -181,11 +183,11 @@ private struct TouchRail: View {
         }
     }
 
-    private func target(_ value: DragGesture.Value, in area: GeometryProxy, ended: Bool) -> Double? {
-        guard intent.accepts(dx: Double(value.translation.width), dy: Double(value.translation.height), ended: ended),
-              area.size.width > 0 else { return nil }
-        let x = value.location.x - area.frame(in: .global).minX
-        return min(1, max(0, Double(x / area.size.width)))
+    private func target(_ value: DragGesture.Value, in area: GeometryProxy, ended: Bool) -> RailScrub? {
+        guard intent.accepts(dx: Double(value.translation.width), dy: Double(value.translation.height), ended: ended)
+        else { return nil }
+        return RailScrub(x: Double(value.location.x), width: Double(area.size.width),
+                         length: drag?.length ?? player.duration)
     }
 }
 #endif

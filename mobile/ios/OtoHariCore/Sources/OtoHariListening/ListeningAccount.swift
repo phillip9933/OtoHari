@@ -16,11 +16,16 @@ final class ListeningRuntime: ObservableObject {
     @Published private(set) var busy = true
 
     private var clearingCache = false
+    private(set) var restoreFailed = false
 
     func restore() {
-        guard busy, !clearingCache else { return }
+        guard !clearingCache, busy || restoreFailed else { return }
+        restoreFailed = false
         defer { busy = false }
         do {
+            #if os(iOS)
+            guard UIApplication.shared.isProtectedDataAvailable else { throw JournalError.unavailable }
+            #endif
             if let session = try DeviceVault.load(clientID: clientID) {
                 account = ListeningAccount(session, remembered: true)
             } else {
@@ -29,19 +34,33 @@ final class ListeningRuntime: ObservableObject {
                 WidgetActions.shared.clear()
                 #endif
             }
-        } catch { locked = true }
+            locked = false
+        } catch {
+            restoreFailed = true
+            locked = true
+        }
     }
 
-    func paired(_ session: DroppedNeedle.LibrarySession, remember: Bool) throws {
+    func paired(_ session: DroppedNeedle.LibrarySession) throws {
         guard account == nil, !locked, !clearingCache else { throw JournalError.unavailable }
-        try DeviceVault.pair(session, remember: remember, clientID: clientID)
+        do {
+            try DeviceVault.pair(session, clientID: clientID)
+        } catch JournalError.signingOut {
+            throw JournalError.signingOut
+        } catch {
+            // A failed read-back can leave a valid entry. Retry before offering a new login.
+            restoreFailed = true
+            locked = true
+            throw error
+        }
         #if os(iOS)
         WidgetActions.shared.clear()
         #endif
-        account = ListeningAccount(session, remembered: remember)
+        account = ListeningAccount(session, remembered: true)
     }
 
     func forget() {
+        restoreFailed = false
         let previous = account
         previous?.close()
         // Don't let the next session reuse this directory while it is still being removed.
