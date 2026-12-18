@@ -190,6 +190,42 @@ class LayoutRemoteTest {
         }
     }
 
+    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
+    fun applyingSongWaveformChangesOnlyTheTimelineAndSurvivesReopening() {
+        val session = kotlinx.coroutines.runBlocking { JourneyServer().client("otohari").link("Phone") {} }
+        val owner = "test.waveform"
+        val player = app.otohari.playback.LibraryPlayer(ui.activity, session, rememberQueue = true)
+        player.connectQueue(owner)
+        val prefs = player.preferences
+        val profile = LayoutTarget.PhonePortrait
+        val initial = profile.editorBase(prefs.grids.value, prefs.timeline.value)
+        var closed = false
+        ui.setContent {
+            androidx.compose.runtime.DisposableEffect(player) { onDispose { player.release() } }
+            MaterialTheme { GridEditor(prefs, profile, false) { closed = true } }
+        }
+        fun click(title: String) = ui.onNodeWithText(title).performClick()
+        click("Selected item")
+        ui.onNodeWithText("Playback position").performScrollTo().performClick()
+        click("Edit item")
+        click("Seek style")
+        ui.onNodeWithText("Song waveform").performScrollTo().performClick()
+        click("Apply item")
+        assertTrue(prefs.grids.value.isEmpty())
+        click("Apply layout")
+        ui.runOnIdle {
+            assertTrue(closed && prefs.draft(profile) == null)
+            val reopened = app.otohari.playback.LibraryPlayer(ui.activity, session, rememberQueue = true)
+            try {
+                reopened.connectQueue(owner)
+                val saved = requireNotNull(profile.resolve(reopened.preferences.grids.value))
+                assertTrue(saved.usesWaveform)
+                assertTrue(saved.tiles.filterNot { it.field.progress } == initial.tiles.filterNot { it.field.progress })
+                assertTrue(saved.tiles == profile.editorBase(reopened.preferences.grids.value, TimelineOptions()).tiles)
+            } finally { reopened.release() }
+        }
+    }
+
     @Test @Config(qualifiers = "w760dp-h360dp-land-mdpi")
     fun phoneLandscapeKeepsTransferReachableAndSavesOnlyTheChosenScreen() {
         val session = kotlinx.coroutines.runBlocking { JourneyServer().client("otohari").link("Phone") {} }

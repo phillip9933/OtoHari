@@ -54,7 +54,7 @@ class PhoneSignInTest {
                     PairDevice("Phone", false, "otohari", { error("Browser") }, clientFor = { address, id ->
                         require(address == "https://music.example/dn")
                         server.client(id)
-                    }) { _, _ -> error("Login") }
+                    }) { error("Login") }
                 }
             }
         }
@@ -188,7 +188,7 @@ class PhoneSignInTest {
                             require(address == "https://music.example/dn" && id == "otohari-tv")
                             clientCreated = true
                             server.client(id)
-                        }) { _, _ -> error("Login") }
+                        }) { error("Login") }
                     }
                 }
             }
@@ -199,8 +199,7 @@ class PhoneSignInTest {
         ui.runOnIdle { setup.receiveAddress.complete("https://music.example/dn") }
         ui.onNodeWithText("Connect to this server?").assertIsDisplayed()
         check(!clientCreated && !setup.code.isCompleted)
-        ui.onNodeWithText("Stay signed in on this TV · Off").performClick()
-        ui.onNodeWithText("Stay signed in on this TV · On").assertIsDisplayed()
+        ui.onNode(hasText("This TV stays signed in until you sign out.") and hasAnyAncestor(isDialog())).assertIsDisplayed()
         ui.onNode(hasText("Continue") and hasAnyAncestor(isDialog())).performClick()
         ui.onNodeWithText("ABC-234").assertIsDisplayed()
         ui.onNodeWithText("Devices & services → Scan TV QR code", substring = true).assertIsDisplayed()
@@ -219,7 +218,7 @@ class PhoneSignInTest {
                 Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)) {
                     PairDevice("Phone", false, "otohari", { error("Unexpected browser") },
                         clientFor = { address, id -> require(address == "https://music.example/dn"); server.client(id) }
-                    ) { _, _ -> error("Unexpected login") }
+                    ) { error("Unexpected login") }
                 }
             }
         }

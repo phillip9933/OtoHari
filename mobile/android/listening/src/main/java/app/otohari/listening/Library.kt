@@ -1825,19 +1825,20 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
         }
         val visualActive = foreground && actions == null && ratingTrack == null
         val sleep by library.sleep.label.collectAsState()
-        if ((television || custom != null) && custom?.immersive != true) Row(Modifier.fillMaxWidth().playerSwipe(PlayerPane.Playing, !television, ::playerPane),
+        if (!television && custom != null && !custom.immersive) {
+            PhonePlaybackHeader(library, sleep, collapsePlayer, { timerOpen = true }, ::playerPane, custom)
+        }
+        if (television && custom?.immersive != true) Row(Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically) {
-            if (television) Key("Back to music") { expanded = false }
-            else TransportKey("Back to music", Transport.Close, click = collapsePlayer)
+            Key("Back to music") { expanded = false }
             Spacer(Modifier.weight(1f))
-            if (!television && custom?.item(PlayerField.Output) == null) SpeakerButton(library, compact = true)
-            if (custom?.item(PlayerField.Queue) == null && custom?.item(PlayerField.QueuePanel) == null && custom?.item(PlayerField.UpNext) == null && (custom != null || !television))
+            if (custom != null && custom.item(PlayerField.Queue) == null && custom.item(PlayerField.QueuePanel) == null && custom.item(PlayerField.UpNext) == null)
                 TransportKey(LocalLanguage.current.active[InterfaceLabel.Queue], Transport.Queue) { playerQueue = true }
             Spacer(Modifier.width(6.dp))
-            if (television && allowSuggestions && !account.offlineOnly) Key(LocalLanguage.current.active[InterfaceLabel.Suggestions]) { suggestions = true }
-            if (television) Key("Artwork") { artwork = true }
+            if (allowSuggestions && !account.offlineOnly) Key(LocalLanguage.current.active[InterfaceLabel.Suggestions]) { suggestions = true }
+            Key("Artwork") { artwork = true }
             Key(sleep?.let { "Sleep · $it" } ?: "Sleep timer", sleep != null) { timerOpen = true }
-            if (television && custom?.item(PlayerField.Output) == null) SpeakerButton(library, compact = true)
+            if (custom?.item(PlayerField.Output) == null) SpeakerButton(library, compact = true)
         }
         if (custom != null) {
             GridPlayer(custom, account, library, current, queue, now, playing, television, visualActive, lyricPanel,

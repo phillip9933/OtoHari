@@ -7,7 +7,7 @@ import okhttp3.Request
 import okhttp3.Response
 
 /** One deadline across network and PCM work. Separate instances for fades and the visible timeline. */
-internal class AnalysisJob {
+internal class AnalysisJob(val report: ((WaveformProgress) -> Unit)? = null) {
     private val deadline = System.nanoTime() + 30_000_000_000L
     @Volatile private var cancelled = false
     @Volatile private var network: Call? = null

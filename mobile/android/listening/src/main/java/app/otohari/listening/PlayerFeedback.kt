@@ -2,6 +2,10 @@ package app.otohari.listening
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,6 +85,7 @@ internal fun PlayerFeedback(session: DroppedNeedle.Session, library: LibraryPlay
 
     val key = LocalDeckKey.current ?: DeckKey(DeckKeyStyle.Outline, null)
     val favorite = field == FeedbackField.Favorite
+    val phone = LocalPhoneGridButton.current
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val count = if (!favorite && maxWidth >= 220.dp) 5 else 1
         val size = minOf(glyph ?: 24, (maxWidth.value / count * .72f).toInt(), (maxHeight.value * .7f).toInt()).coerceAtLeast(10)
@@ -94,7 +99,13 @@ internal fun PlayerFeedback(session: DroppedNeedle.Session, library: LibraryPlay
                     else -> mark.label(star) + (if (!favorite && value != null) ", $value of 5" else "") +
                         (if (edit?.state == FeedbackState.Waiting) ", waiting to sync" else "")
                 }
-                if (plain && (favorite || count > 1)) {
+                if (phone != null && count == 1) {
+                    // Compact ratings open the picker. Keep the same five stars as the editor.
+                    PhoneGridControl(phone, label, active = favorite && lit, rating = value) { choose(null) }
+                } else if (phone != null) {
+                    IconButton(onClick = { choose(star) }, modifier = Modifier.weight(1f).fillMaxHeight()
+                        .semantics { contentDescription = label; selected = lit }) { PhoneGridStar(phone, lit) }
+                } else if (plain && (favorite || count > 1)) {
                     val icon = when {
                         favorite -> if (lit) R.drawable.oh_heart_filled else R.drawable.oh_heart
                         lit -> R.drawable.oh_star_filled

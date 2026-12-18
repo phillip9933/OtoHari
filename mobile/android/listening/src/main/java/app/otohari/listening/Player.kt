@@ -229,7 +229,7 @@ internal fun ColumnScope.Deck(account: DroppedNeedle.Session, library: LibraryPl
                 PlaybackIcon("More", R.drawable.oh_ellipsis_vertical, click = actions)
             }
             SeekRow(library, track, true, seekable, position, length, buffered, visualActive, timeline,
-                waveformPeaks(library, track, length, visualActive && timeline.style == SeekStyle.Waveform), timesBelow = true)
+                waveformPeaks(library, track, length, visualActive, requested = timeline.style == SeekStyle.Waveform), timesBelow = true)
             Box(Modifier.padding(bottom = 12.dp).size(240.dp, 48.dp)) {
                 PlayerFeedback(account, library, track, FeedbackField.Rating, visualActive, rate, feedbackChanged, plain = true)
             }
@@ -272,7 +272,7 @@ internal fun ColumnScope.Deck(account: DroppedNeedle.Session, library: LibraryPl
         }
     }
     SeekRow(library, track, touch, seekable, position, length, buffered, visualActive, timeline,
-        waveformPeaks(library, track, length, visualActive && timeline.style == SeekStyle.Waveform))
+        waveformPeaks(library, track, length, visualActive, requested = timeline.style == SeekStyle.Waveform))
     val transportFocus = remember { FocusRequester() }
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),

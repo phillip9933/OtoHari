@@ -210,13 +210,13 @@ abstract class ListeningActivity(private val television: Boolean) : ComponentAct
                                 }
                             }
                         } else if (account == null) {
-                            fun pair(linked: DroppedNeedle.Session, keep: Boolean) {
+                            fun pair(linked: DroppedNeedle.Session) {
                                 upgrade = false
                                 busy = true
                                 scope.launch {
                                     try {
-                                        withContext(Dispatchers.IO) { vault.pair(clientID, linked, keep) }
-                                        remembered = keep
+                                        withContext(Dispatchers.IO) { vault.pair(clientID, linked, remember = true) }
+                                        remembered = true
                                         session = linked
                                     } catch (e: CancellationException) { throw e }
                                       catch (e: SignOutPending) { notice = e.message.orEmpty() }
@@ -228,7 +228,7 @@ abstract class ListeningActivity(private val television: Boolean) : ComponentAct
                             if (upgrade) {
                                 val old = remember { EarlierPhoneLogin(applicationContext) }
                                 EarlierSignInForm(foreground, old::read, old::offlineOnly,
-                                    { it.confirm(name, old::read) }, { pair(it, true) }, { upgrade = false })
+                                    { it.confirm(name, old::read) }, ::pair, { upgrade = false })
                             } else PairDevice(name, television, clientID, ::authorizeBrowser,
                                 pendingPages = pendingPages, retrySignOut = { retry++ }, foreground = foreground, linked = ::pair)
                         } else {

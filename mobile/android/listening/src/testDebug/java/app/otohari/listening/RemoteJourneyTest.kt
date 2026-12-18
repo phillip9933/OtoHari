@@ -4384,7 +4384,7 @@ class RemoteJourneyTest {
         ui.setContent {
             MaterialTheme {
                 PairDevice("Fixture", false, "otohari", { error("Unexpected browser") },
-                    clientFor = { base, id -> require(base == address); server.client(id) }) { _, _ -> error("Unexpected login") }
+                    clientFor = { base, id -> require(base == address); server.client(id) }) { error("Unexpected login") }
             }
         }
         val input = ui.onNode(hasSetTextAction())
@@ -4418,7 +4418,7 @@ class RemoteJourneyTest {
                     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)) {
                         PairDevice("Fixture", false, "otohari", { error("Unexpected browser") },
                             clientFor = { base, id -> require(base.startsWith("https://music.example/")); server.client(id) }
-                        ) { _, _ -> error("Unexpected login") }
+                        ) { error("Unexpected login") }
                     }
                 }
             }
@@ -4537,7 +4537,7 @@ class RemoteJourneyTest {
         ui.setContent {
             MaterialTheme {
                 PairDevice("Fixture", tv, if (tv) "otohari-tv" else "otohari", { error("Unexpected browser") },
-                    clientFor = { base, id -> require(base == address); server.client(id) }) { _, _ -> error("Unexpected login") }
+                    clientFor = { base, id -> require(base == address); server.client(id) }) { error("Unexpected login") }
             }
         }
         val input = ui.onNode(hasSetTextAction())
@@ -4582,8 +4582,7 @@ class RemoteJourneyTest {
                     clientFor = { base, id ->
                         require(base == address && id == "otohari-tv")
                         server.client()
-                    }) { account, keep ->
-                        check(!keep)
+                    }) { account ->
                         linked = account
                     }
             }
@@ -4619,22 +4618,22 @@ class RemoteJourneyTest {
         assertEquals(1, server.exchanges.get())
     }
 
-    @Test fun pairWithRemoteCanOptInAfterDismissingKeyboard() = rememberDevice(television = true)
+    @Test fun pairWithRemoteAfterDismissingKeyboard() = rememberDevice(television = true)
 
     @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
-    fun pairWithPhoneCanOptInByTappingLabel() = rememberDevice(television = false)
+    fun pairWithPhoneWithoutTemporarySessionChoice() = rememberDevice(television = false)
 
     private fun rememberDevice(television: Boolean) {
         val address = "https://music.example/dn"
         val id = if (television) "otohari-tv" else "otohari"
-        var remembered: Boolean? = null
+        var paired: DroppedNeedle.Session? = null
         ui.setContent {
             MaterialTheme {
                 PairDevice("Fixture", television, id, { error("Unexpected browser") },
                     clientFor = { base, client ->
                         require(base == address && client == id)
                         server.client(client)
-                    }) { _, keep -> remembered = keep }
+                    }) { paired = it }
             }
         }
         val input = ui.onNode(hasSetTextAction())
@@ -4642,22 +4641,15 @@ class RemoteJourneyTest {
         if (television) {
             input.performImeAction()
             ui.onNodeWithText("Continue").assertIsFocused()
-            press(Key.DirectionUp)
-            ui.onNodeWithText("Stay signed in · Off").assertIsFocused()
-            press(Key.DirectionCenter)
-            ui.onNodeWithText("Stay signed in · On").assertIsFocused()
-            press(Key.DirectionDown)
-            ui.onNodeWithText("Continue").assertIsFocused()
+            ui.onNodeWithText("Stay signed in", substring = true).assertDoesNotExist()
             press(Key.DirectionCenter)
         } else {
             ui.onNodeWithText("Continue").performTouchInput { click() }
-            val option = ui.onNodeWithText("Stay signed in on this device")
-            option.assertIsOff().performTouchInput { click() }
-            option.assertIsOn()
+            ui.onNodeWithText("Stay signed in on this device").assertDoesNotExist()
             ui.onNodeWithText("Sign in with a code").performTouchInput { click() }
         }
         ui.waitForIdle()
-        assertEquals(true, remembered)
+        assertNotNull(paired)
         assertEquals(1, server.exchanges.get())
     }
 
@@ -4667,7 +4659,7 @@ class RemoteJourneyTest {
         ui.setContent {
             MaterialTheme {
                 PairDevice("TV", true, "otohari-tv", { error("Unexpected browser") },
-                    pendingPages = pending.value, retrySignOut = { pending.value = emptyList() }) { _, _ ->
+                    pendingPages = pending.value, retrySignOut = { pending.value = emptyList() }) {
                     error("Unexpected login")
                 }
             }
@@ -10618,6 +10610,53 @@ class RemoteJourneyTest {
 
     @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     fun remoteEmbeddedQueueSelectsPreviousAndRepeatedEntries() = embeddedQueue(true)
+
+    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun phoneStandardLayoutUsesSavedWaveformAndIconControlsDuringPlayback() {
+        capturePhone = captureDirectory != null
+        server.sampleCovers["record01"] = sampleCover(0)
+        lateinit var library: LibraryPlayer
+        launchLibrary(false) {
+            library = it
+            serveAudio(it, wave(seconds = 120), java.util.concurrent.CopyOnWriteArrayList())
+        }
+        awaitPlayback(library) { library.preferences.hasListener }
+        val starter = app.otohari.core.PlayerGrid.starter(false)
+        val bar = requireNotNull(starter.item(app.otohari.core.PlayerField.Timeline))
+        val grid = requireNotNull(starter.placing(bar.withSeekStyle(app.otohari.core.SeekStyle.Waveform)))
+        val song = app.otohari.core.Track("1", "Midnight Lines", "Mira", "Night Signals", "record01", 120.0)
+        ui.runOnIdle {
+            library.play(listOf(song), 0)
+            library.preferences.saveGrid(app.otohari.core.LayoutTarget.PhonePortrait, grid)
+        }
+        awaitPlayback(library) { library.player.isPlaying && library.seekable }
+        // Supply the result of analysis without requiring a platform codec on the host.
+        ui.runOnIdle {
+            val reader = ReflectionHelpers.getField<Any>(library, "peaks")
+            val cache = ReflectionHelpers.getField<MutableMap<String, List<Float>>>(reader, "cache")
+            cache[song.id] = List(112) { .15f + (it * 31 % 17) / 22f }
+        }
+        expandPlayer()
+        ui.waitUntilAtLeastOneExists(SemanticsMatcher("Song waveform") {
+            it.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.StateDescription) { null }
+                ?.contains("Song waveform") == true
+        }, 5000)
+        ui.onNodeWithContentDescription("Track position").assertIsDisplayed()
+        for (name in listOf("Sleep timer", "Audio output", "More actions", "Pause")) {
+            ui.onNodeWithText(name).assertDoesNotExist()
+            ui.onNodeWithContentDescription(name).assertHasClickAction().assertIsDisplayed()
+        }
+        ui.onNodeWithText("♡").assertDoesNotExist()
+        ui.onNodeWithText("☆").assertDoesNotExist()
+        ui.onNodeWithText("★", substring = true).assertDoesNotExist()
+        ui.waitUntilAtLeastOneExists(hasContentDescription("Rate song, 4 of 5"), 5000)
+        ui.onNodeWithContentDescription("Rate song, 4 of 5").assertHasClickAction()
+        capture("standard-waveform")
+        ui.onNodeWithContentDescription("Pause").performClick()
+        awaitPlayback(library) { !library.player.isPlaying }
+        ui.onNodeWithContentDescription("Play").assertHasClickAction()
+    }
 
     @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
     fun phoneSmallQueueTileOpensFullQueueAndUpNextStaysCompact() {

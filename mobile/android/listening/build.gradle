@@ -13,7 +13,8 @@ android {
     // Only an in-place phone update can access 1.8 storage. Include the real reader
     // in debug for the package guard and migration tests, even under tvOnly.
     def upgrade = rootProject.findProject(':phone') != null &&
-        ['otohari.direct', 'otohari.upgrade18'].any { providers.gradleProperty(it).orNull == 'true' }
+        (['otohari.direct', 'otohari.upgrade18'].any { providers.gradleProperty(it).orNull == 'true' } ||
+         (providers.gradleProperty('otohari.play').orNull == 'true' && providers.gradleProperty('otohari.playVersionCode').isPresent()))
     sourceSets.debug.java.srcDir('src/legacy/java')
     sourceSets.release.java.srcDir(upgrade ? 'src/legacy/java' : 'src/standalone/java')
     compileOptions {

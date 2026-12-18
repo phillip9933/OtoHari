@@ -6,11 +6,18 @@ apply plugin: 'org.jetbrains.kotlin.android'
 def upgradeOption = providers.gradleProperty('otohari.upgrade18').getOrElse('false')
 if (!(upgradeOption in ['true', 'false'])) throw new GradleException('otohari.upgrade18 must be true or false.')
 def rehearsal = upgradeOption == 'true'
-// Rehearse Play-only settings in the separate preview, never on a direct install.
+// Keep Play rehearsals separate unless building an explicitly versioned Play update.
 def playOption = providers.gradleProperty('otohari.play').getOrElse('false')
 if (!(playOption in ['true', 'false'])) throw new GradleException('otohari.play must be true or false.')
 def playBuild = playOption == 'true'
-if (playBuild && rehearsal) throw new GradleException('Play preview cannot replace a direct install.')
+if (playBuild && rehearsal) throw new GradleException('Play cannot use the direct upgrade rehearsal.')
+def playCode = providers.gradleProperty('otohari.playVersionCode')
+def playUpdate = playCode.isPresent()
+if (playUpdate && (!playBuild || !(playCode.get() ==~ /[1-9][0-9]{1,9}/) ||
+        playCode.get().toLong() <= 65 || playCode.get().toLong() > 2100000000L)) {
+    throw new GradleException('A versioned Play update needs otohari.play=true and an unused code above 65.')
+}
+def betaVersion = '2.0.0-beta.12'
 // The updater and its installer permission must never be bundled with the Play or preview APKs.
 def directOption = providers.gradleProperty('otohari.direct').getOrElse('false')
 if (!(directOption in ['true', 'false'])) throw new GradleException('otohari.direct must be true or false.')
@@ -70,16 +77,30 @@ android {
     if (playBuild) {
         flavorDimensions += 'installation'
         productFlavors {
-            play { dimension = 'installation' }
+            play {
+                dimension = 'installation'
+                if (playUpdate) {
+                    applicationId = 'app.droppedneedle.mobile'
+                    manifestPlaceholders.phoneComponents = applicationId
+                    versionCode = playCode.get().toInteger()
+                    versionName = betaVersion
+                }
+            }
         }
     }
     if (directBuild) {
         buildFeatures { compose = true }
         testOptions { unitTests.includeAndroidResources = true }
     }
-    if (rehearsal || directBuild) {
-        // Only these variants update the original 1.8 app container.
+    if (playUpdate) {
+        // Reuse the 1.8 launcher and widget wrappers without the direct APK updater.
+        sourceSets.play.java.srcDir('src/upgrade18/java')
+        sourceSets.play.res.srcDir('src/upgrade18/res')
+    }
+    if (rehearsal || directBuild || playUpdate) {
         sourceSets.main.assets.srcDir('src/legacy/assets')
+    }
+    if (rehearsal || directBuild) {
         flavorDimensions += 'installation'
         productFlavors {
             create(directBuild ? 'direct' : 'upgrade18') {
@@ -87,7 +108,7 @@ android {
                 applicationId = 'app.droppedneedle.mobile'
                 manifestPlaceholders.phoneComponents = applicationId
                 versionCode = 64
-                versionName = directBuild ? '2.0.0-beta.10' : '2.0.0-private.9'
+                versionName = directBuild ? betaVersion : '2.0.0-private.9'
             }
         }
     }

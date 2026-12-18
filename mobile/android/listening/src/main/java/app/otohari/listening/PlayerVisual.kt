@@ -35,6 +35,7 @@ internal fun VisualChoices(player: LibraryPlayer, compact: Boolean = false, phon
     val deck = LocalDeckKey.current
     if (deck != null) TransportKey("Playback visualizer", Transport.Visuals, active = mode != Visualizer.None,
         glyph = deck.tile?.iconSize) { selecting = true }
+    else if (LocalPhoneGridButton.current != null) TransportKey("Visuals", Transport.Visuals, active = mode != Visualizer.None) { selecting = true }
     else if (compact) PlaybackIcon("Visuals", R.drawable.oh_audio_lines, active = mode != Visualizer.None) { selecting = true }
     else MenuAction(!phoneMenu, R.drawable.oh_chart_no_axes_combined, if (open == null) "Visuals" else "Playback visualizer", mode != Visualizer.None) { selecting = true }
     if (speeds) AlertDialog(

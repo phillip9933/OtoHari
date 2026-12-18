@@ -17,7 +17,12 @@ import androidx.compose.ui.unit.sp
 import app.otohari.core.*
 import app.otohari.playback.LibraryPlayer
 import app.otohari.playback.RadioStatus
+import app.otohari.playback.WaveformProgress
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlin.math.*
 
 private val example = List(112) { abs(sin(it * .13) * cos(it * .39) * .71 + sin(it * .033) * .22).toFloat() }
@@ -26,7 +31,7 @@ private val example = List(112) { abs(sin(it * .13) * cos(it * .39) * .71 + sin(
 internal fun TimelineDetails(options: TimelineOptions, change: (TimelineOptions) -> Unit) {
     PlaybackBarPreview(options)
     if (options.style == SeekStyle.Waveform)
-        Text("Uses saved audio first. Streaming can use extra data to read the song. A line appears if analysis is unavailable.", color = muted)
+        Text("Waveforms load after playback starts. Saved audio is used first. Reading a stream can use extra data.", color = muted)
     TimeSettings(options, change)
 }
 
@@ -57,22 +62,66 @@ private fun RowScope.TimeLabel(text: String) {
         modifier = Modifier.widthIn(max = 155.dp).padding(start = 8.dp))
 }
 
+internal data class PlaybackWaveform(val peaks: List<Float> = emptyList(), val status: String? = null) {
+    val complete get() = peaks.isNotEmpty() && status == null
+}
+
+internal fun WaveformProgress.display() = when (this) {
+    is WaveformProgress.Reading -> PlaybackWaveform(status = percent?.let { "Reading audio · $it%" }
+        ?: if (bytes > 0) "Reading · ${bytes / 1024} KB" else "Reading audio…")
+    is WaveformProgress.Decoding -> PlaybackWaveform(prefix, "Analyzing · ${prefix.size * 100 / WaveformProgress.BINS}%")
+}
+
 // Custom layouts may have both a seek bar and a timeline. Decode once per visible player.
 @Composable
-internal fun waveformPeaks(library: LibraryPlayer, track: Track, length: Long, active: Boolean): List<Float> {
-    if (!active || length !in 1..3600000L) return emptyList()
-    val prepared by library.mediaPrepared.collectAsState()
-    if (!prepared) return emptyList()
+internal fun waveformPeaks(library: LibraryPlayer, track: Track, length: Long, active: Boolean,
+                           requested: Boolean = true): PlaybackWaveform {
+    if (!requested) return PlaybackWaveform()
+    // Opening a menu suspends analysis. Keep the completed rail behind the menu,
+    // but never let the next queue entry inherit the previous song's peaks.
     val occurrence by library.occurrence.collectAsState()
-    var peaks by remember(library, track.id, occurrence) { mutableStateOf(emptyList<Float>()) }
-    LaunchedEffect(library, track.id, occurrence) { peaks = library.waveform(track) }
-    return peaks
+    var waveform by remember(library, track.id, occurrence) { mutableStateOf(PlaybackWaveform(status = "Loading waveform…")) }
+    if (waveform.complete) return waveform
+    if (!active) return if (waveform.peaks.isNotEmpty()) waveform else PlaybackWaveform()
+    val prepared by library.mediaPrepared.collectAsState()
+    if (!prepared) return PlaybackWaveform(status = if (library.playbackFailed) "No waveform" else "Play for waveform")
+    if (length !in 1..3600000L) return PlaybackWaveform(status = "No waveform")
+    LaunchedEffect(library, track.id, occurrence) {
+        val downloads = library.downloads?.status
+        val saved = downloads?.value?.songs?.any { it.track.id == track.id } == true
+        suspend fun analyze(savedOnly: Boolean): Boolean = coroutineScope {
+            // Conflate decoder callbacks on the worker. Only this occurrence writes Compose state.
+            val progress = MutableStateFlow<WaveformProgress?>(null)
+            val updates = launch {
+                progress.collect { if (it != null) waveform = it.display() }
+            }
+            val result = try {
+                library.waveform(track, savedOnly) { update ->
+                    // Network and decoding overlap. Never swap a measured graph back to text.
+                    if (update is WaveformProgress.Decoding || progress.value !is WaveformProgress.Decoding)
+                        progress.value = update
+                }
+            } finally { updates.cancel() }
+            waveform = PlaybackWaveform(result, if (result.isEmpty()) "No waveform" else null)
+            result.isNotEmpty()
+        }
+        val complete = analyze(savedOnly = false)
+        // The playback cache or a manual download can finish after a stream
+        // read fails. Retry once, locally only, even if the copy disappears.
+        if (!complete && !saved && downloads != null) {
+            downloads.first { state -> state.songs.any { it.track.id == track.id } }
+            if (library.occurrence.value != occurrence) return@LaunchedEffect
+            waveform = PlaybackWaveform(status = "Loading waveform…")
+            analyze(savedOnly = true)
+        }
+    }
+    return waveform
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SeekRow(library: LibraryPlayer, track: Track, touch: Boolean, seekable: Boolean,
-                     position: Long, length: Long, bufferedPosition: Long, active: Boolean, options: TimelineOptions, peaks: List<Float>, timesBelow: Boolean = false) {
+                     position: Long, length: Long, bufferedPosition: Long, active: Boolean, options: TimelineOptions, peaks: PlaybackWaveform, timesBelow: Boolean = false) {
     val player = library.player
     val radio by library.radioStatus.collectAsState()
     val occurrence = library.occurrence.collectAsState().value
@@ -83,11 +132,12 @@ internal fun SeekRow(library: LibraryPlayer, track: Track, touch: Boolean, seeka
     val target = drag?.let { (it * length).toLong() } ?: position
     val label = options.stamp(target, length)
     val elapsed = TimelineOptions().stamp(target, length)
+    val description = if (options.style == SeekStyle.Waveform && (peaks.complete || peaks.status != null)) "$elapsed, ${peaks.status ?: "Song waveform"}" else elapsed
     val animate = active && player.isPlaying && drag == null
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         if (touch && seekable) key(occurrence) {
             Slider(value = shown, onValueChange = { drag = it },
-                modifier = Modifier.weight(1f).semantics { contentDescription = "Track position"; stateDescription = elapsed },
+                modifier = Modifier.weight(1f).semantics { contentDescription = "Track position"; stateDescription = description },
                 thumb = { Spacer(Modifier.size(12.dp)) },
                 track = { Rail(options.style, shown, buffered, peaks, animate, Modifier.fillMaxWidth()) },
                 onValueChangeFinished = {
@@ -98,9 +148,9 @@ internal fun SeekRow(library: LibraryPlayer, track: Track, touch: Boolean, seeka
                     drag = null
                 })
         } else if (!touch && seekable && radio != RadioStatus.Finding) {
-            TelevisionSeek(library, progress, elapsed, options.style, buffered, peaks, animate)
+            TelevisionSeek(library, progress, elapsed, options.style, buffered, peaks.peaks, animate)
         } else Rail(options.style, progress, buffered, peaks, animate,
-            Modifier.weight(1f).semantics { contentDescription = elapsed })
+            Modifier.weight(1f).semantics { contentDescription = description })
         if (!timesBelow) TimeLabel(label)
     }
     if (timesBelow && label.isNotEmpty()) {
@@ -114,8 +164,26 @@ internal fun SeekRow(library: LibraryPlayer, track: Track, touch: Boolean, seeka
 }
 
 @Composable
-internal fun Rail(style: SeekStyle, progress: Float, buffered: Float, peaks: List<Float>,
+internal fun Rail(style: SeekStyle, progress: Float, buffered: Float, waveform: PlaybackWaveform,
                   animate: Boolean, modifier: Modifier, color: Color = lime) {
+    val status = waveform.status
+    if (style != SeekStyle.Waveform || status == null || waveform.peaks.isNotEmpty()) {
+        Rail(style, progress, buffered, waveform.peaks, animate, modifier, color,
+            partial = style == SeekStyle.Waveform && status != null)
+        return
+    }
+    // Keep the seek target, time labels and surrounding custom tiles in place.
+    Box(modifier.height(30.dp)) {
+        Text(status, Modifier.fillMaxWidth().padding(bottom = 12.dp),
+            color = color, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Rail(style, progress, buffered, emptyList(), false,
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(12.dp), color)
+    }
+}
+
+@Composable
+internal fun Rail(style: SeekStyle, progress: Float, buffered: Float, peaks: List<Float>,
+                  animate: Boolean, modifier: Modifier, color: Color = lime, partial: Boolean = false) {
     var phase by remember { mutableFloatStateOf(0f) }
     if (animate && style == SeekStyle.Animated) LaunchedEffect(Unit) {
         while (coroutineContext[MotionDurationScale]?.scaleFactor != 0f) {
@@ -141,7 +209,12 @@ internal fun Rail(style: SeekStyle, progress: Float, buffered: Float, peaks: Lis
         }
         when {
             style == SeekStyle.Waveform && peaks.isNotEmpty() -> {
-                val stride = width / peaks.size
+                val stride = width / if (partial) WaveformProgress.BINS else peaks.size
+                if (partial) {
+                    val from = peaks.size * stride
+                    line(from, width, 3f, color.copy(alpha = .22f))
+                    line(from, x, 3f, color)
+                }
                 peaks.forEachIndexed { i, peak ->
                     val at = (i + .5f) * stride
                     val h = maxOf(.8f, 11 * peak) * unit

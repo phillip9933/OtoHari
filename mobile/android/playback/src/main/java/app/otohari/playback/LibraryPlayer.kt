@@ -366,11 +366,15 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
     } else null
     private val occurrenceId = MutableStateFlow(0L)
     val occurrence = occurrenceId.asStateFlow()
-    private val peaks = WaveformReader(WaveformAudio(context.applicationContext.cacheDir, http, { downloads?.file(it) },
-        { if (preferences.online) preferences.selected() else null }, { downloads?.waveform(it) }, session::stream)::read)
-    suspend fun waveform(track: Track): List<Float> {
+    private val waveformAudio = WaveformAudio(context.applicationContext.cacheDir, http, { downloads?.file(it) },
+        { if (preferences.online) preferences.selected() else null }, { downloads?.waveform(it) }, session::stream)
+    private val peaks = WaveformReader(waveformAudio::read)
+
+    suspend fun waveform(track: Track, savedOnly: Boolean = false,
+                         report: ((WaveformProgress) -> Unit)? = null): List<Float> {
         if (current?.id != track.id || player.playbackState == Player.STATE_IDLE) return emptyList()
-        val value = peaks.read(track, duration)
+        val value = if (savedOnly) peaks.read(track, duration, waveformAudio::readSaved, report)
+            else peaks.read(track, duration, report = report)
         return if (current?.id == track.id) value else emptyList()
     }
 
