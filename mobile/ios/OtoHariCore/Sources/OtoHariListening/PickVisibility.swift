@@ -22,7 +22,9 @@ extension View {
     }
 
     func observePicks(_ session: DroppedNeedle.LibrarySession) -> some View {
-        overlayPreferenceValue(PickBounds.self) { bounds in
+        // Report visible picks behind the shelf. A full-size transparent overlay
+        // can obscure every row from iOS accessibility despite ignoring taps.
+        backgroundPreferenceValue(PickBounds.self) { bounds in
             PickViewport(session: session, bounds: bounds).allowsHitTesting(false).accessibilityHidden(true)
         }
     }
@@ -43,7 +45,8 @@ private struct PickViewport: View {
                     if !rect.isEmpty && !intersection.isEmpty &&
                         entry.album.isShown(active: phase == .active, area: rect.width * rect.height,
                                             visibleArea: intersection.width * intersection.height) {
-                        Color.clear.task { await session.reportShown(entry.album) }
+                        Color.clear.frame(width: 0, height: 0)
+                            .task { await session.reportShown(entry.album) }
                     }
                 }
             }

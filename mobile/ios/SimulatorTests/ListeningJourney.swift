@@ -35,7 +35,11 @@ final class ListeningJourney: XCTestCase {
         var visited = Set<String>()
         for _ in 0..<10 {
             if item.hasFocus { break }
-            guard let current = app.buttons.allElementsBoundByIndex.first(where: { $0.hasFocus }) else { break }
+            // Content can take focus while the server response replaces loading UI.
+            // A focused text field or collection cell is also a valid starting point.
+            let focused = app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true")).firstMatch
+            guard focused.waitForExistence(timeout: 2) else { break }
+            let current = focused
             let here = current.frame
             let goal = item.frame
             print("Seeking \(label) from \(current.label)")
@@ -98,6 +102,30 @@ final class ListeningJourney: XCTestCase {
         } while Date() < deadline
         XCTFail("Album cover did not change to fixture channel \(channel)")
         throw JourneyError.missing
+    }
+
+    private func checkIconColors() throws {
+        try tap("App icon")
+        for color in ["Original", "Snow", "Ocean", "Honey", "Coral", "Iris", "Mint", "Rose"] {
+            try requireVisible(button(color), "icon " + color)
+        }
+        XCTAssertTrue(button("Original").isSelected)
+        for color in ["Ocean", "Original"] {
+            try tap(color)
+            let confirmation = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["OK"]
+            if confirmation.waitForExistence(timeout: 3) { confirmation.tap() }
+            let selected = expectation(for: NSPredicate(format: "selected == true"), evaluatedWith: button(color))
+            wait(for: [selected], timeout: 5)
+            // Leave from the edge and re-open. Read the platform selection in a fresh view.
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.55))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.55))
+            start.press(forDuration: 0.05, thenDragTo: end)
+            try requireVisible(button("Home layout"), "edge back to Settings")
+            try tap("App icon")
+            try requireVisible(button(color), "restored icon")
+            XCTAssertTrue(button(color).isSelected)
+        }
+        try tap("Settings")
     }
 
     private func checkPhoneSettings() throws {
@@ -378,7 +406,13 @@ final class ListeningJourney: XCTestCase {
         try select(list)
         try select(external)
         #else
-        try tap(list)
+        // The header arrives before the async shelf. Verify it can actually
+        // be tapped after the page has settled, not just found in the tree.
+        let shelf = button(list)
+        try requireVisible(shelf, "weekly shelf")
+        let ready = expectation(for: NSPredicate { _, _ in shelf.isHittable }, evaluatedWith: shelf)
+        wait(for: [ready], timeout: 8)
+        shelf.tap()
         try tap(external)
         #endif
         try requireVisible(app.staticTexts["No sample available for this selection."], "unavailable catalog preview")
@@ -509,6 +543,9 @@ final class ListeningJourney: XCTestCase {
             XCTAssertEqual(tab.frame.midY, button("Home").frame.midY, accuracy: 2, label)
         }
         try requireVisible(button("Settings"), "settings icon")
+        try tap("Settings")
+        try checkIconColors()
+        try tap("Back")
         try checkHomeResume()
         try tap("Discover")
         try requireVisible(button("Settings"), "Discover settings")

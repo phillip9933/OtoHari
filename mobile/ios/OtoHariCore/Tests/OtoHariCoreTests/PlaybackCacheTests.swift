@@ -31,7 +31,24 @@ final class PlaybackCacheTests: XCTestCase {
     }
 
     #if os(iOS)
+    func testAudioStorageRequestsLockScreenProtection() {
+        XCTAssertTrue(AudioStorage.write.contains(.completeFileProtectionUntilFirstUserAuthentication))
+        for directory in [false, true] {
+            XCTAssertEqual(AudioStorage.attributes(directory: directory)[.protectionKey] as? FileProtectionType,
+                           .completeUntilFirstUserAuthentication)
+        }
+    }
+
     func testStagedAndSavedTracksKeepLockScreenProtection() async throws {
+        #if targetEnvironment(simulator)
+        // Check a control file independent of the code under test. Simulator
+        // volumes may accept protection options but expose no protection class.
+        let control = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: control) }
+        try sample.write(to: control, options: .completeFileProtectionUntilFirstUserAuthentication)
+        let attributes = try FileManager.default.attributesOfItem(atPath: control.path)
+        try XCTSkipIf(attributes[.protectionKey] == nil, "Simulator does not expose file protection. Verify on device.")
+        #endif
         let audio = try CapturedAudio(bytes: Int64(sample.count))
         let file = try FileHandle(forWritingTo: audio.url)
         try file.write(contentsOf: sample)

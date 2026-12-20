@@ -2567,6 +2567,17 @@ struct Library: View {
                     AppGlyph(name: "chevron_right").frame(width: 20, height: 20).foregroundStyle(uiColors.muted)
                 }.frame(minHeight: 44).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel("View all · " + label).accessibilityAddTraits(.isHeader)
+        } else if television {
+            // Up and Down follow the current column. A trailing-only action
+            // can be skipped entirely between the shortcuts and the cards.
+            Button(action: open) {
+                HStack {
+                    Text(label).font(.headline)
+                    Spacer()
+                    Text("View all").font(.caption)
+                    Image(systemName: "chevron.right").font(.caption)
+                }.frame(maxWidth: .infinity).contentShape(Rectangle())
+            }.accessibilityLabel("View all · " + label)
         } else {
             HStack {
                 heading(label)
