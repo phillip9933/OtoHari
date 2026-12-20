@@ -1,16 +1,22 @@
 package app.otohari.listening
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.otohari.core.*
@@ -53,40 +59,85 @@ internal fun ColumnScope.PlaylistRequests(session: DroppedNeedle.Session, pin: P
         }
     }
     BackHandler { if (!busy) close() }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Box(Modifier.focusRequester(back)) { Key("Back") { if (!busy) close() } }
-        Text("Missing songs", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, color = lime)
-        if (!busy) Key("Refresh") { run() }
+    if (television) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.focusRequester(back)) { Key("Back") { if (!busy) close() } }
+            Text("Missing songs", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, color = lime)
+            if (!busy) Key("Refresh") { run() }
+        }
+        Text(pin.title, color = muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    } else {
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AlbumIcon("Back", R.drawable.oh_arrow_left, raised = false) { if (!busy) close() }
+            Column(Modifier.weight(1f)) {
+                Text("Missing songs", Modifier.semantics { heading() }, color = lettering,
+                    style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text(pin.title, color = muted, style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (!busy) PhoneIcon("Refresh", R.drawable.oh_refresh_cw) { run() }
+        }
     }
     LaunchedEffect(session, pin.id) {
         if (television) back.requestFocus()
         run()
     }
-    Text(pin.title, color = muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-    message?.let { Text(it, Modifier.padding(vertical = 10.dp)) }
-    retry?.let { ask -> Key("Retry album request") { confirm = ask } }
+    message?.let { Text(it, Modifier.padding(vertical = 8.dp), color = lime) }
+    retry?.let { ask ->
+        if (television) Key("Retry album request") { confirm = ask }
+        else SecondaryButton(onClick = { confirm = ask }, shape = RoundedCornerShape(12.dp)) { Text("Retry album request") }
+    }
     review?.let { state ->
-        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(vertical = 12.dp)) {
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(top = 10.dp, bottom = 20.dp + if (television) 0.dp else LocalDockInset.current)) {
             if (state.albums > 0) item {
-                Key("Request missing albums (${state.albums})") { confirm = PlaylistAsk(state) }
+                if (television) Key("Request missing albums (${state.albums})") { confirm = PlaylistAsk(state) }
+                else PrimaryButton(onClick = { confirm = PlaylistAsk(state) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    Icon(painterResource(R.drawable.oh_download), null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Request missing albums (${state.albums})", fontWeight = FontWeight.Bold)
+                }
             }
-            if (state.rows.isEmpty()) item { Text("No songs waiting for requests.") }
+            if (state.rows.isEmpty()) item { Text("No songs waiting for requests.", color = muted) }
             items(state.rows, key = { it.entry.id }) { row ->
-                Column(Modifier.fillMaxWidth().focusable(television && !row.canAskSong)) {
-                    Text(row.entry.title, style = MaterialTheme.typography.titleMedium)
-                    Text(listOf(row.entry.artist, row.entry.album, row.label).filter(String::isNotBlank).joinToString(" · "),
-                        color = muted, style = MaterialTheme.typography.bodyMedium)
-                    if (row.canAskSong) {
-                        @OptIn(ExperimentalLayoutApi::class)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Key("Request song") { confirm = PlaylistAsk(state, row, song = true) }
-                            if (row.canAskAlbum) Key("Request album") { confirm = PlaylistAsk(state, row) }
+                val detail = listOf(row.entry.artist, row.entry.album, row.label).filter(String::isNotBlank).joinToString(" · ")
+                if (television) {
+                    Column(Modifier.fillMaxWidth().focusable(!row.canAskSong)) {
+                        Text(row.entry.title, style = MaterialTheme.typography.titleMedium)
+                        Text(detail, color = muted, style = MaterialTheme.typography.bodyMedium)
+                        if (row.canAskSong) {
+                            @OptIn(ExperimentalLayoutApi::class)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Key("Request song") { confirm = PlaylistAsk(state, row, song = true) }
+                                if (row.canAskAlbum) Key("Request album") { confirm = PlaylistAsk(state, row) }
+                            }
+                        }
+                    }
+                    HorizontalDivider(Modifier.padding(top = 8.dp), color = muted.copy(alpha = .25f))
+                } else {
+                    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = panel,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(row.entry.title, color = lettering, style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            if (detail.isNotBlank()) Text(detail, color = muted, style = MaterialTheme.typography.bodySmall)
+                            if (row.canAskSong) {
+                                @OptIn(ExperimentalLayoutApi::class)
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    SecondaryButton(onClick = { confirm = PlaylistAsk(state, row, song = true) },
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) { Text("Request song") }
+                                    if (row.canAskAlbum) SecondaryButton(onClick = { confirm = PlaylistAsk(state, row) },
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) { Text("Request album") }
+                                }
+                            }
                         }
                     }
                 }
-                HorizontalDivider(Modifier.padding(top = 8.dp), color = muted.copy(alpha = .25f))
             }
         }
     }

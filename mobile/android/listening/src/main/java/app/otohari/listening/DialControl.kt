@@ -132,7 +132,7 @@ internal fun SeekDial(tile: PlayerTile, library: LibraryPlayer, television: Bool
     when {
         !seekable || length !in 1..604800000L -> DialFace(tile, fraction, elapsed, Modifier.semantics { disabled() })
         television -> Row {
-            TelevisionSeek(library, fraction, elapsed, SeekStyle.Standard, fraction, emptyList(), false, tile)
+            TelevisionSeek(library, fraction, elapsed, SeekStyle.Standard, fraction, PlaybackWaveform(), false, tile)
         }
         else -> key(token) {
             TouchDial(tile, fraction, { tile.timeline.stamp((it * length).toLong(), length) }, 5000f / length, false) { value ->

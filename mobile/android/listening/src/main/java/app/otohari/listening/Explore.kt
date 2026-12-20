@@ -464,17 +464,24 @@ private fun ColumnScope.ReviewGuide(batch: GuideBatch, account: DroppedNeedle.Se
         Text("Library matches · " + selection.count + " of " + batch.count, color = lime)
         TrackPicker(selection, player, television, add, cancel = close, close = close)
     } else {
-        Key("Back", click = close)
+        if (television) Key("Back", click = close)
+        else Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AlbumIcon("Back", R.drawable.oh_arrow_left, raised = false, click = close)
+            Text("Library matches", Modifier.weight(1f), color = lettering,
+                style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        }
         when {
             failed -> {
-                Text("Couldn’t check your library.")
-                Key("Retry") { attempt++ }
+                Text("Couldn’t check your library.", color = muted)
+                if (television) Key("Retry") { attempt++ }
+                else SecondaryButton(onClick = { attempt++ }, shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)) { Text("Retry") }
             }
             selection == null -> {
-                Text("Checking your library…")
+                Text("Checking your library…", color = muted)
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             }
-            else -> Text("No unique library matches. Try Search.")
+            else -> Text("No unique library matches. Try Search.", color = muted)
         }
     }
 }

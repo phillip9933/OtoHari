@@ -1,16 +1,24 @@
 package app.otohari.listening
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.otohari.core.*
 import app.otohari.playback.LibraryPlayer
@@ -209,12 +217,31 @@ internal fun ColumnScope.SmartPlaylists(session: DroppedNeedle.Session, home: Ho
             review = { rules -> update(editor.copy(account = rules)) })
         return
     }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Key("Back", click = ::back)
-        Spacer(Modifier.weight(1f))
-        if (target == null) Key("New smart playlist", true) { message = ""; draft = SmartDraft() }
+    if (television) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Key("Back", click = ::back)
+            Spacer(Modifier.weight(1f))
+            if (target == null) Key("New smart playlist", true) { message = ""; draft = SmartDraft() }
+        }
+    } else {
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AlbumIcon("Back", R.drawable.oh_arrow_left, raised = false, click = ::back)
+            Text("Smart playlists", Modifier.weight(1f).semantics { heading() }, color = lettering,
+                style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!loading && remote != null) PhoneIcon("Refresh", R.drawable.oh_refresh_cw) { revision++ }
+        }
+        if (target == null) {
+            PrimaryButton(onClick = { message = ""; draft = SmartDraft() },
+                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).heightIn(min = 48.dp)) {
+                Icon(painterResource(R.drawable.oh_plus), null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("New smart playlist", fontWeight = FontWeight.Bold)
+            }
+        }
     }
-    if (message.isNotEmpty()) Text(message)
+    if (message.isNotEmpty()) Text(message, color = muted)
     val local = home.layout.smart.filter { target == null || it.pin.key == target.key }
     val account = remote.orEmpty().filter { target == null || it.pin.key == target.key }
     val lists = local.map { Pick(it.pin, "") } + (if (loading) emptyList() else account.map { Pick(it.pin, "") })
@@ -222,7 +249,8 @@ internal fun ColumnScope.SmartPlaylists(session: DroppedNeedle.Session, home: Ho
     val scroll = androidx.compose.foundation.lazy.rememberLazyListState()
     val selection = if (television) null else remember(choices) { InlineSelection(scroll) }
     SelectionViewport(selection) {
-        LazyColumn(Modifier.weight(1f), state = scroll, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyColumn(Modifier.weight(1f), state = scroll, verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(top = 6.dp, bottom = 20.dp + if (television) 0.dp else LocalDockInset.current)) {
             if (television && lists.size > 1) item {
                 Key("Select music") { CollectionSelection.from(lists)?.let(select) }
             }
@@ -233,33 +261,47 @@ internal fun ColumnScope.SmartPlaylists(session: DroppedNeedle.Session, home: Ho
                     home.canSaveSmart -> "Save a filter to keep its matches up to date."
                     home.canEdit -> "Couldn’t read saved smart playlists. They’re still on this device."
                     else -> "Device storage unavailable."
-                })
+                }, color = muted)
             }
             items(local, key = { it.pin.key }) { list ->
                 val value = SmartDraft(list.title, list.rules, local = list)
                 SelectionCell(choices, choices?.index(list.pin)) { hold ->
-                    SmartRow(session, list.pin, home, home.canSaveSmart, if (television) null else hold, open, { message = ""; draft = value }, { removal = value })
+                    SmartRow(session, list.pin, home, home.canSaveSmart, television, if (television) null else hold, open, { message = ""; draft = value }, { removal = value })
                 }
                 player.downloads?.let { store -> OfflineSmartButton(store, list) { player.play(it, 0); close() } }
             }
             if (target?.kind != Kind.LocalSmart) item {
-                Heading("DroppedNeedle")
-                if (target == null && !loading && grouped && remote != null) {
-                    Key("New DN smart playlist") { message = ""; draft = SmartDraft(account = AccountRules()) }
-                }
-                when {
-                    loading -> Text("Checking account…")
-                    failed -> Key("Retry account playlists") { revision++ }
-                    remote == null -> Text("This server doesn’t offer account smart playlists.")
-                    account.isEmpty() && target != null -> Text("This playlist is no longer available.")
-                    account.isEmpty() -> Text("No account smart playlists yet.")
-                    else -> Key("Refresh") { revision++ }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Heading("DroppedNeedle")
+                    if (target == null && !loading && grouped && remote != null) {
+                        if (television) Key("New DN smart playlist") { message = ""; draft = SmartDraft(account = AccountRules()) }
+                        else SecondaryButton(onClick = { message = ""; draft = SmartDraft(account = AccountRules()) },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(12.dp)) {
+                            Icon(painterResource(R.drawable.oh_plus), null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("New DN smart playlist", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    when {
+                        loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                        failed -> {
+                            if (television) Key("Retry account playlists") { revision++ }
+                            else SecondaryButton(onClick = { revision++ }, shape = RoundedCornerShape(12.dp)) {
+                                Text("Retry account playlists")
+                            }
+                        }
+                        remote == null -> Text("This server doesn’t offer account smart playlists.", color = muted)
+                        account.isEmpty() && target != null -> Text("This playlist is no longer available.", color = muted)
+                        account.isEmpty() -> Text("No account smart playlists yet.", color = muted)
+                        television -> Key("Refresh") { revision++ }
+                        else -> Unit
+                    }
                 }
             }
             if (!loading) items(account, key = { it.pin.key }) { list ->
                 val value = SmartDraft(list.title, SmartRules(TrackFilter(rating = list.minimum)), remote = list)
                 SelectionCell(choices, choices?.index(list.pin)) { hold ->
-                    SmartRow(session, list.pin, home, list.editable, if (television) null else hold, open, { message = ""; draft = value }, { removal = value })
+                    SmartRow(session, list.pin, home, list.editable, television, if (television) null else hold, open, { message = ""; draft = value }, { removal = value })
                 }
             }
         }
@@ -268,48 +310,92 @@ internal fun ColumnScope.SmartPlaylists(session: DroppedNeedle.Session, home: Ho
     removal?.let { value ->
         AlertDialog(onDismissRequest = { removal = null }, title = { Text("Delete “" + value.title + "”?") },
             text = { Text(if (value.remote != null) "This removes the playlist from your DN account on all devices." else "Remove this playlist and its Home pin from this device?") },
-            confirmButton = { Key("Delete") {
-                removal = null
-                value.local?.let { list ->
-                    if (!home.canSaveSmart || list !in home.layout.smart) {
-                        message = "Playlist changed. Reopen it before editing."
-                        return@let
+            confirmButton = {
+                val perform = {
+                    removal = null
+                    value.local?.let { list ->
+                        if (!home.canSaveSmart || list !in home.layout.smart) {
+                            message = "Playlist changed. Reopen it before editing."
+                            return@let
+                        }
+                        home.removeSmart(list)
+                        if (home.layout.smart.any { it.id == list.id }) {
+                            message = "Couldn’t delete on this device."
+                            return@let
+                        }
+                        player.downloads?.rememberMatches(list, emptyList())
+                        saved(list.pin, true)
                     }
-                    home.removeSmart(list)
-                    if (home.layout.smart.any { it.id == list.id }) {
-                        message = "Couldn’t delete on this device."
-                        return@let
-                    }
-                    player.downloads?.rememberMatches(list, emptyList())
-                    saved(list.pin, true)
+                    value.remote?.let { list -> write {
+                        session.deleteAccountList(list)
+                        currentCoroutineContext().ensureActive()
+                        home.reconcilePlaylist(list.pin, true)
+                        remote = remote.orEmpty() - list
+                        saved(list.pin, true)
+                    } }
+                    Unit
                 }
-                value.remote?.let { list -> write {
-                    session.deleteAccountList(list)
-                    currentCoroutineContext().ensureActive()
-                    home.reconcilePlaylist(list.pin, true)
-                    remote = remote.orEmpty() - list
-                    saved(list.pin, true)
-                } }
-            } }, dismissButton = { Key("Cancel") { removal = null } })
+                if (television) Key("Delete", click = perform)
+                else TextButton(onClick = perform) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                if (television) Key("Cancel") { removal = null }
+                else TextButton(onClick = { removal = null }) { Text("Cancel") }
+            })
     }
 }
 
 @Composable
-private fun SmartRow(session: DroppedNeedle.Session, pin: Pin, home: HomeModel, editable: Boolean, hold: (() -> Unit)?, open: (Pin) -> Unit, edit: () -> Unit, delete: () -> Unit) {
-    Column {
-        val tap = if (hold == null) Modifier else Modifier.fillMaxWidth().combinedClickable(
-            onLongClick = hold, onLongClickLabel = "Select playlists", onClick = { open(pin) })
-        Row(tap, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            CollectionCover(session, home.gallery.art(pin.key).parts, Modifier.size(56.dp), pin = pin)
-            Column {
-                Text(pin.title, style = MaterialTheme.typography.titleMedium)
-                Text(pin.detail, color = muted)
+private fun SmartRow(session: DroppedNeedle.Session, pin: Pin, home: HomeModel, editable: Boolean, television: Boolean, hold: (() -> Unit)?, open: (Pin) -> Unit, edit: () -> Unit, delete: () -> Unit) {
+    if (television) {
+        Column {
+            val tap = if (hold == null) Modifier else Modifier.fillMaxWidth().combinedClickable(
+                onLongClick = hold, onLongClickLabel = "Select playlists", onClick = { open(pin) })
+            Row(tap, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                CollectionCover(session, home.gallery.art(pin.key).parts, Modifier.size(56.dp), pin = pin)
+                Column {
+                    Text(pin.title, style = MaterialTheme.typography.titleMedium)
+                    Text(pin.detail, color = muted)
+                }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Key("View songs") { open(pin) }
+                PinButton(pin, home) { label, click -> Key(label, click = click) }
+                if (editable) { Key("Edit", click = edit); Key("Delete", click = delete) }
             }
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Key("View songs") { open(pin) }
-            PinButton(pin, home) { label, click -> Key(label, click = click) }
-            if (editable) { Key("Edit", click = edit); Key("Delete", click = delete) }
+        return
+    }
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = panel,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val tap = if (hold == null) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().combinedClickable(
+                onLongClick = hold, onLongClickLabel = "Select playlists", onClick = { open(pin) })
+            Row(tap, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                CollectionCover(session, home.gallery.art(pin.key).parts, Modifier.size(56.dp).clip(RoundedCornerShape(10.dp)), pin = pin)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(pin.title, color = lettering, style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (pin.detail.isNotBlank()) Text(pin.detail, color = muted, style = MaterialTheme.typography.bodySmall,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                Icon(painterResource(R.drawable.oh_chevron_right), null, Modifier.size(18.dp), tint = muted)
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                SecondaryButton(onClick = { open(pin) }, shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) { Text("View songs") }
+                PinButton(pin, home) { label, click ->
+                    SecondaryButton(onClick = click, shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) { Text(label) }
+                }
+                if (editable) {
+                    SecondaryButton(onClick = edit, shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) { Text("Edit") }
+                    TextButton(onClick = delete, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
+                        Text("Delete", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
         }
     }
 }
@@ -318,6 +404,7 @@ private fun SmartRow(session: DroppedNeedle.Session, pin: Pin, home: HomeModel, 
 private fun ColumnScope.SmartEditor(session: DroppedNeedle.Session, expired: () -> Unit, draft: SmartDraft, local: Boolean, remote: Boolean, grouped: Boolean, message: String,
                                      cancel: () -> Unit, change: (SmartDraft) -> Unit,
                                      saveLocal: (String) -> Unit, saveRemote: (String, Int) -> Unit, review: (AccountRules) -> Unit) {
+    val television = LocalTelevision.current
     val rules = draft.rules
     val filter = rules.filter
     val name = draft.title.trim()
@@ -343,68 +430,144 @@ private fun ColumnScope.SmartEditor(session: DroppedNeedle.Session, expired: () 
         }
         return
     }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Key("Cancel", click = cancel)
-        Spacer(Modifier.weight(1f))
-        Heading(if (draft.remote == null) "Smart playlist" else "Edit in DN")
+    @Composable fun choice(label: String, selected: Boolean, action: () -> Unit) {
+        if (television) Key(label, selected, action)
+        else FilterChip(selected, action, label = { Text(label) }, border = null, colors = phoneChipColors())
     }
-    if (message.isNotEmpty()) Text(message)
-    LazyColumn(Modifier.weight(1f), state = scroll, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val headingText = if (draft.remote == null) "Smart playlist" else "Edit in DN"
+    if (television) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Key("Cancel", click = cancel)
+            Spacer(Modifier.weight(1f))
+            Heading(headingText)
+        }
+    } else {
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AlbumIcon("Cancel", R.drawable.oh_arrow_left, raised = false, click = cancel)
+            Text(headingText, Modifier.weight(1f).semantics { heading() }, color = lettering,
+                style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        }
+    }
+    if (message.isNotEmpty()) Text(message, color = muted)
+    LazyColumn(Modifier.weight(1f), state = scroll, verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(vertical = 8.dp)) {
         item {
             OutlinedTextField(draft.title, { change(draft.copy(title = it)) }, label = { Text("Playlist name") },
-                singleLine = true, modifier = Modifier.fillMaxWidth(), isError = name.isNotEmpty() && !named)
+                singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth(),
+                isError = name.isNotEmpty() && !named)
         }
         if (draft.remote == null) item {
-            rules.scope?.let { scope ->
-                Text("Within " + scope.label, color = muted)
-                Key("Remove restriction") { update(rules.copy(scope = null)) }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                rules.scope?.let { scope ->
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Within " + scope.label, Modifier.weight(1f), color = muted)
+                        if (television) Key("Remove restriction") { update(rules.copy(scope = null)) }
+                        else TextButton(onClick = { update(rules.copy(scope = null)) }) { Text("Remove restriction") }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    choice("Match all", !rules.any) { update(rules.copy(any = false)) }
+                    choice("Match any", rules.any) { update(rules.copy(any = true)) }
+                }
+                if (television) Key("Favorites, audio and sort") { filtering = true }
+                else SecondaryButton(onClick = { filtering = true }, shape = RoundedCornerShape(12.dp)) {
+                    Icon(painterResource(R.drawable.oh_sliders_horizontal), null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Favorites, audio and sort")
+                }
+                val summary = listOfNotNull(
+                    if (filter.favorites) "Only favorites" else null,
+                    if (filter.encoding != Encoding.Any) filter.encoding.label else null,
+                    if (filter.sort != TrackSort.Default) filter.sort.label + if (filter.descending) " ↓" else " ↑" else null
+                ).joinToString(" · ")
+                if (summary.isNotEmpty()) Text(summary, color = muted, style = MaterialTheme.typography.bodySmall)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Key("Match all", !rules.any) { update(rules.copy(any = false)) }
-                Key("Match any", rules.any) { update(rules.copy(any = true)) }
-            }
-            Key("Favorites, audio and sort") { filtering = true }
-            if (filter.favorites) Text("Only favorites")
-            if (filter.encoding != Encoding.Any) Text(filter.encoding.label)
-            if (filter.sort != TrackSort.Default) Text(filter.sort.label + if (filter.descending) " ↓" else " ↑")
         }
         item {
-            Heading("Your rating")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (stars in (if (draft.remote == null) 0 else 1)..5) {
-                    Key(if (stars == 0) "Any" else "$stars ★", filter.rating == stars) {
-                        update(rules.copy(filter = filter.copy(rating = stars)))
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Heading("Your rating")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (stars in (if (draft.remote == null) 0 else 1)..5) {
+                        choice(if (stars == 0) "Any" else "$stars ★", filter.rating == stars) {
+                            update(rules.copy(filter = filter.copy(rating = stars)))
+                        }
+                    }
+                }
+                if (draft.remote == null && filter.rating > 0) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    choice("At least", !filter.atMost) { update(rules.copy(filter = filter.copy(atMost = false))) }
+                    choice("At most", filter.atMost) { update(rules.copy(filter = filter.copy(atMost = true))) }
+                } else if (draft.remote != null) Text("Include songs rated this many stars or higher.", color = muted)
+            }
+        }
+        if (draft.remote == null) item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                RuleFields(rules, true, 0, { editing = it }, ::update)
+                OutlinedTextField(rules.limit?.toString().orEmpty(), { value ->
+                    if (value.length <= 5 && value.all { it in '0'..'9' }) update(rules.copy(limit = value.toIntOrNull()))
+                }, label = { Text("Track limit (optional)") }, placeholder = { Text("1–10,000") },
+                    shape = RoundedCornerShape(12.dp),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                    singleLine = true, modifier = Modifier.fillMaxWidth(), isError = rules.limit != null && rules.limit !in 1..10000)
+                if (rules.valid) {
+                    if (television) Key("Preview tracks") { preview = true }
+                    else SecondaryButton(onClick = { preview = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(12.dp)) {
+                        Icon(painterResource(R.drawable.oh_eye), null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Preview tracks")
+                    }
+                }
+                if (remote && grouped && rules.valid && rules.accountRules() == null)
+                    Text("This combination can only be saved on this device.", color = muted, style = MaterialTheme.typography.bodySmall)
+                else if (remote && !grouped && rules.accountRating == null)
+                    Text("This server can save a minimum star rating. Combined rules stay on this device.", color = muted, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+    if (television) {
+        if (named && rules.valid) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (local && draft.remote == null) Key("Save on device", true) { saveLocal(name) }
+            if (remote && grouped && draft.remote == null) rules.accountRules()?.let { Key("Review in DN editor") { review(it) } }
+            else if (remote) rules.accountRating?.let { Key(if (draft.local == null) "Save to DN" else "Save copy to DN") { saveRemote(name, it) } }
+        } else Text(if (!named) "Enter a name to save." else "Add a rule and complete each value.", color = muted)
+    } else {
+        HorizontalDivider(color = muted.copy(alpha = .25f))
+        if (named && rules.valid) {
+            FlowRow(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (local && draft.remote == null) {
+                    PrimaryButton(onClick = { saveLocal(name) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("Save on device", fontWeight = FontWeight.Bold)
+                    }
+                }
+                if (remote && grouped && draft.remote == null) rules.accountRules()?.let {
+                    SecondaryButton(onClick = { review(it) }, modifier = Modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(12.dp)) {
+                        Text("Review in DN editor")
+                    }
+                } else if (remote) rules.accountRating?.let {
+                    val label = if (draft.local == null) "Save to DN" else "Save copy to DN"
+                    if (draft.remote != null || !local) {
+                        PrimaryButton(onClick = { saveRemote(name, it) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text(label, fontWeight = FontWeight.Bold)
+                        }
+                    } else {
+                        SecondaryButton(onClick = { saveRemote(name, it) }, modifier = Modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(12.dp)) {
+                            Text(label)
+                        }
                     }
                 }
             }
-            if (draft.remote == null && filter.rating > 0) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Key("At least", !filter.atMost) { update(rules.copy(filter = filter.copy(atMost = false))) }
-                Key("At most", filter.atMost) { update(rules.copy(filter = filter.copy(atMost = true))) }
-            } else if (draft.remote != null) Text("Include songs rated this many stars or higher.")
-        }
-        if (draft.remote == null) item {
-            RuleFields(rules, true, 0, { editing = it }, ::update)
-            OutlinedTextField(rules.limit?.toString().orEmpty(), { value ->
-                if (value.length <= 5 && value.all { it in '0'..'9' }) update(rules.copy(limit = value.toIntOrNull()))
-            }, label = { Text("Track limit (optional)") }, placeholder = { Text("1–10,000") },
-                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
-                singleLine = true, modifier = Modifier.fillMaxWidth(), isError = rules.limit != null && rules.limit !in 1..10000)
-            if (rules.valid) Key("Preview tracks") { preview = true }
-            if (remote && grouped && rules.valid && rules.accountRules() == null)
-                Text("This combination can only be saved on this device.", color = muted)
-            else if (remote && !grouped && rules.accountRating == null)
-                Text("This server can save a minimum star rating. Combined rules stay on this device.", color = muted)
+        } else {
+            Text(if (!named) "Enter a name to save." else "Add a rule and complete each value.",
+                Modifier.padding(vertical = 10.dp), color = muted, style = MaterialTheme.typography.bodySmall)
         }
     }
-    if (named && rules.valid) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (local && draft.remote == null) Key("Save on device", true) { saveLocal(name) }
-        if (remote && grouped && draft.remote == null) rules.accountRules()?.let { Key("Review in DN editor") { review(it) } }
-        else if (remote) rules.accountRating?.let { Key(if (draft.local == null) "Save to DN" else "Save copy to DN") { saveRemote(name, it) } }
-    } else Text(if (!named) "Enter a name to save." else "Add a rule and complete each value.", color = muted)
 }
 
 @Composable
 internal fun ColumnScope.SmartPreview(session: DroppedNeedle.Session, rules: SmartRules, account: AccountRules? = null, expired: () -> Unit, close: () -> Unit) {
+    val television = LocalTelevision.current
     var tracks by remember { mutableStateOf<List<Track>?>(null) }
     var failed by remember { mutableStateOf(false) }
     var revision by remember { mutableIntStateOf(0) }
@@ -419,26 +582,41 @@ internal fun ColumnScope.SmartPreview(session: DroppedNeedle.Session, rules: Sma
           catch (_: SessionExpired) { expired() }
           catch (_: Exception) { failed = true }
     }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Key("Back to editor", click = close)
-        Heading("Preview")
+    if (television) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Key("Back to editor", click = close)
+            Heading("Preview")
+        }
+    } else {
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AlbumIcon("Back to editor", R.drawable.oh_arrow_left, raised = false, click = close)
+            Text("Preview", Modifier.weight(1f).semantics { heading() }, color = lettering,
+                style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        }
     }
     val rows = tracks
     when {
-        failed -> Key("Couldn’t load tracks · Retry") { revision++ }
-        rows == null -> Text("Finding matches…")
-        rows.isEmpty() -> Text("No matching tracks.")
+        failed -> {
+            if (television) Key("Couldn’t load tracks · Retry") { revision++ }
+            else SecondaryButton(onClick = { revision++ }, shape = RoundedCornerShape(12.dp)) {
+                Text("Couldn’t load tracks · Retry")
+            }
+        }
+        rows == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+        rows.isEmpty() -> Text("No matching tracks.", color = muted)
         else -> {
-            Text("First matches · Up to 10 tracks", color = muted)
-            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("First matches · Up to 10 tracks", color = muted, style = MaterialTheme.typography.bodySmall)
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(vertical = 10.dp)) {
                 items(rows, key = { it.id }) { track ->
                     var focused by remember { mutableStateOf(false) }
-                    Row(Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.focusable(),
+                    Row(Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.focusable(television),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Cover(session, track.albumId, Modifier.size(52.dp))
-                        Column {
-                            Text(track.title, color = if (focused) lime else lettering, maxLines = 2)
-                            Text(track.artist, color = muted, maxLines = 1)
+                        Cover(session, track.albumId, Modifier.size(52.dp).clip(RoundedCornerShape(8.dp)))
+                        Column(Modifier.weight(1f)) {
+                            Text(track.title, color = if (focused) lime else lettering, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(track.artist, color = muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }

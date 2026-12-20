@@ -95,7 +95,11 @@ internal fun Cover(account: DroppedNeedle.Session, albumId: String, modifier: Mo
     val store = LocalPortraits.current
     val key = remember(store, artist, tile) { app.otohari.core.ArtistPortrait.key(store?.owner, artist, tile) }
     val revision = store?.revision(key)
-    val player = LocalCoverPlayer.current?.takeIf { !cacheOnly && artist == null && tile == null && it.current?.artworkId == albumId }
+    // Read the UI snapshot here. currentArtwork rechecks Media3 on the player thread.
+    val currentAlbum = LocalCoverAlbum.current
+    val player = LocalCoverPlayer.current?.takeIf {
+        !cacheOnly && artist == null && tile == null && albumId.isNotBlank() && currentAlbum == albumId
+    }
     var art by (turn?.bitmap ?: remember(account, albumId, artist, tile, cacheOnly, player, key, revision, returnPreview) {
         mutableStateOf<Bitmap?>(if (returnPreview) previews?.get(albumId) else null)
     })

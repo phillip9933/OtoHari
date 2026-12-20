@@ -804,8 +804,17 @@ class DroppedNeedle private constructor(
             return similarMatches(id, reply.json()).take(limit)
         }
 
+        suspend fun openRadio(pin: Pin, excludeTrackIds: List<String> = emptyList()): List<Track> {
+            val cleaned = excludeTrackIds.filter { it.isNotBlank() }
+            if (cleaned.isNotEmpty()) {
+                val fresh = planRadio(pin.radioRequest(cleaned))
+                if (fresh.isNotEmpty()) return fresh
+            }
+            return planRadio(pin.radioRequest())
+        }
+
         suspend fun open(pin: Pin, cursor: String? = null): TrackPage = when (pin.kind) {
-            Kind.Radio -> TrackPage(planRadio(pin.radioRequest()), null)
+            Kind.Radio -> TrackPage(openRadio(pin), null)
             Kind.Similar -> TrackPage(similar(pin.id, limit = 30), null)
             Kind.Smart -> TrackPage(resolveSmart(id = pin.id), null)
             Kind.CustomMix, Kind.LocalSmart -> error("Open through the signed-in Home layout")

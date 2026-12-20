@@ -237,7 +237,7 @@ class OfflineLibraryTest {
         peaks.indices.forEach { assertEquals(peaks[it], loaded[it], .002f) }
         assertNull(other.savedWaveform(first))
         assertNull(store.savedWaveform(second))
-        File(first.file.parentFile, "peaks-v1").writeBytes(byteArrayOf(0))
+        File(first.file.parentFile, "peaks-v2").writeBytes(byteArrayOf(0))
         assertNull(store.savedWaveform(first))
         assertEquals(lines, OfflineLibrary(root).savedLyrics(first))
         assertNull(other.savedLyrics(first))

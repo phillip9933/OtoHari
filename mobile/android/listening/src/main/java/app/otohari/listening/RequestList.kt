@@ -1,6 +1,7 @@
 package app.otohari.listening
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.selection.selectable
@@ -81,8 +82,14 @@ internal fun ColumnScope.RequestList(account: DroppedNeedle.Session, player: app
     }
     decision?.let { action ->
         AlertDialog(onDismissRequest = { decision = null }, title = { Text(action.label) }, text = { Text(action.effect) },
-            confirmButton = { Key(action.label) { submit(action.send) } },
-            dismissButton = { Key("Back") { decision = null } })
+            confirmButton = {
+                if (television) Key(action.label) { submit(action.send) }
+                else PrimaryButton(onClick = { submit(action.send) }) { Text(action.label) }
+            },
+            dismissButton = {
+                if (television) Key("Back") { decision = null }
+                else SecondaryButton(onClick = { decision = null }) { Text("Back") }
+            })
     }
     if (playlists) {
         PlaylistApprovals(account, expired, message, { decision = it }) { playlists = false; refresh++; message = "" }
@@ -452,28 +459,67 @@ internal fun ColumnScope.ReviewMatches(account: DroppedNeedle.Session, title: St
         catch (_: SessionExpired) { ensureActive(); expired() }
         catch (_: Exception) { failed = true }
     }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Key("Back", click = ::back)
-        Text(title, Modifier.weight(1f), maxLines = 2, color = lime)
-        if (selected == null) Key("Refresh") { refresh++ }
+    if (television) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Key("Back", click = ::back)
+            Text(title, Modifier.weight(1f), maxLines = 2, color = lime)
+            if (selected == null) Key("Refresh") { refresh++ }
+        }
+    } else {
+        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AlbumIcon("Back", R.drawable.oh_arrow_left, raised = false, click = ::back)
+            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = lettering, maxLines = 2)
+            if (selected == null) PhoneIcon("Refresh", R.drawable.oh_refresh_cw) { refresh++ }
+        }
     }
-    if (failed) { Text("Couldn’t load matches. Refresh requests to check the current status."); return }
+    if (failed) { Text("Couldn’t load matches. Refresh requests to check the current status.", color = muted); return }
     val job = response
     if (job == null) { LinearProgressIndicator(Modifier.fillMaxWidth()); return }
     val pick = selected
     if (pick != null) {
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = LocalDockInset.current)) {
+        LazyColumn(Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(if (television) 0.dp else 10.dp),
+            contentPadding = PaddingValues(top = if (television) 0.dp else 6.dp, bottom = LocalDockInset.current)) {
             item {
-                RequestRow(television) { MatchInfo(pick) }
-                if (pick.canPick) Key(if (pick.warnings.isEmpty()) "Start download" else "Download anyway") {
-                    submit { account.selectRelease(job, pick, pick.warnings.isNotEmpty()) }
-                } else Text("Check this match in DroppedNeedle before downloading.")
+                if (television) {
+                    RequestRow(television) { MatchInfo(pick) }
+                    if (pick.canPick) Key(if (pick.warnings.isEmpty()) "Start download" else "Download anyway") {
+                        submit { account.selectRelease(job, pick, pick.warnings.isNotEmpty()) }
+                    } else Text("Check this match in DroppedNeedle before downloading.")
+                } else {
+                    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = panel,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            MatchInfo(pick)
+                            if (pick.canPick) {
+                                PrimaryButton(onClick = { submit { account.selectRelease(job, pick, pick.warnings.isNotEmpty()) } },
+                                    modifier = Modifier.fillMaxWidth()) {
+                                    Text(if (pick.warnings.isEmpty()) "Start download" else "Download anyway")
+                                }
+                            } else {
+                                Text("Check this match in DroppedNeedle before downloading.", style = MaterialTheme.typography.bodyMedium, color = muted)
+                            }
+                        }
+                    }
+                }
             }
-            items(pick.files) { file -> RequestRow(television) { Text(file) } }
+            if (!television && pick.files.isNotEmpty()) item {
+                Text("Files (${pick.files.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = lime)
+            }
+            items(pick.files) { file ->
+                if (television) RequestRow(television) { Text(file) }
+                else Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), color = panel,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                    Text(file, Modifier.padding(horizontal = 14.dp, vertical = 10.dp), style = MaterialTheme.typography.bodyMedium, color = lettering)
+                }
+            }
         }
     } else {
-        LazyColumn(Modifier.weight(1f), state = scroll, contentPadding = PaddingValues(bottom = LocalDockInset.current)) {
-            if (job.reason.isNotEmpty()) item { Text(job.reason) }
+        LazyColumn(Modifier.weight(1f), state = scroll,
+            verticalArrangement = Arrangement.spacedBy(if (television) 0.dp else 10.dp),
+            contentPadding = PaddingValues(top = if (television) 0.dp else 6.dp, bottom = LocalDockInset.current)) {
+            if (job.reason.isNotEmpty()) item { Text(job.reason, color = muted) }
             if (job.matches.isEmpty()) item {
                 Text(when (job.status) {
                     "searching" -> "Search in progress."
@@ -481,17 +527,29 @@ internal fun ColumnScope.ReviewMatches(account: DroppedNeedle.Session, title: St
                     "matched" -> "A download already started."
                     "failed" -> "The search failed."
                     else -> "Search closed."
-                })
+                }, color = muted)
             }
             items(job.matches) { match ->
-                RequestRow(false) {
-                    MatchInfo(match)
-                    Key("View match") { selected = match }
+                if (television) {
+                    RequestRow(false) {
+                        MatchInfo(match)
+                        Key("View match") { selected = match }
+                    }
+                    HorizontalDivider()
+                } else {
+                    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = panel,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            MatchInfo(match)
+                            SecondaryButton(onClick = { selected = match }) { Text("View match") }
+                        }
+                    }
                 }
-                HorizontalDivider()
             }
             items(job.choices) { action ->
-                Key(action.label) { confirm(Decision(action.label, title + "\n\n" + action.effect) { account.endSearch(job, action) }) }
+                val choose = { confirm(Decision(action.label, title + "\n\n" + action.effect) { account.endSearch(job, action) }) }
+                if (television) Key(action.label, click = choose)
+                else SecondaryButton(onClick = choose, modifier = Modifier.fillMaxWidth()) { Text(action.label) }
             }
         }
     }

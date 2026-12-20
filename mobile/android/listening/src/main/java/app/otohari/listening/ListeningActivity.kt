@@ -289,6 +289,7 @@ abstract class ListeningActivity(private val television: Boolean) : ComponentAct
         if (television) audio?.leaveTelevision()
         audio?.checkpoint()
         super.onStop()
+        if (!television && !isChangingConfigurations) PhoneLauncher.onStop(this)
     }
 
     override fun onDestroy() {

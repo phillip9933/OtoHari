@@ -238,14 +238,14 @@ class OfflineLibrary(private val root: File) {
         write(file, json.put("song", encoded).toString().toByteArray(), 65536)
     }
 
-    // One unsigned byte per peak. Version the filename if the timeline resolution changes.
+    // One unsigned byte per shaped RMS bar. Version the filename when the algorithm changes.
     fun saveWaveform(song: SavedTrack, peaks: List<Float>) {
         require(peaks.size == 112 && peaks.all { it in 0f..1f })
-        write(companion(song, "peaks-v1"), ByteArray(112) { (peaks[it] * 255 + .5f).toInt().toByte() }, 112)
+        write(companion(song, "peaks-v2"), ByteArray(112) { (peaks[it] * 255 + .5f).toInt().toByte() }, 112)
     }
 
     fun savedWaveform(song: SavedTrack): List<Float>? = runCatching {
-        val file = companion(song, "peaks-v1")
+        val file = companion(song, "peaks-v2")
         require(file.length() == 112L)
         file.readBytes().also { require(it.size == 112) }.map { (it.toInt() and 255) / 255f }
     }.getOrNull()

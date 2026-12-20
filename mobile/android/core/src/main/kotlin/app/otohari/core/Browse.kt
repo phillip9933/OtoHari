@@ -265,13 +265,21 @@ val Pin.libraryRadio: Pin? get() {
 val Track.soundRadio: Pin? get() = if (validSeed("track", id))
     Pin(Kind.Radio, "sound:$id", title, "Radio by sound") else null
 
-internal fun Pin.radioRequest(): JSONObject {
+internal fun Pin.radioRequest(excludeTrackIds: List<String> = emptyList()): JSONObject {
     val sound = id.startsWith("sound:")
     val type = if (sound) "track" else id.substringBefore(':')
     val seed = id.substringAfter(':', "")
     require(kind == Kind.Radio && validSeed(type, seed))
     return JSONObject().put("seed_type", type).put("seed_id", seed).put("mode", "library").put("count", 25)
-        .apply { if (sound) put("sound_only", true) }
+        .apply {
+            if (sound) put("sound_only", true)
+            val excluded = excludeTrackIds.asSequence().filter { it.isNotBlank() }.distinct().take(100).toList()
+            if (excluded.isNotEmpty()) {
+                val history = JSONArray()
+                for (trackId in excluded) history.put(JSONObject().put("local_track_id", trackId))
+                put("station_tracks", history)
+            }
+        }
 }
 
 internal fun radioTracks(result: JSONObject) = result.getJSONArray("tracks").objects().mapNotNull { row ->

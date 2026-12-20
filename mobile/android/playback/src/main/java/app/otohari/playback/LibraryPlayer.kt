@@ -366,16 +366,41 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
     } else null
     private val occurrenceId = MutableStateFlow(0L)
     val occurrence = occurrenceId.asStateFlow()
-    private val waveformAudio = WaveformAudio(context.applicationContext.cacheDir, http, { downloads?.file(it) },
-        { if (preferences.online) preferences.selected() else null }, { downloads?.waveform(it) }, session::stream)
+    private val waveformCache = WaveformDiskCache(
+        java.io.File(context.applicationContext.cacheDir, "waveforms-v2"),
+        session.offlineScope,
+    )
+    private val waveformAudio = WaveformAudio(
+        context.applicationContext.cacheDir, http, { downloads?.file(it) },
+        { if (preferences.online) preferences.selected() else null }, { downloads?.waveform(it) },
+        waveformCache, session::stream,
+    )
     private val peaks = WaveformReader(waveformAudio::read)
+    private var prefetchJob: Job? = null
 
     suspend fun waveform(track: Track, savedOnly: Boolean = false,
                          report: ((WaveformProgress) -> Unit)? = null): List<Float> {
         if (current?.id != track.id || player.playbackState == Player.STATE_IDLE) return emptyList()
+        prefetchJob?.cancel()
+        prefetchJob = null
         val value = if (savedOnly) peaks.read(track, duration, waveformAudio::readSaved, report)
             else peaks.read(track, duration, report = report)
-        return if (current?.id == track.id) value else emptyList()
+        if (current?.id != track.id) return emptyList()
+        if (value.isNotEmpty()) scheduleNextWaveformPrefetch()
+        return value
+    }
+
+    private fun scheduleNextWaveformPrefetch() {
+        val nextIndex = player.currentMediaItemIndex + 1
+        val nextTrack = queue.getOrNull(nextIndex) ?: return
+        val nextMs = nextTrack.durationSeconds?.takeIf { it > 0 && it <= 3600 }?.let { (it * 1000).toLong() } ?: return
+        if (peaks.hasCached(nextTrack.id)) return
+        if (downloads?.file(nextTrack.id) == null && !preferences.online) return
+        prefetchJob?.cancel()
+        prefetchJob = scope.launch {
+            delay(1500)
+            peaks.prefetch(nextTrack, nextMs)
+        }
     }
 
     private suspend fun readCover(song: Track) = downloads?.cover(song) ?: session.cover(song)
@@ -394,13 +419,16 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
         }
     }
 
-    private val artwork = PlaybackArtwork(scope, { current?.artworkId }) { id ->
+    private val artwork = PlaybackArtwork(scope, "${context.applicationContext.packageName}.car-art", { current?.artworkId }) { id ->
         current?.takeIf { it.artworkId == id }?.let { readCover(it) }
     }
     // The artwork loader rechecks the active Media3 item after I/O and decoding.
     // Keep both checks on the player thread, even for background callers.
     suspend fun currentArtwork(albumId: String) = withContext(Dispatchers.Main.immediate) {
         artwork.currentBitmap(albumId)
+    }
+    suspend fun nowPlayingArtwork(handle: String) = withContext(Dispatchers.Main.immediate) {
+        artwork.currentBitmapForHandle(handle)
     }
     val bitmapLoader: androidx.media3.common.util.BitmapLoader get() = artwork
 

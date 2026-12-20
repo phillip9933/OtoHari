@@ -1,5 +1,6 @@
 package app.otohari.listening
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.selection.selectable
@@ -74,7 +75,17 @@ fun SecondaryButton(
     if (LocalTelevision.current) {
         OutlinedButton(onClick, modifier, enabled, shape, contentPadding = contentPadding, content = content)
     } else {
-        PrimaryButton(onClick, modifier, enabled, shape, colors, contentPadding, content)
+        val target = modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+        Button(
+            onClick = onClick,
+            modifier = target,
+            enabled = enabled,
+            shape = shape,
+            colors = colors,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            contentPadding = contentPadding,
+            content = content,
+        )
     }
 }
 
@@ -88,7 +99,7 @@ fun ListeningSwitch(
     val colors = if (LocalTelevision.current) SwitchDefaults.colors() else SwitchDefaults.colors(
         checkedTrackColor = actionFill, checkedThumbColor = actionInk,
         uncheckedTrackColor = phoneRaised, uncheckedThumbColor = muted,
-        uncheckedBorderColor = Color.Transparent)
+        uncheckedBorderColor = MaterialTheme.colorScheme.outlineVariant)
     Switch(checked, onCheckedChange, modifier, enabled = enabled, colors = colors)
 }
 
@@ -108,7 +119,8 @@ internal fun phoneChipColors() = FilterChipDefaults.filterChipColors(
 fun phoneSegmentColors() = SegmentedButtonDefaults.colors(
     activeContainerColor = actionFill, activeContentColor = actionInk,
     inactiveContainerColor = phoneRaised, inactiveContentColor = lettering,
-    activeBorderColor = Color.Transparent, inactiveBorderColor = Color.Transparent)
+    activeBorderColor = MaterialTheme.colorScheme.outlineVariant,
+    inactiveBorderColor = MaterialTheme.colorScheme.outlineVariant)
 
 internal fun rgb(value: Int) = Color(value or 0xff000000.toInt())
 
@@ -127,7 +139,8 @@ internal fun ListeningTheme(player: LibraryPlayer?, surface: ArtworkSurface, for
     val base = remember(theme, dark, television) { if (television) theme.resolve(dark) else theme.phonePalette(dark) }
     val palette = surface.finish.palette ?: (if (mode.glass) art?.theme?.glass else art?.theme?.colors) ?: base
     WithPalette(palette, theme.custom) {
-        CompositionLocalProvider(LocalTelevision provides television, LocalCoverPlayer provides player, LocalDeviceStyle provides theme.custom,
+        CompositionLocalProvider(LocalTelevision provides television, LocalCoverPlayer provides player,
+            LocalCoverAlbum provides surface.album, LocalDeviceStyle provides theme.custom,
             LocalImmersivePlayer provides surface.immersive,
             LocalPlayerBackground provides (glass != null || surface.finish.palette != null)) {
             Box(Modifier.fillMaxSize().background(ink)) {
@@ -155,12 +168,15 @@ internal fun WithPalette(palette: Palette?, style: ThemeDraft? = null, content: 
         val canvas = rgb(palette.canvas)
         val text = rgb(palette.text)
         val surface = rgb(palette.surface)
+        val raised = rgb(palette.raised)
         base.copy(primary = accent, onPrimary = rgb(palette.onAccent), secondary = accent, onSecondary = rgb(palette.onAccent),
             tertiary = rgb(palette.action), onTertiary = rgb(palette.onAction),
             background = canvas, onBackground = text, surface = surface, onSurface = text,
             surfaceVariant = surface, onSurfaceVariant = rgb(palette.muted), surfaceTint = accent,
             primaryContainer = surface, onPrimaryContainer = accent, outline = rgb(palette.muted),
-            outlineVariant = rgb(palette.line), surfaceContainerHigh = rgb(palette.raised))
+            outlineVariant = rgb(palette.line),
+            surfaceContainerLowest = canvas, surfaceContainerLow = canvas, surfaceContainer = surface,
+            surfaceContainerHigh = raised, surfaceContainerHighest = raised)
     }
     val typography = remember(style?.typeface) {
         val normal = Typography()

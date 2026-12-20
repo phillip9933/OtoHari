@@ -6,6 +6,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.otohari.core.*
 import app.otohari.playback.SavedMusic
@@ -39,6 +40,10 @@ private fun StorageLine(label: String, bytes: Long) {
 
 @Composable
 internal fun DeviceStorage(store: SavedMusic, open: () -> Unit) {
+    val context = LocalContext.current
+    val ambient = remember(context) { AmbientMediaStore.get(context) }
+    val ambientStates by ambient.states.collectAsState()
+    val ambientBytes = remember(ambientStates) { ambient.downloadedBytes() }
     val state by store.status.collectAsState()
     var confirm by remember(store) { mutableStateOf(false) }
     Text("On this device", color = lime, style = MaterialTheme.typography.titleMedium)
@@ -57,10 +62,15 @@ internal fun DeviceStorage(store: SavedMusic, open: () -> Unit) {
         StorageLine("Automatic downloads", usage[1])
         HorizontalDivider(color = muted.copy(alpha = .35f))
         StorageLine("Playback cache", usage[2])
+        HorizontalDivider(color = muted.copy(alpha = .35f))
+        StorageLine("Fireplace videos", ambientBytes)
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         Key("Open offline music", click = open)
         TextButton(onClick = { confirm = true }, enabled = usage[2] > 0 && !state.busy) { Text("Clear playback cache") }
+        if (ambientBytes > 0) {
+            TextButton(onClick = { AmbientScene.entries.forEach(ambient::remove) }) { Text("Remove fireplace videos") }
+        }
     }
     state.message?.let { Text(it, color = muted) }
     if (confirm) AlertDialog(onDismissRequest = { confirm = false },

@@ -1,11 +1,13 @@
 package app.otohari.listening
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -14,6 +16,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.otohari.core.*
 import app.otohari.playback.LibraryPlayer
@@ -80,21 +83,37 @@ internal fun ColumnScope.HeldReviewScreen(account: DroppedNeedle.Session, player
         return
     }
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(if (television) 12.dp else 0.dp)) {
-        if (prompt != null) Key("Cancel", click = ::back)
-        else if (television) Key("Back", click = ::back)
+        horizontalArrangement = Arrangement.spacedBy(if (television) 12.dp else 8.dp)) {
+        if (prompt != null) {
+            if (television) Key("Cancel", click = ::back)
+            else AlbumIcon("Cancel", R.drawable.oh_arrow_left, raised = false, click = ::back)
+        } else if (television) Key("Back", click = ::back)
         else IconButton(onClick = ::back) { Icon(painterResource(R.drawable.oh_arrow_left), "Back", tint = lettering) }
         val title = prompt?.title ?: if (checking) "Check album edition" else if (matching) "Match to album" else "Held files"
         if (!television && prompt == null && !checking && !matching) Box(Modifier.weight(1f)) { PageTitle(false, title) }
+        else if (!television) Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = lettering)
         else Text(title, Modifier.weight(1f), color = lime)
         if (prompt == null && !matching && !checking && !actions) {
             PageAction(television, "Refresh", R.drawable.oh_refresh_cw) { receipt = ""; revision++ }
         }
     }
     prompt?.let { pending ->
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = LocalDockInset.current)) {
-            item { Text(pending.effect, Modifier.padding(vertical = 12.dp)) }
-            items(pending.names) { name -> RequestRow(television) { Text(name) } }
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (television) 0.dp else 10.dp),
+            contentPadding = PaddingValues(top = if (television) 0.dp else 4.dp, bottom = LocalDockInset.current)) {
+            item {
+                if (television) Text(pending.effect, Modifier.padding(vertical = 12.dp))
+                else Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = panel,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                    Text(pending.effect, Modifier.padding(14.dp), style = MaterialTheme.typography.bodyMedium, color = lettering)
+                }
+            }
+            items(pending.names) { name ->
+                if (television) RequestRow(television) { Text(name) }
+                else Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), color = panel,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                    Text(name, Modifier.padding(horizontal = 14.dp, vertical = 10.dp), style = MaterialTheme.typography.bodyMedium, color = lettering)
+                }
+            }
             item {
                 val submit: () -> Unit = {
                     if (!saving) {
@@ -116,42 +135,72 @@ internal fun ColumnScope.HeldReviewScreen(account: DroppedNeedle.Session, player
                     }
                 }
                 val label = "Confirm " + pending.title.lowercase()
-                if (pending.destructive && !television) PrimaryButton(onClick = submit,
+                if (television) Key(label, click = submit)
+                else if (pending.destructive) PrimaryButton(onClick = submit, modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.buttonColors(MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.onError)) { Text(label) }
-                else Key(label, click = submit)
+                else PrimaryButton(onClick = submit, modifier = Modifier.fillMaxWidth()) { Text(label) }
             }
         }
         return
     }
-    if (receipt.isNotBlank()) Text(receipt, color = lime)
+    if (receipt.isNotBlank()) {
+        if (television) Text(receipt, color = lime)
+        else Surface(Modifier.fillMaxWidth().padding(bottom = 8.dp), shape = RoundedCornerShape(12.dp), color = lime.copy(alpha = 0.14f)) {
+            Text(receipt, Modifier.padding(horizontal = 14.dp, vertical = 10.dp), color = lime, style = MaterialTheme.typography.bodyMedium)
+        }
+    }
     if (failed) Text("Couldn’t load held files. Check your connection and DN version.", color = muted)
     val page = review ?: run { if (!failed) LinearProgressIndicator(Modifier.fillMaxWidth()); return }
     val entry = current
     if (entry == null) {
-        LazyColumn(Modifier.weight(1f), state = groups, contentPadding = PaddingValues(bottom = LocalDockInset.current)) {
+        LazyColumn(Modifier.weight(1f), state = groups,
+            verticalArrangement = Arrangement.spacedBy(if (television) 0.dp else 10.dp),
+            contentPadding = PaddingValues(bottom = LocalDockInset.current)) {
             item {
-                Text(page.scope, style = MaterialTheme.typography.titleMedium, color = lime)
-                if (page.entries.isNotEmpty()) Text("DN paused these imports. Check why each file was held before choosing what to do.",
-                    Modifier.padding(vertical = 8.dp), color = muted)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(page.scope, style = MaterialTheme.typography.titleMedium,
+                        fontWeight = if (television) FontWeight.Normal else FontWeight.SemiBold, color = lime)
+                    if (page.entries.isNotEmpty()) Text("DN paused these imports. Check why each file was held before choosing what to do.",
+                        Modifier.padding(vertical = 4.dp), color = muted)
+                }
             }
-            if (page.entries.isEmpty()) item { Text("No held files to review.") }
+            if (page.entries.isEmpty()) item { Text("No held files to review.", color = muted) }
             if (page.rechecks.isNotEmpty()) item {
-                Key("Recheck fingerprints") {
+                val recheck = {
                     prompt = HeldPrompt("Recheck", "DN can import files it identifies in these entries.",
                         page.rechecks.map { it.title }) { account.recheckHeld(page) }
                 }
+                if (television) Key("Recheck fingerprints", click = recheck)
+                else SecondaryButton(onClick = recheck, modifier = Modifier.fillMaxWidth()) { Text("Recheck fingerprints") }
             }
             items(page.entries, key = { it.id }) { row ->
-                RequestRow(false) {
-                    Text(row.title, style = MaterialTheme.typography.titleMedium)
-                    val count = if (row.files.size == 1) "1 file" else "${row.files.size} files"
-                    Text(listOf(row.artist, row.source, count).filter(String::isNotEmpty).joinToString(" · "), color = muted)
-                    row.files.firstOrNull { it.reason.isNotBlank() }?.let { Text(it.reason, style = MaterialTheme.typography.bodyMedium) }
-                    row.expires?.let { Text("Expires " + DateFormat.getDateTimeInstance().format(Date(it)), color = muted) }
-                    if (television) Key("Review") { open(row) }
-                    else SecondaryButton(onClick = { open(row) }) { Text("Review files") }
+                val count = if (row.files.size == 1) "1 file" else "${row.files.size} files"
+                val meta = listOf(row.artist, row.source, count).filter(String::isNotEmpty).joinToString(" · ")
+                if (television) {
+                    RequestRow(false) {
+                        Text(row.title, style = MaterialTheme.typography.titleMedium)
+                        Text(meta, color = muted)
+                        row.files.firstOrNull { it.reason.isNotBlank() }?.let { Text(it.reason, style = MaterialTheme.typography.bodyMedium) }
+                        row.expires?.let { Text("Expires " + DateFormat.getDateTimeInstance().format(Date(it)), color = muted) }
+                        Key("Review") { open(row) }
+                    }
+                    HorizontalDivider()
+                } else {
+                    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = panel,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(row.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = lettering)
+                            Text(meta, style = MaterialTheme.typography.bodySmall, color = muted)
+                            row.files.firstOrNull { it.reason.isNotBlank() }?.let {
+                                Text(it.reason, style = MaterialTheme.typography.bodyMedium, color = lettering)
+                            }
+                            row.expires?.let {
+                                Text("Expires " + DateFormat.getDateTimeInstance().format(Date(it)), style = MaterialTheme.typography.bodySmall, color = muted)
+                            }
+                            SecondaryButton(onClick = { open(row) }) { Text("Review files") }
+                        }
+                    }
                 }
-                HorizontalDivider()
             }
         }
         return
@@ -176,7 +225,7 @@ internal fun ColumnScope.HeldReviewScreen(account: DroppedNeedle.Session, player
         return
     }
     if (matching) {
-        HeldMatch(account, entry, expired) { choose(HeldAction.Match, it) }
+        HeldMatch(account, entry, television, expired) { choose(HeldAction.Match, it) }
         return
     }
     val active = entry.state == "held"
@@ -186,59 +235,99 @@ internal fun ColumnScope.HeldReviewScreen(account: DroppedNeedle.Session, player
     // The fixed file action or the list itself owns the dock inset, never both.
     val fileAction = !television && active && !actions
     if (!actions) LazyColumn(Modifier.weight(1f), state = files,
-        contentPadding = PaddingValues(bottom = if (fileAction) 0.dp else LocalDockInset.current)) {
+        verticalArrangement = Arrangement.spacedBy(if (television) 0.dp else 10.dp),
+        contentPadding = PaddingValues(bottom = if (fileAction) 8.dp else LocalDockInset.current)) {
         item {
-            Text(entry.title, style = MaterialTheme.typography.titleLarge)
-            Text(listOf(entry.artist, entry.source, page.scope).filter(String::isNotEmpty).joinToString(" · "), color = muted)
-            if (!active) Text("DN is already handling these files.")
-            else Key(if (selected.size == entry.files.size) "Deselect all" else "Select all") {
-                selected = if (selected.size == entry.files.size) emptySet() else entry.files.mapTo(hashSetOf()) { it.id }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(entry.title, style = MaterialTheme.typography.titleLarge,
+                    fontWeight = if (television) FontWeight.Normal else FontWeight.SemiBold, color = lettering)
+                Text(listOf(entry.artist, entry.source, page.scope).filter(String::isNotEmpty).joinToString(" · "), color = muted)
+                if (!active) Text("DN is already handling these files.", color = muted)
+                else {
+                    val toggleAll = { selected = if (selected.size == entry.files.size) emptySet() else entry.files.mapTo(hashSetOf()) { it.id } }
+                    val label = if (selected.size == entry.files.size) "Deselect all" else "Select all"
+                    if (television) Key(label, click = toggleAll)
+                    else SecondaryButton(onClick = toggleAll) { Text(label) }
+                }
             }
         }
         items(entry.files, key = { it.id }) { file ->
-            RequestRow(false) {
-                Text(file.title, style = MaterialTheme.typography.titleMedium)
-                if (file.name != file.title) Text(file.name, color = muted)
-                if (file.reason.isNotBlank()) Text(file.reason)
-                if (file.detail.isNotBlank()) Text(file.detail, color = muted)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (active) {
-                        val checked = file.id in selected
-                        val toggle = { selected = if (checked) selected - file.id else selected + file.id }
-                        if (television) Key(if (checked) "✓ Selected" else "Select", checked, toggle)
-                        else Row(Modifier.weight(1f).semantics { contentDescription = file.title }.toggleable(checked, role = Role.Checkbox, onValueChange = { toggle() })
-                            .heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            DraftCheck(checked, onCheckedChange = null)
-                            Text(if (checked) "Selected" else "Select")
+            if (television) {
+                RequestRow(false) {
+                    Text(file.title, style = MaterialTheme.typography.titleMedium)
+                    if (file.name != file.title) Text(file.name, color = muted)
+                    if (file.reason.isNotBlank()) Text(file.reason)
+                    if (file.detail.isNotBlank()) Text(file.detail, color = muted)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (active) {
+                            val checked = file.id in selected
+                            val toggle = { selected = if (checked) selected - file.id else selected + file.id }
+                            Key(if (checked) "✓ Selected" else "Select", checked, toggle)
+                        }
+                        SampleButton(file.sample(entry.artist), player, true, expired, headphones = false)
+                    }
+                }
+                HorizontalDivider()
+            } else {
+                val checked = file.id in selected
+                Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
+                    color = if (active && checked) lime.copy(alpha = 0.08f) else panel,
+                    border = BorderStroke(1.dp, if (active && checked) lime else MaterialTheme.colorScheme.outlineVariant)) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(file.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = lettering)
+                        if (file.name != file.title) Text(file.name, style = MaterialTheme.typography.bodySmall, color = muted)
+                        if (file.reason.isNotBlank()) Text(file.reason, style = MaterialTheme.typography.bodyMedium, color = lettering)
+                        if (file.detail.isNotBlank()) Text(file.detail, style = MaterialTheme.typography.bodySmall, color = muted)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (active) {
+                                val toggle = { selected = if (checked) selected - file.id else selected + file.id }
+                                Row(Modifier.weight(1f).semantics { contentDescription = file.title }
+                                    .toggleable(checked, role = Role.Checkbox, onValueChange = { toggle() })
+                                    .heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    DraftCheck(checked, onCheckedChange = null)
+                                    Text(if (checked) "Selected" else "Select", color = lettering)
+                                }
+                            }
+                            SampleButton(file.sample(entry.artist), player, false, expired, headphones = true)
                         }
                     }
-                    SampleButton(file.sample(entry.artist), player, television, expired, headphones = !television)
                 }
             }
-            HorizontalDivider()
         }
         if (television && active && selected.isNotEmpty() && entry.files.size > 3) item {
             Key("Actions (" + selected.size + ")") { actions = true }
         }
-    } else LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = LocalDockInset.current)) {
+    } else LazyColumn(Modifier.weight(1f),
+        verticalArrangement = Arrangement.spacedBy(if (television) 0.dp else 10.dp),
+        contentPadding = PaddingValues(bottom = LocalDockInset.current)) {
         item {
-            Text(entry.title, style = MaterialTheme.typography.titleLarge)
-            Text("Each action applies only to the eligible files in your selection.", Modifier.padding(vertical = 10.dp), color = muted)
-            val check = entry.editionFiles(selected)
-            if (check.isNotEmpty()) Key("Check album edition (${check.size})") { checking = true }
-            HeldAction.entries.forEach { action ->
-                val count = entry.eligible(selected, action).size
-                if (count > 0) {
-                    val label = action.label + " ($count)"
-                    val pick = { if (action == HeldAction.Match) matching = true else choose(action) }
-                    if (television) Key(label, click = pick)
-                    else TextButton(onClick = pick, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                        shape = MaterialTheme.shapes.medium) {
-                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(label, color = if (action == HeldAction.Discard) MaterialTheme.colorScheme.error else lime,
-                                style = MaterialTheme.typography.titleMedium)
-                            Text(entry.effect(action), color = muted, style = MaterialTheme.typography.bodyMedium)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(entry.title, style = MaterialTheme.typography.titleLarge,
+                    fontWeight = if (television) FontWeight.Normal else FontWeight.SemiBold, color = lettering)
+                Text("Each action applies only to the eligible files in your selection.",
+                    Modifier.padding(bottom = 4.dp), color = muted)
+                val check = entry.editionFiles(selected)
+                if (check.isNotEmpty()) {
+                    val editionLabel = "Check album edition (${check.size})"
+                    if (television) Key(editionLabel) { checking = true }
+                    else SecondaryButton(onClick = { checking = true }, modifier = Modifier.fillMaxWidth()) { Text(editionLabel) }
+                }
+                HeldAction.entries.forEach { action ->
+                    val count = entry.eligible(selected, action).size
+                    if (count > 0) {
+                        val label = action.label + " ($count)"
+                        val pick = { if (action == HeldAction.Match) matching = true else choose(action) }
+                        if (television) Key(label, click = pick)
+                        else Surface(onClick = pick, modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp), color = panel,
+                            border = BorderStroke(1.dp, if (action == HeldAction.Discard)
+                                MaterialTheme.colorScheme.error.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant)) {
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(label, color = if (action == HeldAction.Discard) MaterialTheme.colorScheme.error else lime,
+                                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                Text(entry.effect(action), color = muted, style = MaterialTheme.typography.bodyMedium)
+                            }
                         }
                     }
                 }
@@ -254,15 +343,13 @@ internal fun ColumnScope.HeldReviewScreen(account: DroppedNeedle.Session, player
 }
 
 @Composable
-private fun ColumnScope.HeldMatch(account: DroppedNeedle.Session, entry: HeldEntry, expired: () -> Unit, pick: (HeldAlbum) -> Unit) {
+private fun ColumnScope.HeldMatch(account: DroppedNeedle.Session, entry: HeldEntry, television: Boolean, expired: () -> Unit, pick: (HeldAlbum) -> Unit) {
     var term by remember { mutableStateOf(entry.title.take(256)) }
     var hits by remember { mutableStateOf(emptyList<HeldAlbum>()) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
-    OutlinedTextField(term, { term = it.take(256); hits = emptyList(); message = "" }, label = { Text("Album or artist") },
-        singleLine = true, enabled = !busy)
-    Key("Search albums") {
+    val runSearch = {
         if (!busy && term.isNotBlank()) {
             hits = emptyList()
             busy = true
@@ -278,9 +365,36 @@ private fun ColumnScope.HeldMatch(account: DroppedNeedle.Session, entry: HeldEnt
             }
         }
     }
+    if (television) {
+        OutlinedTextField(term, { term = it.take(256); hits = emptyList(); message = "" }, label = { Text("Album or artist") },
+            singleLine = true, enabled = !busy)
+        Key("Search albums", click = runSearch)
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(term, { term = it.take(256); hits = emptyList(); message = "" },
+                label = { Text("Album or artist") }, singleLine = true, enabled = !busy,
+                shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+            PrimaryButton(onClick = runSearch, enabled = !busy && term.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+                Text("Search albums")
+            }
+        }
+    }
     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-    if (message.isNotBlank()) Text(message)
-    LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = LocalDockInset.current)) {
-        items(hits, key = { it.id }) { album -> Key(album.label) { pick(album) } }
+    if (message.isNotBlank()) Text(message, Modifier.padding(top = 8.dp), color = muted)
+    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (television) 0.dp else 10.dp),
+        contentPadding = PaddingValues(top = if (television) 0.dp else 10.dp, bottom = LocalDockInset.current)) {
+        items(hits, key = { it.id }) { album ->
+            if (television) Key(album.label) { pick(album) }
+            else Surface(onClick = { pick(album) }, modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp), color = panel,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(album.label, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Medium, color = lettering)
+                    Icon(painterResource(R.drawable.oh_chevron_right), null, Modifier.size(18.dp), tint = muted)
+                }
+            }
+        }
     }
 }

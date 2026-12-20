@@ -24,7 +24,7 @@ import app.otohari.core.SeekStyle
 
 @Composable
 internal fun RowScope.TelevisionSeek(library: LibraryPlayer, progress: Float, elapsed: String, style: SeekStyle,
-                                     buffered: Float, peaks: List<Float>, animate: Boolean, rotary: PlayerTile? = null) {
+                                     buffered: Float, peaks: PlaybackWaveform, animate: Boolean, rotary: PlayerTile? = null) {
     val player = library.player
     val token by library.occurrence.collectAsState()
     var focused by remember { mutableStateOf(false) }

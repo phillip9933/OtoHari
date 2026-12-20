@@ -1,0 +1,12 @@
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/ic_launcher_rose_background"/>
+    <foreground>
+        <vector android:width="108dp" android:height="108dp"
+            android:viewportWidth="1760" android:viewportHeight="1760">
+            <group android:translateX="255" android:translateY="368">
+                <path android:fillColor="#ffb8d7" android:fillType="evenOdd" android:pathData="@string/launcher_o"/>
+                <path android:fillColor="#ffb8d7" android:pathData="@string/launcher_h"/>
+            </group>
+        </vector>
+    </foreground>
+</adaptive-icon>

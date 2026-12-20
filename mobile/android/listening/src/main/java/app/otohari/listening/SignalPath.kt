@@ -28,6 +28,7 @@ import app.otohari.playback.StreamInfo
 import app.otohari.playback.playbackSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** Pull file metadata only when requested. Never attach the current decoder to another song. */
 @Composable
@@ -178,16 +179,27 @@ private fun Fact(label: String, value: String?) {
 @Composable
 private fun TrackFacts(session: DroppedNeedle.Session, player: LibraryPlayer, track: Track, television: Boolean) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val storage = player.downloads?.status?.collectAsState()?.value
     val saved = remember(storage?.songs, track.id) { storage?.songs?.find { it.track.id == track.id } }
     val offline by player.preferences.offlineOnly.collectAsState()
     var loaded by remember(session, track, saved, offline) { mutableStateOf<TrackReport?>(null) }
     var checking by remember(session, track, saved, offline) { mutableStateOf(!session.offlineOnly) }
+    var canCurate by remember(session, track, offline) { mutableStateOf(false) }
+    var confirmRemove by remember(track.id) { mutableStateOf(false) }
+    var removing by remember(track.id) { mutableStateOf(false) }
+    var removedReceipt by remember(track.id) { mutableStateOf<RemovalReceipt?>(null) }
+    var removalMessage by remember(track.id) { mutableStateOf("") }
     LaunchedEffect(session, track, saved, offline) {
         if (!session.offlineOnly) {
             loaded = try { session.trackReport(track, saved?.track) }
                 catch (e: CancellationException) { throw e }
                 catch (_: Exception) { null }
+            if (!television) {
+                canCurate = try { session.libraryPermissions().canCurate }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { false }
+            }
         }
         checking = false
     }
@@ -242,5 +254,65 @@ private fun TrackFacts(session: DroppedNeedle.Session, player: LibraryPlayer, tr
                 Text("Signal path", color = lime)
             }
         }
+    }
+    if (!television && !session.offlineOnly && canCurate) {
+        Spacer(Modifier.height(14.dp))
+        Heading("Library file management")
+        if (removalMessage.isNotEmpty()) Text(removalMessage, color = lime)
+        val receipt = removedReceipt
+        if (receipt == null) {
+            Key(if (removing) "Removing…" else "Remove file from DN library…") {
+                if (!removing) confirmRemove = true
+            }
+        } else if (receipt.removalId != null) {
+            Key(if (removing) "Restoring…" else "Put back") {
+                if (removing) return@Key
+                removing = true
+                scope.launch {
+                    try {
+                        removalMessage = try {
+                            val msg = session.putBackRemoval(receipt)
+                            removedReceipt = null
+                            msg
+                        } catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { "Couldn’t restore file from recycle bin. Check DroppedNeedle." }
+                    } finally { removing = false }
+                }
+            }
+        }
+    }
+    if (confirmRemove) {
+        AlertDialog(
+            onDismissRequest = { if (!removing) confirmRemove = false },
+            title = { Text("Remove file from DN library?") },
+            text = {
+                Text(
+                    "Moves “${track.title}” (${info.codec ?: track.format ?: "audio"}) to DroppedNeedle’s recycle bin for everyone on this server. " +
+                        "This is separate from offline downloads on this device, and you can put the file back right after or from DroppedNeedle."
+                )
+            },
+            dismissButton = { Key("Cancel") { confirmRemove = false } },
+            confirmButton = {
+                Key("Move to recycle bin") {
+                    if (removing) return@Key
+                    confirmRemove = false
+                    removing = true
+                    removalMessage = ""
+                    scope.launch {
+                        try {
+                            val receipt = try { session.removeLibraryTrack(track) }
+                                catch (e: CancellationException) { throw e }
+                                catch (_: Exception) { null }
+                            if (receipt != null) {
+                                removedReceipt = receipt
+                                removalMessage = receipt.message
+                            } else {
+                                removalMessage = "Couldn’t remove file (it may have changed on DroppedNeedle). Reopen to check."
+                            }
+                        } finally { removing = false }
+                    }
+                }
+            },
+        )
     }
 }

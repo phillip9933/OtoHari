@@ -4,8 +4,11 @@ import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -18,6 +21,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -180,20 +186,55 @@ private fun PlaylistCoverEditor(session: DroppedNeedle.Session, pin: Pin, tracks
         }
     }
     Dialog(onDismissRequest = ::back, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize(), color = ink) {
-            Column(Modifier.padding(if (television) 32.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(remote?.pin?.title ?: pin.title, Modifier.weight(1f), color = lime, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (!saving) Key(if (confirm != null || picking || draft != null) "Back" else "Close", click = ::back)
+        Surface(Modifier.fillMaxSize(), color = ink, contentColor = lettering) {
+            Column(Modifier.safeDrawingPadding().padding(if (television) 32.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                val subview = confirm != null || picking || draft != null
+                if (television) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(remote?.pin?.title ?: pin.title, Modifier.weight(1f), color = lime, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (!saving) Key(if (subview) "Back" else "Close", click = ::back)
+                    }
+                } else {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (!saving) {
+                            AlbumIcon(if (subview) "Back" else "Close",
+                                if (subview) R.drawable.oh_arrow_left else R.drawable.oh_x, raised = false, click = ::back)
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(if (picking) "Choose album artwork" else (remote?.pin?.title ?: pin.title),
+                                Modifier.semantics { heading() }, color = lettering,
+                                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("Playlist artwork", color = muted, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                 }
                 if (picking) {
-                    Text("Choose album artwork", color = lime)
-                    LazyColumn(Modifier.weight(1f)) {
+                    if (television) Text("Choose album artwork", color = lime)
+                    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (television) 4.dp else 8.dp)) {
                         items(albums, key = { it.albumId }) { song ->
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Cover(session, song.albumId, Modifier.size(52.dp), saved, cacheOnly = saved != null)
-                                MusicRow(song.album.ifBlank { "Untitled album" }, song.artist, false) {
+                            if (television) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Cover(session, song.albumId, Modifier.size(52.dp), saved, cacheOnly = saved != null)
+                                    MusicRow(song.album.ifBlank { "Untitled album" }, song.artist, false) {
+                                        preview { if (saved != null) saved.cover(song.albumId) else session.cover(song.albumId) }
+                                    }
+                                }
+                            } else {
+                                Surface(onClick = {
                                     preview { if (saved != null) saved.cover(song.albumId) else session.cover(song.albumId) }
+                                }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp),
+                                    color = panel, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                                    Row(Modifier.fillMaxWidth().padding(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        Cover(session, song.albumId, Modifier.size(52.dp).clip(RoundedCornerShape(8.dp)), saved, cacheOnly = saved != null)
+                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(song.album.ifBlank { "Untitled album" }, color = lettering, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            if (song.artist.isNotBlank()) Text(song.artist, color = muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        Icon(painterResource(R.drawable.oh_chevron_right), null, Modifier.size(18.dp), tint = muted)
+                                    }
                                 }
                             }
                         }
@@ -202,8 +243,10 @@ private fun PlaylistCoverEditor(session: DroppedNeedle.Session, pin: Pin, tracks
                     val preview: @Composable (Modifier) -> Unit = { size ->
                         Box(size, contentAlignment = Alignment.Center) {
                             val photo = if (confirm == Publication.Remove) null else draft ?: local ?: sharedImage
-                            if (photo != null) Image(photo.asImageBitmap(), "Playlist artwork", Modifier.aspectRatio(1f))
-                            else CollectionCover(session, automatic.parts, Modifier.aspectRatio(1f), saved)
+                            val frame = if (television) Modifier.aspectRatio(1f)
+                                else Modifier.aspectRatio(1f).clip(RoundedCornerShape(16.dp))
+                            if (photo != null) Image(photo.asImageBitmap(), "Playlist artwork", frame)
+                            else CollectionCover(session, automatic.parts, frame, saved)
                         }
                     }
                     val actions: @Composable (Modifier) -> Unit = { size ->
@@ -216,40 +259,105 @@ private fun PlaylistCoverEditor(session: DroppedNeedle.Session, pin: Pin, tracks
                                 action != null -> {
                                     sharedImage?.let { image ->
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                            Image(image.asImageBitmap(), null, Modifier.size(60.dp))
+                                            Image(image.asImageBitmap(), null, Modifier.size(60.dp).clip(RoundedCornerShape(8.dp)))
                                             Text("Current DN artwork", color = muted)
                                         }
                                     }
                                     Text("Everyone who can open this playlist will see the change.", color = lettering)
                                     if (local != null) Text("This also removes your device override.", color = muted)
-                                    Key(if (action == Publication.Remove) "Remove DN artwork" else "Save to DN", true) { publish(action) }
-                                    Key("Cancel") { confirm = null }
+                                    if (television) {
+                                        Key(if (action == Publication.Remove) "Remove DN artwork" else "Save to DN", true) { publish(action) }
+                                        Key("Cancel") { confirm = null }
+                                    } else {
+                                        PrimaryButton(onClick = { publish(action) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                                            Text(if (action == Publication.Remove) "Remove DN artwork" else "Save to DN", fontWeight = FontWeight.Bold)
+                                        }
+                                        SecondaryButton(onClick = { confirm = null }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                            shape = RoundedCornerShape(12.dp)) { Text("Cancel") }
+                                    }
                                 }
                                 else -> {
-                                    if (online && remote == null) Key("Reload DN artwork") { revision++ }
+                                    if (online && remote == null) {
+                                        if (television) Key("Reload DN artwork") { revision++ }
+                                        else SecondaryButton(onClick = { revision++ }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                            shape = RoundedCornerShape(12.dp)) { Text("Reload DN artwork") }
+                                    }
                                     if (selected != null) {
-                                        if (key != null) Key("Save on this device", true) { device(selected) }
-                                        if (remote?.owned == true) Key("Share on DN") { confirm = Publication.Replace }
-                                        Key("Choose another") { draft = null }
+                                        if (television) {
+                                            if (key != null) Key("Save on this device", true) { device(selected) }
+                                            if (remote?.owned == true) Key("Share on DN") { confirm = Publication.Replace }
+                                            Key("Choose another") { draft = null }
+                                        } else {
+                                            if (key != null) PrimaryButton(onClick = { device(selected) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                                                Text("Save on this device", fontWeight = FontWeight.Bold)
+                                            }
+                                            if (remote?.owned == true) SecondaryButton(onClick = { confirm = Publication.Replace },
+                                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(12.dp)) {
+                                                Text("Share on DN")
+                                            }
+                                            TextButton(onClick = { draft = null }, modifier = Modifier.fillMaxWidth()) { Text("Choose another") }
+                                        }
                                     } else {
                                         Text(when {
                                             local != null -> "Device artwork for this listener"
                                             remote?.custom == true -> "DN artwork"
                                             else -> "Automatic artwork"
-                                        }, color = muted)
-                                        if (key != null || remote?.owned == true) {
-                                            if (picker != null) Key("Choose photo") { picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
-                                            if (albums.isNotEmpty()) Key("Choose album artwork") { picking = true }
+                                        }, color = muted, style = MaterialTheme.typography.bodyMedium)
+                                        if (television) {
+                                            if (key != null || remote?.owned == true) {
+                                                if (picker != null) Key("Choose photo") { picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
+                                                if (albums.isNotEmpty()) Key("Choose album artwork") { picking = true }
+                                            }
+                                            if (local != null) {
+                                                if (remote?.owned == true) Key("Share device artwork on DN") { draft = local }
+                                                Key("Remove device artwork") { device(null) }
+                                            } else if (sharedImage != null && key != null) {
+                                                Key("Keep a device copy") { device(sharedImage) }
+                                            }
+                                            if (remote?.owned == true && remote?.custom == true)
+                                                Key("Use automatic artwork on DN") { confirm = Publication.Remove }
+                                        } else {
+                                            if (key != null || remote?.owned == true) {
+                                                if (picker != null) {
+                                                    PrimaryButton(onClick = { picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) },
+                                                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                                                        Icon(painterResource(R.drawable.oh_upload), null, Modifier.size(18.dp))
+                                                        Spacer(Modifier.width(6.dp))
+                                                        Text("Choose photo", fontWeight = FontWeight.Bold)
+                                                    }
+                                                }
+                                                if (albums.isNotEmpty()) {
+                                                    SecondaryButton(onClick = { picking = true },
+                                                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(12.dp)) {
+                                                        Icon(painterResource(R.drawable.oh_disc_3), null, Modifier.size(18.dp))
+                                                        Spacer(Modifier.width(6.dp))
+                                                        Text("Choose album artwork")
+                                                    }
+                                                }
+                                            }
+                                            if (local != null) {
+                                                if (remote?.owned == true) {
+                                                    SecondaryButton(onClick = { draft = local },
+                                                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(12.dp)) {
+                                                        Text("Share device artwork on DN")
+                                                    }
+                                                }
+                                                TextButton(onClick = { device(null) }, modifier = Modifier.fillMaxWidth()) {
+                                                    Text("Remove device artwork", color = MaterialTheme.colorScheme.error)
+                                                }
+                                            } else if (sharedImage != null && key != null) {
+                                                SecondaryButton(onClick = { device(sharedImage) },
+                                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(12.dp)) {
+                                                    Text("Keep a device copy")
+                                                }
+                                            }
+                                            if (remote?.owned == true && remote?.custom == true) {
+                                                TextButton(onClick = { confirm = Publication.Remove }, modifier = Modifier.fillMaxWidth()) {
+                                                    Text("Use automatic artwork on DN", color = MaterialTheme.colorScheme.error)
+                                                }
+                                            }
                                         }
-                                        if (local != null) {
-                                            if (remote?.owned == true) Key("Share device artwork on DN") { draft = local }
-                                            Key("Remove device artwork") { device(null) }
-                                        } else if (sharedImage != null && key != null) {
-                                            Key("Keep a device copy") { device(sharedImage) }
-                                        }
-                                        if (remote?.owned == true && remote?.custom == true)
-                                            Key("Use automatic artwork on DN") { confirm = Publication.Remove }
-                                        if (remote?.owned != true) Text("Artwork changes stay on this device.", color = muted)
+                                        if (remote?.owned != true) Text("Artwork changes stay on this device.", color = muted, style = MaterialTheme.typography.bodySmall)
                                     }
                                 }
                             }

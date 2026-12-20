@@ -4,12 +4,15 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Bundle
 import android.os.Looper
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.SimpleBasePlayer
 import androidx.media3.common.util.BitmapLoader
 import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 
@@ -32,7 +35,12 @@ internal class AutoSession(private val active: () -> CarCatalog?) : MediaSession
         active()?.onConnect(session, controller) ?: MediaSession.ConnectionResult.reject()
 
     override fun onMediaButtonEvent(session: MediaSession, controllerInfo: MediaSession.ControllerInfo, intent: Intent) =
-        active()?.onMediaButtonEvent(session, controllerInfo, intent) ?: true
+        active()?.onMediaButtonEvent(session, controllerInfo, intent) ?: false
+
+    override fun onCustomCommand(session: MediaSession, controller: MediaSession.ControllerInfo,
+                                 customCommand: SessionCommand, args: Bundle): ListenableFuture<SessionResult> =
+        active()?.onCustomCommand(session, controller, customCommand, args)
+            ?: Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_SESSION_AUTHENTICATION_EXPIRED))
 
     override fun onAddMediaItems(session: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: List<MediaItem>):
         ListenableFuture<List<MediaItem>> = Futures.immediateFailedFuture(SecurityException("Queue edits unavailable"))

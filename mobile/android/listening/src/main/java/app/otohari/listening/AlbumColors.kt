@@ -11,6 +11,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+internal val LocalCoverAlbum = compositionLocalOf { "" }
 internal val LocalCoverPlayer = staticCompositionLocalOf<LibraryPlayer?> { null }
 internal val LocalPlayerBackground = compositionLocalOf { false }
 internal data class ArtworkSurface(val album: String = "", val player: Boolean = false, val queue: Boolean = false,

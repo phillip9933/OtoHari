@@ -91,7 +91,9 @@ internal fun waveformPeaks(library: LibraryPlayer, track: Track, length: Long, a
         val saved = downloads?.value?.songs?.any { it.track.id == track.id } == true
         suspend fun analyze(savedOnly: Boolean): Boolean = coroutineScope {
             // Conflate decoder callbacks on the worker. Only this occurrence writes Compose state.
-            val progress = MutableStateFlow<WaveformProgress?>(null)
+            val progress = MutableStateFlow<WaveformProgress?>(
+                if (waveform.peaks.isNotEmpty()) WaveformProgress.Decoding(waveform.peaks) else null
+            )
             val updates = launch {
                 progress.collect { if (it != null) waveform = it.display() }
             }
@@ -148,7 +150,7 @@ internal fun SeekRow(library: LibraryPlayer, track: Track, touch: Boolean, seeka
                     drag = null
                 })
         } else if (!touch && seekable && radio != RadioStatus.Finding) {
-            TelevisionSeek(library, progress, elapsed, options.style, buffered, peaks.peaks, animate)
+            TelevisionSeek(library, progress, elapsed, options.style, buffered, peaks, animate)
         } else Rail(options.style, progress, buffered, peaks, animate,
             Modifier.weight(1f).semantics { contentDescription = description })
         if (!timesBelow) TimeLabel(label)
@@ -217,7 +219,7 @@ internal fun Rail(style: SeekStyle, progress: Float, buffered: Float, peaks: Lis
                 }
                 peaks.forEachIndexed { i, peak ->
                     val at = (i + .5f) * stride
-                    val h = maxOf(.8f, 11 * peak) * unit
+                    val h = (if (peak <= 0f) .8f else 1.2f + 9.8f * peak) * unit
                     drawLine(colorAt(at), Offset(at, mid - h), Offset(at, mid + h), maxOf(1f, stride * .68f))
                 }
             }

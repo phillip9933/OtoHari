@@ -1,0 +1,10 @@
+<resources>
+    <color name="ic_launcher_background">#060807</color>
+    <color name="ic_launcher_coral_background">#ff907e</color>
+    <color name="ic_launcher_honey_background">#ffcd59</color>
+    <color name="ic_launcher_iris_background">#281740</color>
+    <color name="ic_launcher_mint_background">#78ebc6</color>
+    <color name="ic_launcher_ocean_background">#05283f</color>
+    <color name="ic_launcher_rose_background">#43142d</color>
+    <color name="ic_launcher_snow_background">#f4f4ee</color>
+</resources>

@@ -77,7 +77,8 @@ internal class PlaylistLaunch {
         fun request(context: Context, owner: String, pin: Pin): Boolean {
             if (Build.VERSION.SDK_INT < 26 || !available(context)) return false
             val manager = context.getSystemService(ShortcutManager::class.java) ?: return false
-            val intent = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return false
+            // A playlist shortcut must outlive the currently enabled launcher color.
+            val intent = Intent().setClassName(context.packageName, context.packageName + ".MainActivity")
             val prefs = store(context, owner)
             val old = prefs.getString(pin.key, null)
             val link = if (old == null) PlaylistLink.create(pin) else PlaylistLink.create(pin, old)

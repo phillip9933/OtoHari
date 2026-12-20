@@ -1,15 +1,21 @@
 package app.otohari.listening
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Alignment
@@ -104,33 +110,59 @@ internal fun ColumnScope.CatalogSearch(account: DroppedNeedle.Session, player: L
         }
         return
     }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        val back = remember { FocusRequester() }
-        Box(Modifier.focusRequester(back)) { Key("Back", click = close) }
-        LaunchedEffect(Unit) { if (television) back.requestFocus() }
-        Text(if (SongLink.present(query)) "Song matches" else "Beyond your library", fontWeight = FontWeight.Bold, color = lime, modifier = Modifier.weight(1f))
-        if (!loading) Key(if (failed) "Retry" else "Refresh") { retry++ }
+    val titleText = if (SongLink.present(query)) "Song matches" else "Beyond your library"
+    if (television) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            val back = remember { FocusRequester() }
+            Box(Modifier.focusRequester(back)) { Key("Back", click = close) }
+            LaunchedEffect(Unit) { back.requestFocus() }
+            Text(titleText, fontWeight = FontWeight.Bold, color = lime, modifier = Modifier.weight(1f))
+            if (!loading) Key(if (failed) "Retry" else "Refresh") { retry++ }
+        }
+        Text(query, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    } else {
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AlbumIcon("Back", R.drawable.oh_arrow_left, raised = false, click = close)
+            Column(Modifier.weight(1f)) {
+                Text(titleText, Modifier.semantics { heading() }, color = lettering,
+                    style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(query, color = muted, style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (!loading) PhoneIcon(if (failed) "Retry" else "Refresh", R.drawable.oh_refresh_cw) { retry++ }
+        }
     }
-    Text(query, maxLines = 1, overflow = TextOverflow.Ellipsis)
     if (!SongLink.present(query)) {
         val current = result?.page
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Key("Top", current == null) { go(null) }
-            CatalogBucket.entries.forEach { bucket ->
-                Key(bucket.name, current?.bucket == bucket) { go(CatalogPage(bucket)) }
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (television) {
+                Key("Top", current == null) { go(null) }
+                CatalogBucket.entries.forEach { bucket ->
+                    Key(bucket.name, current?.bucket == bucket) { go(CatalogPage(bucket)) }
+                }
+            } else {
+                FilterChip(current == null, onClick = { go(null) }, label = { Text("Top") }, border = null, colors = phoneChipColors())
+                CatalogBucket.entries.forEach { bucket ->
+                    FilterChip(current?.bucket == bucket, onClick = { go(CatalogPage(bucket)) },
+                        label = { Text(bucket.name) }, border = null, colors = phoneChipColors())
+                }
             }
         }
         current?.let { page ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 page.previous?.let { previous ->
                     Box(Modifier.focusRequester(previousFocus).onFocusChanged { onPrevious = it.isFocused }) {
-                        Key("Previous") { go(previous) }
+                        if (television) Key("Previous") { go(previous) }
+                        else SecondaryButton(onClick = { go(previous) }, shape = RoundedCornerShape(10.dp)) { Text("Previous") }
                     }
                 }
                 Text("Page " + page.number, color = muted)
                 result?.next?.let { next ->
                     Box(Modifier.focusRequester(nextFocus).onFocusChanged { onNext = it.isFocused }) {
-                        Key("Next") { go(next) }
+                        if (television) Key("Next") { go(next) }
+                        else SecondaryButton(onClick = { go(next) }, shape = RoundedCornerShape(10.dp)) { Text("Next") }
                     }
                 }
             }
@@ -138,82 +170,193 @@ internal fun ColumnScope.CatalogSearch(account: DroppedNeedle.Session, player: L
     }
     if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
     if (failed) Text(if (result == null) "Couldn’t search the catalog. Check your connection or server version."
-        else "Couldn’t load the results. Showing the previous list.")
+        else "Couldn’t load the results. Showing the previous list.", color = muted)
     val matches = result ?: return
     if (matches.incomplete) Text("Some results are unavailable or still loading. Refresh to check again.", color = muted)
     matches.notice?.let { Text(it, color = muted) }
     if (matches.notice == null && matches.local.isEmpty() && matches.collections.isEmpty() && matches.artists.isEmpty() && matches.items.isEmpty() && !loading)
         Text("No catalog results.", color = muted)
     confirm?.let { song ->
+        val sendRequest: () -> Unit = {
+            confirm = null
+            if (receipts[song.id] == null) {
+                receipts[song.id] = "Requesting…"
+                scope.launch {
+                    receipts[song.id] = try { account.requestRecording(song) }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: SessionExpired) { expired(); return@launch }
+                    catch (_: Exception) { "Couldn’t confirm. Check Requests before trying again." }
+                }
+            }
+        }
         AlertDialog(onDismissRequest = { confirm = null }, title = { Text("Request song?") },
             text = { Text("Request “${song.title}” by ${song.artist} on your DN server?") },
-            dismissButton = { SongCancelKey(television, "Cancel") { confirm = null } },
+            dismissButton = {
+                if (television) SongCancelKey(true, "Cancel") { confirm = null }
+                else TextButton(onClick = { confirm = null }) { Text("Cancel") }
+            },
             confirmButton = {
-                Key("Request") {
-                    confirm = null
-                    if (receipts[song.id] == null) {
-                        receipts[song.id] = "Requesting…"
-                        scope.launch {
-                            receipts[song.id] = try { account.requestRecording(song) }
-                            catch (e: CancellationException) { throw e }
-                            catch (_: SessionExpired) { expired(); return@launch }
-                            catch (_: Exception) { "Couldn’t confirm. Check Requests before trying again." }
-                        }
-                    }
-                }
+                if (television) Key("Request", click = sendRequest)
+                else PrimaryButton(onClick = sendRequest) { Text("Request", fontWeight = FontWeight.Bold) }
             })
     }
     LazyColumn(Modifier.weight(1f), state = scroll, verticalArrangement = Arrangement.spacedBy(10.dp),
-        contentPadding = PaddingValues(vertical = 16.dp)) {
+        contentPadding = PaddingValues(top = 12.dp, bottom = 20.dp + if (television) 0.dp else LocalDockInset.current)) {
         if (matches.local.isNotEmpty() || matches.collections.isNotEmpty()) item { Heading("In your library") }
         itemsIndexed(matches.collections) { _, pin ->
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Text(pin.title, fontWeight = FontWeight.Bold)
-                    if (pin.detail.isNotBlank()) Text(pin.detail, color = muted)
+            if (television) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text(pin.title, fontWeight = FontWeight.Bold)
+                        if (pin.detail.isNotBlank()) Text(pin.detail, color = muted)
+                    }
+                    Key("Open") { open(pin) }
                 }
-                Key("Open") { open(pin) }
+            } else {
+                Surface(onClick = { open(pin) }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
+                    color = panel, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                    Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Icon(painterResource(if (pin.kind == Kind.Artist) R.drawable.oh_user_round else R.drawable.oh_disc_3),
+                            null, Modifier.size(22.dp), tint = lime)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(pin.title, color = lettering, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (pin.detail.isNotBlank()) Text(pin.detail, color = muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        SecondaryButton(onClick = { open(pin) }, shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) { Text("Open") }
+                    }
+                }
             }
         }
         itemsIndexed(matches.local) { index, song ->
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Text(song.title, fontWeight = FontWeight.Bold)
-                    Text(listOf(song.artist, song.album).filter { it.isNotBlank() }.joinToString(" · "), color = muted)
+            val playTrack: () -> Unit = { if (matches.page == null) play(listOf(song), 0) else play(matches.local, index) }
+            if (television) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text(song.title, fontWeight = FontWeight.Bold)
+                        Text(listOf(song.artist, song.album).filter { it.isNotBlank() }.joinToString(" · "), color = muted)
+                    }
+                    Key("Play", click = playTrack)
                 }
-                Key("Play") { if (matches.page == null) play(listOf(song), 0) else play(matches.local, index) }
+            } else {
+                Surface(onClick = playTrack, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
+                    color = panel, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                    Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Cover(account, song.albumId, Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(song.title, color = lettering, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(listOf(song.artist, song.album).filter { it.isNotBlank() }.joinToString(" · "),
+                                color = muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        PrimaryButton(onClick = playTrack, modifier = Modifier.heightIn(min = 40.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
+                            Icon(painterResource(R.drawable.oh_play_filled), null, Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Play", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
             }
         }
         if (matches.artists.isNotEmpty()) item { Heading("Artists") }
         itemsIndexed(matches.artists, key = { _, artist -> artist.id }) { _, artist ->
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Cover(account, "", Modifier.size(if (television) 76.dp else 52.dp), tile = "artist:" + artist.id)
-                Column(Modifier.weight(1f)) {
-                    Text(artist.name, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    if (artist.detail.isNotBlank()) Text(artist.detail, color = muted)
-                    if (artist.local != null) Text("In library", color = lime)
+            if (television) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Cover(account, "", Modifier.size(76.dp), tile = "artist:" + artist.id)
+                    Column(Modifier.weight(1f)) {
+                        Text(artist.name, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (artist.detail.isNotBlank()) Text(artist.detail, color = muted)
+                        if (artist.local != null) Text("In library", color = lime)
+                    }
+                    Key("View") { selected = artist }
                 }
-                Key("View") { selected = artist }
+            } else {
+                Surface(onClick = { selected = artist }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
+                    color = panel, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                    Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Cover(account, "", Modifier.size(52.dp).clip(RoundedCornerShape(26.dp)), tile = "artist:" + artist.id)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(artist.name, color = lettering, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            if (artist.detail.isNotBlank()) Text(artist.detail, color = muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (artist.local != null) Text("In library", color = lime, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                        }
+                        SecondaryButton(onClick = { selected = artist }, shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) { Text("View") }
+                    }
+                }
             }
         }
         itemsIndexed(matches.items) { index, item ->
             if (matches.items.getOrNull(index - 1)?.kind != item.kind)
                 Heading(if (item.kind == CatalogKind.Album) "Albums" else "Tracks")
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Text(item.title, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(listOf(item.artist, item.context, if (showRequests && item.requested) "Requested" else "")
-                        .filter { it.isNotBlank() }.joinToString(" · "), color = muted)
+            if (television) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text(item.title, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(listOf(item.artist, item.context, if (showRequests && item.requested) "Requested" else "")
+                            .filter { it.isNotBlank() }.joinToString(" · "), color = muted)
+                    }
+                    Column {
+                        if (!loading) SampleButton(item, player, true, expired)
+                        CatalogDetails(account, player, item, true, expired)
+                    }
                 }
-                Column {
-                    if (!loading) SampleButton(item, player, television, expired)
-                    CatalogDetails(account, player, item, television, expired)
+                item.recording?.let { song ->
+                    if (showRequests && song.canRequest && receipts[song.id] == null) Key("Request song") { confirm = song }
+                    else if (!item.requested) receipts[song.id]?.let { Text(it, color = lime) }
+                    Key("Add to playlist") { addRecording(song) }
                 }
-            }
-            item.recording?.let { song ->
-                if (showRequests && song.canRequest && receipts[song.id] == null) Key("Request song") { confirm = song }
-                else if (!item.requested) receipts[song.id]?.let { Text(it, color = lime) }
-                Key("Add to playlist") { addRecording(song) }
+            } else {
+                var showingDetails by remember(item) { mutableStateOf(false) }
+                if (showingDetails && item.kind == CatalogKind.Album && item.group != null) {
+                    CatalogAlbumDialog(account, player, item, false, expired) { showingDetails = false }
+                }
+                Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = panel,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(Modifier.fillMaxWidth().then(
+                            if (item.kind == CatalogKind.Album && item.group != null) Modifier.clickable { showingDetails = true } else Modifier
+                        ), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            val tile = item.group?.let { "group:$it" }
+                            if (tile != null) Cover(account, "", Modifier.size(54.dp).clip(RoundedCornerShape(8.dp)), tile = tile)
+                            else Icon(painterResource(if (item.kind == CatalogKind.Album) R.drawable.oh_disc_3 else R.drawable.oh_eighth_note),
+                                null, Modifier.size(28.dp), tint = lime)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(item.title, color = lettering, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(listOf(item.artist, item.context, if (showRequests && item.requested) "Requested" else "")
+                                    .filter { it.isNotBlank() }.joinToString(" · "),
+                                    color = muted, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                            if (!loading) SampleButton(item, player, false, expired, headphones = true)
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (item.kind == CatalogKind.Album && item.group != null) {
+                                SecondaryButton(onClick = { showingDetails = true }, shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) { Text("Details") }
+                            }
+                            item.recording?.let { song ->
+                                if (showRequests && song.canRequest && receipts[song.id] == null) {
+                                    PrimaryButton(onClick = { confirm = song }, modifier = Modifier.heightIn(min = 40.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
+                                        Text("Request song", fontWeight = FontWeight.Bold)
+                                    }
+                                } else if (!item.requested) receipts[song.id]?.let {
+                                    Text(it, color = lime, style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.align(Alignment.CenterVertically))
+                                }
+                                SecondaryButton(onClick = { addRecording(song) }, shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
+                                    Icon(painterResource(R.drawable.oh_list_plus), null, Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Add to playlist")
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

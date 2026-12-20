@@ -3,10 +3,14 @@ package app.otohari.listening
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Bundle
 import androidx.core.content.pm.PackageInfoCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import app.otohari.core.*
 import app.otohari.home.HomeModel
 import app.otohari.playback.LibraryPlayer
@@ -48,6 +52,48 @@ internal class CarCatalog(private val context: Context, private val account: Dro
     private var sequence = 0L
     private var pending: Pending? = null
     private class Pending(val id: String, val queue: Long, val choice: QuickSelection, val offset: Long)
+    private var attachedSession: MediaSession? = null
+    private var currentFavorite: Boolean? = null
+    private var favoriteTrackId: String? = null
+    private var favoriteJob: Job? = null
+    private var radioJob: Job? = null
+    private var observerJob: Job? = null
+    private val playerListener = object : Player.Listener {
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            refreshFavoriteForCurrent()
+            publishCustomLayout()
+        }
+        override fun onRepeatModeChanged(repeatMode: Int) { publishCustomLayout() }
+        override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) { publishCustomLayout() }
+        override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) {
+            publishCustomLayout()
+        }
+    }
+
+    val carLayout: CarLayout get() = audio.preferences.carLayout.value
+
+    fun attachSession(session: MediaSession, onLayoutChanged: () -> Unit) {
+        attachedSession = session
+        audio.player.removeListener(playerListener)
+        audio.player.addListener(playerListener)
+        refreshFavoriteForCurrent()
+        publishCustomLayout()
+        observerJob?.cancel()
+        observerJob = scope.launch {
+            launch {
+                audio.preferences.carLayout.collect {
+                    publishCustomLayout()
+                    onLayoutChanged()
+                }
+            }
+            launch {
+                audio.upcoming.collect { publishCustomLayout() }
+            }
+            launch {
+                audio.stationStatus.collect { publishCustomLayout() }
+            }
+        }
+    }
 
     suspend fun ready() = starting.withLock {
         check(scope.isActive)
@@ -100,14 +146,20 @@ internal class CarCatalog(private val context: Context, private val account: Dro
 
     suspend fun children(id: String, root: String, limit: Int): List<Pair<String, QuickRow>> {
         ready()
-        val rows = if (id == root) QuickMusic.carRoots(limit, audio.downloads != null, account.offlineOnly)
-        else {
+        val layout = carLayout
+        val rows = if (id == root) {
+            QuickMusic.carRoots(limit, audio.downloads != null, account.offlineOnly, layout)
+        } else {
             val folder = requireNotNull(handles[id]?.folder)
-            val downloads = if (folder === QuickMusic.Library || folder is QuickMusic.Files) saved() else null
-            folder.load(account, home.savedLayout(), downloads,
-                discover = if (folder === QuickMusic.Discover) home.savedDiscover() else home.discover,
-                filters = if (folder === QuickMusic.Library) home.savedFilters() else emptyList(),
-                displays = if (folder === QuickMusic.Library) home.savedDisplays() else emptyMap())
+            if (folder === QuickMusic.Queue) {
+                QuickMusic.queueRows(audio.queue, audio.player.currentMediaItemIndex)
+            } else {
+                val downloads = if (folder === QuickMusic.Library || folder is QuickMusic.Files) saved() else null
+                folder.load(account, home.savedLayout(), downloads,
+                    discover = if (folder === QuickMusic.Discover) home.savedDiscover() else home.discover,
+                    filters = if (folder === QuickMusic.Library) home.savedFilters() else emptyList(),
+                    displays = if (folder === QuickMusic.Library) home.savedDisplays() else emptyMap())
+            }
         }
         currentCoroutineContext().ensureActive()
         check(scope.isActive)
@@ -116,13 +168,170 @@ internal class CarCatalog(private val context: Context, private val account: Dro
 
     fun item(id: String) = handles[id]
 
+    internal fun customButtons(): List<CommandButton> {
+        val layout = carLayout
+        val track = audio.current
+        val offline = account.offlineOnly || layout.offlineOnly
+        return layout.normalizedActions.map { action ->
+            when (action) {
+                CarAction.Favorite -> CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+                    .setCustomIconResId(if (currentFavorite == true) R.drawable.oh_heart_filled else R.drawable.oh_heart)
+                    .setDisplayName(if (currentFavorite == true) "Unfavorite" else "Favorite")
+                    .setSessionCommand(SessionCommand(CMD_FAVORITE, Bundle.EMPTY))
+                    .setEnabled(track != null)
+                    .build()
+                CarAction.Shuffle -> CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+                    .setCustomIconResId(R.drawable.oh_shuffle)
+                    .setDisplayName(if (audio.upcoming.value.shuffled) "Shuffle on" else "Shuffle")
+                    .setSessionCommand(SessionCommand(CMD_SHUFFLE, Bundle.EMPTY))
+                    .setEnabled(audio.queue.size > 1 && audio.stationStatus.value == null)
+                    .build()
+                CarAction.Repeat -> {
+                    val mode = audio.player.repeatMode
+                    CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+                        .setCustomIconResId(if (mode == Player.REPEAT_MODE_ONE) R.drawable.oh_repeat_1 else R.drawable.oh_repeat)
+                        .setDisplayName(when (mode) {
+                            Player.REPEAT_MODE_ONE -> "Repeat one"
+                            Player.REPEAT_MODE_ALL -> "Repeat all"
+                            else -> "Repeat off"
+                        })
+                        .setSessionCommand(SessionCommand(CMD_REPEAT, Bundle.EMPTY))
+                        .setEnabled(true)
+                        .build()
+                }
+                CarAction.TrackRadio -> CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+                    .setCustomIconResId(R.drawable.oh_radio)
+                    .setDisplayName("Track radio")
+                    .setSessionCommand(SessionCommand(CMD_RADIO, Bundle.EMPTY))
+                    .setEnabled(track?.pin()?.libraryRadio != null && !offline)
+                    .build()
+                CarAction.Speed -> {
+                    val rate = audio.preferences.speed.value
+                    CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+                        .setCustomIconResId(R.drawable.oh_gauge)
+                        .setDisplayName("Speed ${speedLabel(rate)}")
+                        .setSessionCommand(SessionCommand(CMD_SPEED, Bundle.EMPTY))
+                        .setEnabled(track != null)
+                        .build()
+                }
+            }
+        }
+    }
+
+    private fun publishCustomLayout() {
+        attachedSession?.setCustomLayout(customButtons())
+    }
+
+    private fun refreshFavoriteForCurrent() {
+        favoriteJob?.cancel()
+        val track = audio.current
+        favoriteTrackId = track?.id
+        if (track == null) {
+            currentFavorite = null
+            return
+        }
+        val store = audio.downloads
+        currentFavorite = if (store != null && store.status.value.ready) {
+            store.feedback.value[track.id, FeedbackField.Favorite]?.let { it.value == 1 }
+        } else null
+        if (account.offlineOnly) return
+        favoriteJob = scope.launch {
+            val remote = try { account.favoriteStatus(track) }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { null }
+            if (favoriteTrackId == track.id && remote != null) {
+                currentFavorite = remote
+                publishCustomLayout()
+            }
+        }
+    }
+
     override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
         if (!context.verifiedAuto(controller.packageName, controller.uid)) return super.onConnect(session, controller)
         val commands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
             .remove(Player.COMMAND_CHANGE_MEDIA_ITEMS)
             .remove(Player.COMMAND_SET_SHUFFLE_MODE)
             .build()
-        return MediaSession.ConnectionResult.accept(MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS, commands)
+        val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+            .add(SessionCommand(CMD_FAVORITE, Bundle.EMPTY))
+            .add(SessionCommand(CMD_SHUFFLE, Bundle.EMPTY))
+            .add(SessionCommand(CMD_REPEAT, Bundle.EMPTY))
+            .add(SessionCommand(CMD_RADIO, Bundle.EMPTY))
+            .add(SessionCommand(CMD_SPEED, Bundle.EMPTY))
+            .build()
+        return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+            .setAvailableSessionCommands(sessionCommands)
+            .setAvailablePlayerCommands(commands)
+            .setCustomLayout(customButtons())
+            .build()
+    }
+
+    override fun onCustomCommand(session: MediaSession, controller: MediaSession.ControllerInfo,
+                                 customCommand: SessionCommand, args: Bundle): ListenableFuture<SessionResult> {
+        if (!scope.isActive || (!context.verifiedAuto(controller.packageName, controller.uid) &&
+                controller.uid != android.os.Process.myUid())) {
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_PERMISSION_DENIED))
+        }
+        when (customCommand.customAction) {
+            CMD_FAVORITE -> {
+                val track = audio.current ?: return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_INVALID_STATE))
+                val target = currentFavorite != true
+                currentFavorite = target
+                publishCustomLayout()
+                val store = audio.downloads
+                if (store != null && store.status.value.ready && store.keepsFeedback(track.id)) {
+                    scope.launch { runCatching { store.edit(track.id, FeedbackField.Favorite, if (target) 1 else 0) } }
+                } else if (!account.offlineOnly) {
+                    favoriteJob?.cancel()
+                    favoriteJob = scope.launch {
+                        val result = runCatching { account.favorite(track, target) }.getOrNull()
+                        if (favoriteTrackId == track.id && result != null) {
+                            currentFavorite = result
+                            publishCustomLayout()
+                        }
+                    }
+                }
+            }
+            CMD_SHUFFLE -> {
+                audio.toggleShuffle()
+                publishCustomLayout()
+            }
+            CMD_REPEAT -> {
+                val next = when (audio.player.repeatMode) {
+                    Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                    Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                    else -> Player.REPEAT_MODE_OFF
+                }
+                audio.player.repeatMode = next
+                publishCustomLayout()
+            }
+            CMD_RADIO -> {
+                val track = audio.current ?: return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_INVALID_STATE))
+                val pin = track.pin().libraryRadio
+                    ?: return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED))
+                if (account.offlineOnly || carLayout.offlineOnly) {
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_INVALID_STATE))
+                }
+                radioJob?.cancel()
+                radioJob = scope.launch {
+                    val planned = runCatching { account.openRadio(pin) }.getOrNull().orEmpty()
+                    if (scope.isActive && planned.isNotEmpty()) {
+                        val combined = listOf(track) + planned.filterNot { it.id == track.id }
+                        audio.startStation(Station(pin), combined, 0)
+                        publishCustomLayout()
+                    }
+                }
+            }
+            CMD_SPEED -> {
+                val cycle = listOf(1f, 1.25f, 1.5f, 2f, .75f)
+                val current = audio.preferences.speed.value
+                val next = cycle.indexOf(current).let { if (it >= 0) cycle[(it + 1) % cycle.size] else 1f }
+                audio.setSpeed(next)
+                publishCustomLayout()
+            }
+            else -> return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED))
+        }
+        return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
     }
 
     override fun onAddMediaItems(session: MediaSession, controller: MediaSession.ControllerInfo,
@@ -130,7 +339,7 @@ internal class CarCatalog(private val context: Context, private val account: Dro
         Futures.immediateFailedFuture(SecurityException("Queue edits unavailable"))
 
     private suspend fun resolveVoice(term: String) =
-        QuickMusic.voice(term).load(account, home.savedLayout(), if (account.offlineOnly) saved() else null).firstOrNull()?.selection
+        QuickMusic.voice(term).load(account, home.savedLayout(), if (account.offlineOnly || carLayout.offlineOnly) saved() else null).firstOrNull()?.selection
 
     suspend fun playVoice(term: String) {
         val origin = audio.queueID
@@ -199,8 +408,21 @@ internal class CarCatalog(private val context: Context, private val account: Dro
     }
 
     fun close() {
+        audio.player.removeListener(playerListener)
+        attachedSession = null
+        observerJob?.cancel()
+        favoriteJob?.cancel()
+        radioJob?.cancel()
         scope.cancel()
         pending = null
         handles.clear()
+    }
+
+    companion object {
+        internal const val CMD_FAVORITE = "app.otohari.car.FAVORITE"
+        internal const val CMD_SHUFFLE = "app.otohari.car.SHUFFLE"
+        internal const val CMD_REPEAT = "app.otohari.car.REPEAT"
+        internal const val CMD_RADIO = "app.otohari.car.RADIO"
+        internal const val CMD_SPEED = "app.otohari.car.SPEED"
     }
 }

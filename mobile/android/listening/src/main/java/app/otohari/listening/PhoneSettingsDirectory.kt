@@ -179,8 +179,10 @@ internal fun PhoneSettingsDirectory(
         topic(SettingsTopic.Layout, InterfaceLabel.Layout, R.drawable.oh_disc_3)
         topic(SettingsTopic.Mini, InterfaceLabel.Mini, R.drawable.oh_eighth_note)
         topic(SettingsTopic.Theme, InterfaceLabel.Theme, R.drawable.oh_palette)
+        if (SettingsTopic.AppIcon in matches) add(SettingRow("App icon", R.drawable.oh_grid_2x2) { select(SettingsTopic.AppIcon) })
         topic(SettingsTopic.ButtonStyle, InterfaceLabel.ButtonStyle, R.drawable.oh_sliders_horizontal)
         topic(SettingsTopic.Start, InterfaceLabel.NavigationStart, R.drawable.oh_panel_bottom)
+        if (SettingsTopic.Car in matches) add(SettingRow("Android Auto", R.drawable.oh_sliders_horizontal) { select(SettingsTopic.Car) })
     }
     val playback = buildList<SettingRow> {
         topic(SettingsTopic.Quality, InterfaceLabel.Quality, R.drawable.oh_wifi)

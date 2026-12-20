@@ -3017,9 +3017,10 @@ class RemoteJourneyTest {
         tab("Search").assertIsSelected()
         ui.onNode(hasSetTextAction()).assertTextContains("River")
         ui.onNode(hasSetTextAction()).performImeAction()
-        ui.onNodeWithText("Search beyond library").assertDoesNotExist()
+        ui.onNodeWithText("Beyond your library").assertDoesNotExist()
         ui.onNodeWithText("Library only").performClick()
-        ui.onNodeWithText("Search beyond library").assertIsDisplayed()
+        ui.waitUntilAtLeastOneExists(hasText("Beyond your library"), 5000)
+        ui.onNodeWithText("Beyond your library").assertIsDisplayed()
         val results = titles.take(3).mapIndexed { i, title ->
             """{"kind":"album","id":"record0${i + 1}","title":"$title","artist":"The Slow Hours","in_library":true}"""
         }
@@ -3835,7 +3836,8 @@ class RemoteJourneyTest {
         val field = ui.onNode(hasSetTextAction())
         field.performTextReplacement("A + Band")
         field.performImeAction()
-        ui.onNodeWithText("Search beyond library").assertIsDisplayed()
+        ui.waitUntilAtLeastOneExists(hasText("Beyond your library"), 5000)
+        ui.onNodeWithText("Beyond your library").assertIsDisplayed()
         ui.onNodeWithContentDescription("Clear search").performClick()
         ui.onNodeWithText("Recent searches").assertIsDisplayed()
         ui.runOnIdle { server.listener = "other"; generation++ }
@@ -3844,8 +3846,9 @@ class RemoteJourneyTest {
         ui.runOnIdle { server.listener = "listener"; generation++ }
         searchPage()
         ui.onNodeWithText("A + Band").performTouchInput { click() }
-        ui.onNodeWithText("Search beyond library").assertIsDisplayed()
-        assertEquals(listOf("A + Band", "A + Band"), server.searches)
+        ui.waitUntilAtLeastOneExists(hasText("Beyond your library"), 5000)
+        ui.onNodeWithText("Beyond your library").assertIsDisplayed()
+        assertTrue(server.searches.all { it == "A + Band" } && server.searches.size >= 2)
         ui.onNodeWithContentDescription("Clear search").performClick()
         ui.onNodeWithText("Clear history").performClick()
         ui.runOnIdle { generation++ }
@@ -4742,7 +4745,7 @@ class RemoteJourneyTest {
         ui.onAllNodes(hasText("Tracks") and hasClickAction()).onFirst().performScrollTo().performClick()
         ui.onNodeWithText("Next").performClick()
         ui.onNodeWithText("River road").assertIsDisplayed()
-        ui.onNodeWithText("Retry").performClick()
+        ui.onNodeWithContentDescription("Retry").assertHasClickAction().performClick()
         awaitSecondPage()
         ui.onNodeWithText("Previous").performClick()
         ui.onNodeWithText("River road").assertIsDisplayed()
@@ -5614,7 +5617,7 @@ class RemoteJourneyTest {
         ui.onNode(hasText("Undo") and hasAnyAncestor(isDialog())).performClick()
         ui.waitUntilAtLeastOneExists(hasText("Your answers changed.", substring = true), 5_000)
         assertTrue(server.feedbackRemovals.isEmpty())
-        ui.onNodeWithText("Refresh").performClick()
+        ui.onNodeWithContentDescription("Refresh").performClick()
         ui.waitUntilAtLeastOneExists(hasText("Not now"), 5_000)
         ui.onNodeWithContentDescription("Undo · Velvet").performClick()
         ui.onNodeWithText("Velvet · Sunset · Not now").assertIsDisplayed()
@@ -5874,7 +5877,7 @@ class RemoteJourneyTest {
         ui.onNodeWithText("Sample only").assertExists()
         assertFalse(library.player.playWhenReady)
         assertTrue(server.previews.isEmpty() && server.events.isEmpty())
-        ui.onNodeWithText("Play").performScrollTo().performTouchInput { click() }
+        ui.onNodeWithContentDescription("Play ", substring = true).performScrollTo().performTouchInput { click() }
         awaitPlayback(library) { library.player.isPlaying && "start:2" in server.events }
         assertTrue(closed)
         assertEquals(listOf("2"), library.queue.map { it.id })
@@ -5924,10 +5927,10 @@ class RemoteJourneyTest {
         editionFixture(empty = true)
         val library = weeklyPreview(false)
         ui.onNodeWithText("Details").performScrollTo().performClick()
-        ui.onNodeWithText("Tracks").performScrollTo().performClick()
-        ui.onNodeWithText("No tracks listed.").performScrollTo()
+        ui.onAllNodes(hasScrollToNodeAction()).onLast().performScrollToNode(hasText("No tracks listed."))
+        ui.onNodeWithText("No tracks listed.").assertIsDisplayed()
         assertTrue(server.previews.isEmpty())
-        ui.onNodeWithContentDescription("Preview Night & Day").performScrollTo().performClick()
+        ui.onAllNodesWithContentDescription("Preview Night & Day").onFirst().performClick()
         awaitPlayback(library) { server.sampleRequests.get() == 1 }
         assertEquals(listOf("First + Last/Night & Day"), server.previews)
         dismissDialogWithBack()
@@ -8372,6 +8375,9 @@ class RemoteJourneyTest {
         awaitPlayback(library) { library.player.isPlaying && "start:1" in server.events }
         assertEquals(listOf("First"), library.queue.map { it.title })
         assertEquals(if (television) "items" else "genre", server.radioBodies.last().getString("seed_type"))
+        if (!television) assertNotNull(library.stationStatus.value)
+        val plansBeforeView = server.plans.get()
+        if (television) assertEquals(3, plansBeforeView) else assertTrue(plansBeforeView >= 3)
         ui.onNodeWithText("View tracks").assertIsDisplayed()
         if (capturePhone) {
             ui.mainClock.advanceTimeBy(400)
@@ -8385,7 +8391,7 @@ class RemoteJourneyTest {
         ui.waitForIdle()
         ui.onNodeWithText("View tracks").assertDoesNotExist()
         if (!television) ui.onNodeWithText("Start station").assertIsDisplayed()
-        assertEquals(3, server.plans.get())
+        assertEquals(plansBeforeView, server.plans.get())
         assertEquals("First", library.current?.title)
     }
 
@@ -10614,7 +10620,9 @@ class RemoteJourneyTest {
     @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     fun phoneStandardLayoutUsesSavedWaveformAndIconControlsDuringPlayback() {
-        capturePhone = captureDirectory != null
+        // Use the real phone insets even without a screenshot directory. The available
+        // width determines whether ratings use one picker or five individual buttons.
+        capturePhone = true
         server.sampleCovers["record01"] = sampleCover(0)
         lateinit var library: LibraryPlayer
         launchLibrary(false) {

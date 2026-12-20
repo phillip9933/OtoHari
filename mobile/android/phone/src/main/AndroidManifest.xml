@@ -31,7 +31,7 @@
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/player_widget_info" />
         </receiver>
         <provider android:name="app.otohari.listening.CarArtworkProvider"
-            android:authorities="${applicationId}.car-art" android:exported="true" android:grantUriPermissions="false" />
+            android:authorities="${applicationId}.car-art" android:exported="true" android:grantUriPermissions="true" />
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.recap"
             android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/year_files" />
@@ -60,11 +60,64 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
+        </activity>
+        <!-- Keep MainActivity enabled for shares, widgets and playlist shortcuts. -->
+        <activity-alias android:name="${applicationId}.LauncherOriginal" android:targetActivity="${phoneComponents}.MainActivity"
+            android:exported="true" android:enabled="true" android:icon="@mipmap/ic_launcher">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity>
+        </activity-alias>
+        <activity-alias android:name="${applicationId}.LauncherSnow" android:targetActivity="${phoneComponents}.MainActivity"
+            android:exported="true" android:enabled="false" android:icon="@mipmap/ic_launcher_snow">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name="${applicationId}.LauncherOcean" android:targetActivity="${phoneComponents}.MainActivity"
+            android:exported="true" android:enabled="false" android:icon="@mipmap/ic_launcher_ocean">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name="${applicationId}.LauncherHoney" android:targetActivity="${phoneComponents}.MainActivity"
+            android:exported="true" android:enabled="false" android:icon="@mipmap/ic_launcher_honey">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name="${applicationId}.LauncherCoral" android:targetActivity="${phoneComponents}.MainActivity"
+            android:exported="true" android:enabled="false" android:icon="@mipmap/ic_launcher_coral">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name="${applicationId}.LauncherIris" android:targetActivity="${phoneComponents}.MainActivity"
+            android:exported="true" android:enabled="false" android:icon="@mipmap/ic_launcher_iris">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name="${applicationId}.LauncherMint" android:targetActivity="${phoneComponents}.MainActivity"
+            android:exported="true" android:enabled="false" android:icon="@mipmap/ic_launcher_mint">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name="${applicationId}.LauncherRose" android:targetActivity="${phoneComponents}.MainActivity"
+            android:exported="true" android:enabled="false" android:icon="@mipmap/ic_launcher_rose">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
         <activity-alias android:name="${applicationId}.NowPlaying" android:targetActivity="${phoneComponents}.MainActivity" android:exported="false" />
         <activity-alias android:name="${applicationId}.Downloads" android:targetActivity="${phoneComponents}.MainActivity" android:exported="false" />
     </application>

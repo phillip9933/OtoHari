@@ -81,7 +81,7 @@ internal fun PlaybackSettings(session: DroppedNeedle.Session, library: LibraryPl
     fun topics(search: String) = SettingsTopic.matching(search, downloads = library.downloads != null,
         online = !offline && !session.offlineOnly, cache = session.viewedMedia != null,
         listener = prefs.hasListener, history = library.offlineHistory != null, speakerPicker = !television)
-        .let { if (television) it - SettingsTopic.ButtonStyle else it }
+        .let { if (television) it - SettingsTopic.ButtonStyle - SettingsTopic.Car - SettingsTopic.AppIcon else it }
     val detail = selection?.takeIf { it in topics("") }
     PhoneRouteMotion(detail)
     LaunchedEffect(detail, selection) { if (detail == null) selection = null }
@@ -257,9 +257,13 @@ internal fun PlaybackSettings(session: DroppedNeedle.Session, library: LibraryPl
                         }
                     }
                 }
+                SettingsTopic.AppIcon -> if (!television) PhoneAppIconSettings()
                 SettingsTopic.ButtonStyle -> {
                     PhoneSettingTitle(language[InterfaceLabel.ButtonStyle])
                     PhoneInterfaceSettings(prefs)
+                }
+                SettingsTopic.Car -> if (!television) {
+                    PhoneCarSettings(prefs, library.downloads != null)
                 }
                 SettingsTopic.PlayQueue -> {
                     val hint = language[InterfaceLabel.AutoplayExplanation]

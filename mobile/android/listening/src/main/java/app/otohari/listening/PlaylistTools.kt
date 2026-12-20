@@ -1,11 +1,13 @@
 package app.otohari.listening
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -13,6 +15,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.otohari.core.*
@@ -122,41 +128,112 @@ internal fun ColumnScope.PlaylistTools(session: DroppedNeedle.Session, tool: Pla
     }
 
     val doc = active
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        if (!busy) {
-            val backFocus = remember { FocusRequester() }
-            Box(Modifier.focusRequester(backFocus)) { Key(if (receipt == null) "Back" else "Done", click = ::back) }
-            if (television && adding) LaunchedEffect(doc, creating, receipt, error) {
-                withFrameNanos { }
-                backFocus.requestFocus()
+    val headingText = when {
+        receipt != null -> "Playlist updated"
+        creating -> "New playlist"
+        adding -> "Add to playlist"
+        else -> "Playlist details"
+    }
+    if (television) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (!busy) {
+                val backFocus = remember { FocusRequester() }
+                Box(Modifier.focusRequester(backFocus)) { Key(if (receipt == null) "Back" else "Done", click = ::back) }
+                if (adding) LaunchedEffect(doc, creating, receipt, error) {
+                    withFrameNanos { }
+                    backFocus.requestFocus()
+                }
+            }
+            Spacer(Modifier.width(14.dp))
+            Heading(headingText)
+        }
+        Text("DroppedNeedle account", color = muted)
+    } else {
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!busy) {
+                AlbumIcon(if (receipt == null) "Back" else "Done",
+                    if (receipt == null) R.drawable.oh_arrow_left else R.drawable.oh_check, raised = false, click = ::back)
+            }
+            Column(Modifier.weight(1f)) {
+                Text(headingText, Modifier.semantics { heading() }, color = lettering,
+                    style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("DroppedNeedle account", color = muted, style = MaterialTheme.typography.bodySmall)
             }
         }
-        Spacer(Modifier.width(14.dp))
-        Heading(when {
-            receipt != null -> "Playlist updated"
-            creating -> "New playlist"
-            adding -> "Add to playlist"
-            else -> "Playlist details"
-        })
     }
-    Text("DroppedNeedle account", color = muted)
     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     val problem = error
     if (problem != null) {
-        Text(problem, color = MaterialTheme.colorScheme.error)
-        if (adding && options.isNotEmpty()) Key("Change playlist") {
-            active = null; error = null; creating = false; name = ""
+        if (television) {
+            Text(problem, color = MaterialTheme.colorScheme.error)
+            if (adding && options.isNotEmpty()) Key("Change playlist") {
+                active = null; error = null; creating = false; name = ""
+            }
+            if (tool != PlaylistTool.Create) Key("Reload", click = ::load)
+        } else {
+            Surface(Modifier.fillMaxWidth().padding(vertical = 12.dp), shape = RoundedCornerShape(14.dp),
+                color = panel, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(problem, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (tool != PlaylistTool.Create) PrimaryButton(onClick = ::load) { Text("Reload") }
+                        if (adding && options.isNotEmpty()) SecondaryButton(onClick = {
+                            active = null; error = null; creating = false; name = ""
+                        }) { Text("Change playlist") }
+                    }
+                }
+            }
         }
-        if (tool != PlaylistTool.Create) Key("Reload", click = ::load)
         return
     }
-    receipt?.let { Text(it, color = lime); return }
+    receipt?.let { message ->
+        if (television) {
+            Text(message, color = lime)
+        } else {
+            Surface(Modifier.fillMaxWidth().padding(vertical = 12.dp), shape = RoundedCornerShape(14.dp),
+                color = panel, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(painterResource(R.drawable.oh_check), null, Modifier.size(22.dp), tint = lime)
+                        Text(message, color = lettering, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    }
+                    PrimaryButton(onClick = ::back, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                        Text("Done", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+        return
+    }
     if (busy && doc == null) return
     if (adding) {
-        if (recording != null) {
-            Text(recording.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("Adds a missing track without requesting a download.", color = muted)
-        } else Text(songs.singleOrNull()?.title ?: "${songs.size} loaded tracks", maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (television) {
+            if (recording != null) {
+                Text(recording.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("Adds a missing track without requesting a download.", color = muted)
+            } else Text(songs.singleOrNull()?.title ?: "${songs.size} loaded tracks", maxLines = 1, overflow = TextOverflow.Ellipsis)
+        } else {
+            Surface(Modifier.fillMaxWidth().padding(top = 6.dp), shape = RoundedCornerShape(12.dp),
+                color = panel, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(painterResource(R.drawable.oh_list_plus), null, Modifier.size(20.dp), tint = lime)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        val targetLabel = recording?.title ?: songs.singleOrNull()?.title ?: "${songs.size} loaded tracks"
+                        Text(targetLabel, color = lettering, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (recording != null) {
+                            Text("Adds a missing track without requesting a download.", color = muted, style = MaterialTheme.typography.bodySmall)
+                        } else {
+                            songs.singleOrNull()?.artist?.takeIf { it.isNotBlank() }?.let {
+                                Text(it, color = muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
     moving?.let { row ->
         doc?.moves(row)?.let { choices ->
@@ -169,40 +246,133 @@ internal fun ColumnScope.PlaylistTools(session: DroppedNeedle.Session, tool: Pla
         }
     }
     LazyColumn(Modifier.weight(1f), state = scroll, verticalArrangement = Arrangement.spacedBy(10.dp),
-        contentPadding = PaddingValues(vertical = 14.dp)) {
+        contentPadding = PaddingValues(top = 14.dp, bottom = 24.dp + if (television) 0.dp else LocalDockInset.current)) {
         if (creating || doc != null && !adding && doc.canRename) item {
-            OutlinedTextField(name, { name = it }, singleLine = true, enabled = !busy,
-                modifier = Modifier.fillMaxWidth(), label = { Text("Playlist name") })
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (!busy && name.isNotBlank() && (creating || name.trim() != doc?.pin?.title)) {
-                    Key(if (creating) "Create playlist" else "Save name") {
-                        if (creating) runRequest(write = true) {
-                            val new = session.createPlaylist(name)
-                            if (!adding) receipt = "Created " + new.pin.title
-                            else { options = (options + new.pin).playlistDestinations(recent()); select(new) }
-                        } else if (doc != null) edit(doc, PlaylistChange.Rename(name))
+            if (television) {
+                OutlinedTextField(name, { name = it }, singleLine = true, enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(), label = { Text("Playlist name") })
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (!busy && name.isNotBlank() && (creating || name.trim() != doc?.pin?.title)) {
+                        Key(if (creating) "Create playlist" else "Save name") {
+                            if (creating) runRequest(write = true) {
+                                val new = session.createPlaylist(name)
+                                if (!adding) receipt = "Created " + new.pin.title
+                                else { options = (options + new.pin).playlistDestinations(recent()); select(new) }
+                            } else if (doc != null) edit(doc, PlaylistChange.Rename(name))
+                        }
+                    }
+                    if (!busy && !creating && doc?.canDelete == true) Key("Delete playlist") { confirm = PlaylistChange.Delete }
+                }
+            } else {
+                Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = panel,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        OutlinedTextField(name, { name = it }, singleLine = true, enabled = !busy,
+                            shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Playlist name") })
+                        val canSubmit = !busy && name.isNotBlank() && (creating || name.trim() != doc?.pin?.title)
+                        PrimaryButton(onClick = {
+                            if (creating) runRequest(write = true) {
+                                val new = session.createPlaylist(name)
+                                if (!adding) receipt = "Created " + new.pin.title
+                                else { options = (options + new.pin).playlistDestinations(recent()); select(new) }
+                            } else if (doc != null) edit(doc, PlaylistChange.Rename(name))
+                        }, enabled = canSubmit, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                            Icon(painterResource(if (creating) R.drawable.oh_plus else R.drawable.oh_check), null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (creating) "Create playlist" else "Save name", fontWeight = FontWeight.Bold)
+                        }
+                        if (!busy && !creating && doc?.canDelete == true) {
+                            TextButton(onClick = { confirm = PlaylistChange.Delete }, modifier = Modifier.fillMaxWidth()) {
+                                Text("Delete playlist", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
                     }
                 }
-                if (!busy && !creating && doc?.canDelete == true) Key("Delete playlist") { confirm = PlaylistChange.Delete }
             }
         }
         if (!creating && doc == null && adding) {
-            item { Key("New playlist") { creating = true } }
+            item {
+                if (television) Key("New playlist") { creating = true }
+                else SecondaryButton(onClick = { creating = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(12.dp)) {
+                    Icon(painterResource(R.drawable.oh_plus), null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("New playlist", fontWeight = FontWeight.SemiBold)
+                }
+            }
+            if (!television && options.isEmpty()) item {
+                Text("No editable playlists yet. Create one above.", color = muted, style = MaterialTheme.typography.bodyMedium)
+            }
             items(options, key = { it.id }) { pin ->
-                Row { MusicRow(pin.title, pin.detail, false) { runRequest { select(session.playlistDetail(pin.id)) } } }
+                if (television) {
+                    Row { MusicRow(pin.title, pin.detail, false) { runRequest { select(session.playlistDetail(pin.id)) } } }
+                } else {
+                    Surface(onClick = { runRequest { select(session.playlistDetail(pin.id)) } },
+                        modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp),
+                        color = panel, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                        Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Icon(painterResource(R.drawable.oh_list_music), null, Modifier.size(20.dp), tint = lime)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(pin.title, color = lettering, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (pin.detail.isNotBlank()) Text(pin.detail, color = muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Icon(painterResource(R.drawable.oh_chevron_right), null, Modifier.size(18.dp), tint = muted)
+                        }
+                    }
+                }
             }
         }
         if (!creating && doc != null) {
             item {
-                Text(doc.pin.title, color = lime)
-                Text("${doc.entries.size} entries", color = muted)
-                if (!doc.canEdit) Text("Track editing is unavailable for this playlist.", color = muted)
-                if (!busy && !doc.canRename && doc.canDelete && !adding)
-                    Key("Delete playlist") { confirm = PlaylistChange.Delete }
-                if (adding && doc.canEdit && !busy)
-                    Key("Add to this playlist") { edit(doc, recording?.let { PlaylistChange.AddRecording(it) } ?: PlaylistChange.Append(songs)) }
+                if (television) {
+                    Text(doc.pin.title, color = lime)
+                    Text("${doc.entries.size} entries", color = muted)
+                    if (!doc.canEdit) Text("Track editing is unavailable for this playlist.", color = muted)
+                    if (!busy && !doc.canRename && doc.canDelete && !adding)
+                        Key("Delete playlist") { confirm = PlaylistChange.Delete }
+                    if (adding && doc.canEdit && !busy)
+                        Key("Add to this playlist") { edit(doc, recording?.let { PlaylistChange.AddRecording(it) } ?: PlaylistChange.Append(songs)) }
+                } else {
+                    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = panel,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Icon(painterResource(R.drawable.oh_list_music), null, Modifier.size(22.dp), tint = lime)
+                                Column(Modifier.weight(1f)) {
+                                    Text(doc.pin.title, color = lettering, style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(if (doc.entries.size == 1) "1 entry" else "${doc.entries.size} entries",
+                                        color = muted, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                            if (!doc.canEdit) Text("Track editing is unavailable for this playlist.", color = muted, style = MaterialTheme.typography.bodyMedium)
+                            if (adding && doc.canEdit && !busy) {
+                                PrimaryButton(onClick = {
+                                    edit(doc, recording?.let { PlaylistChange.AddRecording(it) } ?: PlaylistChange.Append(songs))
+                                }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                                    Icon(painterResource(R.drawable.oh_plus), null, Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Add to this playlist", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            if (adding && !busy) {
+                                SecondaryButton(onClick = ::back, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                    shape = RoundedCornerShape(12.dp)) {
+                                    Text("Change playlist")
+                                }
+                            }
+                            if (!busy && !doc.canRename && doc.canDelete && !adding) {
+                                TextButton(onClick = { confirm = PlaylistChange.Delete }, modifier = Modifier.fillMaxWidth()) {
+                                    Text("Delete playlist", color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
+                    }
+                }
             }
-            if (adding && !busy) item { Key("Change playlist", click = ::back) }
+            if (television && adding && !busy) item { Key("Change playlist", click = ::back) }
             if (!adding) itemsIndexed(doc.entries, key = { _, row -> row.id }) { index, row ->
                 Column {
                     Text("${index + 1}. " + row.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -225,7 +395,10 @@ internal fun ColumnScope.PlaylistTools(session: DroppedNeedle.Session, tool: Pla
                 title = { Text(if (row == null) "Delete playlist?" else "Remove track?") },
                 text = { Text(if (row == null) "Delete “${doc.pin.title}” from DroppedNeedle?"
                     else "Remove “${row.title}” from “${doc.pin.title}”?") },
-                dismissButton = { Key("Cancel") { confirm = null } },
+                dismissButton = {
+                    if (television) Key("Cancel") { confirm = null }
+                    else TextButton(onClick = { confirm = null }) { Text("Cancel") }
+                },
                 confirmButton = { TextButton(onClick = { confirm = null; edit(doc, change) }) {
                     Text(if (row == null) "Delete" else "Remove", color = MaterialTheme.colorScheme.error)
                 } })

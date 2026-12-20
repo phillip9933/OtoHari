@@ -5,8 +5,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -24,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.otohari.core.*
 import app.otohari.playback.LibraryPlayer
 import kotlinx.coroutines.CancellationException
@@ -117,39 +120,114 @@ internal fun ColumnScope.ArtistCatalog(account: DroppedNeedle.Session, artist: C
         finally { pending = null }
     }
     val songs = remember(entries) { entries.mapNotNull { it.song } }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Key("Back", click = close)
-        Text(artist.name, color = lime, style = MaterialTheme.typography.titleLarge,
-            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        if (!changing && !confirm) Key("Refresh") { revision++ }
+    val summaryText = profile?.summary.orEmpty().ifBlank { artist.detail }
+    val bioText = profile?.biography.orEmpty()
+    val tagsText = profile?.tags.orEmpty().take(5).joinToString(" · ")
+    val fullInfo = remember(summaryText, bioText, tagsText) {
+        listOf(summaryText, bioText, tagsText).filter { it.isNotBlank() }
+    }
+    if (!television && about && fullInfo.isNotEmpty()) {
+        AlertDialog(onDismissRequest = { about = false }, title = { Text(artist.name) },
+            text = { Text(fullInfo.joinToString("\n\n"), Modifier.verticalScroll(rememberScrollState())) },
+            confirmButton = { Key("Close") { about = false } })
+    }
+    if (television) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Key("Back", click = close)
+            Text(artist.name, color = lime, style = MaterialTheme.typography.titleLarge,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            if (!changing && !confirm) Key("Refresh") { revision++ }
+        }
+    } else {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            AlbumIcon("Back", R.drawable.oh_arrow_left, raised = false, click = close)
+            Text(artist.name, Modifier.weight(1f), color = lime, fontWeight = FontWeight.Bold, fontSize = 23.sp,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (!changing && !confirm) PhoneIcon("Refresh", R.drawable.oh_refresh_cw) { revision++ }
+        }
     }
     LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = scroll, contentPadding = PaddingValues(vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(if (television) 16.dp else 10.dp)) {
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                ArtistPicture(account, artist.name, if (television) 112.dp else 82.dp, television, profile?.portrait, tile = "artist:" + artist.id)
-                Column(Modifier.weight(1f)) {
-                    val summary = profile?.summary.orEmpty().ifBlank { artist.detail }
-                    if (summary.isNotEmpty()) Text(summary, color = lime)
-                    profile?.let { info ->
-                        if (info.biography.isNotEmpty()) {
-                            Text(info.biography, maxLines = if (about) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis)
-                            Key(if (about) "Less" else "About") { about = !about }
+            if (television) {
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    ArtistPicture(account, artist.name, 112.dp, true, profile?.portrait, tile = "artist:" + artist.id)
+                    Column(Modifier.weight(1f)) {
+                        if (summaryText.isNotEmpty()) Text(summaryText, color = lime)
+                        profile?.let { info ->
+                            if (info.biography.isNotEmpty()) {
+                                Text(info.biography, maxLines = if (about) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis)
+                                Key(if (about) "Less" else "About") { about = !about }
+                            }
+                            if (info.tags.isNotEmpty()) Text(info.tags.take(5).joinToString(" · "), color = muted)
                         }
-                        if (info.tags.isNotEmpty()) Text(info.tags.take(5).joinToString(" · "), color = muted)
+                    }
+                }
+            } else {
+                Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    ArtistPicture(account, artist.name, 98.dp, false, profile?.portrait, tile = "artist:" + artist.id)
+                    if (fullInfo.isNotEmpty()) {
+                        Column(Modifier.weight(1f).clickable(onClickLabel = "About", role = Role.Button) { about = true }) {
+                            if (summaryText.isNotEmpty()) Text(summaryText, color = muted,
+                                maxLines = if (bioText.isBlank()) 2 else 1, style = MaterialTheme.typography.bodyMedium,
+                                overflow = TextOverflow.Ellipsis)
+                            if (bioText.isNotBlank() || tagsText.isNotBlank()) Text(bioText.ifBlank { tagsText },
+                                color = muted, maxLines = 3, lineHeight = 22.sp, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                 }
             }
         }
         item {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (showLibrary) artist.local?.let { pin -> Key("In library") { open(pin) } }
-                Key("Artist radio") { open(artist.radio) }
-                LovedArtistButton(account, artist, expired)
-                follow?.let { status ->
-                    if (changing) Text("Saving…")
-                    else Key(if (status.followed) "Unfollow on DN" else "Follow on DN") { confirm = true }
+            if (television) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (showLibrary) artist.local?.let { pin -> Key("In library") { open(pin) } }
+                    Key("Artist radio") { open(artist.radio) }
+                    LovedArtistButton(account, artist, expired)
+                    follow?.let { status ->
+                        if (changing) Text("Saving…")
+                        else Key(if (status.followed) "Unfollow on DN" else "Follow on DN") { confirm = true }
+                    }
                 }
+            } else {
+                val buttonPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                val localPin = if (showLibrary) artist.local else null
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically) {
+                    if (localPin != null) {
+                        PrimaryButton(onClick = { open(localPin) }, contentPadding = buttonPadding,
+                            modifier = Modifier.heightIn(min = 48.dp)) {
+                            Icon(painterResource(R.drawable.oh_library_big), null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("In library", fontWeight = FontWeight.Bold)
+                        }
+                        SecondaryButton(onClick = { open(artist.radio) }, contentPadding = buttonPadding,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            colors = ButtonDefaults.buttonColors(phoneRaised, lettering)) {
+                            Icon(painterResource(R.drawable.oh_radio), null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Artist radio")
+                        }
+                    } else {
+                        PrimaryButton(onClick = { open(artist.radio) }, contentPadding = buttonPadding,
+                            modifier = Modifier.heightIn(min = 48.dp)) {
+                            Icon(painterResource(R.drawable.oh_radio), null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Artist radio", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    follow?.let { status ->
+                        if (changing) Text("Saving…", color = muted)
+                        else SecondaryButton(onClick = { confirm = true }, contentPadding = buttonPadding,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            colors = ButtonDefaults.buttonColors(phoneRaised, lettering)) {
+                            Text(if (status.followed) "Following on DN" else "Follow on DN")
+                        }
+                    }
+                    LovedArtistButton(account, artist, expired, compact = true)
+                }
+                HorizontalDivider(Modifier.padding(top = 12.dp), color = muted.copy(alpha = .35f))
             }
             if (warning.isNotEmpty()) Text(warning, color = muted)
         }
@@ -185,25 +263,78 @@ internal fun ColumnScope.ArtistCatalog(account: DroppedNeedle.Session, artist: C
             }
         }
         if (notice.isNotEmpty()) item { Text(notice, color = muted) }
-        if (songs.size > 1) item { Key("Play library songs (" + songs.size + ")") { play(songs, 0) } }
+        if (songs.size > 1) item {
+            if (television) Key("Play library songs (" + songs.size + ")") { play(songs, 0) }
+            else SecondaryButton(onClick = { play(songs, 0) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Icon(painterResource(R.drawable.oh_play), null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Play library songs (" + songs.size + ")")
+            }
+        }
         itemsIndexed(entries) { index, entry ->
             val item = entry.sample
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                entry.group?.let { Cover(account, "", Modifier.size(if (television) 78.dp else 52.dp), tile = "group:$it") }
-                Column(Modifier.weight(1f)) {
-                    Text(item.title, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    val detail = listOf(item.artist.takeUnless { it == artist.name }.orEmpty(), item.context,
-                        if (entry.owned) "In library" else if (item.requested) "Requested" else "")
-                        .filter(String::isNotBlank).joinToString(" · ")
-                    if (detail.isNotEmpty()) Text(detail, color = muted)
+            val detail = listOf(item.artist.takeUnless { it == artist.name }.orEmpty(), item.context,
+                if (entry.owned) "In library" else if (item.requested) "Requested" else "")
+                .filter(String::isNotBlank).joinToString(" · ")
+            if (television) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    entry.group?.let { Cover(account, "", Modifier.size(78.dp), tile = "group:$it") }
+                    Column(Modifier.weight(1f)) {
+                        Text(item.title, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (detail.isNotEmpty()) Text(detail, color = muted)
+                    }
+                    when {
+                        entry.song != null -> Key("Play") { play(songs, entries.take(index).count { it.song != null }) }
+                        pending == entry -> Text("Opening…")
+                        entry.owned -> Key("Open") { pending = entry }
+                        else -> Column {
+                            SampleButton(item, player, true, expired)
+                            CatalogDetails(account, player, item, true, expired)
+                        }
+                    }
                 }
-                when {
-                    entry.song != null -> Key("Play") { play(songs, entries.take(index).count { it.song != null }) }
-                    pending == entry -> Text("Opening…")
-                    entry.owned -> Key("Open") { pending = entry }
-                    else -> Column {
-                        SampleButton(item, player, television, expired)
-                        CatalogDetails(account, player, item, television, expired)
+            } else {
+                val canOpen = entry.song != null || entry.owned || (item.kind == CatalogKind.Album && item.group != null)
+                val rowClick: () -> Unit = {
+                    when {
+                        entry.song != null -> play(songs, entries.take(index).count { it.song != null })
+                        entry.owned -> if (pending == null) pending = entry
+                        item.kind == CatalogKind.Album && item.group != null -> details = item
+                    }
+                }
+                Row(Modifier.fillMaxWidth().then(if (canOpen) Modifier.clip(RoundedCornerShape(10.dp))
+                    .clickable(role = Role.Button, onClick = rowClick) else Modifier)
+                    .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    entry.group?.let { group ->
+                        Box(Modifier.size(56.dp).clip(RoundedCornerShape(10.dp))) {
+                            Cover(account, entry.albumID.orEmpty(), Modifier.fillMaxSize(), tile = "group:$group")
+                            if (entry.owned) Icon(painterResource(R.drawable.oh_library_big), "In library",
+                                Modifier.align(Alignment.TopEnd).padding(3.dp).size(20.dp)
+                                    .background(ink, CircleShape).padding(3.dp), tint = lime)
+                        }
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(item.title, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = lettering,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (pending == entry) Text("Opening…", fontSize = 14.sp, color = lime)
+                        else if (detail.isNotEmpty()) Text(detail, fontSize = 14.sp, color = muted,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    when {
+                        entry.song != null -> Icon(painterResource(R.drawable.oh_play), "Play " + item.title,
+                            Modifier.size(18.dp), tint = lime)
+                        entry.owned -> Icon(painterResource(R.drawable.oh_chevron_right), null,
+                            Modifier.size(18.dp), tint = muted)
+                        else -> Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.width(48.dp)) {
+                                SampleButton(item, player, false, expired, headphones = true)
+                            }
+                            if (item.kind == CatalogKind.Album && item.group != null) {
+                                Icon(painterResource(R.drawable.oh_chevron_right), null,
+                                    Modifier.size(18.dp), tint = muted)
+                            }
+                        }
                     }
                 }
             }

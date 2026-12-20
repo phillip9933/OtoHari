@@ -1,15 +1,21 @@
 package app.otohari.listening
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.otohari.core.*
 import kotlinx.coroutines.CancellationException
@@ -62,36 +68,90 @@ internal fun ColumnScope.Taste(account: DroppedNeedle.Session, seeds: List<Taste
     }
     LaunchedEffect(account) { refresh() }
     BackHandler { if (!writing) close() }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Key("Back") { if (!writing) close() }
-        Text("Your taste", color = lime, modifier = Modifier.weight(1f).padding(horizontal = 14.dp), fontWeight = FontWeight.Bold)
-        Key("Refresh") { refresh() }
+    if (television) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Key("Back") { if (!writing) close() }
+            Text("Your taste", color = lime, modifier = Modifier.weight(1f).padding(horizontal = 14.dp), fontWeight = FontWeight.Bold)
+            Key("Refresh") { refresh() }
+        }
+    } else {
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AlbumIcon("Back", R.drawable.oh_arrow_left, raised = false) { if (!writing) close() }
+            Text("Your taste", Modifier.weight(1f).semantics { heading() }, color = lettering,
+                style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            PhoneIcon("Refresh", R.drawable.oh_refresh_cw) { refresh() }
+        }
     }
     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     if (notice.isNotEmpty()) Text(notice, color = lime)
     val byArtist = remember(rows) { rows.orEmpty().associateBy { it.target } }
-    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(vertical = 16.dp)) {
+    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (television) 12.dp else 10.dp),
+        contentPadding = PaddingValues(top = 12.dp, bottom = 20.dp + if (television) 0.dp else LocalDockInset.current)) {
         item {
-            Text("Choose which artists influence future Discover picks on your DroppedNeedle account.", color = muted)
+            Text("Choose which artists influence future Discover picks on your DroppedNeedle account.", color = muted,
+                style = MaterialTheme.typography.bodyMedium)
         }
-        item { Key(LocalLanguage.current.active[InterfaceLabel.AddDiscoverArtist]) { if (!busy) choices = true } }
-        item { Key(HomeShelf.Told.title) { if (!busy) choices = false } }
+        if (television) {
+            item { Key(LocalLanguage.current.active[InterfaceLabel.AddDiscoverArtist]) { if (!busy) choices = true } }
+            item { Key(HomeShelf.Told.title) { if (!busy) choices = false } }
+        } else {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PrimaryButton(onClick = { if (!busy) choices = true },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                        Icon(painterResource(R.drawable.oh_heart), null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(LocalLanguage.current.active[InterfaceLabel.AddDiscoverArtist], fontWeight = FontWeight.Bold)
+                    }
+                    Surface(onClick = { if (!busy) choices = false }, modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp), color = panel,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                        Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Icon(painterResource(R.drawable.oh_sliders_horizontal), null, Modifier.size(20.dp), tint = lime)
+                            Text(HomeShelf.Told.title, Modifier.weight(1f), color = lettering, fontWeight = FontWeight.SemiBold)
+                            Icon(painterResource(R.drawable.oh_chevron_right), null, Modifier.size(18.dp), tint = muted)
+                        }
+                    }
+                }
+            }
+        }
         item {
-            if (!busy && rows == null) Text("Artist controls unavailable. Check your connection or server version.")
+            if (!busy && rows == null) Text("Artist controls unavailable. Check your connection or server version.", color = muted)
             if (taste?.updating == true) Text("DroppedNeedle is updating your taste.", color = lime)
         }
         fun androidx.compose.foundation.lazy.LazyListScope.artists(list: List<TasteArtist>) {
             itemsIndexed(list) { _, artist ->
                 val tuning = byArtist[artist.id]
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Column(Modifier.weight(1f).focusable(television && (tuning != null || rows == null))) {
-                        Text(artist.name, fontWeight = FontWeight.Bold)
-                        val counts = artist.listeningSummary
-                        if (counts.isNotEmpty()) Text(counts, color = muted)
-                        if (tuning != null) Text(tuning.influence?.label ?: "Managed in DroppedNeedle", color = lime)
+                if (television) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(Modifier.weight(1f).focusable(tuning != null || rows == null)) {
+                            Text(artist.name, fontWeight = FontWeight.Bold)
+                            val counts = artist.listeningSummary
+                            if (counts.isNotEmpty()) Text(counts, color = muted)
+                            if (tuning != null) Text(tuning.influence?.label ?: "Managed in DroppedNeedle", color = lime)
+                        }
+                        if (rows != null && tuning == null) Key("Tune") { if (!busy) selected = artist }
                     }
-                    if (rows != null && tuning == null) Key("Tune") { if (!busy) selected = artist }
+                } else {
+                    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = panel,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(artist.name, color = lettering, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                val counts = artist.listeningSummary
+                                if (counts.isNotEmpty()) Text(counts, color = muted, style = MaterialTheme.typography.bodySmall)
+                                if (tuning != null) Text(tuning.influence?.label ?: "Managed in DroppedNeedle",
+                                    color = lime, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            }
+                            if (rows != null && tuning == null) SecondaryButton(onClick = { if (!busy) selected = artist },
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) { Text("Tune") }
+                        }
+                    }
                 }
             }
         }
@@ -102,20 +162,40 @@ internal fun ColumnScope.Taste(account: DroppedNeedle.Session, seeds: List<Taste
         fun androidx.compose.foundation.lazy.LazyListScope.changes() {
             if (!rows.isNullOrEmpty()) item { Heading("Your changes") }
             if (rows != null && "listenbrainz" !in byArtist) item {
-                Key("Exclude ListenBrainz from Discover") { if (!busy) exclude = true }
+                if (television) Key("Exclude ListenBrainz from Discover") { if (!busy) exclude = true }
+                else SecondaryButton(onClick = { if (!busy) exclude = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(12.dp)) { Text("Exclude ListenBrainz from Discover") }
             }
             itemsIndexed(rows.orEmpty().statements()) { _, statement ->
                 val row = statement.first()
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Column(Modifier.weight(1f).focusable(television && !row.individual && !row.grouped && !row.source)) {
-                        Text(if (row.grouped) row.groupLabel ?: row.name else row.name, fontWeight = FontWeight.Bold)
-                        Text(when {
-                            row.source -> "Excluded from Discover"
-                            row.grouped -> row.influence?.label + " · Group of " + statement.size
-                            else -> row.influence?.label ?: "Managed in DroppedNeedle"
-                        }, color = muted)
+                val titleText = if (row.grouped) row.groupLabel ?: row.name else row.name
+                val subtitleText = when {
+                    row.source -> "Excluded from Discover"
+                    row.grouped -> row.influence?.label + " · Group of " + statement.size
+                    else -> row.influence?.label ?: "Managed in DroppedNeedle"
+                }
+                if (television) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(Modifier.weight(1f).focusable(!row.individual && !row.grouped && !row.source)) {
+                            Text(titleText, fontWeight = FontWeight.Bold)
+                            Text(subtitleText, color = muted)
+                        }
+                        if (row.individual || row.grouped || row.source) Key("Undo") { if (!busy) undo = statement }
                     }
-                    if (row.individual || row.grouped || row.source) Key("Undo") { if (!busy) undo = statement }
+                } else {
+                    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = panel,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(titleText, color = lettering, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(subtitleText, color = muted, style = MaterialTheme.typography.bodySmall)
+                            }
+                            if (row.individual || row.grouped || row.source) SecondaryButton(onClick = { if (!busy) undo = statement },
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) { Text("Undo") }
+                        }
+                    }
                 }
             }
         }
@@ -123,8 +203,23 @@ internal fun ColumnScope.Taste(account: DroppedNeedle.Session, seeds: List<Taste
         if (!busy && taste == null) item { Text("Taste groups unavailable. Check your connection or server version.", color = muted) }
         if (taste?.groups?.isEmpty() == true) item { Text("No listening groups yet.", color = muted) }
         taste?.ordered(first)?.forEach { group ->
-            item { Heading(group.name + " · " + group.shareLabel) }
-            if (rows != null && taste?.updating == false && group.eligible(rows.orEmpty()).isNotEmpty()) item {
+            item {
+                if (television) {
+                    Heading(group.name + " · " + group.shareLabel)
+                } else {
+                    Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(group.name + " · " + group.shareLabel, Modifier.weight(1f).semantics { heading() },
+                            color = lime, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        if (rows != null && taste?.updating == false && group.eligible(rows.orEmpty()).isNotEmpty()) {
+                            SecondaryButton(onClick = { if (!busy) groupChoice = group },
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) { Text("Tune group") }
+                        }
+                    }
+                }
+            }
+            if (television && rows != null && taste?.updating == false && group.eligible(rows.orEmpty()).isNotEmpty()) item {
                 Key("Tune group") { if (!busy) groupChoice = group }
             }
             artists(group.artists)
@@ -136,25 +231,41 @@ internal fun ColumnScope.Taste(account: DroppedNeedle.Session, seeds: List<Taste
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Change this artist’s influence on your DroppedNeedle recommendations.")
                 Influence.entries.forEach { choice ->
-                    Key(choice.label) { selected = null; refresh { account.tune(artist, choice) } }
+                    if (television) Key(choice.label) { selected = null; refresh { account.tune(artist, choice) } }
+                    else SecondaryButton(onClick = { selected = null; refresh { account.tune(artist, choice) } },
+                        modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) { Text(choice.label) }
                 }
             }
-        }, confirmButton = { Key("Cancel") { selected = null } })
+        }, confirmButton = {
+            if (television) Key("Cancel") { selected = null }
+            else TextButton(onClick = { selected = null }) { Text("Cancel") }
+        })
     }
     if (exclude) AlertDialog(onDismissRequest = { exclude = false }, title = { Text("Exclude ListenBrainz?") },
         text = { Text("Future DN recommendations will ignore this source. Your listening history stays intact.") },
-        confirmButton = { Key("Exclude") { exclude = false; refresh { account.excludeListenBrainz() } } },
-        dismissButton = { Key("Cancel") { exclude = false } })
+        confirmButton = {
+            if (television) Key("Exclude") { exclude = false; refresh { account.excludeListenBrainz() } }
+            else PrimaryButton(onClick = { exclude = false; refresh { account.excludeListenBrainz() } }) { Text("Exclude") }
+        },
+        dismissButton = {
+            if (television) Key("Cancel") { exclude = false }
+            else TextButton(onClick = { exclude = false }) { Text("Cancel") }
+        })
     groupChoice?.let { group ->
         val snapshot = rows.orEmpty()
         AlertDialog(onDismissRequest = { groupChoice = null }, title = { Text("Tune " + group.name + " group") }, text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Applies to " + group.eligible(snapshot).size + " artists on your DN account. Individual choices stay in place.")
                 Influence.entries.forEach { choice ->
-                    Key(choice.label) { groupChoice = null; refresh { account.tune(group, choice, snapshot) } }
+                    if (television) Key(choice.label) { groupChoice = null; refresh { account.tune(group, choice, snapshot) } }
+                    else SecondaryButton(onClick = { groupChoice = null; refresh { account.tune(group, choice, snapshot) } },
+                        modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) { Text(choice.label) }
                 }
             }
-        }, confirmButton = { Key("Cancel") { groupChoice = null } })
+        }, confirmButton = {
+            if (television) Key("Cancel") { groupChoice = null }
+            else TextButton(onClick = { groupChoice = null }) { Text("Cancel") }
+        })
     }
     undo?.let { statement ->
         val row = statement.first()
@@ -164,7 +275,13 @@ internal fun ColumnScope.Taste(account: DroppedNeedle.Session, seeds: List<Taste
                 row.source -> "Allow ListenBrainz to influence Discover again?"
                 else -> row.name + " · " + row.influence?.label
             }) },
-            confirmButton = { Key("Undo") { undo = null; refresh { account.undoStatement(statement) } } },
-            dismissButton = { Key("Cancel") { undo = null } })
+            confirmButton = {
+                if (television) Key("Undo") { undo = null; refresh { account.undoStatement(statement) } }
+                else PrimaryButton(onClick = { undo = null; refresh { account.undoStatement(statement) } }) { Text("Undo") }
+            },
+            dismissButton = {
+                if (television) Key("Cancel") { undo = null }
+                else TextButton(onClick = { undo = null }) { Text("Cancel") }
+            })
     }
 }

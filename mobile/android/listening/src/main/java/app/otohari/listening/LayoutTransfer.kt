@@ -7,18 +7,23 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
+import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.otohari.core.*
 import java.io.ByteArrayOutputStream
@@ -66,36 +71,81 @@ internal fun LayoutTransfer(grid: PlayerGrid, television: Boolean, close: () -> 
         }
         return
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        EditorBack("Back to editing", television, close)
-        Heading("Share draft")
-        if (grid.hasDeviceAppearance) Text("Deck and tape colors and the knob-only option stay on this device when sharing a file or QR code.", color = muted)
-        Text("Includes layout settings and custom text.", color = muted)
-        if (code != null) {
-            Key("Show QR code") { showCode = true }
-            if (!television) Key("Share layout code") { share(code) }
-        } else Text("This layout is too large for one QR code.", color = muted)
-        if (!television) Key("Share layout text") { share(grid.encode()) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (television) {
+            EditorBack("Back to editing", true, close)
+            Heading("Share draft")
+        } else {
+            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                EditorBack("Back to editing", false, close)
+                Text("Share & import layout", Modifier.weight(1f).semantics { heading() }, color = lettering,
+                    style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            }
+        }
+        if (television) {
+            if (grid.hasDeviceAppearance) Text("Deck and tape colors and the knob-only option stay on this device when sharing a file or QR code.", color = muted)
+            Text("Includes layout settings and custom text.", color = muted)
+            if (code != null) Key("Show QR code") { showCode = true }
+            else Text("This layout is too large for one QR code.", color = muted)
             Heading("Import layout")
             Text("Paste a code using your phone’s TV remote keyboard.", color = muted)
+        } else {
+            Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = panel,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Heading("Share draft")
+                    if (grid.hasDeviceAppearance) Text("Deck and tape colors and the knob-only option stay on this device when sharing a file or QR code.",
+                        color = muted, style = MaterialTheme.typography.bodySmall)
+                    Text("Includes layout settings and custom text.", color = muted, style = MaterialTheme.typography.bodySmall)
+                    if (code != null) {
+                        PrimaryButton(onClick = { showCode = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                            Text("Show QR code", fontWeight = FontWeight.Bold)
+                        }
+                        SecondaryButton(onClick = { share(code) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(12.dp)) { Text("Share layout code") }
+                    } else Text("This layout is too large for one QR code.", color = muted)
+                    SecondaryButton(onClick = { share(grid.encode()) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(12.dp)) { Text("Share layout text") }
+                    LayoutFiles(grid, { input = ""; review(it) }, { error = it; parsed = null })
+                }
+            }
         }
-        else LayoutFiles(grid, { input = ""; review(it) }, { error = it; parsed = null })
         OutlinedTextField(input, {
             parsed = null
             if (it.length <= 65536 && it.toByteArray().size <= 65536) {
                 input = it
                 error = ""
             } else { error = "Use a layout up to 64 KiB."; input = "" }
-        }, label = { Text("Paste layout code or JSON") }, modifier = Modifier.fillMaxWidth(), minLines = 1, maxLines = 4)
-        if (input.isNotBlank()) Key("Review layout") { review(input) }
+        }, label = { Text("Paste layout code or JSON") }, shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth(), minLines = 1, maxLines = 4)
+        if (input.isNotBlank()) {
+            if (television) Key("Review layout") { review(input) }
+            else SecondaryButton(onClick = { review(input) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                shape = RoundedCornerShape(12.dp)) { Text("Review layout") }
+        }
         if (error.isNotBlank()) Text(error, color = warning)
         parsed?.let { layout ->
-            Text(layout.tiles.joinToString(" · ") { it.field.title })
-            if (layout.item(PlayerField.Timeline)?.timeline?.style == SeekStyle.Waveform)
-                Text("Song waveform can use extra data for streamed tracks.", color = muted)
-            layout.item(PlayerField.Text)?.let { Text(it.template, color = muted) }
-            Key("Load into draft") { load(layout) }
+            if (television) {
+                Text(layout.tiles.joinToString(" · ") { it.field.title })
+                if (layout.item(PlayerField.Timeline)?.timeline?.style == SeekStyle.Waveform)
+                    Text("Song waveform can use extra data for streamed tracks.", color = muted)
+                layout.item(PlayerField.Text)?.let { Text(it.template, color = muted) }
+                Key("Load into draft") { load(layout) }
+            } else {
+                Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = panel,
+                    border = BorderStroke(1.dp, lime.copy(alpha = .55f))) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(layout.tiles.joinToString(" · ") { it.field.title }, color = lettering, fontWeight = FontWeight.Medium)
+                        if (layout.item(PlayerField.Timeline)?.timeline?.style == SeekStyle.Waveform)
+                            Text("Song waveform can use extra data for streamed tracks.", color = muted, style = MaterialTheme.typography.bodySmall)
+                        layout.item(PlayerField.Text)?.let { Text(it.template, color = muted, style = MaterialTheme.typography.bodySmall) }
+                        PrimaryButton(onClick = { load(layout) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                            Text("Load into draft", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -115,10 +165,15 @@ private fun LayoutFiles(grid: PlayerGrid, review: (String) -> Unit, error: (Stri
             if (!saved) error("Could not save the layout.")
         }
     }
-    Key("Save draft as file") {
+    SecondaryButton(onClick = {
         try { save.launch("OtoHari-layout.json") }
         catch (_: android.content.ActivityNotFoundException) { error("No file picker available.") }
+    }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(12.dp)) {
+        Icon(painterResource(R.drawable.oh_download), null, Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("Save draft as file")
     }
+    HorizontalDivider(Modifier.padding(vertical = 4.dp), color = muted.copy(alpha = .25f))
     Heading("Import layout")
     OpenLayout("OTOHARI1:", review, error)
 }
@@ -138,10 +193,14 @@ private fun OpenLayout(prefix: String, review: (String) -> Unit, error: (String)
             else latestReview(result)
         }
     }
-    if (busy) Text("Reading layout…") else {
-        Key("Open layout file or QR image") {
+    if (busy) Text("Reading layout…", color = muted) else {
+        SecondaryButton(onClick = {
             try { select.launch(arrayOf("application/json", "text/plain", "image/png", "image/jpeg")) }
             catch (_: android.content.ActivityNotFoundException) { error("No file picker available.") }
+        }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(12.dp)) {
+            Icon(painterResource(R.drawable.oh_upload), null, Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Open layout file or QR image")
         }
     }
 }

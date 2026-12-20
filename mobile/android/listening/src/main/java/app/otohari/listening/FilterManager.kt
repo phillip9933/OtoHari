@@ -1,15 +1,21 @@
 package app.otohari.listening
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -38,29 +44,67 @@ internal fun ColumnScope.FilterManager(model: HomeModel, initial: FilteredSectio
         }
         return
     }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Key("Back", click = close)
-        Heading("Saved filters")
+    val television = LocalTelevision.current
+    if (television) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Key("Back", click = close)
+            Heading("Saved filters")
+        }
+    } else {
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AlbumIcon("Back", R.drawable.oh_arrow_left, raised = false, click = close)
+            Text("Saved filters", Modifier.weight(1f).semantics { heading() }, color = lettering,
+                style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        }
     }
-    if (!model.filtersAvailable) { Text("These sections couldn’t be read. Your saved data is unchanged."); return }
-    LazyColumn(Modifier.weight(1f), state = state, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    if (!model.filtersAvailable) { Text("These sections couldn’t be read. Your saved data is unchanged.", color = muted); return }
+    LazyColumn(Modifier.weight(1f), state = state, verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(top = 8.dp, bottom = 20.dp + if (television) 0.dp else LocalDockInset.current)) {
         item {
-            Text("Save a search or filter as a section on Home or Library. It updates as your music changes.", color = muted)
-            if (model.filters.size < 64) {
-                Heading("New section")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (kind in SectionKind.entries) Key(kind.name) { draft = FilteredSection(kind = kind) }
-                }
-            } else Text("64 sections saved. Delete one to add another.")
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Save a search or filter as a section on Home or Library. It updates as your music changes.", color = muted)
+                if (model.filters.size < 64) {
+                    Heading("New section")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (kind in SectionKind.entries) {
+                            if (television) Key(kind.name) { draft = FilteredSection(kind = kind) }
+                            else SecondaryButton(onClick = { draft = FilteredSection(kind = kind) },
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
+                                Icon(painterResource(R.drawable.oh_plus), null, Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(kind.name)
+                            }
+                        }
+                    }
+                } else Text("64 sections saved. Delete one to add another.", color = muted)
+            }
         }
         items(model.filters, key = { it.key }) { item ->
-            Column {
-                Heading(item.name)
-                val places = listOfNotNull(item.home?.let { "Home" }, item.library?.let { "Library" })
-                Text(item.kind.name + " · " + places.joinToString(" and ").ifEmpty { "Hidden" }, color = muted)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Key("Edit") { draft = item }
-                    Key("Delete") { removal = item }
+            val places = listOfNotNull(item.home?.let { "Home" }, item.library?.let { "Library" })
+            val subtitle = item.kind.name + " · " + places.joinToString(" and ").ifEmpty { "Hidden" }
+            if (television) {
+                Column {
+                    Heading(item.name)
+                    Text(subtitle, color = muted)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Key("Edit") { draft = item }
+                        Key("Delete") { removal = item }
+                    }
+                }
+            } else {
+                Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = panel,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(item.name, color = lettering, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(subtitle, color = muted, style = MaterialTheme.typography.bodySmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SecondaryButton(onClick = { draft = item }, shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) { Text("Edit") }
+                            TextButton(onClick = { removal = item }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                        }
+                    }
                 }
             }
         }
@@ -68,8 +112,16 @@ internal fun ColumnScope.FilterManager(model: HomeModel, initial: FilteredSectio
     removal?.let { item ->
         AlertDialog(onDismissRequest = { removal = null }, title = { Text("Delete “" + item.name + "”?") },
             text = { Text("This removes the section from Home and Library on this device. Your music stays in DN.") },
-            confirmButton = { Key("Delete") { failed = !model.saveFilters(model.filters - item); removal = null } },
-            dismissButton = { Key("Cancel") { removal = null } })
+            confirmButton = {
+                if (television) Key("Delete") { failed = !model.saveFilters(model.filters - item); removal = null }
+                else TextButton(onClick = { failed = !model.saveFilters(model.filters - item); removal = null }) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                if (television) Key("Cancel") { removal = null }
+                else TextButton(onClick = { removal = null }) { Text("Cancel") }
+            })
     }
 }
 
@@ -115,6 +167,7 @@ internal fun NewLayoutFilter(model: HomeModel, rows: List<FilteredSection>, home
 @Composable
 private fun ColumnScope.FilterForm(model: HomeModel, row: FilteredSection, cancel: () -> Unit,
                                    update: (FilteredSection) -> Unit, layoutDraft: Boolean = false, save: () -> Unit) {
+    val television = LocalTelevision.current
     val state = rememberLazyListState()
     var editing by remember { mutableStateOf(false) }
     if (editing) {
@@ -124,57 +177,95 @@ private fun ColumnScope.FilterForm(model: HomeModel, row: FilteredSection, cance
         }
         return
     }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Key("Cancel", click = cancel)
-        Text(row.kind.name, Modifier.weight(1f).padding(horizontal = 10.dp), color = lime)
-        if (row.valid) Key(if (layoutDraft) "Add section" else "Save section", true, save)
+    val saveLabel = if (layoutDraft) "Add section" else "Save section"
+    if (television) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Key("Cancel", click = cancel)
+            Text(row.kind.name, Modifier.weight(1f).padding(horizontal = 10.dp), color = lime)
+            if (row.valid) Key(saveLabel, true, save)
+        }
+    } else {
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AlbumIcon("Cancel", R.drawable.oh_arrow_left, raised = false, click = cancel)
+            Text(row.kind.name, Modifier.weight(1f).semantics { heading() }, color = lettering,
+                style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            if (row.valid) PrimaryButton(onClick = save, modifier = Modifier.heightIn(min = 42.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
+                Text(saveLabel, fontWeight = FontWeight.Bold)
+            }
+        }
     }
-    LazyColumn(Modifier.weight(1f), state = state, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(Modifier.weight(1f), state = state, verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(top = 8.dp, bottom = 20.dp)) {
         item {
-            OutlinedTextField(row.name, { update(row.copy(name = it)) }, label = { Text("Section name") },
-                modifier = Modifier.fillMaxWidth(), singleLine = true)
-            OutlinedTextField(row.query, { update(row.copy(query = it)) }, label = { Text("Search text (optional)") },
-                modifier = Modifier.fillMaxWidth(), singleLine = true)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(row.name, { update(row.copy(name = it)) }, label = { Text("Section name") },
+                    shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(row.query, { update(row.copy(query = it)) }, label = { Text("Search text (optional)") },
+                    shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth(), singleLine = true)
+            }
         }
         item {
             if (row.kind == SectionKind.Songs) {
-                if (row.favoritesOnly) Key("Within Favorites · Remove restriction") { update(row.copy(favoritesOnly = false)) }
-                Key("Filter and sort") { editing = true }
-                if (row.rules.count > 0) Text(row.rules.summary, color = muted)
-                val filter = row.rules.filter
-                if (filter.sort != TrackSort.Default) Text(filter.sort.label + if (filter.descending) " ↓" else " ↑")
-            } else CollectionFilters(row, update)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (row.favoritesOnly) {
+                        if (television) Key("Within Favorites · Remove restriction") { update(row.copy(favoritesOnly = false)) }
+                        else SecondaryButton(onClick = { update(row.copy(favoritesOnly = false)) }, shape = RoundedCornerShape(12.dp)) {
+                            Text("Within Favorites · Remove restriction")
+                        }
+                    }
+                    if (television) Key("Filter and sort") { editing = true }
+                    else SecondaryButton(onClick = { editing = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(12.dp)) {
+                        Icon(painterResource(R.drawable.oh_sliders_horizontal), null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Filter and sort")
+                    }
+                    if (row.rules.count > 0) Text(row.rules.summary, color = muted, style = MaterialTheme.typography.bodySmall)
+                    val filter = row.rules.filter
+                    if (filter.sort != TrackSort.Default) Text(filter.sort.label + if (filter.descending) " ↓" else " ↑", color = lime)
+                }
+            } else CollectionFilters(row, television, update)
         }
         if (layoutDraft) item { Text("Save the layout to keep this section.", color = muted) }
         else item { Heading("Show on this device") }
         if (!layoutDraft) for (home in listOf(true, false)) item {
             FilterPosition(row, home, if (home) model.layout.shelves.map { it.title } else model.library.visible.map { it.title },
-                { label, click -> Key(label, click = click) }, if (home) "Home" else "Library", update)
+                { label, click ->
+                    if (television) Key(label, click = click)
+                    else SecondaryButton(onClick = click, shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) { Text(label) }
+                }, if (home) "Home" else "Library", update)
         }
-        if (!row.valid) item { Text(if (row.name.isBlank()) "Enter a section name." else "Check your filters. Use up to 100 characters for the name and 150 for search.") }
+        if (!row.valid) item { Text(if (row.name.isBlank()) "Enter a section name." else "Check your filters. Use up to 100 characters for the name and 150 for search.", color = muted) }
     }
 }
 
 @Composable
-private fun CollectionFilters(row: FilteredSection, update: (FilteredSection) -> Unit) {
+private fun CollectionFilters(row: FilteredSection, television: Boolean, update: (FilteredSection) -> Unit) {
     val filter = row.rules.filter
     fun change(next: TrackFilter) = update(row.copy(rules = row.rules.copy(filter = next)))
+    @Composable fun choice(label: String, selected: Boolean, click: () -> Unit) {
+        if (television) Key(label, selected, click)
+        else FilterChip(selected, click, label = { Text(label) }, border = null, colors = phoneChipColors())
+    }
     val gap = Arrangement.spacedBy(6.dp)
-    Column(verticalArrangement = gap) {
-        if (row.kind == SectionKind.Artists) FlowRow(horizontalArrangement = gap) {
-            for (scope in ArtistScope.entries) Key(scope.title, row.scope == scope) { update(row.copy(scope = scope)) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (row.kind == SectionKind.Artists) FlowRow(horizontalArrangement = gap, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            for (scope in ArtistScope.entries) choice(scope.title, row.scope == scope) { update(row.copy(scope = scope)) }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Only favorites", Modifier.weight(1f))
+            Text("Only favorites", Modifier.weight(1f), color = lettering, style = MaterialTheme.typography.titleMedium)
             ListeningSwitch(filter.favorites, { change(filter.copy(favorites = it)) })
         }
         Heading("Your rating")
-        FlowRow(horizontalArrangement = gap) {
-            for (n in 0..5) Key(if (n == 0) "Any" else "$n ★", filter.rating == n) { change(filter.copy(rating = n)) }
+        FlowRow(horizontalArrangement = gap, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            for (n in 0..5) choice(if (n == 0) "Any" else "$n ★", filter.rating == n) { change(filter.copy(rating = n)) }
         }
         if (filter.rating > 0) Row(horizontalArrangement = gap) {
-            Key("At least", !filter.atMost) { change(filter.copy(atMost = false)) }
-            Key("At most", filter.atMost) { change(filter.copy(atMost = true)) }
+            choice("At least", !filter.atMost) { change(filter.copy(atMost = false)) }
+            choice("At most", filter.atMost) { change(filter.copy(atMost = true)) }
         }
         if (row.kind == SectionKind.Albums) {
             val formats = row.rules.extras.values.firstOrNull().orEmpty()
@@ -185,21 +276,22 @@ private fun CollectionFilters(row: FilteredSection, update: (FilteredSection) ->
                 update(row.copy(rules = row.rules.copy(extras = fields)))
             }
             OutlinedTextField(formats, { formats(it, exclude) }, label = { Text("Formats (optional), e.g. flac,mp3") },
-                modifier = Modifier.fillMaxWidth(), singleLine = true, isError = formats.isNotEmpty() && !Condition.Formats.valid(formats))
+                shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth(), singleLine = true,
+                isError = formats.isNotEmpty() && !Condition.Formats.valid(formats))
             if (formats.isNotBlank()) Row(horizontalArrangement = gap) {
-                Key("Include", !exclude) { formats(formats, false) }
-                Key("Exclude", exclude) { formats(formats, true) }
+                choice("Include", !exclude) { formats(formats, false) }
+                choice("Exclude", exclude) { formats(formats, true) }
             }
         }
         Heading("Sort by")
-        FlowRow(horizontalArrangement = gap) {
-            for (order in SectionOrder.entries.filter { it.supports(row.kind) }) Key(order.label, row.order == order) {
+        FlowRow(horizontalArrangement = gap, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            for (order in SectionOrder.entries.filter { it.supports(row.kind) }) choice(order.label, row.order == order) {
                 update(row.copy(order = order, rules = row.rules.copy(filter = filter.copy(descending = order != SectionOrder.Name && order != SectionOrder.Artist))))
             }
         }
         Row(horizontalArrangement = gap) {
-            Key("Ascending", !filter.descending) { change(filter.copy(descending = false)) }
-            Key("Descending", filter.descending) { change(filter.copy(descending = true)) }
+            choice("Ascending", !filter.descending) { change(filter.copy(descending = false)) }
+            choice("Descending", filter.descending) { change(filter.copy(descending = true)) }
         }
     }
 }

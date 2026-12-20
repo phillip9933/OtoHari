@@ -281,6 +281,11 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
     var searchCategory by remember(account) { mutableStateOf<Destination?>(null) }
     val fromSearch = !television && !account.offlineOnly && (tab == Destination.All || tab == searchCategory)
     val phoneSearch = fromSearch && source.searchable && source.section == null
+    val inlineCatalogEnabled = phoneSearch && !libraryOnly && detail == null &&
+        source.query.isNotBlank() && !SongLink.present(source.query) && tab.supportsInlineCatalog()
+    val inlineCatalog = rememberInlineCatalog(account, inlineCatalogEnabled, source.query, tab, signOut)
+    var inlineCatalogAlbum by remember(account) { mutableStateOf<CatalogItem?>(null) }
+    var inlineCatalogSongRequest by remember(account) { mutableStateOf<CatalogRecording?>(null) }
     val focus = LocalFocusManager.current
     var smartLimit by remember(retry) { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
@@ -509,6 +514,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
     val recorded by library.historyRevision.collectAsState()
     var smartRead by remember(account, retry) { mutableLongStateOf(recorded) }
     var rebuildAccepted by remember(account, retry) { mutableStateOf(false) }
+    var radioExclude by remember(account, source.detail?.key) { mutableStateOf<List<String>>(emptyList()) }
     LaunchedEffect(account, retry, boardRefresh) {
         if (restoredRevision == retry && boardRefresh == 0) return@LaunchedEffect
         val manual = boardRefresh > 0
@@ -569,7 +575,9 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                         ensureActive()
                         if (source == selected) smartPreview = count to sample
                     }
-                } else null)
+                } else null,
+                radioExclude = if (selected.detail?.kind == Kind.Radio) radioExclude else emptyList())
+            if (selected.detail?.kind == Kind.Radio) radioExclude = emptyList()
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             if (selected.isSmartPlaylist) smartRead = atStart
             // A rebuild can acknowledge the request before any replacement rows exist.
@@ -642,12 +650,14 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
             pinPlayback = request.copy(message = if (songs == null) InterfaceLabel.PinLoadError else InterfaceLabel.PinNoSongs)
             return@LaunchedEffect
         }
-        if (store != null) {
-            if (plan.mix != null) home.rememberMix(requireNotNull(plan.mix), songs)
-            else home.rememberBatch(plan.pin, songs)
+        if (plan.mix != null) {
+            if (store != null) home.rememberMix(requireNotNull(plan.mix), songs)
+        } else {
+            home.rememberBatch(plan.pin, songs)
         }
         pinPlayback = request.copy(songs = songs, message = null)
-        library.play(songs, 0)
+        if (plan.mix == null && plan.pin.kind == Kind.Radio) library.startStation(Station(plan.pin), songs)
+        else library.play(songs, 0)
     }
     var shuffling by remember(retry) { mutableStateOf<ShuffleRequest?>(null) }
     var observed by remember(library) { mutableLongStateOf(recorded) }
@@ -1137,6 +1147,12 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                     catalog = true
                 }
             })
+    }
+    inlineCatalogAlbum?.let { item ->
+        CatalogAlbumDialog(account, library, item, false, signOut) { inlineCatalogAlbum = null }
+    }
+    inlineCatalogSongRequest?.let { song ->
+        InlineCatalogSongRequestDialog(account, inlineCatalog, song, signOut) { inlineCatalogSongRequest = null }
     }
     if (catalog) {
         fun leave() {
@@ -2396,10 +2412,8 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                         } else HomeTicket(offer.year, { recap = offer.year }, { home.dismissYear(offer.year) })
                     }
                 }
-                if (tab == Destination.All && detail == null && source.query.isNotBlank() &&
-                    (!phoneSearch || !libraryOnly && !SongLink.present(search))) item {
-                    if (phoneSearch) TextButton(onClick = { catalog = true }) { Text(LocalLanguage.current.active[InterfaceLabel.SearchBeyond]) }
-                    else Key("Search beyond library") { catalog = true }
+                if (!phoneSearch && tab == Destination.All && detail == null && source.query.isNotBlank()) item {
+                    Key("Search beyond library") { catalog = true }
                 }
                 if (discover) {
                     item {
@@ -2555,7 +2569,13 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                                     library.startStation(Station(pin), tracks)
                                     expanded = true
                                 }
-                                Key("New radio mix") { retry++ }
+                                Key("New radio mix") {
+                                    if (tracks.isNotEmpty()) {
+                                        home.rememberBatch(pin, tracks)
+                                        radioExclude = tracks.map { it.id }
+                                    }
+                                    retry++
+                                }
                             }
                             Text("Start station keeps adding similar tracks. Play runs this batch once.", color = muted)
                         }
@@ -3038,6 +3058,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                     }
                 }
                 else if (!discover && !(phoneSearch && tab == Destination.All && source.query.isBlank()) &&
+                    !(inlineCatalogEnabled && (inlineCatalog.loading || inlineCatalog.hasResults)) &&
                     tracks.isEmpty() && playlistOrder == null && picks.isEmpty() && page.guides.isEmpty() && visible.isEmpty() && (!source.isHome || layout.recent)) item {
                     Text(when {
                         page.owned != null && page.next != null -> "Load more to check the remaining releases."
@@ -3230,6 +3251,24 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                         }
                     }
                     item { AlbumFooter(album.notes, tracks, phoneAlbum) }
+                }
+                if (inlineCatalogEnabled) {
+                    val libraryArtistIds = picks.mapNotNullTo(mutableSetOf()) { pick ->
+                        if (pick.pin.kind == Kind.Artist) pick.pin.id else null
+                    }
+                    inlineCatalogSections(
+                        account = account,
+                        player = library,
+                        state = inlineCatalog,
+                        tab = tab,
+                        display = resultDisplay,
+                        libraryArtistIds = libraryArtistIds,
+                        expired = signOut,
+                        openArtist = { artist -> initialArtist = artist; catalog = true },
+                        openAlbum = { album -> inlineCatalogAlbum = album },
+                        requestSong = { song -> inlineCatalogSongRequest = song },
+                        addRecording = { song -> tool = PlaylistTool.Recording(song) },
+                    )
                 }
             }
             }

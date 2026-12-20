@@ -1,21 +1,24 @@
 package app.otohari.listening
 
+import android.Manifest
 import android.content.ContentProvider
 import android.content.ContentValues
+import android.content.Context
+import android.content.pm.PackageManager
 import android.database.Cursor
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Binder
 import android.os.ParcelFileDescriptor
-import android.system.StructPollfd
-import android.system.Os
-import android.system.OsConstants
+import android.os.Process
 import app.otohari.core.Kind
 import app.otohari.core.QuickRow
-import kotlinx.coroutines.*
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.FileNotFoundException
+import java.io.IOException
 import java.util.concurrent.Semaphore
+import kotlinx.coroutines.*
 
 internal val QuickRow.hasCarArt get() = selection != null || homePin?.kind == Kind.Album
 
@@ -33,69 +36,102 @@ internal class CarArtwork(private val scope: CoroutineScope, private val rows: C
         }
         return bytes?.takeIf { scope.isActive && rows[id] === row }
     }
+}
 
-    fun stream(id: String, writer: ParcelFileDescriptor) = scope.launch(Dispatchers.Main) {
-        try {
-            withTimeout(10000) {
-                if (CarArtworkProvider.active !== this@CarArtwork) return@withTimeout
-                val bytes = jpeg(id) ?: return@withTimeout
-                withContext(Dispatchers.IO) {
-                    // Poll before each small write to this single-writer pipe so
-                    // abandoned readers cannot block a worker, including on API 24.
-                    val poll = arrayOf(StructPollfd().apply {
-                        fd = writer.fileDescriptor
-                        events = OsConstants.POLLOUT.toShort()
-                    })
-                    var offset = 0
-                    while (offset < bytes.size) {
-                        ensureActive()
-                        if (Os.poll(poll, 50) == 0) continue
-                        if (poll[0].revents.toInt() != OsConstants.POLLOUT ||
-                            CarArtworkProvider.active !== this@CarArtwork) break
-                        ensureActive()
-                        val n = Os.write(writer.fileDescriptor, bytes, offset, minOf(4096, bytes.size - offset))
-                        if (n <= 0) break
-                        offset += n
-                    }
-                }
-            }
-        } catch (cancel: CancellationException) { throw cancel }
-          catch (_: Exception) { /* A missing cover or closed reader ends the pipe. */ }
+/** Session-scoped Now Playing artwork for Android Auto side-by-side and system hosts. */
+internal class NowPlayingArtwork(
+    private val scope: CoroutineScope,
+    private val bitmap: suspend (String) -> Bitmap?,
+) {
+    suspend fun jpeg(handle: String): ByteArray? {
+        if (!scope.isActive) return null
+        val image = bitmap(handle) ?: return null
+        if (image.width !in 1..512 || image.height !in 1..512) return null
+        val bytes = withContext(Dispatchers.Default) {
+            val output = ByteArrayOutputStream()
+            if (image.compress(Bitmap.CompressFormat.JPEG, 88, output) && output.size() in 1..524_288)
+                output.toByteArray() else null
+        }
+        return bytes?.takeIf { scope.isActive }
     }
 }
 
-/** Read-only. A URI identifies a live browse row, never a server URL, file or library ID. */
+/** Read-only. A URI identifies a live browse row or current track handle, never a server URL, file or library ID. */
 internal class CarArtworkProvider : ContentProvider() {
     companion object {
         @Volatile var active: CarArtwork? = null
+        @Volatile var nowPlaying: NowPlayingArtwork? = null
         private val pending = Semaphore(24)
         private val handle = Regex("[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}[.][1-9][0-9]{0,18}")
+
         fun uri(app: String, id: String): Uri =
             Uri.Builder().scheme("content").authority("$app.car-art").appendPath(id).build()
+
+        fun nowPlayingUri(app: String, id: String): Uri =
+            Uri.Builder().scheme("content").authority("$app.car-art").appendPath("now").appendPath(id).build()
 
         fun resolve(app: String, uri: Uri): String? {
             if (uri.toString().length > 256) return null
             val id = uri.lastPathSegment ?: return null
             return id.takeIf { handle.matches(it) && uri == uri(app, it) }
         }
+
+        fun resolveNowPlaying(app: String, uri: Uri): String? {
+            if (uri.toString().length > 256) return null
+            val segments = uri.pathSegments
+            if (segments.size != 2 || segments[0] != "now") return null
+            val id = segments[1]
+            return id.takeIf { handle.matches(it) && uri == nowPlayingUri(app, it) }
+        }
+
+        internal fun allowedCaller(app: Context, callingPackage: String?, uid: Int): Boolean {
+            if (app.checkCallingPermission(Manifest.permission.MEDIA_CONTENT_CONTROL) == PackageManager.PERMISSION_GRANTED)
+                return true
+            if (!callingPackage.isNullOrEmpty() && app.verifiedAuto(callingPackage, uid)) return true
+            val packages = app.packageManager.getPackagesForUid(uid) ?: return false
+            return packages.any { app.verifiedAuto(it, uid) }
+        }
     }
 
     override fun onCreate() = true
     override fun getType(uri: Uri) = "image/jpeg"
+
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         val app = checkNotNull(context)
-        if (!app.verifiedAuto(callingPackage.orEmpty(), Binder.getCallingUid())) throw SecurityException()
+        if (!allowedCaller(app, callingPackage, Binder.getCallingUid())) throw SecurityException()
         if (mode != "r") throw FileNotFoundException()
-        val id = resolve(app.packageName, uri) ?: throw FileNotFoundException()
-        val catalog = active ?: throw FileNotFoundException()
+        val nowHandle = resolveNowPlaying(app.packageName, uri)
+        val rowHandle = if (nowHandle == null) resolve(app.packageName, uri) else null
+        if (nowHandle == null && rowHandle == null) throw FileNotFoundException()
         if (!pending.tryAcquire()) throw FileNotFoundException()
-        val pipe = try { ParcelFileDescriptor.createPipe() }
-            catch (e: Exception) { pending.release(); throw FileNotFoundException() }
-        catalog.stream(id, pipe[1]).invokeOnCompletion {
-            try { pipe[1].close() } catch (_: java.io.IOException) { }
-            finally { pending.release() }
+        try {
+            val bytes = runBlocking {
+                withTimeoutOrNull(10_000) {
+                    if (nowHandle != null) nowPlaying?.jpeg(nowHandle)
+                    else active?.jpeg(requireNotNull(rowHandle))
+                }
+            } ?: throw FileNotFoundException()
+            return seekableDescriptor(app, bytes)
+        } finally {
+            pending.release()
         }
-        return pipe[0]
+    }
+
+    // Car hosts decode through ImageDecoder/Glide and may seek on the file descriptor.
+    private fun seekableDescriptor(app: Context, bytes: ByteArray): ParcelFileDescriptor {
+        val temp = try {
+            File.createTempFile("car-art-", ".jpg", app.cacheDir)
+        } catch (_: IOException) {
+            throw FileNotFoundException()
+        }
+        try {
+            temp.writeBytes(bytes)
+            return ParcelFileDescriptor.open(temp, ParcelFileDescriptor.MODE_READ_ONLY)
+        } catch (_: IOException) {
+            throw FileNotFoundException()
+        } finally {
+            temp.delete()
+        }
     }
 
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?,

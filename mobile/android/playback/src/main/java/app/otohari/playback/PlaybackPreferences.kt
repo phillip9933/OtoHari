@@ -27,6 +27,7 @@ import app.otohari.core.ThemeCopy
 import app.otohari.core.ThemeShelf
 import app.otohari.core.InterfaceAppearance
 import app.otohari.core.ArtworkScope
+import app.otohari.core.CarLayout
 import app.otohari.core.TimelineOptions
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -367,6 +368,15 @@ class PlaybackPreferences internal constructor(
         compact.value = layout
     }
 
+    private val vehicle = MutableStateFlow(CarLayout())
+    val carLayout = vehicle.asStateFlow()
+
+    fun setCarLayout(layout: CarLayout) {
+        val key = owner ?: return
+        prefs.edit().putString("$key.carLayout", layout.encode()).apply()
+        vehicle.value = layout
+    }
+
     private val auto = MutableStateFlow(false)
     val autoplay = auto.asStateFlow()
     internal fun setAutoplay(enabled: Boolean) {
@@ -398,6 +408,7 @@ class PlaybackPreferences internal constructor(
         }
         opening.value = StartScreen.restore(prefs.getString("$key.startScreen", null))
         compact.value = MiniLayout.restore(prefs.getString("$key.mini", null))
+        vehicle.value = CarLayout.restore(prefs.getString("$key.carLayout", null))
         shuffle.connect(prefs, key)
         soundState.value = soundState.value.listener(prefs.getString("$key.musicPreset", null))
         val rules = runCatching { JSONObject(prefs.getString("$key.trackFades", null) ?: "{}") }.getOrNull()

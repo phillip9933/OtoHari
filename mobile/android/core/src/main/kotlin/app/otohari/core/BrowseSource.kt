@@ -201,7 +201,8 @@ data class BrowseSource(val destination: Destination, val detail: Pin? = null, v
 
     suspend fun load(session: DroppedNeedle.Session, layout: HomeLayout, cursor: String? = null, owned: OwnedReleases? = null,
                      includeDeck: Boolean = false, visibleTracks: List<Track>? = null, includeSmartPlaylists: Boolean = false,
-                     smartPreview: (suspend (Int, List<Track>) -> Unit)? = null): BrowsePage {
+                     smartPreview: (suspend (Int, List<Track>) -> Unit)? = null,
+                     radioExclude: List<String> = emptyList()): BrowsePage {
         if (serverOrder != null) require(supportsServerOrder)
         if (account != null) require(supportsAccountFilter && !rules.active)
         if (section != null) {
@@ -233,6 +234,10 @@ data class BrowseSource(val destination: Destination, val detail: Pin? = null, v
         if (detail?.kind == Kind.CustomMix) {
             val mix = layout.mixes.single { it.id == detail.id }
             return BrowsePage(TrackPage(session.buildMix(mix), null))
+        }
+        if (detail?.kind == Kind.Radio) {
+            val excluded = if (radioExclude.isNotEmpty()) radioExclude else layout.savedBatch(detail)
+            return BrowsePage(TrackPage(session.openRadio(detail, excluded), null))
         }
         if (detail != null) return BrowsePage(session.open(detail, cursor))
         return when (destination) {

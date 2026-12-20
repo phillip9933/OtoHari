@@ -16,13 +16,39 @@ import kotlinx.coroutines.sync.withLock
 
 /** Session-scoped artwork for platform controls. Never open a URI supplied by a media controller. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-internal class PlaybackArtwork(private val scope: CoroutineScope,
-    private val current: () -> String?, private val read: suspend (String) -> ByteArray?) : BitmapLoader {
-    private val base = Uri.Builder().scheme("otohari-cover").authority(UUID.randomUUID().toString()).build()
+internal class PlaybackArtwork(
+    private val scope: CoroutineScope,
+    private val authority: String?,
+    private val current: () -> String?,
+    private val read: suspend (String) -> ByteArray?,
+) : BitmapLoader {
+    private val nonce = UUID.randomUUID().toString()
+    private val fallbackBase = Uri.Builder().scheme("otohari-cover").authority(nonce).build()
+    private val handleLock = Any()
+    private var nextHandle = 0L
+    private val idToHandle = HashMap<String, String>()
+    private val handleToId = HashMap<String, String>()
     private val mutex = Mutex()
     private var cached: Pair<String, Bitmap>? = null
 
-    fun address(id: String): Uri? = if (id.isBlank()) null else base.buildUpon().appendPath(id).build()
+    fun address(id: String): Uri? {
+        if (id.isBlank()) return null
+        val auth = authority?.takeIf { it.isNotBlank() }
+        if (auth == null) return fallbackBase.buildUpon().appendPath(id).build()
+        val handle = synchronized(handleLock) {
+            idToHandle.getOrPut(id) {
+                val created = "$nonce.${++nextHandle}"
+                handleToId[created] = id
+                created
+            }
+        }
+        return Uri.Builder().scheme("content").authority(auth).appendPath("now").appendPath(handle).build()
+    }
+
+    suspend fun currentBitmapForHandle(handle: String): Bitmap? {
+        val id = synchronized(handleLock) { handleToId[handle] } ?: return null
+        return currentBitmap(id)
+    }
 
     override fun supportsMimeType(mimeType: String) = Util.isBitmapFactorySupportedMimeType(mimeType)
 

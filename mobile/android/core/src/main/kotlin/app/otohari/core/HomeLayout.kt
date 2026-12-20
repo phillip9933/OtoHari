@@ -28,7 +28,9 @@ class HomeLayout private constructor(val pins: List<Pin>, val recent: Boolean, v
 
     data class PinnedPlan internal constructor(val pin: Pin, val mix: LibraryMix?) {
         suspend fun load(session: DroppedNeedle.Session): List<Track> =
-            if (mix == null) session.open(pin).tracks else session.buildMix(mix)
+            if (mix == null && pin.kind == Kind.Radio) session.openRadio(pin, pin.lastBatch)
+            else if (mix == null) session.open(pin).tracks
+            else session.buildMix(mix)
     }
 
     fun toggle(pin: Pin) = HomeLayout(

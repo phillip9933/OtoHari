@@ -186,6 +186,7 @@ internal class PlaybackService : MediaSessionService() {
         account = session
         restoreAllowed = remember
         audio = library
+        CarArtworkProvider.nowPlaying = NowPlayingArtwork(serviceScope) { handle -> library.nowPlayingArtwork(handle) }
         generation++
         val car = if (remember) CarCatalog(this, session, library) else null
         catalog = car
@@ -199,7 +200,8 @@ internal class PlaybackService : MediaSessionService() {
             existing?.apply { player = car.transport } ?: autoSession.create(this)
         }
         addSession(requireNotNull(media))
-        if (car != null) autoChanged?.invoke()
+        // The car layout StateFlow emits immediately on attachment and on later edits.
+        car?.attachSession(requireNotNull(media)) { autoChanged?.invoke() }
         previewControls = media?.followPreviews(library, serviceScope)
         widgetControls = widgets?.followQueue(library, serviceScope)
         return library
@@ -216,6 +218,7 @@ internal class PlaybackService : MediaSessionService() {
         previewControls?.cancel()
         previewControls = null
         val hadCar = remembered
+        CarArtworkProvider.nowPlaying = null
         catalog?.close()
         catalog = null
         widgetControls?.close()
@@ -265,11 +268,18 @@ internal open class QueueTransport(private val library: LibraryPlayer) :
     override fun isCommandAvailable(command: Int): Boolean =
         super.isCommandAvailable(command) || (command == Player.COMMAND_SEEK_TO_NEXT ||
             command == Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM) && library.nextNeedsRequest
+    override fun hasNextMediaItem(): Boolean = super.hasNextMediaItem() || library.nextNeedsRequest
     override fun seekToNext() {
-        if (library.nextNeedsRequest) library.next() else super.seekToNext()
+        library.next()
     }
     override fun seekToNextMediaItem() {
-        if (library.nextNeedsRequest) library.next() else super.seekToNextMediaItem()
+        library.next()
+    }
+    override fun seekToPrevious() {
+        library.previous()
+    }
+    override fun seekToPreviousMediaItem() {
+        library.previous()
     }
     override fun pause() { library.cancelPlayRequest(); super.pause() }
     override fun stop() { library.cancelPlayRequest(); super.stop() }
@@ -279,7 +289,9 @@ internal open class QueueTransport(private val library: LibraryPlayer) :
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal open class TransportOnly(private val library: LibraryPlayer, private val television: Boolean = false) : MediaSession.Callback {
     override fun onMediaButtonEvent(session: MediaSession, controllerInfo: MediaSession.ControllerInfo, intent: Intent): Boolean {
-        if (!controllerInfo.isTrusted && controllerInfo.uid != android.os.Process.myUid()) return true
+        // Media3's MediaSessionLegacyStub constructs ControllerInfo(trusted = false) for
+        // platform ACTION_MEDIA_BUTTON broadcasts (steering wheel & Bluetooth AVRCP keys).
+        // Returning false lets Media3 dispatch standard transport keys through QueueTransport.
         if (intent.action != Intent.ACTION_MEDIA_BUTTON) return false
         val key = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_KEY_EVENT, KeyEvent::class.java) ?: return false
         if (!television && library.preview.status.value == null &&

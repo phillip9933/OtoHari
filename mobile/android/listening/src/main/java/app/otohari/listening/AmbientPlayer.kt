@@ -9,6 +9,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -28,6 +32,7 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import app.otohari.core.*
 import app.otohari.playback.LibraryPlayer
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
@@ -49,6 +54,7 @@ internal fun AmbientControls(tile: PlayerTile, change: (PlayerTile) -> Unit) {
                 change(tile.copy(crackle = tile.crackle != true))
             }
         }
+        AmbientVideoDownloads()
     }
     if (tile.field == PlayerField.Clock) {
         val current = tile.clockFace ?: ClockFace.Modern
@@ -91,6 +97,60 @@ private fun wallTime(active: Boolean, seconds: Boolean = false): Calendar {
 }
 
 @Composable
+internal fun AmbientVideoDownloads() {
+    val store = AmbientMediaStore.get(LocalContext.current)
+    val states by store.states.collectAsState()
+    Heading("Motion video downloads")
+    Text(
+        "Optional ambient loops are downloaded on demand instead of bundled with the app. Still posters always work offline.",
+        color = muted,
+        style = MaterialTheme.typography.bodySmall,
+    )
+    for (scene in AmbientScene.entries) {
+        val state = states[scene] ?: AmbientDownloadState.NotDownloaded
+        val sizeText = storageSize(scene.expectedBytes)
+        Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("${scene.title} · $sizeText", Modifier.weight(1f), color = lettering)
+                when (state) {
+                    is AmbientDownloadState.NotDownloaded -> SecondaryButton(
+                        onClick = { store.download(scene) },
+                        modifier = Modifier.semantics { contentDescription = "Download ${scene.title}" },
+                    ) { Text("Download") }
+                    is AmbientDownloadState.Downloading -> TextButton(
+                        onClick = { store.cancel(scene) },
+                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .semantics { contentDescription = "Cancel ${scene.title} download" },
+                    ) { Text("Cancel") }
+                    is AmbientDownloadState.Downloaded -> TextButton(
+                        onClick = { store.remove(scene) },
+                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .semantics { contentDescription = "Remove ${scene.title} video" },
+                    ) { Text("Remove") }
+                    is AmbientDownloadState.Failed -> SecondaryButton(
+                        onClick = { store.download(scene) },
+                        modifier = Modifier.semantics { contentDescription = "Retry ${scene.title} download" },
+                    ) { Text("Retry") }
+                }
+            }
+            when (state) {
+                is AmbientDownloadState.Downloading -> {
+                    LinearProgressIndicator(progress = { state.fraction }, modifier = Modifier.fillMaxWidth())
+                    Text(
+                        "${storageSize(state.bytes)} of $sizeText · ${(state.fraction * 100).toInt()}%",
+                        color = muted,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                is AmbientDownloadState.Downloaded -> Text("Downloaded", color = muted, style = MaterialTheme.typography.bodySmall)
+                is AmbientDownloadState.Failed -> Text(state.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                is AmbientDownloadState.NotDownloaded -> Unit
+            }
+        }
+    }
+}
+
+@Composable
 internal fun fireplaceVolume(tile: PlayerTile, library: LibraryPlayer): Float {
     if (tile.crackle != true || tile.still == true) return 0f
     val volume by library.preferences.volume.collectAsState()
@@ -100,16 +160,20 @@ internal fun fireplaceVolume(tile: PlayerTile, library: LibraryPlayer): Float {
 
 @Composable
 internal fun Fireplace(tile: PlayerTile, active: Boolean, volume: Float = 0f) {
+    val context = LocalContext.current
+    val store = remember(context) { AmbientMediaStore.get(context) }
+    val states by store.states.collectAsState()
     val month = wallTime(active).get(Calendar.MONTH) + 1
     val festive = (tile.decorations ?: Decorations.December).visible(month)
-    val movie = if (festive) R.raw.oh_winter else R.raw.oh_hearth_room
+    val scene = AmbientScene.forFireplace(festive)
     val poster = if (festive) R.drawable.oh_winter_poster else R.drawable.oh_hearth_room_poster
+    val localVideo = remember(scene, states[scene]) { store.verifiedFile(scene) }
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().background(Color(0xff170c07)), contentAlignment = Alignment.Center) {
         // Preserve the entire mantel in portrait instead of zooming in on a narrow strip of logs.
         val width = if (maxWidth < maxHeight) maxWidth else maxOf(maxWidth, maxHeight * (16f / 9))
         val frame = Modifier.requiredSize(width, width * (9f / 16))
         Image(painterResource(poster), null, frame, contentScale = ContentScale.FillBounds)
-        if (active && tile.still != true) key(movie) { FireLoop(movie, volume, frame) }
+        if (active && tile.still != true && localVideo != null) key(localVideo.absolutePath) { FireLoop(localVideo, volume, frame) }
         Box(Modifier.matchParentSize().background(Brush.verticalGradient(
             0f to Color(0x44000000), .17f to Color.Transparent, .24f to Color(0x66000000),
             .35f to Color(0x66000000), .43f to Color.Transparent, .83f to Color.Transparent, 1f to Color(0x53000000))))
@@ -118,19 +182,19 @@ internal fun Fireplace(tile: PlayerTile, active: Boolean, volume: Float = 0f) {
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
-private fun FireLoop(movie: Int, volume: Float, modifier: Modifier) {
+private fun FireLoop(file: File, volume: Float, modifier: Modifier) {
     val context = LocalContext.current
     // This player owns no media session or audio focus. Its lifetime is the visible canvas.
-    var failed by remember { mutableStateOf(false) }
+    var failed by remember(file.absolutePath) { mutableStateOf(false) }
     if (failed) return
-    val player = remember(context, movie) {
+    val player = remember(context, file.absolutePath) {
         ExoPlayer.Builder(context).build().apply {
             this.volume = 0f
             repeatMode = Player.REPEAT_MODE_ONE
             addListener(object : Player.Listener {
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) { failed = true }
             })
-            setMediaItem(MediaItem.fromUri(Uri.parse("android.resource://" + context.packageName + "/" + movie)))
+            setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
         }
     }
     DisposableEffect(player) {

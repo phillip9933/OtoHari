@@ -86,6 +86,7 @@ sealed class QuickMusic(val title: String) {
     data object Library : QuickMusic("Library")
     data object Lists : QuickMusic("Playlists")
     data object Discover : QuickMusic("Discover")
+    data object Queue : QuickMusic("Play Queue")
     // Presented by the TV host. Car browsers only receive playable folders.
     enum class Screen { Choices, Requests, Year, WeeklySettings, WeeklyPicks }
     private class Panel(title: String, val destination: Screen) : QuickMusic(title)
@@ -358,17 +359,29 @@ sealed class QuickMusic(val title: String) {
             }
         }
 
-        fun carRoots(limit: Int, downloads: Boolean, offlineOnly: Boolean = false): List<QuickRow> = folders(buildList {
-            if (offlineOnly) {
-                if (downloads) add(Files())
-                return@buildList
-            }
-            add(Library)
-            add(Lists)
-            add(Shelf(HomeShelf.Favorites))
-            if (downloads) add(Files())
-            add(Pins)
-        }.take(if (limit > 0) limit else 4))
+        fun forCarTab(tab: CarTab): QuickMusic = when (tab) {
+            CarTab.Library -> Library
+            CarTab.Playlists -> Lists
+            CarTab.Favorites -> Shelf(HomeShelf.Favorites)
+            CarTab.Downloads -> Files()
+            CarTab.Pinned -> Pins
+            CarTab.Queue -> Queue
+            CarTab.Recent -> Shelf(HomeShelf.Played)
+            CarTab.Discover -> Discover
+        }
+
+        fun carRoots(limit: Int, downloads: Boolean, offlineOnly: Boolean = false,
+                     layout: CarLayout = CarLayout()): List<QuickRow> {
+            val effective = layout.effectiveTabs(limit, downloads, sessionOffline = offlineOnly)
+            if (effective.isEmpty()) return emptyList()
+            return folders(effective.map(::forCarTab))
+        }
+
+        fun queueRows(tracks: List<Track>, currentIndex: Int, limit: Int = 50): List<QuickRow> {
+            if (tracks.isEmpty()) return emptyList()
+            val start = currentIndex.coerceIn(0, tracks.lastIndex)
+            return songs(tracks, start = start).take(limit.coerceAtLeast(1))
+        }
 
         private fun songs(tracks: List<Track>, next: Continuation? = null, station: Station? = null,
                           downloaded: Boolean = false, start: Int = 0) = (start until tracks.size).map { index ->
@@ -813,6 +826,7 @@ sealed class QuickMusic(val title: String) {
                 val more = page.next
                 if (more == null) rows else rows + QuickRow("More", folder = Later(title, more, tracks))
             }
+            is Queue -> emptyList()
             is Files -> {
                 val saved = requireNotNull(downloads)
                 if (block == null) {

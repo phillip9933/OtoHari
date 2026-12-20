@@ -5,6 +5,7 @@ import app.otohari.listening.ListeningSwitch
 import app.otohari.listening.PrimaryButton
 import app.otohari.listening.SecondaryButton
 import app.otohari.listening.phoneSegmentColors
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
@@ -41,7 +42,8 @@ internal fun UpdateScreen(
         Surface(
             modifier = Modifier.padding(16.dp).widthIn(max = 560.dp).fillMaxWidth(),
             shape = MaterialTheme.shapes.extraLarge,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         ) {
             Column {
                 Row(
@@ -119,7 +121,8 @@ private fun AvailableUpdate(
     val size = remember(context, release.sizeBytes) { Formatter.formatFileSize(context, release.sizeBytes) }
     Surface(
         shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = MaterialTheme.colorScheme.background,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Available update $version", Modifier.semantics { heading() },

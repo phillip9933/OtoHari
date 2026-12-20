@@ -67,4 +67,30 @@ class CarArtworkProviderTest {
             assertEquals(4, calls)
         } finally { scope.cancel() }
     }
+
+    @Test fun nowPlayingContentUriResolvesUpTo512pxAndRejectsMalformedPaths() = runBlocking {
+        val app = "app.otohari.phone"
+        val handle = "12345678-1234-1234-1234-123456789abc.1"
+        val uri = CarArtworkProvider.nowPlayingUri(app, handle)
+        assertEquals("content://$app.car-art/now/$handle", uri.toString())
+        assertEquals(handle, CarArtworkProvider.resolveNowPlaying(app, uri))
+        assertNull(CarArtworkProvider.resolve(app, uri))
+        assertNull(CarArtworkProvider.resolveNowPlaying("other.app", uri))
+        assertNull(CarArtworkProvider.resolveNowPlaying(app, Uri.parse("$uri?x=1")))
+        assertNull(CarArtworkProvider.resolveNowPlaying(app, Uri.parse("content://$app.car-art/now/bad")))
+
+        val scope = CoroutineScope(SupervisorJob())
+        var size = 512
+        val art = NowPlayingArtwork(scope) { requested ->
+            assertEquals(handle, requested)
+            Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        }
+        try {
+            val jpeg = art.jpeg(handle)
+            assertNotNull(jpeg)
+            assertTrue(checkNotNull(jpeg).size in 1..524_288)
+            size = 513
+            assertNull(art.jpeg(handle))
+        } finally { scope.cancel() }
+    }
 }

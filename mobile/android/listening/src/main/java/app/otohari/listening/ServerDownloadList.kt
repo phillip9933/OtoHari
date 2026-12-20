@@ -1,13 +1,17 @@
 package app.otohari.listening
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.otohari.core.*
 import java.text.DateFormat
@@ -95,7 +99,13 @@ internal fun ColumnScope.ServerDownloadList(
     }
     decision?.let { action ->
         AlertDialog(onDismissRequest = { decision = null }, title = { Text(action.label) }, text = { Text(action.effect) },
-            confirmButton = { Key(action.label) { submit(action.send) } }, dismissButton = { Key("Back") { decision = null } })
+            confirmButton = {
+                if (television) Key(action.label) { submit(action.send) }
+                else PrimaryButton(onClick = { submit(action.send) }) { Text(action.label) }
+            }, dismissButton = {
+                if (television) Key("Back") { decision = null }
+                else SecondaryButton(onClick = { decision = null }) { Text("Back") }
+            })
     }
     reviewing?.let { (row, review) ->
         ReviewMatches(account, row.title, { account.releaseReview(review) }, television, expired,
@@ -120,19 +130,32 @@ internal fun ColumnScope.ServerDownloadList(
     }
     if (!television && group == null) {
         PhoneRequestHeader(true, close, close)
+    } else if (!television) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AlbumIcon("Back", R.drawable.oh_arrow_left, raised = false, click = close)
+            Text("Album downloads", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = lettering)
+            PhoneIcon("Refresh", R.drawable.oh_refresh_cw) { revision++; notice = "" }
+        }
     } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Key("Back", click = close)
         Text(if (group == null) "DN downloads" else "Album downloads", Modifier.weight(1f), color = lime)
         Key("Refresh") { revision++; notice = "" }
     }
     if (television && group == null) Key("Review held files") { held = "" }
-    if (notice.isNotEmpty()) Text(notice, color = muted)
+    if (notice.isNotEmpty()) {
+        if (television) Text(notice, color = muted)
+        else Surface(Modifier.fillMaxWidth().padding(top = 8.dp), shape = RoundedCornerShape(12.dp), color = lime.copy(alpha = 0.14f)) {
+            Text(notice, Modifier.padding(horizontal = 14.dp, vertical = 10.dp), color = lime, style = MaterialTheme.typography.bodyMedium)
+        }
+    }
     if (failed) Text("Couldn’t refresh DN downloads. Check your connection or server version.", color = muted)
     val response = result
     if (response == null && !failed) LinearProgressIndicator(Modifier.fillMaxWidth())
     val paging = page > 1 || response?.hasMore == true
     BrowseViewport(!television && group == null, response == null && !failed && revision > 0, { revision++; notice = "" }) {
         LazyColumn(Modifier.fillMaxSize(), state = scroll,
+            verticalArrangement = Arrangement.spacedBy(if (television) 0.dp else 10.dp),
             contentPadding = PaddingValues(bottom = if (paging) 0.dp else LocalDockInset.current)) {
             if (!television && group == null) item(key = "held-files") { HeldFilesLink { held = "" } }
             if (response?.items?.isEmpty() == true) item {
@@ -140,17 +163,19 @@ internal fun ColumnScope.ServerDownloadList(
                     group != null && page == 1 -> "No DN downloads for this album."
                     page == 1 -> "No DN downloads yet."
                     else -> "No downloads on this page."
-                }, Modifier.padding(vertical = 12.dp))
+                }, Modifier.padding(vertical = 12.dp), color = muted)
             }
             response?.items?.groupBy { it.stage }?.forEach { (stage, rows) ->
                 item(key = "section:" + stage.name) {
-                    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(stage.label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = lime)
+                    Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = if (television) 10.dp else 2.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(stage.label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+                            fontWeight = if (television) FontWeight.Normal else FontWeight.Bold, color = lime)
                         Text(rows.size.toString(), color = muted)
                     }
                 }
                 if (stage == TransferStage.History && response.canHideHistory && !failed) item {
-                    Key(response.historyAction) {
+                    val hide = {
                         decision = Decision(response.historyAction + " " + response.historyScope, response.historyPrompt) {
                             val count = account.hideDownloadHistory(response)
                             notice = if (count == 1L) "1 download hidden." else "$count downloads hidden."
@@ -158,49 +183,100 @@ internal fun ColumnScope.ServerDownloadList(
                             result = null
                         }
                     }
+                    if (television) Key(response.historyAction, click = hide)
+                    else SecondaryButton(onClick = hide) { Text(response.historyAction) }
                 }
                 items(rows, key = { "task:" + it.id }) { row ->
                     val manual = searches[row.id]?.takeIf { it.belongsTo(row) }
                     val review = row.review ?: manual
                     val actions = row.actions.filterNot { it.isSearch && manual != null }
-                    RequestRow(television && !row.held && review == null && actions.isEmpty()) {
-                        Text(row.title, style = MaterialTheme.typography.titleMedium)
-                        Text(row.detail, color = muted)
-                        Text(row.status + (row.progress?.let { " · $it%" } ?: ""), color = lime)
-                        row.progress?.let { LinearProgressIndicator(progress = { it / 100f }, modifier = Modifier.fillMaxWidth()) }
-                        if (row.files.isNotEmpty()) Text(row.files, color = muted)
-                        if (row.reason.isNotEmpty()) Text(row.reason)
-                        row.retryAt?.let { Text("Retry " + DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
-                            .format(Date((it * 1000).toLong())), color = muted) }
-                        if (row.held) Key("Review held files") { held = row.id }
-                        if (review != null) Key(if (manual == null) "Review matches" else "Review manual search") {
-                            reviewing = row to review
-                        }
-                        if (actions.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            for (action in actions) {
-                                Key(action.label) {
-                                    decision = Decision(action.label, row.title + "\n" + row.detail + "\n\n" + action.effect) {
-                                        val outcome = account.changeTransfer(row, action)
-                                        notice = outcome.message
-                                        outcome.review?.let {
-                                            searches[row.id] = it
-                                            reviewing = row to it
+                    if (television) {
+                        RequestRow(television && !row.held && review == null && actions.isEmpty()) {
+                            Text(row.title, style = MaterialTheme.typography.titleMedium)
+                            Text(row.detail, color = muted)
+                            Text(row.status + (row.progress?.let { " · $it%" } ?: ""), color = lime)
+                            row.progress?.let { LinearProgressIndicator(progress = { it / 100f }, modifier = Modifier.fillMaxWidth()) }
+                            if (row.files.isNotEmpty()) Text(row.files, color = muted)
+                            if (row.reason.isNotEmpty()) Text(row.reason)
+                            row.retryAt?.let { Text("Retry " + DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+                                .format(Date((it * 1000).toLong())), color = muted) }
+                            if (row.held) Key("Review held files") { held = row.id }
+                            if (review != null) Key(if (manual == null) "Review matches" else "Review manual search") {
+                                reviewing = row to review
+                            }
+                            if (actions.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                for (action in actions) {
+                                    Key(action.label) {
+                                        decision = Decision(action.label, row.title + "\n" + row.detail + "\n\n" + action.effect) {
+                                            val outcome = account.changeTransfer(row, action)
+                                            notice = outcome.message
+                                            outcome.review?.let {
+                                                searches[row.id] = it
+                                                reviewing = row to it
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
+                        HorizontalDivider()
+                    } else {
+                        Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = panel,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(row.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = lettering)
+                                if (row.detail.isNotEmpty()) Text(row.detail, style = MaterialTheme.typography.bodyMedium, color = muted)
+                                Text(row.status + (row.progress?.let { " · $it%" } ?: ""),
+                                    Modifier.background(lime.copy(alpha = 0.14f), RoundedCornerShape(10.dp))
+                                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                                    style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium, color = lime)
+                                row.progress?.let { LinearProgressIndicator(progress = { it / 100f }, modifier = Modifier.fillMaxWidth()) }
+                                if (row.files.isNotEmpty()) Text(row.files, style = MaterialTheme.typography.bodySmall, color = muted)
+                                if (row.reason.isNotEmpty()) Text(row.reason, style = MaterialTheme.typography.bodyMedium, color = lettering)
+                                row.retryAt?.let {
+                                    Text("Retry " + DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+                                        .format(Date((it * 1000).toLong())), style = MaterialTheme.typography.bodySmall, color = muted)
+                                }
+                                if (row.held) SecondaryButton(onClick = { held = row.id }) { Text("Review held files") }
+                                if (review != null) {
+                                    PrimaryButton(onClick = { reviewing = row to review }) {
+                                        Text(if (manual == null) "Review matches" else "Review manual search")
+                                    }
+                                }
+                                if (actions.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    for (action in actions) {
+                                        SecondaryButton(onClick = {
+                                            decision = Decision(action.label, row.title + "\n" + row.detail + "\n\n" + action.effect) {
+                                                val outcome = account.changeTransfer(row, action)
+                                                notice = outcome.message
+                                                outcome.review?.let {
+                                                    searches[row.id] = it
+                                                    reviewing = row to it
+                                                }
+                                            }
+                                        }) { Text(action.label) }
+                                    }
+                                }
+                            }
+                        }
                     }
-                    HorizontalDivider()
                 }
             }
         }
     }
-    if (paging) Row(Modifier.padding(bottom = LocalDockInset.current), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (page > 1) Key("Previous") { page--; notice = "" }
-        Text("Page $page")
-        if (response?.hasMore == true) Key("Next") { page++; notice = "" }
+    if (paging) Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = LocalDockInset.current),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = if (television) Arrangement.spacedBy(10.dp) else Arrangement.SpaceBetween) {
+        if (television) {
+            if (page > 1) Key("Previous") { page--; notice = "" }
+            Text("Page $page")
+            if (response?.hasMore == true) Key("Next") { page++; notice = "" }
+        } else {
+            SecondaryButton(onClick = { page--; notice = "" }, enabled = page > 1) { Text("Previous") }
+            Text("Page $page", style = MaterialTheme.typography.labelLarge, color = muted)
+            SecondaryButton(onClick = { page++; notice = "" }, enabled = response?.hasMore == true) { Text("Next") }
+        }
     }
 }

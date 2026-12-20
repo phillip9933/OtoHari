@@ -71,10 +71,11 @@ def inspect(original, candidate, unsigned, direct_updates=False):
         return hashes[0]
 
     manifest = ET.fromstring(subprocess.check_output([analyzer, "manifest", "print", candidate]))
-    expected_version = "2.0.0-beta.12" if direct_updates else "2.0.0-private.9"
-    require(manifest.get("package") == PACKAGE and manifest.get(ANDROID + "versionCode") == "64"
+    expected_version = "2.0.0-beta.13" if direct_updates else "2.0.0-private.9"
+    expected_code = "65" if direct_updates else "64"
+    require(manifest.get("package") == PACKAGE and manifest.get(ANDROID + "versionCode") == expected_code
             and manifest.get(ANDROID + "versionName") == expected_version,
-            f"Expected native {expected_version} with direct version code 64.")
+            f"Expected native {expected_version} with direct version code {expected_code}.")
     app = manifest.find("application")
     require(app is not None and app.get(ANDROID + "debuggable", "false") == "false"
             and app.get(ANDROID + "allowBackup") == "false"
@@ -82,7 +83,7 @@ def inspect(original, candidate, unsigned, direct_updates=False):
             and app.get(ANDROID + "networkSecurityConfig") is None,
             "Check release flags, backup policy and network configuration.")
     for kind, name, exported, action in [
-        ("activity", "MainActivity", "true", "android.intent.action.MAIN"),
+        ("activity", "MainActivity", "true", "android.intent.action.SEND"),
         ("receiver", "PlayerWidget", "false", "android.appwidget.action.APPWIDGET_UPDATE"),
     ]:
         full = PACKAGE + "." + name
@@ -90,15 +91,29 @@ def inspect(original, candidate, unsigned, direct_updates=False):
         require(item is not None and item.get(ANDROID + "exported") == exported
                 and item.find(f"intent-filter/action[@{ANDROID}name='{action}']") is not None,
                 "Missing original component or changed exposure: " + full)
-        if kind == "activity":
-            require(item.find(f"intent-filter/category[@{ANDROID}name='android.intent.category.LAUNCHER']") is not None,
-                    "Original shortcut no longer launches the phone.")
+        require(item.get(ANDROID + "enabled", "true") == "true", "Disabled original component: " + full)
         code = subprocess.check_output([analyzer, "dex", "code", "--class", full, candidate], text=True)
         if direct_updates and kind == "activity":
             require(".super Lapp/otohari/phone/DirectActivity;" in code, "Missing direct updater entry point.")
             code = subprocess.check_output([analyzer, "dex", "code", "--class", "app.otohari.phone.DirectActivity",
                                             candidate], text=True)
         require(".super Lapp/otohari/phone/" + name + ";" in code, "Missing native implementation of " + full)
+    colors = ("Original", "Snow", "Ocean", "Honey", "Coral", "Iris", "Mint", "Rose")
+    launchers = [node for node in app if any(
+        intent.find(f"category[@{ANDROID}name='android.intent.category.LAUNCHER']") is not None
+        and intent.find(f"action[@{ANDROID}name='android.intent.action.MAIN']") is not None
+        for intent in node.findall("intent-filter"))]
+    require(len(launchers) == len(colors) and
+            len({node.get(ANDROID + "icon") for node in launchers}) == len(colors),
+            "Unexpected launcher entries or duplicate icons.")
+    for color in colors:
+        full = PACKAGE + ".Launcher" + color
+        entry = next((node for node in launchers if node.get(ANDROID + "name") == full), None)
+        require(entry is not None and entry.tag == "activity-alias" and entry.get(ANDROID + "icon")
+                and entry.get(ANDROID + "exported") == "true"
+                and entry.get(ANDROID + "targetActivity") == PACKAGE + ".MainActivity"
+                and entry.get(ANDROID + "enabled") == ("true" if color == "Original" else "false"),
+                "Invalid launcher alias: " + full)
     permissions = [node.get(ANDROID + "name") for node in manifest.findall("uses-permission")]
     providers = [node for node in app.findall("provider")
                  if node.get(ANDROID + "name") == "io.github.phillip9933.appupdater.UpdateFileProvider"]

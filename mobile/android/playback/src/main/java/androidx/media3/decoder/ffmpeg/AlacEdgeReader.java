@@ -45,6 +45,10 @@ public final class AlacEdgeReader {
     public void close() { source.release(); }
 
     public void read(long startUs, long endUs, long budget, AnalysisJob job, Sink sink) throws IOException {
+        read(startUs, endUs, budget, 4_000_000L, job, sink);
+    }
+
+    public void read(long startUs, long endUs, long budget, long maxFrames, AnalysisJob job, Sink sink) throws IOException {
         job.check();
         if (startUs > 0) source.seekTo(startUs, MediaExtractorCompat.SEEK_TO_PREVIOUS_SYNC);
         int index = source.getSampleTrackIndex();
@@ -64,7 +68,7 @@ public final class AlacEdgeReader {
             FfmpegAudioDecoder decoder = new FfmpegAudioDecoder(format, 3, 3, 32768, true);
             try {
                 boolean sentEnd = false;
-                long frames = 4_000_000;
+                long frames = maxFrames;
                 while (true) {
                     job.check();
                     SimpleDecoderOutputBuffer output = decoder.dequeueOutputBuffer();
