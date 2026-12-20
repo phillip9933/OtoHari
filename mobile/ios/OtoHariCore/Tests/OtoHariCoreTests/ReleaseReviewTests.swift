@@ -7,18 +7,18 @@ import FoundationNetworking
 
 private let me = #"{"id":"listener","role":"user"}"#
 private let admin = #"{"id":"admin","role":"admin"}"#
-private let release = "11111111-1111-4111-8111-111111111111"
+private let releaseGroupID = "11111111-1111-4111-8111-111111111111"
 private let recording = "22222222-2222-4222-8222-222222222222"
 private let active = """
 {"items":[{"user_id":"listener","request_kind":"track","track_title":"Track","requested_at":13,
-"musicbrainz_id":"\(recording)","track_release_group_mbid":"\(release)","status":"queued","task_state":"awaiting_review","task_id":"t"}]}
+"musicbrainz_id":"\(recording)","track_release_group_mbid":"\(releaseGroupID)","status":"queued","task_state":"awaiting_review","task_id":"t"}]}
 """
 private let tasks = """
-{"items":[{"id":"t","release_group_mbid":"\(release)","user_id":"listener","status":"queued",
+{"items":[{"id":"t","release_group_mbid":"\(releaseGroupID)","user_id":"listener","status":"queued",
 "held_for_review":false,"search_job_id":"j","candidate_index":null}],"page_size":1}
 """
 private let job = """
-{"job_id":"j","release_group_mbid":"\(release)","status":"completed","candidates":[
+{"job_id":"j","release_group_mbid":"\(releaseGroupID)","status":"completed","candidates":[
 {"candidate_index":9,"title":"Record","tier":"refused","source":"plugin:Source","format":"FLAC","size_bytes":1234,
 "note":{"text":"Large"},"refusal":["over_size_cap"],"files":[{"filename":"private/Track.flac","size":1234}]}]}
 """
@@ -33,7 +33,7 @@ final class ReleaseReviewClientTests: ClientFixture {
         let items = """
         {"page":2,"total":40,"total_pages":2,"items":[{"user_id":"listener","request_kind":"track",
         "artist_name":"Band","track_title":"Track","requested_at":13,"completed_at":16,"musicbrainz_id":"\(recording)",
-        "track_release_group_mbid":"\(release)","status":"failed"}]}
+        "track_release_group_mbid":"\(releaseGroupID)","status":"failed"}]}
         """
         let api = try fixture(providers, challenge, token, me, items, me, items, #"{"success":true}"#)
         let session = try await api.link(name: "Phone") { _ in }
@@ -43,7 +43,7 @@ final class ReleaseReviewClientTests: ClientFixture {
         let page = try await session.requestActivity(.history, page: 2, filter: filter)
         XCTAssertEqual(page.total, 40)
         let row = try XCTUnwrap(page.items.first)
-        XCTAssertEqual(row.artworkGroup, release)
+        XCTAssertEqual(row.artworkGroup, releaseGroupID)
         XCTAssertEqual(row.date?.timeIntervalSince1970, 16)
         XCTAssertEqual(row.sample?.kind, .track)
         try await session.changeRequest(XCTUnwrap(row.request), action: .retry)
@@ -57,7 +57,7 @@ final class ReleaseReviewClientTests: ClientFixture {
                               me, active, tasks, job, #"{"task_id":"started"}"#)
         let session = try await api.link(name: "TV") { _ in }
         let review = try await session.releaseReview(firstRequest(session))
-        XCTAssertTrue(calls[5].url?.query?.contains("release_group_mbid=" + release) == true)
+        XCTAssertTrue(calls[5].url?.query?.contains("release_group_mbid=" + releaseGroupID) == true)
         XCTAssertTrue(calls[6].url?.query?.contains("page=2") == true)
         let match = try XCTUnwrap(review.matches.first)
         XCTAssertEqual(match.files, ["Track.flac"])
@@ -138,10 +138,10 @@ final class ReleaseReviewClientTests: ClientFixture {
         let list = try await session.playlistApprovals()
         let card = try XCTUnwrap(list.first)
         XCTAssertEqual(card.albums.first?.songs, 2)
-        try await session.decidePlaylist(card, approved: [release])
+        try await session.decidePlaylist(card, approved: [releaseGroupID])
         XCTAssertEqual(calls.last?.url?.path, "/dn/api/v3/requests/approvals/batches/" + card.id + "/decide")
         let body = try JSONSerialization.jsonObject(with: XCTUnwrap(calls.last?.httpBody)) as? Row
-        XCTAssertEqual(body?["approve"] as? [String], [release])
+        XCTAssertEqual(body?["approve"] as? [String], [releaseGroupID])
     }
 
     func testChangedPlaylistCannotSilentlyDeclineNewOrReplacedAlbums() async throws {
@@ -149,12 +149,12 @@ final class ReleaseReviewClientTests: ClientFixture {
         let session = try await fixture(providers, challenge, token, admin, "{}", approvalCards, admin, "{}", changed)
             .link(name: "TV") { _ in }
         let list = try await session.playlistApprovals()
-        do { try await session.decidePlaylist(list[0], approved: [release]); XCTFail() } catch is RequestChanged {}
+        do { try await session.decidePlaylist(list[0], approved: [releaseGroupID]); XCTFail() } catch is RequestChanged {}
         XCTAssertTrue(calls.dropFirst(3).allSatisfy { $0.httpMethod == "GET" })
     }
 
     func testPlaylistDecisionsRequireAdminAndCompleteUniqueEntries() async throws {
-        let duplicate = approvalCards.replacingOccurrences(of: recording, with: release)
+        let duplicate = approvalCards.replacingOccurrences(of: recording, with: releaseGroupID)
         let session = try await fixture(providers, challenge, token, me, admin, "{}", duplicate).link(name: "TV") { _ in }
         do { _ = try await session.playlistApprovals(); XCTFail() } catch DNError.denied {}
         XCTAssertEqual(calls.count, 4)
@@ -181,7 +181,7 @@ final class ReleaseReviewClientTests: ClientFixture {
 extension ReleaseReviewClientTests {
     func testOrdinaryAlbumPickUsesNoOverrideAndKeepWatchingTargetsSearch() async throws {
         let album = active.replacingOccurrences(of: #""track""#, with: #""album""#)
-            .replacingOccurrences(of: recording, with: release)
+            .replacingOccurrences(of: recording, with: releaseGroupID)
         let normal = job.replacingOccurrences(of: "refused", with: "recommended")
             .replacingOccurrences(of: #"["over_size_cap"]"#, with: "[]")
             .replacingOccurrences(of: #""candidate_index":9"#, with: #""candidate_index":0"#)
@@ -210,7 +210,7 @@ private func transferPage(_ tasks: String..., size: Int = 30) -> String {
 private func transfer(_ id: String, _ status: String, _ extra: String = "", held: Bool = false) -> String {
     """
     {"id":"\(id)","status":"\(status)","user_id":"listener","download_type":"album","artist_name":"Artist",
-    "album_title":"Title","release_group_mbid":"\(release)","source":"soulseek","attempt_number":1,"retry_count":0,
+    "album_title":"Title","release_group_mbid":"\(releaseGroupID)","source":"soulseek","attempt_number":1,"retry_count":0,
     "held_for_review":\(held),"created_at":123.1,"files_completed":0,"files_total":4\(extra)}
     """
 }
@@ -292,15 +292,15 @@ extension ReleaseReviewClientTests {
         let page = transferPage(transfer("a", "failed"))
         let session = try await fixture(providers, challenge, token, me, page, "{}",
             schema.replacingOccurrences(of: "query", with: "header"), schema, me, transferPage(transfer("a", "completed")),
-            me, page.replacingOccurrences(of: release, with: recording), schema, me, page, #"{"cleared":1}"#).link(name: "TV") { _ in }
-        let view = try await session.serverDownloads(group: release)
+            me, page.replacingOccurrences(of: releaseGroupID, with: recording), schema, me, page, #"{"cleared":1}"#).link(name: "TV") { _ in }
+        let view = try await session.serverDownloads(group: releaseGroupID)
         XCTAssertEqual(view.historyAction, "Dismiss album notices")
         XCTAssertTrue(view.historyPrompt.contains("this album only"))
         for _ in 0..<2 {
             do { _ = try await session.hideDownloadHistory(view); XCTFail() } catch is AlbumDismissalUnavailable {}
         }
         do { _ = try await session.hideDownloadHistory(view); XCTFail() } catch is RequestChanged {}
-        do { _ = try await session.serverDownloads(group: release); XCTFail() } catch is RequestChanged {}
+        do { _ = try await session.serverDownloads(group: releaseGroupID); XCTFail() } catch is RequestChanged {}
         do { _ = try await session.serverDownloads(group: ""); XCTFail() } catch is RequestChanged {}
         XCTAssertTrue(calls.dropFirst(3).allSatisfy { $0.httpMethod == "GET" })
         let count = try await session.hideDownloadHistory(view)
@@ -311,16 +311,16 @@ extension ReleaseReviewClientTests {
             $0.value(forHTTPHeaderField: "Authorization") == nil && $0.value(forHTTPHeaderField: "Cache-Control") == "no-cache"
         })
         XCTAssertTrue(calls.filter { $0.url?.path.hasSuffix("/tasks") == true }.allSatisfy {
-            $0.url?.query?.contains("release_group_mbid=" + release) == true
+            $0.url?.query?.contains("release_group_mbid=" + releaseGroupID) == true
         })
         XCTAssertEqual(calls.last?.url?.path, "/dn/api/v3/downloads/clear")
-        XCTAssertEqual(calls.last?.url?.query, "release_group_mbid=" + release)
+        XCTAssertEqual(calls.last?.url?.query, "release_group_mbid=" + releaseGroupID)
     }
 
     func testCompletedScheduledAndHeldTransfersDoNotOfferDismissal() async throws {
         let page = transferPage(transfer("a", "completed"), partialTransfer, transfer("h", "failed", held: true))
         let session = try await fixture(providers, challenge, token, me, page).link(name: "TV") { _ in }
-        let view = try await session.serverDownloads(group: release)
+        let view = try await session.serverDownloads(group: releaseGroupID)
         XCTAssertFalse(view.canHideHistory)
         do { _ = try await session.hideDownloadHistory(view); XCTFail() } catch is RequestChanged {}
         XCTAssertEqual(calls.count, 5)
@@ -397,7 +397,7 @@ extension ReleaseReviewClientTests {
         XCTAssertTrue(search.belongs(to: task))
         XCTAssertTrue(calls.last?.url?.path.hasSuffix("/downloads/search/album") == true)
         let body = try JSONSerialization.jsonObject(with: XCTUnwrap(calls.last?.httpBody)) as? Row
-        XCTAssertEqual(body?["release_group_mbid"] as? String, release)
+        XCTAssertEqual(body?["release_group_mbid"] as? String, releaseGroupID)
         XCTAssertEqual(body?["year"] as? Int, 2021)
         let review = try await session.releaseReview(search)
         try await session.selectRelease(review, match: XCTUnwrap(review.matches.first), overrideSettings: true)

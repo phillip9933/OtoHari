@@ -184,7 +184,7 @@ struct TrackFilters: View {
                         .frame(maxWidth: .infinity, minHeight: 40)
                         .padding(.horizontal, 8)
                         .phoneSurface(selected ? colors.action : colors.surface, in: RoundedRectangle(cornerRadius: 10),
-                                      role: selected ? .action : .surface)
+                                      role: selected ? .action : .control)
                         .overlay(RoundedRectangle(cornerRadius: 10).stroke(selected ? colors.action : colors.line))
                 }
                 .buttonStyle(.plain)

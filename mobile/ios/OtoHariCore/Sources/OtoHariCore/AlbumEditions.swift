@@ -6,7 +6,7 @@ public struct AlbumCopy: Sendable {
     public let release: String?
 }
 
-public struct AlbumEdition: Sendable, Equatable {
+public struct AlbumEdition: Sendable, Hashable {
     public let release, description: String
     public let owned, pinned: Bool
 }

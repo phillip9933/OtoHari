@@ -286,7 +286,7 @@ private final class PhonePanMarker: UIView, UIGestureRecognizerDelegate {
         }
     }
 
-    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard enabled, let pan = gestureRecognizer as? UIPanGestureRecognizer,
               let host = hostView, window != nil else { return false }
         let localStart = pan.location(in: self)
@@ -546,7 +546,7 @@ private final class EdgeBackMarker: UIView, UIGestureRecognizerDelegate {
 
     private var isRTL: Bool { effectiveUserInterfaceLayoutDirection == .rightToLeft }
 
-    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard action != nil, let pan = gestureRecognizer as? UIPanGestureRecognizer,
               let host = hostView, bounds.width > 0 else { return false }
         let localStart = pan.location(in: self)

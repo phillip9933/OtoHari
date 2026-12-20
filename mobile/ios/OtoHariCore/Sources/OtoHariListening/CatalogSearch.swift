@@ -95,7 +95,7 @@ struct CatalogSearch: View {
                         .foregroundStyle(topSelected ? uiColors.onAction : uiColors.text)
                         .padding(.horizontal, 12).padding(.vertical, 8)
                         .phoneSurface(topSelected ? uiColors.action : uiColors.surface, in: Capsule(),
-                                      role: topSelected ? .action : .surface)
+                                      role: topSelected ? .action : .control)
                         .overlay(Capsule().stroke(topSelected ? uiColors.action : uiColors.line))
                 }.buttonStyle(.plain).accessibilityAddTraits(topSelected ? .isSelected : [])
                 ForEach(CatalogBucket.allCases, id: \.self) { bucket in
@@ -105,7 +105,7 @@ struct CatalogSearch: View {
                             .foregroundStyle(active ? uiColors.onAction : uiColors.text)
                             .padding(.horizontal, 12).padding(.vertical, 8)
                             .phoneSurface(active ? uiColors.action : uiColors.surface, in: Capsule(),
-                                          role: active ? .action : .surface)
+                                          role: active ? .action : .control)
                             .overlay(Capsule().stroke(active ? uiColors.action : uiColors.line))
                     }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
                 }

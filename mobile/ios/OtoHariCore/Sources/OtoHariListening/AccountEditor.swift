@@ -112,7 +112,7 @@ struct AccountEditor: View {
                         .foregroundStyle(active ? colors.onAction : colors.text).lineLimit(2)
                         .frame(maxWidth: .infinity, minHeight: 40).padding(.horizontal, 8)
                         .phoneSurface(active ? colors.action : colors.surface, in: RoundedRectangle(cornerRadius: 10),
-                                      role: active ? .action : .surface)
+                                      role: active ? .action : .control)
                         .overlay(RoundedRectangle(cornerRadius: 10).stroke(active ? colors.action : colors.line))
                 }
                 .buttonStyle(.plain)

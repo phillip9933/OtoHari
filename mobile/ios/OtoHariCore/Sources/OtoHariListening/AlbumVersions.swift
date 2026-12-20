@@ -167,7 +167,11 @@ struct AlbumVersions: View {
                                 defer { sending = false }
                                 do {
                                     let applied = try await session.applyAlbumEdition(chosen, useAnyway: force)
-                                    editionStatus = applied.status ?? (try? await session.albumEditionStatus(chosen.status.albumId))
+                                    if let status = applied.status {
+                                        editionStatus = status
+                                    } else {
+                                        editionStatus = try? await session.albumEditionStatus(chosen.status.albumId)
+                                    }
                                     receipt = applied.message
                                     copyAttempt += 1
                                     editionAttempt += 1

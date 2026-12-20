@@ -135,7 +135,7 @@ struct WeeklyPicks: View {
                                     .foregroundStyle(chosen ? uiColors.onAction : uiColors.text)
                                     .frame(maxWidth: .infinity, minHeight: 40).padding(.horizontal, 8)
                                     .phoneSurface(chosen ? uiColors.action : uiColors.surface, in: RoundedRectangle(cornerRadius: 10),
-                                                  role: chosen ? .action : .surface)
+                                                  role: chosen ? .action : .control)
                                     .overlay(RoundedRectangle(cornerRadius: 10).stroke(chosen ? uiColors.action : uiColors.line))
                             }
                             .buttonStyle(.plain)

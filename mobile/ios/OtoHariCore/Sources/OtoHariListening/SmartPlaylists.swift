@@ -464,7 +464,7 @@ private struct SmartEditor: View {
                         .foregroundStyle(selected ? uiColors.onAction : uiColors.text)
                         .frame(maxWidth: .infinity, minHeight: 40)
                         .phoneSurface(selected ? uiColors.action : uiColors.surface, in: RoundedRectangle(cornerRadius: 10),
-                                      role: selected ? .action : .surface)
+                                      role: selected ? .action : .control)
                         .overlay(RoundedRectangle(cornerRadius: 10).stroke(selected ? uiColors.action : uiColors.line))
                 }
                 .buttonStyle(.plain)

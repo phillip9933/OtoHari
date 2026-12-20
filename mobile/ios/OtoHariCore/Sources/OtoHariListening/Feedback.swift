@@ -86,6 +86,7 @@ private struct SongChoices: View {
         let selection = store == nil ? liked : ledger[track.id, .favorite].map { $0.value == 1 }
         let rating = store == nil ? stars : ledger[track.id, .rating]?.value
         VStack(spacing: 16) {
+            #if os(iOS)
             if compact {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 12) { heart(selection); ratingKeys(rating) }
@@ -98,6 +99,9 @@ private struct SongChoices: View {
             } else {
                 standardChoices(selection, rating: rating)
             }
+            #else
+            standardChoices(selection, rating: rating)
+            #endif
             if busy { ProgressView() }
             if failed { Text("Couldn’t save this change. Try again.").foregroundStyle(.orange) }
         }
@@ -118,6 +122,7 @@ private struct SongChoices: View {
         }
     }
 
+    #if os(iOS)
     @ViewBuilder private func heart(_ selected: Bool?) -> some View {
         if let selected {
             favoriteButton(selected)
@@ -169,6 +174,8 @@ private struct SongChoices: View {
             }
         }
     }
+
+    #endif
 
     @ViewBuilder private func standardChoices(_ selection: Bool?, rating: Int?) -> some View {
         Group {
