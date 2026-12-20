@@ -46,16 +46,19 @@ internal fun PlaybackSettings(session: DroppedNeedle.Session, library: LibraryPl
     val directoryScroll = rememberScrollState()
     var profile by remember(session) { mutableStateOf(false) }
     if (profile) {
+        PhoneEdgeBack(SettingsTopic.Profile)
         AccountProfileScreen(session, television, expired) { profile = false }
         return
     }
     var access by remember { mutableStateOf(false) }
     if (access) {
+        PhoneEdgeBack(SettingsTopic.Devices)
         AccountAccess(session, television, expired) { access = false }
         return
     }
     var listening by remember { mutableStateOf(false) }
     if (listening) {
+        PhoneEdgeBack(SettingsTopic.Listening)
         ListeningSettings(session, television, expired) { listening = false }
         return
     }
@@ -88,6 +91,11 @@ internal fun PlaybackSettings(session: DroppedNeedle.Session, library: LibraryPl
     BackHandler(detail != null || query.isNotEmpty()) {
         if (detail != null) selection = null else clearSearch()
     }
+    if (!television) PhoneEdgeBack(detail ?: query, when {
+        detail != null -> SwipeTarget.Settings(query, directoryScroll.value)
+        query.isNotEmpty() -> SwipeTarget.Settings()
+        else -> SwipeTarget.Browse
+    })
     if (!television && detail == null) {
         SettingsGesture(open = false, enabled = query.isEmpty(), perform = back)
         val pinned = PhoneTab.Settings.key in LocalInterface.current.tabs

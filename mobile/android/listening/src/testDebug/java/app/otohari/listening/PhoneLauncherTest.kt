@@ -10,6 +10,15 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [32])
 class PhoneLauncherTest {
+    @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun shortcutUsesChosenColorsWithoutSwitchingLauncherAlias() {
+        val context = RuntimeEnvironment.getApplication()
+        val image = HomeIcon.render(context, 0x112244, 0xefa4c1)
+        assertEquals(0xffefa4c1.toInt(), image.getPixel(0, 0))
+        assertTrue((110..320).any { image.getPixel(it, 216) == 0xff112244.toInt() })
+        assertTrue(LauncherColor.Original.active(context))
+    }
+
     @Test fun followsOnlyTheBasePaletteAndRemembersCustom() {
         val context = RuntimeEnvironment.getApplication()
         val ocean = app.otohari.core.DeviceTheme(app.otohari.core.ThemePreset.Ocean).phonePalette(true)

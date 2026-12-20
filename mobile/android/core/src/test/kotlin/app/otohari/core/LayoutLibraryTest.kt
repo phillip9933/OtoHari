@@ -78,6 +78,13 @@ class LayoutLibraryTest {
             assertFalse(clock.field.button)
             assertFalse(grid.needsToggle)
             assertTrue(grid.immersive)
+            val bare = grid.tiles.filterNot { it.field == PlayerField.Fireplace }.fold(grid) { scene, tile ->
+                requireNotNull(scene.removing(tile.field))
+            }
+            val restored = requireNotNull(PlayerGrid.decode(bare.encode()))
+            assertTrue(restored.immersive)
+            assertFalse(restored.needsToggle)
+            assertFalse(requireNotNull(restored.putting(backdrop.copy(padding = 4))).immersive)
             assertFalse(requireNotNull(grid.putting(backdrop.copy(h = 20))).immersive)
             assertNull(PlayerGrid.decode(grid.encode().replace("\"version\":4", "\"version\":3")))
             for (face in ClockFace.entries) {

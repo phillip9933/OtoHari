@@ -2,6 +2,18 @@ package app.otohari.listening
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.Icon as AndroidIcon
+import androidx.compose.foundation.clickable
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import kotlin.math.roundToInt
 import android.content.pm.PackageManager
 import android.os.Build
 import app.otohari.core.Palette
@@ -16,6 +28,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -168,8 +181,116 @@ internal fun PhoneAppIconSettings(palette: Palette) {
                 }
             }
         }
+        ShortcutIconEditor(selected)
     }
     Text(if (mode == IconMode.Follow) "Uses the closest color to your base theme when you leave OtoHari."
         else "The icon updates when you leave OtoHari.", color = muted, style = MaterialTheme.typography.bodySmall)
     if (PhoneLauncher.failed) Text("Couldn’t change the app icon. Try again.", color = MaterialTheme.colorScheme.error)
+}
+
+// Launcher aliases have to refer to packaged resources. A pinned shortcut can
+// use a bitmap, and targets the activity so changing aliases never breaks it.
+internal object HomeIcon {
+    const val id = "otohari.custom.home"
+
+    fun available(context: Context) = Build.VERSION.SDK_INT >= 26 &&
+        context.getSystemService(ShortcutManager::class.java)?.isRequestPinShortcutSupported == true
+
+    fun render(context: Context, logo: Int, background: Int): Bitmap {
+        val image = Bitmap.createBitmap(432, 432, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(image)
+        canvas.drawColor(background or 0xff000000.toInt())
+        val symbol = requireNotNull(context.getDrawable(R.drawable.oh_symbol)).mutate()
+        symbol.setTint(logo or 0xff000000.toInt())
+        // Center the mark in the adaptive icon safe zone.
+        symbol.setBounds(106, 147, 326, 285)
+        symbol.draw(canvas)
+        return image
+    }
+
+    enum class Result { Requested, Updated, Unavailable }
+
+    fun pin(context: Context, logo: Int, background: Int): Result {
+        if (Build.VERSION.SDK_INT < 26) return Result.Unavailable
+        val manager = context.getSystemService(ShortcutManager::class.java) ?: return Result.Unavailable
+        return try {
+            val launch = Intent(Intent.ACTION_MAIN)
+                .setClassName(context.packageName, context.packageName + ".MainActivity")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            val shortcut = ShortcutInfo.Builder(context, id).setShortLabel("OtoHari")
+                .setIcon(AndroidIcon.createWithAdaptiveBitmap(render(context, logo, background)))
+                .setIntent(launch).build()
+            when {
+                manager.pinnedShortcuts.any { it.id == id } ->
+                    if (manager.updateShortcuts(listOf(shortcut))) Result.Updated else Result.Unavailable
+                manager.requestPinShortcut(shortcut, null) -> Result.Requested
+                else -> Result.Unavailable
+            }
+        } catch (_: RuntimeException) { Result.Unavailable }
+    }
+}
+
+@Composable
+private fun ShortcutIconEditor(initial: LauncherColor) {
+    val context = LocalContext.current
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
+        stateDescription = if (expanded) "Expanded" else "Collapsed"
+    }.clickable(role = Role.Button) { expanded = !expanded }, verticalAlignment = Alignment.CenterVertically) {
+        Text("Choose your own colors", Modifier.weight(1f), color = lettering, style = MaterialTheme.typography.titleMedium)
+        Icon(painterResource(R.drawable.oh_chevron_down), null, Modifier.rotate(if (expanded) 180f else 0f))
+    }
+    if (!expanded) return
+    if (!HomeIcon.available(context)) {
+        Text("This launcher doesn’t support custom Home screen shortcuts.", color = muted)
+        return
+    }
+    val prefs = remember(context) { context.getSharedPreferences("launcher", Context.MODE_PRIVATE) }
+    var logo by rememberSaveable { mutableIntStateOf(prefs.getInt("shortcut.logo", initial.ink)) }
+    var paper by rememberSaveable { mutableIntStateOf(prefs.getInt("shortcut.paper", initial.paper)) }
+    var editingLogo by rememberSaveable { mutableStateOf(true) }
+    var result by remember { mutableStateOf<HomeIcon.Result?>(null) }
+    Text("Create a Home screen shortcut. The app icon above stays selected.", color = muted,
+        style = MaterialTheme.typography.bodySmall)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Surface(Modifier.size(76.dp), shape = RoundedCornerShape(18.dp), color = rgb(paper)) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(painterResource(R.drawable.oh_symbol), null, Modifier.width(52.dp).height(33.dp), tint = rgb(logo))
+            }
+        }
+        SingleChoiceSegmentedButtonRow(Modifier.weight(1f)) {
+            listOf("Logo", "Background").forEachIndexed { i, label ->
+                SegmentedButton(selected = editingLogo == (i == 0), onClick = { editingLogo = i == 0 },
+                    shape = SegmentedButtonDefaults.itemShape(i, 2), icon = {}, colors = phoneSegmentColors(),
+                    modifier = Modifier.weight(if (i == 0) 1f else 1.6f)) { Text(label) }
+            }
+        }
+    }
+    val color = if (editingLogo) logo else paper
+    for ((label, shift) in listOf("Red" to 16, "Green" to 8, "Blue" to 0)) {
+        val channel = (color shr shift) and 255
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, Modifier.widthIn(min = 60.dp))
+            Slider(channel.toFloat(), onValueChange = { newValue ->
+                val next = (color and (255 shl shift).inv()) or (newValue.roundToInt() shl shift)
+                if (editingLogo) logo = next else paper = next
+                result = null
+            }, valueRange = 0f..255f, modifier = Modifier.weight(1f).semantics {
+                contentDescription = label
+                stateDescription = channel.toString()
+            }, onValueChangeFinished = {
+                prefs.edit().putInt("shortcut.logo", logo).putInt("shortcut.paper", paper).apply()
+            })
+            Text(channel.toString(), Modifier.padding(start = 8.dp).widthIn(min = 34.dp))
+        }
+    }
+    SecondaryButton(onClick = { result = HomeIcon.pin(context, logo, paper) }, enabled = logo != paper) {
+        Text("Set Home screen shortcut")
+    }
+    when {
+        logo == paper -> Text("Choose different colors for the logo and background.", color = muted)
+        result == HomeIcon.Result.Updated -> Text("Shortcut updated.", color = muted)
+        result == HomeIcon.Result.Unavailable -> Text("Couldn’t set the shortcut. Try again.", color = warning)
+    }
 }

@@ -298,7 +298,7 @@ class RemoteJourneyTest {
                 var surface by remember { mutableStateOf(ArtworkSurface()) }
                 val screen: @Composable () -> Unit = {
                     val body = Modifier.fillMaxSize()
-                    Column(when {
+                    ListeningColumn(player, television, when {
                         television -> body.padding(horizontal = 42.dp, vertical = 26.dp)
                         capturePhone -> body.listeningInsets(false) { surface.immersive }
                         else -> body
@@ -2002,6 +2002,49 @@ class RemoteJourneyTest {
             press(Key.DirectionDown)
         }
         ui.onNodeWithText(title).assertIsFocused()
+    }
+
+    private fun leadingDrag(x: Float = 4f, dx: Float = 215f, dy: Float = 0f) {
+        ui.onRoot().performTouchInput {
+            swipe(center.copy(x = x), center.copy(x = x + dx, y = center.y + dy), 320)
+        }
+        ui.waitForIdle()
+    }
+
+    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
+    fun phoneEdgeBackReturnsOneSettingsLevelAndHonorsSearch() {
+        capturePhone = true
+        launchLibrary(false)
+        ui.onNodeWithContentDescription("Settings").performClick()
+        val field = ui.onNode(hasSetTextAction())
+        field.performTextReplacement("app icon")
+        ui.onNodeWithText("Themes").performScrollTo().performClick()
+        ui.onNodeWithText("App icon").assertExists()
+        leadingDrag(x = 52f)
+        leadingDrag(dx = 48f)
+        leadingDrag(dx = 60f, dy = 190f)
+        ui.onNodeWithText("App icon").assertExists()
+        leadingDrag()
+        field.assertTextContains("app icon")
+        leadingDrag()
+        field.assertTextContains("")
+        leadingDrag()
+        ui.onNode(hasText("Home") and isSelectable()).assertIsSelected()
+    }
+
+    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
+    fun phoneEdgeBackLeavesAlbumWhileInteriorDragPages() {
+        openSwipeAlbums()
+        horizontalDrag(true)
+        ui.waitUntilExactlyOneExists(hasText("Song record02"), 5000)
+        horizontalDrag(false)
+        ui.onNodeWithText("Signals").assertIsDisplayed()
+        horizontalDrag(true)
+        ui.waitUntilExactlyOneExists(hasText("Song record02"), 5000)
+        leadingDrag(x = 20f)
+        ui.onNodeWithText("Starboard").assertExists()
+        leadingDrag()
+        ui.onNodeWithText("Your Year").assertExists()
     }
 
     private fun horizontalDrag(leftward: Boolean, distance: Float = 220f) {

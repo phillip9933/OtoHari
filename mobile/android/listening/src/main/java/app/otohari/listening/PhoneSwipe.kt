@@ -1,5 +1,6 @@
 package app.otohari.listening
 
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
@@ -18,6 +19,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.round
@@ -27,7 +31,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 internal sealed interface SwipeTarget {
-    data object Settings : SwipeTarget
+    data class Settings(val query: String = "", val scroll: Int = 0) : SwipeTarget
     data object Browse : SwipeTarget
     data class Detail(val pin: Pin, val albumTurn: AlbumTurn?) : SwipeTarget
     data class Song(val step: Int) : SwipeTarget
@@ -53,6 +57,7 @@ internal class PhoneMotion {
     var slide by mutableStateOf<PhoneSlide?>(null)
     var offset by mutableFloatStateOf(0f)
     var settingsAction by mutableStateOf<SettingsAction?>(null)
+    var edgeAction by mutableStateOf<EdgeAction?>(null)
     var browse: @Composable ColumnScope.(LibraryPlayer?) -> Unit = {}
     var skipReveal = false
 
@@ -114,12 +119,52 @@ internal fun SettingsGesture(open: Boolean, enabled: Boolean, perform: () -> Uni
     }
 }
 
+internal class EdgeAction(val preview: SwipeTarget?, val enabled: () -> Boolean) {
+    var leadingDown: androidx.compose.ui.input.pointer.PointerId? = null
+}
+
+/** Bind only while a child page is visible. Changing route cancels a pending release. */
+@Composable
+internal fun PhoneEdgeBack(route: Any, preview: SwipeTarget? = null, enabled: () -> Boolean = { true }) {
+    val host = LocalPhoneMotion.current ?: return
+    // Removing a parent pointer modifier during a long press also cancels
+    // the child's range selection. Keep the owner stable until the route changes.
+    val eligible by rememberUpdatedState(enabled)
+    DisposableEffect(host, route, preview) {
+        val action = EdgeAction(preview) { eligible() }
+        host.edgeAction = action
+        onDispose { if (host.edgeAction === action) host.edgeAction = null }
+    }
+}
+
+/** Receive touches in the gutter outside the usual phone padding. System Back
+ * remains enabled and both paths invoke the innermost registered BackHandler. */
+@Composable
+internal fun ListeningColumn(player: LibraryPlayer?, television: Boolean, modifier: Modifier,
+                             content: @Composable ColumnScope.() -> Unit) {
+    if (television || player == null) {
+        Column(modifier, content = content)
+        return
+    }
+    val host = remember(player) { PhoneMotion() }
+    val style by player.preferences.interfaceAppearance.collectAsState()
+    CompositionLocalProvider(LocalPhoneMotion provides host, LocalInterface provides style) {
+        val action = host.edgeAction
+        val dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+        val edge = if (action == null || dispatcher == null) Modifier else Modifier.dragPage(action,
+            target = { action.preview },
+            accepts = { action === host.edgeAction && action.enabled() && dispatcher.hasEnabledCallbacks() },
+            move = { dispatcher.onBackPressed() }, host = host)
+        Column(edge.then(modifier), content = content)
+    }
+}
+
 @Composable
 internal fun PhoneSwipeHost(account: DroppedNeedle.Session, library: LibraryPlayer, content: @Composable () -> Unit) {
-    val host = remember(account, library) { PhoneMotion() }
+    val host = LocalPhoneMotion.current ?: remember(account, library) { PhoneMotion() }
     val action = host.settingsAction
     val settings = if (action == null) Modifier else Modifier.dragPage(action,
-        target = { if (action.open) SwipeTarget.Settings else SwipeTarget.Browse },
+        target = { if (action.open) SwipeTarget.Settings() else SwipeTarget.Browse },
         accepts = { action === host.settingsAction && it == (if (action.open) 1 else -1) },
         move = { action.perform() }, host = host)
     CompositionLocalProvider(LocalPhoneMotion provides host) {
@@ -160,7 +205,7 @@ internal fun PhoneSwipeHost(account: DroppedNeedle.Session, library: LibraryPlay
 @Composable
 internal fun Modifier.dragPage(
     id: Any, vertical: Boolean = false, region: DragRegion? = null,
-    target: (Int) -> SwipeTarget, accepts: (Int) -> Boolean, move: (Int) -> Unit,
+    target: (Int) -> SwipeTarget?, accepts: (Int) -> Boolean, move: (Int) -> Unit,
     host: PhoneMotion? = LocalPhoneMotion.current
 ): Modifier {
     if (host == null) return this
@@ -175,13 +220,21 @@ internal fun Modifier.dragPage(
         region.size = it.size
     }.clipToBounds()
 
-    val owner = remember(host, id, duration, region) { Any() }
+    val backStep = if (LocalLayoutDirection.current == LayoutDirection.Rtl) 1 else -1
+    val owner = remember(host, id, duration, region, backStep) { Any() }
     DisposableEffect(owner) {
         onDispose { if (host.slide?.owner === owner) host.reset() }
     }
     val gesture = surface.pointerInput(owner) {
         awaitEachGesture {
+            // Register the leading pointer before the first move. Sliders,
+            // scrolling lists and mini-player gestures keep first refusal.
             val down = awaitFirstDown(requireUnconsumed = false)
+            if (id is EdgeAction) {
+                val distance = if (backStep == 1) size.width - down.position.x else down.position.x
+                id.leadingDown = down.id.takeIf { distance <= 24.dp.toPx() && id.enabled() }
+                if (id.leadingDown == null) return@awaitEachGesture
+            }
             if (host.slide != null) return@awaitEachGesture
             val span = when {
                 vertical -> host.viewport.height
@@ -209,7 +262,10 @@ internal fun Modifier.dragPage(
                         if (abs(along) < abs(across) * (if (vertical) 1.5f else 1.2f)) break
                         val step = if (along < 0) 1 else -1
                         if (!valid(step)) break
-                        active = PhoneSlide(owner, if (duration > 0) preview(step) else null, step, vertical, region)
+                        if (id is EdgeAction && (step != backStep || abs(along) < abs(across) * 1.4f)) break
+                        val destination = preview(step)
+                        if (destination is SwipeTarget.Detail && step == backStep && host.edgeAction?.leadingDown == down.id) break
+                        active = PhoneSlide(owner, if (duration > 0) destination else null, step, vertical, region)
                         host.slide = active
                     }
                     touch.consume()
@@ -218,8 +274,12 @@ internal fun Modifier.dragPage(
                         val distance = along / density
                         val cross = across / density
                         val velocity = distance * 1000 / (touch.uptimeMillis - down.uptimeMillis).coerceAtLeast(1)
-                        commit = if (id is PlayerPane) id.swipe(cross, distance) != null && distance * active.step < 0
-                            else SwipePage.swipe(distance, cross, velocity) == active.step
+                        commit = when (id) {
+                            is PlayerPane -> id.swipe(cross, distance) != null && distance * active.step < 0
+                            is EdgeAction -> -distance * backStep >= 32f && abs(distance) >= abs(cross) * 1.4f &&
+                                (-along * backStep >= span * .35f || -velocity * backStep >= 500f)
+                            else -> SwipePage.swipe(distance, cross, velocity) == active.step
+                        }
                         break
                     }
                 }

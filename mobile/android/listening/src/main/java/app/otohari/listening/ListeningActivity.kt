@@ -26,6 +26,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.edit
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.session.MediaSession
 import app.otohari.core.*
 import app.otohari.playback.LibraryPlayer
@@ -194,9 +197,20 @@ abstract class ListeningActivity(private val television: Boolean) : ComponentAct
                     account?.let { host?.connect(it, remembered) ?: LibraryPlayer(context, it, remembered) }
                 }
                 var surface by remember(current) { mutableStateOf(ArtworkSurface()) }
+                if (surface.fullscreenFireplace) DisposableEffect(window) {
+                    val controller = WindowCompat.getInsetsController(window, window.decorView)
+                    val previous = controller.systemBarsBehavior
+                    val bars = WindowInsetsCompat.Type.systemBars()
+                    controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    controller.hide(bars)
+                    onDispose {
+                        controller.show(bars)
+                        controller.systemBarsBehavior = previous
+                    }
+                }
                 ListeningTheme(current, surface, foreground, television) {
-                    Column(Modifier.fillMaxSize().onPreviewKeyEvent { audio?.mediaKey(it.nativeKeyEvent) == true }
-                        .safeDrawingPadding().imePadding()
+                    ListeningColumn(current, television, Modifier.fillMaxSize().onPreviewKeyEvent { audio?.mediaKey(it.nativeKeyEvent) == true }
+                        .then(if (surface.fullscreenFireplace) Modifier else Modifier.safeDrawingPadding().imePadding())
                         .listeningInsets(television) { surface.immersive }) {
                         if (notice.isNotEmpty()) AlertDialog(onDismissRequest = { notice = "" },
                             text = { Text(notice) }, confirmButton = { Key("OK") { notice = "" } })

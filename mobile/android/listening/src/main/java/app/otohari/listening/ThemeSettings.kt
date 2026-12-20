@@ -3,6 +3,10 @@ package app.otohari.listening
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.layout.ContentScale
@@ -239,7 +243,6 @@ internal fun ThemeSettings(session: DroppedNeedle.Session, prefs: PlaybackPrefer
     var importing by remember(session) { mutableStateOf(false) }
     var notice by remember(session) { mutableStateOf("") }
     val scope by prefs.artworkScope.collectAsState()
-    val shape = RoundedCornerShape(12.dp)
     if (!standalone) {
         Text("For this listener on this device. Import copies supported profile colors once.", color = muted)
         Text("Album artwork background")
@@ -263,7 +266,7 @@ internal fun ThemeSettings(session: DroppedNeedle.Session, prefs: PlaybackPrefer
             PhoneChoice("Base theme", choices, selectedTheme, { option ->
                 copies.firstOrNull { it.theme == option }?.let { "Saved · " + it.name }
                     ?: if (option.custom == null) option.title else "Custom · " + option.title
-            }) {
+            }, preview = { ThemeSwatch(it.phonePalette(dark)) }) {
                 importing = false
                 notice = ""
                 prefs.selectTheme(it)
@@ -280,13 +283,10 @@ internal fun ThemeSettings(session: DroppedNeedle.Session, prefs: PlaybackPrefer
     val importLabel = if (importing) "Cancel import" else "Import from DN profile"
     if (standalone) {
         PhoneAppIconSettings(selectedTheme.phonePalette(dark))
-        Column(Modifier.fillMaxWidth().phonePanel(panel, shape).padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Album artwork background", fontWeight = FontWeight.SemiBold)
-            PhoneChoice("Album artwork background", ArtworkScope.entries, scope, { it.label }, prefs::setArtworkScope)
-            if (scope != ArtworkScope.Off) Text("Your theme also applies when artwork is unavailable.",
-                color = muted, style = MaterialTheme.typography.bodySmall)
-        }
+        Text("Album artwork background", Modifier.semantics { heading() }, color = lettering, fontWeight = FontWeight.SemiBold)
+        PhoneChoice("Album artwork background", ArtworkScope.entries, scope, { it.label }, prefs::setArtworkScope)
+        if (scope != ArtworkScope.Off) Text("Your theme also applies when artwork is unavailable.",
+            color = muted, style = MaterialTheme.typography.bodySmall)
         ThemeAction(importLabel, R.drawable.oh_download, ::toggleImport)
     } else {
         Key("Edit or share theme", click = ::editTheme)
@@ -307,6 +307,21 @@ internal fun ThemeSettings(session: DroppedNeedle.Session, prefs: PlaybackPrefer
         catch (_: SessionExpired) { expired() }
         catch (_: Exception) { notice = "Couldn’t load your theme. Check the server and try again." }
         importing = false
+    }
+}
+
+@Composable
+private fun ThemeSwatch(colors: Palette) {
+    val shape = RoundedCornerShape(6.dp)
+    Column(Modifier.size(24.dp).testTag("Theme swatch").clip(shape).border(1.dp, muted.copy(alpha = .4f), shape)) {
+        Row {
+            Spacer(Modifier.size(12.dp).background(rgb(colors.canvas)))
+            Spacer(Modifier.size(12.dp).background(rgb(colors.raised)))
+        }
+        Row {
+            Spacer(Modifier.size(12.dp).background(rgb(colors.text)))
+            Spacer(Modifier.size(12.dp).background(rgb(colors.action)))
+        }
     }
 }
 

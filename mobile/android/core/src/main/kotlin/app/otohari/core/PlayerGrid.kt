@@ -206,9 +206,8 @@ class PlayerGrid private constructor(val tiles: List<PlayerTile>) {
     private val hasToggle = displayTiles.any { it.field == PlayerField.Toggle }
     val splitTransport get() = !hasToggle &&
         item(PlayerField.Play) != null && item(PlayerField.Pause) != null
-    val immersive get() = item(PlayerField.Fireplace)?.let { it.w == 30 && it.h == 40 && it.padding == 0 } == true &&
-        item(PlayerField.Close) != null && item(PlayerField.More) != null
-    val needsToggle get() = !hasToggle && !splitTransport
+    val immersive get() = item(PlayerField.Fireplace)?.let { it.w == 30 && it.h == 40 && it.padding == 0 } == true
+    val needsToggle get() = !immersive && !hasToggle && !splitTransport
     val usesWaveform get() = tiles.any { it.field.progress && it.rotary != true && it.timeline.style == SeekStyle.Waveform }
     fun item(field: PlayerField) = tiles.firstOrNull { it.field == field }
     fun accepts(tile: PlayerTile) = tile.valid && tiles.none {

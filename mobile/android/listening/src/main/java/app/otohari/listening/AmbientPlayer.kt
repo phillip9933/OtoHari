@@ -169,8 +169,8 @@ internal fun Fireplace(tile: PlayerTile, active: Boolean, volume: Float = 0f) {
     val poster = if (festive) R.drawable.oh_winter_poster else R.drawable.oh_hearth_room_poster
     val localVideo = remember(scene, states[scene]) { store.verifiedFile(scene) }
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().background(Color(0xff170c07)), contentAlignment = Alignment.Center) {
-        // Preserve the entire mantel in portrait instead of zooming in on a narrow strip of logs.
-        val width = if (maxWidth < maxHeight) maxWidth else maxOf(maxWidth, maxHeight * (16f / 9))
+        // Center crop the poster and video identically, including on tall screens.
+        val width = maxOf(maxWidth, maxHeight * (16f / 9))
         val frame = Modifier.requiredSize(width, width * (9f / 16))
         Image(painterResource(poster), null, frame, contentScale = ContentScale.FillBounds)
         if (active && tile.still != true && localVideo != null) key(localVideo.absolutePath) { FireLoop(localVideo, volume, frame) }

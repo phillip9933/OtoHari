@@ -705,10 +705,11 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
     SideEffect {
         val visible = expanded && !playerQueue && !settings && gridTarget == null
         val finish = if (visible) custom?.item(PlayerField.Artwork)?.playerFinish else null
+        val playerVisible = visible && current != null && !artwork && !words && !timerOpen && !suggestions && radioTrack == null
         onSurface(ArtworkSurface(current?.artworkId.orEmpty(), visible,
             !settings && (playerQueue || !expanded && (source.isQueue || quickQueue)), finish ?: PlayerFinish.Theme,
-            visible && current != null && (custom?.immersive == true || !television && custom == null) &&
-                !artwork && !words && !timerOpen && !suggestions && radioTrack == null))
+            playerVisible && (custom?.immersive == true || !television && custom == null),
+            fullscreenFireplace = playerVisible && custom?.immersive == true && !television))
     }
     var localFilter by remember(localOnly) { mutableStateOf<FeedbackField?>(null) }
     val phoneOffline = localOnly && !television
@@ -1497,6 +1498,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
         return
     }
     if (historyOpen) {
+        PhoneEdgeBack(SettingsTopic.Discover)
         HistoryScreen(account, television, foreground, signOut) { changed ->
             historyOpen = false
             if (changed) {
@@ -1527,7 +1529,8 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
         }
         return
     }
-    BackHandler(quickQueue || expanded || words || tab != Destination.Home || detail != null) {
+    val inSection = source.section != null || source.returnHome
+    BackHandler(quickQueue || expanded || words || tab != Destination.Home || detail != null || inSection) {
         when {
             words -> words = false
             playerQueue -> playerPane(if (current == null) PlayerPane.Mini else PlayerPane.Playing)
@@ -2072,6 +2075,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
     val floatingDock = !television && LocalInterface.current.floating
     // The recap belongs to the phone's browse stack, below playback and settings.
     if (!television) recap?.let { year ->
+        PhoneEdgeBack(year)
         BrowseDock(floatingDock, controls = {
             if (current != null) MiniPlayer(account, library, current, playing, foreground, touch = true,
                 expand = { expanded = true }, queue = { quickQueue = true }, restoreShortcut = false, restored = {})
@@ -2085,6 +2089,13 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
         return
     }
     if (!television) {
+        val childPage = detail != null || inSection || selectedBoard?.block != null || fileSearch != null ||
+            (!phoneSearch && (tab in Destination.library || tab == Destination.Added || tab == Destination.Downloads))
+        if (childPage && !requests) {
+            PhoneEdgeBack(Triple(source, selectedBoard?.block, selectedBoard?.selected)) {
+                categoryPanel == null && inline?.rows == null && !playlistEdits.editing
+            }
+        }
         BrowseGesture(account, source, requests, picks, if (downloadedHome) null else home, blocked = !requests &&
             (sequence != null || selectedBoard?.selected != null || categoryPanel != null)) { settings = true }
     }

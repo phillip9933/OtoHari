@@ -12,6 +12,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.dismiss
+import androidx.compose.ui.semantics.semantics
 import app.otohari.core.*
 import app.otohari.playback.LibraryPlayer
 import app.otohari.playback.RadioStatus
@@ -35,6 +37,7 @@ internal fun GridPlayer(grid: PlayerGrid, account: DroppedNeedle.Session, librar
     val focus = remember { FocusRequester() }
     val target = remember(grid) { DeckTarget(focus) }
     val nextEnabled = television || canSkipForward(library)
+    val immersive = grid.immersive
     val fallback = grid.needsToggle && !target.attached
     val art = grid.item(PlayerField.Artwork)?.artwork
     val hearth = grid.item(PlayerField.Fireplace) != null
@@ -72,14 +75,17 @@ internal fun GridPlayer(grid: PlayerGrid, account: DroppedNeedle.Session, librar
         TransportKey(label, icon, Modifier.focusRequester(focus), primary = true, glyph = glyph,
             outline = grid.displayTiles.firstOrNull { it.field == PlayerField.Toggle }?.playIcon == true, click = library::toggle)
     }
-    if (television && active) LaunchedEffect(grid, fallback) {
+    if (television && active && (!immersive || grid.splitTransport || grid.displayTiles.any { it.field == PlayerField.Toggle })) LaunchedEffect(grid, fallback) {
         withFrameNanos { }
         focus.requestFocus()
     }
-    Column(Modifier.fillMaxSize().playerSwipe(PlayerPane.Playing, !television) {
+    val swipe = Modifier.fillMaxSize().playerSwipe(PlayerPane.Playing, !television) {
         if (it == PlayerPane.Mini) close() else showQueue()
-    }) {
-        PlayerCanvas(grid, Modifier.weight(1f).fillMaxWidth()) { tile ->
+    }
+    Column(if (immersive && !television) swipe.semantics {
+        dismiss(language[InterfaceLabel.ClosePlayer]) { close(); true }
+    } else swipe) {
+        PlayerCanvas(grid, Modifier.weight(1f).fillMaxWidth(), protectCutout = immersive && !television) { tile ->
             val key = tile.keyStyle(art)?.let { DeckKey(it, tile.buttonFinish, tile) }
             val phoneButton = tile.takeIf { !television && key == null && it.hasPhoneFace }
             CompositionLocalProvider(LocalDeckKey provides key, LocalPhoneGridButton provides phoneButton) {
@@ -174,7 +180,7 @@ internal fun GridPlayer(grid: PlayerGrid, account: DroppedNeedle.Session, librar
                 }
             }
         }
-        if (fallback || grid.item(PlayerField.More) == null) {
+        if (!immersive && (fallback || grid.item(PlayerField.More) == null)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically) {
                 if (fallback) {
@@ -187,6 +193,6 @@ internal fun GridPlayer(grid: PlayerGrid, account: DroppedNeedle.Session, librar
                 if (grid.item(PlayerField.More) == null) TransportKey(language[InterfaceLabel.More], Transport.More, click = actions)
             }
         }
-        StationControls(library)
+        if (!immersive) StationControls(library)
     }
 }

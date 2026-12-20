@@ -26,6 +26,36 @@ import org.robolectric.annotation.GraphicsMode
 class FireplacePlayerTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
 
+    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
+    fun barePortraitScene() = bareScene(false)
+
+    @Test @Config(qualifiers = "w880dp-h390dp-land-mdpi")
+    fun bareLandscapeScene() = bareScene(true)
+
+    private fun bareScene(wide: Boolean) {
+        val account = runBlocking { JourneyServer().client("otohari").link("phone") {} }
+        val track = Track("1", "Midnight Lines", "Mira", "Night Signals", "record", 180.0)
+        val base = PlayerGrid.fireplace(wide)
+        val scene = base.tiles.filterNot { it.field == PlayerField.Fireplace }.fold(base) { grid, tile ->
+            requireNotNull(grid.removing(tile.field))
+        }
+        var closed = false
+        ui.setContent {
+            val player = remember { LibraryPlayer(ui.activity, account, rememberQueue = false) }
+            DisposableEffect(player) { onDispose { player.release() } }
+            MaterialTheme {
+                GridPlayer(scene, account, player, track, listOf(track), 0, playing = true, television = false,
+                    active = false, lyricPanel = remember { LyricPanel(LyricsMode.Sheet, false) }, lyrics = {},
+                    actions = {}, showQueue = {}, rate = {}, feedbackChanged = {}, settings = {},
+                    timer = {}, close = { closed = true }, playlist = {}, soundMix = {}, follow = { _, _ -> })
+            }
+        }
+        ui.onAllNodes(hasClickAction()).assertCountEquals(0)
+        val dismiss = androidx.compose.ui.semantics.SemanticsActions.Dismiss
+        ui.onNode(SemanticsMatcher.keyIsDefined(dismiss)).performSemanticsAction(dismiss)
+        ui.runOnIdle { check(closed) }
+    }
+
     @Test fun stillSceneKeepsTheTrackAndControlsAvailable() {
         val account = runBlocking { JourneyServer().client("otohari-tv").link("TV") {} }
         val track = Track("1", "Midnight Lines", "Mira", "Night Signals", "record", 180.0)

@@ -156,12 +156,13 @@ internal fun SwipePreview(target: SwipeTarget, account: DroppedNeedle.Session, l
     Column(Modifier.fillMaxSize().background(ink)) {
         when (target) {
             SwipeTarget.Browse -> browse(null)
-            SwipeTarget.Settings -> {
+            is SwipeTarget.Settings -> {
                 val offline = library.preferences.offlineOnly.collectAsState().value || account.offlineOnly
-                val topics = SettingsTopic.matching("", downloads = library.downloads != null,
+                val topics = SettingsTopic.matching(target.query, downloads = library.downloads != null,
                     online = !offline, cache = account.viewedMedia != null,
                     listener = library.preferences.hasListener, history = library.offlineHistory != null, speakerPicker = true)
-                PhoneSettingsDirectory(account, library, rememberScrollState(), offline, topics, "", {}, {}, {}, {}, {}, {}, {}, {}, {})
+                PhoneSettingsDirectory(account, library, rememberScrollState(target.scroll), offline, topics,
+                    target.query, {}, {}, {}, {}, {}, {}, {}, {}, preview = true) {}
             }
             is SwipeTarget.Detail -> DetailPreview(account, target.pin, target.albumTurn, library)
             is SwipeTarget.Song -> BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

@@ -177,22 +177,37 @@ internal fun PhoneSettingTitle(text: String) {
 
 @Composable
 internal fun <T> PhoneChoice(name: String, options: List<T>, value: T, label: (T) -> String, choose: (T) -> Unit) {
+    PhoneChoice(name, options, value, label, preview = null, choose = choose)
+}
+
+@Composable
+internal fun <T> PhoneChoice(name: String, options: List<T>, value: T, label: (T) -> String,
+                             preview: (@Composable (T) -> Unit)?, choose: (T) -> Unit) {
     var open by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(12.dp)
     Box {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).phonePanel(phoneRaised, shape)
             .clickable(role = Role.DropdownList, onClickLabel = name) { open = true }.padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically) {
+            if (preview != null) {
+                preview(value)
+                Spacer(Modifier.width(10.dp))
+            }
             Text(label(value), Modifier.weight(1f), color = lettering)
             Icon(painterResource(R.drawable.oh_chevron_down), null, Modifier.size(16.dp), tint = lettering)
         }
         ListeningMenu(open, { open = false }) {
-            for (item in options) DropdownMenuItem(text = { Text(label(item), color = if (value == item) lime else lettering) }, onClick = {
-                open = false
-                choose(item)
-            }, trailingIcon = if (value == item) {
-                { Icon(painterResource(R.drawable.oh_check), null, Modifier.size(18.dp), tint = lime) }
-            } else null)
+            for (item in options) DropdownMenuItem(
+                text = { Text(label(item), color = if (value == item) lime else lettering) },
+                leadingIcon = if (preview == null) null else { { preview(item) } },
+                trailingIcon = if (value == item) {
+                    { Icon(painterResource(R.drawable.oh_check), null, Modifier.size(18.dp), tint = lime) }
+                } else null,
+                onClick = {
+                    open = false
+                    choose(item)
+                }
+            )
         }
     }
 }

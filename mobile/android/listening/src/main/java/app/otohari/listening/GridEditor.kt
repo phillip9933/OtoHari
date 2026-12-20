@@ -32,9 +32,16 @@ import app.otohari.playback.PlaybackPreferences
 
 @Composable
 internal fun PlayerCanvas(grid: PlayerGrid, modifier: Modifier, tiles: List<PlayerTile> = grid.displayTiles,
-                          headings: Boolean = true, draw: @Composable (PlayerTile) -> Unit) {
+                          headings: Boolean = true, protectCutout: Boolean = false, draw: @Composable (PlayerTile) -> Unit) {
     CompositionLocalProvider(LocalDeckKeys provides grid.needsToggle) {
-        CanvasTiles(tiles, modifier, headings, draw)
+        if (protectCutout) {
+            // Fill the window with the scene. Only the listener's overlays avoid the camera cutout.
+            Box(modifier) {
+                draw(requireNotNull(grid.item(PlayerField.Fireplace)))
+                CanvasTiles(tiles.filterNot { it.field == PlayerField.Fireplace },
+                    Modifier.fillMaxSize().displayCutoutPadding(), headings, draw)
+            }
+        } else CanvasTiles(tiles, modifier, headings, draw)
     }
 }
 

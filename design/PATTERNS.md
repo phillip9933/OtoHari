@@ -50,6 +50,12 @@ A destination answers “Where am I going?” A button answers “What will happ
 
 **Settings → Themes.** The Themes row shows the current name and a chevron. A check identifies the selected theme. A preview swatch is part of that row, with no separate hit area. If the listener edits a custom palette, the editor gains Save and Cancel. A contrast issue names both roles. Cancel restores the last applied theme.
 
+**Theme choices.** Pair each theme name with its palette in the picker. Mark the active choice with a check. Give App icon and Album artwork background their own headings. Under Custom, distinguish installed icon presets from a Home screen shortcut with listener-selected colors. Preview both logo and background before saving.
+
+**Full-screen fireplace.** A fireplace filling the entire grid with zero padding covers the screen in either orientation. Keep the listener’s controls and labels clear of cutouts. Leave unassigned space free of playback controls. Support swipe down and an accessible way to return to browsing even when the layout omits Close.
+
+**Back gestures.** A swipe in from the leading edge goes to the same parent as Back. Keep gestures inside the page available for paging, selecting and adjusting controls. A cancelled swipe keeps the current screen and scroll position.
+
 **Play queue → Edit.** The playing row retains its marker while another row has keyboard focus. A grip changes order. Offer a labeled move action for non-drag input. “Remove from queue” targets that occurrence only. If the queue changes while a move is pending, refresh the affected rows and ask for a fresh choice. Never apply the old index to a different track.
 
 ## Component states

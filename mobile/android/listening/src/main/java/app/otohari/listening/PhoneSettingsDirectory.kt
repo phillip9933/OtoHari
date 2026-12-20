@@ -153,7 +153,7 @@ internal fun PhoneSettingsDirectory(
     session: DroppedNeedle.Session, player: app.otohari.playback.LibraryPlayer, scroll: ScrollState, offline: Boolean, matches: Set<SettingsTopic>, query: String, change: (String) -> Unit,
     clear: () -> Unit, back: () -> Unit, navigate: (Destination?) -> Unit,
     layoutEditor: ((Destination) -> Unit)?, downloadOptions: (() -> Unit)?,
-    expired: () -> Unit, signOut: () -> Unit, select: (SettingsTopic) -> Unit
+    expired: () -> Unit, signOut: () -> Unit, preview: Boolean = false, select: (SettingsTopic) -> Unit
 ) {
     val lang = LocalLanguage.current.active
     val labels = lang.settingsLabels()
@@ -207,7 +207,7 @@ internal fun PhoneSettingsDirectory(
     LaunchedEffect(session, offline, permissions) {
         admin = false
         roleFailed = false
-        if (!offline) {
+        if (!offline && !preview) {
             try { admin = session.isServerAdmin() }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (_: Exception) { roleFailed = true }
