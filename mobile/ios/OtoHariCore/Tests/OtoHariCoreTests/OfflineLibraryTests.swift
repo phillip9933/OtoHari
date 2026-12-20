@@ -313,7 +313,7 @@ final class OfflineLibraryTests: XCTestCase {
         let missing = await store.savedWaveform(second)
         XCTAssertNil(foreign)
         XCTAssertNil(missing)
-        try Data([0]).write(to: first.file.deletingLastPathComponent().appendingPathComponent("peaks-v1"))
+        try Data([0]).write(to: first.file.deletingLastPathComponent().appendingPathComponent("peaks-v2"))
         let broken = await store.savedWaveform(first)
         XCTAssertNil(broken)
         let restored = await OfflineLibrary(directory: root).savedLyrics(first)

@@ -14,10 +14,11 @@ struct QueueCover: View {
     var body: some View {
         let online = !player.preferences.offlineOnly && player.downloads?.online != false
         let key = QueueCoverKey(session, album: track?.artworkKey ?? "", online: online)
+        let image = (loaded?.key == key ? loaded?.image : nil) ?? key.flatMap { player.queueCovers.cached($0) }
         ZStack {
             Color.secondary.opacity(0.10)
-            if let loaded, loaded.key == key {
-                Image(decorative: loaded.image, scale: 1).resizable().scaledToFill()
+            if let image {
+                Image(decorative: image, scale: 1).resizable().scaledToFill()
             } else {
                 Image(systemName: "music.note").font(.system(size: side * 0.42)).foregroundStyle(.secondary)
             }
@@ -27,17 +28,21 @@ struct QueueCover: View {
         .accessibilityHidden(true)
         .allowsHitTesting(false)
         .task(id: key) {
+            guard let key, let track else { loaded = nil; return }
+            if let hit = player.queueCovers.cached(key) {
+                loaded = (key, hit)
+                return
+            }
             loaded = nil
-            guard let key, let track else { return }
             let result = await player.queueCovers.image(key) { [session, saved = player.downloads] in
-                // A quick fling should not start a download for each passing row.
-                do { try await Task.sleep(nanoseconds: 55_000_000) } catch { return nil }
                 let bytes: Data?
                 if let local = await saved?.cover(track) { bytes = local }
                 else if Task.isCancelled { return nil }
                 else if key.offline || session.offlineOnly || saved?.online == false {
                     bytes = await session.cachedArtwork(track)
                 } else {
+                    // Only debounce remote network fetches so quick flings don't flood the server.
+                    do { try await Task.sleep(nanoseconds: 55_000_000) } catch { return nil }
                     bytes = try? await session.cover(track)
                 }
                 guard let bytes, !Task.isCancelled else { return nil }

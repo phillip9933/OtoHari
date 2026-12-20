@@ -24,6 +24,10 @@ package final class QueueCovers<Key: Hashable, Value> {
         self.capacity = max(1, capacity)
     }
 
+    package func cached(_ key: Key) -> Value? {
+        recent.first(where: { $0.key == key })?.image
+    }
+
     package func image(_ key: Key, read: @escaping @MainActor () async -> Value?) async -> Value? {
         guard !Task.isCancelled else { return nil }
         if let i = recent.firstIndex(where: { $0.key == key }) {

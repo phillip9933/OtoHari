@@ -3,7 +3,7 @@ import Foundation
 /// Only static setting names are indexed. Never search account details or library data.
 public enum SettingsTopic: CaseIterable, Sendable {
     case language, offline, volume, profile, devices, listening, discover, screen, cache
-    case theme, buttonStyle, start, layout, mini, speed, playQueue, fades, gain, equalizer, history, quality
+    case theme, appIcon, buttonStyle, start, layout, mini, car, speed, playQueue, fades, gain, equalizer, history, quality
 
     private var labels: [InterfaceLabel] {
         switch self {
@@ -26,6 +26,7 @@ public enum SettingsTopic: CaseIterable, Sendable {
             #endif
         case .layout: return [.layout, .timeline, .builtInBar]
         case .mini: return [.mini, .miniCover, .miniSecondary, .miniProgress, .miniBefore, .miniAfter, .restoreMini]
+        case .car, .appIcon: return []
         case .speed: return [.speed, .playbackOptions]
         case .playQueue: return [.playQueue]
         case .fades: return [.fades]
@@ -52,6 +53,8 @@ public enum SettingsTopic: CaseIterable, Sendable {
         case .start: return "start screen launch default automatic home library now playing discover 起動画面 ホーム ライブラリ"
         case .layout: return "now playing layout playback bar seek position waveform progress timeline 再生位置 シーク 波形 player style grid portrait landscape tablet wide cassette record vinyl turntable cd rotary knob buttons artwork editor 再生中 レイアウト 配置 プレーヤー カセット レコード 縦長 横長 タブレット"
         case .mini: return "mini-player miniplayer cover art track progress second line next previous buttons ミニプレーヤー カバー"
+        case .appIcon: return "app icon color colour launcher home screen アイコン"
+        case .car: return "carplay android auto car vehicle drive driving tabs grid buttons queue radio shuffle repeat favorite 車 カー オーディオ"
         case .speed: return "playback preferences speed rate tempo 再生速度"
         case .playQueue: return "play queue autoplay similar songs when the queue ends 自動再生"
         case .fades: return "track fades smart fade crossfade cross-fade overlap transitions in out 曲 クロスフェード スマートフェード"
@@ -81,9 +84,9 @@ public enum SettingsTopic: CaseIterable, Sendable {
             case .offline: available = downloads
             case .profile, .devices, .listening, .discover: available = online
             case .cache: available = cache
-            case .theme, .buttonStyle, .start, .layout, .mini: available = listener
+            case .theme, .buttonStyle, .start, .layout, .mini, .car: available = listener
             case .history: available = history
-            case .language, .volume, .screen, .speed, .playQueue, .fades, .gain, .equalizer, .quality: available = true
+            case .appIcon, .language, .volume, .screen, .speed, .playQueue, .fades, .gain, .equalizer, .quality: available = true
             }
             guard available, let text = index[topic] else { return false }
             return tokens.allSatisfy { text.contains($0) }

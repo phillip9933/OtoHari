@@ -105,7 +105,7 @@ public struct QuickRead: Sendable {
 public struct QuickMusic: Sendable {
     public enum Screen: Equatable, Sendable { case choices, requests, year, weeklySettings, weeklyPicks }
     private enum Route: Sendable {
-        case pins, pinWindow(Int), library, lists, discover
+        case pins, pinWindow(Int), library, lists, discover, queue
         case panel(Screen), listeningGroups, members(TasteGroup)
         case byEar(Track?), earSeeds(Bool, String?), matches(Track), soundMix(Track, SoundPattern)
         case playlistChoices, suggestions(PlaylistSeed)
@@ -172,6 +172,20 @@ public struct QuickMusic: Sendable {
     public static let pins = Self("Pinned to Home", .pins)
     public static let library = Self("Library", .library)
     public static let lists = Self("Playlists", .lists)
+    public static let queue = Self("Play Queue", .queue)
+
+    public static func forCarTab(_ tab: CarTab) -> Self {
+        switch tab {
+        case .library: return .library
+        case .playlists: return .lists
+        case .favorites: return .shelf(.favorites)
+        case .downloads: return .files()
+        case .pinned: return .pins
+        case .queue: return .queue
+        case .recent: return .shelf(.played)
+        case .discover: return .discover
+        }
+    }
     public static func searchTerm(_ input: String) -> String? {
         let query = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (1...128).contains(query.utf16.count), !SongLink.present(query), query.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
@@ -396,12 +410,11 @@ public struct QuickMusic: Sendable {
         return folders(routes + [.discover, .library])
     }
 
-    public static func carRoots(limit: Int, downloads: Bool, offlineOnly: Bool = false) -> [QuickRow] {
-        if offlineOnly { return downloads ? folders([.files()]) : [] }
-        var routes: [Self] = [.library, .lists, .shelf(.favorites)]
-        if downloads { routes.append(.files()) }
-        routes.append(.pins)
-        return folders(Array(routes.prefix(limit > 0 ? limit : 4)))
+    public static func carRoots(limit: Int, downloads: Bool, offlineOnly: Bool = false,
+                                layout: CarLayout = CarLayout()) -> [QuickRow] {
+        let effective = layout.effectiveTabs(limit: limit, downloads: downloads, sessionOffline: offlineOnly)
+        guard !effective.isEmpty else { return [] }
+        return folders(effective.map(Self.forCarTab))
     }
 
     // TV uses the listener's Library layout, independent of the bounded car menu.
@@ -936,6 +949,8 @@ public struct QuickMusic: Sendable {
             let tracks = previous + page.additions
             rows = songs(tracks, next: page.next, start: previous.count)
             if let more = page.next { rows.append(QuickRow("More", folder: Self(title, .later(more, tracks)))) }
+        case .queue:
+            return QuickRead()
         case .files(let block):
             guard let downloads else { throw DNError.invalidResponse }
             if let block {

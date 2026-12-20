@@ -1,3 +1,6 @@
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 import Foundation
 
 /// Single album, scoped to the active player. UI cancellation must not interrupt lock-screen art.
@@ -5,6 +8,9 @@ import Foundation
 final class PlaybackCover {
     private var album = ""
     private var cached: Data?
+    #if canImport(CoreGraphics)
+    private var decoded = [Int: CGImage]()
+    #endif
     private var pending: Task<Data?, Never>?
     private var generation = 0
 
@@ -13,8 +19,23 @@ final class PlaybackCover {
         pending?.cancel()
         pending = nil
         cached = nil
+        #if canImport(CoreGraphics)
+        decoded.removeAll()
+        #endif
         album = ""
     }
+
+    #if canImport(CoreGraphics)
+    func cachedImage(for id: String, limit: Int) -> CGImage? {
+        guard !id.isEmpty, id == album else { return nil }
+        return decoded[limit] ?? decoded.values.first
+    }
+
+    func storeImage(_ image: CGImage, for id: String, limit: Int) {
+        guard !id.isEmpty, id == album else { return }
+        decoded[limit] = image
+    }
+    #endif
 
     func data(_ id: String, read: @escaping @MainActor () async -> Data?) async -> Data? {
         guard !id.isEmpty, !Task.isCancelled else { return nil }

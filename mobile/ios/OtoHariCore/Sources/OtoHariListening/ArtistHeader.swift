@@ -53,7 +53,7 @@ struct ArtistHeader: View {
             }.preserveHorizontalScroll()
             if section == .albums {
                 Button("Release type · " + release.rawValue) { choosing = true }
-                    .confirmationDialog("Release type", isPresented: $choosing, titleVisibility: .visible) {
+                    .modalDialog("Release type", isPresented: $choosing) {
                         ForEach(LibraryRelease.allCases, id: \.self) { option in
                             Button(option.rawValue) { if release != option { change(section, option) } }
                         }

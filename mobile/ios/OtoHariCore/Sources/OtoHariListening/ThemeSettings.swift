@@ -4,7 +4,7 @@ import OtoHariCore
 import OtoHariHome
 import OtoHariPlayback
 
-struct ListeningColors {
+struct ListeningColors: Equatable {
     let canvas, surface, text, muted, accent, raised, onAccent, line, action, onAction: Color
     let dark: Bool
     static func rgb(_ value: Int) -> Color {

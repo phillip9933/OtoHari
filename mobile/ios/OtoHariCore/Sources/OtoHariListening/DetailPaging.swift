@@ -36,6 +36,8 @@ struct DetailControls: View {
     }
 }
 #else
+import UIKit
+
 private struct VerticalRegion: PreferenceKey {
     static var defaultValue: [CGRect] { [] }
     static func reduce(value: inout [CGRect], nextValue: () -> [CGRect]) {
@@ -50,8 +52,16 @@ private struct HorizontalRegion: PreferenceKey {
     }
 }
 
+private struct EdgeBackExclusionRegion: PreferenceKey {
+    static var defaultValue: [CGRect] { [] }
+    static func reduce(value: inout [CGRect], nextValue: () -> [CGRect]) {
+        value.append(contentsOf: nextValue())
+    }
+}
+
 // Child gesture areas such as a mini-player handle drive their entire route.
 // Artwork / track swipes have a separate scope so both axes remain available.
+@MainActor
 private final class SlideState: ObservableObject {
     struct Drag {
         let owner: UUID
@@ -64,6 +74,8 @@ private final class SlideState: ObservableObject {
     private var pendingMove: (() -> Void)?
     private var extent: CGFloat = 0
     var size = CGSize.zero
+
+    var isInteracting: Bool { drag != nil || settling != nil }
 
     func update(_ owner: UUID, source: SwipeOrigin, step: Int, delta: CGSize) {
         guard settling == nil else { return }
@@ -121,6 +133,10 @@ private struct PageSlideKey: EnvironmentKey {
     static var defaultValue: SlideState? { nil }
 }
 
+private struct EdgeBackAvailableKey: EnvironmentKey {
+    static var defaultValue: Bool { false }
+}
+
 private extension EnvironmentValues {
     var routeSlide: SlideState? {
         get { self[RouteSlideKey.self] }
@@ -130,11 +146,16 @@ private extension EnvironmentValues {
         get { self[PageSlideKey.self] }
         set { self[PageSlideKey.self] = newValue }
     }
+    var edgeBackAvailable: Bool {
+        get { self[EdgeBackAvailableKey.self] }
+        set { self[EdgeBackAvailableKey.self] = newValue }
+    }
 }
 
 struct PhoneSlideLayers<Preview: View>: ViewModifier {
     let route: String
     var local = false
+    var revealsUnderlay = false
     var collapseRequest = 0
     var collapse: (() -> Void)? = nil
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -146,14 +167,20 @@ struct PhoneSlideLayers<Preview: View>: ViewModifier {
 
     func body(content: Content) -> some View {
         let vertical = slide.drag?.source.vertical == true
+        let showPreview: Bool = {
+            guard let drag = slide.drag else { return false }
+            if revealsUnderlay && drag.step < 0 { return false }
+            return true
+        }()
         content
+            .allowsHitTesting(!slide.isInteracting)
             .environment(local ? \.pageSlide : \.routeSlide, Optional(slide))
             .background(GeometryReader { proxy in
                 Color.clear.onAppear { slide.size = proxy.size }
                     .onChange(of: proxy.size) { slide.reset(); slide.size = $0 }
             })
             .overlay {
-                if let drag = slide.drag {
+                if showPreview, let drag = slide.drag {
                     GeometryReader { proxy in
                         let sign = CGFloat(drag.step)
                         preview(drag.source, drag.step)
@@ -182,6 +209,195 @@ struct PhoneSlideLayers<Preview: View>: ViewModifier {
     }
 }
 
+// UIKit-backed pan recognizer that cancels child Button touches as soon as a directional
+// swipe begins, preventing Settings/detail swipes from firing accidental row clicks.
+@MainActor
+private final class PhonePanMarker: UIView, UIGestureRecognizerDelegate {
+    var source: SwipeOrigin = .browsing
+    var enabled: Bool = false
+    var scroll: PlayerScroll = .fits
+    var excluded: [CGRect] = []
+    var verticalScroll: [CGRect] = []
+    var edgeBackActive: Bool = false
+    var duration: Double = 0.22
+    weak var slide: SlideState?
+    var move: (Int) -> Void = { _ in }
+
+    private weak var hostView: UIView?
+    private var recognizer: UIPanGestureRecognizer?
+    private var owner = UUID()
+    private var origin: SwipeOrigin?
+    private var direction: Int?
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { attach() }
+        else { detach() }
+    }
+
+    func attach() {
+        guard recognizer == nil, let target = resolveHost() else { return }
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+        pan.cancelsTouchesInView = true
+        pan.delaysTouchesBegan = false
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = self
+        target.addGestureRecognizer(pan)
+        hostView = target
+        recognizer = pan
+    }
+
+    func detach() {
+        if let recognizer, let hostView {
+            hostView.removeGestureRecognizer(recognizer)
+        }
+        recognizer = nil
+        hostView = nil
+        direction = nil
+        origin = nil
+    }
+
+    private func resolveHost() -> UIView? {
+        var current = superview
+        var best: UIView? = superview
+        while let view = current {
+            if view.next is UIViewController {
+                best = view
+                break
+            }
+            best = view
+            current = view.superview
+        }
+        return best
+    }
+
+    private func isLeadingEdge(_ globalPoint: CGPoint) -> Bool {
+        guard let window else { return false }
+        let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let edgeDistance = rtl ? (window.bounds.width - globalPoint.x) : globalPoint.x
+        return edgeDistance <= 24
+    }
+
+    private var yieldsToEdgeBack: Bool {
+        guard edgeBackActive else { return false }
+        switch source {
+        case .settings, .page: return true
+        default: return false
+        }
+    }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard enabled, let pan = gestureRecognizer as? UIPanGestureRecognizer,
+              let host = hostView, window != nil else { return false }
+        let localStart = pan.location(in: self)
+        guard bounds.contains(localStart) else { return false }
+        let globalStart = convert(localStart, to: nil)
+        if yieldsToEdgeBack && isLeadingEdge(globalStart) { return false }
+        let reserved = source.vertical ? verticalScroll : excluded
+        if reserved.contains(where: { $0.contains(globalStart) }) { return false }
+        let vel = pan.velocity(in: host)
+        let trans = pan.translation(in: host)
+        let dx = abs(trans.x) > 1 ? Double(trans.x) : Double(vel.x)
+        let dy = abs(trans.y) > 1 ? Double(trans.y) : Double(vel.y)
+        guard let step = source.step(dx: dx, dy: dy), scroll.allows(step) else { return false }
+        return true
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        false
+    }
+
+    @objc private func handlePan(_ pan: UIPanGestureRecognizer) {
+        guard let host = hostView else { return }
+        let trans = pan.translation(in: host)
+        let vel = pan.velocity(in: host)
+        switch pan.state {
+        case .began:
+            if slide?.interruptPage(source) == true {
+                pan.state = .cancelled
+                return
+            }
+            owner = UUID()
+            origin = source
+            let dx = abs(trans.x) > 1 ? Double(trans.x) : Double(vel.x)
+            let dy = abs(trans.y) > 1 ? Double(trans.y) : Double(vel.y)
+            guard enabled, let step = source.step(dx: dx, dy: dy), scroll.allows(step) else {
+                direction = nil
+                return
+            }
+            direction = step
+            if duration > 0 {
+                slide?.update(owner, source: source, step: step, delta: CGSize(width: trans.x, height: trans.y))
+            }
+        case .changed:
+            guard enabled, duration > 0, let direction, source.accepts(origin, step: direction) else { return }
+            slide?.update(owner, source: source, step: direction, delta: CGSize(width: trans.x, height: trans.y))
+        case .ended:
+            defer { direction = nil; origin = nil }
+            guard enabled, let direction, source.accepts(origin, step: direction) else {
+                slide?.finish(owner, duration: duration)
+                return
+            }
+            let velocity = source.vertical ? Double(vel.y) : Double(vel.x)
+            let commit = source.commits(direction, dx: Double(trans.x), dy: Double(trans.y), velocity: velocity)
+            if let slide, slide.drag != nil {
+                slide.finish(owner, duration: duration, commit: commit ? { self.move(direction) } : nil)
+            } else if commit {
+                move(direction)
+            }
+        case .cancelled, .failed:
+            slide?.finish(owner, duration: duration)
+            direction = nil
+            origin = nil
+        default:
+            break
+        }
+    }
+}
+
+private struct PhonePanOverlay: UIViewRepresentable {
+    let source: SwipeOrigin
+    let enabled: Bool
+    let scroll: PlayerScroll
+    let excluded: [CGRect]
+    let verticalScroll: [CGRect]
+    let edgeBackActive: Bool
+    let duration: Double
+    let slide: SlideState?
+    let move: (Int) -> Void
+
+    func makeUIView(context: Context) -> PhonePanMarker {
+        let view = PhonePanMarker()
+        view.backgroundColor = .clear
+        view.isUserInteractionEnabled = false
+        update(view)
+        return view
+    }
+
+    func updateUIView(_ view: PhonePanMarker, context: Context) {
+        update(view)
+    }
+
+    static func dismantleUIView(_ view: PhonePanMarker, coordinator: ()) {
+        view.detach()
+    }
+
+    private func update(_ view: PhonePanMarker) {
+        view.source = source
+        view.enabled = enabled
+        view.scroll = scroll
+        view.excluded = excluded
+        view.verticalScroll = verticalScroll
+        view.edgeBackActive = edgeBackActive
+        view.duration = duration
+        view.slide = slide
+        view.move = move
+    }
+}
+
 private struct PhoneDrag: ViewModifier {
     let source: SwipeOrigin
     let enabled: Bool
@@ -189,15 +405,11 @@ private struct PhoneDrag: ViewModifier {
     let move: (Int) -> Void
     @Environment(\.routeSlide) private var routeSlide
     @Environment(\.pageSlide) private var pageSlide
+    @Environment(\.edgeBackAvailable) private var edgeBackAvailable
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.phoneAppearance) private var appearance
     @State private var excluded: [CGRect] = []
     @State private var verticalScroll: [CGRect] = []
-    @GestureState private var tracking = false
-    @State private var start: Date?
-    @State private var origin: SwipeOrigin?
-    @State private var direction: Int?
-    @State private var owner = UUID()
 
     private var slide: SlideState? {
         if case .page = source { return pageSlide }
@@ -206,68 +418,236 @@ private struct PhoneDrag: ViewModifier {
 
     private var duration: Double { reduced ? 0 : appearance.motion.duration }
 
-    private func clear() {
-        start = nil
-        direction = nil
-        origin = nil
-    }
-
-    private var gesture: some Gesture {
-        DragGesture(minimumDistance: CGFloat(SwipeOrigin.threshold), coordinateSpace: .global)
-            .updating($tracking) { _, active, _ in active = true }
-            .onChanged { value in
-                let delta = value.translation
-                if start == nil {
-                    if slide?.interruptPage(source) == true { return }
-                    start = value.time
-                    owner = UUID()
-                    origin = source
-                    let reserved = source.vertical ? verticalScroll : excluded
-                    guard enabled, !reserved.contains(where: { $0.contains(value.startLocation) }) else { return }
-                    // Decide once. Reaching the end mid-scroll must never open the queue.
-                    if let step = source.step(dx: Double(delta.width), dy: Double(delta.height)), scroll.allows(step) {
-                        direction = step
-                    }
-                }
-                guard enabled, duration > 0, let direction, source.accepts(origin, step: direction) else { return }
-                slide?.update(owner, source: source, step: direction, delta: delta)
-            }
-            .onEnded { value in
-                defer { clear() }
-                guard enabled, let start, let direction, source.accepts(origin, step: direction) else {
-                    slide?.finish(owner, duration: duration)
-                    return
-                }
-                let delta = value.translation
-                let dx = Double(delta.width)
-                let commit = source.commits(direction, dx: dx, dy: Double(delta.height),
-                                             velocity: dx / max(0.001, value.time.timeIntervalSince(start)))
-                if let slide, slide.drag != nil {
-                    slide.finish(owner, duration: duration, commit: commit ? { move(direction) } : nil)
-                } else if commit { move(direction) }
-            }
-    }
-
     func body(content: Content) -> some View {
-        content.contentShape(Rectangle())
+        content
             .onPreferenceChange(HorizontalRegion.self) { excluded = $0 }
             .onPreferenceChange(VerticalRegion.self) { verticalScroll = $0 }
-            .simultaneousGesture(gesture, including: enabled ? .all : .subviews)
+            .background(
+                PhonePanOverlay(
+                    source: source,
+                    enabled: enabled,
+                    scroll: scroll,
+                    excluded: excluded,
+                    verticalScroll: verticalScroll,
+                    edgeBackActive: edgeBackAvailable,
+                    duration: duration,
+                    slide: slide,
+                    move: move
+                )
+            )
             .onChange(of: source) { next in
-                if let drag = slide?.drag, drag.owner == owner, !next.accepts(drag.source, step: drag.step) {
+                if let drag = slide?.drag, !next.accepts(drag.source, step: drag.step) {
                     slide?.reset()
-                    clear()
                 }
             }
             .onChange(of: enabled) { enabled in
-                if !enabled, slide?.drag?.owner == owner { slide?.reset(); clear() }
-            }
-            .onChange(of: tracking) { active in
-                if !active && start != nil {
-                    slide?.finish(owner, duration: duration)
-                    clear()
+                if !enabled, let drag = slide?.drag, drag.source == source {
+                    slide?.reset()
                 }
             }
+    }
+}
+
+// Native-feel leading-edge swipe-to-go-back gesture (<= 24 pt from leading edge)
+// that cancels child touches and yields cleanly on root tabs, Now Playing, and editors.
+@MainActor
+private final class EdgeBackState: ObservableObject {
+    @Published var offset: CGFloat = 0
+    @Published var active = false
+    private var settling: Task<Void, Never>?
+
+    func update(_ dx: CGFloat) {
+        settling?.cancel()
+        settling = nil
+        active = true
+        offset = max(0, dx)
+    }
+
+    func finish(width: CGFloat, commit: Bool, reduced: Bool, action: (() -> Void)?) {
+        settling?.cancel()
+        if reduced || width <= 0 {
+            offset = 0
+            active = false
+            if commit { action?() }
+            return
+        }
+        let target: CGFloat = commit ? width : 0
+        let remaining = abs(target - offset) / max(1, width)
+        let seconds = max(0.12, min(0.24, 0.24 * Double(remaining)))
+        withAnimation(.easeOut(duration: seconds)) { offset = target }
+        settling = Task { @MainActor [weak self] in
+            do { try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
+            catch { return }
+            guard let self, !Task.isCancelled else { return }
+            self.settling = nil
+            self.offset = 0
+            self.active = false
+            if commit { action?() }
+        }
+    }
+
+    func reset() {
+        settling?.cancel()
+        settling = nil
+        offset = 0
+        active = false
+    }
+}
+
+@MainActor
+private final class EdgeBackMarker: UIView, UIGestureRecognizerDelegate {
+    var action: (() -> Void)?
+    var excluded: [CGRect] = []
+    var reduced = false
+    weak var state: EdgeBackState?
+
+    private weak var hostView: UIView?
+    private var recognizer: UIPanGestureRecognizer?
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { attach() }
+        else { detach() }
+    }
+
+    func attach() {
+        guard recognizer == nil, let target = resolveHost() else { return }
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handleEdgePan(_:)))
+        pan.cancelsTouchesInView = true
+        pan.delaysTouchesBegan = false
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = self
+        target.addGestureRecognizer(pan)
+        hostView = target
+        recognizer = pan
+    }
+
+    func detach() {
+        if let recognizer, let hostView {
+            hostView.removeGestureRecognizer(recognizer)
+        }
+        recognizer = nil
+        hostView = nil
+    }
+
+    private func resolveHost() -> UIView? {
+        var current = superview
+        var best: UIView? = superview
+        while let view = current {
+            if view.next is UIViewController {
+                best = view
+                break
+            }
+            best = view
+            current = view.superview
+        }
+        return best
+    }
+
+    private var isRTL: Bool { effectiveUserInterfaceLayoutDirection == .rightToLeft }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard action != nil, let pan = gestureRecognizer as? UIPanGestureRecognizer,
+              let host = hostView, bounds.width > 0 else { return false }
+        let localStart = pan.location(in: self)
+        guard bounds.contains(localStart) else { return false }
+        let edgeDistance = isRTL ? (bounds.width - localStart.x) : localStart.x
+        guard edgeDistance <= 24 else { return false }
+        let globalStart = convert(localStart, to: nil)
+        if excluded.contains(where: { $0.contains(globalStart) }) { return false }
+        let vel = pan.velocity(in: host)
+        let directedVx = isRTL ? -vel.x : vel.x
+        return directedVx > 0 && abs(vel.x) >= abs(vel.y) * 1.4
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        false
+    }
+
+    @objc private func handleEdgePan(_ pan: UIPanGestureRecognizer) {
+        guard let host = hostView, let state else { return }
+        let rawTx = pan.translation(in: host).x
+        let rawVx = pan.velocity(in: host).x
+        let tx = isRTL ? -rawTx : rawTx
+        let vx = isRTL ? -rawVx : rawVx
+        let width = bounds.width
+        switch pan.state {
+        case .began, .changed:
+            if !reduced { state.update(min(width, max(0, tx))) }
+            else { state.active = true }
+        case .ended:
+            let commit = tx >= width * 0.35 || vx >= 500
+            state.finish(width: width, commit: commit, reduced: reduced, action: action)
+        case .cancelled, .failed:
+            state.finish(width: width, commit: false, reduced: reduced, action: nil)
+        default:
+            break
+        }
+    }
+}
+
+private struct EdgeBackOverlay: UIViewRepresentable {
+    let action: (() -> Void)?
+    let excluded: [CGRect]
+    let reduced: Bool
+    let state: EdgeBackState
+
+    func makeUIView(context: Context) -> EdgeBackMarker {
+        let view = EdgeBackMarker()
+        view.backgroundColor = .clear
+        view.isUserInteractionEnabled = false
+        update(view)
+        return view
+    }
+
+    func updateUIView(_ view: EdgeBackMarker, context: Context) {
+        update(view)
+    }
+
+    static func dismantleUIView(_ view: EdgeBackMarker, coordinator: ()) {
+        view.detach()
+    }
+
+    private func update(_ view: EdgeBackMarker) {
+        view.action = action
+        view.excluded = excluded
+        view.reduced = reduced
+        view.state = state
+    }
+}
+
+struct EdgeBackSwipe: ViewModifier {
+    let action: (() -> Void)?
+    @StateObject private var state = EdgeBackState()
+    @State private var excluded: [CGRect] = []
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.scenePhase) private var phase
+
+    func body(content: Content) -> some View {
+        let sign: CGFloat = layoutDirection == .rightToLeft ? -1 : 1
+        GeometryReader { proxy in
+            let progress = proxy.size.width > 0 ? min(1, max(0, state.offset / proxy.size.width)) : 0
+            ZStack {
+                if state.active && !reduced {
+                    Color.black.opacity(0.18 * (1 - Double(progress)))
+                        .ignoresSafeArea()
+                        .allowsHitTesting(false)
+                }
+                content
+                    .allowsHitTesting(!state.active)
+                    .environment(\.edgeBackAvailable, action != nil)
+                    .offset(x: reduced ? 0 : sign * state.offset)
+                    .shadow(color: state.active ? Color.black.opacity(0.22) : .clear, radius: 12, x: -4 * sign, y: 0)
+            }
+            .onPreferenceChange(EdgeBackExclusionRegion.self) { excluded = $0 }
+            .background(EdgeBackOverlay(action: action, excluded: excluded, reduced: reduced, state: state))
+            .onChange(of: phase) { if $0 != .active { state.reset() } }
+            .onDisappear { state.reset() }
+        }
     }
 }
 
@@ -367,6 +747,16 @@ extension View {
     #if os(iOS)
     func settingsSwipe(open: Bool, enabled: Bool, move: @escaping () -> Void) -> some View {
         modifier(PhoneDrag(source: open ? .browsing : .settings, enabled: enabled) { _ in move() })
+    }
+
+    func edgeBackSwipe(action: (() -> Void)?) -> some View {
+        modifier(EdgeBackSwipe(action: action))
+    }
+
+    func preserveEdgeBackExclusion() -> some View {
+        background(GeometryReader { proxy in
+            Color.clear.preference(key: EdgeBackExclusionRegion.self, value: [proxy.frame(in: .global)])
+        })
     }
     #endif
 

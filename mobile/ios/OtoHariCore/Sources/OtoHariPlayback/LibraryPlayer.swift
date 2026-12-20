@@ -11,30 +11,85 @@ public final class LibraryPlayer: ObservableObject {
     private let smart = SmartTransition()
     private let timelineReader = EdgeReader()
     private var peakCache = [(id: String, peaks: [Float])]()
+    private var waveformPrefetchTask: Task<Void, Never>?
 
-    public func waveform(for token: UUID) async -> [Float] {
+    private func waveformDiskCache() -> WaveformDiskCache? {
+        guard let session else { return nil }
+        return WaveformDiskCache(scopeKey: session.offlineScope)
+    }
+
+    public func waveform(for token: UUID, onProgress: (@MainActor ([Float]) -> Void)? = nil) async -> [Float] {
         guard !Task.isCancelled, token == occurrence, let active, engine.currentItem === active.item,
               duration > 0, duration <= 3600, !failed else { return [] }
         let id = active.source.track.id
         if let cached = peakCache.first(where: { $0.id == id }) { return cached.peaks }
+        let disk = waveformDiskCache()
+        if let restored = disk?.get(id) {
+            storePeakCache(id: id, peaks: restored)
+            scheduleNextWaveformPrefetch()
+            return restored
+        }
         guard active.source.file != nil || preferences.online else { return [] }
+        waveformPrefetchTask?.cancel()
+        waveformPrefetchTask = nil
         let peaks: [Float]
         if let file = active.source.file, let saved = await downloads?.waveform(id, file: file) {
             peaks = saved
         } else {
             guard !Task.isCancelled, occurrence == token, self.active === active,
                   let scan = active.independentAsset() else { return [] }
-            peaks = await timelineReader.waveform(scan, duration: duration)
+            peaks = await timelineReader.waveform(scan, duration: duration) { prefix in
+                guard let onProgress else { return }
+                Task { @MainActor in onProgress(prefix) }
+            }
         }
         guard !Task.isCancelled, occurrence == token, self.active === active, !peaks.isEmpty else { return [] }
-        peakCache.removeAll { $0.id == id }
-        peakCache.append((id, peaks))
-        if peakCache.count > 32 { peakCache.removeFirst() }
+        storePeakCache(id: id, peaks: peaks)
+        disk?.put(id, peaks: peaks)
+        scheduleNextWaveformPrefetch()
         return peaks
     }
 
-    public var bufferedProgress: Double {
-        guard duration > 0, let active, engine.currentItem === active.item else { return progress }
+    private func storePeakCache(id: String, peaks: [Float]) {
+        peakCache.removeAll { $0.id == id }
+        peakCache.append((id, peaks))
+        if peakCache.count > 64 { peakCache.removeFirst() }
+    }
+
+    private func scheduleNextWaveformPrefetch() {
+        let nextIndex = index + 1
+        guard queue.indices.contains(nextIndex), let session else { return }
+        let nextTrack = queue[nextIndex]
+        guard let nextDuration = nextTrack.durationSeconds, nextDuration > 0, nextDuration <= 3600 else { return }
+        if peakCache.contains(where: { $0.id == nextTrack.id }) { return }
+        let disk = waveformDiskCache()
+        if let restored = disk?.get(nextTrack.id) {
+            storePeakCache(id: nextTrack.id, peaks: restored)
+            return
+        }
+        let localFile = downloads?.playable(nextTrack.id)?.file
+        guard let localFile else { return }
+        waveformPrefetchTask?.cancel()
+        waveformPrefetchTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard !Task.isCancelled, let self else { return }
+            if let saved = await self.downloads?.waveform(nextTrack.id, file: localFile) {
+                self.storePeakCache(id: nextTrack.id, peaks: saved)
+                disk?.put(nextTrack.id, peaks: saved)
+                return
+            }
+            let asset = AVURLAsset(url: localFile)
+            let peaks = await self.timelineReader.prefetchWaveform(asset, duration: nextDuration)
+            if !peaks.isEmpty {
+                self.storePeakCache(id: nextTrack.id, peaks: peaks)
+                disk?.put(nextTrack.id, peaks: peaks)
+            }
+            _ = session
+        }
+    }
+
+    private var loadedBufferEnd: Double {
+        guard let active, engine.currentItem === active.item else { return position }
         var end = position
         for value in active.item.loadedTimeRanges {
             let range = value.timeRangeValue
@@ -42,7 +97,12 @@ public final class LibraryPlayer: ObservableObject {
                 end = max(end, range.end.seconds)
             }
         }
-        return min(1, max(progress, end / duration))
+        return end
+    }
+
+    public var bufferedProgress: Double {
+        guard duration > 0, let active, engine.currentItem === active.item else { return progress }
+        return min(1, max(progress, loadedBufferEnd / duration))
     }
 
     private func observeTransport() {
@@ -526,9 +586,19 @@ public final class LibraryPlayer: ObservableObject {
     private var session: DroppedNeedle.LibrarySession?
     private let artwork = PlaybackCover()
     package let queueCovers = QueueCovers<QueueCoverKey, CGImage>()
-    // Grid cards can be up to 512px across. Keep their budget separate
-    // from queue rows and never pin full-screen artwork in this LRU.
-    package let albumCovers = QueueCovers<String, CGImage>(parallelism: 3, capacity: 16)
+    // Grid cards can be up to 512px across. Keep enough entries for a full visible grid
+    // so swiping away the player renders cached thumbnails immediately on frame 0.
+    package let albumCovers = QueueCovers<String, CGImage>(parallelism: 3, capacity: 48)
+
+    public func cachedCurrentArtwork(_ key: String, limit: Int) -> CGImage? {
+        guard current?.artworkKey == key else { return nil }
+        return artwork.cachedImage(for: key, limit: limit)
+    }
+
+    public func cacheCurrentArtwork(_ image: CGImage, for key: String, limit: Int) {
+        guard current?.artworkKey == key else { return }
+        artwork.storeImage(image, for: key, limit: limit)
+    }
 
     public func currentArtwork(_ key: String) async -> Data? {
         guard let session, let track = current, track.artworkKey == key else { return nil }
@@ -1398,10 +1468,12 @@ public final class LibraryPlayer: ObservableObject {
 
     private func updatePosition(_ item: AVPlayerItem, length: Double) {
         let seconds = seekState.position(clock: item.playbackSeconds, previous: position)
-        position = seconds
-        elapsed = clock(seconds) + " / " + clock(length)
+        if seconds != position { position = seconds }
+        let label = clock(seconds) + " / " + clock(length)
+        if label != elapsed { elapsed = label }
         if seconds.isFinite && length.isFinite && length > 0 {
-            progress = min(1, max(0, seconds / length))
+            let next = min(1, max(0, seconds / length))
+            if next != progress { progress = next }
         }
     }
 
@@ -1433,10 +1505,24 @@ public final class LibraryPlayer: ObservableObject {
         if playing && ProcessInfo.processInfo.systemUptime - lastSave >= 30 { checkpoint() }
         let rendering = engine.timeControlStatus == .playing
         recovery.observed(position: position, rendering: rendering)
-        if recovery.stalled(waiting: playing && !seekState.pending && engine.timeControlStatus == .waitingToPlayAtSpecifiedRate,
-                            changedRoute: active?.routeRevision != preferences.routeRevision),
-           active?.retryable != false, canRecoverStream {
-            recoverStream()
+        if playing && !seekState.pending && item.status == .readyToPlay &&
+            engine.timeControlStatus == .paused && item.isPlaybackLikelyToKeepUp && deck.sound.ready {
+            // AVPlayer can drop to paused after a buffer underrun even once data recovers.
+            engine.play()
+        }
+        let bufferEnd = loadedBufferEnd
+        let incomplete = !(length.isFinite && length > 0 && bufferEnd >= length - 0.5)
+        let stalledWaiting = playing && !seekState.pending && (
+            engine.timeControlStatus == .waitingToPlayAtSpecifiedRate ||
+            (engine.timeControlStatus == .paused && item.status == .readyToPlay &&
+             deck.sound.ready && !item.isPlaybackLikelyToKeepUp)
+        )
+        if recovery.stalled(waiting: stalledWaiting,
+                            changedRoute: active?.routeRevision != preferences.routeRevision,
+                            buffered: incomplete ? bufferEnd : nil),
+           canRecoverStream {
+            if active?.retryable == false { fail() }
+            else { recoverStream() }
             return
         }
         if playing && !seekState.pending { prepareNext(); prepareTransition(); fillStation() }
@@ -1450,6 +1536,21 @@ public final class LibraryPlayer: ObservableObject {
                 guard let self, let deck, active === deck else { return }
                 if status == .failed { streamFailed(item.error) }
                 else if status == .readyToPlay { applySeek(); prepareNext(); applySound() }
+            }.store(in: &itemObservers)
+        NotificationCenter.default.publisher(for: .AVPlayerItemPlaybackStalled, object: item)
+            .receive(on: DispatchQueue.main).sink { [weak self, weak deck] _ in
+                guard let self, let deck, active === deck, !ended, !failed, playing, !seekState.pending else { return }
+                recovery.notePlaybackStalled()
+                if deck.item.isPlaybackLikelyToKeepUp && deck.sound.ready {
+                    engine.play()
+                }
+            }.store(in: &itemObservers)
+        item.publisher(for: \.isPlaybackLikelyToKeepUp).dropFirst().receive(on: DispatchQueue.main)
+            .sink { [weak self, weak deck] likely in
+                guard let self, let deck, active === deck, likely, !ended, !failed, playing, !seekState.pending,
+                      engine.currentItem === deck.item, engine.timeControlStatus != .playing,
+                      deck.sound.ready else { return }
+                engine.play()
             }.store(in: &itemObservers)
         NotificationCenter.default.publisher(for: .AVPlayerItemFailedToPlayToEndTime, object: item)
             .receive(on: DispatchQueue.main).sink { [weak self, weak deck] note in

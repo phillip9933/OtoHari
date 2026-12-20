@@ -15,6 +15,7 @@ final class SettingsSearchTests: XCTestCase {
     }
 
     func testSettingsLabelsAndAliases() {
+        XCTAssertEqual(matches("app icon"), [.appIcon])
         XCTAssertEqual(matches("  "), Set(SettingsTopic.allCases))
         XCTAssertEqual(matches(" FADE   smart "), [.fades])
         XCTAssertEqual(matches("Ｗｉ－Ｆｉ 音質"), [.quality])
@@ -45,7 +46,7 @@ final class SettingsSearchTests: XCTestCase {
     }
 
     func testUnavailableSettingsStayHidden() {
-        XCTAssertEqual(matches("", full: false), [.language, .volume, .screen, .speed, .playQueue, .fades, .gain, .equalizer, .quality])
+        XCTAssertEqual(matches("", full: false), [.language, .volume, .screen, .appIcon, .speed, .playQueue, .fades, .gain, .equalizer, .quality])
         for word in ["profile", "キャッシュ", "timer", "history", "レイアウト", "downloads"] {
             XCTAssertTrue(matches(word, full: false).isEmpty, word)
         }

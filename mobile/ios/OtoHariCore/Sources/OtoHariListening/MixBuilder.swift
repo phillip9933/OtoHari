@@ -35,9 +35,9 @@ struct MixBuilder: View {
         #if os(tvOS)
         .onExitCommand(perform: back)
         #endif
-        .confirmationDialog("Remove mix?", isPresented: Binding(
+        .modalDialog("Remove mix?", isPresented: Binding(
             get: { removal != nil }, set: { if !$0 { removal = nil } }
-        ), titleVisibility: .visible, presenting: removal) { mix in
+        ), presenting: removal) { mix in
             Button("Remove", role: .destructive) { model.removeMix(mix) }
             Button("Cancel", role: .cancel) {}
         } message: { mix in Text("Remove \(mix.title) and its Home pin from this device?") }

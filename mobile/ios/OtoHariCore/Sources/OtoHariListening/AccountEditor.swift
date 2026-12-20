@@ -3,6 +3,7 @@ import SwiftUI
 import OtoHariCore
 
 struct AccountEditor: View {
+    @Environment(\.listeningColors) private var colors
     let session: DroppedNeedle.LibrarySession
     let rules: AccountRules
     let name: String
@@ -47,28 +48,27 @@ struct AccountEditor: View {
             }
         } else {
             VStack(spacing: television ? 26 : 12) {
+                #if os(iOS)
+                HStack(spacing: 8) {
+                    PhoneAlbumButton(label: "Cancel", icon: "arrow_left", raised: false, action: close)
+                    Text(destination == .albums ? "Filter albums" : destination == .artists ? "Filter artists" :
+                            destination == .favorites ? "Filter favorites" : playlist ? "DN smart playlist" : "Filter tracks")
+                        .font(.title3.bold()).foregroundStyle(colors.text).lineLimit(1).accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 0)
+                    if !playlist {
+                        Button("Apply", action: save).listeningPrimary().disabled(!rules.valid)
+                    }
+                }
+                #else
                 HStack {
                     Button("Cancel", action: close)
                     Spacer()
                     if playlist && rules.valid { Button("Preview tracks") { preview = true } }
-                    #if os(iOS)
-                    if !playlist {
-                        Button("Apply", action: save).listeningPrimary().disabled(!rules.valid)
-                    } else if named && rules.valid { Button("Save to DN", action: save) }
-                    #else
                     if named && rules.valid { Button(playlist ? "Save to DN" : "Apply", action: save) }
-                    #endif
-                }
-                #if os(iOS)
-                if let destination {
-                    Text(destination == .albums ? "Filter albums" : destination == .artists ? "Filter artists" :
-                            destination == .favorites ? "Filter favorites" : "Filter tracks")
-                        .font(.title2.bold()).foregroundStyle(.tint)
-                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 #endif
                 ScrollView {
-                    VStack(alignment: .leading, spacing: television ? 36 : 18) {
+                    VStack(alignment: .leading, spacing: television ? 36 : 14) {
                         if destination == .favorites { Text("Only favorite tracks").foregroundStyle(.secondary) }
                         if playlist { TextField("Playlist name", text: Binding(get: { name }, set: { update(rules, $0) })).listeningInput() }
                         choices(["Match all", "Match any"], rules.any ? 1 : 0) { index in change { $0.any = index == 1 } }
@@ -77,10 +77,23 @@ struct AccountEditor: View {
                         }
                         if rules.rules.count < 8 {
                             Button("Add rule") { change { $0.rules.append(destination == .favorites ? RuleField.last.rule() : RuleField.favorite.rule()) } }
+                                .listeningSecondary()
                         } else { Text("DN supports up to 8 rules.").foregroundStyle(.secondary) }
                         if tracks { ordering }
-                    }.padding(television ? 30 : 6)
+                    }.padding(television ? 30 : 4)
                 }
+                #if os(iOS)
+                if playlist {
+                    Divider().background(colors.line)
+                    HStack(spacing: 10) {
+                        if rules.valid {
+                            Button("Preview tracks") { preview = true }.frame(maxWidth: .infinity).listeningSecondary()
+                        }
+                        Button("Save to DN", action: save).frame(maxWidth: .infinity).listeningPrimary()
+                            .disabled(!(named && rules.valid))
+                    }
+                }
+                #endif
             }
             #if os(tvOS)
             .onExitCommand(perform: close)
@@ -89,15 +102,29 @@ struct AccountEditor: View {
     }
 
     private func choices(_ labels: [String], _ selected: Int?, _ select: @escaping (Int) -> Void) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: television ? 300 : 126), spacing: television ? 30 : 10)],
-                  spacing: television ? 28 : 10) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: television ? 300 : 112), spacing: television ? 30 : 8)],
+                  spacing: television ? 28 : 8) {
             ForEach(labels.indices, id: \.self) { index in
+                let active = index == selected
+                #if os(iOS)
+                Button { select(index) } label: {
+                    Text(labels[index]).font(.subheadline.weight(active ? .semibold : .regular))
+                        .foregroundStyle(active ? colors.onAction : colors.text).lineLimit(2)
+                        .frame(maxWidth: .infinity, minHeight: 40).padding(.horizontal, 8)
+                        .phoneSurface(active ? colors.action : colors.surface, in: RoundedRectangle(cornerRadius: 10),
+                                      role: active ? .action : .surface)
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(active ? colors.action : colors.line))
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(active ? .isSelected : [])
+                #else
                 Button { select(index) } label: {
                     HStack {
-                        if index == selected { Image(systemName: "checkmark") }
+                        if active { Image(systemName: "checkmark") }
                         Text(labels[index]).lineLimit(2)
                     }
-                }.accessibilityAddTraits(index == selected ? .isSelected : [])
+                }.accessibilityAddTraits(active ? .isSelected : [])
+                #endif
             }
         }
     }
@@ -112,7 +139,7 @@ struct AccountEditor: View {
     }
 
     private func ruleForm(_ i: Int, _ rule: AccountRule) -> some View {
-        VStack(alignment: .leading, spacing: television ? 28 : 12) {
+        VStack(alignment: .leading, spacing: television ? 28 : 10) {
             Text("\(i + 1) · " + rule.field.label).font(.headline).foregroundStyle(.tint)
             choices(fields.map(\.label), fields.firstIndex(of: rule.field)) { index in
                 if fields[index] != rule.field { change { $0.rules[i] = fields[index].rule() } }
@@ -126,16 +153,23 @@ struct AccountEditor: View {
                 }
             }
             if !rule.noValue { input(i, rule) }
-            if !rule.valid { Text("Complete this rule to continue.").foregroundStyle(.secondary) }
-            if rules.rules.count > 1 { Button("Remove rule") { change { $0.rules.remove(at: i) } } }
+            if !rule.valid { Text("Complete this rule to continue.").font(.caption).foregroundStyle(.secondary) }
+            if rules.rules.count > 1 {
+                Button("Remove rule", role: .destructive) { change { $0.rules.remove(at: i) } }
+            }
         }
+        #if os(iOS)
+        .padding(14)
+        .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(colors.line))
+        #endif
     }
 
     @ViewBuilder private func input(_ i: Int, _ rule: AccountRule) -> some View {
         switch rule.field {
         case .artist, .genre:
             let label = rule.field == .artist ? artists[rule.value] ?? names[rule.value] ?? rule.value : rule.value
-            Button(label.isEmpty ? "Choose " + rule.field.rawValue : label) { picking = i }
+            Button(label.isEmpty ? "Choose " + rule.field.rawValue : label) { picking = i }.listeningSecondary()
         case .rating:
             choices((1...5).map { "\($0) ★" }, (Int(rule.value) ?? 0) - 1) { index in
                 change { $0.rules[i].value = String(index + 1) }
@@ -145,7 +179,7 @@ struct AccountEditor: View {
             let title = rule.field == .year ? "Year · 1800–2100" : rule.field == .last ? "Days · 1–36,500" : plays
             number(title, rule.value) { text in change { $0.rules[i].value = text } }
             if rule.op == "between" { number("Through", rule.end) { text in change { $0.rules[i].end = text } } }
-            if rule.op == "not_in_last" { Text("Includes never played tracks.").foregroundStyle(.secondary) }
+            if rule.op == "not_in_last" { Text("Includes never played tracks.").font(.caption).foregroundStyle(.secondary) }
         }
     }
 
@@ -154,7 +188,7 @@ struct AccountEditor: View {
         choices(AccountRules.sorts.map(\.label), AccountRules.sorts.firstIndex(of: rules.sort)) { i in
             change { $0.sort = AccountRules.sorts[i] }
         }
-        Button(rules.descending ? "Descending" : "Ascending") { change { $0.descending.toggle() } }
+        Button(rules.descending ? "Descending" : "Ascending") { change { $0.descending.toggle() } }.listeningSecondary()
         if playlist {
             number("Track limit · 1–10,000 (optional)", rules.limit.map(String.init) ?? "") { text in
                 change { $0.limit = Int(text) }
@@ -164,6 +198,7 @@ struct AccountEditor: View {
 }
 
 private struct RulePicker: View {
+    @Environment(\.listeningColors) private var colors
     let session: DroppedNeedle.LibrarySession
     let field: RuleField
     let albums: Bool
@@ -179,26 +214,66 @@ private struct RulePicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: television ? 30 : 12) {
+            #if os(iOS)
+            HStack(spacing: 8) {
+                PhoneAlbumButton(label: "Back to rules", icon: "arrow_left", raised: false, action: close)
+                Text("Choose " + field.rawValue).font(.title3.bold()).foregroundStyle(colors.text)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+            }
+            #else
             Button("Back to rules", action: close)
+            #endif
             TextField("Find " + field.rawValue, text: Binding(get: { term }, set: { term = $0; cursor = nil; page = nil })).listeningInput()
-            if failed { Button("Retry") { retry += 1 } }
+            if failed { Button("Retry") { retry += 1 }.listeningSecondary() }
             else if let genres {
                 let matches = genres.matching(term)
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: television ? 28 : 12) {
-                        if matches.isEmpty { Text("No matches") }
+                    LazyVStack(alignment: .leading, spacing: television ? 28 : 8) {
+                        if matches.isEmpty { Text("No matches").foregroundStyle(.secondary) }
                         ForEach(matches) { pin in
-                            Button([pin.title, pin.detail].filter { !$0.isEmpty }.joined(separator: " · ")) { choose(pin) }
+                            let label = [pin.title, pin.detail].filter { !$0.isEmpty }.joined(separator: " · ")
+                            #if os(iOS)
+                            Button { choose(pin) } label: {
+                                HStack {
+                                    Text(label).foregroundStyle(colors.text)
+                                    Spacer()
+                                    AppGlyph(name: "chevron_right").frame(width: 16, height: 16).foregroundStyle(colors.muted)
+                                }
+                                .padding(.horizontal, 14).padding(.vertical, 12)
+                                .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 12))
+                                .overlay(RoundedRectangle(cornerRadius: 12).stroke(colors.line))
+                            }.buttonStyle(.plain)
+                            #else
+                            Button(label) { choose(pin) }
+                            #endif
                         }
-                    }.padding(television ? 30 : 6)
+                    }.padding(television ? 30 : 4)
                 }
             } else if let page {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: television ? 28 : 12) {
-                        if page.picks.isEmpty { Text("No matches") }
-                        ForEach(page.picks, id: \.pin.id) { item in Button(item.pin.title) { choose(item.pin) } }
-                        if let next = page.next { Button("More results") { self.page = nil; cursor = next } }
-                    }.padding(television ? 30 : 6)
+                    LazyVStack(alignment: .leading, spacing: television ? 28 : 8) {
+                        if page.picks.isEmpty { Text("No matches").foregroundStyle(.secondary) }
+                        ForEach(page.picks, id: \.pin.id) { item in
+                            #if os(iOS)
+                            Button { choose(item.pin) } label: {
+                                HStack {
+                                    Text(item.pin.title).foregroundStyle(colors.text)
+                                    Spacer()
+                                    AppGlyph(name: "chevron_right").frame(width: 16, height: 16).foregroundStyle(colors.muted)
+                                }
+                                .padding(.horizontal, 14).padding(.vertical, 12)
+                                .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 12))
+                                .overlay(RoundedRectangle(cornerRadius: 12).stroke(colors.line))
+                            }.buttonStyle(.plain)
+                            #else
+                            Button(item.pin.title) { choose(item.pin) }
+                            #endif
+                        }
+                        if let next = page.next {
+                            Button("More results") { self.page = nil; cursor = next }.frame(maxWidth: .infinity).listeningSecondary()
+                        }
+                    }.padding(television ? 30 : 4)
                 }
             } else { ProgressView("Searching…") }
         }

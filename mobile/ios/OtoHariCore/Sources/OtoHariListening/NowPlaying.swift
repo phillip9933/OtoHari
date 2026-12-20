@@ -71,6 +71,8 @@ struct NowPlaying: View {
         return PlaybackWaveform.request(player, active: !artworkOpen && phase == .active && wanted)
     }
     private var values: [Float] { waveform?.occurrence == request ? waveform?.peaks ?? [] : [] }
+    private var partialWaveform: Bool { waveform?.occurrence == request ? waveform?.partial ?? false : false }
+    private var waveformStatus: String? { waveform?.occurrence == request ? waveform?.status : nil }
 
     var body: some View {
         content.readWaveform(player, request: request, result: $waveform)
@@ -253,7 +255,8 @@ struct NowPlaying: View {
     private func phoneControls(_ track: Track, height: CGFloat) -> some View {
         VStack(spacing: 0) {
             phoneMetadata(track)
-            PlaybackBar(player: player, options: player.preferences.timeline, values: values, stacked: true)
+            PlaybackBar(player: player, options: player.preferences.timeline, values: values,
+                        partial: partialWaveform, status: waveformStatus, stacked: true)
                 .padding(.horizontal, 12)
             PlayerFeedback(player: player, session: session, track: track, field: .rating,
                            open: showRating, changed: feedbackChanged)
@@ -448,7 +451,8 @@ struct NowPlaying: View {
         case .timeline, .seek:
             if tile.rotary == true { SeekDial(player: player, tile: tile) }
             else {
-                PlaybackBar(player: player, options: tile.timeline, values: values)
+                PlaybackBar(player: player, options: tile.timeline, values: values,
+                            partial: partialWaveform, status: waveformStatus)
                     .background {
                         if tile.showsFader {
                             RoundedRectangle(cornerRadius: 6).fill(ListeningColors.rgb(0x1b2328))
@@ -582,9 +586,15 @@ struct NowPlaying: View {
                 }
             }
             .task(id: track.artworkKey) {
+                let limit = television ? 2048 : 1536
+                if let hit = player.cachedCurrentArtwork(track.artworkKey, limit: limit) {
+                    art = (track.artworkKey, UIImage(cgImage: hit))
+                    return
+                }
                 art = nil
                 if let data = await player.currentArtwork(track.artworkKey),
-                   let image = await AlbumThumbnail.decode(data, limit: television ? 2048 : 1536), !Task.isCancelled {
+                   let image = await AlbumThumbnail.decode(data, limit: limit), !Task.isCancelled {
+                    player.cacheCurrentArtwork(image, for: track.artworkKey, limit: limit)
                     art = (track.artworkKey, UIImage(cgImage: image))
                 }
             }
@@ -592,12 +602,16 @@ struct NowPlaying: View {
     }
 
     private func playerCover(onGrid: Bool, fits: Bool, bleed: Bool) -> some View {
-        Group {
+        let key = player.current?.artworkKey ?? ""
+        let limit = television ? 2048 : 1536
+        let visibleArt: UIImage? = (art?.key == key ? art?.image : nil)
+            ?? player.cachedCurrentArtwork(key, limit: limit).map { UIImage(cgImage: $0) }
+        return Group {
             if bleed { Color.clear }
             else { Color.clear.aspectRatio(1, contentMode: .fit) }
         }.overlay {
-            if let art, art.key == player.current?.artworkKey {
-                Image(uiImage: art.image).resizable().aspectRatio(contentMode: bleed ? .fill : .fit)
+            if let visibleArt {
+                Image(uiImage: visibleArt).resizable().aspectRatio(contentMode: bleed ? .fill : .fit)
             } else {
                 Image(systemName: "music.note").font(.system(size: 120)).foregroundStyle(.tint)
             }
@@ -736,6 +750,9 @@ struct NextPanel: View {
     @FocusState private var focused: Bool
 
     @State private var editing: UpcomingEdit?
+    #if os(iOS)
+    @State private var reposition: UpcomingEdit?
+    #endif
 
     private var header: some View {
         HStack {
@@ -750,7 +767,25 @@ struct NextPanel: View {
                     }
                 }
         }
+        #if os(tvOS)
         .modifier(QueueEditMenu(player: player, editing: $editing, more: nil, moved: { _ in }))
+        #else
+        .onChange(of: player.occurrence) { _ in reposition = nil }
+        .onChange(of: player.upcomingOrder) { _ in reposition = nil }
+        .onChange(of: player.windowStart) { _ in reposition = nil }
+        .fullScreenCover(isPresented: Binding(get: { reposition != nil }, set: { if !$0 { reposition = nil } })) {
+            if let edit = reposition {
+                MoveDialog(title: edit.song.title, scope: "Loaded queue", range: edit.moves, entry: edit.entry,
+                           cancel: { reposition = nil }) { destination in
+                    reposition = nil
+                    if edit.matches(now: player.index, token: player.occurrence, songs: player.queue,
+                                    latest: player.upcomingOrder, windowStart: player.windowStart) {
+                        _ = player.editQueue(edit, to: destination)
+                    }
+                }
+            }
+        }
+        #endif
     }
 
     var body: some View {
@@ -814,10 +849,33 @@ struct NextPanel: View {
                 }
             }
             if !compact && player.stationStatus == nil && index > now {
+                #if os(iOS)
+                if let edit = player.editTarget(index) {
+                    QueueRowActionMenu(
+                        revision: player.queueRevision,
+                        accessibilityLabel: "Edit " + song.title,
+                        playNext: edit.playNext,
+                        afterPicks: edit.afterPicks,
+                        up: edit.up,
+                        down: edit.down,
+                        canReposition: edit.moves.first < edit.moves.last,
+                        showDetails: false,
+                        useAppGlyph: false,
+                        tint: nil,
+                        onMove: { to, priority in
+                            if stillCurrent() { _ = player.editQueue(edit, to: to, prioritize: priority) }
+                        },
+                        onReposition: { if stillCurrent() { reposition = edit } },
+                        onDetails: {},
+                        onRemove: { if stillCurrent() { _ = player.editQueue(edit, to: nil) } }
+                    ).equatable()
+                }
+                #else
                 Button {
                     if stillCurrent() { editing = player.editTarget(index) }
                 } label: { Image(systemName: "ellipsis").frame(minWidth: 44, minHeight: 44) }
                     .accessibilityLabel("Edit " + song.title)
+                #endif
             }
             if !compact && player.stationStatus == nil && index > player.index + 1 {
                 Button("Play next") {
@@ -878,8 +936,12 @@ struct AlbumThumbnail: View {
     }
 
     var body: some View {
+        let cachedArt: UIImage? = turnCover?.image
+            ?? (loaded?.key == artID ? loaded?.image : nil)
+            ?? (pixels <= 512 ? portraits.thumbnails?.cached(artID).map { UIImage(cgImage: $0) } : nil)
+            ?? currentPlayer?.cachedCurrentArtwork(id, limit: pixels).map { UIImage(cgImage: $0) }
         Group {
-            if let art = turnCover?.image ?? (loaded?.key == artID ? loaded?.image : nil) {
+            if let art = cachedArt {
                 Image(uiImage: art).resizable().aspectRatio(contentMode: portraitFull ? .fit : .fill)
             }
             else { Image(systemName: artist != nil || tile?.hasPrefix("artist:") == true ? "person.fill" : "opticaldisc").foregroundStyle(.secondary) }
@@ -888,6 +950,11 @@ struct AlbumThumbnail: View {
         .clipShape(RoundedRectangle(cornerRadius: portraitFull || tile != nil ? 0 : artist != nil ? side / 2 : 8))
         .task(id: artID) {
             let key = artID
+            if let hit = (pixels <= 512 ? portraits.thumbnails?.cached(key) : nil)
+                ?? currentPlayer?.cachedCurrentArtwork(id, limit: pixels) {
+                loaded = (key, UIImage(cgImage: hit))
+                return
+            }
             loaded = nil
             let result: UIImage?
             if let turnCover {

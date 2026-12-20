@@ -166,8 +166,8 @@ import OtoHariHome
             Button("Save copy", action: saveCopy).disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.utf16.count > 80)
             Button("Cancel", role: .cancel) {}
         }
-        .confirmationDialog("Remove this copy? Your player and draft will stay as they are.",
-                            isPresented: $removing, titleVisibility: .visible) {
+        .modalDialog("Remove this copy? Your player and draft will stay as they are.",
+                            isPresented: $removing) {
             Button("Remove copy", role: .destructive) {
                 guard let item = preview, item.removable else { return }
                 message = prefs.removeCopy(item.id) ? "Removed copy" : "Couldn’t remove copy"

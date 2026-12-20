@@ -248,6 +248,14 @@ public final class PlaybackPreferences: ObservableObject {
         mini = value
     }
 
+    @Published public private(set) var carLayout = CarLayout()
+
+    public func setCarLayout(_ value: CarLayout) {
+        guard let owner, let data = try? value.encode() else { return }
+        UserDefaults.standard.set(data, forKey: owner + ".carLayout")
+        carLayout = value
+    }
+
     @Published public private(set) var autoplay = false
     func setAutoplay(_ enabled: Bool) {
         autoplay = enabled
@@ -308,6 +316,7 @@ public final class PlaybackPreferences: ObservableObject {
         }
         startScreen = StartScreen(rawValue: UserDefaults.standard.string(forKey: key + ".startScreen") ?? "") ?? .automatic
         mini = MiniLayout(saved: UserDefaults.standard.data(forKey: key + ".mini"))
+        carLayout = CarLayout(saved: UserDefaults.standard.data(forKey: key + ".carLayout"))
         shuffle.connect(key)
         equalizer.listener(curves.preset(for: key))
         let store = SongFadeStore(.standard, owner: key, scope: scope)

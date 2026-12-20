@@ -37,6 +37,12 @@ for (const [name, platform] of [['OtoHariNative', 'iphonesimulator'], ['OtoHariT
         }
     };
     checkAssets('Assets.xcassets/' + catalog);
+    if (name === 'OtoHariNative') {
+        const config = readFileSync(file('Native.xcconfig'), 'utf8');
+        const icons = config.match(/^ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = (.+)$/m)?.[1].trim().split(/\s+/);
+        assert.deepEqual(icons, ['OHSnow', 'OHOcean', 'OHHoney', 'OHCoral', 'OHIris', 'OHMint', 'OHRose']);
+        for (const icon of icons) checkAssets('Assets.xcassets/' + icon + '.appiconset');
+    }
     const products = objects[app].packageProductDependencies.map(id => objects[id].productName);
     for (const product of ['OtoHariCore', 'OtoHariListening', 'OtoHariPlayback']) {
         assert.ok(products.includes(product), name + ' needs ' + product);

@@ -10,15 +10,26 @@ struct TrackPicker: View {
     let add: ([Track]) -> Void
     var cancel: (() -> Void)? = nil
     let close: () -> Void
+    @Environment(\.listeningColors) private var colors
     @State private var actions = false
 
     var body: some View {
-        VStack(spacing: television ? 20 : 10) {
+        VStack(spacing: television ? 20 : 12) {
+            #if os(iOS)
+            HStack(spacing: 10) {
+                PhoneAlbumButton(label: actions || cancel != nil ? "Back" : "Cancel", icon: "arrow_left", raised: false, action: back)
+                Text(actions ? "Actions" : "Select songs").font(.title3.weight(.semibold)).foregroundStyle(colors.text).lineLimit(1)
+                Spacer()
+                Text("\(draft.count) of \(draft.rows.count) loaded")
+                    .font(.caption.weight(.medium)).foregroundStyle(colors.accent)
+            }
+            #else
             HStack {
                 Button(actions || cancel != nil ? "Back" : "Cancel", action: back)
                 Spacer()
                 Text("\(draft.count) of \(draft.rows.count) loaded").foregroundStyle(.tint)
             }
+            #endif
             if actions {
                 options(draft.selected())
             } else {
@@ -29,11 +40,9 @@ struct TrackPicker: View {
                           action: "Actions", next: { actions = true })
             }
         }
-        .font(.caption)
         #if os(tvOS)
+        .font(.caption)
         .onExitCommand(perform: back)
-        #else
-        .listeningSecondary()
         #endif
     }
 
@@ -43,18 +52,31 @@ struct TrackPicker: View {
 
     private func options(_ tracks: [Track]) -> some View {
         ScrollView {
-            VStack(spacing: television ? 28 : 12) {
+            VStack(spacing: television ? 28 : 10) {
+                #if os(iOS)
+                Button("Play") { player.play(tracks, at: 0, session: session); close() }
+                    .listeningPrimary()
+                Button("Shuffle") { player.playShuffled(tracks, session: session); close() }
+                    .listeningSecondary()
+                Button("Play next") { player.enqueue(tracks, placement: .next, session: session); close() }
+                    .listeningSecondary()
+                Button("Add to Up Next") { player.enqueue(tracks, placement: .upNext, session: session); close() }
+                    .listeningSecondary()
+                Button("Add to queue") { player.enqueue(tracks, placement: .end, session: session); close() }
+                    .listeningSecondary()
+                if !session.offlineOnly {
+                    Button("Add to playlist") { add(tracks) }.listeningSecondary()
+                }
+                if let store = player.downloads {
+                    DownloadControl(store: store, tracks: tracks).listeningSecondary()
+                }
+                #else
                 Button("Play") { player.play(tracks, at: 0, session: session); close() }
                 Button("Shuffle") { player.playShuffled(tracks, session: session); close() }
-                #if os(tvOS)
                 TelevisionQueueActions(player: player, tracks: tracks, close: close)
-                #else
-                Button("Play next") { player.enqueue(tracks, placement: .next, session: session); close() }
-                Button("Add to Up Next") { player.enqueue(tracks, placement: .upNext, session: session); close() }
-                Button("Add to queue") { player.enqueue(tracks, placement: .end, session: session); close() }
-                #endif
                 if !session.offlineOnly { Button("Add to playlist") { add(tracks) } }
                 if let store = player.downloads { DownloadControl(store: store, tracks: tracks) }
+                #endif
             }.padding(television ? 30 : 4)
         }
     }
@@ -69,6 +91,7 @@ private struct CheckRows<Item>: View {
     let all, clear: () -> Void
     let action: String
     let next: () -> Void
+    @Environment(\.listeningColors) private var colors
     @FocusState private var focus: Int?
 
     var body: some View {
@@ -78,12 +101,25 @@ private struct CheckRows<Item>: View {
             VStack(spacing: 26) { choices }.frame(maxHeight: .infinity, alignment: .top).focusSection()
         }
         #else
-        VStack {
+        VStack(spacing: 10) {
             rows
-            ViewThatFits {
-                HStack { choices }
-                VStack { choices }
+            Divider().overlay(colors.line)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    Button("Select all", action: all).listeningSecondary()
+                    Button("Clear", action: clear).listeningSecondary()
+                    Spacer(minLength: 4)
+                    Button(action, action: next).listeningPrimary().disabled(count == 0)
+                }
+                VStack(spacing: 8) {
+                    HStack(spacing: 8) {
+                        Button("Select all", action: all).listeningSecondary()
+                        Button("Clear", action: clear).listeningSecondary()
+                    }
+                    Button(action, action: next).listeningPrimary().disabled(count == 0)
+                }
             }
+            .padding(.top, 2)
         }
         #endif
     }
@@ -99,7 +135,7 @@ private struct CheckRows<Item>: View {
     private var rows: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(spacing: television ? 22 : 6) {
+                LazyVStack(spacing: television ? 22 : 8) {
                     ForEach(entries.indices, id: \.self) { i in
                         row(i).focused($focus, equals: i).id(i)
                     }
@@ -116,6 +152,31 @@ private struct CheckRows<Item>: View {
 
     private func row(_ i: Int) -> some View {
         let picked = contains(i)
+        #if os(iOS)
+        return Button { toggle(i) } label: {
+            HStack(spacing: 12) {
+                Image(systemName: picked ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(picked ? colors.accent : colors.muted)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title(entries[i])).font(.body.weight(.semibold)).foregroundStyle(colors.text).lineLimit(1)
+                    let sub = subtitle(entries[i])
+                    if !sub.isEmpty {
+                        Text(sub).font(.caption).foregroundStyle(colors.muted).lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 8)
+                Text("\(i + 1)").font(.caption.monospacedDigit()).foregroundStyle(colors.muted)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+            .phoneSurface(picked ? colors.accent.opacity(0.14) : colors.surface, in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(picked ? colors.accent : colors.line))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(picked ? .isSelected : [])
+        #else
         return Button { toggle(i) } label: {
             HStack {
                 Image(systemName: picked ? "checkmark.circle.fill" : "circle").accessibilityHidden(true)
@@ -128,6 +189,7 @@ private struct CheckRows<Item>: View {
             }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         }
         .accessibilityAddTraits(picked ? .isSelected : [])
+        #endif
     }
 }
 
@@ -139,6 +201,7 @@ struct CollectionPicker: View {
     let expired: () -> Void
     let add: ([Track]) -> Void
     let close: () -> Void
+    @Environment(\.listeningColors) private var colors
     @State private var review: TrackSelection?
     @State private var pending = false
     @State private var message: String?
@@ -147,16 +210,30 @@ struct CollectionPicker: View {
         if let tracks = Binding($review) {
             TrackPicker(session: session, player: player, draft: tracks, add: add, cancel: { review = nil }, close: close)
         } else {
-            VStack(spacing: television ? 20 : 10) {
+            VStack(alignment: .leading, spacing: television ? 20 : 12) {
+                #if os(iOS)
+                HStack(spacing: 10) {
+                    PhoneAlbumButton(label: "Cancel", icon: "arrow_left", raised: false, action: back)
+                    Text("Select music").font(.title3.weight(.semibold)).foregroundStyle(colors.text).lineLimit(1)
+                    Spacer()
+                    Text("\(draft.count) of \(draft.rows.count) loaded")
+                        .font(.caption.weight(.medium)).foregroundStyle(colors.accent)
+                }
+                #else
                 HStack {
                     Button("Cancel", action: back)
                     Spacer()
                     Text("\(draft.count) of \(draft.rows.count) loaded").foregroundStyle(.tint)
                 }
+                #endif
                 if pending {
-                    ProgressView("Preparing selected music…").task { await load() }
+                    ProgressView("Preparing selected music…")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .task { await load() }
                 } else {
-                    Text(message ?? "Tracks follow the order you select. Repeated songs are kept.").foregroundStyle(.secondary)
+                    Text(message ?? "Tracks follow the order you select. Repeated songs are kept.")
+                        .font(television ? .caption : .subheadline)
+                        .foregroundStyle(.secondary)
                     CheckRows(entries: draft.rows, count: draft.count, contains: { draft.contains($0) },
                               toggle: { draft.toggle($0); message = nil }, title: { $0.title },
                               subtitle: { [$0.label, $0.detail].filter { !$0.isEmpty }.joined(separator: " · ") },
@@ -164,11 +241,9 @@ struct CollectionPicker: View {
                               action: "Review tracks", next: { message = nil; pending = true })
                 }
             }
-            .font(.caption)
             #if os(tvOS)
+            .font(.caption)
             .onExitCommand(perform: back)
-            #else
-            .listeningSecondary()
             #endif
         }
     }

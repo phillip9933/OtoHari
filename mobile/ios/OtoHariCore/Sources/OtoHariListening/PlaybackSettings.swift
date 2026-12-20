@@ -136,7 +136,7 @@ struct PlaybackSettings: View {
         SettingsTopic.matching(search, downloads: player.downloads != nil,
                                online: !prefs.offlineOnly, cache: session.viewedMedia != nil,
                                listener: prefs.hasListener, history: player.offlineHistory != nil)
-            .subtracting(television ? [.buttonStyle] : [])
+            .subtracting(television ? [.buttonStyle, .car, .appIcon] : [])
     }
 
     var body: some View {
@@ -162,7 +162,7 @@ struct PlaybackSettings: View {
         PhoneSettingsDirectory(session: session, player: player, query: $query, offline: prefs.offlineOnly || session.offlineOnly,
             matches: topics(query), back: back, navigate: navigate, layoutEditor: layoutEditor,
             downloadOptions: downloadOptions, signOut: { confirm = true }, open: select)
-            .confirmationDialog(signOutPrompt, isPresented: $confirm, titleVisibility: .visible) {
+            .modalDialog(signOutPrompt, isPresented: $confirm) {
                 Button(language[.signOut], role: .destructive, action: signOut)
                 Button(language[.cancel], role: .cancel) {}
             }
@@ -188,6 +188,7 @@ struct PlaybackSettings: View {
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 24)
             }
+            .edgeBackSwipe(action: { self.selected = nil })
         } else {
             directory.onAppear { selected = nil }
                 .settingsSwipe(open: false, enabled: swipeBack && query.isEmpty && !confirm && !profile && !access && !listening, move: back)
@@ -211,7 +212,7 @@ struct PlaybackSettings: View {
                     Button(language[.back], action: back)
                     Spacer()
                     Button(language[.signOut]) { confirm = true }
-                        .confirmationDialog(signOutPrompt, isPresented: $confirm, titleVisibility: .visible) {
+                        .modalDialog(signOutPrompt, isPresented: $confirm) {
                             Button(language[.signOut], role: .destructive, action: signOut)
                             Button(language[.cancel], role: .cancel) {}
                         }
@@ -340,6 +341,18 @@ struct PlaybackSettings: View {
             #if os(iOS)
             Text(language[.buttonStyle]).font(.title2.bold()).foregroundStyle(.tint)
             PhoneInterfaceSettings(prefs: prefs)
+            #else
+            EmptyView()
+            #endif
+        case .appIcon:
+            #if os(iOS)
+            PhoneAppIconSettings()
+            #else
+            EmptyView()
+            #endif
+        case .car:
+            #if os(iOS)
+            PhoneCarSettings(prefs: prefs, downloads: player.downloads != nil)
             #else
             EmptyView()
             #endif
@@ -639,12 +652,18 @@ private struct MediaLimit: View {
             Text(kind == .artwork ? "Cover artwork" : kind.rawValue).font(.headline).foregroundStyle(.tint)
             if let usage = current {
                 StoragePanel {
-                    Picker(kind.rawValue + " cache limit", selection: Binding(get: { usage.limitMiB }, set: { limit in
-                        if limit < usage.limitMiB && usage.bytes > limit * 1048576 { pending = limit }
-                        else { apply(limit) }
-                    })) {
-                        ForEach(kind.limits, id: \.self) { Text($0 == 0 ? "Off" : "\($0) MiB").tag($0) }
-                    }.disabled(busy)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(kind.rawValue + " cache limit").font(.subheadline.weight(.medium))
+                        PhoneSettingsChoice(
+                            label: kind.rawValue + " cache limit",
+                            options: kind.limits,
+                            selection: Binding(get: { usage.limitMiB }, set: { limit in
+                                if limit < usage.limitMiB && usage.bytes > limit * 1048576 { pending = limit }
+                                else { apply(limit) }
+                            }),
+                            name: { $0 == 0 ? "Off" : "\($0) MiB" }
+                        ).disabled(busy)
+                    }
                     Text("\(usage.count) cached · " + ByteCountFormatter.string(fromByteCount: Int64(usage.bytes), countStyle: .binary))
                         .foregroundStyle(.secondary)
                     if kind == .artwork && !busy && pending == nil && usage.limitMiB > 0 && !session.offlineOnly {
@@ -861,7 +880,7 @@ private struct HistorySettings: View {
         if history.pending > 0 {
             Button("Discard pending listens (\(history.pending))") { confirm = true }
                 .disabled(history.busy || !history.ready)
-                .confirmationDialog("Discard pending listens?", isPresented: $confirm, titleVisibility: .visible) {
+                .modalDialog("Discard pending listens?", isPresented: $confirm) {
                     Button("Discard", role: .destructive, action: history.discard)
                 }
         }

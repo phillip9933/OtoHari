@@ -32,6 +32,28 @@ struct AheadOptions: View {
     @Binding var value: ReadAhead
 
     var body: some View {
+        #if os(iOS)
+        VStack(alignment: .leading, spacing: 6) {
+            Text("\(name) tracks ahead").font(.subheadline.weight(.medium))
+            PhoneSettingsChoice(
+                label: "\(name) tracks ahead",
+                options: ReadAhead.counts,
+                selection: $value.count,
+                name: { $0 == 0 ? "Off" : String($0) }
+            )
+        }
+        if value.count > 0 {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("\(name) speed limit").font(.subheadline.weight(.medium))
+                PhoneSettingsChoice(
+                    label: "\(name) speed limit",
+                    options: ReadAhead.rates,
+                    selection: $value.rateKiBps,
+                    name: { $0 == 0 ? "Unlimited" : "\($0) KiB/s" }
+                )
+            }
+        }
+        #else
         Picker("\(name) tracks ahead", selection: $value.count) {
             ForEach(ReadAhead.counts, id: \.self) { count in
                 Text(count == 0 ? "Off" : String(count)).tag(count)
@@ -44,6 +66,7 @@ struct AheadOptions: View {
                 }
             }
         }
+        #endif
     }
 }
 
@@ -113,11 +136,23 @@ struct DownloadOptions: View {
         Toggle("Keep completed streams", isOn: $draft.cachePlayback)
         Text("Save songs as you listen, at streaming quality. Older cached songs make room for new ones. Turning this off keeps existing copies.")
             .foregroundStyle(.secondary)
+        #if os(iOS)
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Playback cache limit").font(.subheadline.weight(.medium))
+            PhoneSettingsChoice(
+                label: "Playback cache limit",
+                options: DownloadPolicy.limits,
+                selection: $draft.cacheMiB,
+                name: { $0 < 1024 ? "\($0) MiB" : "\($0 / 1024) GiB" }
+            )
+        }
+        #else
         Picker("Playback cache limit", selection: $draft.cacheMiB) {
             ForEach(DownloadPolicy.limits, id: \.self) { size in
                 Text(size < 1024 ? "\(size) MiB" : "\(size / 1024) GiB").tag(size)
             }
         }
+        #endif
     }
 
     @ViewBuilder private var upcomingSettings: some View {
@@ -138,11 +173,20 @@ struct DownloadOptions: View {
         Text("iOS chooses when to refresh selected collections. Offline mode pauses updates.")
             .foregroundStyle(.secondary)
         Text("Automatic audio limit").font(.headline).foregroundStyle(.tint)
+        #if os(iOS)
+        PhoneSettingsChoice(
+            label: "Automatic audio limit",
+            options: DownloadPolicy.limits,
+            selection: $draft.limitMiB,
+            name: { $0 < 1024 ? "\($0) MiB" : "\($0 / 1024) GiB" }
+        )
+        #else
         Picker("Automatic audio limit", selection: $draft.limitMiB) {
             ForEach(DownloadPolicy.limits, id: \.self) { size in
                 Text(size < 1024 ? "\(size) MiB" : "\(size / 1024) GiB").tag(size)
             }
         }
+        #endif
     }
 
     @ViewBuilder private var sources: some View {
@@ -285,7 +329,7 @@ struct DownloadOptions: View {
                 if !Task.isCancelled { notice = "Couldn’t verify settings. Check your connection and download access." }
             }
         }
-        .confirmationDialog("Update download settings?", isPresented: $confirm, titleVisibility: .visible) {
+        .modalDialog("Update download settings?", isPresented: $confirm) {
             Button("Save", action: save)
             Button("Cancel", role: .cancel) {}
         } message: {

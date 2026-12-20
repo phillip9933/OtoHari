@@ -295,7 +295,8 @@ public struct BrowseSource: Sendable {
 
     public func load(_ session: DroppedNeedle.LibrarySession, layout: HomeLayout, cursor: String? = nil, owned: OwnedReleases? = nil,
                      includeDeck: Bool = false, visibleTracks: [Track]? = nil, includeSmartPlaylists: Bool = false,
-                     smartPreview: (@MainActor @Sendable (Int, [Track]) -> Void)? = nil) async throws -> BrowsePage {
+                     smartPreview: (@MainActor @Sendable (Int, [Track]) -> Void)? = nil,
+                     radioExclude: [String] = []) async throws -> BrowsePage {
         if serverOrder != nil {
             guard supportsServerOrder else { throw DNError.invalidResponse }
         }
@@ -338,6 +339,10 @@ public struct BrowseSource: Sendable {
         }
         if let detail, detail.kind == .playlist {
             return try await session.playlistForDisplay(detail.key)
+        }
+        if let detail, detail.kind == .radio {
+            let excluded = !radioExclude.isEmpty ? radioExclude : layout.savedBatch(detail)
+            return BrowsePage(TrackPage(items: try await session.openRadio(detail, excludeTrackIDs: excluded), next: nil))
         }
         if let detail { return BrowsePage(try await session.open(detail, cursor: cursor)) }
         switch destination {

@@ -144,9 +144,9 @@ struct AccountAccess: View {
         #if os(tvOS)
         .onExitCommand(perform: back)
         #endif
-        .confirmationDialog("Sign out this device?", isPresented: Binding(
+        .modalDialog("Sign out this device?", isPresented: Binding(
             get: { confirm != nil }, set: { if !$0 { confirm = nil } }
-        ), titleVisibility: .visible, presenting: confirm) { target in
+        ), presenting: confirm) { target in
             Button("Sign out device", role: .destructive) { load(target) }
             Button("Cancel", role: .cancel) {}
         } message: { target in

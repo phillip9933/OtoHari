@@ -23,13 +23,19 @@ struct CollectionCover: View {
         if let key = scope.playlist(pin) {
             let pixels = side > 112 ? 512 : 224
             let request = "playlist:\(key):\(scope.revisions[key] ?? 0):\(pixels)"
+            let immediate = (loaded == request ? image : nil) ?? scope.thumbnails?.cached(request).map { UIImage(cgImage: $0) }
             Group {
-                if loaded != request { Color.clear.frame(width: side, height: side) }
-                else if let image {
-                    Image(uiImage: image).resizable().scaledToFill().frame(width: side, height: side)
+                if let immediate {
+                    Image(uiImage: immediate).resizable().scaledToFill().frame(width: side, height: side)
                         .clipShape(RoundedRectangle(cornerRadius: side > 120 ? 12 : 7))
-                } else { automatic }
+                } else if loaded != request { Color.clear.frame(width: side, height: side) }
+                else { automatic }
             }.task(id: request) {
+                if let hit = scope.thumbnails?.cached(request) {
+                    image = UIImage(cgImage: hit)
+                    loaded = request
+                    return
+                }
                 let read: @MainActor () async -> CGImage? = {
                     guard let data = await PortraitFiles.shared.read(key) else { return nil }
                     return await AlbumThumbnail.decode(data, limit: pixels)

@@ -388,7 +388,7 @@ struct DeletePlaylistButton: View {
         Button(role: .destructive) { asking = true } label: {
             Label("Delete playlist", systemImage: "trash")
         }
-        .confirmationDialog(local ? "Delete “\(name)” from this device?" : "Delete “\(name)” from DroppedNeedle?", isPresented: $asking, titleVisibility: .visible) {
+        .modalDialog(local ? "Delete “\(name)” from this device?" : "Delete “\(name)” from DroppedNeedle?", isPresented: $asking) {
             Button("Delete playlist", role: .destructive, action: delete)
             Button("Cancel", role: .cancel) {}
         } message: { Text("This won’t delete the songs from your library.") }
@@ -429,9 +429,9 @@ struct PhonePlaylistEditRows: View {
             }
         }
         .onChange(of: document) { _ in scope = UUID(); moving = nil; removing = nil }
-        .confirmationDialog("Remove track?", isPresented: Binding(
+        .modalDialog("Remove track?", isPresented: Binding(
             get: { removing != nil }, set: { if !$0 { removing = nil } }
-        ), titleVisibility: .visible, presenting: removing) { row in
+        ), presenting: removing) { row in
             Button("Remove track", role: .destructive) { edit(.remove(row.id)) }
             Button("Cancel", role: .cancel) {}
         } message: { row in

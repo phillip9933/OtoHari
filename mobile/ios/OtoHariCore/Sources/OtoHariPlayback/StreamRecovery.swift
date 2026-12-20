@@ -66,19 +66,59 @@ struct StreamRecovery {
     private var attempts = 0
     private var resumedAt: Double?
     private var stalledSince: ContinuousClock.Instant?
+    private var frozenSince: ContinuousClock.Instant?
+    private var frozenBuffer: Double?
+    private var playbackStalled = false
 
     mutating func observed(position: Double, rendering: Bool) {
         if rendering {
             stalledSince = nil
+            frozenSince = nil
+            frozenBuffer = nil
+            playbackStalled = false
             deadline = nil
             if let resumedAt, position >= resumedAt + 10 { self = Self() }
         }
     }
 
-    mutating func stalled(waiting: Bool, changedRoute: Bool, now: ContinuousClock.Instant = .now) -> Bool {
-        guard waiting && changedRoute else { stalledSince = nil; return false }
-        guard let since = stalledSince else { stalledSince = now; return false }
-        return now >= since.advanced(by: .seconds(3))
+    mutating func notePlaybackStalled(now: ContinuousClock.Instant = .now) {
+        playbackStalled = true
+        if frozenSince == nil { frozenSince = now }
+    }
+
+    mutating func stalled(waiting: Bool, changedRoute: Bool, buffered: Double? = nil,
+                          now: ContinuousClock.Instant = .now) -> Bool {
+        guard waiting else {
+            stalledSince = nil
+            frozenSince = nil
+            frozenBuffer = nil
+            playbackStalled = false
+            return false
+        }
+        if changedRoute {
+            if let since = stalledSince {
+                if now >= since.advanced(by: .seconds(3)) { return true }
+            } else {
+                stalledSince = now
+            }
+        } else {
+            stalledSince = nil
+        }
+        // Same-route stall recovery: only trigger if the loaded buffer has completely
+        // stopped advancing (as happens when AVPlayer exhausts its buffer after a dropped
+        // resource-loader request on Wi-Fi/LAN). A slow connection whose buffer keeps
+        // growing resets the clock and is left alone.
+        guard let buffered, buffered.isFinite else { return false }
+        if let previous = frozenBuffer, buffered > previous + 0.05 {
+            frozenBuffer = buffered
+            frozenSince = now
+            playbackStalled = false
+            return false
+        }
+        if frozenBuffer == nil { frozenBuffer = buffered }
+        guard let since = frozenSince else { frozenSince = now; return false }
+        let threshold: Duration = playbackStalled ? .seconds(4) : .seconds(6)
+        return now >= since.advanced(by: threshold)
     }
 
     mutating func begin(now: ContinuousClock.Instant = .now) -> Bool {
@@ -95,6 +135,9 @@ struct StreamRecovery {
         attempts += 1
         resumedAt = position
         stalledSince = nil
+        frozenSince = nil
+        frozenBuffer = nil
+        playbackStalled = false
         return .reopen
     }
 }

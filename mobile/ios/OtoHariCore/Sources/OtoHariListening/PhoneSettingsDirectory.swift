@@ -121,8 +121,14 @@ struct PhoneSettingsDirectory: View {
         topic(.layout, .layout, "disc_3")
         topic(.mini, .mini, "eighth_note")
         topic(.theme, .theme, "palette")
+        if matches.contains(.appIcon) {
+            rows.append(Row(title: "App icon", icon: "grid_2x2") { open(.appIcon) })
+        }
         topic(.buttonStyle, .buttonStyle, "sliders_horizontal")
         topic(.start, .navigationStart, "panel_bottom")
+        if matches.contains(.car) {
+            rows.append(Row(title: "CarPlay", icon: "sliders_horizontal") { open(.car) })
+        }
         section(labels.appearance)
 
         topic(.quality, .quality, "wifi")

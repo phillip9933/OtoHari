@@ -101,9 +101,8 @@ struct PhoneCategoryCommands<Shuffle: View, Filter: View, Options: View>: View {
             }
             if let issue { Text(issue).foregroundStyle(colors.text) }
         }
-        .confirmationDialog(confirmation?.command.rawValue ?? title,
-            isPresented: Binding(get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }),
-            titleVisibility: .visible, presenting: confirmation) { batch in
+        .modalDialog(confirmation?.command.rawValue ?? title,
+            isPresented: Binding(get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }), presenting: confirmation) { batch in
             Button(batch.command.rawValue) { cancelShuffle(); loading = batch }
             Button("Cancel", role: .cancel) {}
         } message: { batch in

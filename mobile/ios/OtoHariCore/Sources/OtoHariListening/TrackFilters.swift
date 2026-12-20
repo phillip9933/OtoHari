@@ -67,6 +67,7 @@ struct PhoneTrackFilters: View {
 #endif
 
 struct TrackFilters: View {
+    @Environment(\.listeningColors) private var colors
     @State var rules: SmartRules
     let favorites: Bool
     let advanced: Bool
@@ -82,14 +83,28 @@ struct TrackFilters: View {
     }
 
     private var editor: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        let titleText = depth > 0 ? "Rule group · Level " + String(depth) : (favorites ? "Filter favorites" : "Filter tracks")
+        let valid = !(advanced && (depth > 0 || rules.count > 0) && !rules.valid)
+        return VStack(alignment: .leading, spacing: television ? 16 : 12) {
+            #if os(iOS)
+            HStack(spacing: 8) {
+                PhoneAlbumButton(label: "Cancel", icon: "arrow_left", raised: false, action: cancel)
+                Text(titleText).font(.title3.bold()).foregroundStyle(colors.text)
+                    .lineLimit(1).accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                Button("Reset") {
+                    if advanced { rules = SmartRules() } else { rules.filter = TrackFilter() }
+                }.foregroundStyle(colors.accent)
+            }
+            #else
             HStack {
-                Text(depth > 0 ? "Rule group · Level " + String(depth) : (favorites ? "Filter favorites" : "Filter tracks")).font(.headline).foregroundStyle(.tint)
+                Text(titleText).font(.headline).foregroundStyle(.tint)
                 Spacer()
                 Button("Reset") {
                     if advanced { rules = SmartRules() } else { rules.filter = TrackFilter() }
                 }
             }
+            #endif
             ScrollView {
                 VStack(alignment: .leading, spacing: television ? 32 : 16) {
                     if !favorites { Toggle("Only favorites", isOn: $rules.filter.favorites) }
@@ -104,10 +119,22 @@ struct TrackFilters: View {
                     if depth == 0 { sorting }
                 }.padding(television ? 28 : 4)
             }
+            #if os(iOS)
+            Divider().background(colors.line)
+            if !valid { Text("Check each rule.").font(.caption).foregroundStyle(colors.muted) }
+            HStack(spacing: 10) {
+                Button("Cancel", action: cancel).frame(maxWidth: .infinity).listeningSecondary()
+                Button("Apply") {
+                    var committed = rules
+                    if !committed.valid { committed.any = false }
+                    apply(committed)
+                }.frame(maxWidth: .infinity).listeningPrimary().disabled(!valid)
+            }
+            #else
             HStack {
                 Button("Cancel", action: cancel)
                 Spacer()
-                if advanced && (depth > 0 || rules.count > 0) && !rules.valid {
+                if !valid {
                     Text("Check each rule.").foregroundStyle(.secondary)
                 } else {
                     Button("Apply") {
@@ -117,6 +144,7 @@ struct TrackFilters: View {
                     }
                 }
             }
+            #endif
         }.font(television ? .caption : .body)
         #if os(tvOS)
         .onExitCommand(perform: cancel)
@@ -147,19 +175,36 @@ struct TrackFilters: View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: television ? 245 : 94), spacing: television ? 32 : 8)],
                   spacing: television ? 28 : 8) {
             ForEach(options, id: \.self) { value in
+                let selected = selection == value
+                #if os(iOS)
+                Button { select(value) } label: {
+                    Text(label(value))
+                        .font(.subheadline.weight(selected ? .semibold : .regular))
+                        .foregroundStyle(selected ? colors.onAction : colors.text)
+                        .frame(maxWidth: .infinity, minHeight: 40)
+                        .padding(.horizontal, 8)
+                        .phoneSurface(selected ? colors.action : colors.surface, in: RoundedRectangle(cornerRadius: 10),
+                                      role: selected ? .action : .surface)
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(selected ? colors.action : colors.line))
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                #else
                 Button { select(value) } label: {
                     Text(label(value)).frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .overlay(alignment: .bottom) {
-                    if selection == value { Capsule().fill(.tint).frame(height: 3) }
+                    if selected { Capsule().fill(.tint).frame(height: 3) }
                 }
-                .accessibilityAddTraits(selection == value ? .isSelected : [])
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                #endif
             }
         }
     }
 }
 
 struct RuleFields: View {
+    @Environment(\.listeningColors) private var colors
     @Binding var rules: SmartRules
     let allowQuery: Bool
     let depth: Int
@@ -177,25 +222,33 @@ struct RuleFields: View {
     var body: some View {
         ForEach(SmartCondition.allCases, id: \.self) { field in
             if rules.extras[field] != nil {
-                VStack(alignment: .leading) {
-                    Text(field.label)
-                    HStack {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(field.label).font(.subheadline.weight(.medium))
+                    HStack(spacing: 8) {
                         if field != .notFavorite {
                             TextField(field.label, text: Binding(
                                 get: { rules.extras[field] ?? "" },
                                 set: { rules.extras[field] = $0 }
                             )).listeningInput()
+                        } else {
+                            Spacer()
                         }
+                        #if os(iOS)
+                        Button(role: .destructive) { rules.extras[field] = nil } label: {
+                            Image(systemName: "trash").frame(width: 44, height: 44)
+                        }.accessibilityLabel("Remove")
+                        #else
                         Button("Remove") { rules.extras[field] = nil }
+                        #endif
                     }
                 }
             }
         }
         ForEach(Array(rules.groups.enumerated()), id: \.offset) { index, group in
-            HStack {
+            HStack(spacing: 8) {
                 if group.count == 1, let field = group.extras.keys.first {
-                    VStack(alignment: .leading) {
-                        Text(field.label)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(field.label).font(.subheadline.weight(.medium))
                         TextField(field.label, text: Binding(get: {
                             rules.groups.indices.contains(index) ? (rules.groups[index].extras[field] ?? "") : ""
                         }, set: { value in
@@ -203,21 +256,57 @@ struct RuleFields: View {
                         })).listeningInput()
                     }
                 } else {
-                    VStack(alignment: .leading) {
+                    VStack(alignment: .leading, spacing: 2) {
                         Text("Group " + String(index + 1) + (group.any ? " · Match any" : " · Match all"))
-                        Text(group.ruleSummary).lineLimit(2).foregroundStyle(.secondary)
+                            .font(.subheadline.weight(.semibold))
+                        Text(group.ruleSummary).font(.caption).lineLimit(2).foregroundStyle(.secondary)
                     }
                     Spacer()
                 }
+                #if os(iOS)
+                Button { edit(index) } label: {
+                    AppGlyph(name: "pencil").frame(width: 18, height: 18).foregroundStyle(colors.text)
+                        .frame(width: 40, height: 40)
+                }.buttonStyle(.plain).accessibilityLabel("Edit")
+                Button(role: .destructive) { rules.groups.remove(at: index) } label: {
+                    Image(systemName: "trash").frame(width: 40, height: 40)
+                }.accessibilityLabel("Remove")
+                #else
                 Button("Edit") { edit(index) }
                 Button("Remove") { rules.groups.remove(at: index) }
+                #endif
             }
         }
+        #if os(iOS)
+        HStack(spacing: 8) {
+            if !fields.isEmpty {
+                Button(adding ? "Cancel adding" : "Add rule") { adding.toggle() }.listeningSecondary()
+            }
+            if !adding && depth < 7 {
+                Button("Add group") { edit(rules.groups.count) }.listeningSecondary()
+            }
+        }
+        if adding && !fields.isEmpty {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 142), spacing: 8)], spacing: 8) {
+                ForEach(fields, id: \.self) { field in
+                    Button {
+                        if rules.extras[field] == nil { rules.extras[field] = field == .notFavorite ? "true" : "" }
+                        else { rules.groups.append(SmartRules(extras: [field: ""])) }
+                        adding = false
+                    } label: {
+                        Text(field.label).font(.subheadline).foregroundStyle(colors.text)
+                            .frame(maxWidth: .infinity, minHeight: 40).padding(.horizontal, 8)
+                            .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 10))
+                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(colors.line))
+                    }.buttonStyle(.plain)
+                }
+            }
+        }
+        #else
         if !fields.isEmpty {
             Button(adding ? "Cancel adding" : "Add rule") { adding.toggle() }
             if adding {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: television ? 460 : 142), spacing: television ? 32 : 8)],
-                          spacing: television ? 30 : 12) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 460), spacing: 32)], spacing: 30) {
                     ForEach(fields, id: \.self) { field in
                         Button(field.label) {
                             if rules.extras[field] == nil { rules.extras[field] = field == .notFavorite ? "true" : "" }
@@ -229,6 +318,7 @@ struct RuleFields: View {
             }
         }
         if !adding && depth < 7 { Button("Add group") { edit(rules.groups.count) } }
+        #endif
     }
 }
 

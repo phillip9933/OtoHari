@@ -72,9 +72,8 @@ struct JamGuestPanel: View {
         }
         .onDisappear { work?.cancel() }
         .onChange(of: phase) { if $0 != .active { door = nil; dismiss() } }
-        .confirmationDialog(pending == .disable ? "Turn off guest link?" : (door?.code == nil ? "Create guest link?" : "Change guest code?"),
-            isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
-            titleVisibility: .visible, presenting: pending) { action in
+        .modalDialog(pending == .disable ? "Turn off guest link?" : (door?.code == nil ? "Create guest link?" : "Change guest code?"),
+            isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }), presenting: pending) { action in
             Button(action == .disable ? "Turn off link" : (door?.code == nil ? "Create link" : "Change code"),
                    role: action == .disable ? .destructive : nil) { work = Task { await load(action) } }
             Button("Cancel", role: .cancel) {}

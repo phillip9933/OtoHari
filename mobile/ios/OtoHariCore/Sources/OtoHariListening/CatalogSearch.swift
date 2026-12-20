@@ -37,8 +37,8 @@ struct CatalogSearch: View {
                 }
             }
         }
-        .confirmationDialog("Request song?", isPresented: Binding(get: { confirm != nil },
-            set: { if !$0 { confirm = nil } }), titleVisibility: .visible, presenting: confirm) { song in
+        .modalDialog("Request song?", isPresented: Binding(get: { confirm != nil },
+            set: { if !$0 { confirm = nil } }), presenting: confirm) { song in
             Button("Request") { request(song) }
             Button("Cancel", role: .cancel) {}
         } message: { song in
@@ -87,7 +87,29 @@ struct CatalogSearch: View {
 
     private var categories: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: television ? 28 : 12) {
+            HStack(spacing: television ? 28 : 8) {
+                #if os(iOS)
+                let topSelected = matches?.page == nil
+                Button { go(nil) } label: {
+                    Text("Top").font(.subheadline.weight(topSelected ? .semibold : .regular))
+                        .foregroundStyle(topSelected ? uiColors.onAction : uiColors.text)
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .phoneSurface(topSelected ? uiColors.action : uiColors.surface, in: Capsule(),
+                                      role: topSelected ? .action : .surface)
+                        .overlay(Capsule().stroke(topSelected ? uiColors.action : uiColors.line))
+                }.buttonStyle(.plain).accessibilityAddTraits(topSelected ? .isSelected : [])
+                ForEach(CatalogBucket.allCases, id: \.self) { bucket in
+                    let active = matches?.page?.bucket == bucket
+                    Button { go(CatalogPage(bucket)) } label: {
+                        Text(bucket.rawValue.capitalized).font(.subheadline.weight(active ? .semibold : .regular))
+                            .foregroundStyle(active ? uiColors.onAction : uiColors.text)
+                            .padding(.horizontal, 12).padding(.vertical, 8)
+                            .phoneSurface(active ? uiColors.action : uiColors.surface, in: Capsule(),
+                                          role: active ? .action : .surface)
+                            .overlay(Capsule().stroke(active ? uiColors.action : uiColors.line))
+                    }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
+                }
+                #else
                 Button("Top") { go(nil) }
                     .accessibilityAddTraits(matches?.page == nil ? .isSelected : [])
                     .foregroundStyle(matches?.page == nil ? uiColors.accent : .primary)
@@ -96,36 +118,59 @@ struct CatalogSearch: View {
                         .accessibilityAddTraits(matches?.page?.bucket == bucket ? .isSelected : [])
                         .foregroundStyle(matches?.page?.bucket == bucket ? uiColors.accent : .primary)
                 }
+                #endif
             }.padding(television ? 24 : 2)
         }
     }
 
     private var search: some View {
-        Group {
+        let headingText = SongLink.present(query) ? "Song matches" : "Beyond your library"
+        return Group {
             VStack(alignment: .leading, spacing: television ? 24 : 10) {
+                #if os(iOS)
+                HStack(spacing: 8) {
+                    PhoneAlbumButton(label: "Back", icon: "arrow_left", raised: false, action: close)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(headingText).font(.title3.bold()).foregroundStyle(uiColors.text)
+                            .lineLimit(1).accessibilityAddTraits(.isHeader)
+                        Text(query).font(.caption).foregroundStyle(uiColors.muted).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    PhoneAlbumButton(label: failed ? "Retry" : "Refresh", icon: "refresh_cw", raised: false) {
+                        revision += 1
+                    }.disabled(loading)
+                }
+                #else
                 HStack {
                     Button("Back", action: close)
-                    Text(SongLink.present(query) ? "Song matches" : "Beyond your library").font(.headline).foregroundStyle(.tint)
+                    Text(headingText).font(.headline).foregroundStyle(.tint)
                     Spacer()
                     Button(failed ? "Retry" : "Refresh") { revision += 1 }.disabled(loading)
                 }
                 Text(query).lineLimit(1)
+                #endif
                 if !SongLink.present(query) { categories }
                 if let page = matches?.page {
-                    HStack(spacing: television ? 28 : 12) {
+                    HStack(spacing: television ? 28 : 10) {
                         if let previous = page.previous {
                             Button("Previous") { go(previous) }.focused($pagingFocus, equals: .previous)
+                                #if os(iOS)
+                                .listeningSecondary()
+                                #endif
                         }
                         Text("Page " + String(page.number)).foregroundStyle(.secondary)
                         if let next = matches?.next {
                             Button("Next") { go(next) }.focused($pagingFocus, equals: .next)
+                                #if os(iOS)
+                                .listeningSecondary()
+                                #endif
                         }
                     }
                 }
                 if loading { ProgressView() }
                 if failed {
                     Text(matches == nil ? "Couldn’t search the catalog. Check your connection or server version."
-                         : "Couldn’t load the results. Showing the previous list.")
+                         : "Couldn’t load the results. Showing the previous list.").foregroundStyle(.secondary)
                 }
                 if let matches { rows(matches).id(matches.page) }
                 Spacer(minLength: 0)
@@ -135,58 +180,120 @@ struct CatalogSearch: View {
 
     @ViewBuilder private func rows(_ results: CatalogMatches) -> some View {
         if results.incomplete {
-            Text("Some results are unavailable or still loading. Refresh to check again.").foregroundStyle(.secondary)
+            Text("Some results are unavailable or still loading. Refresh to check again.").font(.caption).foregroundStyle(.secondary)
         }
         if let notice = results.notice { Text(notice).foregroundStyle(.secondary) }
-        else if results.local.isEmpty && results.collections.isEmpty && results.artists.isEmpty && results.items.isEmpty && !loading { Text("No catalog results.") }
+        else if results.local.isEmpty && results.collections.isEmpty && results.artists.isEmpty && results.items.isEmpty && !loading {
+            Text("No catalog results.").foregroundStyle(.secondary)
+        }
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: television ? 30 : 16) {
+            LazyVStack(alignment: .leading, spacing: television ? 30 : 12) {
                 if !results.local.isEmpty || !results.collections.isEmpty {
                     Text("In your library").font(.headline).foregroundStyle(.tint)
                 }
                 ForEach(results.collections) { pin in
-                    HStack {
-                        VStack(alignment: .leading) {
-                            Text(pin.title).font(.headline)
-                            if !pin.detail.isEmpty { Text(pin.detail).font(.caption).foregroundStyle(.secondary) }
+                    HStack(spacing: 12) {
+                        #if os(iOS)
+                        AppGlyph(name: pin.kind == .artist ? "user_round" : "disc_3")
+                            .frame(width: 20, height: 20).foregroundStyle(uiColors.accent)
+                        #endif
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(pin.title).font(.headline).lineLimit(1)
+                            if !pin.detail.isEmpty { Text(pin.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                         }
                         Spacer()
-                        Button("Open") { open(pin) }
+                        Button("Open") { open(pin) }.listeningSecondary()
                     }
+                    #if os(iOS)
+                    .padding(12)
+                    .phoneSurface(uiColors.surface, in: RoundedRectangle(cornerRadius: 14))
+                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(uiColors.line))
+                    #endif
                 }
                 ForEach(results.local.indices, id: \.self) { index in
                     let song = results.local[index]
-                    HStack {
-                        VStack(alignment: .leading) {
-                            Text(song.title).font(.headline)
+                    HStack(spacing: 12) {
+                        #if os(iOS)
+                        AlbumThumbnail(session: session, id: song.albumId, side: 48)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                        #endif
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(song.title).font(.headline).lineLimit(1)
                             Text([song.artistName, song.albumTitle].filter { !$0.isEmpty }.joined(separator: " · "))
-                                .font(.caption).foregroundStyle(.secondary)
+                                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         }
                         Spacer()
                         Button("Play") {
                             if results.page == nil { play([song], 0) }
                             else { play(results.local, index) }
-                        }
+                        }.listeningPrimary()
                     }
+                    #if os(iOS)
+                    .padding(12)
+                    .phoneSurface(uiColors.surface, in: RoundedRectangle(cornerRadius: 14))
+                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(uiColors.line))
+                    #endif
                 }
                 if !results.artists.isEmpty { Text("Artists").font(.headline).foregroundStyle(.tint) }
                 ForEach(results.artists) { artist in
-                    HStack {
+                    HStack(spacing: 12) {
                         AlbumThumbnail(session: session, id: "", tile: "artist:" + artist.id).clipShape(Circle())
-                        VStack(alignment: .leading) {
+                        VStack(alignment: .leading, spacing: 2) {
                             Text(artist.name).font(.headline).lineLimit(2)
-                            if !artist.detail.isEmpty { Text(artist.detail).font(.caption).foregroundStyle(.secondary) }
-                            if artist.local != nil { Text("In library").font(.caption).foregroundStyle(.tint) }
+                            if !artist.detail.isEmpty { Text(artist.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                            if artist.local != nil { Text("In library").font(.caption.weight(.semibold)).foregroundStyle(.tint) }
                         }
                         Spacer()
-                        Button("View") { selected = artist }
+                        Button("View") { selected = artist }.listeningSecondary()
                     }
+                    #if os(iOS)
+                    .padding(12)
+                    .phoneSurface(uiColors.surface, in: RoundedRectangle(cornerRadius: 14))
+                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(uiColors.line))
+                    #endif
                 }
                 ForEach(results.items.indices, id: \.self) { index in
                     let item = results.items[index]
                     if index == 0 || item.kind != results.items[index - 1].kind {
                         Text(item.kind == .album ? "Albums" : "Tracks").font(.headline).foregroundStyle(.tint)
                     }
+                    #if os(iOS)
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 12) {
+                            if let group = item.group {
+                                AlbumThumbnail(session: session, id: "", side: 54, tile: "group:" + group)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                            } else {
+                                AppGlyph(name: item.kind == .album ? "disc_3" : "eighth_note")
+                                    .frame(width: 24, height: 24).foregroundStyle(uiColors.accent)
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.title).font(.headline).foregroundStyle(uiColors.text).lineLimit(2)
+                                Text([item.artist, item.context, item.requested ? "Requested" : ""]
+                                    .filter { !$0.isEmpty }.joined(separator: " · "))
+                                    .font(.caption).foregroundStyle(uiColors.muted).lineLimit(2)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        HStack(spacing: 8) {
+                            CatalogSampleButton(session: session, player: player, item: item).disabled(loading).listeningSecondary()
+                            CatalogDetails(session: session, player: player, item: item, expired: expired).listeningSecondary()
+                        }
+                        if !session.offlineOnly, let song = item.recording {
+                            HStack(spacing: 8) {
+                                if song.canRequest && receipts[song.id] == nil {
+                                    Button("Request song") { confirm = song }.listeningPrimary()
+                                } else if !item.requested, let receipt = receipts[song.id] {
+                                    Text(receipt).font(.caption).foregroundStyle(.tint)
+                                }
+                                Button("Add to playlist") { addRecording(song) }.listeningSecondary()
+                            }
+                        }
+                    }
+                    .padding(12)
+                    .phoneSurface(uiColors.surface, in: RoundedRectangle(cornerRadius: 14))
+                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(uiColors.line))
+                    #else
                     HStack {
                         VStack(alignment: .leading) {
                             Text(item.title).font(.headline).lineLimit(2)
@@ -194,7 +301,7 @@ struct CatalogSearch: View {
                                 .filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        VStack(spacing: television ? 24 : 8) {
+                        VStack(spacing: 24) {
                             CatalogSampleButton(session: session, player: player, item: item).disabled(loading)
                             CatalogDetails(session: session, player: player, item: item, expired: expired)
                         }
@@ -207,8 +314,9 @@ struct CatalogSearch: View {
                         }
                         Button("Add to playlist") { addRecording(song) }
                     }
+                    #endif
                 }
-            }.padding(television ? 36 : 6)
+            }.padding(television ? 36 : 4)
         }
     }
 }

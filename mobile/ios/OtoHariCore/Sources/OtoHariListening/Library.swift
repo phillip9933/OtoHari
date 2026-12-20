@@ -320,6 +320,14 @@ struct Library: View {
     @State private var searchDisplayOverrides = [String: ShelfDisplay]()
     @State private var playlistDisplay = PhonePlaylistDisplay()
     @State private var importingPlaylist = false
+    @StateObject private var inlineCatalog = InlineCatalogModel()
+    private var inlineCatalogEnabled: Bool {
+        phoneSearch && !libraryOnly && detail == nil && !source.query.isEmpty &&
+            !SongLink.present(source.query) && tab.supportsInlineCatalog
+    }
+    private var inlineCatalogKey: String {
+        inlineCatalogEnabled ? tab.rawValue + ":" + source.query : ""
+    }
     #endif
     @FocusState private var searchButtonFocused: Bool
     @State private var expanded = false
@@ -424,6 +432,7 @@ struct Library: View {
     @State private var queueChanged = false
     @State private var showQueueSuggestions = false
     @State private var radioTrack: Track?
+    @State private var radioExclude = [String]()
     @State private var ratingTrack: Track?
     @State private var actions: Track?
     #if os(iOS)
@@ -467,6 +476,15 @@ struct Library: View {
             .task(id: paging) { await pageShelf() }
             .task(id: shuffling?.id) { await shuffleShelf() }
             .task(id: pinPlayback?.play) { await playPin() }
+            #if os(iOS)
+            .task(id: inlineCatalogKey) {
+                if inlineCatalogEnabled {
+                    await inlineCatalog.load(session: session, query: source.query, tab: tab, expired: forget)
+                } else {
+                    inlineCatalog.clear()
+                }
+            }
+            #endif
             .onChange(of: pinsActive) { active in if !active { pinPlayback = nil } }
     }
 
@@ -571,8 +589,8 @@ struct Library: View {
             }
             #if os(iOS)
             .phoneRouteMotion(phoneRoute, skipFadeFrom: "player")
-            .modifier(PhoneSlideLayers(route: phoneRoute, collapseRequest: collapseRequest,
-                                       collapse: { playerPane(.mini) }, preview: swipePreview))
+            .modifier(PhoneSlideLayers(route: phoneRoute, preview: swipePreview))
+            .edgeBackSwipe(action: phoneEdgeBackAction)
             #endif
             .modifier(AlbumAppearance(player: player, prefs: player.preferences, target: activeLayout,
                                       expanded: expanded && !playerQueue && !settings && gridTarget == nil,
@@ -640,8 +658,7 @@ struct Library: View {
     private var libraryDialogs: some View {
         let presented = Binding<Bool>(get: { batch != nil }, set: { if !$0 { batch = nil } })
         let count = batch?.songs.count ?? 0
-        return libraryLookups.confirmationDialog(count == 1 ? "1 loaded track" : "\(count) loaded tracks", isPresented: presented,
-                                                 titleVisibility: .visible, presenting: batch) { selectionMenu in
+        return libraryLookups.modalDialog(count == 1 ? "1 loaded track" : "\(count) loaded tracks", isPresented: presented, presenting: batch) { selectionMenu in
             let songs = selectionMenu.songs
             #if os(iOS)
             Button("Select tracks") { phoneSelection.activate(songs, local: tab == .downloads && detail == nil) }
@@ -1286,12 +1303,57 @@ struct Library: View {
 
     private func nowPlayingRoutes(automaticLayout: LayoutTarget, split: Bool) -> AnyView {
         let activeLayout = player.preferences.layoutOverride ?? automaticLayout
+        #if os(iOS)
+        return routePage {
+            ZStack {
+                LibraryContent { self.browsing(split: split && self.recap == nil) }
+                    .onAppear { if player.current == nil { playerOrigin = nil } }
+                    .settingsSwipe(open: true, enabled: !expanded && recap == nil && sequence == nil && !quickQueue && !source.isQueue &&
+                                   actions == nil && !split && !quickFilters && fileSearch == nil &&
+                                   (!onBoard || board.selected == nil)) { settings = true }
+                    .background { playlistActionTarget }
+                    .opacity(quickQueue ? 0 : 1)
+                    .disabled(quickQueue || expanded)
+                    .accessibilityHidden(quickQueue || actions != nil || expanded)
+                    .allowsHitTesting(actions == nil && !expanded)
+                    .overlay {
+                        if let track = actions, !expanded {
+                            browseTrackMenu(track, target: activeLayout).padding(-screenInset).id(track.id)
+                        }
+                    }
+                    .overlay {
+                        if quickQueue && !expanded {
+                            VStack(alignment: .leading) {
+                                queuePanel
+                            }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        }
+                    }
+
+                if expanded {
+                    phoneExpandedPlayer(automaticLayout: automaticLayout, activeLayout: activeLayout)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(uiColors.canvas.ignoresSafeArea())
+                        .allowsHitTesting(!playerQueue)
+                        .accessibilityHidden(playerQueue)
+                        .modifier(PhoneSlideLayers(route: "player", revealsUnderlay: true,
+                                                   collapseRequest: collapseRequest,
+                                                   collapse: { playerPane(.mini) }) { origin, step in
+                            if step > 0 { swipePreview(origin, step: step) }
+                        })
+                }
+
+                if expanded && playerQueue {
+                    VStack(spacing: 10) { queuePanel }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(uiColors.canvas.ignoresSafeArea())
+                        .background { playlistActionTarget }
+                        .modifier(PhoneSlideLayers(route: "queue", revealsUnderlay: true) { _, _ in EmptyView() })
+                }
+            }
+        }
+        #else
         if expanded && playerQueue {
             return routePage {
-                #if os(iOS)
-                VStack(spacing: 10) { queuePanel }
-                    .background { playlistActionTarget }
-                #else
                 HStack {
                     Button(player.current == nil ? "Back to music" : (queueFromArtwork ? "Back to artwork" : "Now Playing")) {
                         playerPane(player.current == nil ? .mini : .playing)
@@ -1299,16 +1361,11 @@ struct Library: View {
                     Spacer()
                 }.playerSwipe(.queue, enabled: player.current != nil, move: playerPane)
                 queuePanel
-                #endif
             }
         } else if immersivePlayer(activeLayout) {
             return routePage {
                 LibraryContent { self.playerPanel(target: activeLayout) }
                     .playerSwipe(.playing, enabled: !television, move: playerPane)
-                    #if os(iOS)
-                    .background { playlistActionTarget }
-                    #endif
-                    #if os(tvOS)
                     .ignoresSafeArea()
                     .fullScreenCover(isPresented: $artwork, onDismiss: {
                         guard queueFromArtwork, expanded else { musicHistory = QuickHistory(); return }
@@ -1321,34 +1378,12 @@ struct Library: View {
                             artwork = false
                         })
                     }
-                    #endif
-            }
-        } else if expanded && automaticLayout == .phonePortrait && !television &&
-                    player.current != nil && activeLayout.resolve(player.preferences.grids) == nil {
-            return routePage {
-                #if os(iOS)
-                // Cancel the route inset here, leaving settings, lyrics and custom layouts untouched.
-                LibraryContent { self.playerPanel(target: activeLayout, portrait: true) }
-                    .padding(-screenInset)
-                    .background { PlayerScreen(player: player) }
-                    .background { playlistActionTarget }
-                    .sheet(item: $playerActions) { track in
-                        playerActionSheet(track, target: activeLayout)
-                    }
-                #endif
             }
         } else if expanded {
             return routePage {
                 HStack {
-                    #if os(iOS)
-                    Button(action: collapsePlayer) {
-                        Image(systemName: "chevron.down").frame(width: 44, height: 44)
-                    }.accessibilityLabel("Back to music")
-                    #else
                     Button("Back to music") { expanded = false }
-                    #endif
                     Spacer()
-                    #if os(tvOS)
                     if player.current != nil && player.allowsSuggestions && !session.offlineOnly { Button(language[.suggestions]) { showQueueSuggestions = true } }
                     Button("Artwork") { artwork = true }
                         .fullScreenCover(isPresented: $artwork, onDismiss: {
@@ -1363,71 +1398,131 @@ struct Library: View {
                                 artwork = false
                             })
                         }
-                    #endif
                     if player.current != nil {
                         let layout = activeLayout.resolve(player.preferences.grids)
                         let sleep = player.sleepLabel.map { "Sleep · " + $0 } ?? "Sleep timer"
-                        if !television && layout == nil {
-                            #if os(iOS)
-                            AudioOutput(player: player, compact: true)
-                            Button { timerOpen = true } label: {
-                                AppGlyph(name: "timer").frame(width: 21, height: 21).frame(width: 44, height: 44)
-                            }.accessibilityLabel(Text(sleep))
-                            #endif
-                        } else {
-                            if layout?.item(.queue) == nil && layout?.item(.queuePanel) == nil && layout?.item(.upNext) == nil && (layout != nil || !television) {
-                                Button { playerQueue = true } label: {
-                                    Image(systemName: "music.note.list").frame(width: 44, height: 44)
-                                }.accessibilityLabel(Text(language[.queue]))
-                            }
-                            Button(sleep) { timerOpen = true }
-                            #if os(tvOS)
-                            if layout?.item(.output) == nil { AudioOutput(player: player, compact: true) }
-                            #endif
+                        if layout?.item(.queue) == nil && layout?.item(.queuePanel) == nil && layout?.item(.upNext) == nil && (layout != nil || !television) {
+                            Button { playerQueue = true } label: {
+                                Image(systemName: "music.note.list").frame(width: 44, height: 44)
+                            }.accessibilityLabel(Text(language[.queue]))
                         }
+                        Button(sleep) { timerOpen = true }
+                        if layout?.item(.output) == nil { AudioOutput(player: player, compact: true) }
                     }
                 }.font(.caption).playerSwipe(.playing, enabled: player.current != nil, move: playerPane)
                 LibraryContent { self.playerPanel(target: activeLayout) }
                     .playerSwipe(.playing, enabled: !television && activeLayout.resolve(player.preferences.grids) != nil, move: playerPane)
                     .background { PlayerScreen(player: player) }
-                    #if os(iOS)
-                    .background { playlistActionTarget }
-                    #endif
             }
         } else {
             return routePage {
                 LibraryContent { self.browsing(split: split && self.recap == nil) }
                     .onAppear { if player.current == nil { playerOrigin = nil } }
-                    #if os(iOS)
-                    .settingsSwipe(open: true, enabled: recap == nil && sequence == nil && !quickQueue && !source.isQueue &&
-                                   actions == nil && !split && !quickFilters && fileSearch == nil &&
-                                   (!onBoard || board.selected == nil)) { settings = true }
-                    .background { playlistActionTarget }
-                    #endif
                     .opacity(quickQueue ? 0 : 1)
                     .disabled(quickQueue)
                     .accessibilityHidden(quickQueue || actions != nil)
-                    #if os(iOS)
-                    .allowsHitTesting(actions == nil)
-                    .overlay {
-                        if let track = actions {
-                            browseTrackMenu(track, target: activeLayout).padding(-screenInset).id(track.id)
-                        }
-                    }
-                    #endif
                     .overlay {
                         if quickQueue {
                             VStack(alignment: .leading) {
-                                #if os(tvOS)
                                 Button("Back to music") { quickQueue = false }
-                                #endif
                                 queuePanel
                             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                         }
                     }
             }
         }
+        #endif
     }
+
+    #if os(iOS)
+    @ViewBuilder private func phoneExpandedPlayer(automaticLayout: LayoutTarget, activeLayout: LayoutTarget) -> some View {
+        if immersivePlayer(activeLayout) {
+            LibraryContent { self.playerPanel(target: activeLayout) }
+                .playerSwipe(.playing, enabled: true, move: playerPane)
+                .background { playlistActionTarget }
+        } else if automaticLayout == .phonePortrait && player.current != nil && activeLayout.resolve(player.preferences.grids) == nil {
+            // Cancel the route inset here, leaving settings, lyrics and custom layouts untouched.
+            LibraryContent { self.playerPanel(target: activeLayout, portrait: true) }
+                .padding(-screenInset)
+                .background { PlayerScreen(player: player) }
+                .background { playlistActionTarget }
+                .sheet(item: $playerActions) { track in
+                    playerActionSheet(track, target: activeLayout)
+                }
+        } else {
+            VStack(spacing: 10) {
+                HStack {
+                    Button(action: collapsePlayer) {
+                        Image(systemName: "chevron.down").frame(width: 44, height: 44)
+                    }.accessibilityLabel("Back to music")
+                    Spacer()
+                    if player.current != nil {
+                        let layout = activeLayout.resolve(player.preferences.grids)
+                        let sleep = player.sleepLabel.map { "Sleep · " + $0 } ?? "Sleep timer"
+                        if layout == nil {
+                            AudioOutput(player: player, compact: true)
+                            Button { timerOpen = true } label: {
+                                AppGlyph(name: "timer").frame(width: 21, height: 21).frame(width: 44, height: 44)
+                            }.accessibilityLabel(Text(sleep))
+                        } else {
+                            if layout?.item(.queue) == nil && layout?.item(.queuePanel) == nil && layout?.item(.upNext) == nil {
+                                Button { playerQueue = true } label: {
+                                    Image(systemName: "music.note.list").frame(width: 44, height: 44)
+                                }.accessibilityLabel(Text(language[.queue]))
+                            }
+                            Button(sleep) { timerOpen = true }
+                        }
+                    }
+                }.font(.caption).playerSwipe(.playing, enabled: player.current != nil, move: playerPane)
+                LibraryContent { self.playerPanel(target: activeLayout) }
+                    .playerSwipe(.playing, enabled: activeLayout.resolve(player.preferences.grids) != nil, move: playerPane)
+                    .background { PlayerScreen(player: player) }
+                    .background { playlistActionTarget }
+            }
+        }
+    }
+
+    private var phoneEdgeBackAction: (() -> Void)? {
+        // Never interfere with vertical player/queue modals, active editors, or multi-select.
+        if expanded || quickQueue || lyrics || timerOpen || ratingTrack != nil || actions != nil { return nil }
+        if editing || editingPlaylist || gridTarget != nil || downloadDraft != nil || dnDraft != nil
+            || filtering || managingSections || sectionDraft != nil || playlistTool != nil
+            || collections != nil || selection != nil || phoneSelection.isSelecting || playlistWrite != nil {
+            return nil
+        }
+        if settings { return { settings = false } }
+        if editions { return { editions = false } }
+        if albumTransfers != nil { return { albumTransfers = nil } }
+        if exploring || guide != nil { return { exploring = false; guide = nil } }
+        if playlistDiscovery { return { playlistDiscovery = false } }
+        if catalog { return { catalog = false } }
+        if smart { return { closeSmart() } }
+        if builder { return { builder = false } }
+        if byEar { return { byEar = false } }
+        if choices != nil { return { choices = nil } }
+        if taste { return { taste = false } }
+        if weekly != nil { return { weekly = nil } }
+        if weeklySettings { return { weeklySettings = false } }
+        if showQueueSuggestions { return { showQueueSuggestions = false } }
+        if radioTrack != nil { return { radioTrack = nil } }
+        if historyOpen { return { historyOpen = false } }
+        if recap != nil { return { recap = nil } }
+        if let results = fileSearch {
+            return {
+                if results.block != nil { results.back() } else { fileSearch = nil }
+            }
+        }
+        if onBoard && (board.selected != nil || board.block != nil) {
+            return { board.back() }
+        }
+        if detail != nil { return { backToList() } }
+        if source.section != nil || source.returnHome { return { leaveSection() } }
+        if (Destination.library.contains(tab) || tab == .downloads || tab == .added) && !phoneSearch {
+            return { go(.collection) }
+        }
+        return nil
+    }
+    #endif
 
     private func forget() {
         signOut()
@@ -2004,7 +2099,7 @@ struct Library: View {
             Text("Recently added").font(.headline).foregroundStyle(.tint)
         }
         if home { yearBanner }
-        if tab == .all && detail == nil && !source.query.isEmpty && (!phoneSearch || !libraryOnly && !SongLink.present(search)) {
+        if !phoneSearch && tab == .all && detail == nil && !source.query.isEmpty {
             Button(language[.searchBeyond]) { catalog = true }
         }
         if discover { discoverHeader }
@@ -2131,7 +2226,11 @@ struct Library: View {
                             expanded = true
                         }
                     }
-                    Button("New radio mix") { refresh(reset: true) }
+                    Button("New radio mix") {
+                        if !tracks.isEmpty { model.rememberBatch(detail, songs: tracks) }
+                        radioExclude = tracks.map(\.id)
+                        refresh(reset: true)
+                    }
                 }.font(.caption)
                 Text("Start station keeps adding similar tracks. Play runs this batch once.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -2271,7 +2370,7 @@ struct Library: View {
         else if phoneLibraryPage == .favorites && tracks.isEmpty && next == nil {
             emptyFavorites
         }
-        else if !(phoneSearch && tab == .all && source.query.isEmpty) && tracks.isEmpty && playlistOrder == nil && picks.isEmpty && visible.isEmpty && !discover && (!home || model.layout.recent) {
+        else if !(phoneSearch && tab == .all && source.query.isEmpty) && !inlineCatalogSuppressesEmpty && tracks.isEmpty && playlistOrder == nil && picks.isEmpty && visible.isEmpty && !discover && (!home || model.layout.recent) {
             Text(detail?.kind == .artist ? "No matches in your library for " + source.artistSection.rawValue + "." :
                  tab == .all && detail == nil && source.query.isEmpty ? "Search artists, albums and tracks together." : source.query.isEmpty ?
                  "No playable library music here yet." : language[.searchNoMatch])
@@ -2293,6 +2392,14 @@ struct Library: View {
         } else { LibraryContent { self.resultSongs } }
     }
 
+    private var inlineCatalogSuppressesEmpty: Bool {
+        #if os(iOS)
+        return inlineCatalogEnabled && (inlineCatalog.loading || inlineCatalog.hasResults)
+        #else
+        return false
+        #endif
+    }
+
     @ViewBuilder private var resultFooter: some View {
         if albumPin != nil && !loading && !failed && next == nil {
             #if os(tvOS)
@@ -2303,6 +2410,23 @@ struct Library: View {
             #endif
             AlbumFooter(notes: album.notes, tracks: tracks)
         }
+        #if os(iOS)
+        if inlineCatalogEnabled {
+            let libraryArtistIds = Set(picks.compactMap { $0.pin.kind == .artist ? $0.pin.key : nil })
+            InlineCatalogResults(
+                session: session,
+                player: player,
+                catalog: inlineCatalog,
+                query: source.query,
+                tab: tab,
+                display: searchResultDisplay,
+                libraryArtistIds: libraryArtistIds,
+                expired: forget,
+                openArtist: { artist in initialArtist = artist; catalog = true },
+                addRecording: { song in playlistTool = .recording(song) }
+            )
+        }
+        #endif
     }
 
     @ViewBuilder private var yearBanner: some View {
@@ -2631,13 +2755,18 @@ struct Library: View {
             pinPlayback?.message = songs == nil ? .pinLoadError : .pinNoSongs
             return
         }
-        if player.downloads != nil {
-            if let mix = plan.mix { model.rememberMix(mix, songs: songs) }
-            else { model.rememberBatch(plan.pin, songs: songs) }
+        if let mix = plan.mix {
+            if player.downloads != nil { model.rememberMix(mix, songs: songs) }
+        } else {
+            model.rememberBatch(plan.pin, songs: songs)
         }
         pinPlayback?.songs = songs
         pinPlayback?.message = nil
-        player.play(songs, at: 0, session: session)
+        if plan.mix == nil && plan.pin.kind == .radio {
+            player.startStation(Station(radio: plan.pin), tracks: songs, session: session)
+        } else {
+            player.play(songs, at: 0, session: session)
+        }
     }
 
     private func browsePin(_ pin: Pin, batch: [Track]? = nil) {
@@ -3946,10 +4075,7 @@ struct Library: View {
                 }
             }
             #if os(iOS)
-            .modifier(PhoneDock(controls: phoneDock(split: split)))
-            // The system safe area is already outside the route. Keep the
-            // common top and side gutters, without a second inset below tabs.
-            .padding(.bottom, -screenInset)
+            .modifier(PhoneDock(controls: phoneDock(split: split), inset: screenInset))
             #endif
             #if os(tvOS)
             if !split {
@@ -3979,6 +4105,7 @@ struct Library: View {
                             downloads: player.downloads != nil, corners: CGFloat(theme.style?.corners ?? 12),
                             requests: { recap = nil; requests = true }, settings: { settings = true }, go: selectRoot)
         }
+        .preserveEdgeBackExclusion()
     }
     #endif
 
@@ -4354,9 +4481,11 @@ struct Library: View {
                         smartPreview = (origin, count, sample)
                     }
                 } else { preview = nil }
+                let excluded = detail?.kind == .radio ? radioExclude : []
                 result = try await source.load(session, layout: model.layout, cursor: reloadingBoard ? nil : next, owned: owned,
                                                includeDeck: model.discover.sections.contains(.deck), visibleTracks: tracks,
-                                               includeSmartPlaylists: true, smartPreview: preview)
+                                               includeSmartPlaylists: true, smartPreview: preview, radioExclude: excluded)
+                if detail?.kind == .radio { radioExclude = [] }
             }
             try Task.checkCancellation()
             playlistsIncomplete = result.playlistsIncomplete

@@ -151,12 +151,12 @@
             productType = "com.apple.product-type.app-extension"; };
         B20000000000000000000029 = { isa = XCConfigurationList; buildConfigurations = (B2000000000000000000002A, B2000000000000000000002B, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
         B2000000000000000000002A = { isa = XCBuildConfiguration; baseConfigurationReference = B2000000000000000000000E;
-            buildSettings = { PRODUCT_NAME = NowPlayingWidget; APPLICATION_EXTENSION_API_ONLY = YES; CODE_SIGN_ENTITLEMENTS = "Widget/Shared.entitlements"; ASSETCATALOG_COMPILER_APPICON_NAME = ""; SKIP_INSTALL = YES;
+            buildSettings = { PRODUCT_NAME = NowPlayingWidget; APPLICATION_EXTENSION_API_ONLY = YES; CODE_SIGN_ENTITLEMENTS = "Widget/Shared.entitlements"; ASSETCATALOG_COMPILER_APPICON_NAME = ""; ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = ""; SKIP_INSTALL = YES;
                 PRODUCT_BUNDLE_IDENTIFIER = "$(DN_WIDGET_HOST_ID).NowPlayingWidget";
                 GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = "Widget/Info.plist"; };
             name = Debug; };
         B2000000000000000000002B = { isa = XCBuildConfiguration; baseConfigurationReference = B2000000000000000000000E;
-            buildSettings = { PRODUCT_NAME = NowPlayingWidget; APPLICATION_EXTENSION_API_ONLY = YES; CODE_SIGN_ENTITLEMENTS = "Widget/Shared.entitlements"; ASSETCATALOG_COMPILER_APPICON_NAME = ""; SKIP_INSTALL = YES;
+            buildSettings = { PRODUCT_NAME = NowPlayingWidget; APPLICATION_EXTENSION_API_ONLY = YES; CODE_SIGN_ENTITLEMENTS = "Widget/Shared.entitlements"; ASSETCATALOG_COMPILER_APPICON_NAME = ""; ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = ""; SKIP_INSTALL = YES;
                 PRODUCT_BUNDLE_IDENTIFIER = "$(DN_WIDGET_HOST_ID).NowPlayingWidget";
                 GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = "Widget/Info.plist"; };
             name = Release; };

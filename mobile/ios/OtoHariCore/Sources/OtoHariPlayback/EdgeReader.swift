@@ -62,9 +62,33 @@ final class EdgeReader {
     }
 
     /// Use a separate reader instance from Smart Fade. Measuring the bar must never cancel a transition.
-    @MainActor func waveform(_ asset: AVAsset, duration: Double) async -> [Float] {
+    @MainActor func waveform(_ asset: AVAsset, duration: Double,
+                             onProgress: (@Sendable ([Float]) -> Void)? = nil) async -> [Float] {
         stop()
         let job = Job(timeLimit: 30)
+        active = job
+        defer { if active === job { active = nil } }
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                worker.async {
+                    guard !job.cancelled, var samples = TrackPeaks(duration: duration, report: onProgress),
+                          let track = asset.tracks(withMediaType: .audio).first else {
+                        continuation.resume(returning: [])
+                        return
+                    }
+                    let done = try? self.scanBuffer(asset, track, job, range: nil) { pcm, rate, channels, offset in
+                        samples.add(pcm, rate: rate, channels: channels, offset: offset)
+                    }
+                    continuation.resume(returning: done == true && !job.cancelled ? samples.finish() : [])
+                }
+            }
+        } onCancel: { job.cancel() }
+    }
+
+    /// Low-priority background scan for next-track waveform lookahead. Yields if active is busy.
+    @MainActor func prefetchWaveform(_ asset: AVAsset, duration: Double) async -> [Float] {
+        guard active == nil else { return [] }
+        let job = Job(timeLimit: 20)
         active = job
         defer { if active === job { active = nil } }
         return await withTaskCancellationHandler {
@@ -75,7 +99,7 @@ final class EdgeReader {
                         continuation.resume(returning: [])
                         return
                     }
-                    let done = try? self.scan(asset, track, job, range: nil) { pcm, rate, channels, offset in
+                    let done = try? self.scanBuffer(asset, track, job, range: nil) { pcm, rate, channels, offset in
                         samples.add(pcm, rate: rate, channels: channels, offset: offset)
                     }
                     continuation.resume(returning: done == true && !job.cancelled ? samples.finish() : [])
@@ -86,6 +110,13 @@ final class EdgeReader {
 
     private func scan(_ asset: AVAsset, _ track: AVAssetTrack, _ job: Job, range: CMTimeRange?,
                       sampleBuffer: ([Int16], Double, Int, Double) -> Bool) throws -> Bool {
+        try scanBuffer(asset, track, job, range: range) { ptr, rate, channels, offset in
+            sampleBuffer(Array(ptr), rate, channels, offset)
+        }
+    }
+
+    private func scanBuffer(_ asset: AVAsset, _ track: AVAssetTrack, _ job: Job, range: CMTimeRange?,
+                            sampleBuffer: (UnsafeBufferPointer<Int16>, Double, Int, Double) -> Bool) throws -> Bool {
         guard !job.cancelled else { return false }
         let reader = try AVAssetReader(asset: asset)
         if let range { reader.timeRange = range }
@@ -98,8 +129,10 @@ final class EdgeReader {
         reader.add(output)
         guard !job.cancelled, reader.startReading() else { return false }
         defer { if reader.status == .reading { reader.cancelReading() } }
-        var remainingBytes = (range == nil ? 256 : 48) * 1024 * 1024
-        var remainingFrames = range == nil ? 64_000_000 : 4_000_000
+        let enforceBudget = range != nil
+        var remainingBytes = 48 * 1024 * 1024
+        var remainingFrames = 4_000_000
+        var scratch = [Int16]()
         while !job.cancelled {
             let read: Bool = autoreleasepool {
                 guard let sample = output.copyNextSampleBuffer() else { return false }
@@ -110,18 +143,28 @@ final class EdgeReader {
                 let rate = stream.mSampleRate, channels = Int(stream.mChannelsPerFrame)
                 let size = CMBlockBufferGetDataLength(block)
                 guard offset.isFinite, abs(offset) <= 3601, (8000...192000).contains(rate),
-                      (1...8).contains(channels), size >= 2, size % (2 * channels) == 0, size <= 4 * 1024 * 1024, size <= remainingBytes else {
+                      (1...8).contains(channels), size >= 2, size % (2 * channels) == 0, size <= 4 * 1024 * 1024,
+                      (!enforceBudget || size <= remainingBytes) else {
                     reader.cancelReading()
                     return false
                 }
-                remainingBytes -= size
-                remainingFrames -= size / (2 * channels)
-                guard remainingFrames >= 0 else { reader.cancelReading(); return false }
-                var bytes = [Int16](repeating: 0, count: size / 2)
-                let status = bytes.withUnsafeMutableBytes {
-                    CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: $0.count, destination: $0.baseAddress!)
+                if enforceBudget {
+                    remainingBytes -= size
+                    remainingFrames -= size / (2 * channels)
+                    guard remainingFrames >= 0 else { reader.cancelReading(); return false }
                 }
-                guard status == noErr, sampleBuffer(bytes, rate, channels, offset) else {
+                let sampleCount = size / 2
+                if scratch.count < sampleCount {
+                    scratch = [Int16](repeating: 0, count: sampleCount)
+                }
+                let ok: Bool = scratch.withUnsafeMutableBufferPointer { buffer in
+                    guard let base = buffer.baseAddress else { return false }
+                    let status = CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: size, destination: base)
+                    guard status == noErr else { return false }
+                    let slice = UnsafeBufferPointer(start: base, count: sampleCount)
+                    return sampleBuffer(slice, rate, channels, offset)
+                }
+                guard ok else {
                     reader.cancelReading()
                     return false
                 }

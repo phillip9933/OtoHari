@@ -42,21 +42,31 @@ struct ServerDownloadList: View {
             } else { list }
         }
         .onDisappear { sending?.cancel() }
-        .confirmationDialog("Confirm download change", isPresented: Binding(
+        .modalDialog("Confirm download change", isPresented: Binding(
             get: { decision != nil }, set: { if !$0 { decision = nil } }
-        ), titleVisibility: .visible, presenting: decision) { action in
+        ), presenting: decision) { action in
             Button(action.label) { submit(action.send) }
             Button("Back", role: .cancel) {}
         } message: { action in Text(action.explanation) }
     }
 
     private var downloadHeader: some View {
+        #if os(iOS)
+        HStack(spacing: 10) {
+            PhoneAlbumButton(label: "Back", icon: "arrow_left", raised: false, action: close)
+            Text(group == nil ? "DN downloads" : "Album downloads")
+                .font(.title3.weight(.semibold)).foregroundStyle(uiColors.text).lineLimit(1)
+            Spacer()
+            PhoneAlbumButton(label: "Refresh", icon: "refresh_cw", raised: false) { notice = nil; query.revision += 1 }
+        }
+        #else
         HStack {
             Button("Back", action: close)
             Text(group == nil ? "DN downloads" : "Album downloads").font(.headline).foregroundStyle(.tint)
             Spacer()
             Button("Refresh") { notice = nil; query.revision += 1 }
         }
+        #endif
     }
 
     #if os(iOS)
@@ -90,17 +100,26 @@ struct ServerDownloadList: View {
             #if os(tvOS)
             if group == nil { Button("Review held files") { held = "" } }
             #endif
-            if let notice { Text(notice).font(.caption) }
-            if failed { Text("Couldn’t refresh DN downloads. Check your connection or server version.") }
+            if let notice {
+                #if os(iOS)
+                Text(notice).font(.subheadline).foregroundStyle(uiColors.accent)
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .phoneSurface(uiColors.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
+                #else
+                Text(notice).font(.caption)
+                #endif
+            }
+            if failed { Text("Couldn’t refresh DN downloads. Check your connection or server version.").foregroundStyle(.secondary) }
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: television ? 26 : 12) {
+                LazyVStack(alignment: .leading, spacing: television ? 26 : 10) {
                     #if os(iOS)
                     if group == nil { heldFilesLink }
                     #endif
                     if let result {
                         if result.items.isEmpty {
-                            if group != nil && query.page == 1 { Text("No DN downloads for this album.") }
-                            else { Text(query.page == 1 ? "No DN downloads yet." : "No downloads on this page.") }
+                            if group != nil && query.page == 1 { Text("No DN downloads for this album.").foregroundStyle(.secondary) }
+                            else { Text(query.page == 1 ? "No DN downloads yet." : "No downloads on this page.").foregroundStyle(.secondary) }
                         }
                         ForEach(TransferStage.allCases, id: \.self) { stage in
                             let rows = result.items.filter { $0.stage == stage }
@@ -109,18 +128,24 @@ struct ServerDownloadList: View {
                                     Text(stage.rawValue).font(.headline).foregroundStyle(.tint)
                                     Spacer()
                                     Text("\(rows.count)").foregroundStyle(.secondary)
-                                }.padding(.vertical, 6)
+                                }.padding(.top, 6)
                                 if stage == .history && result.canHideHistory && !failed {
+                                    #if os(iOS)
+                                    Button(result.historyAction) { confirmHistory(result) }.listeningSecondary()
+                                    #else
                                     Button(result.historyAction) { confirmHistory(result) }
+                                    #endif
                                 }
                                 ForEach(rows) { row in
                                     taskRow(row)
+                                    #if os(tvOS)
                                     Divider()
+                                    #endif
                                 }
                             }
                         }
                     } else if !failed { ProgressView() }
-                }.padding(television ? 30 : 6)
+                }.padding(television ? 30 : 4)
             }.id(query.page)
             #if os(iOS)
             .refreshable {
@@ -130,11 +155,21 @@ struct ServerDownloadList: View {
             #endif
             Spacer(minLength: 0)
             if query.page > 1 || result?.hasMore == true {
+                #if os(iOS)
+                HStack {
+                    Button("Previous") { move(-1) }.listeningSecondary().disabled(query.page <= 1)
+                    Spacer()
+                    Text("Page \(query.page)").font(.subheadline).foregroundStyle(uiColors.muted)
+                    Spacer()
+                    Button("Next") { move(1) }.listeningSecondary().disabled(result?.hasMore != true)
+                }
+                #else
                 HStack {
                     if query.page > 1 { Button("Previous") { move(-1) } }
                     Text("Page \(query.page)")
                     if result?.hasMore == true { Button("Next") { move(1) } }
                 }
+                #endif
             }
         }
         #if os(tvOS)
@@ -160,6 +195,39 @@ struct ServerDownloadList: View {
         let manual = searches[row.id].flatMap { $0.belongs(to: row) ? $0 : nil }
         let review = row.review ?? manual
         let actions = row.actions.filter { !$0.isSearch || manual == nil }
+        #if os(iOS)
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(row.title).font(.headline).foregroundStyle(uiColors.text)
+            if !row.detail.isEmpty { Text(row.detail).font(.subheadline).foregroundStyle(uiColors.muted) }
+            Text(row.status + (row.progress.map { " · \($0)%" } ?? ""))
+                .font(.caption.weight(.semibold)).foregroundStyle(uiColors.accent)
+                .padding(.horizontal, 8).padding(.vertical, 3)
+                .background(uiColors.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
+            if let progress = row.progress { ProgressView(value: Double(progress), total: 100).tint(uiColors.accent) }
+            if !row.files.isEmpty { Text(row.files).font(.caption).foregroundStyle(uiColors.muted) }
+            if !row.reason.isEmpty { Text(row.reason).font(.subheadline).foregroundStyle(uiColors.text) }
+            if let date = row.retryAt {
+                Text("Retry \(date.formatted(date: .abbreviated, time: .shortened))")
+                    .font(.caption).foregroundStyle(uiColors.muted)
+            }
+            if row.held { Button("Review held files") { held = row.id }.listeningSecondary() }
+            if let review {
+                Button(manual == nil ? "Review matches" : "Review manual search") { reviewing = (row, review) }
+                    .listeningPrimary()
+            }
+            if !actions.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(actions, id: \.self) { action in
+                        Button(action.rawValue) { confirm(row, action) }.listeningSecondary().frame(minHeight: 44)
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .phoneSurface(uiColors.surface, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(uiColors.line))
+        #else
         return VStack(alignment: .leading, spacing: 8) {
             Text(row.title).font(.headline)
             Text(row.detail).foregroundStyle(.secondary)
@@ -173,13 +241,6 @@ struct ServerDownloadList: View {
                 Button(manual == nil ? "Review matches" : "Review manual search") { reviewing = (row, review) }
             }
             if !actions.isEmpty {
-                #if os(iOS)
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(actions, id: \.self) { action in
-                        Button(action.rawValue) { confirm(row, action) }.listeningSecondary().frame(minHeight: 44)
-                    }
-                }
-                #else
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: television ? 24 : 12) {
                         ForEach(actions, id: \.self) { action in
@@ -187,11 +248,9 @@ struct ServerDownloadList: View {
                         }
                     }.padding(22)
                 }
-                #endif
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        #if os(tvOS)
         .padding(16)
         .background(focused == row.id ? uiColors.accent.opacity(0.15) : Color.clear)
         .focusable(!row.held && review == nil && actions.isEmpty)

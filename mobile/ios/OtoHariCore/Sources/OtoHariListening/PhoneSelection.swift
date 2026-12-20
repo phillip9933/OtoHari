@@ -345,9 +345,9 @@ struct PhoneSelectionScope: ViewModifier {
                 if let rows = model.rows { bar(rows) }
             }
             .onChange(of: route) { _ in model.close(); removing = nil }
-            .confirmationDialog("Remove from playlist?", isPresented: Binding(
+            .modalDialog("Remove from playlist?", isPresented: Binding(
                 get: { removing != nil }, set: { if !$0 { removing = nil } }
-            ), titleVisibility: .visible, presenting: removing) { request in
+            ), presenting: removing) { request in
                 Button("Remove", role: .destructive) {
                     guard let removal, request.document == removal.document, model.isSelecting else {
                         model.notice = "Playlist changed. Reload before removing tracks."

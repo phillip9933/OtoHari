@@ -583,7 +583,7 @@ private struct RefreshDeck: View {
             } else if failed { Text("Couldn’t confirm the refresh. Reopen Discover to check.") }
             else { Button("Refresh queue") { confirm = true } }
         }
-        .confirmationDialog("Refresh Discover queue?", isPresented: $confirm, titleVisibility: .visible) {
+        .modalDialog("Refresh Discover queue?", isPresented: $confirm) {
             Button("Refresh") {
                 guard pending == nil else { return }
                 pending = Task {
@@ -608,16 +608,44 @@ private struct ReviewGuide: View {
     let expired: () -> Void
     let add: ([Track]) -> Void
     let close: () -> Void
+    @Environment(\.listeningColors) private var colors
     @State private var draft: TrackSelection?
     @State private var failed = false
     @State private var attempt = 0
 
     var body: some View {
-        VStack {
+        VStack(alignment: .leading, spacing: television ? 16 : 12) {
             if let selection = Binding($draft), !selection.wrappedValue.rows.isEmpty {
-                Text("Library matches · \(selection.wrappedValue.rows.count) of \(batch.count)").foregroundStyle(.tint)
+                Text("Library matches · \(selection.wrappedValue.rows.count) of \(batch.count)")
+                    .font(television ? .body : .caption.weight(.medium))
+                    .foregroundStyle(.tint)
                 TrackPicker(session: session, player: player, draft: selection, add: add, cancel: close, close: close)
             } else {
+                #if os(iOS)
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack(spacing: 10) {
+                        PhoneAlbumButton(label: "Back", icon: "arrow_left", raised: false, action: close)
+                        Text("Library matches").font(.title3.weight(.semibold)).foregroundStyle(colors.text)
+                        Spacer()
+                    }
+                    VStack(spacing: 12) {
+                        if failed {
+                            Text("Couldn’t check your library.").font(.body).foregroundStyle(colors.text)
+                            Button("Retry") { attempt += 1 }.listeningSecondary()
+                        } else if draft == nil {
+                            ProgressView("Checking your library…")
+                        } else {
+                            Text("No unique library matches. Try Search.")
+                                .font(.subheadline).foregroundStyle(colors.muted)
+                        }
+                    }
+                    .padding(20)
+                    .frame(maxWidth: .infinity)
+                    .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 14))
+                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(colors.line))
+                    Spacer(minLength: 0)
+                }
+                #else
                 VStack {
                     Button("Back", action: close)
                     if failed {
@@ -629,7 +657,6 @@ private struct ReviewGuide: View {
                         Text("No unique library matches. Try Search.")
                     }
                 }
-                #if os(tvOS)
                 .onExitCommand(perform: close)
                 #endif
             }

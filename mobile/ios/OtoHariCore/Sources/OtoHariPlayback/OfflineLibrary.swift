@@ -281,15 +281,15 @@ public actor OfflineLibrary {
         try data.write(to: url, options: AudioStorage.write)
     }
 
-    // One unsigned byte per peak, scoped to this copy of the audio.
+    // One unsigned byte per shaped RMS bar, scoped to this copy of the audio.
     func saveWaveform(_ peaks: [Float], for song: SavedTrack) throws {
         guard peaks.count == 112, peaks.allSatisfy({ (0...1).contains($0) }) else { throw DNError.invalidResponse }
         let data = Data(peaks.map { UInt8(($0 * 255).rounded()) })
-        try data.write(to: companion(song, "peaks-v1"), options: AudioStorage.write)
+        try data.write(to: companion(song, "peaks-v2"), options: AudioStorage.write)
     }
 
     func savedWaveform(_ song: SavedTrack) -> [Float]? {
-        guard let url = try? companion(song, "peaks-v1"), (try? length(url)) == 112,
+        guard let url = try? companion(song, "peaks-v2"), (try? length(url)) == 112,
               let data = try? Data(contentsOf: url), data.count == 112 else { return nil }
         return data.map { Float($0) / 255 }
     }

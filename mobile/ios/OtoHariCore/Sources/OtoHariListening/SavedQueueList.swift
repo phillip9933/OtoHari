@@ -112,9 +112,9 @@ struct SavedQueueList: View {
                 didLoad()
             }
         }
-        .confirmationDialog("Delete saved queue?", isPresented: Binding(
+        .modalDialog("Delete saved queue?", isPresented: Binding(
             get: { deleting != nil }, set: { if !$0 { deleting = nil } }
-        ), titleVisibility: .visible, presenting: deleting) { row in
+        ), presenting: deleting) { row in
             Button(language[.deleteQueue], role: .destructive) {
                 run {
                     try await store.remove(row.id)
@@ -434,7 +434,7 @@ private struct QueueReview: View {
                 Spacer()
                 Button(language[.loadPaused]) { load(QueueHit(state.index, tracks[state.index])) }
                 Button("Options") { options = true }
-                    .confirmationDialog("\(tracks.count) tracks", isPresented: $options, titleVisibility: .visible) {
+                    .modalDialog("\(tracks.count) tracks", isPresented: $options) {
                         Button(language[.findInQueue]) { finding = true }
                         if player.current != nil && player.stationStatus == nil {
                             Button("Play next") { enqueue(.next) }
@@ -481,9 +481,9 @@ private struct QueueReview: View {
                 finding = false
             }
         }
-        .confirmationDialog("Load paused here?", isPresented: Binding(
+        .modalDialog("Load paused here?", isPresented: Binding(
             get: { selected != nil }, set: { if !$0 { selected = nil } }
-        ), titleVisibility: .visible, presenting: selected) { hit in
+        ), presenting: selected) { hit in
             Button(language[.loadPaused]) { load(hit) }
             Button(language[.cancel], role: .cancel) {}
         } message: { hit in

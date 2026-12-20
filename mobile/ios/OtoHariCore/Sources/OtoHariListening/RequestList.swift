@@ -109,9 +109,9 @@ struct RequestList: View {
             } else { list }
         }
         .onDisappear { sending?.cancel() }
-        .confirmationDialog("Confirm request change", isPresented: Binding(
+        .modalDialog("Confirm request change", isPresented: Binding(
             get: { decision != nil }, set: { if !$0 { decision = nil } }
-        ), titleVisibility: .visible, presenting: decision) { change in
+        ), presenting: decision) { change in
             Button(change.label) { submit(change.send) }
             Button("Back", role: .cancel) {}
         } message: { change in Text(change.explanation) }
@@ -224,13 +224,36 @@ struct RequestList: View {
         }.padding(.top, 6).id("history")
         link("Filter and sort history", icon: "filter", disclosure: filtersOpen) { filtersOpen.toggle() }
         if filtersOpen {
+            let statusOptions = RequestHistoryStatus.allCases.filter {
+                $0 != .reimportable || result?.admin == true || history?.admin == true || historyQuery.filter.status == $0
+            }
+            #if os(iOS)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("History status").font(.subheadline.weight(.medium))
+                PhoneSettingsChoice(
+                    label: "History status",
+                    options: statusOptions,
+                    selection: $historyQuery.filter.status,
+                    name: { $0.rawValue }
+                )
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("History order").font(.subheadline.weight(.medium))
+                PhoneSettingsChoice(
+                    label: "History order",
+                    options: RequestHistoryOrder.allCases,
+                    selection: $historyQuery.filter.order,
+                    name: { $0.rawValue }
+                )
+            }
+            #else
             Picker("History status", selection: $historyQuery.filter.status) {
-                ForEach(RequestHistoryStatus.allCases.filter { $0 != .reimportable || result?.admin == true || history?.admin == true || historyQuery.filter.status == $0 },
-                        id: \.self) { Text($0.rawValue).tag($0) }
+                ForEach(statusOptions, id: \.self) { Text($0.rawValue).tag($0) }
             }.pickerStyle(.menu).frame(maxWidth: .infinity, alignment: .leading)
             Picker("History order", selection: $historyQuery.filter.order) {
                 ForEach(RequestHistoryOrder.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }.pickerStyle(.menu).frame(maxWidth: .infinity, alignment: .leading)
+            #endif
         } else if historyQuery.filter != RequestHistoryFilter() {
             Text([historyQuery.filter.status == .any ? nil : historyQuery.filter.status.rawValue,
                   historyQuery.filter.order == .newest ? nil : historyQuery.filter.order.rawValue]
@@ -466,7 +489,19 @@ struct MatchReview: View {
     @FocusState private var fileFocus: Int?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: television ? 24 : 14) {
+        VStack(alignment: .leading, spacing: television ? 24 : 12) {
+            #if os(iOS)
+            HStack(spacing: 10) {
+                PhoneAlbumButton(label: "Back", icon: "arrow_left", raised: false, action: back)
+                Text(title).font(.title3.weight(.semibold)).foregroundStyle(uiColors.text).lineLimit(2)
+                Spacer()
+                if selected == nil {
+                    PhoneAlbumButton(label: "Refresh", icon: "refresh_cw", raised: false) {
+                        review = nil; failed = false; refresh += 1
+                    }
+                }
+            }
+            #else
             HStack {
                 Button("Back", action: back)
                 Text(title).font(.headline).foregroundStyle(.tint).lineLimit(2)
@@ -475,13 +510,14 @@ struct MatchReview: View {
                     Button("Refresh") { review = nil; failed = false; refresh += 1 }
                 }
             }
-            if failed { Text("Couldn’t load matches. Refresh requests to check the current status.") }
+            #endif
+            if failed { Text("Couldn’t load matches. Refresh requests to check the current status.").foregroundStyle(.secondary) }
             else if let review {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: television ? 26 : 12) {
+                    LazyVStack(alignment: .leading, spacing: television ? 26 : 10) {
                         if let selected { detail(selected, review) }
                         else { options(review) }
-                    }.padding(television ? 30 : 6)
+                    }.padding(television ? 30 : 4)
                 }.id(selected?.index)
             } else { ProgressView() }
             Spacer(minLength: 0)
@@ -504,26 +540,74 @@ struct MatchReview: View {
     }
 
     @ViewBuilder private func options(_ job: ReleaseReview) -> some View {
-        if !job.reason.isEmpty { Text(job.reason) }
+        if !job.reason.isEmpty { Text(job.reason).foregroundStyle(.secondary) }
         if job.matches.isEmpty {
             Text(["searching": "Search in progress.", "completed": "No matches found.",
                   "matched": "A download already started.", "failed": "The search failed."][job.status] ?? "Search closed.")
+                .foregroundStyle(.secondary)
         }
         ForEach(job.matches, id: \.index) { match in
+            #if os(iOS)
+            VStack(alignment: .leading, spacing: 10) {
+                info(match)
+                Button("View match") { selected = match }.listeningSecondary()
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .phoneSurface(uiColors.surface, in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(uiColors.line))
+            #else
             info(match)
             Button("View match") { selected = match }
             Divider()
+            #endif
         }
         ForEach(job.choices, id: \.self) { choice in
+            #if os(iOS)
+            Button(choice.rawValue) {
+                confirm(RequestDecision(label: choice.rawValue, explanation: title + "\n\n" + choice.effect) {
+                    try await session.endSearch(job, choice: choice)
+                })
+            }.listeningSecondary()
+            #else
             Button(choice.rawValue) {
                 confirm(RequestDecision(label: choice.rawValue, explanation: title + "\n\n" + choice.effect) {
                     try await session.endSearch(job, choice: choice)
                 })
             }
+            #endif
         }
     }
 
     @ViewBuilder private func detail(_ match: ReleaseMatch, _ job: ReleaseReview) -> some View {
+        #if os(iOS)
+        VStack(alignment: .leading, spacing: 12) {
+            info(match)
+            if match.canPick {
+                Button(match.warnings.isEmpty ? "Start download" : "Download anyway") {
+                    submit { try await session.selectRelease(job, match: match, overrideSettings: !match.warnings.isEmpty) }
+                }.listeningPrimary()
+            } else {
+                Text("Check this match in DroppedNeedle before downloading.")
+                    .font(.subheadline).foregroundStyle(uiColors.muted)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .phoneSurface(uiColors.surface, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(uiColors.line))
+        if !match.files.isEmpty {
+            Text("Files (\(match.files.count))").font(.headline).foregroundStyle(uiColors.accent).padding(.top, 4)
+        }
+        ForEach(match.files.indices, id: \.self) { index in
+            Text(match.files[index])
+                .font(.subheadline).foregroundStyle(uiColors.text)
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .phoneSurface(uiColors.surface, in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(uiColors.line))
+        }
+        #else
         info(match)
         if match.canPick {
             Button(match.warnings.isEmpty ? "Start download" : "Download anyway") {
@@ -533,12 +617,11 @@ struct MatchReview: View {
         ForEach(match.files.indices, id: \.self) { index in
             Text(match.files[index])
                 .frame(maxWidth: .infinity, alignment: .leading)
-                #if os(tvOS)
                 .padding(10)
                 .background(fileFocus == index ? uiColors.accent.opacity(0.15) : Color.clear)
                 .focusable().focused($fileFocus, equals: index)
-                #endif
         }
+        #endif
     }
 
     private func info(_ match: ReleaseMatch) -> some View {

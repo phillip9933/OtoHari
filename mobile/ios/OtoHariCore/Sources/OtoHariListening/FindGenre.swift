@@ -5,6 +5,7 @@ import OtoHariCore
 struct FindGenre: View {
     let rows: [Pick]
     let select: (DiscoverGuide) -> Void
+    @Environment(\.listeningColors) private var colors
     @State private var visible = false
     @State private var term = ""
     private var target: DiscoverGuide? { genreGuide(term) }
@@ -17,6 +18,22 @@ struct FindGenre: View {
         Button("Find a genre") { term = ""; visible = true }
             .fullScreenCover(isPresented: $visible) {
                 VStack(alignment: .leading, spacing: television ? 26 : 14) {
+                    #if os(iOS)
+                    HStack(spacing: 10) {
+                        PhoneAlbumButton(label: "Cancel", icon: "arrow_left", raised: false) { visible = false }
+                        Text("Find a genre").font(.title3.weight(.semibold)).foregroundStyle(colors.text)
+                        Spacer()
+                    }
+                    TextField("Genre name", text: $term)
+                        .onSubmit { if let target { choose(target) } }
+                        .listeningInput()
+                    if target == nil && !term.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text("Enter a shorter, valid genre name.").font(.caption).foregroundStyle(colors.muted)
+                    }
+                    Button("Browse genre") { if let target { choose(target) } }
+                        .listeningPrimary()
+                        .disabled(target == nil)
+                    #else
                     HStack {
                         Button("Cancel") { visible = false }
                         Text("Find a genre").font(.headline)
@@ -27,16 +44,35 @@ struct FindGenre: View {
                         Text("Enter a shorter, valid genre name.").foregroundStyle(.secondary)
                     }
                     Button("Browse genre") { if let target { choose(target) } }.disabled(target == nil)
+                    #endif
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: television ? 25 : 12) {
+                        LazyVStack(alignment: .leading, spacing: television ? 25 : 10) {
                             ForEach(matches, id: \.pin.id) { pick in
                                 if let option = genreGuide(pick.pin.key) {
+                                    #if os(iOS)
+                                    Button { choose(option) } label: {
+                                        HStack(spacing: 12) {
+                                            Image(systemName: "tag").font(.subheadline).foregroundStyle(colors.accent)
+                                            Text(option.title).font(.body.weight(.medium)).foregroundStyle(colors.text)
+                                            Spacer()
+                                            AppGlyph(name: "chevron_right").frame(width: 16, height: 16).foregroundStyle(colors.muted)
+                                        }
+                                        .padding(.horizontal, 14).padding(.vertical, 12)
+                                        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                                        .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 14))
+                                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(colors.line))
+                                    }.buttonStyle(.plain)
+                                    #else
                                     Button(option.title) { choose(option) }
+                                    #endif
                                 }
                             }
-                        }.padding(television ? 30 : 6)
+                        }.padding(television ? 30 : 4)
                     }
                 }.padding()
+                #if os(iOS)
+                .background(colors.canvas.ignoresSafeArea())
+                #endif
                 #if os(tvOS)
                 .onExitCommand { visible = false }
                 #endif

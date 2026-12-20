@@ -52,6 +52,15 @@ private struct TimeLabel: View {
 struct PlaybackWaveform {
     let occurrence: UUID
     let peaks: [Float]
+    let partial: Bool
+    let status: String?
+
+    init(occurrence: UUID, peaks: [Float], partial: Bool = false, status: String? = nil) {
+        self.occurrence = occurrence
+        self.peaks = peaks
+        self.partial = partial
+        self.status = status
+    }
 
     @MainActor static func request(_ player: LibraryPlayer, active: Bool) -> UUID? {
         guard active, !player.failed, player.current != nil, player.duration > 0, player.duration <= 3600 else { return nil }
@@ -63,9 +72,26 @@ extension View {
     @MainActor func readWaveform(_ player: LibraryPlayer, request: UUID?, result: Binding<PlaybackWaveform?>) -> some View {
         task(id: request) { @MainActor in
             guard let request else { result.wrappedValue = nil; return }
-            let peaks = await player.waveform(for: request)
+            if result.wrappedValue?.occurrence != request {
+                result.wrappedValue = PlaybackWaveform(occurrence: request, peaks: [], partial: true, status: "Analyzing waveform…")
+            }
+            let peaks = await player.waveform(for: request) { prefix in
+                guard player.occurrence == request else { return }
+                let percent = Int((Double(prefix.count) / Double(WaveformEnvelope.bins) * 100).rounded())
+                result.wrappedValue = PlaybackWaveform(
+                    occurrence: request,
+                    peaks: prefix,
+                    partial: true,
+                    status: "Analyzing · \(percent)%"
+                )
+            }
             guard !Task.isCancelled, player.occurrence == request else { return }
-            result.wrappedValue = PlaybackWaveform(occurrence: request, peaks: peaks)
+            result.wrappedValue = PlaybackWaveform(
+                occurrence: request,
+                peaks: peaks,
+                partial: false,
+                status: peaks.isEmpty ? "No waveform" : nil
+            )
         }
     }
 }
@@ -75,6 +101,8 @@ struct PlaybackBar: View {
     @ObservedObject var player: LibraryPlayer
     let options: TimelineOptions
     let values: [Float]
+    var partial = false
+    var status: String? = nil
     var stacked = false
     @State private var drag: RailScrub?
     private var position: Double { drag?.seconds ?? player.position }
@@ -120,17 +148,17 @@ struct PlaybackBar: View {
     @ViewBuilder private var rail: some View {
         if player.canSeek {
             #if os(iOS)
-            TouchRail(player: player, options: options, peaks: values, drag: $drag)
+            TouchRail(player: player, options: options, peaks: values, partial: partial, status: status, drag: $drag)
                 .id(player.occurrence)
             #else
-            TelevisionSeek(player: player, style: options.style, peaks: values)
+            TelevisionSeek(player: player, style: options.style, peaks: values, partial: partial)
             #endif
         } else { readOnly }
     }
 
     private var readOnly: some View {
         Rail(style: options.style, progress: player.progress, buffered: player.bufferedProgress,
-             peaks: values, animate: player.playing)
+             peaks: values, animate: player.playing, partial: partial, status: status)
             .accessibilityElement().accessibilityLabel("Track position").accessibilityValue(player.elapsed)
     }
 }
@@ -140,6 +168,8 @@ private struct TouchRail: View {
     @ObservedObject var player: LibraryPlayer
     let options: TimelineOptions
     let peaks: [Float]
+    let partial: Bool
+    let status: String?
     @Binding var drag: RailScrub?
     @GestureState private var touching = false
     @State private var intent = SeekGesture.undecided
@@ -149,7 +179,7 @@ private struct TouchRail: View {
         let position = drag?.fraction ?? player.progress
         GeometryReader { area in
             Rail(style: options.style, progress: position, buffered: player.bufferedProgress,
-                 peaks: peaks, animate: player.playing && !touching)
+                 peaks: peaks, animate: player.playing && !touching, partial: partial, status: status)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
                 .simultaneousGesture(DragGesture(minimumDistance: 0, coordinateSpace: .local)
@@ -198,6 +228,8 @@ struct Rail: View {
     let progress, buffered: Double
     let peaks: [Float]
     let animate: Bool
+    var partial: Bool = false
+    var status: String? = nil
     var overrideTint: Color? = nil
     private var tint: Color { overrideTint ?? uiColors.accent }
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -205,10 +237,19 @@ struct Rail: View {
 
     var body: some View {
         let moving = animate && style == .animated && !reduced && phase == .active
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !moving)) { time in
-            let cycle = time.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.2) / 1.2
-            Canvas { context, size in
-                draw(&context, size, phase: moving ? CGFloat(cycle) : 0)
+        ZStack(alignment: .topLeading) {
+            if style == .waveform, peaks.isEmpty, let status {
+                Text(status)
+                    .font(.caption2)
+                    .foregroundStyle(tint.opacity(0.85))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !moving)) { time in
+                let cycle = time.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.2) / 1.2
+                Canvas { context, size in
+                    draw(&context, size, phase: moving ? CGFloat(cycle) : 0)
+                }
             }
         }.frame(height: television ? 44 : 30)
     }
@@ -233,10 +274,17 @@ struct Rail: View {
             ctx.fill(Path(roundedRect: rect, cornerRadius: h / 2), with: .color(color))
         }
         if style == .waveform && !peaks.isEmpty {
-            let stride = width / CGFloat(peaks.count)
+            let count = partial ? WaveformEnvelope.bins : peaks.count
+            let stride = width / CGFloat(max(1, count))
+            if partial {
+                let from = CGFloat(peaks.count) * stride
+                line(from, width, 3, tint.opacity(0.22))
+                line(from, x, 3, tint)
+            }
             for (i, peak) in peaks.enumerated() {
                 let at = (CGFloat(i) + 0.5) * stride
-                vertical(at, max(0.8, CGFloat(peak) * 11) * unit, max(1, stride * 0.68), paint(at))
+                let h = (peak <= 0 ? 0.8 : 1.2 + 9.8 * CGFloat(peak)) * unit
+                vertical(at, h, max(1, stride * 0.68), paint(at))
             }
         } else if style == .meter || style == .lcd {
             let lcd = style == .lcd

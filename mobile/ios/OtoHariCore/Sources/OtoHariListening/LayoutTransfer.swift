@@ -27,6 +27,7 @@ struct LayoutTransfer: View {
     let grid: PlayerGrid
     let load: (PlayerGrid) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.listeningColors) private var colors
     @State private var input = ""
     @State private var parsed: PlayerGrid?
     @State private var error = ""
@@ -42,26 +43,59 @@ struct LayoutTransfer: View {
     var body: some View {
         Group {
             if let image {
-                VStack {
+                VStack(spacing: 16) {
+                    #if os(iOS)
+                    HStack(spacing: 10) {
+                        EditorBack(title: "Back to sharing") { self.image = nil }
+                        Text("Layout QR code").font(.title3.weight(.semibold)).foregroundStyle(colors.text)
+                        Spacer()
+                    }
+                    Image(uiImage: image).interpolation(.none).resizable().scaledToFit()
+                        .padding(16)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 16))
+                        .frame(maxWidth: 320, maxHeight: 320)
+                        .accessibilityLabel("Player layout QR code")
+                    ShareLink(item: Image(uiImage: image), preview: SharePreview("OtoHari layout", image: Image(uiImage: image))) {
+                        Text("Share QR image")
+                    }.listeningPrimary()
+                    Spacer(minLength: 0)
+                    #else
                     EditorBack(title: "Back to sharing") { self.image = nil }
                     Image(uiImage: image).interpolation(.none).resizable().scaledToFit()
                         .accessibilityLabel("Player layout QR code")
-                    #if os(iOS)
-                    ShareLink(item: Image(uiImage: image), preview: SharePreview("OtoHari layout", image: Image(uiImage: image))) {
-                        Text("Share QR image")
-                    }
                     #endif
                 }.padding()
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: television ? 30 : 16) {
+                        #if os(iOS)
+                        HStack(spacing: 10) {
+                            EditorBack(title: "Back to editing") { dismiss() }
+                            Text("Share & import").font(.title3.weight(.semibold)).foregroundStyle(colors.text)
+                            Spacer()
+                        }
+                        VStack(alignment: .leading, spacing: 12) { share }
+                            .padding(14)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 14))
+                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(colors.line))
+                        VStack(alignment: .leading, spacing: 12) { importer }
+                            .padding(14)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 14))
+                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(colors.line))
+                        #else
                         EditorBack(title: "Back to editing") { dismiss() }
                         share
                         importer
-                    }.frame(maxWidth: .infinity, alignment: .leading).padding(television ? 50 : 20)
+                        #endif
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(television ? 50 : 16)
                 }
             }
         }
+        #if os(iOS)
+        .background(colors.canvas.ignoresSafeArea())
+        #endif
         .onAppear { code = PlayerLayoutCode.encode(grid) }
         #if os(tvOS)
         .onExitCommand { if image != nil { image = nil } else { dismiss() } }
@@ -93,25 +127,33 @@ struct LayoutTransfer: View {
 
     @ViewBuilder private var share: some View {
         Text("Share draft").font(.headline)
+            .foregroundStyle(television ? AnyShapeStyle(.primary) : AnyShapeStyle(colors.accent))
         if grid.hasDeviceAppearance {
-            Text("Deck and tape colors and the knob-only option stay on this device when sharing a file or QR code.").foregroundStyle(.secondary)
+            Text("Deck and tape colors and the knob-only option stay on this device when sharing a file or QR code.")
+                .font(television ? .body : .caption).foregroundStyle(.secondary)
         }
-        Text("Includes layout settings and custom text.").foregroundStyle(.secondary)
+        Text("Includes layout settings and custom text.")
+            .font(television ? .body : .subheadline).foregroundStyle(.secondary)
         if let code {
+            #if os(iOS)
+            Button("Show QR code") {
+                image = layoutImage(code)
+                if image == nil { error = "Unable to display QR code." }
+            }.listeningPrimary()
+            ShareLink("Share layout code", item: code).listeningSecondary()
+            #else
             Button("Show QR code") {
                 image = layoutImage(code)
                 if image == nil { error = "Unable to display QR code." }
             }
-            #if os(iOS)
-            ShareLink("Share layout code", item: code)
             #endif
         } else {
             Text("This layout is too large for one QR code.").foregroundStyle(.secondary)
         }
         #if os(iOS)
         if let data = try? grid.encode() {
-            ShareLink("Share layout text", item: String(decoding: data, as: UTF8.self))
-            Button("Save draft as file") { saving = true }
+            ShareLink("Share layout text", item: String(decoding: data, as: UTF8.self)).listeningSecondary()
+            Button("Save draft as file") { saving = true }.listeningSecondary()
         }
         #endif
     }
@@ -123,11 +165,13 @@ struct LayoutTransfer: View {
 
     @ViewBuilder private var importer: some View {
         Text("Import layout").font(.headline)
+            .foregroundStyle(television ? AnyShapeStyle(.primary) : AnyShapeStyle(colors.accent))
         #if os(iOS)
         Button { scanning = true } label: {
             Label("Scan layout QR code", systemImage: "qrcode.viewfinder")
-        }.disabled(busy)
-        Button(busy ? "Reading layout…" : "Open layout file or QR image") { opening = true }.disabled(busy)
+        }.listeningSecondary().disabled(busy)
+        Button(busy ? "Reading layout…" : "Open layout file or QR image") { opening = true }
+            .listeningSecondary().disabled(busy)
         #else
         Text("Paste a code using your phone’s Apple TV keyboard.").foregroundStyle(.secondary)
         #endif
@@ -137,17 +181,28 @@ struct LayoutTransfer: View {
             else { input = ""; error = "Use a layout up to 64 KiB." }
         })).autocorrectionDisabled()
         #if os(iOS)
-        .textFieldStyle(.roundedBorder).textInputAutocapitalization(.never).disabled(busy)
+        .textInputAutocapitalization(.never).listeningInput().disabled(busy)
         #endif
-        if !input.isEmpty { Button("Review layout") { review(input) } }
-        if !error.isEmpty { Text(error).foregroundStyle(.orange) }
+        if !input.isEmpty {
+            #if os(iOS)
+            Button("Review layout") { review(input) }.listeningSecondary()
+            #else
+            Button("Review layout") { review(input) }
+            #endif
+        }
+        if !error.isEmpty { Text(error).font(television ? .body : .caption).foregroundStyle(.orange) }
         if let parsed {
             Text(parsed.tiles.map { $0.field.title }.joined(separator: " · "))
+                .font(television ? .body : .subheadline)
             if parsed.item(.timeline)?.timeline.style == .waveform {
-                Text("Song waveform can use extra data for streamed tracks.").foregroundStyle(.secondary)
+                Text("Song waveform can use extra data for streamed tracks.").font(television ? .body : .caption).foregroundStyle(.secondary)
             }
-            if let text = parsed.item(.text) { Text(text.template).foregroundStyle(.secondary) }
+            if let text = parsed.item(.text) { Text(text.template).font(television ? .body : .caption).foregroundStyle(.secondary) }
+            #if os(iOS)
+            Button("Load into draft") { load(parsed) }.listeningPrimary()
+            #else
             Button("Load into draft") { load(parsed) }
+            #endif
         }
     }
 }
@@ -155,6 +210,7 @@ struct LayoutTransfer: View {
 struct HomeLayoutTransfer: View {
     let code: String
     let review: (String) -> Void
+    @Environment(\.listeningColors) private var colors
     @State private var showing = false
     @State private var image: UIImage?
     @State private var failed = false
@@ -170,19 +226,36 @@ struct HomeLayoutTransfer: View {
             showing = image != nil
         }
         .fullScreenCover(isPresented: $showing, onDismiss: { image = nil }) {
-            VStack {
+            VStack(spacing: 16) {
+                #if os(iOS)
+                HStack(spacing: 10) {
+                    PhoneAlbumButton(label: "Back to Home layout", icon: "arrow_left", raised: false) { showing = false }
+                    Text("Home QR code").font(.title3.weight(.semibold)).foregroundStyle(colors.text)
+                    Spacer()
+                }
+                if let image {
+                    Image(uiImage: image).interpolation(.none).resizable().scaledToFit()
+                        .padding(16)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 16))
+                        .frame(maxWidth: 320, maxHeight: 320)
+                        .accessibilityLabel("Home layout QR code")
+                    ShareLink(item: Image(uiImage: image), preview: SharePreview("OtoHari Home", image: Image(uiImage: image))) {
+                        Text("Share Home QR image")
+                    }.listeningPrimary()
+                }
+                Spacer(minLength: 0)
+                #else
                 Button("Back to Home layout") { showing = false }
                 if let image {
                     Image(uiImage: image).interpolation(.none).resizable().scaledToFit()
                         .accessibilityLabel("Home layout QR code")
-                    #if os(iOS)
-                    ShareLink(item: Image(uiImage: image), preview: SharePreview("OtoHari Home", image: Image(uiImage: image))) {
-                        Text("Share Home QR image")
-                    }
-                    #endif
                 }
+                #endif
             }
             .padding()
+            #if os(iOS)
+            .background(colors.canvas.ignoresSafeArea())
+            #endif
             #if os(tvOS)
             .onExitCommand { showing = false }
             #endif

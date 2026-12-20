@@ -6,6 +6,23 @@ import FoundationNetworking
 @testable import OtoHariPlayback
 
 private final class RangeFixture: URLProtocol {
+    private static let lock = NSLock()
+    private static var rateLimitRemaining = 0
+
+    static func setRateLimitOnce(_ count: Int) {
+        lock.lock()
+        rateLimitRemaining = count
+        lock.unlock()
+    }
+
+    private static func consumeRateLimit() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard rateLimitRemaining > 0 else { return false }
+        rateLimitRemaining -= 1
+        return true
+    }
+
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
@@ -15,6 +32,13 @@ private final class RangeFixture: URLProtocol {
         if url.lastPathComponent == "pending" { return } // Wait for cancellation.
         if url.lastPathComponent == "lost" {
             client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+            return
+        }
+        if url.lastPathComponent == "ratelimited", Self.consumeRateLimit() {
+            let response = HTTPURLResponse(url: url, statusCode: 429, httpVersion: "HTTP/1.1",
+                                           headerFields: ["Retry-After": "0.25"])!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocolDidFinishLoading(self)
             return
         }
         let range = request.value(forHTTPHeaderField: "Range")
@@ -207,6 +231,17 @@ final class StreamReaderTests: XCTestCase {
             XCTAssertNotNil(sink.error, scenario)
             XCTAssertEqual(sink.bytes, Data((scenario == "truncated" ? "23" : "234").utf8), scenario)
         }
+    }
+
+    @MainActor func testRateLimitedRangeRetriesAndCompletes() async {
+        RangeFixture.setRateLimitOnce(1)
+        let reader = StreamReader(capture: nil, configuration: configuration)
+        defer { reader.close() }
+        let sink = RangeSink(StreamWindow(requested: 0, current: 0, length: 2, throughEnd: false))
+        reader.start(sink, request: request("ratelimited"))
+        await fulfillment(of: [sink.done], timeout: 3)
+        XCTAssertNil(sink.error)
+        XCTAssertEqual(sink.bytes, Data("01".utf8))
     }
 
     @MainActor func testCloseCancelsPendingSeekOnce() async {

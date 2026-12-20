@@ -108,9 +108,9 @@ struct AccountQueueButton: View {
         }
         .padding(television ? 56 : 20)
         .interactiveDismissDisabled(pending != nil)
-        .confirmationDialog(confirmation?.title ?? "", isPresented: Binding(
+        .modalDialog(confirmation?.title ?? "", isPresented: Binding(
             get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }
-        ), titleVisibility: .visible, presenting: confirmation) { action in
+        ), presenting: confirmation) { action in
             switch action {
             case .load:
                 Button("Load paused") {

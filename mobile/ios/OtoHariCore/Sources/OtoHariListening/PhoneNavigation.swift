@@ -166,16 +166,17 @@ struct PhoneHeader: View {
 struct PhoneDock<Controls: View>: ViewModifier {
     @Environment(\.phoneAppearance) private var appearance
     let controls: Controls
+    var inset: CGFloat = 0
 
     func body(content: Content) -> some View {
         if appearance.floating {
             // Scroll views can pass behind the bar, with the last row still reachable.
             content.clipped().safeAreaInset(edge: .bottom, spacing: 8) {
-                controls
+                controls.padding(.bottom, -inset)
             }
         } else {
             content.clipped()
-            controls
+            controls.padding(.bottom, -inset)
         }
     }
 }

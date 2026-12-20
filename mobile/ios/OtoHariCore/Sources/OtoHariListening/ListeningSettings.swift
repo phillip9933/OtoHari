@@ -54,7 +54,7 @@ struct ListeningSettings: View {
         #if os(tvOS)
         .onExitCommand { if saving == nil { dismiss() } }
         #endif
-        .confirmationDialog("Automatically request your personal mix?", isPresented: $confirm, titleVisibility: .visible) {
+        .modalDialog("Automatically request your personal mix?", isPresented: $confirm) {
             Button("Enable and save") { save() }
             Button("Cancel", role: .cancel) {}
         } message: {

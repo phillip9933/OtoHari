@@ -10,6 +10,7 @@ enum PlaylistTool {
 }
 
 struct PlaylistTools: View {
+    @Environment(\.listeningColors) private var colors
     let session: DroppedNeedle.LibrarySession
     let tool: PlaylistTool
     let owner: String?
@@ -53,27 +54,98 @@ struct PlaylistTools: View {
 
     private var editing: some View {
         VStack(alignment: .leading, spacing: television ? 24 : 12) {
+            #if os(iOS)
+            HStack(spacing: 10) {
+                PhoneAlbumButton(label: receipt == nil ? "Back" : "Done",
+                                 icon: receipt == nil ? "arrow_left" : "check",
+                                 raised: false, action: back)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(heading).font(.title3.bold()).foregroundStyle(colors.text)
+                        .lineLimit(1).accessibilityAddTraits(.isHeader)
+                    Text("DroppedNeedle account").font(.caption).foregroundStyle(colors.muted)
+                }
+                Spacer(minLength: 0)
+            }
+            #else
             HStack {
                 Button(receipt == nil ? "Back" : "Done", action: back)
                 Text(heading).font(.headline).foregroundStyle(.tint)
             }
             Text("DroppedNeedle account").font(.caption).foregroundStyle(.secondary)
+            #endif
             if pending != nil { ProgressView() }
             if let problem {
+                #if os(iOS)
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(problem).foregroundStyle(.red)
+                    HStack(spacing: 10) {
+                        if case .create = tool { EmptyView() } else {
+                            Button("Reload", action: load).listeningPrimary()
+                        }
+                        if adding && !options.isEmpty {
+                            Button("Change playlist") { active = nil; self.problem = nil; creating = false; name = "" }
+                                .listeningSecondary()
+                        }
+                    }
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(colors.line))
+                #else
                 Text(problem)
                 if adding && !options.isEmpty {
                     Button("Change playlist") { active = nil; self.problem = nil; creating = false; name = "" }
                 }
                 if case .create = tool { EmptyView() } else { Button("Reload", action: load) }
+                #endif
             } else if let receipt {
+                #if os(iOS)
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 10) {
+                        AppGlyph(name: "check").frame(width: 20, height: 20).foregroundStyle(colors.accent)
+                        Text(receipt).font(.headline).foregroundStyle(colors.text)
+                    }
+                    Button("Done", action: back).frame(maxWidth: .infinity).listeningPrimary()
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(colors.line))
+                #else
                 Text(receipt)
+                #endif
             } else {
+                #if os(iOS)
+                if adding {
+                    HStack(spacing: 10) {
+                        AppGlyph(name: "list_plus").frame(width: 20, height: 20).foregroundStyle(colors.accent)
+                        VStack(alignment: .leading, spacing: 2) {
+                            if let recording {
+                                Text(recording.title).font(.subheadline.weight(.semibold)).foregroundStyle(colors.text).lineLimit(1)
+                                Text("Adds a missing track without requesting a download.").font(.caption).foregroundStyle(colors.muted)
+                            } else if let first = songs.first {
+                                Text(songs.count == 1 ? first.title : "\(songs.count) loaded tracks")
+                                    .font(.subheadline.weight(.semibold)).foregroundStyle(colors.text).lineLimit(1)
+                                if songs.count == 1 && !first.artistName.isEmpty {
+                                    Text(first.artistName).font(.caption).foregroundStyle(colors.muted).lineLimit(1)
+                                }
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(12)
+                    .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(colors.line))
+                }
+                #else
                 if let recording {
                     Text(recording.title).lineLimit(1)
                     Text("Adds a missing track without requesting a download.").foregroundStyle(.secondary)
                 } else if let first = songs.first {
                     Text(songs.count == 1 ? first.title : "\(songs.count) loaded tracks").lineLimit(1)
                 }
+                #endif
                 ScrollViewReader { proxy in
                     content.onChange(of: movedID) { row in
                         guard let row else { return }
@@ -86,9 +158,9 @@ struct PlaylistTools: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .disabled(pending != nil)
-        .confirmationDialog("Confirm playlist change", isPresented: Binding(
+        .modalDialog("Confirm playlist change", isPresented: Binding(
             get: { confirm != nil }, set: { if !$0 { confirm = nil } }
-        ), titleVisibility: .visible, presenting: confirm) { change in
+        ), presenting: confirm) { change in
             if let doc = active {
                 switch change {
                 case .delete:
@@ -125,11 +197,60 @@ struct PlaylistTools: View {
 
     private var content: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: television ? 30 : 18) {
+            LazyVStack(alignment: .leading, spacing: television ? 30 : 12) {
                 if creating {
+                    #if os(iOS)
+                    VStack(alignment: .leading, spacing: 12) {
+                        nameField
+                        Button(action: create) {
+                            HStack(spacing: 6) {
+                                AppGlyph(name: "plus").frame(width: 16, height: 16)
+                                Text("Create playlist").font(.headline)
+                            }.frame(maxWidth: .infinity)
+                        }
+                        .listeningPrimary()
+                        .disabled(cleanName.isEmpty)
+                    }
+                    .padding(14)
+                    .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 14))
+                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(colors.line))
+                    #else
                     nameField
                     Button("Create playlist", action: create).disabled(cleanName.isEmpty)
+                    #endif
                 } else if let doc = active {
+                    #if os(iOS)
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(spacing: 10) {
+                            AppGlyph(name: "list_music").frame(width: 22, height: 22).foregroundStyle(colors.accent)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(doc.pin.title).font(.headline).foregroundStyle(colors.text).lineLimit(2)
+                                Text(doc.entries.count == 1 ? "1 entry" : "\(doc.entries.count) entries")
+                                    .font(.caption).foregroundStyle(colors.muted)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        if !doc.canEdit {
+                            Text("Track editing is unavailable for this playlist.").font(.subheadline).foregroundStyle(colors.muted)
+                        }
+                        if adding {
+                            if doc.canEdit {
+                                Button {
+                                    edit(doc, recording.map(PlaylistChange.addRecording) ?? .append(songs))
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        AppGlyph(name: "plus").frame(width: 16, height: 16)
+                                        Text("Add to this playlist").font(.headline)
+                                    }.frame(maxWidth: .infinity)
+                                }.listeningPrimary()
+                            }
+                            Button("Change playlist", action: back).frame(maxWidth: .infinity).listeningSecondary()
+                        }
+                    }
+                    .padding(14)
+                    .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 14))
+                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(colors.line))
+                    #else
                     Text(doc.pin.title).font(.headline)
                     Text("\(doc.entries.count) entries").foregroundStyle(.secondary)
                     if !doc.canEdit { Text("Track editing is unavailable for this playlist.") }
@@ -152,7 +273,40 @@ struct PlaylistTools: View {
                         ForEach(doc.entries) { row in entry(row, in: doc).id(row.id) }
                     }
                     #endif
+                    #endif
                 } else if adding {
+                    #if os(iOS)
+                    Button { creating = true } label: {
+                        HStack(spacing: 6) {
+                            AppGlyph(name: "plus").frame(width: 16, height: 16)
+                            Text("New playlist").font(.subheadline.weight(.semibold))
+                        }.frame(maxWidth: .infinity)
+                    }.listeningSecondary()
+                    if options.isEmpty {
+                        Text("No editable playlists yet. Create one above.").font(.subheadline).foregroundStyle(colors.muted)
+                    }
+                    ForEach(options) { pin in
+                        Button {
+                            run { select(try await session.playlistDetail(pin.key)) }
+                        } label: {
+                            HStack(spacing: 12) {
+                                AppGlyph(name: "list_music").frame(width: 20, height: 20).foregroundStyle(colors.accent)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(pin.title).font(.body.weight(.semibold)).foregroundStyle(colors.text).lineLimit(1)
+                                    if !pin.detail.isEmpty {
+                                        Text(pin.detail).font(.caption).foregroundStyle(colors.muted).lineLimit(1)
+                                    }
+                                }
+                                Spacer(minLength: 0)
+                                AppGlyph(name: "chevron_right").frame(width: 16, height: 16).foregroundStyle(colors.muted)
+                            }
+                            .padding(.horizontal, 14).padding(.vertical, 12)
+                            .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+                            .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 12))
+                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(colors.line))
+                        }.buttonStyle(.plain)
+                    }
+                    #else
                     Button("New playlist") { creating = true }
                     ForEach(options) { pin in
                         Button {
@@ -164,8 +318,9 @@ struct PlaylistTools: View {
                             }
                         }
                     }
+                    #endif
                 }
-            }.padding(television ? 32 : 6).padding(.bottom, 36)
+            }.padding(television ? 32 : 4).padding(.bottom, 36)
         }
     }
 
@@ -173,7 +328,7 @@ struct PlaylistTools: View {
     private var nameField: some View {
         TextField("Playlist name", text: $name)
             #if os(iOS)
-            .textFieldStyle(.roundedBorder)
+            .listeningInput()
             #endif
     }
 

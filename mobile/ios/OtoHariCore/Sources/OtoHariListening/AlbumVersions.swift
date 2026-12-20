@@ -23,6 +23,13 @@ struct AlbumVersions: View {
     @State private var confirm = false
     @State private var coverTarget: AlbumCoverTarget?
     @State private var confirmCover = false
+    @State private var permissions = LibraryPermissions(role: "user")
+    @State private var editionStatus: LibraryEditionStatus?
+    @State private var pendingPlan: LibraryEditionPlan?
+    @State private var useAnyway = false
+    @State private var confirmDeleteAlbum = false
+    @State private var stopWantedOnDelete = true
+    @State private var albumRemoval: RemovalReceipt?
     @State private var sending = false
     @State private var receipt = ""
 
@@ -36,36 +43,56 @@ struct AlbumVersions: View {
     @State private var copyError = false
     @State private var editionError = false
     @State private var songError = false
+    @Environment(\.listeningColors) private var colors
+    @Environment(\.appLanguage) private var language
+    @State private var readingAbout = false
     @FocusState private var focused: String?
+
+    private var phoneRemote: Bool { !television && item != nil }
 
     var body: some View {
         ScrollViewReader { scroll in
-            VStack(alignment: .leading, spacing: television ? 28 : 14) {
-                HStack {
-                    Button("Back") { back(scroll) }
-                    Text(pin?.title ?? item?.title ?? "").foregroundStyle(.tint).lineLimit(2)
+            Group {
+                #if os(iOS)
+                if let item, phoneRemote {
+                    phoneRemoteBody(item)
+                } else {
+                    standardBody(scroll)
                 }
-                if !receipt.isEmpty { Text(receipt).foregroundStyle(.tint) }
-                if sending { ProgressView() }
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: television ? 22 : 12) {
-                        if let pin { library(pin) }
-                        if let item { remote(item) }
-                        catalog
-                    }.padding(television ? 28 : 6)
-                }
+                #else
+                standardBody(scroll)
+                #endif
             }
             #if os(tvOS)
             .onExitCommand { back(scroll) }
             #endif
         }
         .font(television ? .caption : .body)
+        .onChange(of: editions?.map(\.release) ?? []) { _ in
+            #if os(iOS)
+            if phoneRemote, selected == nil, let list = editions, !list.isEmpty {
+                selected = list.first(where: { $0.owned }) ?? list.first(where: { $0.pinned }) ?? list.first
+                songAttempt += 1
+            }
+            #endif
+        }
         .task(id: pin?.id) {
             coverTarget = nil
-            guard let pin, let profile else { return }
-            do { coverTarget = try await session.albumCoverTarget(pin, profile: profile) }
-            catch DNError.signedOut { if !Task.isCancelled { expired() } }
-            catch { /* Cover refresh is optional. */ }
+            permissions = LibraryPermissions(role: "user")
+            editionStatus = nil
+            guard let pin else { return }
+            if let profile {
+                do { coverTarget = try await session.albumCoverTarget(pin, profile: profile) }
+                catch DNError.signedOut { if !Task.isCancelled { expired() } }
+                catch { /* Cover refresh is optional. */ }
+            }
+            if !television && !session.offlineOnly {
+                do {
+                    permissions = try await session.libraryPermissions()
+                    editionStatus = try await session.albumEditionStatus(pin.key)
+                } catch DNError.signedOut { if !Task.isCancelled { expired() } }
+                catch { /* Edition management is optional. */ }
+            }
         }
         .task(id: copyAttempt) {
             guard let pin else { return }
@@ -114,6 +141,68 @@ struct AlbumVersions: View {
         } message: {
             Text((item?.artist ?? "") + "\n" + (selected?.description ?? "Any edition"))
         }
+        .sheet(isPresented: Binding(get: { pendingPlan != nil }, set: { if !$0 && !sending { pendingPlan = nil; useAnyway = false } })) {
+            if let plan = pendingPlan {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("Change edition on DN?").font(.headline)
+                    if !plan.title.isEmpty { Text(plan.title).foregroundStyle(.tint) }
+                    Text(plan.summary)
+                    Text("Changes the library edition for everyone on this server.").font(.caption).foregroundStyle(.secondary)
+                    if plan.overrideNeeded {
+                        Toggle("No files matched automatically — use this edition anyway", isOn: $useAnyway)
+                    }
+                    HStack(spacing: 12) {
+                        Button("Cancel", role: .cancel) { pendingPlan = nil; useAnyway = false }
+                            .frame(minHeight: 44)
+                        Spacer()
+                        Button("Apply edition") {
+                            guard !sending, !plan.overrideNeeded || useAnyway else { return }
+                            let chosen = plan
+                            let force = useAnyway
+                            pendingPlan = nil
+                            useAnyway = false
+                            sending = true
+                            receipt = ""
+                            Task {
+                                defer { sending = false }
+                                do {
+                                    let applied = try await session.applyAlbumEdition(chosen, useAnyway: force)
+                                    editionStatus = applied.status ?? (try? await session.albumEditionStatus(chosen.status.albumId))
+                                    receipt = applied.message
+                                    copyAttempt += 1
+                                    editionAttempt += 1
+                                } catch DNError.signedOut { expired() }
+                                catch { receipt = "Edition changed elsewhere or couldn’t be saved. Reload to check." }
+                            }
+                        }
+                        .listeningPrimary()
+                        .disabled(sending || (plan.overrideNeeded && !useAnyway))
+                    }
+                }
+                .padding(20)
+                .listeningSheetSurface()
+            }
+        }
+        .alert("Remove album from DN library?", isPresented: $confirmDeleteAlbum) {
+            Button("Cancel", role: .cancel) {}
+            Button("Move to recycle bin", role: .destructive) {
+                guard let pin, !sending else { return }
+                sending = true
+                receipt = ""
+                Task {
+                    defer { sending = false }
+                    do {
+                        let removed = try await session.removeLibraryAlbum(pin.key, title: pin.title, stopWanted: stopWantedOnDelete)
+                        albumRemoval = removed
+                        receipt = removed.message
+                        copyAttempt += 1
+                    } catch DNError.signedOut { expired() }
+                    catch { receipt = "Album changed elsewhere or couldn’t be removed. Reopen to check." }
+                }
+            }
+        } message: {
+            Text("Moves “\(pin?.title ?? "")” files to DroppedNeedle’s recycle bin for everyone on this server. You can put them back right after or from DroppedNeedle.")
+        }
         .task(id: sending) {
             guard sending else { return }
             defer { sending = false }
@@ -128,6 +217,264 @@ struct AlbumVersions: View {
             }
         }
     }
+
+    private func standardBody(_ scroll: ScrollViewProxy) -> some View {
+        VStack(alignment: .leading, spacing: television ? 28 : 12) {
+            #if os(iOS)
+            HStack(spacing: 10) {
+                PhoneAlbumButton(label: "Back", icon: "arrow_left", raised: false) { back(scroll) }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(pin?.title ?? item?.title ?? "").font(.title3.bold()).foregroundStyle(colors.text)
+                        .lineLimit(1).accessibilityAddTraits(.isHeader)
+                    Text("Copies & editions").font(.caption).foregroundStyle(colors.muted)
+                }
+                Spacer(minLength: 0)
+            }.padding(.horizontal, 8)
+            #else
+            HStack {
+                Button("Back") { back(scroll) }
+                Text(pin?.title ?? item?.title ?? "").foregroundStyle(.tint).lineLimit(2)
+            }
+            #endif
+            if !receipt.isEmpty {
+                HStack {
+                    Text(receipt).foregroundStyle(.tint)
+                    Spacer()
+                    if let removed = albumRemoval, removed.removalId != nil, !sending {
+                        Button("Put back") {
+                            sending = true
+                            Task {
+                                defer { sending = false }
+                                do {
+                                    receipt = try await session.putBackRemoval(removed)
+                                    albumRemoval = nil
+                                    copyAttempt += 1
+                                } catch DNError.signedOut { expired() }
+                                catch { receipt = "Couldn’t restore from recycle bin. Check DroppedNeedle." }
+                            }
+                        }.listeningSecondary()
+                    }
+                }
+                #if os(iOS)
+                .padding(.horizontal, 12)
+                #endif
+            }
+            if sending { ProgressView() }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: television ? 22 : 12) {
+                    if let pin { library(pin) }
+                    if let item { remote(item) }
+                    catalog
+                }.padding(television ? 28 : 12)
+            }
+        }
+    }
+
+    #if os(iOS)
+    private func phoneRemoteBody(_ item: CatalogItem) -> some View {
+        let statusText = [
+            item.context,
+            editions?.contains(where: { $0.owned }) == true ? "In library" : (item.requested ? "Requested" : "")
+        ].filter { !$0.isEmpty }.joined(separator: " · ")
+        let hasPreview = canPreview && !item.artist.isEmpty && !item.title.isEmpty
+        return ScrollView {
+            VStack(spacing: 0) {
+                Color.clear.aspectRatio(1.22, contentMode: .fit).frame(maxWidth: 520)
+                    .overlay {
+                        GeometryReader { geo in
+                            AlbumThumbnail(session: session, id: "", side: geo.size.width, tile: "group:" + (item.group ?? ""))
+                                .position(x: geo.size.width / 2, y: geo.size.height / 2)
+                        }.clipped()
+                    }
+                    .overlay {
+                        LinearGradient(stops: [
+                            .init(color: .clear, location: 0.52),
+                            .init(color: colors.canvas.opacity(0.95), location: 0.92),
+                            .init(color: colors.canvas, location: 1)
+                        ], startPoint: .top, endPoint: .bottom)
+                    }
+                    .overlay(alignment: .top) {
+                        HStack {
+                            PhoneAlbumButton(label: "Back", icon: "arrow_left", action: close)
+                            Spacer()
+                            Menu {
+                                if canRequest {
+                                    Button(selected != nil ? "Request this edition" : "Request album") { confirm = true }
+                                }
+                                WebDetail(url: session.webAlbum(item.group), label: "Open album in web app")
+                            } label: {
+                                AppGlyph(name: "ellipsis_vertical").frame(width: 20, height: 20)
+                                    .foregroundStyle(colors.text)
+                                    .frame(width: 44, height: 44)
+                                    .phoneSurface(colors.raised, in: Circle(), role: .control)
+                            }.accessibilityLabel("More album options")
+                        }.padding(.horizontal, 16).padding(.vertical, 4)
+                    }
+                    .overlay(alignment: .bottom) {
+                        Text(item.title).font(.title2.bold()).multilineTextAlignment(.center)
+                            .lineLimit(2).padding(.horizontal, 16).accessibilityAddTraits(.isHeader)
+                    }
+                VStack(spacing: 6) {
+                    if !item.artist.isEmpty {
+                        Text(item.artist).font(.body.weight(.medium)).foregroundStyle(colors.accent)
+                            .multilineTextAlignment(.center).padding(.top, 8)
+                    }
+                    if !statusText.isEmpty {
+                        Text(statusText).font(.subheadline).foregroundStyle(colors.muted).multilineTextAlignment(.center)
+                    }
+                    HStack(spacing: 10) {
+                        if canRequest {
+                            Button { confirm = true } label: {
+                                HStack(spacing: 6) {
+                                    AppGlyph(name: "download").frame(width: 18, height: 18)
+                                    Text("Request album").font(.headline)
+                                }.frame(minWidth: 140, minHeight: 44).padding(.horizontal, 14)
+                                    .foregroundStyle(colors.onAction)
+                                    .phoneSurface(colors.action, in: Capsule(), role: .action)
+                            }.buttonStyle(.plain)
+                        }
+                        if hasPreview {
+                            MixSampleButton(session: session, player: player, sample: item, expired: expired,
+                                            weekly: weekly, onCard: true)
+                                .frame(minHeight: 44)
+                        }
+                    }.padding(.vertical, 10)
+                    if !receipt.isEmpty {
+                        Text(receipt).font(.subheadline).foregroundStyle(colors.accent)
+                            .multilineTextAlignment(.center).padding(.bottom, 6)
+                    } else if sending {
+                        ProgressView().padding(.bottom, 6)
+                    }
+                }.padding(.horizontal, 18)
+                Divider().background(colors.line).padding(.horizontal, 18).padding(.vertical, 6)
+                VStack(alignment: .leading, spacing: 10) {
+                    if editionError {
+                        HStack {
+                            Text("Couldn’t load editions.").foregroundStyle(colors.muted)
+                            Spacer()
+                            Button("Retry") { editionAttempt += 1 }.listeningSecondary()
+                        }
+                    } else if let editions {
+                        if editions.isEmpty {
+                            Text("No track list available for this album.").foregroundStyle(colors.muted)
+                        } else {
+                            let activeEdition = selected ?? editions[0]
+                            HStack {
+                                Text("Tracks").font(.headline)
+                                Spacer()
+                                if let count = songs?.count, count > 0 {
+                                    Text(count == 1 ? "1 track" : "\(count) tracks").font(.subheadline).foregroundStyle(colors.muted)
+                                }
+                            }
+                            if editions.count > 1 {
+                                PhoneSettingsChoice(
+                                    label: "Edition (\(editions.count))",
+                                    options: editions,
+                                    selection: Binding(
+                                        get: { activeEdition },
+                                        set: { picked in
+                                            guard !sending, picked != selected else { return }
+                                            songs = nil
+                                            songError = false
+                                            selected = picked
+                                            songAttempt += 1
+                                        }
+                                    ),
+                                    name: { $0.description }
+                                )
+                            } else {
+                                Text(activeEdition.description).font(.caption).foregroundStyle(colors.muted)
+                            }
+                            if let selected {
+                                phoneRemoteTrackList(selected)
+                            }
+                        }
+                    } else {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                            Text("Loading track list…").foregroundStyle(colors.muted)
+                        }.padding(.vertical, 8)
+                    }
+                    if let notes, !notes.summary.isEmpty || !notes.tags.isEmpty {
+                        if !notes.summary.isEmpty {
+                            Divider().background(colors.line).padding(.vertical, 8)
+                            Button { readingAbout = true } label: {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("About this album").font(.headline).foregroundStyle(colors.text)
+                                    Text(notes.summary).font(.subheadline).foregroundStyle(colors.muted)
+                                        .lineLimit(3).multilineTextAlignment(.leading)
+                                }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                        }
+                        if !notes.tags.isEmpty {
+                            Text("Genres").font(.headline).padding(.top, 6)
+                            Text(notes.tags.joined(separator: " · ")).font(.subheadline).foregroundStyle(colors.muted)
+                        }
+                    }
+                }.padding(.horizontal, 18).padding(.bottom, 28)
+            }
+        }
+        .background(colors.canvas.ignoresSafeArea())
+        .foregroundStyle(colors.text)
+        .sheet(isPresented: $readingAbout) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text("About this album").font(.title3.bold()).foregroundStyle(colors.accent)
+                    Spacer()
+                    Button(language[.close]) { readingAbout = false }.frame(minHeight: 44)
+                }
+                ScrollView {
+                    Text(notes?.summary ?? "").frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }.padding(20).foregroundStyle(colors.text).background(colors.canvas.ignoresSafeArea())
+        }
+    }
+
+    @ViewBuilder private func phoneRemoteTrackList(_ edition: AlbumEdition) -> some View {
+        if songError {
+            HStack {
+                Text("Couldn’t load tracks.").foregroundStyle(colors.muted)
+                Spacer()
+                Button("Retry") { songAttempt += 1 }.listeningSecondary()
+            }
+        } else if let songs {
+            if songs.isEmpty {
+                Text("No tracks listed.").foregroundStyle(colors.muted)
+            } else {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(songs.indices, id: \.self) { index in
+                        let song = songs[index]
+                        let sample = canPreview ? samples[index] : nil
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 8) {
+                                if !flames.isEmpty { FlameIcon(tier: song.recording.flatMap { flames[$0] }) }
+                                Text(song.number).font(.subheadline.monospacedDigit())
+                                    .foregroundStyle(colors.muted).frame(minWidth: 24)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(song.title).font(.body.weight(.medium)).foregroundStyle(colors.text).lineLimit(2)
+                                    if !song.duration.isEmpty {
+                                        Text(song.duration).font(.caption).foregroundStyle(colors.muted)
+                                    }
+                                }.frame(maxWidth: .infinity, alignment: .leading)
+                                if let sample {
+                                    MixSampleButton(session: session, player: player, sample: sample, expired: expired,
+                                                    weekly: weekly, onCard: true).frame(width: 44)
+                                }
+                            }.padding(.vertical, 8)
+                            if let recording = sample?.recording {
+                                SongRequestButton(session: session, player: player, song: recording,
+                                                  receipts: $songReceipts, expired: expired)
+                            }
+                        }
+                        if index + 1 < songs.count { Divider().background(colors.line) }
+                    }
+                }
+            }
+        } else {
+            ProgressView().padding(.vertical, 8)
+        }
+    }
+    #endif
 
     private func back(_ scroll: ScrollViewProxy) {
         guard !sending else { return }
@@ -181,11 +528,74 @@ struct AlbumVersions: View {
 
     @ViewBuilder private func library(_ pin: Pin) -> some View {
         Text("In your library").font(.headline)
-        VStack(alignment: .leading) {
-            Text("Current copy").foregroundStyle(.tint)
-            Text(profile.flatMap { $0.copyLabel.isEmpty ? nil : $0.copyLabel } ?? pin.title)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                #if os(iOS)
+                AlbumThumbnail(session: session, id: pin.key, side: 60)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                #endif
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Current copy").font(.caption.weight(.semibold)).foregroundStyle(.tint)
+                    Text(profile.flatMap { $0.copyLabel.isEmpty ? nil : $0.copyLabel } ?? pin.title)
+                        .font(.headline).lineLimit(2)
+                    if let status = editionStatus {
+                        Text("Edition status · \(status.stateLabel)").font(.caption).foregroundStyle(.secondary)
+                        if !status.reason.isEmpty { Text(status.reason).font(.caption).foregroundStyle(.secondary) }
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            if let status = editionStatus, !television && !session.offlineOnly && permissions.canCurate && !status.busy && !sending {
+                HStack(spacing: 8) {
+                    if status.canConfirm {
+                        Button("Confirm edition") {
+                            sending = true
+                            receipt = ""
+                            Task {
+                                defer { sending = false }
+                                do {
+                                    editionStatus = try await session.confirmAlbumEdition(status)
+                                    receipt = "Edition confirmed on DroppedNeedle."
+                                } catch DNError.signedOut { expired() }
+                                catch { receipt = "Couldn’t confirm edition. Reopen to check." }
+                            }
+                        }.listeningSecondary()
+                    }
+                    if status.canUndo {
+                        Button("Undo edition change") {
+                            sending = true
+                            receipt = ""
+                            Task {
+                                defer { sending = false }
+                                do {
+                                    editionStatus = try await session.undoAlbumEdition(status)
+                                    receipt = "Reverted last edition change."
+                                    copyAttempt += 1
+                                } catch DNError.signedOut { expired() }
+                                catch { receipt = "Couldn’t undo edition change. Reopen to check." }
+                            }
+                        }.listeningSecondary()
+                    }
+                    if status.canReset {
+                        Button("Let DN choose") {
+                            sending = true
+                            receipt = ""
+                            Task {
+                                defer { sending = false }
+                                do {
+                                    editionStatus = try await session.resetAlbumEdition(status)
+                                    receipt = "DroppedNeedle will choose the edition automatically."
+                                    copyAttempt += 1
+                                } catch DNError.signedOut { expired() }
+                                catch { receipt = "Couldn’t reset edition. Reopen to check." }
+                            }
+                        }.listeningSecondary()
+                    }
+                }
+            }
             if coverTarget != nil && !sending {
                 Button("Refresh cover") { confirmCover = true }
+                    .listeningSecondary()
                     .alert("Refresh cover on DN?", isPresented: $confirmCover) {
                         Button("Cancel", role: .cancel) {}
                         Button("Refresh") { receipt = ""; sending = true }
@@ -193,32 +603,102 @@ struct AlbumVersions: View {
                         Text("Ask DN to fetch new artwork for \(pin.title) from Cover Art Archive for everyone on this server. Local files stay unchanged.")
                     }
             }
+            if !television && !session.offlineOnly && permissions.isAdmin && !sending && albumRemoval == nil {
+                Divider()
+                Text("Library file management").font(.caption).foregroundStyle(.secondary)
+                Toggle("Stop Wanted watcher when removing", isOn: $stopWantedOnDelete).font(.caption)
+                Button("Remove album from DN library…", role: .destructive) { confirmDeleteAlbum = true }
+                    .frame(minHeight: 44)
+            }
         }
-        if copyError { Button("Retry library copies") { copyAttempt += 1 } }
+        #if os(iOS)
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(colors.line))
+        #endif
+        if copyError { Button("Retry library copies") { copyAttempt += 1 }.listeningSecondary() }
         else if let copies {
-            if copies.isEmpty { Text("No other copies found.").foregroundStyle(.secondary) }
+            if copies.isEmpty { Text("No other copies found.").font(.caption).foregroundStyle(.secondary) }
             ForEach(copies, id: \.pin.id) { copy in
                 HStack(spacing: television ? 24 : 12) {
-                    AlbumThumbnail(session: session, id: copy.pin.key, side: television ? 96 : 60)
+                    AlbumThumbnail(session: session, id: copy.pin.key, side: television ? 96 : 54)
+                        #if os(iOS)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        #endif
                     Text(copy.description).frame(maxWidth: .infinity, alignment: .leading)
-                    Button("Open") { open(copy.pin) }
+                    Button("Open") { open(copy.pin) }.listeningSecondary()
                 }
+                #if os(iOS)
+                .padding(12)
+                .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(colors.line))
+                #endif
             }
         } else { ProgressView() }
     }
 
     @ViewBuilder private var catalog: some View {
         Text("Catalog editions").font(.headline)
-        if editionAttempt == 0 && item == nil { Button("Browse editions") { editionAttempt += 1 } }
-        else if editionError { Button("Retry editions") { editionAttempt += 1 } }
+        if editionAttempt == 0 && item == nil {
+            Button("Browse editions") { editionAttempt += 1 }
+                #if os(iOS)
+                .frame(maxWidth: .infinity)
+                #endif
+                .listeningSecondary()
+        }
+        else if editionError { Button("Retry editions") { editionAttempt += 1 }.listeningSecondary() }
         else if let editions {
             if editions.isEmpty {
                 Text("No editions found.").foregroundStyle(.secondary)
                 albumSample
             }
-            else if selected == nil { Text("Select an edition to see its track list.").foregroundStyle(.secondary) }
+            else if selected == nil { Text("Select an edition to see its track list.").font(.caption).foregroundStyle(.secondary) }
             ForEach(editions, id: \.release) { edition in
-                HStack(spacing: television ? 24 : 12) {
+                let active = selected == edition
+                #if os(iOS)
+                VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        let badges = [
+                            profile?.release == edition.release ? "Current copy"
+                                : (edition.owned || copies?.contains(where: { $0.release == edition.release }) == true ? "In library" : ""),
+                            edition.pinned ? "Pinned" : ""
+                        ].filter { !$0.isEmpty }.joined(separator: " · ")
+                        if !badges.isEmpty { Text(badges).font(.caption.weight(.semibold)).foregroundStyle(colors.accent) }
+                        Text(edition.description).foregroundStyle(colors.text)
+                    }
+                    HStack(spacing: 8) {
+                        if pin != nil, !session.offlineOnly, permissions.canCurate,
+                           let status = editionStatus, !status.busy, status.releaseMbid != edition.release {
+                            Button("Use edition") {
+                                guard !sending else { return }
+                                sending = true
+                                receipt = ""
+                                Task {
+                                    defer { sending = false }
+                                    do {
+                                        useAnyway = false
+                                        pendingPlan = try await session.albumEditionPlan(status, releaseMbid: edition.release)
+                                    } catch DNError.signedOut { expired() }
+                                    catch { receipt = "Couldn’t preview this edition change." }
+                                }
+                            }.listeningPrimary().disabled(sending)
+                        }
+                        Button(active ? "Hide" : "Tracks") {
+                            songs = nil
+                            songError = false
+                            selected = active ? nil : edition
+                            songAttempt += 1
+                        }.listeningSecondary().disabled(sending)
+                    }
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(active ? colors.accent.opacity(0.55) : colors.line))
+                .id(edition.release)
+                #else
+                HStack(spacing: 24) {
                     VStack(alignment: .leading) {
                         if profile?.release == edition.release { Text("Current copy").foregroundStyle(.tint) }
                         else if edition.owned || copies?.contains(where: { $0.release == edition.release }) == true {
@@ -227,15 +707,16 @@ struct AlbumVersions: View {
                         if edition.pinned { Text("Pinned").foregroundStyle(.tint) }
                         Text(edition.description)
                     }.frame(maxWidth: .infinity, alignment: .leading)
-                    Button(selected == edition ? "Hide" : "Tracks") {
+                    Button(active ? "Hide" : "Tracks") {
                         songs = nil
                         songError = false
-                        selected = selected == edition ? nil : edition
+                        selected = active ? nil : edition
                         songAttempt += 1
                     }.disabled(sending).focused($focused, equals: edition.release)
                 }.id(edition.release)
-                if selected == edition {
-                    if canRequest { Button("Request this edition") { confirm = true } }
+                #endif
+                if active {
+                    if canRequest { Button("Request this edition") { confirm = true }.listeningPrimary() }
                     trackList(edition)
                 }
             }
@@ -302,7 +783,7 @@ struct CatalogDetails: View {
                 .fullScreenCover(isPresented: $showing) {
                     AlbumVersions(session: session, player: player, pin: nil, profile: nil, expired: expired, open: { _ in },
                                   item: item, weekly: weekly, close: { showing = false })
-                        .padding(television ? 64 : 16)
+                        .padding(television ? 64 : 0)
                 }
         }
     }

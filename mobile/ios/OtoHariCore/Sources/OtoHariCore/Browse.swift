@@ -323,10 +323,19 @@ public extension DroppedNeedle.LibrarySession {
         }.prefix(limit))
     }
 
+    func openRadio(_ pin: Pin, excludeTrackIDs: [String] = []) async throws -> [Track] {
+        let cleaned = excludeTrackIDs.filter { !$0.isEmpty }
+        if !cleaned.isEmpty {
+            let fresh = try await planRadio(pin.radioRequest(excludeTrackIDs: cleaned))
+            if !fresh.isEmpty { return fresh }
+        }
+        return try await planRadio(pin.radioRequest())
+    }
+
     func open(_ pin: Pin, cursor: String? = nil) async throws -> TrackPage {
         switch pin.kind {
         case .radio:
-            return TrackPage(items: try await planRadio(pin.radioRequest()), next: nil)
+            return TrackPage(items: try await openRadio(pin), next: nil)
         case .similar:
             return TrackPage(items: try await similar(pin.key, limit: 30), next: nil)
         case .smart: return TrackPage(items: try await resolveSmart(id: pin.key), next: nil)

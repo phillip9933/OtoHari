@@ -54,7 +54,7 @@ public struct ListeningRoot: View {
                         Button("Try again") { runtime.restore() }
                     }
                     Button("Forget saved sign-in", role: .destructive) { confirmForget = true }
-                        .confirmationDialog("Forget saved sign-in?", isPresented: $confirmForget, titleVisibility: .visible) {
+                        .modalDialog("Forget saved sign-in?", isPresented: $confirmForget) {
                             Button("Forget saved sign-in", role: .destructive) {
                                 guard runtime.locked else { return }
                                 runtime.forget()

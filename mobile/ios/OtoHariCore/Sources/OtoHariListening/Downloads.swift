@@ -43,7 +43,7 @@ struct DownloadControl: View {
             if song.cached { Text("Playback cache").foregroundStyle(.secondary) }
             if song.automatic || song.cached { Button("Keep manually") { store.keep(song) } }
             Button("Remove download", role: .destructive) { confirm = true }
-                .confirmationDialog("Remove downloaded copy?", isPresented: $confirm, titleVisibility: .visible) {
+                .modalDialog("Remove downloaded copy?", isPresented: $confirm) {
                     Button("Remove", role: .destructive) { store.remove(song) }
                 } message: { Text("It will stay excluded from automatic downloads until you save it again.") }
         } else if cached > 0 && remaining == 0 {
@@ -125,7 +125,7 @@ private struct UnfinishedDownloads: View {
                     Button("Resume") { store.save(store.unfinished) }
                 }
                 Button("Clear unfinished", role: .destructive) { confirm = true }
-                    .confirmationDialog("Clear unfinished downloads?", isPresented: $confirm, titleVisibility: .visible) {
+                    .modalDialog("Clear unfinished downloads?", isPresented: $confirm) {
                         Button("Clear", role: .destructive) { store.discardUnfinished() }
                     } message: { Text("Songs already saved will stay on this phone.") }
             }
@@ -170,7 +170,7 @@ private struct CacheSummary: View {
             Text("Playback cache · \(cached.count) songs · \(size)").foregroundStyle(.secondary)
             Button("Clear playback cache", role: .destructive) { confirm = true }
                 .disabled(store.busy)
-                .confirmationDialog("Clear cached songs?", isPresented: $confirm, titleVisibility: .visible) {
+                .modalDialog("Clear cached songs?", isPresented: $confirm) {
                     Button("Clear playback cache", role: .destructive) { store.clearPlaybackCache() }
                     Button("Cancel", role: .cancel) {}
                 } message: { Text("Manual and automatic downloads will stay on this phone, along with songs in use or waiting to sync edits.") }

@@ -256,16 +256,16 @@ struct GridEditor: View {
                 preview = true
             }
         }
-        .confirmationDialog("Save changes to " + profile.title + "?", isPresented: $discard, titleVisibility: .visible) {
+        .modalDialog("Save changes to " + profile.title + "?", isPresented: $discard) {
             Button("Save changes") { finish(save: true) }
             Button("Discard changes", role: .destructive) { finish(save: false) }
             Button("Cancel", role: .cancel) { destination = nil }
         } message: {
             Text(destination.map { "Save before switching to " + $0.title + "?" } ?? "Save before exiting the editor?")
         }
-        .confirmationDialog("Remove this layout and its draft? " + (profile.fallback.map {
+        .modalDialog("Remove this layout and its draft? " + (profile.fallback.map {
             "If saved, " + $0.title + " will be used instead."
-        } ?? "The built-in player will return."), isPresented: $reset, titleVisibility: .visible) {
+        } ?? "The built-in player will return."), isPresented: $reset) {
             Button("Reset layout", role: .destructive) { prefs.saveGrid(profile, nil); close() }
             Button("Cancel", role: .cancel) {}
         }

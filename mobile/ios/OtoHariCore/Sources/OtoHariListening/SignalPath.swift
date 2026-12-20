@@ -59,6 +59,11 @@ private struct TrackFacts: View {
     @State private var loaded: TrackReport?
     @State private var checking = true
     @State private var plays: Int64?
+    @State private var canCurate = false
+    @State private var confirmRemove = false
+    @State private var removing = false
+    @State private var removedReceipt: RemovalReceipt?
+    @State private var removalMessage = ""
 
     @ViewBuilder
     private func fact(_ label: String, _ value: String?) -> some View {
@@ -116,8 +121,61 @@ private struct TrackFacts: View {
             fact("Track", info.number.map { String($0) })
             fact("Added to library", info.added.map { Date(timeIntervalSince1970: $0).formatted(date: .abbreviated, time: .omitted) })
             file(info, current: player.current?.id == track.id)
+            if !television && !session.offlineOnly && canCurate {
+                Divider().padding(.top, 8)
+                Text("Library file management").font(.headline).foregroundStyle(.tint)
+                if !removalMessage.isEmpty {
+                    Text(removalMessage).font(.caption).foregroundStyle(.tint)
+                }
+                if let receipt = removedReceipt {
+                    if receipt.removalId != nil {
+                        Button(removing ? "Restoring…" : "Put back") {
+                            guard !removing else { return }
+                            removing = true
+                            Task {
+                                defer { removing = false }
+                                do {
+                                    removalMessage = try await session.putBackRemoval(receipt)
+                                    removedReceipt = nil
+                                } catch {
+                                    removalMessage = "Couldn’t restore file from recycle bin. Check DroppedNeedle."
+                                }
+                            }
+                        }.listeningSecondary().disabled(removing)
+                    }
+                } else {
+                    Button(removing ? "Removing…" : "Remove file from DN library…", role: .destructive) {
+                        confirmRemove = true
+                    }.frame(minHeight: 44).disabled(removing)
+                }
+            }
         }
         .padding()
+        .task(id: track.id + ":" + String(session.offlineOnly)) {
+            canCurate = false
+            guard !television, !session.offlineOnly else { return }
+            canCurate = (try? await session.libraryPermissions().canCurate) == true
+        }
+        .alert("Remove file from DN library?", isPresented: $confirmRemove) {
+            Button("Cancel", role: .cancel) {}
+            Button("Move to recycle bin", role: .destructive) {
+                guard !removing else { return }
+                removing = true
+                removalMessage = ""
+                Task {
+                    defer { removing = false }
+                    do {
+                        let receipt = try await session.removeLibraryTrack(track)
+                        removedReceipt = receipt
+                        removalMessage = receipt.message
+                    } catch {
+                        removalMessage = "Couldn’t remove file (it may have changed on DroppedNeedle). Reopen to check."
+                    }
+                }
+            }
+        } message: {
+            Text("Moves “\(track.title)” (\(info.codec ?? track.format ?? "audio")) to DroppedNeedle’s recycle bin for everyone on this server. This is separate from offline downloads on this device, and you can put the file back right after or from DroppedNeedle.")
+        }
         .task(id: track.id) {
             plays = try? await session.serverPlays(track)
         }

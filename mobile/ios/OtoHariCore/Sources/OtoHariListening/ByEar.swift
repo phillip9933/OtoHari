@@ -10,6 +10,7 @@ private struct SoundStart {
 }
 
 struct ByEar: View {
+    @Environment(\.listeningColors) private var colors
     let session: DroppedNeedle.LibrarySession
     @ObservedObject var player: LibraryPlayer
     let initial: Track?
@@ -32,6 +33,21 @@ struct ByEar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: television ? 24 : 12) {
+            #if os(iOS)
+            HStack(spacing: 8) {
+                PhoneAlbumButton(label: "Back", icon: "arrow_left", raised: false, action: back)
+                Text("By ear").font(.title3.bold()).foregroundStyle(colors.text)
+                    .lineLimit(1).accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                if !search {
+                    Button("Change song") {
+                        starting = nil
+                        stationNotice = ""
+                        choosing = true
+                    }.listeningSecondary()
+                }
+            }
+            #else
             HStack {
                 Button("Back", action: back)
                 Text("By ear").font(.headline).foregroundStyle(.tint)
@@ -48,6 +64,7 @@ struct ByEar: View {
                     }
                 }
             }
+            #endif
             if search {
                 SoundSeedPicker(session: session, expired: expired) { song in
                     row(song, "", active: false) {
@@ -57,6 +74,21 @@ struct ByEar: View {
                     }
                 }
             } else if let seed {
+                #if os(iOS)
+                HStack(spacing: 12) {
+                    AlbumThumbnail(session: session, id: seed.albumId, side: 58)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Similar to").font(.caption.weight(.semibold)).foregroundStyle(colors.accent)
+                        Text(seed.title).font(.headline).foregroundStyle(colors.text).lineLimit(1)
+                        Text(seed.artistName).font(.caption).foregroundStyle(colors.muted).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(12)
+                .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(colors.line))
+                #else
                 HStack {
                     AlbumThumbnail(session: session, id: seed.albumId)
                     VStack(alignment: .leading) {
@@ -64,39 +96,62 @@ struct ByEar: View {
                         Text(seed.artistName).foregroundStyle(.secondary)
                     }.lineLimit(1)
                 }
+                #endif
                 if starting != nil { ProgressView("Starting radio…") }
                 else if let song = player.current { StationControls(player: player, byEarSong: song) }
                 if !stationNotice.isEmpty { Text(stationNotice).foregroundStyle(.secondary) }
                 if let message {
-                    Text(message)
-                    Button("Retry", action: reload)
+                    Text(message).foregroundStyle(.secondary)
+                    Button("Retry", action: reload).listeningSecondary()
                 } else if matches.isEmpty {
                     ProgressView("Finding matches…")
                 }
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: television ? 24 : 12) {
+                    LazyVStack(alignment: .leading, spacing: television ? 24 : 10) {
                         ForEach(matches.indices, id: \.self) { index in
                             let match = matches[index]
                             let song = match.track
-                            row(song, match.closeness, active: tuned == song.id) {
+                            let active = tuned == song.id
+                            #if os(iOS)
+                            VStack(alignment: .leading, spacing: 10) {
+                                row(song, match.closeness, active: active) {
+                                    if tuned != song.id {
+                                        starting = nil
+                                        stationNotice = ""
+                                        tuned = song.id
+                                    }
+                                }
+                                if active {
+                                    SoundDetail(session: session, seed: seed, match: match, expired: expired,
+                                                play: { play(matches.map { $0.track }, index) }, station: station,
+                                                starting: starting != nil, start: startRadio)
+                                        .id(song.id)
+                                }
+                            }
+                            .padding(12)
+                            .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 14))
+                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(active ? colors.accent.opacity(0.55) : colors.line))
+                            #else
+                            row(song, match.closeness, active: active) {
                                 if tuned != song.id {
                                     starting = nil
                                     stationNotice = ""
                                     tuned = song.id
                                 }
                             }
-                            if tuned == song.id {
+                            if active {
                                 SoundDetail(session: session, seed: seed, match: match, expired: expired,
                                             play: { play(matches.map { $0.track }, index) }, station: station,
                                             starting: starting != nil, start: startRadio)
                                     .id(song.id)
                             }
+                            #endif
                         }
                     }.padding(television ? 26 : 4)
                 }.id(attempt)
             }
         }
-        .font(.caption)
+        .font(television ? .caption : .body)
         .task(id: attempt) { await load() }
         .task(id: starting?.play) { await prepareRadio() }
         #if os(tvOS)
@@ -105,6 +160,25 @@ struct ByEar: View {
     }
 
     private func row(_ song: Track, _ detail: String, active: Bool, action: @escaping () -> Void) -> some View {
+        #if os(iOS)
+        Button(action: action) {
+            HStack(spacing: 12) {
+                AlbumThumbnail(session: session, id: song.albumId, side: 50)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(song.title).font(.body.weight(.semibold))
+                        .foregroundStyle(active ? colors.accent : colors.text).lineLimit(1)
+                    Text([song.artistName, detail].filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(.caption).foregroundStyle(colors.muted).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                AppGlyph(name: active ? "chevron_down" : "chevron_right").frame(width: 16, height: 16)
+                    .foregroundStyle(colors.muted)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
+        #else
         Button(action: action) {
             HStack {
                 AlbumThumbnail(session: session, id: song.albumId)
@@ -116,6 +190,7 @@ struct ByEar: View {
                 Image(systemName: active ? "checkmark" : "chevron.right")
             }
         }.accessibilityAddTraits(active ? .isSelected : [])
+        #endif
     }
 
     private func startRadio(_ pin: Pin) {
@@ -194,29 +269,38 @@ private struct SoundSeedPicker<ResultRow: View>: View {
 
     var body: some View {
         Text("Pick a library song to find similar music.").foregroundStyle(.secondary)
-        HStack {
+        HStack(spacing: 8) {
             TextField("Song or artist", text: Binding(get: { text }, set: edit))
                 .focused($inputFocused).onSubmit(submit)
-                .padding(12).background(uiColors.surface, in: RoundedRectangle(cornerRadius: 12))
-            if case .failed = phase { Button("Retry", action: submit) }
-            else { Button("Search", action: submit) }
+                .listeningInput()
+            if case .failed = phase { Button("Retry", action: submit).listeningPrimary() }
+            else { Button("Search", action: submit).listeningPrimary() }
         }
         .onAppear { if television { inputFocused = true } }
         .task(id: lookup) { [lookup] in await find(lookup) }
 
         if lookup.term.utf16.count < 2 {
-            Text("Enter at least two characters.").foregroundStyle(.secondary)
+            Text("Enter at least two characters.").font(.caption).foregroundStyle(.secondary)
         } else {
             switch phase {
             case .waiting: EmptyView()
             case .loading: ProgressView("Finding matches…")
-            case .failed: Text("Couldn’t load songs. Check the connection to DN.")
+            case .failed: Text("Couldn’t load songs. Check the connection to DN.").foregroundStyle(.secondary)
             case .results(let songs):
-                if songs.isEmpty { Text("No library matches.") }
+                if songs.isEmpty { Text("No library matches.").foregroundStyle(.secondary) }
                 else {
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: television ? 24 : 12) {
-                            ForEach(songs) { song in result(song) }
+                        LazyVStack(alignment: .leading, spacing: television ? 24 : 8) {
+                            ForEach(songs) { song in
+                                #if os(iOS)
+                                result(song)
+                                    .padding(10)
+                                    .phoneSurface(uiColors.surface, in: RoundedRectangle(cornerRadius: 12))
+                                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(uiColors.line))
+                                #else
+                                result(song)
+                                #endif
+                            }
                         }.padding(television ? 26 : 4)
                     }.id(lookup.term)
                 }
@@ -312,12 +396,26 @@ private struct SoundDetail: View {
     }
 
     @ViewBuilder private var actions: some View {
+        #if os(iOS)
+        Button { play() } label: {
+            HStack(spacing: 5) {
+                AppGlyph(name: "play_filled").frame(width: 14, height: 14)
+                Text("Play").font(.subheadline.weight(.semibold))
+            }
+        }.listeningPrimary()
+        if let pin = match.track.soundRadio {
+            Button(starting ? "Cancel" : "Start radio") { start(pin) }.listeningSecondary()
+            Button("Browse radio") { station(pin) }.listeningSecondary()
+        }
+        Button(compare ? "Hide comparison" : "Compare sound") { compare.toggle() }.listeningSecondary()
+        #else
         Button("Play", action: play)
         if let pin = match.track.soundRadio {
             Button(starting ? "Cancel" : "Start radio") { start(pin) }
             Button("Browse radio") { station(pin) }
         }
         Button(compare ? "Hide comparison" : "Compare sound") { compare.toggle() }
+        #endif
     }
 }
 #endif

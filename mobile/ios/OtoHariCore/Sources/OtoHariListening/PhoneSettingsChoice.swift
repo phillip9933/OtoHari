@@ -3,7 +3,54 @@ import SwiftUI
 import OtoHariCore
 import OtoHariPlayback
 
+private struct StableChoiceItem<Value: Hashable>: Hashable {
+    let value: Value
+    let title: String
+}
+
+private struct StableChoiceMenu<Value: Hashable>: View, Equatable {
+    let label: String
+    let items: [StableChoiceItem<Value>]
+    let selected: Value
+    let selectedTitle: String
+    let radius: CGFloat
+    let filled: Bool
+    let colors: ListeningColors
+    let select: (Value) -> Void
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.label == rhs.label &&
+        lhs.items == rhs.items &&
+        lhs.selected == rhs.selected &&
+        lhs.selectedTitle == rhs.selectedTitle &&
+        lhs.radius == rhs.radius &&
+        lhs.filled == rhs.filled &&
+        lhs.colors == rhs.colors
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: radius)
+        let binding = Binding(get: { selected }, set: { next in
+            if next != selected { select(next) }
+        })
+        Menu {
+            Picker(label, selection: binding) {
+                ForEach(items, id: \.value) { item in Text(item.title).tag(item.value) }
+            }
+        } label: {
+            HStack(spacing: 8) {
+                Text(selectedTitle).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                AppGlyph(name: "chevron_down").frame(width: 18, height: 18).foregroundStyle(colors.accent)
+            }.padding(.horizontal, 12).frame(minHeight: 49)
+                .foregroundStyle(colors.text).phoneSurface(colors.phoneRaised, in: shape, role: .control, visible: filled)
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(Text(label)).accessibilityValue(Text(selectedTitle))
+    }
+}
+
 /// Shared menu field for phone settings, including VoiceOver's current value.
+/// Equatable isolation prevents parent playback ticks from redrawing and flashing an open UIKit menu.
 struct PhoneSettingsChoice<Value: Hashable>: View {
     @Environment(\.listeningColors) private var colors
     let label: String
@@ -14,20 +61,16 @@ struct PhoneSettingsChoice<Value: Hashable>: View {
     var filled = true
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: radius)
-        Menu {
-            Picker(label, selection: $selection) {
-                ForEach(options, id: \.self) { value in Text(name(value)).tag(value) }
-            }
-        } label: {
-            HStack(spacing: 8) {
-                Text(name(selection)).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                AppGlyph(name: "chevron_down").frame(width: 18, height: 18).foregroundStyle(colors.accent)
-            }.padding(.horizontal, 12).frame(minHeight: 49)
-                .foregroundStyle(colors.text).phoneSurface(colors.phoneRaised, in: shape, role: .control, visible: filled)
-                .contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityLabel(Text(label)).accessibilityValue(Text(name(selection)))
+        StableChoiceMenu(
+            label: label,
+            items: options.map { StableChoiceItem(value: $0, title: name($0)) },
+            selected: selection,
+            selectedTitle: name(selection),
+            radius: radius,
+            filled: filled,
+            colors: colors,
+            select: { selection = $0 }
+        ).equatable()
     }
 }
 

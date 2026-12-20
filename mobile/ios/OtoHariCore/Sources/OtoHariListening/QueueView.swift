@@ -553,7 +553,9 @@ struct QueueView: View {
                         if television && focusCurrentOnAppear { jumpTo(player.index, proxy) }
                         else { proxy.scrollTo(player.index, anchor: television ? .center : .top) }
                     }
+                    #if os(tvOS)
                     .modifier(QueueEditMenu(player: player, editing: $editing, more: more) { jumpTo($0, proxy) })
+                    #endif
                     .fullScreenCover(isPresented: $finding, onDismiss: {
                         defer { destination = nil }
                         if let destination, destination.matches(player.queue, windowStart: player.windowStart) { jumpTo(destination.position, proxy) }
@@ -587,6 +589,17 @@ struct QueueView: View {
         else { return false }
         moveScope = UUID()
         return player.editQueue(edit, to: to)
+    }
+
+    private func isValidEdit(_ edit: UpcomingEdit, revision: UUID) -> Bool {
+        player.queueRevision == revision &&
+        edit.matches(now: player.index, token: player.occurrence, songs: player.queue, latest: player.upcomingOrder, windowStart: player.windowStart)
+    }
+
+    private func applyQueueEdit(_ edit: UpcomingEdit, to: Int, priority: Bool, revision: UUID) {
+        guard isValidEdit(edit, revision: revision) else { return }
+        moveScope = UUID()
+        _ = player.editQueue(edit, to: to, prioritize: priority)
     }
     #endif
 
@@ -643,10 +656,28 @@ struct QueueView: View {
                 }.buttonStyle(.plain).accessibilityLabel(Text("Remove from queue · " + track.title))
             }
             if !queueSelection.isSelecting {
-                PhoneAlbumButton(label: "More actions for " + track.title, icon: "ellipsis_vertical", raised: false) {
-                    guard player.queueRevision == revision else { return }
-                    if let target = player.editTarget(index, wholeQueue: wholeQueue) { editing = target }
-                    else { more(track) }
+                if let target = player.editTarget(index, wholeQueue: wholeQueue) {
+                    QueueRowActionMenu(
+                        revision: revision,
+                        accessibilityLabel: "More actions for " + track.title,
+                        playNext: target.playNext,
+                        afterPicks: target.afterPicks,
+                        up: target.up,
+                        down: target.down,
+                        canReposition: target.moves.first < target.moves.last,
+                        showDetails: true,
+                        useAppGlyph: true,
+                        tint: colors.text,
+                        onMove: { to, priority in applyQueueEdit(target, to: to, priority: priority, revision: revision) },
+                        onReposition: { if isValidEdit(target, revision: revision) { exact = target } },
+                        onDetails: { more(target.song) },
+                        onRemove: { if isValidEdit(target, revision: revision) { _ = player.editQueue(target, to: nil) } }
+                    ).equatable()
+                } else {
+                    PhoneAlbumButton(label: "More actions for " + track.title, icon: "ellipsis_vertical", raised: false) {
+                        guard player.queueRevision == revision else { return }
+                        more(track)
+                    }
                 }
             }
         }
@@ -762,4 +793,61 @@ struct QueueEditMenu: ViewModifier {
             }
     }
 }
+
+#if os(iOS)
+/// Equatable per-row queue menu so 0.5s playback ticks do not redraw and flash an open UIKit menu.
+struct QueueRowActionMenu: View, Equatable {
+    let revision: UUID
+    let accessibilityLabel: String
+    let playNext: Int?
+    let afterPicks: Int?
+    let up: Int?
+    let down: Int?
+    let canReposition: Bool
+    let showDetails: Bool
+    let useAppGlyph: Bool
+    let tint: Color?
+    let onMove: (Int, Bool) -> Void
+    let onReposition: () -> Void
+    let onDetails: () -> Void
+    let onRemove: () -> Void
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.revision == rhs.revision &&
+        lhs.accessibilityLabel == rhs.accessibilityLabel &&
+        lhs.playNext == rhs.playNext &&
+        lhs.afterPicks == rhs.afterPicks &&
+        lhs.up == rhs.up &&
+        lhs.down == rhs.down &&
+        lhs.canReposition == rhs.canReposition &&
+        lhs.showDetails == rhs.showDetails &&
+        lhs.useAppGlyph == rhs.useAppGlyph &&
+        lhs.tint == rhs.tint
+    }
+
+    var body: some View {
+        Menu {
+            if let to = playNext { Button("Play next") { onMove(to, true) } }
+            if let to = afterPicks { Button("Add to Up Next") { onMove(to, true) } }
+            if let to = up { Button("Move up") { onMove(to, false) } }
+            if let to = down { Button("Move down") { onMove(to, false) } }
+            if canReposition { Button("Move to position…", action: onReposition) }
+            if showDetails { Button("Song details", action: onDetails) }
+            Button("Remove from queue", role: .destructive, action: onRemove)
+        } label: {
+            if useAppGlyph {
+                AppGlyph(name: "ellipsis_vertical")
+                    .frame(width: 21, height: 21)
+                    .foregroundStyle(tint ?? .primary)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            } else {
+                Image(systemName: "ellipsis").frame(minWidth: 44, minHeight: 44)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(accessibilityLabel))
+    }
+}
+#endif
 #endif

@@ -30,12 +30,31 @@ struct ArtistCatalog: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: television ? 24 : 10) {
+            #if os(iOS)
+            if !television {
+                HStack(spacing: 4) {
+                    PhoneAlbumButton(label: "Back", icon: "arrow_left", raised: false, action: close)
+                    Text(artist.name).font(.title2.bold()).foregroundStyle(uiColors.accent).lineLimit(2)
+                    Spacer()
+                    PhoneAlbumButton(label: "Refresh", icon: "refresh_cw", raised: false) { revision += 1 }
+                        .disabled(changing)
+                }
+            } else {
+                HStack {
+                    Button("Back", action: close)
+                    Text(artist.name).font(.headline).foregroundStyle(.tint).lineLimit(1)
+                    Spacer()
+                    Button("Refresh") { revision += 1 }.disabled(changing)
+                }
+            }
+            #else
             HStack {
                 Button("Back", action: close)
                 Text(artist.name).font(.headline).foregroundStyle(.tint).lineLimit(1)
                 Spacer()
                 Button("Refresh") { revision += 1 }.disabled(changing)
             }
+            #endif
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: television ? 30 : 14) {
                     header
@@ -48,9 +67,31 @@ struct ArtistCatalog: View {
                     filters
                     ArtistResults(session: session, player: player, artist: artist, section: section, expired: expired,
                                   open: open, play: play).id(section.rawValue + String(revision))
-                }.padding(television ? 36 : 6)
+                }.padding(television ? 36 : 12)
             }
         }
+        #if os(iOS)
+        .sheet(isPresented: $about) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text(artist.name).font(.title2.bold()).foregroundStyle(uiColors.accent)
+                    Spacer()
+                    Button("Close") { about = false }.frame(minHeight: 44)
+                }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        let summary = profile?.summary ?? ""
+                        let summaryLine = summary.isEmpty ? artist.detail : summary
+                        if !summaryLine.isEmpty { Text(summaryLine).font(.headline) }
+                        if let bio = profile?.biography, !bio.isEmpty { Text(bio) }
+                        if let tags = profile?.tags, !tags.isEmpty {
+                            Text(tags.prefix(5).joined(separator: " · ")).foregroundStyle(uiColors.muted)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }.padding(20).foregroundStyle(uiColors.text).background(uiColors.canvas.ignoresSafeArea())
+        }
+        #endif
         .task(id: revision) {
             do {
                 let value = try await session.catalogProfile(artist)
@@ -125,6 +166,39 @@ struct ArtistCatalog: View {
     #endif
 
     @ViewBuilder private var header: some View {
+        #if os(iOS)
+        if !television {
+            let summary = (profile?.summary ?? "").isEmpty ? artist.detail : (profile?.summary ?? "")
+            let bio = profile?.biography ?? ""
+            let tags = profile?.tags.prefix(5).joined(separator: " · ") ?? ""
+            HStack(alignment: .center, spacing: 12) {
+                ArtistPicture(session: session, name: artist.name, side: 98,
+                              link: profile?.portrait, tile: "artist:" + artist.id)
+                if !summary.isEmpty || !bio.isEmpty || !tags.isEmpty {
+                    Button { about = true } label: {
+                        VStack(alignment: .leading, spacing: 5) {
+                            if !summary.isEmpty { Text(summary).font(.footnote).lineLimit(bio.isEmpty ? 2 : 1) }
+                            if !bio.isEmpty || !tags.isEmpty { Text(bio.isEmpty ? tags : bio).lineLimit(3) }
+                        }.multilineTextAlignment(.leading).foregroundStyle(uiColors.muted)
+                            .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityHint("Read artist information")
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { phoneActions }.fixedSize(horizontal: true, vertical: false)
+                VStack(alignment: .leading, spacing: 8) { phoneActions }
+            }
+            if !warning.isEmpty { Text(warning).foregroundStyle(uiColors.muted) }
+            Divider().background(uiColors.line)
+        } else {
+            tvHeader
+        }
+        #else
+        tvHeader
+        #endif
+    }
+
+    @ViewBuilder private var tvHeader: some View {
         HStack(alignment: .top, spacing: television ? 32 : 14) {
             ArtistPicture(session: session, name: artist.name, side: television ? 180 : 82,
                           link: profile?.portrait, tile: "artist:" + artist.id)
@@ -150,6 +224,40 @@ struct ArtistCatalog: View {
         LovedArtistButton(session: session, artist: artist, expired: expired).id(artist.id)
         if !warning.isEmpty { Text(warning).foregroundStyle(.secondary) }
     }
+
+    #if os(iOS)
+    @ViewBuilder private var phoneActions: some View {
+        if showLibrary, let local = artist.local {
+            Button { open(local) } label: {
+                HStack(spacing: 6) {
+                    AppGlyph(name: "library_big").frame(width: 17, height: 17)
+                    Text("In library")
+                }.font(.subheadline.bold()).foregroundStyle(uiColors.onAction).padding(.horizontal, 14)
+                    .frame(minHeight: 44).phoneSurface(uiColors.action, in: Capsule(), role: .action)
+            }.buttonStyle(.plain)
+            Button { open(artist.radio) } label: {
+                HStack(spacing: 6) {
+                    AppGlyph(name: "radio").frame(width: 17, height: 17)
+                    Text("Artist radio")
+                }.font(.subheadline.weight(.medium)).foregroundStyle(uiColors.text).padding(.horizontal, 12)
+                    .frame(minHeight: 44).phoneSurface(uiColors.raised, in: Capsule(), role: .control)
+            }.buttonStyle(.plain)
+        } else {
+            Button { open(artist.radio) } label: {
+                HStack(spacing: 6) {
+                    AppGlyph(name: "radio").frame(width: 17, height: 17)
+                    Text("Artist radio")
+                }.font(.subheadline.bold()).foregroundStyle(uiColors.onAction).padding(.horizontal, 14)
+                    .frame(minHeight: 44).phoneSurface(uiColors.action, in: Capsule(), role: .action)
+            }.buttonStyle(.plain)
+        }
+        if let follow {
+            Button(follow.followed ? "Following on DN" : "Follow on DN") { confirm = true }
+                .listeningSecondary().disabled(changing)
+        }
+        LovedArtistButton(session: session, artist: artist, expired: expired, compact: true).id(artist.id)
+    }
+    #endif
 
     @ViewBuilder private var actions: some View {
         if showLibrary, let local = artist.local { Button("In library") { open(local) } }
@@ -274,12 +382,13 @@ private struct ChartAlbum: View {
         #endif
         .fullScreenCover(isPresented: $details) {
             AlbumVersions(session: session, player: player, pin: nil, profile: nil, expired: expired, open: { _ in },
-                          item: entry.sample, close: { details = false }).padding(television ? 64 : 16)
+                          item: entry.sample, close: { details = false }).padding(television ? 64 : 0)
         }
     }
 }
 
 private struct ArtistResults: View {
+    @Environment(\.listeningColors) private var colors
     let session: DroppedNeedle.LibrarySession
     let player: LibraryPlayer
     let artist: CatalogArtist
@@ -297,6 +406,7 @@ private struct ArtistResults: View {
     @State private var revision = 0
     @State private var pending: Int?
     @State private var missing: Int?
+    @State private var details: CatalogItem?
     private var songs: [Track] { entries.compactMap(\.song) }
 
     var body: some View {
@@ -342,16 +452,81 @@ private struct ArtistResults: View {
             } catch DNError.signedOut { expired() }
             catch { if !Task.isCancelled { missing = index } }
         }
+        .fullScreenCover(isPresented: Binding(get: { details != nil }, set: { if !$0 { details = nil } })) {
+            if let item = details {
+                AlbumVersions(session: session, player: player, pin: nil, profile: nil, expired: expired, open: { _ in },
+                              item: item, close: { details = nil })
+                    .padding(television ? 64 : 0)
+            }
+        }
     }
 
-    private func row(_ entry: ArtistEntry, index: Int) -> some View {
+    @ViewBuilder private func row(_ entry: ArtistEntry, index: Int) -> some View {
+        let item = entry.sample
+        let detail = [item.artist == artist.name ? "" : item.artist, item.context,
+                      entry.owned ? "In library" : item.requested ? "Requested" : ""]
+            .filter { !$0.isEmpty }.joined(separator: " · ")
+        #if os(iOS)
+        if !television {
+            let canOpen = entry.song != nil || entry.owned || (item.kind == .album && item.group != nil)
+            HStack(spacing: 12) {
+                Button {
+                    if entry.song != nil {
+                        play(songs, entries.prefix(index).compactMap(\.song).count)
+                    } else if entry.owned {
+                        if pending == nil { pending = index }
+                    } else if item.kind == .album && item.group != nil {
+                        details = item
+                    }
+                } label: {
+                    HStack(spacing: 12) {
+                        if let group = entry.group {
+                            AlbumThumbnail(session: session, id: entry.albumID ?? "", side: 56, tile: "group:" + group)
+                                .frame(width: 56, height: 56)
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                                .overlay(alignment: .topTrailing) {
+                                    if entry.owned {
+                                        AppGlyph(name: "library_big").frame(width: 12, height: 12)
+                                            .foregroundStyle(colors.accent).padding(4)
+                                            .background(colors.canvas, in: Circle()).padding(3)
+                                    }
+                                }
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.title).font(.body.weight(.medium)).foregroundStyle(colors.text).lineLimit(2)
+                            if pending == index {
+                                Text("Opening…").font(.caption).foregroundStyle(colors.accent)
+                            } else if !detail.isEmpty {
+                                Text(detail).font(.caption).foregroundStyle(colors.muted).lineLimit(1)
+                            }
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain).disabled(!canOpen)
+                if entry.song != nil {
+                    AppGlyph(name: "play").frame(width: 18, height: 18).foregroundStyle(colors.accent)
+                } else if entry.owned {
+                    AppGlyph(name: "chevron_right").frame(width: 18, height: 18).foregroundStyle(colors.muted)
+                } else {
+                    MixSampleButton(session: session, player: player, sample: item, expired: expired, onCard: true)
+                        .frame(width: 44)
+                    if item.kind == .album && item.group != nil {
+                        AppGlyph(name: "chevron_right").frame(width: 18, height: 18).foregroundStyle(colors.muted)
+                    }
+                }
+            }.padding(.vertical, 4)
+        } else {
+            tvRow(entry, index: index, detail: detail)
+        }
+        #else
+        tvRow(entry, index: index, detail: detail)
+        #endif
+    }
+
+    private func tvRow(_ entry: ArtistEntry, index: Int, detail: String) -> some View {
         HStack(spacing: television ? 30 : 12) {
             if let group = entry.group { AlbumThumbnail(session: session, id: "", tile: "group:" + group) }
             VStack(alignment: .leading) {
                 Text(entry.sample.title).font(.headline).lineLimit(2)
-                let detail = [entry.sample.artist == artist.name ? "" : entry.sample.artist, entry.sample.context,
-                              entry.owned ? "In library" : entry.sample.requested ? "Requested" : ""]
-                    .filter { !$0.isEmpty }.joined(separator: " · ")
                 if !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(.secondary) }
             }
             Spacer()

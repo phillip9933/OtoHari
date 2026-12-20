@@ -16,6 +16,20 @@ struct WeeklySettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: television ? 28 : 14) {
+            #if os(iOS)
+            HStack(spacing: 10) {
+                PhoneAlbumButton(label: "Cancel", icon: "arrow_left", raised: false, action: close)
+                    .disabled(saving != nil)
+                Text("Weekly settings").font(.title3.weight(.semibold)).foregroundStyle(uiColors.text).lineLimit(1)
+                Spacer()
+                if let original, let draft, draft != original, notice == nil {
+                    Button("Save") {
+                        if original.playlists && !draft.playlists { confirm = true }
+                        else { save() }
+                    }.listeningPrimary().disabled(saving != nil)
+                }
+            }
+            #else
             HStack {
                 Button("Cancel", action: close).disabled(saving != nil)
                 Spacer()
@@ -28,9 +42,14 @@ struct WeeklySettings: View {
                     }.disabled(saving != nil)
                 }
             }
+            #endif
             if let notice {
                 Text(notice)
+                #if os(iOS)
+                Button("Reload") { revision += 1 }.listeningSecondary()
+                #else
                 Button("Reload") { revision += 1 }
+                #endif
             } else if let draft, saving == nil {
                 settings(draft)
             } else { ProgressView() }
@@ -52,7 +71,7 @@ struct WeeklySettings: View {
         #if os(tvOS)
         .onExitCommand { if saving == nil { close() } }
         #endif
-        .confirmationDialog("Remove Discover playlists?", isPresented: $confirm, titleVisibility: .visible) {
+        .modalDialog("Remove Discover playlists?", isPresented: $confirm) {
             Button("Remove and save", role: .destructive) { save() }
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -62,8 +81,79 @@ struct WeeklySettings: View {
 
     private func settings(_ value: DiscoverPreferences) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: television ? 28 : 16) {
+            VStack(alignment: .leading, spacing: television ? 28 : 14) {
                 Text("Changes apply to your DN account. This week’s picks stay the same.")
+                    .font(television ? .body : .subheadline)
+                    .foregroundStyle(television ? AnyShapeStyle(.primary) : AnyShapeStyle(uiColors.muted))
+                #if os(iOS)
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("New picks each week").font(.headline).foregroundStyle(uiColors.accent)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 8)], spacing: 8) {
+                        ForEach(SetDay.allCases, id: \.self) { day in
+                            let selected = value.day == day
+                            Button { draft?.day = day } label: {
+                                Text(day.rawValue.capitalized)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(selected ? uiColors.onAccent : uiColors.text)
+                                    .frame(maxWidth: .infinity, minHeight: 42)
+                                    .phoneSurface(selected ? uiColors.accent : uiColors.raised,
+                                                  in: RoundedRectangle(cornerRadius: 10))
+                                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(selected ? Color.clear : uiColors.line))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                        }
+                    }
+                    Text("Starts next week at midnight on your server.").font(.caption).foregroundStyle(uiColors.muted)
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .phoneSurface(uiColors.surface, in: RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(uiColors.line))
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("How far to explore").font(.headline).foregroundStyle(uiColors.accent)
+                    ForEach(PickDepth.allCases, id: \.self) { depth in
+                        let selected = value.depth == depth
+                        Button { draft?.depth = depth } label: {
+                            HStack {
+                                Text(depth.label)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(selected ? uiColors.onAccent : uiColors.text)
+                                Spacer()
+                                if selected {
+                                    Image(systemName: "checkmark").font(.caption.weight(.bold)).foregroundStyle(uiColors.onAccent)
+                                }
+                            }
+                            .padding(.horizontal, 12).padding(.vertical, 10)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .phoneSurface(selected ? uiColors.accent : uiColors.raised,
+                                          in: RoundedRectangle(cornerRadius: 10))
+                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(selected ? Color.clear : uiColors.line))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                    Text(value.depth.explanation).font(.caption).foregroundStyle(uiColors.muted)
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .phoneSurface(uiColors.surface, in: RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(uiColors.line))
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Toggle("Keep Discover playlists in DN", isOn: Binding(
+                        get: { value.playlists }, set: { draft?.playlists = $0 }
+                    ))
+                    .toggleStyle(DraftCheckStyle())
+                    Text("Includes your weekly set, From your shelves and Daily Mixes.")
+                        .font(.caption).foregroundStyle(uiColors.muted)
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .phoneSurface(uiColors.surface, in: RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(uiColors.line))
+                #else
                 Text("New picks each week").font(.headline).foregroundStyle(.tint)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: television ? 310 : 130), spacing: television ? 32 : 8)],
                           spacing: television ? 28 : 8) {
@@ -84,10 +174,8 @@ struct WeeklySettings: View {
                 Toggle("Keep Discover playlists in DN", isOn: Binding(
                     get: { value.playlists }, set: { draft?.playlists = $0 }
                 ))
-                #if os(iOS)
-                .toggleStyle(DraftCheckStyle())
-                #endif
                 Text("Includes your weekly set, From your shelves and Daily Mixes.").foregroundStyle(.secondary)
+                #endif
             }.padding(television ? 28 : 4)
         }
     }

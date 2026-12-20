@@ -68,7 +68,7 @@ struct SongRequestButton: View {
         } else if song.canRequest {
             Button("Request song") { confirm = true }
                 .accessibilityLabel("Request song “" + song.title + "”")
-                .confirmationDialog("Request song?", isPresented: $confirm, titleVisibility: .visible) {
+                .modalDialog("Request song?", isPresented: $confirm) {
                     Button("Request", action: request)
                     Button("Cancel", role: .cancel) {}
                 } message: {

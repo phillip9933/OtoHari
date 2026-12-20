@@ -48,6 +48,7 @@ struct AmbientControls: View {
             if tile.still != true {
                 Toggle("Fire sounds with music", isOn: Binding(get: { tile.crackle == true }, set: { tile.crackle = $0 }))
             }
+            AmbientVideoDownloads()
         } else if tile.field == .clock {
             let face = tile.clockFace ?? .modern
             Text("Clock face").font(.headline)
@@ -71,10 +72,67 @@ struct AmbientControls: View {
     }
 }
 
+struct AmbientVideoDownloads: View {
+    @ObservedObject private var store = AmbientMediaStore.shared
+
+    private func formatBytes(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .binary)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Motion video downloads").font(.headline)
+            Text("Optional ambient loops are downloaded on demand instead of bundled with the app. Still posters always work offline.")
+                .font(.caption).foregroundStyle(.secondary)
+            ForEach(AmbientScene.allCases, id: \.self) { scene in
+                let state = store.state(for: scene)
+                let sizeText = formatBytes(scene.expectedBytes)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("\(scene.title) · \(sizeText)")
+                        Spacer()
+                        switch state {
+                        case .notDownloaded:
+                            Button("Download") { store.download(scene) }
+                                .listeningSecondary()
+                                .accessibilityLabel("Download \(scene.title)")
+                        case .downloading:
+                            Button("Cancel", role: .cancel) { store.cancel(scene) }
+                                .frame(minHeight: 44)
+                                .accessibilityLabel("Cancel \(scene.title) download")
+                        case .downloaded:
+                            Button("Remove", role: .destructive) { store.remove(scene) }
+                                .frame(minHeight: 44)
+                                .accessibilityLabel("Remove \(scene.title) video")
+                        case .failed:
+                            Button("Retry") { store.download(scene) }
+                                .listeningSecondary()
+                                .accessibilityLabel("Retry \(scene.title) download")
+                        }
+                    }
+                    switch state {
+                    case let .downloading(bytes, _):
+                        ProgressView(value: state.fraction)
+                        Text("\(formatBytes(bytes)) of \(sizeText) · \(Int(state.fraction * 100))%")
+                            .font(.caption).foregroundStyle(.secondary)
+                    case .downloaded:
+                        Text("Downloaded").font(.caption).foregroundStyle(.secondary)
+                    case let .failed(message):
+                        Text(message).font(.caption).foregroundStyle(.red)
+                    case .notDownloaded:
+                        EmptyView()
+                    }
+                }
+            }
+        }
+    }
+}
+
 struct Fireplace: View {
     let tile: PlayerTile
     let active: Bool
     let volume: Float
+    @ObservedObject private var store = AmbientMediaStore.shared
 
     var body: some View {
         Group {
@@ -89,16 +147,17 @@ struct Fireplace: View {
     private func scene(_ date: Date) -> some View {
         let month = Calendar.autoupdatingCurrent.component(.month, from: date)
         let festive = (tile.decorations ?? .december).visible(month: month)
-        let name = festive ? "oh_winter" : "oh_hearth_room"
+        let ambient = AmbientScene.forFireplace(festive: festive)
+        let videoURL = store.verifiedFile(for: ambient)
         return GeometryReader { proxy in
             let size = proxy.size
             let width = size.width < size.height ? size.width : max(size.width, size.height * 16 / 9)
             ZStack {
                 ListeningColors.rgb(0x170c07)
-                if let poster = Self.posters[name] {
+                if let poster = Self.posters[ambient] {
                     Image(uiImage: poster).resizable().frame(width: width, height: width * 9 / 16)
                 }
-                if active, tile.still != true, let url = Bundle.module.url(forResource: name, withExtension: "mp4") {
+                if active, tile.still != true, let url = videoURL {
                     FireLoop(url: url, volume: volume)
                         .frame(width: width, height: width * 9 / 16).id(url)
                 }
@@ -112,11 +171,13 @@ struct Fireplace: View {
         }
     }
 
-    private static let posters: [String: UIImage] = {
-        var result = [String: UIImage]()
-        for name in ["oh_winter", "oh_hearth_room"] {
-            if let url = Bundle.module.url(forResource: name + "_poster", withExtension: "jpg") {
-                result[name] = UIImage(contentsOfFile: url.path)
+    private static let posters: [AmbientScene: UIImage] = {
+        var result = [AmbientScene: UIImage]()
+        for scene in AmbientScene.allCases {
+            let url = Bundle.module.url(forResource: scene.posterBaseName, withExtension: "webp")
+                ?? Bundle.module.url(forResource: scene.posterBaseName, withExtension: "jpg")
+            if let url {
+                result[scene] = UIImage(contentsOfFile: url.path)
             }
         }
         return result

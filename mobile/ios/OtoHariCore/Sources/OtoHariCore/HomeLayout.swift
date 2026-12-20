@@ -61,6 +61,7 @@ public struct HomeLayout: Equatable, Sendable {
         public let mix: LibraryMix?
         public func load(_ session: DroppedNeedle.LibrarySession) async throws -> [Track] {
             if let mix { return try await session.buildMix(mix) }
+            if pin.kind == .radio { return try await session.openRadio(pin, excludeTrackIDs: pin.lastBatch ?? []) }
             return try await session.open(pin).items
         }
     }

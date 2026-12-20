@@ -15,6 +15,7 @@ struct StoragePanel<Content: View>: View {
 
 struct DeviceStorage: View {
     @ObservedObject var store: SavedMusic
+    @ObservedObject private var ambient = AmbientMediaStore.shared
     let open: () -> Void
     @State private var confirm = false
 
@@ -38,6 +39,8 @@ struct DeviceStorage: View {
                 row("Automatic downloads", totals[1])
                 Divider()
                 row("Playback cache", totals[2])
+                Divider()
+                row("Fireplace videos", ambient.downloadedBytes)
             }
             ViewThatFits(in: .horizontal) {
                 HStack { actions }
@@ -55,6 +58,11 @@ struct DeviceStorage: View {
     @ViewBuilder private var actions: some View {
         Button("Open offline music", action: open).listeningSecondary()
         Button("Clear playback cache") { confirm = true }.disabled(store.busy || !store.songs.contains(where: \.cached))
+        if ambient.downloadedBytes > 0 {
+            Button("Remove fireplace videos", role: .destructive) {
+                for scene in AmbientScene.allCases { ambient.remove(scene) }
+            }
+        }
     }
 }
 #endif

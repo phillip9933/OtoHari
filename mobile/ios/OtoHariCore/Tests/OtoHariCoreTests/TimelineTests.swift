@@ -41,8 +41,13 @@ final class TimelineTests: XCTestCase {
         let bins = peaks.finish()
         XCTAssertEqual(bins.count, 112)
         XCTAssertEqual(bins.first, 1)
-        XCTAssertEqual(bins[56], 0.5)
-        XCTAssertEqual(bins.last, 0.25)
+        // Both stereo frames contribute to the middle bin before display shaping.
+        let rms = peaks.rawRms()
+        XCTAssertEqual(rms[0], sqrt(0.5), accuracy: 0.00001)
+        let quiet: Float = 100.0 / 32768
+        XCTAssertEqual(rms[56], sqrt((0.25 + quiet * quiet) / 2), accuracy: 0.00001)
+        XCTAssertEqual(rms[111], 0.25)
+        XCTAssertGreaterThan(bins[56], bins[111])
         XCTAssertEqual(bins.filter { $0 > 0 }.count, 3)
     }
 

@@ -61,13 +61,18 @@ public struct Station: Equatable, Sendable {
 }
 
 extension Pin {
-    func radioRequest() throws -> Row {
+    func radioRequest(excludeTrackIDs: [String] = []) throws -> Row {
         let parts = key.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
         guard kind == .radio, parts.count == 2 else { throw DNError.invalidResponse }
         let type = parts[0] == "sound" ? "track" : parts[0]
         guard Pin.station(type: type, seed: parts[1], title: title) != nil else { throw DNError.invalidResponse }
         var request: Row = ["seed_type": type, "seed_id": parts[1]]
         if parts[0] == "sound" { request["sound_only"] = true }
+        var seen = Set<String>()
+        let excluded = excludeTrackIDs.filter { !$0.isEmpty && seen.insert($0).inserted }.prefix(100)
+        if !excluded.isEmpty {
+            request["station_tracks"] = excluded.map { ["local_track_id": $0] }
+        }
         return request
     }
 }

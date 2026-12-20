@@ -47,6 +47,7 @@ private struct PlaylistCoverEditor: View {
     let close: () -> Void
 
     @Environment(\.portraitScope) private var scope
+    @Environment(\.listeningColors) private var colors
     @State private var local: Data?
     @State private var draft: Data?
     @State private var remote: PlaylistArtwork?
@@ -70,12 +71,29 @@ private struct PlaylistCoverEditor: View {
     }
 
     var body: some View {
+        let subview = confirm != nil || picking || draft != nil
         VStack(spacing: television ? 30 : 14) {
+            #if os(iOS)
+            HStack(spacing: 10) {
+                PhoneAlbumButton(label: subview ? "Back" : "Close",
+                                 icon: subview ? "arrow_left" : "x",
+                                 raised: false, action: back)
+                    .disabled(saving)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(picking ? "Choose album artwork" : (remote?.pin.title ?? pin.title))
+                        .font(.title3.bold()).foregroundStyle(colors.text).lineLimit(1)
+                        .accessibilityAddTraits(.isHeader)
+                    Text("Playlist artwork").font(.caption).foregroundStyle(colors.muted)
+                }
+                Spacer(minLength: 0)
+            }
+            #else
             HStack {
                 Text(remote?.pin.title ?? pin.title).font(.headline).lineLimit(1)
                 Spacer()
-                Button(confirm != nil || picking || draft != nil ? "Back" : "Close", action: back).disabled(saving)
+                Button(subview ? "Back" : "Close", action: back).disabled(saving)
             }
+            #endif
             if picking {
                 albumChoices
             } else {
@@ -102,23 +120,30 @@ private struct PlaylistCoverEditor: View {
         #if os(tvOS)
         .onExitCommand(perform: back)
         #else
-        .listeningSecondary()
+        .background(colors.canvas.ignoresSafeArea())
         #endif
     }
 
     @ViewBuilder private func artwork(_ side: CGFloat) -> some View {
-        if confirm != .remove, let data = draft ?? local ?? sharedImage, let image = UIImage(data: data) {
-            Image(uiImage: image).resizable().scaledToFit().frame(width: side, height: side)
-        } else {
-            CollectionCover(session: session, parts: CollectionArt(tracks).parts, side: side, cacheOnly: saved)
-                .frame(width: side, height: side)
+        Group {
+            if confirm != .remove, let data = draft ?? local ?? sharedImage, let image = UIImage(data: data) {
+                Image(uiImage: image).resizable().scaledToFit().frame(width: side, height: side)
+            } else {
+                CollectionCover(session: session, parts: CollectionArt(tracks).parts, side: side, cacheOnly: saved)
+                    .frame(width: side, height: side)
+            }
         }
+        #if os(iOS)
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+        #endif
     }
 
     private var albumChoices: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: television ? 28 : 10) {
+                #if os(tvOS)
                 Text("Choose album artwork").font(.headline)
+                #endif
                 ForEach(albums, id: \.albumId) { song in
                     Button {
                         picking = false
@@ -127,6 +152,23 @@ private struct PlaylistCoverEditor: View {
                             return try await session.cover(albumId: song.albumId)
                         }
                     } label: {
+                        #if os(iOS)
+                        HStack(spacing: 12) {
+                            AlbumThumbnail(session: session, id: song.albumId, side: 52, cacheOnly: saved)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(song.albumTitle.isEmpty ? "Untitled album" : song.albumTitle)
+                                    .font(.body.weight(.semibold)).foregroundStyle(colors.text).lineLimit(1)
+                                Text(song.artistName).font(.caption).foregroundStyle(colors.muted).lineLimit(1)
+                            }
+                            Spacer(minLength: 0)
+                            AppGlyph(name: "chevron_right").frame(width: 16, height: 16).foregroundStyle(colors.muted)
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(colors.line))
+                        #else
                         HStack {
                             AlbumThumbnail(session: session, id: song.albumId, cacheOnly: saved)
                             VStack(alignment: .leading) {
@@ -134,7 +176,11 @@ private struct PlaylistCoverEditor: View {
                                 Text(song.artistName).font(.caption).lineLimit(1)
                             }
                         }.frame(maxWidth: .infinity, alignment: .leading)
+                        #endif
                     }
+                    #if os(iOS)
+                    .buttonStyle(.plain)
+                    #endif
                 }
             }.padding(television ? 28 : 4)
         }
@@ -142,27 +188,32 @@ private struct PlaylistCoverEditor: View {
 
     private var controls: some View {
         ScrollView {
-            VStack(spacing: television ? 30 : 12) {
-                if let message { Text(message) }
+            VStack(spacing: television ? 30 : 10) {
+                if let message { Text(message).foregroundStyle(colors.text) }
                 if pending != nil || checking {
                     ProgressView()
                 } else if let confirm {
                     if let sharedImage, let image = UIImage(data: sharedImage) {
                         HStack {
                             Image(uiImage: image).resizable().scaledToFit().frame(width: television ? 96 : 54)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
                             Text("Current DN artwork").foregroundStyle(.secondary)
                         }
                     }
                     Text("Everyone who can open this playlist will see the change.")
-                    if local != nil { Text("This also removes your device override.") }
+                    if local != nil { Text("This also removes your device override.").foregroundStyle(.secondary) }
                     Button(confirm == .replace ? "Save to DN" : "Remove DN artwork") { publish(confirm) }
+                        .frame(maxWidth: .infinity).listeningPrimary()
                     Button("Cancel") { self.confirm = nil }
+                        .frame(maxWidth: .infinity).listeningSecondary()
                 } else {
-                    if online && remote == nil { Button("Reload DN artwork") { revision += 1 } }
+                    if online && remote == nil {
+                        Button("Reload DN artwork") { revision += 1 }.frame(maxWidth: .infinity).listeningSecondary()
+                    }
                     if let draft {
-                        if key != nil { Button("Save on this device") { device(draft) } }
-                        if remote?.owned == true { Button("Share on DN") { confirm = .replace } }
-                        Button("Choose another") { self.draft = nil }
+                        if key != nil { Button("Save on this device") { device(draft) }.frame(maxWidth: .infinity).listeningPrimary() }
+                        if remote?.owned == true { Button("Share on DN") { confirm = .replace }.frame(maxWidth: .infinity).listeningSecondary() }
+                        Button("Choose another") { self.draft = nil }.padding(.vertical, 6)
                     } else { choices }
                 }
             }.frame(maxWidth: .infinity).padding(television ? 26 : 4)
@@ -171,28 +222,43 @@ private struct PlaylistCoverEditor: View {
 
     @ViewBuilder private var choices: some View {
         Text(local != nil ? "Device artwork for this listener" : remote?.photo != nil ? "DN artwork" : "Automatic artwork")
-            .foregroundStyle(.secondary)
+            .font(.subheadline).foregroundStyle(.secondary)
         if key != nil || remote?.owned == true {
             #if os(iOS)
-            PhotosPicker(selection: $picked, matching: .images) { Label("Choose photo", systemImage: "photo") }
-                .onChange(of: picked) { item in
-                    guard let item else { return }
-                    picked = nil
-                    preview { try await item.loadTransferable(type: PickedPortrait.self)?.bytes }
-                }
+            PhotosPicker(selection: $picked, matching: .images) {
+                HStack(spacing: 6) {
+                    AppGlyph(name: "upload").frame(width: 18, height: 18)
+                    Text("Choose photo").font(.headline)
+                }.frame(maxWidth: .infinity)
+            }
+            .listeningPrimary()
+            .onChange(of: picked) { item in
+                guard let item else { return }
+                picked = nil
+                preview { try await item.loadTransferable(type: PickedPortrait.self)?.bytes }
+            }
             #endif
-            if !albums.isEmpty { Button("Choose album artwork") { picking = true } }
+            if !albums.isEmpty {
+                Button { picking = true } label: {
+                    HStack(spacing: 6) {
+                        AppGlyph(name: "disc_3").frame(width: 18, height: 18)
+                        Text("Choose album artwork")
+                    }.frame(maxWidth: .infinity)
+                }.listeningSecondary()
+            }
         }
         if let local {
-            if remote?.owned == true { Button("Share device artwork on DN") { draft = local } }
-            Button("Remove device artwork") { device(nil) }
+            if remote?.owned == true {
+                Button("Share device artwork on DN") { draft = local }.frame(maxWidth: .infinity).listeningSecondary()
+            }
+            Button("Remove device artwork", role: .destructive) { device(nil) }.padding(.vertical, 6)
         } else if let sharedImage, key != nil {
-            Button("Keep a device copy") { device(sharedImage) }
+            Button("Keep a device copy") { device(sharedImage) }.frame(maxWidth: .infinity).listeningSecondary()
         }
         if remote?.owned == true && remote?.photo != nil {
-            Button("Use automatic artwork on DN") { confirm = .remove }
+            Button("Use automatic artwork on DN", role: .destructive) { confirm = .remove }.padding(.vertical, 6)
         }
-        if remote?.owned != true { Text("Artwork changes stay on this device.").foregroundStyle(.secondary) }
+        if remote?.owned != true { Text("Artwork changes stay on this device.").font(.caption).foregroundStyle(.secondary) }
     }
 
     private func back() {

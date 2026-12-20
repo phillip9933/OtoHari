@@ -7,6 +7,7 @@ struct TelevisionSeek: View {
     @ObservedObject var player: LibraryPlayer
     let style: SeekStyle
     let peaks: [Float]
+    var partial: Bool = false
     var rotary: PlayerTile? = nil
     @FocusState private var focused: Bool
     @State private var preview: SeekPreview?
@@ -23,7 +24,7 @@ struct TelevisionSeek: View {
                 HStack(spacing: 16) {
                     Text("Seek").font(.caption)
                     Rail(style: style, progress: player.progress, buffered: player.bufferedProgress, peaks: peaks,
-                         animate: player.playing && preview == nil, overrideTint: focused ? .black : nil)
+                         animate: player.playing && preview == nil, partial: partial, overrideTint: focused ? .black : nil)
                 }
             }
         }

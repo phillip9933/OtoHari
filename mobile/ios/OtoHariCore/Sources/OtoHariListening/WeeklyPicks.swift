@@ -50,6 +50,7 @@ struct WeeklyPicks: View {
     @State private var options: WeeklyAlbum?
     @State private var answers: [DiscoverAnswer]?
     @State private var undo: DiscoverAnswer?
+    @State private var singleDetails: (item: CatalogItem, album: WeeklyAlbum)?
     @State private var receipts = [String: String]()
     @State private var explanations = [String: PickReason]()
     @State private var taste: [TasteArtist]?
@@ -98,34 +99,84 @@ struct WeeklyPicks: View {
     }
 
     private var filters: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: television ? 30 : 14) {
-                Text(language[.pastWeeks]).font(.headline)
-                TextField(language[.pickQuery], text: $draft.query)
-                    .disabled(submission != nil)
-                    .onChange(of: draft.query) { _ in filterFailed = false }
-                if !draft.valid { Text(language[.pickQueryLimit]) }
-                PickActions(spacing: television ? 32 : 10) {
-                    ForEach(PastAnswer.allCases, id: \.self) { answer in
-                        Button((draft.answer == answer ? "✓ " : "") + language[answer.title]) {
-                            draft.answer = answer
-                            filterFailed = false
+        VStack(alignment: .leading, spacing: television ? 20 : 12) {
+            #if os(iOS)
+            HStack(spacing: 8) {
+                PhoneAlbumButton(label: language[.back], icon: "arrow_left", raised: false, action: back)
+                Text(language[.pastWeeks]).font(.title3.bold()).foregroundStyle(uiColors.text)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                Button(language[.resetFilter]) { submission = PastFilter() }
+                    .foregroundStyle(uiColors.accent).disabled(submission != nil)
+            }
+            #endif
+            ScrollView {
+                VStack(alignment: .leading, spacing: television ? 30 : 14) {
+                    #if os(tvOS)
+                    Text(language[.pastWeeks]).font(.headline)
+                    #endif
+                    TextField(language[.pickQuery], text: $draft.query)
+                        #if os(iOS)
+                        .listeningInput()
+                        #endif
+                        .disabled(submission != nil)
+                        .onChange(of: draft.query) { _ in filterFailed = false }
+                    if !draft.valid { Text(language[.pickQueryLimit]).foregroundStyle(.red) }
+                    #if os(iOS)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), spacing: 8)], spacing: 8) {
+                        ForEach(PastAnswer.allCases, id: \.self) { answer in
+                            let chosen = draft.answer == answer
+                            Button {
+                                draft.answer = answer
+                                filterFailed = false
+                            } label: {
+                                Text((chosen ? "✓ " : "") + language[answer.title])
+                                    .font(.subheadline.weight(chosen ? .semibold : .regular))
+                                    .foregroundStyle(chosen ? uiColors.onAction : uiColors.text)
+                                    .frame(maxWidth: .infinity, minHeight: 40).padding(.horizontal, 8)
+                                    .phoneSurface(chosen ? uiColors.action : uiColors.surface, in: RoundedRectangle(cornerRadius: 10),
+                                                  role: chosen ? .action : .surface)
+                                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(chosen ? uiColors.action : uiColors.line))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(chosen ? .isSelected : [])
                         }
-                        .tint(draft.answer == answer ? uiColors.accent : .gray)
-                        .focused($filterChoice, equals: answer)
+                    }.disabled(submission != nil)
+                    #else
+                    PickActions(spacing: 32) {
+                        ForEach(PastAnswer.allCases, id: \.self) { answer in
+                            Button((draft.answer == answer ? "✓ " : "") + language[answer.title]) {
+                                draft.answer = answer
+                                filterFailed = false
+                            }
+                            .tint(draft.answer == answer ? uiColors.accent : .gray)
+                            .focused($filterChoice, equals: answer)
+                        }
+                    }.disabled(submission != nil)
+                    #endif
+                    if draft.answer == .kept { Text(language[.keptHint]).font(.caption).foregroundStyle(.secondary) }
+                    if submission != nil { ProgressView() }
+                    if filterFailed { Text(language[.filterFailed]).foregroundStyle(.red) }
+                    #if os(tvOS)
+                    PickActions(spacing: 32) {
+                        Button(language[.applyFilter]) {
+                            submission = PastFilter(query: draft.query.trimmingCharacters(in: .whitespacesAndNewlines), answer: draft.answer)
+                        }.disabled(!draft.valid || submission != nil)
+                        Button(language[.resetFilter]) { submission = PastFilter() }.disabled(submission != nil)
+                        Button(language[.cancel], action: back)
                     }
-                }.disabled(submission != nil)
-                if draft.answer == .kept { Text(language[.keptHint]).font(.caption) }
-                if submission != nil { ProgressView() }
-                if filterFailed { Text(language[.filterFailed]).foregroundStyle(.red) }
-                PickActions(spacing: television ? 32 : 10) {
-                    Button(language[.applyFilter]) {
-                        submission = PastFilter(query: draft.query.trimmingCharacters(in: .whitespacesAndNewlines), answer: draft.answer)
-                    }.disabled(!draft.valid || submission != nil)
-                    Button(language[.resetFilter]) { submission = PastFilter() }.disabled(submission != nil)
-                    Button(language[.cancel], action: back)
-                }
-            }.padding(television ? 42 : 8)
+                    #endif
+                }.padding(television ? 42 : 4)
+            }
+            #if os(iOS)
+            Divider().background(uiColors.line)
+            HStack(spacing: 10) {
+                Button(language[.cancel], action: back).frame(maxWidth: .infinity).listeningSecondary()
+                Button(language[.applyFilter]) {
+                    submission = PastFilter(query: draft.query.trimmingCharacters(in: .whitespacesAndNewlines), answer: draft.answer)
+                }.frame(maxWidth: .infinity).listeningPrimary().disabled(!draft.valid || submission != nil)
+            }
+            #endif
         }
         .onAppear { if television { filterChoice = applied.answer } }
         .task(id: submission) {
@@ -151,7 +202,265 @@ struct WeeklyPicks: View {
     }
 
     private var list: some View {
+        Group {
+            #if os(iOS)
+            if let focused = single, !television {
+                phoneSingleAlbum(page?.albums.first ?? focused)
+            } else {
+                listContent
+            }
+            #else
+            listContent
+            #endif
+        }
+        .fullScreenCover(isPresented: Binding(get: { singleDetails != nil }, set: { if !$0 { singleDetails = nil } })) {
+            if let active = singleDetails {
+                AlbumVersions(session: session, player: player, pin: nil, profile: nil, expired: expired, open: { _ in },
+                              item: active.item, weekly: active.album, close: { singleDetails = nil })
+            }
+        }
+        .modalDialog(language[.queueAlbum], isPresented: Binding(
+            get: { adding != nil }, set: { if !$0 { adding = nil } }
+        ), presenting: adding) { pick in
+            Button(language[.albumNext]) { enqueue(pick.album, pick.origin, .next) }
+            Button(language[.addToUpNext]) { enqueue(pick.album, pick.origin, .upNext) }
+            Button(language[.albumQueueEnd]) { enqueue(pick.album, pick.origin, .end) }
+            Button(language[.cancel], role: .cancel) {}
+        } message: { pick in Text(pick.album.title) }
+        .modalDialog(language[.answersAccount], isPresented: Binding(
+            get: { options != nil }, set: { if !$0 { options = nil } }
+        ), presenting: options) { album in
+            ForEach(album.actions(tab), id: \.self) { choice in
+                Button(language[choice.title]) {
+                    run("Couldn’t confirm this change. Check DroppedNeedle before trying again.", write: true) {
+                        let text = try await session.decide(album, tab: tab, action: choice)
+                        if let group = album.group { receipts[group] = text }
+                        notice = text
+                    }
+                }
+            }
+            Button(language[.cancel], role: .cancel) {}
+        } message: { album in Text(album.title + " · " + album.artist) }
+    }
+
+    #if os(iOS)
+    private func phoneSingleAlbum(_ album: WeeklyAlbum) -> some View {
+        let group = album.group
+        let status = group.flatMap { receipts[$0] } ?? album.status(language)
+        let reason = group.flatMap { explanations[$0]?.text } ?? album.reason
+        let pickActions = album.actions(tab)
+        let previewItem = player.listeningAlong == nil ? album.expandedSample : nil
+        return ScrollView {
+            VStack(spacing: 0) {
+                Color.clear.aspectRatio(1.22, contentMode: .fit).frame(maxWidth: 520)
+                    .overlay {
+                        GeometryReader { geo in
+                            if let local = album.local {
+                                AlbumThumbnail(session: session, id: local.key, side: geo.size.width)
+                                    .position(x: geo.size.width / 2, y: geo.size.height / 2)
+                            } else if let group {
+                                AlbumThumbnail(session: session, id: "", side: geo.size.width, tile: "group:" + group)
+                                    .position(x: geo.size.width / 2, y: geo.size.height / 2)
+                            }
+                        }.clipped()
+                    }
+                    .overlay {
+                        LinearGradient(stops: [
+                            .init(color: .clear, location: 0.52),
+                            .init(color: uiColors.canvas.opacity(0.95), location: 0.92),
+                            .init(color: uiColors.canvas, location: 1)
+                        ], startPoint: .top, endPoint: .bottom)
+                    }
+                    .overlay(alignment: .top) {
+                        HStack {
+                            PhoneAlbumButton(label: language[.back], icon: "arrow_left", action: back)
+                            Spacer()
+                            Menu {
+                                Button(language[.fullList]) { load(tab) }
+                                if album.playable && !player.queue.isEmpty && player.stationStatus == nil {
+                                    Button(language[.queueAlbum]) { if pending == nil { adding = (player.queueID, album) } }
+                                }
+                                if let group, receipts[group] == nil && !pickActions.isEmpty {
+                                    Button(language[.morePick]) { if pending == nil { options = album } }
+                                }
+                                if let group {
+                                    WebDetail(url: session.webAlbum(group), label: "Open album in web app")
+                                }
+                                Button(language[.refresh]) { load(tab, pick: single) }
+                            } label: {
+                                AppGlyph(name: "ellipsis_vertical").frame(width: 20, height: 20)
+                                    .foregroundStyle(uiColors.text).frame(width: 44, height: 44)
+                                    .phoneSurface(uiColors.raised, in: Circle(), role: .control)
+                            }.accessibilityLabel("More options for " + album.title)
+                        }.padding(.horizontal, 16).padding(.vertical, 4)
+                    }
+                    .overlay(alignment: .bottom) {
+                        Text(album.title).font(.title2.bold()).multilineTextAlignment(.center)
+                            .lineLimit(2).padding(.horizontal, 16).accessibilityAddTraits(.isHeader)
+                    }
+                    .discoverPick(album)
+                VStack(spacing: 6) {
+                    if let artist = album.catalogArtist {
+                        Button { if pending == nil { artistPage = (0, artist) } } label: {
+                            Text(album.artist).font(.body.weight(.medium)).foregroundStyle(uiColors.accent)
+                                .frame(minHeight: 44)
+                        }.buttonStyle(.plain)
+                    } else if !album.artist.isEmpty {
+                        Text(album.artist).font(.body.weight(.medium)).foregroundStyle(uiColors.accent).padding(.top, 8)
+                    }
+                    if !status.isEmpty {
+                        Text(status).font(.subheadline).foregroundStyle(uiColors.muted)
+                    }
+                    HStack(spacing: 10) {
+                        if let group, receipts[group] == nil && !pickActions.isEmpty {
+                            PhoneAlbumButton(label: language[.morePick] + " for " + album.title, icon: "sliders_horizontal") {
+                                if pending == nil { options = album }
+                            }
+                        }
+                        if album.playable {
+                            Button {
+                                guard pending == nil else { return }
+                                let request = player.requestPlay()
+                                run("Couldn’t start this album.") {
+                                    let local = try await session.weeklyPin(album)
+                                    let list = try await session.open(local)
+                                    guard !list.items.isEmpty else { throw DNError.invalidResponse }
+                                    try Task.checkCancellation()
+                                    guard player.acceptPlay(request) else { return }
+                                    player.play(list.items, at: 0, session: session, next: BrowseSource(.discover, detail: local).continuation(list.next))
+                                    played()
+                                }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    AppGlyph(name: "play").frame(width: 18, height: 18)
+                                    Text(language[.playAlbum]).font(.headline)
+                                }.frame(minWidth: 126, minHeight: 44).padding(.horizontal, 14)
+                                    .foregroundStyle(uiColors.onAction)
+                                    .phoneSurface(uiColors.action, in: Capsule(), role: .action)
+                            }.buttonStyle(.plain).disabled(pending != nil)
+                        } else if let previewItem {
+                            MixSampleButton(session: session, player: player, sample: previewItem, expired: expired,
+                                            weekly: album, onCard: true)
+                                .frame(minHeight: 44)
+                        }
+                        if album.playable, let previewItem {
+                            MixSampleButton(session: session, player: player, sample: previewItem, expired: expired,
+                                            weekly: album, onCard: true)
+                                .frame(width: 44, height: 44)
+                        }
+                        if let group, tab != .past && receipts[group] == nil && (album.canSave || album.saved) {
+                            PhoneAlbumButton(label: album.saved ? language[.removeLater] : language[.saveLater],
+                                             icon: "bookmark", active: album.saved) {
+                                run("Couldn’t confirm this change. Refresh Later to check.", write: true) {
+                                    try await session.setLater(album, saved: !album.saved)
+                                    page = page?.afterLater(tab, group: group, saved: !album.saved)
+                                    notice = album.saved ? language[.removedLater] : language[.savedLater]
+                                }
+                            }
+                        }
+                    }.padding(.vertical, 8)
+                    if pending != nil { ProgressView() }
+                    if let notice { Text(notice).font(.subheadline).foregroundStyle(uiColors.accent).multilineTextAlignment(.center) }
+                }.padding(.horizontal, 18)
+                VStack(alignment: .leading, spacing: 12) {
+                    if !reason.isEmpty || group != nil {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(language[.whyPick]).font(.headline).foregroundStyle(uiColors.text)
+                            if !reason.isEmpty {
+                                Text(reason).font(.subheadline).foregroundStyle(uiColors.muted)
+                            }
+                            HStack(spacing: 8) {
+                                if let group {
+                                    Button(explanations[group] == nil ? "More about this pick" : language[.lessPick]) {
+                                        if explanations[group] != nil { explanations[group] = nil }
+                                        else {
+                                            run("Couldn’t load more details.") {
+                                                let text = try await session.pickReason(album)
+                                                explanations[group] = text
+                                            }
+                                        }
+                                    }.listeningSecondary()
+                                }
+                                if let seeds = group.flatMap({ explanations[$0]?.seeds }), !seeds.isEmpty {
+                                    Button(language[.tuneArtists]) { if pending == nil { taste = seeds } }.listeningSecondary()
+                                }
+                            }
+                        }
+                        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                        .phoneSurface(uiColors.surface, in: RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(uiColors.line))
+                    }
+                    if album.playable {
+                        discoverDetailRow(icon: "library_big", title: language[.viewAlbum],
+                                          subtitle: "Open tracks, ratings, and offline downloads") {
+                            run("Couldn’t find this album in your library. Refresh your picks and try again.") {
+                                let pin = try await session.weeklyPin(album)
+                                try Task.checkCancellation()
+                                close()
+                                open(pin)
+                            }
+                        }
+                    }
+                    if let item = album.detailsItem {
+                        discoverDetailRow(icon: "disc_3",
+                                          title: album.playable ? language[.editions] : "Tracks & editions",
+                                          subtitle: album.playable ? "Browse editions and release notes" : "View track list, editions, and request options") {
+                            singleDetails = (item, album)
+                            Task { await session.reportOpened(album) }
+                        }
+                    }
+                    if let artist = album.catalogArtist {
+                        discoverDetailRow(icon: "user_round", title: "More by " + artist.name,
+                                          subtitle: "View discography, top albums, and artist radio") {
+                            if pending == nil { artistPage = (0, artist) }
+                        }
+                    }
+                }.padding(.horizontal, 18).padding(.top, 8).padding(.bottom, 28)
+            }
+        }
+        .background(uiColors.canvas.ignoresSafeArea())
+        .foregroundStyle(uiColors.text)
+        .observePicks(session)
+    }
+
+    private func discoverDetailRow(icon: String, title: String, subtitle: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                AppGlyph(name: icon).frame(width: 20, height: 20).foregroundStyle(uiColors.accent)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.body.weight(.semibold)).foregroundStyle(uiColors.text).lineLimit(1)
+                    Text(subtitle).font(.caption).foregroundStyle(uiColors.muted).lineLimit(2)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                AppGlyph(name: "chevron_right").frame(width: 18, height: 18).foregroundStyle(uiColors.muted)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 12).frame(minHeight: 56)
+            .phoneSurface(uiColors.surface, in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(uiColors.line))
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+    #endif
+
+    private var listContent: some View {
         VStack(alignment: .leading, spacing: television ? 22 : 10) {
+            #if os(iOS)
+            if !television {
+                HStack(spacing: 4) {
+                    PhoneAlbumButton(label: language[.back], icon: "arrow_left", raised: false, action: back)
+                    Text(language[.discover]).font(.title2.bold()).foregroundStyle(uiColors.accent).lineLimit(1)
+                    Spacer()
+                    PhoneAlbumButton(label: language[.refresh], icon: "refresh_cw", raised: false) { load(tab, pick: single) }
+                }
+            } else {
+                HStack {
+                    Button(language[.back], action: back)
+                    if single == nil { Text(language[.discover]).font(.headline).foregroundStyle(.tint) }
+                    Spacer()
+                    if single != nil { Button(language[.fullList]) { load(tab) } }
+                    Button(language[.refresh]) { load(tab, pick: single) }
+                }
+            }
+            #else
             HStack {
                 Button(language[.back], action: back)
                 if single == nil { Text(language[.discover]).font(.headline).foregroundStyle(.tint) }
@@ -159,6 +468,7 @@ struct WeeklyPicks: View {
                 if single != nil { Button(language[.fullList]) { load(tab) } }
                 Button(language[.refresh]) { load(tab, pick: single) }
             }
+            #endif
             #if os(tvOS)
             PickActions(spacing: 24) {
                 ForEach(WeeklyTab.allCases.filter { $0 != .kept }, id: \.self) { section in
@@ -175,29 +485,38 @@ struct WeeklyPicks: View {
             .pickerStyle(.menu)
             .accessibilityIdentifier("weekly-section")
             #endif
-            HStack {
+            HStack(spacing: 8) {
                 Button(language[.answers], action: review).focused($answersButton)
+                    #if os(iOS)
+                    .listeningSecondary()
+                    #endif
                 if tab == .past && single == nil {
                     Button(language[.pickFilter]) {
                         if pending == nil { draft = applied; filterFailed = false; editing = true }
                     }.focused($filterButton)
+                        #if os(iOS)
+                        .listeningSecondary()
+                        #endif
                     Text(applied.label(language)).lineLimit(1).foregroundStyle(.tint)
                 }
-            }.font(.caption)
+            }.font(television ? .caption : .subheadline)
             if pending != nil { ProgressView() }
-            if let notice { Text(notice).font(.caption) }
+            if let notice { Text(notice).font(.caption).foregroundStyle(.secondary) }
             if let page {
                 let week = single == nil && tab == .week
                 let summary = week ? page.summary(language, receipts: Set(receipts.keys)) : page.note
                 if !summary.isEmpty { Text(summary).font(.caption).foregroundStyle(.secondary) }
                 if page.albums.isEmpty && single == nil && tab == .past {
-                    Text(applied == PastFilter() ? language[.noPastWeeks] : language[.noMatchingPicks])
-                } else if page.albums.isEmpty && page.note.isEmpty { Text(language[.noWeeklyAlbums]) }
+                    Text(applied == PastFilter() ? language[.noPastWeeks] : language[.noMatchingPicks]).foregroundStyle(.secondary)
+                } else if page.albums.isEmpty && page.note.isEmpty { Text(language[.noWeeklyAlbums]).foregroundStyle(.secondary) }
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: television ? 30 : 16) {
+                    LazyVStack(alignment: .leading, spacing: television ? 30 : 12) {
                         if week && page.albums.isEmpty {
                             Button(language[.addDiscoverArtist]) { addingArtist = true }
                                 .disabled(pending != nil).focused($addArtistFocus)
+                                #if os(iOS)
+                                .listeningPrimary()
+                                #endif
                         }
                         ForEach(page.albums.indices, id: \.self) { index in
                             let album = page.albums[index]
@@ -205,38 +524,21 @@ struct WeeklyPicks: View {
                                 Text(album.heading).font(.headline)
                             }
                             card(album, index: index)
+                            #if os(tvOS)
                             Divider()
+                            #endif
                         }
                         if let cursor = page.next {
                             Button(language[.loadMore]) { load(tab, cursor: cursor) }
+                                #if os(iOS)
+                                .frame(maxWidth: .infinity).listeningSecondary()
+                                #endif
                         }
-                    }.padding(television ? 36 : 6)
+                    }.padding(television ? 36 : 4)
                 }.observePicks(session).id(tab)
             }
             Spacer(minLength: 0)
         }
-        .confirmationDialog(language[.queueAlbum], isPresented: Binding(
-            get: { adding != nil }, set: { if !$0 { adding = nil } }
-        ), titleVisibility: .visible, presenting: adding) { pick in
-            Button(language[.albumNext]) { enqueue(pick.album, pick.origin, .next) }
-            Button(language[.addToUpNext]) { enqueue(pick.album, pick.origin, .upNext) }
-            Button(language[.albumQueueEnd]) { enqueue(pick.album, pick.origin, .end) }
-            Button(language[.cancel], role: .cancel) {}
-        } message: { pick in Text(pick.album.title) }
-        .confirmationDialog(language[.answersAccount], isPresented: Binding(
-            get: { options != nil }, set: { if !$0 { options = nil } }
-        ), titleVisibility: .visible, presenting: options) { album in
-            ForEach(album.actions(tab), id: \.self) { choice in
-                Button(language[choice.title]) {
-                    run("Couldn’t confirm this change. Check DroppedNeedle before trying again.", write: true) {
-                        let text = try await session.decide(album, tab: tab, action: choice)
-                        if let group = album.group { receipts[group] = text }
-                        notice = text
-                    }
-                }
-            }
-            Button(language[.cancel], role: .cancel) {}
-        } message: { album in Text(album.title + " · " + album.artist) }
     }
 
     private func enqueue(_ album: WeeklyAlbum, _ origin: UUID, _ placement: QueuePlacement) {
@@ -256,21 +558,47 @@ struct WeeklyPicks: View {
 
     private func history(_ rows: [DiscoverAnswer]) -> some View {
         VStack(alignment: .leading, spacing: television ? 26 : 12) {
+            #if os(iOS)
+            HStack(spacing: 8) {
+                PhoneAlbumButton(label: language[.back], icon: "arrow_left", raised: false, action: back)
+                Text(language[.answers]).font(.title3.bold()).foregroundStyle(uiColors.text)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                PhoneAlbumButton(label: language[.refresh], icon: "refresh_cw", raised: false, action: review)
+            }
+            #else
             HStack {
                 Button(language[.back], action: back)
                 Text(language[.answers]).font(.headline).foregroundStyle(.tint)
                 Spacer()
                 Button(language[.refresh], action: review)
             }
-            Text(language[.answersAccount]).foregroundStyle(.secondary)
+            #endif
+            Text(language[.answersAccount]).font(.caption).foregroundStyle(.secondary)
             if pending != nil { ProgressView() }
-            if let notice { Text(notice).font(.caption) }
-            if !rows.contains(where: { $0.label != nil }) { Text(language[.noAnswers]) }
+            if let notice { Text(notice).font(.caption).foregroundStyle(.secondary) }
+            if !rows.contains(where: { $0.label != nil }) { Text(language[.noAnswers]).foregroundStyle(.secondary) }
             ScrollView {
-                LazyVStack(spacing: television ? 32 : 14) {
+                LazyVStack(spacing: television ? 32 : 10) {
                     ForEach(rows.indices, id: \.self) { index in
                         let row = rows[index]
                         if let label = row.label(language) {
+                            #if os(iOS)
+                            HStack(spacing: 10) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(row.title).font(.body.weight(.semibold)).foregroundStyle(uiColors.text)
+                                    if row.target == "album" { Text(row.artistName).font(.caption).foregroundStyle(uiColors.muted) }
+                                    Text(label).font(.caption.weight(.semibold)).foregroundStyle(uiColors.accent)
+                                }
+                                Spacer(minLength: 0)
+                                Button(language[.undoAnswer]) { if pending == nil { undo = row } }
+                                    .listeningSecondary()
+                                    .accessibilityLabel(language[.undoAnswer] + " · " + row.title)
+                            }
+                            .padding(14)
+                            .phoneSurface(uiColors.surface, in: RoundedRectangle(cornerRadius: 14))
+                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(uiColors.line))
+                            #else
                             HStack {
                                 VStack(alignment: .leading) {
                                     Text(row.title).font(.headline)
@@ -281,14 +609,15 @@ struct WeeklyPicks: View {
                                 Button(language[.undoAnswer]) { if pending == nil { undo = row } }
                                     .accessibilityLabel(language[.undoAnswer] + " · " + row.title)
                             }
+                            #endif
                         }
                     }
-                }.padding(television ? 30 : 8)
+                }.padding(television ? 30 : 4)
             }
         }
-        .confirmationDialog(language[.undoQuestion], isPresented: Binding(
+        .modalDialog(language[.undoQuestion], isPresented: Binding(
             get: { undo != nil }, set: { if !$0 { undo = nil } }
-        ), titleVisibility: .visible, presenting: undo) { answer in
+        ), presenting: undo) { answer in
             Button(language[.undoAnswer]) {
                 run(language[.undoFailed], write: true) {
                     try await session.undoAnswer(answer)
@@ -306,6 +635,36 @@ struct WeeklyPicks: View {
     }
 
     @ViewBuilder private func card(_ album: WeeklyAlbum, index: Int) -> some View {
+        let reason = album.group.flatMap { explanations[$0]?.text } ?? album.reason
+        #if os(iOS)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                if let local = album.local {
+                    AlbumThumbnail(session: session, id: local.key, side: 64)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                } else if let group = album.group {
+                    AlbumThumbnail(session: session, id: "", side: 64, tile: "group:" + group)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(album.title).font(.headline).foregroundStyle(uiColors.text).lineLimit(2)
+                    Text([album.artist, album.group.flatMap { receipts[$0] } ?? album.status(language)]
+                        .filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(.subheadline).foregroundStyle(uiColors.accent).lineLimit(2)
+                }
+                Spacer(minLength: 0)
+            }
+            .discoverPick(album)
+            if !reason.isEmpty { Text(reason).font(.caption).foregroundStyle(uiColors.muted) }
+            PickActions(spacing: 8) {
+                actions(album, index: index)
+            }.font(.subheadline)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .phoneSurface(uiColors.surface, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(uiColors.line))
+        #else
         HStack(spacing: 14) {
             if let local = album.local { AlbumThumbnail(session: session, id: local.key) }
             else if let group = album.group { AlbumThumbnail(session: session, id: "", tile: "group:" + group) }
@@ -316,28 +675,16 @@ struct WeeklyPicks: View {
             }
         }
         .discoverPick(album)
-        #if os(tvOS)
         .focusable(album.local == nil && album.group == nil && album.sampleItem == nil)
-        #endif
-        let reason = album.group.flatMap { explanations[$0]?.text } ?? album.reason
         if !reason.isEmpty { Text(reason).font(.callout).foregroundStyle(.secondary) }
-        PickActions(spacing: television ? 28 : 12) {
+        PickActions(spacing: 28) {
             actions(album, index: index)
         }.font(.caption)
+        #endif
     }
 
     @ViewBuilder private func actions(_ album: WeeklyAlbum, index: Int) -> some View {
         if album.playable {
-            Button(language[.viewAlbum]) {
-                run("Couldn’t find this album in your library. Refresh your picks and try again.") {
-                    let pin = try await session.weeklyPin(album)
-                    try Task.checkCancellation()
-                    close()
-                    open(pin)
-                }
-            }
-            .disabled(pending != nil)
-            .accessibilityLabel(language[.viewAlbum] + " · " + album.title + " · " + album.artist)
             Button(language[.playAlbum]) {
                 guard pending == nil else { return }
                 let request = player.requestPlay()
@@ -351,13 +698,35 @@ struct WeeklyPicks: View {
                     played()
                 }
             }
+            #if os(iOS)
+            .listeningPrimary()
+            #endif
+            Button(language[.viewAlbum]) {
+                run("Couldn’t find this album in your library. Refresh your picks and try again.") {
+                    let pin = try await session.weeklyPin(album)
+                    try Task.checkCancellation()
+                    close()
+                    open(pin)
+                }
+            }
+            .disabled(pending != nil)
+            .accessibilityLabel(language[.viewAlbum] + " · " + album.title + " · " + album.artist)
+            #if os(iOS)
+            .listeningSecondary()
+            #endif
             if !player.queue.isEmpty && player.stationStatus == nil {
                 Button(language[.queueAlbum]) { if pending == nil { adding = (player.queueID, album) } }
+                    #if os(iOS)
+                    .listeningSecondary()
+                    #endif
             }
         }
         if let item = album.detailsItem {
             CatalogDetails(session: session, player: player, item: item, expired: expired, weekly: album,
                            label: album.playable ? language[.editions] : language[.details])
+                #if os(iOS)
+                .listeningSecondary()
+                #endif
         }
         if let item = album.expandedSample {
             MixSampleButton(session: session, player: player, sample: item, expired: expired, weekly: album)
@@ -368,6 +737,9 @@ struct WeeklyPicks: View {
                 .disabled(pending != nil)
                 .accessibilityLabel(language[.miniArtist] + " · " + artist.name + " · " + album.title)
                 .focused($artistFocus, equals: index)
+                #if os(iOS)
+                .listeningSecondary()
+                #endif
         }
         if let group = album.group {
             Button(explanations[group] == nil ? language[.whyPick] : language[.lessPick]) {
@@ -379,6 +751,9 @@ struct WeeklyPicks: View {
                     }
                 }
             }
+            #if os(iOS)
+            .listeningSecondary()
+            #endif
             if let seeds = explanations[group]?.seeds, !seeds.isEmpty {
                 Button(language[.tuneArtists]) { if pending == nil { taste = seeds } }
             }

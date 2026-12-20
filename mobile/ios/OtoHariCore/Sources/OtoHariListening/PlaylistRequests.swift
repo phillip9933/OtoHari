@@ -7,6 +7,7 @@ struct PlaylistRequests: View {
     let pin: Pin
     let expired: () -> Void
     let close: () -> Void
+    @Environment(\.listeningColors) private var colors
 
     @State private var review: MissingPlaylistReview?
     @State private var confirm: PlaylistAsk?
@@ -17,6 +18,19 @@ struct PlaylistRequests: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: television ? 24 : 12) {
+            #if os(iOS)
+            HStack(spacing: 10) {
+                PhoneAlbumButton(label: "Back", icon: "arrow_left", raised: false, action: back)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Missing songs").font(.title3.weight(.semibold)).foregroundStyle(colors.text).lineLimit(1)
+                    Text(pin.title).font(.caption).foregroundStyle(colors.muted).lineLimit(1)
+                }
+                Spacer()
+                if pending == nil {
+                    PhoneAlbumButton(label: "Refresh", icon: "refresh_cw", raised: false) { run() }
+                }
+            }
+            #else
             HStack {
                 Button("Back", action: back).focused($backFocused)
                 Text("Missing songs").font(.headline).foregroundStyle(.tint)
@@ -24,9 +38,25 @@ struct PlaylistRequests: View {
                 if pending == nil { Button("Refresh") { run() } }
             }
             Text(pin.title).foregroundStyle(.secondary).lineLimit(2)
+            #endif
             if pending != nil { ProgressView() }
-            if let message { Text(message) }
-            if let retry { Button("Retry album request") { confirm = retry } }
+            if let message {
+                #if os(iOS)
+                Text(message).font(.subheadline).foregroundStyle(colors.accent)
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .phoneSurface(colors.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
+                #else
+                Text(message)
+                #endif
+            }
+            if let retry {
+                #if os(iOS)
+                Button("Retry album request") { confirm = retry }.listeningSecondary()
+                #else
+                Button("Retry album request") { confirm = retry }
+                #endif
+            }
             if let review { entries(review) }
             Spacer(minLength: 0)
         }
@@ -49,12 +79,35 @@ struct PlaylistRequests: View {
 
     private func entries(_ review: MissingPlaylistReview) -> some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: television ? 30 : 14) {
+            LazyVStack(alignment: .leading, spacing: television ? 30 : 12) {
                 if review.albums > 0 {
+                    #if os(iOS)
                     Button("Request missing albums (\(review.albums))") { confirm = PlaylistAsk(review) }
+                        .listeningPrimary()
+                    #else
+                    Button("Request missing albums (\(review.albums))") { confirm = PlaylistAsk(review) }
+                    #endif
                 }
-                if review.rows.isEmpty { Text("No songs waiting for requests.") }
+                if review.rows.isEmpty { Text("No songs waiting for requests.").foregroundStyle(.secondary) }
                 ForEach(review.rows) { row in
+                    #if os(iOS)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(row.entry.trackName).font(.body.weight(.semibold)).foregroundStyle(colors.text)
+                        Text([row.entry.artistName, row.entry.albumName, row.label].filter { !$0.isEmpty }
+                            .joined(separator: " · "))
+                            .font(.caption).foregroundStyle(colors.muted)
+                        if row.canAskSong {
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: 8) { actions(review, row) }
+                                VStack(alignment: .leading, spacing: 8) { actions(review, row) }
+                            }
+                        }
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 14))
+                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(colors.line))
+                    #else
                     VStack(alignment: .leading, spacing: 6) {
                         Text(row.entry.trackName).font(.headline)
                         Text([row.entry.artistName, row.entry.albumName, row.label].filter { !$0.isEmpty }
@@ -66,20 +119,26 @@ struct PlaylistRequests: View {
                             }
                         }
                     }
-                    #if os(tvOS)
                     .focusable(!row.canAskSong)
-                    #endif
                     Divider()
+                    #endif
                 }
             }.padding(television ? 36 : 4)
         }
     }
 
     @ViewBuilder private func actions(_ review: MissingPlaylistReview, _ row: MissingPlaylistReview.Entry) -> some View {
+        #if os(iOS)
+        Button("Request song") { confirm = PlaylistAsk(review, row: row, song: true) }.listeningSecondary()
+        if row.canAskAlbum {
+            Button("Request album") { confirm = PlaylistAsk(review, row: row) }.listeningSecondary()
+        }
+        #else
         Button("Request song") { confirm = PlaylistAsk(review, row: row, song: true) }.frame(minHeight: 44)
         if row.canAskAlbum {
             Button("Request album") { confirm = PlaylistAsk(review, row: row) }.frame(minHeight: 44)
         }
+        #endif
     }
 
     private func description(_ ask: PlaylistAsk) -> String {

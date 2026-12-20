@@ -41,6 +41,7 @@ final class StreamReader: NSObject, URLSessionDataDelegate, @unchecked Sendable 
         var response: StreamRange?
         var identity: String?
         var continuations = 0
+        var retries = 0
         var validated = false
 
         init(_ sink: StreamSink, _ request: URLRequest) {
@@ -116,7 +117,11 @@ final class StreamReader: NSObject, URLSessionDataDelegate, @unchecked Sendable 
 
     private func finish(_ id: Int, _ error: Error?) {
         guard let (task, read) = reads.removeValue(forKey: id) else { return }
-        task.cancel()
+        // Only cancel the underlying URLSessionDataTask when aborting early or on error.
+        // Cancelling a task that has already delivered its full Content-Length sends an
+        // unnecessary TCP/HTTP2 RST_STREAM and prevents keep-alive reuse.
+        let completed = error == nil && !read.metadataOnly && read.response.map { read.offset >= $0.end } == true
+        if !completed { task.cancel() }
         if !read.sink.isCancelled {
             failure.record(error)
             read.sink.finish(error)
@@ -128,11 +133,40 @@ final class StreamReader: NSObject, URLSessionDataDelegate, @unchecked Sendable 
         completionHandler(nil)
     }
 
+    private static func retryDelay(for http: HTTPURLResponse, attempt: Int) -> TimeInterval {
+        if let raw = http.value(forHTTPHeaderField: "Retry-After")?.trimmingCharacters(in: .whitespaces),
+           let seconds = Double(raw), seconds.isFinite, seconds > 0 {
+            return min(3.0, max(0.25, seconds))
+        }
+        return min(3.0, 0.5 * Double(1 << attempt))
+    }
+
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
         let id = dataTask.taskIdentifier
-        guard let read = reads[id]?.read, !read.sink.isCancelled, let http = response as? HTTPURLResponse,
-              let mime = response.mimeType?.lowercased(), StreamRange.audio(mime),
+        guard let read = reads[id]?.read, !read.sink.isCancelled, let http = response as? HTTPURLResponse else {
+            completionHandler(.cancel)
+            finish(id, URLError(.badServerResponse))
+            return
+        }
+        // DN's per-user direct stream gate returns 429 + Retry-After when concurrent
+        // playback, prefetch, or scan reads momentarily saturate its slots.
+        if http.statusCode == 429 || http.statusCode == 503 {
+            completionHandler(.cancel)
+            if read.retries < 3, connection != nil {
+                reads.removeValue(forKey: id)
+                read.response = nil
+                let delay = Self.retryDelay(for: http, attempt: read.retries)
+                read.retries += 1
+                worker.asyncAfter(deadline: .now() + delay) { [weak self] in
+                    self?.send(read)
+                }
+            } else {
+                finish(id, URLError(.timedOut))
+            }
+            return
+        }
+        guard let mime = response.mimeType?.lowercased(), StreamRange.audio(mime),
               let range = StreamRange(status: http.statusCode, header: http.value(forHTTPHeaderField: "Content-Range"),
                                       offset: read.offset, length: response.expectedContentLength,
                                       coding: http.value(forHTTPHeaderField: "Content-Encoding")),
@@ -150,7 +184,13 @@ final class StreamReader: NSObject, URLSessionDataDelegate, @unchecked Sendable 
         }
         total = range.total
         tag = strong
-        read.validated = strong != nil
+        let stableValidator = strong != nil || range.cacheIdentity(
+            tag: raw,
+            modified: http.value(forHTTPHeaderField: "Last-Modified"),
+            date: http.value(forHTTPHeaderField: "Date"),
+            request: id
+        )?.hasPrefix("modified:") == true
+        read.validated = stableValidator
         read.response = range
         if capture != nil {
             read.identity = range.cacheIdentity(tag: raw, modified: http.value(forHTTPHeaderField: "Last-Modified"),

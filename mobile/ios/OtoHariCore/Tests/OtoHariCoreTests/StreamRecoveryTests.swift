@@ -77,6 +77,24 @@ final class StreamRecoveryTests: XCTestCase {
         XCTAssertTrue(plan.stalled(waiting: true, changedRoute: true, now: start + .seconds(14)))
     }
 
+    func testFrozenBufferRecoversOnSameRouteWhileGrowingBufferWaits() {
+        var plan = StreamRecovery()
+        let start = ContinuousClock.now
+        // Growing buffer on the same route (slow network) never triggers recovery.
+        XCTAssertFalse(plan.stalled(waiting: true, changedRoute: false, buffered: 76.0, now: start))
+        XCTAssertFalse(plan.stalled(waiting: true, changedRoute: false, buffered: 76.0, now: start + .seconds(5)))
+        XCTAssertFalse(plan.stalled(waiting: true, changedRoute: false, buffered: 78.0, now: start + .seconds(6)))
+        XCTAssertFalse(plan.stalled(waiting: true, changedRoute: false, buffered: 78.0, now: start + .seconds(11)))
+        // Once the buffer stops growing completely for 6 seconds, recover even on the same Wi-Fi route.
+        XCTAssertTrue(plan.stalled(waiting: true, changedRoute: false, buffered: 78.0, now: start + .seconds(12)))
+
+        // An explicit AVPlayerItemPlaybackStalled notification shortens the frozen-buffer threshold to 4 seconds.
+        var notified = StreamRecovery()
+        notified.notePlaybackStalled(now: start)
+        XCTAssertFalse(notified.stalled(waiting: true, changedRoute: false, buffered: 76.0, now: start + .seconds(3)))
+        XCTAssertTrue(notified.stalled(waiting: true, changedRoute: false, buffered: 76.0, now: start + .seconds(4)))
+    }
+
     func testAuthenticationCertificateOrInvalidAudioStopsConcurrentRetries() {
         for code in [URLError.Code.badServerResponse, .serverCertificateUntrusted, .userAuthenticationRequired, .cannotDecodeContentData] {
             let failure = StreamFailure()

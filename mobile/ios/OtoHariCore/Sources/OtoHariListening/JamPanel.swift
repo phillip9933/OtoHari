@@ -247,9 +247,9 @@ struct JamPanel: View {
         #if os(tvOS)
         .onExitCommand(perform: back)
         #endif
-        .confirmationDialog(review?.title ?? "", isPresented: Binding(
+        .modalDialog(review?.title ?? "", isPresented: Binding(
             get: { review != nil }, set: { if !$0 { review = nil } }
-        ), titleVisibility: .visible, presenting: review) { pending in
+        ), presenting: review) { pending in
             Button(pending.destructive ? String(pending.title.dropLast()) : "Confirm",
                    role: pending.destructive ? .destructive : nil) { confirm(pending) }
             Button("Cancel", role: .cancel) {}
