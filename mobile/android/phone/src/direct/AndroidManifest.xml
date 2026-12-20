@@ -4,7 +4,7 @@
     <!-- Android 7 uses the version display; updater code and provider start on 8+. -->
     <uses-sdk tools:overrideLibrary="io.github.phillip9933.appupdater" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <application>
+    <application android:networkSecurityConfig="@xml/direct_server_network">
         <provider
             android:name="io.github.phillip9933.appupdater.UpdateFileProvider"
             android:authorities="${applicationId}.android-updates"

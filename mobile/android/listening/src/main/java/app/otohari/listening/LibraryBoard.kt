@@ -317,7 +317,7 @@ internal fun ColumnScope.LibraryBoard(
                 keyboardActions = KeyboardActions(onSearch = { model.rememberSearch(query, scope?.destination ?: Destination.All) }))
             if (query.isNotEmpty()) Key("Clear") { state.search("", scope) }
         }
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        LazyRow(Modifier.ownHorizontalDrag(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             item { Key("All", scope == null) { state.search(query, null) } }
             for (category in DownloadSearch.categories) item {
                 Key(category.title, scope == category) { state.search(query, category) }
@@ -330,7 +330,7 @@ internal fun ColumnScope.LibraryBoard(
                 Spacer(Modifier.weight(1f))
                 Key("Clear history") { model.clearSearches() }
             }
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyRow(Modifier.ownHorizontalDrag(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 itemsIndexed(recent) { _, hint ->
                     Box(Modifier.widthIn(max = 240.dp)) {
                         Row {

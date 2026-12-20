@@ -13,6 +13,8 @@ import app.otohari.core.MiniButton
 import app.otohari.core.ReplayGain
 import app.otohari.core.SoundSettings
 import app.otohari.core.Track
+import app.otohari.core.SongTransition
+import app.otohari.core.TrackFades
 import app.otohari.core.UpcomingOrder
 import java.lang.reflect.Proxy
 import org.junit.Assert.*
@@ -37,6 +39,31 @@ class PlaybackPreferencesTest {
             }
         } as SharedPreferences
         return PlaybackPreferences(prefs, null).also { it.connect(owner) }
+    }
+
+    @Test fun customSongTimesAndExplicitOffSurviveListenerScopedRestarts() {
+        val first = reopen("listener")
+        first.setFades(null, TrackFades(500, 2000))
+        first.setFades("no", SongTransition.Off.rule(first.fades.value.defaults))
+        first.setFades("silent", SongTransition.Custom.rule(TrackFades()))
+        first.setFades("chosen", TrackFades(4000, 8000))
+        val saved = reopen("listener")
+        val profile = saved.fades.value
+        assertEquals(SongTransition.Off, SongTransition.mode(profile.songs["no"]))
+        assertFalse(profile.resolve("no").enabled)
+        assertEquals(SongTransition.Custom, SongTransition.mode(profile.songs["silent"]))
+        assertFalse(profile.resolve("silent").enabled)
+        assertEquals(TrackFades(4000, 8000), profile.resolve("chosen"))
+        assertTrue(reopen("someone else").fades.value.songs.isEmpty())
+        saved.setFades("chosen", SongTransition.Inherit.rule(profile.resolve("chosen")))
+        val reset = reopen("listener").fades.value
+        assertEquals(SongTransition.Inherit, SongTransition.mode(reset.songs["chosen"]))
+        assertEquals(TrackFades(500, 2000), reset.resolve("chosen"))
+    }
+
+    @Test fun invalidSongTimesDoNotSuppressSmartFades() {
+        values["listener.trackFades"] = """{"bad":[25,0],"flag":[false,0],"valid":[0,500]}"""
+        assertEquals(mapOf("valid" to TrackFades(0, 500)), reopen("listener").fades.value.songs)
     }
 
     @Test fun earlierOutputUsesExactRouteAndPreservesOtherCurvesAndGain() {
@@ -218,6 +245,24 @@ class PlaybackPreferencesTest {
         assertEquals(legacy.tiles, tv.resolve(reopen("a").grids.value)?.tiles)
         assertNull(reopen("a").layoutOverride.value)
         assertEquals(legacy.encode(), values["a.player-wide"])
+    }
+
+    @Test fun followAccountIsOptInAndNeverOverwritesTheLocalTheme() {
+        val local = DeviceTheme(ThemePreset.Ocean)
+        val remote = DeviceTheme(ThemePreset.Light)
+        val p = reopen("one")
+        p.setTheme(local)
+        p.followTheme(true)
+        p.applyAccountTheme(remote)
+        assertEquals(remote, reopen("one").theme.value)
+        assertEquals(DeviceTheme(), reopen("two").theme.value)
+        p.followTheme(false)
+        assertEquals(local, p.theme.value)
+        p.followTheme(true)
+        p.selectTheme(local)
+        p.applyAccountTheme(remote)
+        assertEquals(local, reopen("one").theme.value)
+        assertEquals(false, reopen("one").followsTheme.value)
     }
 
     @Test fun profileColorsStayWithTheirListenerAndSurviveSwitchingPresets() {

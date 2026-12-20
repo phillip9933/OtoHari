@@ -59,6 +59,7 @@ internal class PhoneMotion {
     var settingsAction by mutableStateOf<SettingsAction?>(null)
     var edgeAction by mutableStateOf<EdgeAction?>(null)
     var browse: @Composable ColumnScope.(LibraryPlayer?) -> Unit = {}
+    var childOwnsHorizontal = false
     var skipReveal = false
 
     fun reset() {
@@ -68,7 +69,7 @@ internal class PhoneMotion {
 }
 
 internal val LocalPhoneMotion = staticCompositionLocalOf<PhoneMotion?> { null }
-internal class SettingsAction(val open: Boolean, val perform: () -> Unit)
+internal class SettingsAction(val open: Boolean, val preview: SwipeTarget, val perform: () -> Unit)
 
 /** Back and the collapse key settle the same route as a completed downward drag. */
 @Composable
@@ -108,12 +109,14 @@ internal fun playerReturn(enabled: Boolean, close: () -> Unit): () -> Unit {
 
 
 @Composable
-internal fun SettingsGesture(open: Boolean, enabled: Boolean, perform: () -> Unit) {
+internal fun SettingsGesture(open: Boolean, enabled: Boolean,
+                             preview: SwipeTarget = if (open) SwipeTarget.Settings() else SwipeTarget.Browse,
+                             perform: () -> Unit) {
     val host = LocalPhoneMotion.current ?: return
     if (!enabled) return
     val action by rememberUpdatedState(perform)
-    DisposableEffect(host, open) {
-        val binding = SettingsAction(open) { action() }
+    DisposableEffect(host, open, preview) {
+        val binding = SettingsAction(open, preview) { action() }
         host.settingsAction = binding
         onDispose { if (host.settingsAction === binding) host.settingsAction = null }
     }
@@ -155,23 +158,23 @@ internal fun ListeningColumn(player: LibraryPlayer?, television: Boolean, modifi
             target = { action.preview },
             accepts = { action === host.edgeAction && action.enabled() && dispatcher.hasEnabledCallbacks() },
             move = { dispatcher.onBackPressed() }, host = host)
-        Column(edge.then(modifier), content = content)
+        val settings = host.settingsAction
+        val swipe = if (settings == null) Modifier else Modifier.dragPage(settings,
+            target = { settings.preview },
+            accepts = { settings === host.settingsAction && it == (if (settings.open) 1 else -1) },
+            move = { settings.perform() }, host = host)
+        Column(edge.then(swipe).then(modifier), content = content)
     }
 }
 
 @Composable
 internal fun PhoneSwipeHost(account: DroppedNeedle.Session, library: LibraryPlayer, content: @Composable () -> Unit) {
     val host = LocalPhoneMotion.current ?: remember(account, library) { PhoneMotion() }
-    val action = host.settingsAction
-    val settings = if (action == null) Modifier else Modifier.dragPage(action,
-        target = { if (action.open) SwipeTarget.Settings() else SwipeTarget.Browse },
-        accepts = { action === host.settingsAction && it == (if (action.open) 1 else -1) },
-        move = { action.perform() }, host = host)
     CompositionLocalProvider(LocalPhoneMotion provides host) {
         Box(Modifier.fillMaxSize().graphicsLayer { clip = host.slide != null }.onGloballyPositioned {
             host.origin = it.positionInRoot().round()
             host.viewport = it.size
-        }.then(settings)) {
+        }) {
             Box(Modifier.fillMaxSize().graphicsLayer {
                 val slide = host.slide
                 translationX = if (slide != null && !slide.vertical && slide.region == null) host.offset else 0f
@@ -198,6 +201,20 @@ internal fun PhoneSwipeHost(account: DroppedNeedle.Session, library: LibraryPlay
                     SwipePreview(target, account, library, host.browse)
                 }
             }
+        }
+    }
+}
+
+/** Reserve the entire pointer stream for a nested horizontal control.
+ * The outer recognizer clears this flag on Initial down, the child sets it
+ * on Main down, before any movement can start scrolling the parent list. */
+@Composable
+internal fun Modifier.ownHorizontalDrag(): Modifier {
+    val host = LocalPhoneMotion.current ?: return this
+    return pointerInput(host) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false)
+            host.childOwnsHorizontal = true
         }
     }
 }
@@ -229,7 +246,10 @@ internal fun Modifier.dragPage(
         awaitEachGesture {
             // Register the leading pointer before the first move. Sliders,
             // scrolling lists and mini-player gestures keep first refusal.
-            val down = awaitFirstDown(requireUnconsumed = false)
+            val settings = id is SettingsAction
+            val pass = if (settings) PointerEventPass.Initial else PointerEventPass.Main
+            val down = awaitFirstDown(requireUnconsumed = false, pass = pass)
+            if (settings) host.childOwnsHorizontal = false
             if (id is EdgeAction) {
                 val distance = if (backStep == 1) size.width - down.position.x else down.position.x
                 id.leadingDown = down.id.takeIf { distance <= 24.dp.toPx() && id.enabled() }
@@ -247,7 +267,9 @@ internal fun Modifier.dragPage(
             var commit = false
             try {
                 while (true) {
-                    val touch = awaitPointerEvent().changes.singleOrNull() ?: break
+                    val touch = awaitPointerEvent(pass).changes.singleOrNull() ?: break
+                    if (settings && (host.childOwnsHorizontal || active == null &&
+                        touch.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis)) break
                     if (touch.id != down.id || touch.isConsumed) break
                     // The child moves underneath the pointer. Use changes in the same coordinate frame.
                     delta += touch.position - touch.previousPosition

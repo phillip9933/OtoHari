@@ -118,7 +118,7 @@ private fun WantedItem(row: WantedRow, account: DroppedNeedle.Session, player: L
             Text(row.status, color = lime)
             row.due?.let { Text("Next " + DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
                 .format(Date(it * 1000)), color = muted) }
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            LazyRow(Modifier.ownHorizontalDrag(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 item { CatalogDetails(account, player, album, television, expired) }
                 if (album.artist.isNotBlank()) item { SampleButton(album, player, television, expired) }
                 items(actions) { action ->

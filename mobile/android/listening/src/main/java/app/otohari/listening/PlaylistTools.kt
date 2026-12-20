@@ -27,6 +27,8 @@ import kotlinx.coroutines.launch
 
 internal sealed interface PlaylistTool {
     data object Create : PlaylistTool
+    data class Export(val pin: Pin) : PlaylistTool
+    data class Sharing(val pin: Pin, val leave: Boolean) : PlaylistTool
     data class ManageOnTV(val pin: Pin) : PlaylistTool
     data class Missing(val pin: Pin) : PlaylistTool
     data class Recording(val song: CatalogRecording) : PlaylistTool
@@ -37,6 +39,17 @@ internal sealed interface PlaylistTool {
 @Composable
 internal fun ColumnScope.PlaylistTools(session: DroppedNeedle.Session, tool: PlaylistTool, owner: String?, television: Boolean, expired: () -> Unit,
                                       changed: (Pin, Boolean) -> Unit, close: (Boolean) -> Unit) {
+    if (!television && tool is PlaylistTool.Export) {
+        PlaylistExport(session, tool.pin, owner, expired) { close(false) }
+        return
+    }
+    if (!television && tool is PlaylistTool.Sharing) {
+        PlaylistAccess(session, tool.pin, tool.leave, expired) { left ->
+            if (left) changed(tool.pin, true)
+            close(left)
+        }
+        return
+    }
     if (tool is PlaylistTool.Missing) {
         if (!serverRequestsAllowed) LaunchedEffect(Unit) { close(false) }
         else PlaylistRequests(session, tool.pin, television, expired) { close(false) }

@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.layout.ContentScale
@@ -287,7 +288,16 @@ internal fun ThemeSettings(session: DroppedNeedle.Session, prefs: PlaybackPrefer
         PhoneChoice("Album artwork background", ArtworkScope.entries, scope, { it.label }, prefs::setArtworkScope)
         if (scope != ArtworkScope.Off) Text("Your theme also applies when artwork is unavailable.",
             color = muted, style = MaterialTheme.typography.bodySmall)
-        ThemeAction(importLabel, R.drawable.oh_download, ::toggleImport)
+        val following by prefs.followsTheme.collectAsState()
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(language[InterfaceLabel.FollowAccountTheme], Modifier.weight(1f), color = lettering)
+            ListeningSwitch(following, {
+                importing = false
+                notice = ""
+                prefs.followTheme(it)
+            }, Modifier.semantics { contentDescription = language[InterfaceLabel.FollowAccountTheme] })
+        }
+        if (!following) ThemeAction(importLabel, R.drawable.oh_download, ::toggleImport)
     } else {
         Key("Edit or share theme", click = ::editTheme)
         Key(importLabel, click = ::toggleImport)

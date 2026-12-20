@@ -55,7 +55,7 @@ import okhttp3.OkHttpClient
 class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session,
                     private val rememberQueue: Boolean, background: Boolean = false) {
     // Media3, Smart Fade and waveform reads use a separate transport from the API.
-    private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+    private val http = OkHttpClient.Builder().addNetworkInterceptor(app.otohari.core.ServerAddress.localRoute).followRedirects(false).followSslRedirects(false)
         .addInterceptor { chain ->
             session.requireStreaming()
             chain.proceed(chain.request())

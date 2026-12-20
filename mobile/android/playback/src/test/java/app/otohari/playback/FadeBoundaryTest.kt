@@ -17,7 +17,12 @@ class FadeBoundaryTest {
         val shuffled = AlbumJoins().prepare(a, b, true)
         assertTrue(boundary.eligible(shuffled))
         for (id in listOf("id1", "id2")) {
-            assertFalse(boundary.copy(profile = boundary.profile.changing(id, TrackFades())).eligible(shuffled))
+            for (pair in listOf(TrackFades(), TrackFades(custom = true), TrackFades(500, 4000))) {
+                val profile = boundary.profile.changing(id, pair)
+                assertFalse(boundary.copy(profile = profile).eligible(shuffled))
+                val reset = profile.changing(id, SongTransition.Inherit.rule(pair))
+                assertTrue(boundary.copy(profile = reset).eligible(shuffled))
+            }
         }
         assertFalse(boundary.copy(to = entry(1)).eligible(shuffled))
         assertFalse(boundary.copy(to = entry(2, null)).eligible(shuffled))

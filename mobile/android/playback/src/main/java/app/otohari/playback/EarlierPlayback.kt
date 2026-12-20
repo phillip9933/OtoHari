@@ -74,7 +74,11 @@ internal class EarlierPlayback(private val context: Context) {
             for ((id, value) in old("dn_song_fades_$digest").all) {
                 if (id.isBlank() || id.length > 256 || value !is Int || value < 0) continue
                 // The old player uses zero for Off and 1 + input * 10000 + output for a custom pair.
-                val pair = (value - 1).coerceAtLeast(0)
+                if (value == 0) {
+                    rules.put(id, JSONArray().put(-1))
+                    continue
+                }
+                val pair = value - 1
                 val input = pair / 10000
                 val output = pair % 10000
                 if (input in TrackFades.durations && output in TrackFades.durations)

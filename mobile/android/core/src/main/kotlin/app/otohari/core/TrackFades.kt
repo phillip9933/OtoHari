@@ -1,14 +1,36 @@
 package app.otohari.core
 
 /** Durations use the media clock. An explicit pair of zeroes overrides an enabled default. */
-data class TrackFades(val input: Int = 0, val output: Int = 0) {
+data class TrackFades @JvmOverloads constructor(
+    val input: Int = 0, val output: Int = 0,
+    // Custom times can both be zero. Keep the time pickers visible in that case.
+    val custom: Boolean = input != 0 || output != 0
+) {
     companion object {
         val durations = listOf(0, 500, 2000, 4000, 8000)
         fun restore(input: Int, output: Int) = TrackFades(
             input.takeIf { it in durations } ?: 0, output.takeIf { it in durations } ?: 0)
     }
-    init { require(input in durations && output in durations) }
+    init { require(input in durations && output in durations && (custom || !enabled)) }
     val enabled get() = input != 0 || output != 0
+}
+
+enum class SongTransition {
+    Inherit, Off, Custom;
+
+    fun rule(current: TrackFades): TrackFades? = when (this) {
+        Inherit -> null
+        Off -> TrackFades()
+        Custom -> current.copy(custom = true)
+    }
+
+    companion object {
+        fun mode(rule: TrackFades?) = when {
+            rule == null -> Inherit
+            rule.custom -> Custom
+            else -> Off
+        }
+    }
 }
 
 data class FadeProfile(val defaults: TrackFades = TrackFades(), val songs: Map<String, TrackFades> = emptyMap()) {

@@ -4,6 +4,7 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.net.Uri
 import android.text.format.DateFormat
+import android.view.SurfaceView
 import android.view.TextureView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -102,7 +103,7 @@ internal fun AmbientVideoDownloads() {
     val states by store.states.collectAsState()
     Heading("Motion video downloads")
     Text(
-        "Optional ambient loops are downloaded on demand instead of bundled with the app. Still posters always work offline.",
+        "The player uses the smoothest version you’ve downloaded. Still images always work offline.",
         color = muted,
         style = MaterialTheme.typography.bodySmall,
     )
@@ -159,13 +160,13 @@ internal fun fireplaceVolume(tile: PlayerTile, library: LibraryPlayer): Float {
 }
 
 @Composable
-internal fun Fireplace(tile: PlayerTile, active: Boolean, volume: Float = 0f) {
+internal fun Fireplace(tile: PlayerTile, active: Boolean, volume: Float = 0f, immersive: Boolean = false) {
     val context = LocalContext.current
     val store = remember(context) { AmbientMediaStore.get(context) }
     val states by store.states.collectAsState()
     val month = wallTime(active).get(Calendar.MONTH) + 1
     val festive = (tile.decorations ?: Decorations.December).visible(month)
-    val scene = AmbientScene.forFireplace(festive)
+    val scene = AmbientScene.forFireplace(festive) { states[it] == AmbientDownloadState.Downloaded }
     val poster = if (festive) R.drawable.oh_winter_poster else R.drawable.oh_hearth_room_poster
     val localVideo = remember(scene, states[scene]) { store.verifiedFile(scene) }
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().background(Color(0xff170c07)), contentAlignment = Alignment.Center) {
@@ -173,7 +174,9 @@ internal fun Fireplace(tile: PlayerTile, active: Boolean, volume: Float = 0f) {
         val width = maxOf(maxWidth, maxHeight * (16f / 9))
         val frame = Modifier.requiredSize(width, width * (9f / 16))
         Image(painterResource(poster), null, frame, contentScale = ContentScale.FillBounds)
-        if (active && tile.still != true && localVideo != null) key(localVideo.absolutePath) { FireLoop(localVideo, volume, frame) }
+        if (active && tile.still != true && localVideo != null) key(localVideo.absolutePath, immersive) {
+            FireLoop(localVideo, scene.playbackRate, volume, frame, direct = immersive && scene.smooth)
+        }
         Box(Modifier.matchParentSize().background(Brush.verticalGradient(
             0f to Color(0x44000000), .17f to Color.Transparent, .24f to Color(0x66000000),
             .35f to Color(0x66000000), .43f to Color.Transparent, .83f to Color.Transparent, 1f to Color(0x53000000))))
@@ -182,15 +185,16 @@ internal fun Fireplace(tile: PlayerTile, active: Boolean, volume: Float = 0f) {
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
-private fun FireLoop(file: File, volume: Float, modifier: Modifier) {
+private fun FireLoop(file: File, rate: Float, volume: Float, modifier: Modifier, direct: Boolean) {
     val context = LocalContext.current
     // This player owns no media session or audio focus. Its lifetime is the visible canvas.
     var failed by remember(file.absolutePath) { mutableStateOf(false) }
     if (failed) return
-    val player = remember(context, file.absolutePath) {
+    val player = remember(context, file.absolutePath, rate) {
         ExoPlayer.Builder(context).build().apply {
             this.volume = 0f
             repeatMode = Player.REPEAT_MODE_ONE
+            setPlaybackSpeed(rate)
             addListener(object : Player.Listener {
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) { failed = true }
             })
@@ -203,8 +207,16 @@ private fun FireLoop(file: File, volume: Float, modifier: Modifier) {
         onDispose { player.release() }
     }
     SideEffect { player.volume = volume }
-    AndroidView(factory = { TextureView(it).apply { isOpaque = false } }, modifier = modifier,
-        update = { player.setVideoTextureView(it) })
+    if (direct) {
+        // Use the video compositor for full-screen motion. Keep the buffer at the
+        // encoded size even when center-cropping a landscape clip in portrait.
+        AndroidView(factory = { SurfaceView(it).apply { holder.setFixedSize(1600, 900) } },
+            modifier = modifier, update = { player.setVideoSurfaceView(it) })
+    } else {
+        // Smaller custom tiles need the canvas's clipping and transforms.
+        AndroidView(factory = { TextureView(it).apply { isOpaque = false } }, modifier = modifier,
+            update = { player.setVideoTextureView(it) })
+    }
 }
 
 @Composable

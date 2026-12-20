@@ -90,7 +90,7 @@ internal fun Cover(account: DroppedNeedle.Session, track: Track, modifier: Modif
 internal fun Cover(account: DroppedNeedle.Session, albumId: String, modifier: Modifier,
                    downloads: app.otohari.playback.SavedMusic? = null, artist: app.otohari.core.Pin? = null, tile: String? = null,
                    cacheOnly: Boolean = false, portraitFull: Boolean = false, returnPreview: Boolean = false,
-                   turn: AlbumTurn.Artwork? = null, song: Track? = null) {
+                   turn: AlbumTurn.Artwork? = null, song: Track? = null, group: String? = null) {
     val previews = if (artist == null && tile == null && albumId.isNotBlank()) LocalPhoneMotion.current?.albumPreviews else null
     val store = LocalPortraits.current
     val key = remember(store, artist, tile) { app.otohari.core.ArtistPortrait.key(store?.owner, artist, tile) }
@@ -100,7 +100,7 @@ internal fun Cover(account: DroppedNeedle.Session, albumId: String, modifier: Mo
     val player = LocalCoverPlayer.current?.takeIf {
         !cacheOnly && artist == null && tile == null && albumId.isNotBlank() && currentAlbum == albumId
     }
-    var art by (turn?.bitmap ?: remember(account, albumId, artist, tile, cacheOnly, player, key, revision, returnPreview) {
+    var art by (turn?.bitmap ?: remember(account, albumId, artist, tile, cacheOnly, player, key, revision, group, returnPreview) {
         mutableStateOf<Bitmap?>(if (returnPreview) previews?.get(albumId) else null)
     })
     suspend fun load() {
@@ -115,7 +115,7 @@ internal fun Cover(account: DroppedNeedle.Session, albumId: String, modifier: Mo
                 artist != null -> account.artistImage(artist)
                 tile != null -> account.artwork(tile)
                 song != null -> downloads?.cover(song) ?: account.cover(song)
-                else -> downloads?.cover(albumId) ?: account.cover(albumId)
+                else -> downloads?.cover(albumId) ?: account.cover(albumId, cache = true, group = group)
             }
             bytes?.let { data ->
                 art = withContext(Dispatchers.Default) {
@@ -141,7 +141,7 @@ internal fun Cover(account: DroppedNeedle.Session, albumId: String, modifier: Mo
         } catch (e: CancellationException) { throw e } catch (_: Exception) { /* Optional cover */ }
     }
     val sharedRevision = if (!cacheOnly && tile?.startsWith("playlist:") == true) store?.sharedCoverRevision else null
-    LaunchedEffect(account, albumId, artist, tile, cacheOnly, player, key, revision, returnPreview, turn, sharedRevision) {
+    LaunchedEffect(account, albumId, artist, tile, cacheOnly, player, key, revision, group, returnPreview, turn, sharedRevision) {
         if (turn == null) load() else turn.start { load() }
     }
     Box(modifier.clip(if (!portraitFull && (artist != null || tile?.startsWith("artist:") == true)) androidx.compose.foundation.shape.CircleShape else RoundedCornerShape(if (tile == null) 14.dp else 0.dp)).background(panel),
@@ -179,6 +179,7 @@ internal fun ColumnScope.Deck(account: DroppedNeedle.Session, library: LibraryPl
     val reconnecting by library.reconnecting.collectAsState()
     val radio by library.radioStatus.collectAsState()
     var playing by remember { mutableStateOf(false) }
+    var buffering by remember(track) { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     var position by remember(track) { mutableLongStateOf(0L) }
     var length by remember(track) { mutableLongStateOf(0L) }
@@ -189,6 +190,7 @@ internal fun ColumnScope.Deck(account: DroppedNeedle.Session, library: LibraryPl
         while (true) {
             playing = player.playWhenReady && player.playbackState != Player.STATE_ENDED
             failed = library.playbackFailed
+            buffering = playing && !failed && player.playbackState == Player.STATE_BUFFERING
             seekable = library.seekable && library.duration > 0
             buffered = player.bufferedPosition
             position = player.currentPosition
@@ -220,6 +222,7 @@ internal fun ColumnScope.Deck(account: DroppedNeedle.Session, library: LibraryPl
                     Text(track.title, Modifier.trackLabel(PlayerField.Title, track, details, follow).padding(vertical = 5.dp),
                         color = lime, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (reconnecting) Text("Reconnecting…", color = muted)
+                    else if (buffering) Text(language[InterfaceLabel.Buffering], color = muted)
                     else if (failed) Text(if (account.offlineOnly) "Can’t play this track offline" else "Can’t stream this track", color = muted)
                     else if (track.artist.isNotBlank() || track.album.isNotBlank()) {
                         val field = if (track.artist.isNotBlank()) PlayerField.Artist else PlayerField.Album
@@ -232,7 +235,7 @@ internal fun ColumnScope.Deck(account: DroppedNeedle.Session, library: LibraryPl
                 }
                 PlaybackIcon("More", R.drawable.oh_ellipsis_vertical, click = actions)
             }
-            SeekRow(library, track, true, seekable, position, length, buffered, visualActive, timeline,
+            SeekRow(library, track, true, seekable, position, length, buffered, visualActive && !buffering, timeline,
                 waveformPeaks(library, track, length, visualActive, requested = timeline.style == SeekStyle.Waveform), timesBelow = true)
             Box(Modifier.padding(bottom = 12.dp).size(240.dp, 48.dp)) {
                 PlayerFeedback(account, library, track, FeedbackField.Rating, visualActive, rate, feedbackChanged, plain = true)
@@ -264,6 +267,7 @@ internal fun ColumnScope.Deck(account: DroppedNeedle.Session, library: LibraryPl
         Text(track.title, Modifier.trackLabel(PlayerField.Title, track, details, follow).padding(vertical = 4.dp),
             color = lime, fontSize = if (separateCover) 30.sp else 21.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (reconnecting) Text("Reconnecting…", color = muted)
+        else if (buffering) Text(language[InterfaceLabel.Buffering], color = muted)
         else if (failed) Text(if (account.offlineOnly) "Can’t play this track offline" else "Can’t stream this track", color = muted)
         else Row(verticalAlignment = Alignment.CenterVertically) {
             if (track.artist.isNotBlank()) Text(track.artist, Modifier.weight(1f, fill = false)
@@ -275,7 +279,7 @@ internal fun ColumnScope.Deck(account: DroppedNeedle.Session, library: LibraryPl
                 color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
-    SeekRow(library, track, touch, seekable, position, length, buffered, visualActive, timeline,
+    SeekRow(library, track, touch, seekable, position, length, buffered, visualActive && !buffering, timeline,
         waveformPeaks(library, track, length, visualActive, requested = timeline.style == SeekStyle.Waveform))
     val transportFocus = remember { FocusRequester() }
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 4.dp),

@@ -27,6 +27,54 @@ class PlaylistArtworkTest {
         return playlistPage(JSONObject().put("tracks", org.json.JSONArray().put(row))).tracks.single()
     }
 
+    @Test fun olderDNAlbumRouteIsLearnedPerSessionForGridPlayerAndTiles() = runBlocking {
+        val client = DroppedNeedle("https://music.example/dn", "client", { request, limit ->
+            calls.add(request)
+            assertEquals(4_194_304L, limit)
+            assertEquals("size=500", request.url.query)
+            assertEquals("Bearer test", request.header("Authorization"))
+            if (calls.size == 1) Reply(404, """{"error":{"code":"NOT_FOUND","message":"Not found"}}""".toByteArray())
+            else Reply(200, "cover".toByteArray())
+        }, { 0 }, {})
+        val session = client.Session("test", "Phone")
+        assertEquals("cover", session.cover("a")?.decodeToString())
+        assertEquals("cover", session.cover(playlistSong("/api/v3/library/albums/b/artwork"))?.decodeToString())
+        assertEquals("cover", session.artwork("album:c")?.decodeToString())
+        assertEquals("cover", client.Session("test", "TV").cover("d")?.decodeToString())
+        assertEquals(listOf("/dn/api/v3/covers/album/a", "/dn/api/v3/library/albums/a/artwork",
+            "/dn/api/v3/library/albums/b/artwork", "/dn/api/v3/library/albums/c/artwork",
+            "/dn/api/v3/covers/album/d"), calls.map { it.url.encodedPath })
+    }
+
+    @Test fun gridAndPlayerRecoverGroupArtworkAfterProxyMisses() = runBlocking {
+        val group = "383c844b-b9f4-4e32-9a30-3f3c47d0e23a"
+        val session = DroppedNeedle("https://music.example/dn", "client", { request, limit ->
+            calls.add(request)
+            assertEquals("size=500", request.url.query)
+            assertEquals(4_194_304L, limit)
+            if (request.url.encodedPath == "/dn/api/v3/covers/release-group/$group") Reply(200, "art".toByteArray())
+            else Reply(404, "<html>missing</html>".toByteArray())
+        }, { 0 }, {}).Session("test", "Phone")
+        val track = playlistSong(null, "a").copy(seed = RadioSeed(null, group, null, null))
+        assertEquals("art", session.cover("a", cache = true, group = group)?.decodeToString())
+        assertEquals("art", session.cover(track)?.decodeToString())
+        assertNull(session.cover("b", cache = true, group = "../escape"))
+        assertEquals(8, calls.size)
+        assertTrue(calls.all { it.url.host == "music.example" })
+    }
+
+    @Test fun albumGridRetriesWarmingOnceButNotMissingOrDenied() = runBlocking {
+        val replies = mutableListOf(404, 404, 403, 202, 200)
+        val session = DroppedNeedle("https://music.example/dn", "client", { request, _ ->
+            assertEquals(if (replies.size == 4) "/dn/api/v3/library/albums/a/artwork" else "/dn/api/v3/covers/album/a", request.url.encodedPath)
+            val status = replies.removeAt(0)
+            Reply(status, if (status == 200) "ok".toByteArray() else byteArrayOf())
+        }, { 0 }, {}).Session("test", "Phone")
+        repeat(2) { assertNull(session.cover("a")) }
+        assertEquals("ok", session.cover("a")?.decodeToString())
+        assertTrue(replies.isEmpty())
+    }
+
     @Test fun playlistArtKeepsItsRouteThroughPinSavedQueueAndPlaylistAdd() = runBlocking {
         val session = fixture("album", "local", "group", "edition")
         listOf("covers/album/a", "library/albums/b/artwork", "covers/release-group/g", "covers/release/r")
@@ -46,7 +94,7 @@ class PlaylistArtworkTest {
 
     @Test fun missingCoverUsesExactFileOnlyAndNeverFetchesArbitraryUrls() = runBlocking {
         val items = """{"items":[{"id":"other","album_id":"wrong"},{"id":"song","album_id":"correct"}]}"""
-        val session = fixture(items, "right", items, "missing", items, "right")
+        val session = fixture(items, "right", items, "missing", "missing", items, "right")
         val first = playlistSong("https://other.example/api/v3/covers/album/x")
         val second = playlistSong("/api/v3/covers/album/../x", id = "different")
         assertNotEquals(first.artworkId, second.artworkId)
@@ -54,11 +102,12 @@ class PlaylistArtworkTest {
         assertNull(session.cover(second))
         assertEquals("right", session.cover(playlistSong(null, "stale"))?.decodeToString())
         assertEquals(listOf("library/tracks", "covers/album/correct", "library/tracks", "covers/album/stale",
+            "library/albums/stale/artwork",
             "library/tracks", "covers/album/correct"), calls.map { it.url.encodedPath.removePrefix("/dn/api/v3/") })
         assertTrue(calls.all { it.url.host == "music.example" && it.url.queryParameter("album_id") == null })
         session.offlineOnly = true
         assertNull(session.cover(first))
-        assertEquals(6, calls.size)
+        assertEquals(7, calls.size)
     }
 
     @Test fun warmingArtworkRetriesOnlyTheCoverAndStops() = runBlocking {

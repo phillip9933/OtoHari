@@ -126,6 +126,7 @@ class PlaybackPreferences internal constructor(
     val fades = fadeState.asStateFlow()
 
     internal fun setFades(id: String?, pair: TrackFades?) {
+        if (id != null && (owner == null || id.isBlank() || id.length > 256)) return
         val next = fadeState.value.changing(id, pair)
         fadeState.value = next
         if (id == null) {
@@ -134,7 +135,9 @@ class PlaybackPreferences internal constructor(
             val key = owner ?: return
             val songs = JSONObject()
             next.songs.forEach { (song, value) ->
-                songs.put(song, org.json.JSONArray().put(value.input).put(value.output))
+                val row = org.json.JSONArray()
+                if (value.custom) row.put(value.input).put(value.output) else row.put(-1)
+                songs.put(song, row)
             }
             prefs.edit().putString("$key.trackFades", songs.toString()).apply()
         }
@@ -242,6 +245,29 @@ class PlaybackPreferences internal constructor(
     val hasListener get() = owner != null
     private val appearance = MutableStateFlow(DeviceTheme())
     val theme = appearance.asStateFlow()
+    private val following = MutableStateFlow(false)
+    val followsTheme = following.asStateFlow()
+
+    // A profile refresh never writes the local selection, including custom drafts.
+    fun followTheme(enabled: Boolean) {
+        val key = owner ?: return
+        if (following.value == enabled) return
+        prefs.edit().putBoolean("$key.followTheme", enabled).apply()
+        following.value = enabled
+        appearance.value = resolvedTheme(key)
+    }
+
+    private fun resolvedTheme(key: String): DeviceTheme {
+        val cached = if (following.value) prefs.getString("$key.accountTheme", null) else null
+        return DeviceTheme.restore(cached ?: prefs.getString("$key.theme", null))
+    }
+
+    fun applyAccountTheme(value: DeviceTheme) {
+        val key = owner ?: return
+        if (!following.value) return
+        prefs.edit().putString("$key.accountTheme", value.key).apply()
+        appearance.value = value
+    }
     private val imported = MutableStateFlow<DeviceTheme?>(null)
     val profileTheme = imported.asStateFlow()
     private val custom = MutableStateFlow<DeviceTheme?>(null)
@@ -270,13 +296,15 @@ class PlaybackPreferences internal constructor(
     // Choosing a downloaded revision or undoing it must not replace the last local edit.
     fun selectTheme(value: DeviceTheme) {
         val key = owner ?: return
-        prefs.edit().putString("$key.theme", value.key).apply()
+        following.value = false
+        prefs.edit().putBoolean("$key.followTheme", false).putString("$key.theme", value.key).apply()
         appearance.value = value
     }
 
     fun setTheme(value: DeviceTheme) {
         val key = owner ?: return
-        val editor = prefs.edit().putString("$key.theme", value.key)
+        following.value = false
+        val editor = prefs.edit().putBoolean("$key.followTheme", false).putString("$key.theme", value.key)
         if (value.custom != null) {
             editor.putString("$key.customTheme", value.key)
             custom.value = value
@@ -396,7 +424,8 @@ class PlaybackPreferences internal constructor(
         }
         owner = key
         artScope.value = ArtworkScope.restore(prefs.getString("$key.artworkColors", null))
-        appearance.value = DeviceTheme.restore(prefs.getString("$key.theme", null))
+        following.value = prefs.getBoolean("$key.followTheme", false)
+        appearance.value = resolvedTheme(key)
         custom.value = DeviceTheme.restore(prefs.getString("$key.customTheme", null)).takeIf { it.custom != null }
         imported.value = DeviceTheme.restore(prefs.getString("$key.profileTheme", null)).takeIf { it.profile != null }
         bar.value = TimelineOptions.restore(prefs.getString("$key.timeline", null))
@@ -415,7 +444,12 @@ class PlaybackPreferences internal constructor(
         if (rules != null) fadeState.value = fadeState.value.copy(songs = buildMap {
             for (id in rules.keys()) {
                 val pair = rules.optJSONArray(id) ?: continue
-                if (pair.length() == 2) put(id, TrackFades.restore(pair.optInt(0), pair.optInt(1)))
+                if (pair.length() == 1 && pair.opt(0) == -1) put(id, TrackFades())
+                if (pair.length() != 2) continue
+                val input = pair.opt(0) as? Int ?: continue
+                val output = pair.opt(1) as? Int ?: continue
+                if (input in TrackFades.durations && output in TrackFades.durations)
+                    put(id, TrackFades(input, output, custom = true))
             }
         })
         auto.value = prefs.getBoolean("$key.autoplay", false)

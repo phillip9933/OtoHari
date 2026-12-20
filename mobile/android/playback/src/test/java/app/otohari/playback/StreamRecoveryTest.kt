@@ -1,15 +1,54 @@
 package app.otohari.playback
 
+import androidx.media3.common.DataReader
 import androidx.media3.common.PlaybackException
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.IOException
 import java.net.NoRouteToHostException
+import java.nio.channels.ClosedByInterruptException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
 
 class StreamRecoveryTest {
     private val wifi = StreamRoute(1, true)
     private val mobile = StreamRoute(1, false)
+
+    @Test fun seekInterruptReleasesTheBlockedBodyAndLeavesTheReplacementAlone() {
+        val reading = CountDownLatch(1)
+        val socket = Semaphore(0)
+        val old = InterruptibleStream { socket.release() }
+        val next = InterruptibleStream { error("Replacement must remain usable") }
+        val blocked = DataReader { _, _, _ ->
+            reading.countDown()
+            // Like a socket waiting on a stalled body, only closing the call wakes it.
+            socket.acquireUninterruptibly()
+            -1
+        }
+        val bytes = ByteArray(8)
+        val interrupted = CountDownLatch(1)
+        val loader = Thread {
+            try {
+                old.read(blocked, bytes, 0, bytes.size)
+            } catch (_: ClosedByInterruptException) {
+                interrupted.countDown()
+            }
+        }
+        loader.start()
+        try {
+            assertTrue(reading.await(3, TimeUnit.SECONDS))
+            loader.interrupt()
+            assertTrue(interrupted.await(3, TimeUnit.SECONDS))
+            assertFalse(old.isOpen)
+            assertEquals(4, next.read(DataReader { _, _, length -> length }, bytes, 2, 4))
+            assertTrue(next.isOpen)
+        } finally {
+            socket.release()
+            loader.join(3000)
+        }
+    }
 
     @Test fun removingADownloadCannotSwitchASeekToTheNetwork() {
         val saved = app.otohari.core.SavedTrack(app.otohari.core.Track("id", "Song", "", "", ""),

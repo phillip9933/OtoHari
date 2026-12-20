@@ -111,7 +111,7 @@ internal fun PhoneSearchHeader(
                 Box(Modifier.width(IntrinsicSize.Max)) { scope() }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(input, onInput, Modifier.weight(1f).semantics { contentDescription = placeholder },
+                OutlinedTextField(input, onInput, Modifier.weight(1f).ownHorizontalDrag().semantics { contentDescription = placeholder },
                     singleLine = true, shape = corners, placeholder = { Text(placeholder) },
                     colors = OutlinedTextFieldDefaults.colors(focusedContainerColor = panel, unfocusedContainerColor = panel,
                         unfocusedBorderColor = colors.outlineVariant, focusedBorderColor = lime,

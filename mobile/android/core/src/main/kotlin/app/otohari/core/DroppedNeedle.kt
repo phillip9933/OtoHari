@@ -42,14 +42,15 @@ class Approval(val code: String, val address: String, val qr: String)
 class LinkFailure(val explanation: String) : IOException(explanation)
 class SessionExpired : IOException()
 
-private val http = OkHttpClient.Builder()
+private val http = OkHttpClient.Builder().addNetworkInterceptor(app.otohari.core.ServerAddress.localRoute)
     .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
     .cookieJar(okhttp3.CookieJar.NO_COOKIES).callTimeout(15, TimeUnit.SECONDS).build()
 private val jamEvents = http.newBuilder().callTimeout(0, TimeUnit.SECONDS)
     .readTimeout(45, TimeUnit.SECONDS).build()
 private val replayHttp = http.newBuilder().callTimeout(5, TimeUnit.SECONDS).build()
 
-internal class Reply(val status: Int, val bytes: ByteArray, val type: String = "") {
+internal class Reply @JvmOverloads constructor(val status: Int, val bytes: ByteArray, val type: String = "",
+                     val skippedTracks: Int? = null) {
     fun json() = JSONObject(bytes.decodeToString())
 }
 
@@ -63,7 +64,8 @@ private suspend fun fetch(request: Request, limit: Long) = withContext(Dispatche
         if (response.code == 401 && request.header("Authorization") != null) throw SessionExpired()
         val source = response.body?.source() ?: throw IOException()
         if (source.request(limit + 1)) throw IOException("Oversized response")
-        Reply(response.code, source.readByteArray(), response.header("Content-Type").orEmpty())
+        Reply(response.code, source.readByteArray(), response.header("Content-Type").orEmpty(),
+            response.header("X-DroppedNeedle-Skipped-Tracks")?.toIntOrNull()?.takeIf { it >= 0 })
     }
 }
 
@@ -109,7 +111,8 @@ class DroppedNeedle private constructor(
     private val wait: suspend (Long) -> Unit,
     private val proxy: AccessProxy?,
     private val offlineCalls: okhttp3.Call.Factory = replayHttp,
-    private val liveEvents: Boolean = false
+    private val liveEvents: Boolean = false,
+    allowLocalHttp: Boolean = false
 ) {
     internal constructor(address: String, clientID: String, request: suspend (Request, Long) -> Reply,
                          clock: () -> Long, wait: suspend (Long) -> Unit) :
@@ -122,6 +125,15 @@ class DroppedNeedle private constructor(
     constructor(address: String, clientID: String) : this(address, clientID, ::fetch, { System.nanoTime() / 1_000_000 }, { delay(it) }, null, liveEvents = true)
 
     companion object {
+        /** Direct installation only, after explicit agreement in the connection form. */
+        fun localPhone(address: String) = localPhone(address, ::fetch)
+
+        internal fun localPhone(address: String, transport: suspend (Request, Long) -> Reply): DroppedNeedle {
+            require(!libraryOnly && ServerAddress.localHttp(address))
+            return DroppedNeedle(address, "otohari", transport, { System.nanoTime() / 1_000_000 },
+                { delay(it) }, null, liveEvents = true, allowLocalHttp = true)
+        }
+
         // The Play application turns this on once, before starting any UI, services or jobs.
         // This is process policy, never a flag read from a saved account or the server.
         @Volatile private var libraryOnly = false
@@ -141,7 +153,9 @@ class DroppedNeedle private constructor(
             require(saved.getString("client") == clientID)
             val token = saved.getString("token")
             require(token.matches(Regex("[!-~]{1,8192}")))
-            val client = DroppedNeedle(saved.getString("server"), clientID)
+            val server = saved.getString("server")
+            val client = if (clientID == "otohari" && saved.opt("localHttpAddress") == server)
+                localPhone(server) else DroppedNeedle(server, clientID)
             val configured = if (!saved.has("proxy")) client else saved.getJSONObject("proxy").let {
                 client.withProxy(it.get("id") as String, it.get("secret") as String)
             }
@@ -150,7 +164,8 @@ class DroppedNeedle private constructor(
     }
 
     private val base = address.trim().trimEnd('/').toHttpUrl().also {
-        require(it.isHttps && it.username.isEmpty() && it.password.isEmpty() && it.query == null && it.fragment == null)
+        require(it.isHttps || allowLocalHttp && clientID == "otohari" && !libraryOnly && ServerAddress.localHttp(address))
+        require(it.username.isEmpty() && it.password.isEmpty() && it.query == null && it.fragment == null)
         require(it.pathSegments.none { part -> part.any { c -> c in "/\\%" } })
     }
     val serverAddress: String get() = base.toString()
@@ -182,7 +197,7 @@ class DroppedNeedle private constructor(
         Local("DroppedNeedle", "auth/login"), Jellyfin("Jellyfin", "auth/jellyfin/login")
     }
 
-    /** Bound to the HTTPS origin and base path checked before opening the password form. */
+    /** Bound to the checked server origin and base path checked before opening the password form. */
     inner class PasswordOptions internal constructor(private val local: Boolean, private val jellyfin: Boolean) {
         val address get() = base.toString()
         val choices get() = PasswordMethod.entries.filter { if (it == PasswordMethod.Local) local else jellyfin }
@@ -226,7 +241,7 @@ class DroppedNeedle private constructor(
         val codeSupportsSso get() = oidc == true && PhoneMethod.Code in phoneMethods
         val phoneMethods get() = buildList {
             if (clientID != "otohari") return@buildList
-            if (!offersBrowser && !usesPlex) add(PhoneMethod.Code)
+            if (base.isHttps && !offersBrowser && !usesPlex) add(PhoneMethod.Code)
             if (offersBrowser && oidc == true) add(PhoneMethod.Browser)
             if (passwords != null) add(PhoneMethod.Password)
             if (plexEnabled) add(PhoneMethod.Plex)
@@ -259,7 +274,7 @@ class DroppedNeedle private constructor(
 
         suspend fun start(name: String, show: (Approval) -> Unit): Session {
             coroutineContext.ensureActive()
-            if (offersBrowser && !usesPlex) throw unsupported()
+            if (!base.isHttps || offersBrowser && !usesPlex) throw unsupported()
             if (!usesPlex) return deviceLink(name, show)
             val token = plexLogin(address, clock, wait, show) { claim ->
                 val path = if (claim == null) "auth/plex/start" else "auth/plex/poll/login"
@@ -274,6 +289,7 @@ class DroppedNeedle private constructor(
 
     /** Public capability check only. Never issue a device code or start a browser session. */
     suspend fun codeSignInCheck(): CodeSignInCheck {
+        if (!base.isHttps) throw unsupported()
         suspend fun offered(id: String): Boolean? {
             coroutineContext.ensureActive()
             val reply = providers(id)
@@ -296,6 +312,10 @@ class DroppedNeedle private constructor(
         val phone = allowBrowser && clientID == "otohari"
         val passwords = if (phone) PasswordOptions(fields.opt("local") == true, fields.opt("jellyfin") == true)
             .takeIf { it.choices.isNotEmpty() } else null
+        if (!base.isHttps) {
+            if (!phone) throw unsupported()
+            return Pairing(false, passwords = passwords)
+        }
         return when (fields.opt("device_authorization")) {
             true -> Pairing(false, passwords = passwords, plexEnabled = phone && fields.opt("plex") == true,
                 oidc = fields.opt("oidc") as? Boolean)
@@ -405,10 +425,33 @@ class DroppedNeedle private constructor(
             return if (cache) viewed(ViewedKind.Lyrics, path, refresh) { fetch() } else fetch()
         }
 
-        internal suspend fun image(path: String, cache: Boolean = true, refresh: Boolean = false): Reply {
-            val url = endpoint(path).addQueryParameter("size", "500").build()
-            val call = authenticated(url)
-            suspend fun fetch() = request(if (refresh) call.newBuilder().header("Cache-Control", "no-cache").build() else call, 2_097_152)
+        @Volatile private var useLocalAlbumArtwork = false
+
+        internal suspend fun image(path: String, cache: Boolean = true, refresh: Boolean = false, group: String? = null): Reply {
+            suspend fun readImage(route: String): Reply {
+                val call = authenticated(endpoint(route).addQueryParameter("size", "500").build())
+                return request(if (refresh) call.newBuilder().header("Cache-Control", "no-cache").build() else call, ViewedKind.Artwork.maxItem.toLong())
+            }
+            suspend fun fetch(): Reply {
+                if (!path.startsWith("covers/album/")) return readImage(path)
+                val local = "library/albums/" + identifier(path.removePrefix("covers/album/")) + "/artwork"
+                // Prefer DN 3.5's selection. Only a known route error changes
+                // the session preference, but any 404 can try the local file.
+                var routeMissing = false
+                if (!useLocalAlbumArtwork) {
+                    val reply = readImage(path)
+                    if (reply.status != 404) return reply
+                    routeMissing = reply.bytes.isNotEmpty() &&
+                        runCatching { reply.json().optJSONObject("error")?.optString("code") }.getOrNull() == "NOT_FOUND"
+                }
+                coroutineContext.ensureActive()
+                val fallback = readImage(local)
+                if (routeMissing && fallback.status == 200) useLocalAlbumArtwork = true
+                if (fallback.status != 404 || group == null || !group.matches(mbid)) return fallback
+                coroutineContext.ensureActive()
+                return readImage("covers/release-group/$group")
+            }
+            // One key for all routes, including offline lookups.
             return if (cache) viewed(ViewedKind.Artwork, path, refresh) { fetch() } else fetch()
         }
 
@@ -455,7 +498,7 @@ class DroppedNeedle private constructor(
         // This only discovers code sign-in. DN decides approval rights at review time.
         // Never send the phone token or proxy secrets to the browser or the other device.
         suspend fun deviceApprovalPage(): String? {
-            if (offlineOnly) return null
+            if (!base.isHttps || offlineOnly) return null
             for (registration in listOf("otohari-tv", "otohari")) {
                 if (offlineOnly) return null
                 val reply = providers(registration)
@@ -528,6 +571,7 @@ class DroppedNeedle private constructor(
 
         fun saveToVault(store: (ByteArray) -> Unit) {
             val data = JSONObject().put("server", base.toString()).put("client", clientID)
+                .put("localHttpAddress", if (!base.isHttps) base.toString() else null)
                 .put("device", device).put("token", token).put("proxy", proxy?.vaultRecord()).toString().toByteArray()
             try { store(data) } finally { data.fill(0) }
         }
@@ -648,6 +692,15 @@ class DroppedNeedle private constructor(
             return response.json()
         }
 
+        suspend fun exportPlaylist(pin: Pin, format: PlaylistFormat, prefix: String): PlaylistFile {
+            require(pin.kind == Kind.Playlist && pin.id.none(Char::isISOControl))
+            val url = endpoint("playlists").addPathSegment(identifier(pin.id)).addPathSegment("export")
+                .addQueryParameter("format", format.extension)
+            format.prefix(prefix).takeIf { it.isNotEmpty() }?.let { url.addQueryParameter("prefix", it) }
+            val call = authenticated(url.build()).newBuilder().header("Accept", format.mime).build()
+            return format.file(pin.title, request(call, PlaylistFile.MAX_BYTES.toLong()))
+        }
+
         internal suspend fun writePlaylist(method: String, segments: List<String>, body: JSONObject? = null): JSONObject {
             val response = mutate(method, listOf("playlists") + segments, body)
             if (response.status == 409 || response.status == 412) throw PlaylistChanged()
@@ -747,7 +800,7 @@ class DroppedNeedle private constructor(
             // The shared cover editor compares live bytes at the same URL before writing.
             val reply = if (key.startsWith("playlist:"))
                 request(authenticated(endpoint(path).build()), PlaylistArtwork.MAX_BYTES.toLong())
-            else image(path)
+            else coverImage(path, cache = true)
             return reply.bytes.takeIf { reply.status == 200 }
         }
 
@@ -961,7 +1014,7 @@ class DroppedNeedle private constructor(
                 return null
             }
             for (path in paths) {
-                val reply = songImage(path, cache)
+                val reply = coverImage(path, cache, if (path == album) track.seed?.album else null)
                 if (reply.status != 404) return reply.bytes.takeIf { reply.status == 200 }
             }
             // Some imports have a provider ID or no album at all. Resolve only
@@ -973,7 +1026,7 @@ class DroppedNeedle private constructor(
                 val local = row?.optionalID("album_id")?.let { "covers/album/$it" }
                 for (path in listOfNotNull(CollectionArt.songPath(tile), local).distinct()) {
                     if (path in paths) continue
-                    val reply = songImage(path, cache = false)
+                    val reply = coverImage(path, cache = false, group = if (path == local) row?.seed()?.album else null)
                     if (reply.status != 404) return reply
                 }
                 return Reply(404, byteArrayOf())
@@ -982,20 +1035,20 @@ class DroppedNeedle private constructor(
             return reply.bytes.takeIf { reply.status == 200 }
         }
 
-        private suspend fun songImage(path: String, cache: Boolean): Reply {
-            val result = image(path, cache)
+        private suspend fun coverImage(path: String, cache: Boolean, group: String? = null): Reply {
+            val result = image(path, cache, group = group)
             // DN returns 202 while populating an uncached cover. A warm-up
             // response is neither image data nor a reason to search the library.
             if (result.status != 202 || offlineOnly) return result
             wait(1000L)
-            return if (offlineOnly) result else image(path, cache)
+            return if (offlineOnly) result else image(path, cache, group = group)
         }
 
         suspend fun cover(albumId: String): ByteArray? = cover(albumId, cache = true)
 
-        suspend fun cover(albumId: String, cache: Boolean): ByteArray? {
+        suspend fun cover(albumId: String, cache: Boolean, group: String? = null): ByteArray? {
             if (albumId.isEmpty()) return null
-            val reply = image("covers/album/" + identifier(albumId), cache)
+            val reply = coverImage("covers/album/" + identifier(albumId), cache, group)
             return reply.bytes.takeIf { reply.status == 200 }
         }
     }

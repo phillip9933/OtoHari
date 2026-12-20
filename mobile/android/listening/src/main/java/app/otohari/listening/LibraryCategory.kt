@@ -251,7 +251,7 @@ internal fun CategoryCollection(account: DroppedNeedle.Session, pick: Pick, grid
     if (grid) {
         Box(Modifier.fillMaxWidth().padding(bottom = if (compact) 4.dp else 12.dp)) {
             Column(press) {
-                Cover(account, pin.id, Modifier.fillMaxWidth().aspectRatio(1f), artist = artist)
+                Cover(account, pin.id, Modifier.fillMaxWidth().aspectRatio(1f), artist = artist, group = pin.seed?.album)
                 Text(pin.title, Modifier.padding(start = 3.dp, top = if (compact) 0.dp else 4.dp), color = lettering,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (artist == null || pick.serverPlays != null) Text(pick.subtitle, Modifier.padding(start = 3.dp),
@@ -268,7 +268,7 @@ internal fun CategoryCollection(account: DroppedNeedle.Session, pick: Pick, grid
                     modifier = Modifier.semantics { text = AnnotatedString(pin.detail) })
             }
         } else {
-            Cover(account, pin.id, Modifier.size(if (compact) 40.dp else 48.dp), artist = artist)
+            Cover(account, pin.id, Modifier.size(if (compact) 40.dp else 48.dp), artist = artist, group = pin.seed?.album)
             MusicRow(pin.title, pick.subtitle, false, compact = compact, hold = hold, holdLabel = "Select music",
                 maxLines = categoryLabelLines(), click = open)
         }

@@ -149,7 +149,7 @@ internal fun PhoneInterfaceSettings(prefs: PlaybackPreferences) {
             Text(style.blur.toString(), color = lime)
         }
         Slider(style.blur.toFloat(), { prefs.setInterface(style.copy(blur = it.roundToInt())) },
-            Modifier.fillMaxWidth().semantics { contentDescription = strength }, valueRange = 0f..24f, steps = 23)
+            Modifier.fillMaxWidth().ownHorizontalDrag().semantics { contentDescription = strength }, valueRange = 0f..24f, steps = 23)
     }
     Column(Modifier.fillMaxWidth().phonePanel(panel, card).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {

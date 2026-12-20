@@ -136,7 +136,7 @@ internal fun ColumnScope.CatalogSearch(account: DroppedNeedle.Session, player: L
     }
     if (!SongLink.present(query)) {
         val current = result?.page
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.ownHorizontalDrag().horizontalScroll(rememberScrollState()).padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (television) {
                 Key("Top", current == null) { go(null) }
                 CatalogBucket.entries.forEach { bucket ->

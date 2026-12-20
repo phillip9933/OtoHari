@@ -361,7 +361,7 @@ final class JourneyServer {
                 }
                 json.put("tracks", tracks).put("track_count", tracks.length()).put("is_redacted", false)
                     .put("name", playlistFixture ? regularName : "Saved").put("id", "reorder").put("kind", "own")
-                    .put("is_owner", !playlistReadOnly).put("can_delete", !playlistReadOnly)
+                    .put("is_owner", !playlistReadOnly).put("can_delete", !playlistReadOnly).put("is_public", false)
                     .put("updated_at", 99).put("can_edit", !playlistReadOnly);
             }
             return new Reply(200, json.toString().getBytes(StandardCharsets.UTF_8), "application/json");
@@ -891,6 +891,12 @@ final class JourneyServer {
                     personalRefreshes++;
                     yield "{\"status\":\"started\"}";
                 }
+                case "/dn/api/v3/playlists/reorder/members" -> """
+                    {"members":[{"user_id":"m","display_name":"Min","can_edit":false}]}
+                    """;
+                case "/dn/api/v3/users/directory" -> """
+                    {"users":[{"id":"m","display_name":"Min"},{"id":"r","display_name":"River"}]}
+                    """;
                 case "/dn/api/v3/me/connections" -> """
                     {"connections":[{"service":"ListenBrainz","username":"Listener","enabled":true}]}
                     """;

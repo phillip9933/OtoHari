@@ -71,8 +71,8 @@ def inspect(original, candidate, unsigned, direct_updates=False):
         return hashes[0]
 
     manifest = ET.fromstring(subprocess.check_output([analyzer, "manifest", "print", candidate]))
-    expected_version = "2.0.0-beta.13" if direct_updates else "2.0.0-private.9"
-    expected_code = "65" if direct_updates else "64"
+    expected_version = "2.0.0-beta.14" if direct_updates else "2.0.0-private.9"
+    expected_code = "66" if direct_updates else "64"
     require(manifest.get("package") == PACKAGE and manifest.get(ANDROID + "versionCode") == expected_code
             and manifest.get(ANDROID + "versionName") == expected_version,
             f"Expected native {expected_version} with direct version code {expected_code}.")
@@ -80,7 +80,7 @@ def inspect(original, candidate, unsigned, direct_updates=False):
     require(app is not None and app.get(ANDROID + "debuggable", "false") == "false"
             and app.get(ANDROID + "allowBackup") == "false"
             and app.get(ANDROID + "usesCleartextTraffic") == "false"
-            and app.get(ANDROID + "networkSecurityConfig") is None,
+            and (direct_updates or app.get(ANDROID + "networkSecurityConfig") is None),
             "Check release flags, backup policy and network configuration.")
     for kind, name, exported, action in [
         ("activity", "MainActivity", "true", "android.intent.action.SEND"),
@@ -125,6 +125,16 @@ def inspect(original, candidate, unsigned, direct_updates=False):
                 and provider.get(ANDROID + "exported") == "false"
                 and provider.get(ANDROID + "grantUriPermissions") == "true", "Unexpected updater exposure.")
         resources = subprocess.check_output([tools / "aapt2", "dump", "resources", candidate], text=True)
+        network = re.search(r"resource (0x[0-9a-f]+) xml/direct_server_network\s+\(\) \(file\) (\S+)", resources)
+        require(network and app.get(ANDROID + "networkSecurityConfig") == "@ref/" + network[1],
+                "Missing Direct server policy.")
+        policy = ET.fromstring(subprocess.check_output([analyzer, "resources", "xml", "--file", network[2], candidate]))
+        require(policy.tag == "network-security-config" and [item.tag for item in policy] == ["base-config", "domain-config"]
+                and policy[0].get("cleartextTrafficPermitted") == "false" and len(policy[0]) == 0
+                and policy[1].get("cleartextTrafficPermitted") == "true" and len(policy[1]) == 1
+                and policy[1][0].tag == "domain" and policy[1][0].get("includeSubdomains") == "true"
+                and (policy[1][0].text or "").strip() == "local",
+                "Direct must block cleartext by default and only permit .local.")
         enabled = re.search(r"resource (0x[0-9a-f]+) bool/dn_updates_supported\s+\(\) false\s+\(v26\) true",
                             resources)
         require(enabled and provider.get(ANDROID + "enabled") == "@ref/" + enabled[1],

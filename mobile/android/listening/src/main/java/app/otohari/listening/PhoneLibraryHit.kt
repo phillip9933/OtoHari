@@ -28,7 +28,7 @@ internal fun PhoneLibraryHit(account: DroppedNeedle.Session, home: HomeModel, pi
         Column(Modifier.fillMaxWidth().combinedClickable(role = Role.Button, onClick = open,
             onLongClickLabel = "Select music", onLongClick = hold).padding(bottom = if (compact) 4.dp else 12.dp)) {
             Box {
-                Cover(account, pin.id, Modifier.fillMaxWidth().aspectRatio(1f), artist = pin.takeIf { artist })
+                Cover(account, pin.id, Modifier.fillMaxWidth().aspectRatio(1f), artist = pin.takeIf { artist }, group = pin.seed?.album)
                 PinButton(pin, home) { label, click ->
                     Box(Modifier.align(Alignment.TopEnd)) {
                         AlbumIcon(label + " " + pin.title, R.drawable.oh_pin, active = pin in home.layout, click = click)
@@ -49,7 +49,7 @@ internal fun PhoneLibraryHit(account: DroppedNeedle.Session, home: HomeModel, pi
             onLongClickLabel = "Select music", onLongClick = hold).padding(vertical = if (compact) 2.dp else 4.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box {
-                Cover(account, pin.id, Modifier.size(if (compact) 40.dp else 48.dp), artist = pin.takeIf { artist })
+                Cover(account, pin.id, Modifier.size(if (compact) 40.dp else 48.dp), artist = pin.takeIf { artist }, group = pin.seed?.album)
                 if (!artist) Icon(painterResource(R.drawable.oh_library_big), "In library",
                     Modifier.align(Alignment.TopEnd).padding(3.dp).background(panel, CircleShape).padding(4.dp).size(14.dp), tint = lime)
             }

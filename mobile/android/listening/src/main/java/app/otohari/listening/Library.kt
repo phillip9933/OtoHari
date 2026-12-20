@@ -509,6 +509,21 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
     // Only an explicit refresh of the current board can reuse its rows. Navigation,
     // account changes and history removal start a different load.
     var boardRefresh by remember(account, retry) { mutableIntStateOf(0) }
+    if (!television) {
+        val follow by library.preferences.followsTheme.collectAsState()
+        val offlineMode by library.preferences.offlineOnly.collectAsState()
+        val dark = androidx.compose.foundation.isSystemInDarkTheme()
+        LaunchedEffect(account, foreground, follow, offlineMode, boardRefresh, dark) {
+            if (!foreground || !follow || offlineMode || account.offlineOnly) return@LaunchedEffect
+            try {
+                val theme = account.profileTheme(dark) ?: return@LaunchedEffect
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                library.preferences.applyAccountTheme(theme)
+            } catch (e: CancellationException) { throw e }
+            catch (_: SessionExpired) { signOut() }
+            catch (_: Exception) { /* Keep the last usable theme through outages. */ }
+        }
+    }
     var refreshing by remember(account, retry) { mutableStateOf(false) }
     var refreshNotice by remember(account, retry) { mutableStateOf<String?>(null) }
     val recorded by library.historyRevision.collectAsState()
@@ -1418,6 +1433,14 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                         }
                     }
                     coverAction(detail)
+                    if (document?.canShare == true) MenuAction(false, R.drawable.oh_users_round, LocalLanguage.current.active[InterfaceLabel.SharePlaylist]) {
+                        batch = null; tool = PlaylistTool.Sharing(detail, leave = false)
+                    }
+                    if (detail.kind == Kind.Playlist && !account.offlineOnly && store?.online != false) {
+                        MenuAction(false, R.drawable.oh_download, LocalLanguage.current.active[InterfaceLabel.ExportPlaylist]) {
+                            batch = null; tool = PlaylistTool.Export(detail)
+                        }
+                    }
                     WebDetail(account.webPage(detail), "Open playlist in web app") { batch = null }
                     detail.libraryRadio?.let { station ->
                         MenuAction(false, R.drawable.oh_radio, "Playlist radio") { batch = null; go(tab, station) }
@@ -1437,6 +1460,12 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                     if (source.isSmartPlaylist) SmartDeleteAction(detail, account, home, library, signOut) {
                         batch = null
                         smartDeletion = it
+                    }
+                    if (document?.canLeave == true) {
+                        HorizontalDivider()
+                        MenuAction(false, R.drawable.oh_log_out, LocalLanguage.current.active[InterfaceLabel.LeavePlaylist]) {
+                            batch = null; tool = PlaylistTool.Sharing(detail, leave = true)
+                        }
                     }
                     if (document?.canDelete == true) {
                         HorizontalDivider()
@@ -1699,7 +1728,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                 if (!phonePlayer) layoutAction()
             }
             if (!phonePlayer || !active) SignalPath(account, library, track, active, phoneMenu = !television)
-            if (phonePlayer) FadeControls(library, track.id)
+            if (phonePlayer) SongFadeControls(library, track.id, television)
         }
         val radio: @Composable () -> Unit = {
             if (!account.offlineOnly) track.pin().libraryRadio?.let { station -> MenuAction(television, R.drawable.oh_radio, "Track radio") { go(tab, station); actions = null } }
@@ -1727,7 +1756,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
             PinButton(track.pin(), home, " song") { label, click -> MenuAction(television, R.drawable.oh_pin, label, click = click) }
             if (phonePlayer) track.albumPin?.let { album ->
                 PinButton(album, home, " album") { label, click -> MenuAction(false, R.drawable.oh_pin, label, click = click) }
-            } else FadeControls(library, track.id)
+            } else SongFadeControls(library, track.id, television)
             Feedback(account, track, store, ::feedbackChanged)
         }
         if (phonePlayer) {
@@ -1753,7 +1782,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                 soundActions()
                 similar()
                 playbackActions()
-                FadeControls(library, track.id)
+                SongFadeControls(library, track.id, television)
             })
         } else AlertDialog(onDismissRequest = close, title = { Text(track.title, maxLines = 2) },
             text = {
@@ -2168,7 +2197,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                 }
             } else if (!categoryHeader) {
                 val selectedTab = remember { BringIntoViewRequester() }
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.ownHorizontalDrag().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     val sections = if (store == null) emptyList() else listOf(Destination.Downloads)
                     val online = if (account.offlineOnly) emptyList() else Destination.library
                     for (section in sections + online) {
@@ -2287,7 +2316,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                 }
             }
             source.account?.let { active ->
-                Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
+                Row(Modifier.ownHorizontalDrag().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(active.matchLabel, color = muted)
                     active.rules.forEachIndexed { index, rule ->
@@ -2298,7 +2327,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                     }
                 }
             }
-            if (tab == Destination.Artists && (!categoryMode && !phoneSearch || categoryFilters)) LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (tab == Destination.Artists && (!categoryMode && !phoneSearch || categoryFilters)) LazyRow(Modifier.ownHorizontalDrag(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 itemsIndexed(ArtistScope.entries) { _, option ->
                     Key(option.title, source.artistScope == option) { submitSearch(option) }
                 }
@@ -2380,8 +2409,11 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                 BackHandler { playlistEdits.editing = false }
                 PlaylistEditBar(moves != null) { playlistEdits.editing = false }
             }
+            val alphabet = categoryMode && !refreshing && ready &&
+                AlphabetJump.enabled(source.librarySort, picks.size + tracks.size)
             BrowseViewport(!television && (source.isHome || discover), refreshing || loadingShelves, ::refreshBoard) {
-            LazyColumn(Modifier.fillMaxSize().then(moves?.surface() ?: swipe), state = scroll,
+            LazyColumn(Modifier.fillMaxSize().padding(end = if (alphabet) 32.dp else 0.dp)
+                .then(moves?.surface() ?: swipe), state = scroll,
                 contentPadding = PaddingValues(bottom = LocalDockInset.current)) {
                 if (editingList != null) {
                     item { PhonePlaylistTitle(account, home, editingList.pin) }
@@ -3280,6 +3312,11 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                         requestSong = { song -> inlineCatalogSongRequest = song },
                         addRecording = { song -> tool = PlaylistTool.Recording(song) },
                     )
+                }
+            }
+            if (alphabet && inline?.rows == null) key(source, retry) {
+                AlphabetRail(source.librarySort, picks, tracks, categoryColumns, scroll, page.next, loadingMore, failed) {
+                    loadingMore = true
                 }
             }
             }

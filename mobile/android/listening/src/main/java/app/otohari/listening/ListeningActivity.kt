@@ -243,8 +243,10 @@ abstract class ListeningActivity(private val television: Boolean) : ComponentAct
                                 val old = remember { EarlierPhoneLogin(applicationContext) }
                                 EarlierSignInForm(foreground, old::read, old::offlineOnly,
                                     { it.confirm(name, old::read) }, ::pair, { upgrade = false })
-                            } else PairDevice(name, television, clientID, ::authorizeBrowser,
-                                pendingPages = pendingPages, retrySignOut = { retry++ }, foreground = foreground, linked = ::pair)
+                            } else CompositionLocalProvider(LocalLanguage provides rememberLanguage()) {
+                                PairDevice(name, television, clientID, ::authorizeBrowser,
+                                    pendingPages = pendingPages, retrySignOut = { retry++ }, foreground = foreground, linked = ::pair)
+                            }
                         } else {
                             val library = requireNotNull(current)
                             DisposableEffect(library) {

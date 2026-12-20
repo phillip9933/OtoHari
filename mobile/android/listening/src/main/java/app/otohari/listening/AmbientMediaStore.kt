@@ -113,7 +113,7 @@ internal class AmbientMediaStore internal constructor(
                     }
                     302, 303, 307, 308 -> {
                         val location = conn.getHeaderField("Location")
-                            ?.takeIf(AmbientScene::isAllowedRedirect)
+                            ?.takeIf(scene::isAllowedRedirect)
                             ?: throw IOException("Disallowed redirect")
                         location
                     }

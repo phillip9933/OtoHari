@@ -94,7 +94,7 @@ internal fun GridPlayer(grid: PlayerGrid, account: DroppedNeedle.Session, librar
                 else Modifier
                 Box(Modifier.fillMaxSize().padding(tile.padding.dp).then(surface), contentAlignment = Alignment.Center) {
                     when (tile.field) {
-                        PlayerField.Fireplace -> Fireplace(tile, active, if (active) fireplaceVolume(tile, library) else 0f)
+                        PlayerField.Fireplace -> Fireplace(tile, active, if (active) fireplaceVolume(tile, library) else 0f, immersive = immersive)
                         PlayerField.Clock -> PlayerClock(tile, active)
                         PlayerField.Artwork -> CompositionLocalProvider(LocalDeckTarget provides target.takeIf { grid.needsToggle && deck }) {
                             ArtworkOrLyrics(lyricPanel, Modifier.fillMaxSize(), account, library, track, lyrics) {

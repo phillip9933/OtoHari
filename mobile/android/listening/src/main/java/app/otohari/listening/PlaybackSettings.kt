@@ -91,13 +91,23 @@ internal fun PlaybackSettings(session: DroppedNeedle.Session, library: LibraryPl
     BackHandler(detail != null || query.isNotEmpty()) {
         if (detail != null) selection = null else clearSearch()
     }
-    if (!television) PhoneEdgeBack(detail ?: query, when {
-        detail != null -> SwipeTarget.Settings(query, directoryScroll.value)
-        query.isNotEmpty() -> SwipeTarget.Settings()
-        else -> SwipeTarget.Browse
-    })
+    if (!television) {
+        // The whole page returns one level. A child scroll, slider or text
+        // selection can consume the gesture before the route receives it.
+        val destination = when {
+            detail != null -> SwipeTarget.Settings(query, directoryScroll.value)
+            query.isNotEmpty() -> SwipeTarget.Settings()
+            else -> SwipeTarget.Browse
+        }
+        SettingsGesture(open = false, enabled = true, preview = destination) {
+            when {
+                detail != null -> selection = null
+                query.isNotEmpty() -> clearSearch()
+                else -> back()
+            }
+        }
+    }
     if (!television && detail == null) {
-        SettingsGesture(open = false, enabled = query.isEmpty(), perform = back)
         val pinned = PhoneTab.Settings.key in LocalInterface.current.tabs
         Column(Modifier.fillMaxSize()) {
             BrowseDock(pinned && LocalInterface.current.floating, controls = {
@@ -423,7 +433,7 @@ private fun MediaLimit(session: DroppedNeedle.Session, cache: ViewedMedia, kind:
 
 @Composable
 private fun <T> Choices(options: List<T>, value: T, label: (T) -> String, apply: (T) -> Unit) {
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    Row(Modifier.ownHorizontalDrag().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         for (option in options) Key(label(option), option == value) { apply(option) }
     }
 }
@@ -498,7 +508,7 @@ private fun SleepControls(library: LibraryPlayer, television: Boolean, applied: 
     if (!television) Slider(
         value = count.toFloat(), onValueChange = { draft = draft.selecting(it.roundToInt()) },
         valueRange = 1f..draft.limit.toFloat(),
-        modifier = Modifier.semantics { contentDescription = if (minutes) "Minutes" else "Tracks before sleep" }
+        modifier = Modifier.ownHorizontalDrag().semantics { contentDescription = if (minutes) "Minutes" else "Tracks before sleep" }
     )
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         Key("−") { draft = draft.selecting(count - 1) }
@@ -512,21 +522,62 @@ private fun SleepControls(library: LibraryPlayer, television: Boolean, applied: 
 }
 
 @Composable
-internal fun FadeControls(library: LibraryPlayer, id: String? = null, standalone: Boolean = false) {
+internal fun SongFadeControls(library: LibraryPlayer, id: String, television: Boolean) {
+    if (!library.preferences.hasListener || id.isBlank() || id.length > 256) return
+    val language = LocalLanguage.current.active
+    val profile by library.preferences.fades.collectAsState()
+    val mode = SongTransition.mode(profile.songs[id])
+    val pair = profile.resolve(id)
+    val title = language[InterfaceLabel.SongFades]
+    fun name(value: SongTransition) = language[when (value) {
+        SongTransition.Inherit -> InterfaceLabel.UsePlaybackSettings
+        SongTransition.Off -> InterfaceLabel.NoFades
+        SongTransition.Custom -> InterfaceLabel.ChooseFadeTimes
+    }]
+    if (television) {
+        var expanded by remember(id) { mutableStateOf(false) }
+        Key("$title · ${name(mode)}", expanded) { expanded = !expanded }
+        if (!expanded) return
+    }
+    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!television) Text(title, color = lettering)
+        SettingChoice(television, title, SongTransition.entries, mode, ::name) {
+            if (it != mode) library.setFades(id, it.rule(pair))
+        }
+        if (mode != SongTransition.Inherit) Text(language[InterfaceLabel.SongFadeHint], color = muted)
+        if (mode == SongTransition.Custom) {
+            val input = language[InterfaceLabel.FadeIn]
+            val output = language[InterfaceLabel.FadeOut]
+            Text(input)
+            SettingChoice(television, input, TrackFades.durations, pair.input, language::fadeDuration) {
+                library.setFades(id, pair.copy(input = it))
+            }
+            Text(output)
+            SettingChoice(television, output, TrackFades.durations, pair.output, language::fadeDuration) {
+                library.setFades(id, pair.copy(output = it))
+            }
+        }
+    }
+}
+
+private fun AppLanguage.fadeDuration(ms: Int) = when (ms) {
+    0 -> this[InterfaceLabel.MotionOff]
+    500 -> "0.5 s"
+    else -> "${ms / 1000} s"
+}
+
+@Composable
+internal fun FadeControls(library: LibraryPlayer, standalone: Boolean) {
+    val language = LocalLanguage.current.active
     val profile by library.preferences.fades.collectAsState()
     val smart by library.preferences.smartFade.collectAsState()
-    val custom = id != null && id in profile.songs
-    val pair = if (id == null) profile.defaults else profile.resolve(id)
-    var expanded by remember(id) { mutableStateOf(false) }
-    fun duration(ms: Int) = when (ms) {
-        0 -> "Off"
-        500 -> "0.5 s"
-        else -> "${ms / 1000} s"
-    }
-    val title = if (id == null) LocalLanguage.current.active[InterfaceLabel.Fades] else "Song fades"
-    val summary = if (id == null && smart > 0) "Smart · " + duration(smart) else if (id != null && !custom) "Default" else if (!pair.enabled) "Off"
+    val pair = profile.defaults
+    var expanded by remember { mutableStateOf(false) }
+    fun duration(ms: Int) = language.fadeDuration(ms)
+    val title = language[InterfaceLabel.Fades]
+    val summary = if (smart > 0) "Smart · " + duration(smart) else if (!pair.enabled) duration(0)
         else "${duration(pair.input)} in · ${duration(pair.output)} out"
-    if (standalone && id == null) {
+    if (standalone) {
         PhoneSettingTitle(title)
         val shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
         Column(Modifier.fillMaxWidth().phonePanel(panel, shape).padding(16.dp),
@@ -546,34 +597,24 @@ internal fun FadeControls(library: LibraryPlayer, id: String? = null, standalone
             androidx.compose.material3.HorizontalDivider(color = muted.copy(alpha = .4f))
             Text(if (smart > 0) "Fallback fades" else "Manual fades", color = lime)
             Text("Fade in raises the volume at the start of a song. Fade out lowers it at the end.", color = muted)
-            Text("Fade in")
-            PhoneChoice("Fade in", TrackFades.durations, pair.input, ::duration) { library.setFades(null, pair.copy(input = it)) }
-            Text("Fade out")
-            PhoneChoice("Fade out", TrackFades.durations, pair.output, ::duration) { library.setFades(null, pair.copy(output = it)) }
+            Text(language[InterfaceLabel.FadeIn])
+            PhoneChoice(language[InterfaceLabel.FadeIn], TrackFades.durations, pair.input, ::duration) { library.setFades(null, TrackFades(it, pair.output)) }
+            Text(language[InterfaceLabel.FadeOut])
+            PhoneChoice(language[InterfaceLabel.FadeOut], TrackFades.durations, pair.output, ::duration) { library.setFades(null, TrackFades(pair.input, it)) }
         }
         return
     }
-    if (standalone) Heading(title)
-    else {
-        Key(if (expanded) "Close fades" else "$title · $summary", expanded) { expanded = !expanded }
-        if (!expanded) return
-    }
-    if (id != null) {
-        Choices(listOf(false, true), custom, { if (it) "This song" else "Use default" }) {
-            library.setFades(id, if (it) pair else null)
-        }
-        if (!custom) return
-    } else {
-        Text("Smart Fade · maximum overlap")
-        Choices(listOf(0, 2000, 4000, 6000, 8000, 10000, 12000), smart, ::duration, library::setSmartFade)
-        Text("Smart fades overlap quiet endings and intros up to your chosen limit. Albums played in order and individual song fades take priority.", color = muted)
-        if (smart > 0) Text("Streaming can use extra data to check each transition. Other tracks use the fades below.", color = muted)
-    }
+    Key(if (expanded) "Close fades" else "$title · $summary", expanded) { expanded = !expanded }
+    if (!expanded) return
+    Text("Smart Fade · maximum overlap")
+    Choices(listOf(0, 2000, 4000, 6000, 8000, 10000, 12000), smart, ::duration, library::setSmartFade)
+    Text("Smart fades overlap quiet endings and intros up to your chosen limit. Albums played in order and individual song fades take priority.", color = muted)
+    if (smart > 0) Text("Streaming can use extra data to check each transition. Other tracks use the fades below.", color = muted)
     Text("Fade in raises the volume at the start of a song. Fade out lowers it at the end.", color = muted)
-    Text("Fade in")
-    Choices(TrackFades.durations, pair.input, ::duration) { library.setFades(id, pair.copy(input = it)) }
-    Text("Fade out")
-    Choices(TrackFades.durations, pair.output, ::duration) { library.setFades(id, pair.copy(output = it)) }
+    Text(language[InterfaceLabel.FadeIn])
+    Choices(TrackFades.durations, pair.input, ::duration) { library.setFades(null, TrackFades(it, pair.output)) }
+    Text(language[InterfaceLabel.FadeOut])
+    Choices(TrackFades.durations, pair.output, ::duration) { library.setFades(null, TrackFades(pair.input, it)) }
 }
 
 @Composable

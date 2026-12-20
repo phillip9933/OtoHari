@@ -6,6 +6,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.focus.FocusRequester
@@ -50,6 +54,11 @@ private fun PairAction(label: String, television: Boolean, primary: Boolean = fa
     }
 }
 
+internal fun directOptions(television: Boolean, allowed: Boolean, updates: PhoneUpdateSettings?) =
+    updates?.takeIf { !television && allowed }
+
+private fun addressField(value: String) = TextFieldValue(value, selection = TextRange(value.length))
+
 private enum class CredentialForm { Password, Token }
 
 private enum class PairStep { Idle, Checking, ConfirmMethod, Browser, Waiting }
@@ -61,11 +70,26 @@ internal fun PairDevice(name: String, television: Boolean, clientID: String,
                         pendingPages: List<String> = emptyList(),
                         retrySignOut: () -> Unit = {},
                         foreground: Boolean = true,
+                        updateHost: PhoneUpdateSettings? = androidx.activity.compose.LocalActivity.current as? PhoneUpdateSettings,
                         linked: (DroppedNeedle.Session) -> Unit) {
-    var server by remember { mutableStateOf(if (television) "https://" else "") }
+    val language = LocalLanguage.current.active
+    val updates = directOptions(television, serverRequestsAllowed, updateHost)
+    var updating by remember(updates) { mutableStateOf(false) }
+    var field by remember { mutableStateOf(addressField(ServerAddress.DEFAULT)) }
+    val server = field.text
+    var allowHttp by remember(updates) { mutableStateOf(false) }
+    val http = server.startsWith("http://", ignoreCase = true)
     var proxy by remember(server, clientID) { mutableStateOf<DroppedNeedle?>(null) }
     var editProxy by remember { mutableStateOf(false) }
-    val base = remember(server, clientID) { runCatching { clientFor(server, clientID) }.getOrNull() }
+    val base = remember(server, clientID, allowHttp) {
+        runCatching {
+            when {
+                allowHttp -> DroppedNeedle.localPhone(server)
+                http -> null
+                else -> clientFor(ServerAddress.resolved(server), clientID)
+            }
+        }.getOrNull()
+    }
     val client = proxy ?: base
     if (editProxy && base != null) {
         ProxySignIn(base, proxy != null, { proxy = it; editProxy = false }, { editProxy = false })
@@ -92,6 +116,10 @@ internal fun PairDevice(name: String, television: Boolean, clientID: String,
         method = null
     }
     var retry by remember { mutableStateOf(false) }
+    if (updating && updates != null) {
+        updates.UpdatePage { updating = false }
+        return
+    }
     var showCheck by remember(server) { mutableStateOf(false) }
     if (showCheck && client != null) {
         CheckCodeSignIn(client, television) {
@@ -153,14 +181,14 @@ internal fun PairDevice(name: String, television: Boolean, clientID: String,
             },
             confirmButton = { PrimaryButton(onClick = {
                 if (foreground && offer === phoneOffer && offer.code.isActive) {
-                    server = offer.address
+                    field = addressField(offer.address)
                     proxy = null
                     error = ""
                     retry = true
                     step = PairStep.Checking
                 }
-            }) { Text("Continue") } },
-            dismissButton = { TextButton(onClick = stop) { Text("Cancel") } })
+            }) { Text(language[InterfaceLabel.ServerContinue]) } },
+            dismissButton = { TextButton(onClick = stop) { Text(language[InterfaceLabel.Cancel]) } })
     }
     BackHandler(step != PairStep.Idle) { cancel() }
     LaunchedEffect(step) {
@@ -205,7 +233,11 @@ internal fun PairDevice(name: String, television: Boolean, clientID: String,
     val addressFocus = remember { FocusRequester() }
     fun withServer(action: () -> Unit) {
         if (base == null) {
-            error = "Enter your DN HTTPS address."
+            error = when {
+                allowHttp -> language[InterfaceLabel.HttpLocal]
+                http && updates != null -> language[InterfaceLabel.HttpConsent]
+                else -> language[InterfaceLabel.HttpsRequired]
+            }
             addressFocus.requestFocus()
             return
         }
@@ -233,49 +265,71 @@ internal fun PairDevice(name: String, television: Boolean, clientID: String,
             } else {
                 Icon(painterResource(R.drawable.oh_symbol), "OtoHari", Modifier.size(54.dp, 34.dp), tint = lime)
                 if (step == PairStep.Idle) {
-                    Text("Connect your server", Modifier.padding(top = 54.dp), color = lime,
+                    Text(language[InterfaceLabel.ConnectServer], Modifier.padding(top = 54.dp), color = lime,
                         style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-                    Text("OtoHari is an unofficial music player for DroppedNeedle.", color = muted)
+                    Text(language[InterfaceLabel.ConnectInfo], color = muted)
                 }
             }
             if (step == PairStep.Idle) {
-                OutlinedTextField(server, { server = it; error = "" }, singleLine = true,
+                OutlinedTextField(field, { input ->
+                    val value = ServerAddress.edited(input.text)
+                    field = if (value == input.text) input else addressField(value)
+                    if (value != server) {
+                        if (!value.startsWith("http://", ignoreCase = true)) allowHttp = false
+                        error = ""
+                    }
+                }, singleLine = true,
                     placeholder = { if (!television) Text("https://music.example.com") },
-                    label = { Text("Server address") }, modifier = Modifier.fillMaxWidth().focusRequester(addressFocus),
+                    label = { Text(language[InterfaceLabel.ServerAddress]) }, modifier = Modifier.fillMaxWidth().focusRequester(addressFocus),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
                     keyboardActions = if (television) KeyboardActions(onDone = { proceedFocus.requestFocus() })
                         else KeyboardActions(onDone = { withServer { step = PairStep.Checking } }))
+                if (updates != null) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(allowHttp, role = Role.Switch) {
+                        field = addressField(ServerAddress.switching(server, it))
+                        allowHttp = it
+                        proxy = null
+                        error = ""
+                    }, verticalAlignment = Alignment.CenterVertically) {
+                        Text(language[InterfaceLabel.AllowHttp], Modifier.weight(1f), color = lettering)
+                        ListeningSwitch(allowHttp, null)
+                    }
+                    if (allowHttp) Text(language[InterfaceLabel.HttpWarning], color = warning)
+                    else if (http && error.isEmpty()) Text(language[InterfaceLabel.HttpPrompt], color = warning)
+                }
                 if (error.isNotEmpty()) Text(error, color = warning)
                 if (television) Text("This TV stays signed in until you sign out.", color = muted)
                 Box(Modifier.focusRequester(proceedFocus)) {
-                    PairAction("Continue", television, primary = true) {
+                    PairAction(language[InterfaceLabel.ServerContinue], television, primary = true) {
                         withServer { retry = true; step = PairStep.Checking }
                     }
                 }
-                if (!television) ScanQrButton("Scan server QR code") { text ->
+                if (!television) ScanQrButton(language[InterfaceLabel.ScanServer]) { text ->
                     val address = ServerQr.address(text)
                     if (address == null) error = "Scan the HTTPS server address. Approve a TV from Devices or your phone’s camera."
                     else {
-                        server = address
+                        allowHttp = false
+                        field = addressField(address)
                         proxy = null
                         advanced = false
                         error = ""
                     }
                 }
                 if (television || client != null) {
-                    val label = if (advanced) "Hide advanced settings" else if (proxy != null) "Advanced settings · Proxy on" else "Advanced settings"
+                    val label = if (advanced) language[InterfaceLabel.HideAdvanced] else if (proxy != null) language[InterfaceLabel.AdvancedProxy] else language[InterfaceLabel.AdvancedSettings]
                     if (television) Key(label) { advanced = !advanced }
                     else TextButton(onClick = { advanced = !advanced }) { Text(label) }
                     if (advanced) {
-                        PairAction(if (proxy == null) "Proxy authentication" else "Proxy authentication · On", television) {
+                        if (!allowHttp) PairAction(if (proxy == null) language[InterfaceLabel.ProxyAuth] else language[InterfaceLabel.ProxyOn], television) {
                             withServer { editProxy = true }
                         }
-                        if (client != null) PairAction("Check code sign-in", television) { showCheck = true }
+                        if (!allowHttp && client != null) PairAction(language[InterfaceLabel.CheckCodeSignIn], television) { showCheck = true }
                         if (!television && error.isNotEmpty()) {
-                            PairAction("Use a device token", false) { withServer { credentials = CredentialForm.Token } }
+                            PairAction(language[InterfaceLabel.UseDeviceToken], false) { withServer { credentials = CredentialForm.Token } }
                         }
                     }
                 }
+                if (updates != null) TextButton(onClick = { updating = true }) { Text(language[InterfaceLabel.AppUpdates]) }
                 if (!television) PlayPrivacyLinks()
                 if (pendingPages.isNotEmpty()) {
                     Text("Signed out here. OtoHari will retry server sign-out while the app is open.", color = muted)
@@ -296,27 +350,28 @@ internal fun PairDevice(name: String, television: Boolean, clientID: String,
                 val link = approval
                 if (step == PairStep.ConfirmMethod) {
                     val choice = checkNotNull(method)
-                    Text(if (television) "Sign in with Plex" else "Sign in to DroppedNeedle", fontSize = 22.sp)
+                    Text(if (television) "Sign in with Plex" else language[InterfaceLabel.SignInDN], fontSize = 22.sp)
                     Text(choice.address, color = lime)
+                    if (allowHttp) Text(language[InterfaceLabel.HttpWarning], color = warning)
                     if (television) {
                         Text("Only approve sign-in if you recognize this server.", color = muted)
                         Box(Modifier.focusRequester(actionFocus)) {
-                            Key("Continue with Plex") { step = PairStep.Waiting }
+                            Key(language[InterfaceLabel.ContinuePlex]) { step = PairStep.Waiting }
                         }
                     } else {
                         val options = choice.phoneMethods
                         for ((index, option) in options.withIndex()) {
                             if (index > 0 && !more) break
                             val label = when (option) {
-                                PhoneMethod.Code -> "Sign in with a code"
-                                PhoneMethod.Browser -> "Continue in browser"
-                                PhoneMethod.Plex -> "Continue with Plex"
+                                PhoneMethod.Code -> language[InterfaceLabel.CodeSignIn]
+                                PhoneMethod.Browser -> language[InterfaceLabel.ContinueBrowser]
+                                PhoneMethod.Plex -> language[InterfaceLabel.ContinuePlex]
                                 PhoneMethod.Password -> if (choice.passwords?.choices == listOf(DroppedNeedle.PasswordMethod.Jellyfin))
-                                    "Sign in with Jellyfin" else "Use a password"
+                                    language[InterfaceLabel.JellyfinSignIn] else language[InterfaceLabel.UsePassword]
                             }
                             if (option == PhoneMethod.Code) {
-                                Text(if (choice.codeSupportsSso) "You can use SSO in your browser, then approve this device."
-                                    else "Sign in through your browser and approve this device.", color = muted)
+                                Text(if (choice.codeSupportsSso) language[InterfaceLabel.BrowserSso]
+                                    else language[InterfaceLabel.BrowserHint], color = muted)
                             }
                             PairAction(label, false, primary = index == 0) {
                                 when (option) {
@@ -327,35 +382,35 @@ internal fun PairDevice(name: String, television: Boolean, clientID: String,
                                 }
                             }
                             if (index == 0) TextButton(onClick = { more = !more }) {
-                                Text(if (more) "Hide other sign-in methods" else "Other sign-in methods")
+                                Text(if (more) language[InterfaceLabel.HideOtherSignIn] else language[InterfaceLabel.OtherSignIn])
                             }
                         }
-                        if (options.isEmpty()) Text("No sign-in methods are enabled. You can still use a device token.", color = muted)
-                        if (more || options.isEmpty()) PairAction("Use a device token", false) { credentials = CredentialForm.Token }
+                        if (options.isEmpty()) Text(language[InterfaceLabel.NoSignInMethods], color = muted)
+                        if (more || options.isEmpty()) PairAction(language[InterfaceLabel.UseDeviceToken], false) { credentials = CredentialForm.Token }
                     }
                 } else if (step == PairStep.Browser) {
-                    Text("Waiting for browser sign-in…", color = lime)
-                } else if (link == null) Text("Contacting your server…", color = muted)
+                    Text(language[InterfaceLabel.WaitingBrowser], color = lime)
+                } else if (link == null) Text(language[InterfaceLabel.ContactingServer], color = muted)
                 else if (method?.usesPlex == true) {
                     Text(if (television) "Scan with your phone to approve DroppedNeedle at app.plex.tv."
-                        else "Approve DroppedNeedle at app.plex.tv, then return here.")
+                        else language[InterfaceLabel.PlexApproval])
                     Text(link.address, color = muted)
-                    Text("Waiting for Plex approval…", color = lime)
+                    Text(language[InterfaceLabel.WaitingPlex], color = lime)
                 } else {
-                    Text(if (television) "On your phone, open OtoHari → Settings → Devices & services → Scan TV QR code. Or enter the code at" else "Confirm the code in your browser",
+                    Text(if (television) "On your phone, open OtoHari → Settings → Devices & services → Scan TV QR code. Or enter the code at" else language[InterfaceLabel.ConfirmBrowser],
                         color = muted)
                     Text(link.address, color = muted)
                     Text(link.code, color = lime, fontSize = 38.sp, fontWeight = FontWeight.Bold)
                 }
-                if (!television && link != null) Key("Open browser") {
+                if (!television && link != null) Key(language[InterfaceLabel.OpenBrowser]) {
                     try { context.startActivity(Intent(Intent.ACTION_VIEW, link.qr.toUri())) }
                     catch (_: android.content.ActivityNotFoundException) { error = "Couldn’t open a browser on this device." }
                 }
                 if (error.isNotEmpty()) Text(error, color = muted)
                 Box(if (step == PairStep.ConfirmMethod) Modifier else Modifier.focusRequester(actionFocus)) {
                     if (!television && step == PairStep.ConfirmMethod) {
-                        TextButton(onClick = { cancel() }) { Text("Change server") }
-                    } else Key("Cancel") { error = ""; cancel() }
+                        TextButton(onClick = { cancel() }) { Text(language[InterfaceLabel.ChangeServer]) }
+                    } else Key(language[InterfaceLabel.Cancel]) { error = ""; cancel() }
                 }
             }
         }
@@ -383,6 +438,7 @@ internal fun PairDevice(name: String, television: Boolean, clientID: String,
 
 @Composable
 private fun CheckCodeSignIn(client: DroppedNeedle, television: Boolean, close: () -> Unit) {
+    val language = LocalLanguage.current.active
     var attempt by remember { mutableIntStateOf(0) }
     var result by remember(attempt) { mutableStateOf<CodeSignInCheck?>(null) }
     var problem by remember(attempt) { mutableStateOf<String?>(null) }
@@ -395,21 +451,21 @@ private fun CheckCodeSignIn(client: DroppedNeedle, television: Boolean, close: (
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            problem = (e as? LinkFailure)?.explanation ?: "Couldn’t check sign-in options. Check the server address and connection."
+            problem = (e as? LinkFailure)?.explanation ?: language[InterfaceLabel.CheckMethodsFailed]
         }
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text("Code sign-in", color = lime, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        Text(language[InterfaceLabel.CodeStatus], color = lime, fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Text(client.serverAddress, color = muted)
         result?.let {
             Text(it.phoneStatus, color = lettering)
             Text(it.tvStatus, color = lettering)
             Text(it.guidance(television), color = muted)
-        } ?: Text(problem ?: "Checking sign-in options…", color = muted)
+        } ?: Text(problem ?: language[InterfaceLabel.CheckingMethods], color = muted)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.focusRequester(back)) { Key("Back", click = close) }
-            if (result != null || problem != null) Key("Check again") {
+            Box(Modifier.focusRequester(back)) { Key(language[InterfaceLabel.Back], click = close) }
+            if (result != null || problem != null) Key(language[InterfaceLabel.CheckAgain]) {
                 if (television) back.requestFocus()
                 attempt++
             }

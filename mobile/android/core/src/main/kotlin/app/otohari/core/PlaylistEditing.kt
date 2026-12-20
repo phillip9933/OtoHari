@@ -18,7 +18,7 @@ data class PlaylistEntry(val id: String, val title: String, val artist: String, 
 @ConsistentCopyVisibility
 data class PlaylistDocument internal constructor(
     val pin: Pin, val entries: List<PlaylistEntry>, val canEdit: Boolean, val canRename: Boolean,
-    val canDelete: Boolean, internal val updated: Long, internal val kind: String, internal val origin: String
+    val canDelete: Boolean, val canShare: Boolean, val canLeave: Boolean, internal val updated: Long, internal val kind: String, internal val origin: String
 )
 /** Availability filters hide every copy of a file together. Only offer removal
  * if the visible sequence maps exactly to this document's playable occurrences. */
@@ -81,6 +81,8 @@ internal fun playlistDocument(json: JSONObject): PlaylistDocument {
     val allowed = json.ordinary() && updated >= 0 && json.opt("is_owner") is Boolean
     return PlaylistDocument(pin, entries, allowed && json.opt("can_edit") == true,
         allowed && json.opt("is_owner") == true, allowed && json.opt("can_delete") == true,
+        json.opt("is_owner") == true && json.opt("is_public") is Boolean,
+        json.opt("is_owner") == false && json.opt("is_public") == false && json.opt("can_delete") == false,
         updated, json.field("kind"), json.field("source_ref"))
 }
 

@@ -12,6 +12,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import app.otohari.core.DroppedNeedle
+import app.otohari.core.InterfaceLabel
 import app.otohari.core.LinkFailure
 import app.otohari.core.signInWithToken
 import kotlinx.coroutines.CancellationException
@@ -21,6 +22,7 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun TokenSignIn(server: DroppedNeedle, name: String,
                          linked: (DroppedNeedle.Session) -> Unit, close: () -> Unit) {
+    val language = LocalLanguage.current.active
     var token by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf("") }
@@ -28,12 +30,12 @@ internal fun TokenSignIn(server: DroppedNeedle, name: String,
     BackHandler { close() }
     Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Key("Back", click = close)
-        Heading("Use a device token")
+        Key(language[InterfaceLabel.Back], click = close)
+        Heading(language[InterfaceLabel.UseDeviceToken])
         Text(server.serverAddress, color = lime)
-        Text("Only use a token issued by this server for this phone. Signing out revokes it.", color = muted)
+        Text(language[InterfaceLabel.TokenHint], color = muted)
         OutlinedTextField(token, { token = it }, enabled = !busy, singleLine = true,
-            label = { Text("Device token") }, modifier = Modifier.fillMaxWidth(),
+            label = { Text(language[InterfaceLabel.DeviceToken]) }, modifier = Modifier.fillMaxWidth(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             visualTransformation = PasswordVisualTransformation())
         if (problem.isNotEmpty()) Text(problem, color = MaterialTheme.colorScheme.error)
@@ -52,6 +54,6 @@ internal fun TokenSignIn(server: DroppedNeedle, name: String,
                 catch (e: Exception) { problem = (e as? LinkFailure)?.explanation ?: "Couldn’t verify the token. Check your connection." }
                 finally { busy = false }
             }
-        }) { Text(if (busy) "Verifying…" else "Sign in") }
+        }) { Text(if (busy) language[InterfaceLabel.VerifyingToken] else language[InterfaceLabel.SignIn]) }
     }
 }

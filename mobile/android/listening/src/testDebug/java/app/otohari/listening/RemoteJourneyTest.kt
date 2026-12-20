@@ -984,13 +984,35 @@ class RemoteJourneyTest {
         ui.waitUntilExactlyOneExists(hasText("More"), 5000)
     }
 
+    @Test @Config(qualifiers = "w410dp-h900dp-port-mdpi")
+    fun phonePlaylistExportAndSharingReturnToSameList() {
+        openRegularPlaylist()
+        ui.onNodeWithText("More").performClick()
+        ui.onNodeWithText("Export playlist").performScrollTo().performClick()
+        ui.onNodeWithText("M3U8 playlist").performClick()
+        ui.onNodeWithText("CSV spreadsheet").performClick()
+        ui.onNodeWithText("Export file").assertExists()
+        ui.onNodeWithText("Back").performClick()
+        ui.onNodeWithText("More").performClick()
+        ui.onNodeWithText("Share playlist").performScrollTo().performClick()
+        ui.waitUntilExactlyOneExists(hasText("Min"), 5000)
+        ui.onNode(hasSetTextAction()).performTextReplacement("riv")
+        ui.onNodeWithText("Add River").performClick()
+        ui.onNodeWithText("Cancel").performClick()
+        ui.onNodeWithText("Back").performClick()
+        ui.onNodeWithText("Regular list").assertExists()
+        assertTrue(server.events.isEmpty())
+    }
+
     @Test @Config(qualifiers = "w320dp-h640dp-port-mdpi")
     fun phonePlaylistReadOnlyDoesNotOfferEdits() {
         server.playlistReadOnly = true
         openRegularPlaylist()
         ui.onNodeWithText("Rename playlist").assertDoesNotExist()
         ui.onNodeWithText("More").performClick()
-        for (label in listOf("Manage playlist", "Edit tracks", "Delete playlist")) ui.onNodeWithText(label).assertDoesNotExist()
+        for (label in listOf("Manage playlist", "Edit tracks", "Delete playlist", "Share playlist")) ui.onNodeWithText(label).assertDoesNotExist()
+        ui.onNodeWithText("Leave playlist").assertExists()
+        ui.onNodeWithText("Export playlist").assertExists()
         ui.onNodeWithText("Play next").assertExists()
     }
 
@@ -2020,11 +2042,10 @@ class RemoteJourneyTest {
         field.performTextReplacement("app icon")
         ui.onNodeWithText("Themes").performScrollTo().performClick()
         ui.onNodeWithText("App icon").assertExists()
-        leadingDrag(x = 52f)
         leadingDrag(dx = 48f)
         leadingDrag(dx = 60f, dy = 190f)
         ui.onNodeWithText("App icon").assertExists()
-        leadingDrag()
+        leadingDrag(x = 84f, dx = 200f, dy = 55f)
         field.assertTextContains("app icon")
         leadingDrag()
         field.assertTextContains("")
@@ -2516,7 +2537,7 @@ class RemoteJourneyTest {
             ui.onNodeWithText("Navigation").assertDoesNotExist()
             ui.onRoot().performTouchInput {
                 down(center.copy(x = 333f))
-                moveBy(androidx.compose.ui.geometry.Offset(-210f, 0f))
+                moveBy(androidx.compose.ui.geometry.Offset(-210f, 54f))
             }
             capture("swipe-open-" + label)
             ui.onRoot().performTouchInput { up() }
@@ -10505,6 +10526,51 @@ class RemoteJourneyTest {
         ui.onNodeWithText("Library file").assertDoesNotExist()
         assertEquals("2", library.current?.id)
         assertTrue(library.player.isPlaying)
+    }
+
+    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
+    fun phoneAlphabetRailScrubsToTheNextPageWithoutOpeningAnAlbum() {
+        val path = "/dn/api/v3/library/albums"
+        val rows = (1..40).map { """{"id":"id$it","title":"Alpha $it","artist_name":"Band"}""" }
+        server.artistCapture = mapOf(path to """{"items":$rows,"next":"more"}""")
+        launchLibrary(false)
+        ui.onNode(hasText("Library") and isSelectable()).performClick()
+        ui.onNodeWithText("Albums").performClick()
+        ui.waitUntilExactlyOneExists(hasText("Alpha 1"), 5000)
+        server.artistCapture = mapOf(path to """{"items":[{"id":"new","title":"Zulu","artist_name":"Band"}]}""")
+        val rail = ui.onNodeWithContentDescription("Jump to letter")
+        rail.performTouchInput { swipe(topCenter, bottomCenter, 500L) }
+        ui.waitUntilExactlyOneExists(hasText("Zulu"), 5000)
+        ui.onNodeWithText("Zulu").assertIsDisplayed()
+        rail.performTouchInput { click(center.copy(y = height * 1.5f / 27f)) }
+        ui.waitUntilExactlyOneExists(hasText("Alpha 1"), 5000)
+        ui.onNodeWithText("Alpha 1").assertIsDisplayed()
+        assertTrue(server.events.isEmpty())
+    }
+
+    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
+    fun phoneSongFadeModesKeepTheQueuePaused() {
+        val player = pausedAutoplay()
+        expandPlayer()
+        ui.onNodeWithContentDescription("More").performTouchInput { click() }
+        fun tap(label: String) = ui.onNodeWithText(label).performScrollTo().performClick()
+        tap("Playback options")
+        tap("Use playback settings")
+        ui.onNodeWithText("No fades").performClick()
+        ui.onNodeWithText("Fade in").assertDoesNotExist()
+        tap("No fades")
+        ui.onNodeWithText("Choose fade times").performClick()
+        ui.onNodeWithText("Fade in").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Fade out").performScrollTo().assertIsDisplayed()
+        assertTrue(player.preferences.fades.value.songs.getValue("1").custom)
+        tap("Choose fade times")
+        ui.onNodeWithText("Use playback settings").performClick()
+        ui.onNodeWithText("Fade out").assertDoesNotExist()
+        ui.runOnIdle {
+            assertTrue(player.preferences.fades.value.songs.isEmpty())
+            assertFalse(player.player.playWhenReady)
+            assertEquals("1", player.current?.id)
+        }
     }
 
     @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")

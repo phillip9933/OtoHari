@@ -29,6 +29,37 @@ import org.robolectric.annotation.GraphicsMode
 class PhoneSignInTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
 
+    @Test fun directUpdatesAndLocalNetworkAreAvailableBeforeSignInOnlyOnDirectPhone() {
+        val host = object : PhoneUpdateSettings {
+            @androidx.compose.runtime.Composable override fun availableVersion(): String? = null
+            @androidx.compose.runtime.Composable override fun UpdatePage(close: () -> Unit) {
+                androidx.compose.material3.TextButton(onClick = close) { androidx.compose.material3.Text("Leave updates") }
+            }
+        }
+        check(directOptions(true, true, host) == null)
+        check(directOptions(false, false, host) == null)
+        check(directOptions(false, true, null) == null)
+        ui.setContent {
+            ListeningTheme(null, ArtworkSurface(), true) {
+                PairDevice("Phone", false, "otohari", { error("Browser") }, updateHost = host) { error("Login") }
+            }
+        }
+        val field = ui.onNode(hasSetTextAction())
+        field.assertTextContains("https://")
+        field.performTextReplacement("https://http://music.local:8080/dn")
+        field.assertTextContains("http://music.local:8080/dn")
+        ui.onNodeWithText("Allow unencrypted HTTP").assertIsOff()
+        ui.onNodeWithText("Continue").performScrollTo().performClick()
+        ui.onNodeWithText("Turn on unencrypted HTTP", substring = true).assertExists()
+        ui.onNodeWithText("Allow unencrypted HTTP").performScrollTo().performClick()
+        ui.onNodeWithText("Anyone on this network", substring = true).assertExists()
+        ui.onNodeWithText("Allow unencrypted HTTP").performClick()
+        field.assertTextContains("https://music.local:8080/dn")
+        ui.onNodeWithText("App updates").performScrollTo().performClick()
+        ui.onNodeWithText("Leave updates").performClick()
+        field.assertTextContains("https://music.local:8080/dn")
+    }
+
     private val opened = mutableListOf<String?>()
     private var scanned = "https://music.example/dn"
     private val results = object : ActivityResultRegistryOwner {

@@ -276,7 +276,7 @@ private fun ShortcutIconEditor(initial: LauncherColor) {
                 val next = (color and (255 shl shift).inv()) or (newValue.roundToInt() shl shift)
                 if (editingLogo) logo = next else paper = next
                 result = null
-            }, valueRange = 0f..255f, modifier = Modifier.weight(1f).semantics {
+            }, valueRange = 0f..255f, modifier = Modifier.weight(1f).ownHorizontalDrag().semantics {
                 contentDescription = label
                 stateDescription = channel.toString()
             }, onValueChangeFinished = {

@@ -42,7 +42,9 @@ internal suspend fun DroppedNeedle.Session.playablePlaylist(id: String, automati
     }
     return playlistPage(detail).also { page ->
         // Older servers and partially populated responses remain playable without edit controls.
-        if (!automatic && (detail.opt("is_owner") == true || detail.opt("can_edit") == true || detail.opt("can_delete") == true)) {
+        // Private shared listeners can leave even if the owner didn't allow track editing.
+        val shared = detail.opt("is_owner") == false && detail.opt("is_public") == false
+        if (!automatic && (shared || detail.opt("is_owner") == true || detail.opt("can_edit") == true || detail.opt("can_delete") == true)) {
             page.playlistDocument = runCatching { playlistDocument(detail) }.getOrNull()
         }
     }

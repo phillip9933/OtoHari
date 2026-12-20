@@ -28,7 +28,7 @@ class OfflineLibrary(private val root: File) {
             return listOf("ID3", "fLaC", "RIFF", "FORM", "caff", "OggS").any { header.startsWith(it) } ||
                 header.substring(4, 8) == "ftyp" || (magic[0].toInt() == -1 && magic[1].toInt() and 0xe0 == 0xe0)
         }
-        private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+        private val http = OkHttpClient.Builder().addNetworkInterceptor(app.otohari.core.ServerAddress.localRoute).followRedirects(false).followSslRedirects(false)
             .retryOnConnectionFailure(false).build()
     }
 

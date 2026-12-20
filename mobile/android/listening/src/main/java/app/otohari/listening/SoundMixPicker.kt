@@ -183,7 +183,7 @@ internal fun StationControls(library: LibraryPlayer, byEarSong: Track? = null) {
         StationPhase.Failed -> language[InterfaceLabel.LoadSongsFailed] + " · "
         StationPhase.Ready -> ""
     } + label, fontSize = 14.sp, color = lime, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    LazyRow(Modifier.fillMaxWidth().ownHorizontalDrag(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         if (status.station.pattern == null) {
             item { Key(language[InterfaceLabel.MoreLikeThis]) { library.steer(StationVote.More) } }
             item { Key(language[InterfaceLabel.NotThis]) { library.steer(StationVote.Less) } }

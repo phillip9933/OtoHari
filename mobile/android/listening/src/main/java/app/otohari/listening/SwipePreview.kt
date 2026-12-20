@@ -24,7 +24,7 @@ import app.otohari.playback.LibraryPlayer
 internal fun BrowseGesture(account: DroppedNeedle.Session, source: BrowseSource, requests: Boolean,
                           picks: List<Pick>, home: app.otohari.home.HomeModel?, blocked: Boolean, settings: () -> Unit) {
     val host = LocalPhoneMotion.current ?: return
-    SettingsGesture(true, !blocked, settings)
+    SettingsGesture(true, !blocked, perform = settings)
     val title = when {
         requests -> "Requests"
         source.destination == Destination.All -> "Search"

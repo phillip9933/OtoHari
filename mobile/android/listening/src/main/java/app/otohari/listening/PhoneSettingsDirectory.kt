@@ -114,7 +114,7 @@ internal fun SettingsSearchBox(query: String, change: (String) -> Unit, clear: (
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         BasicTextField(query, { if (it.length <= 160) change(it) },
-            modifier = Modifier.weight(1f).semantics { contentDescription = hint },
+            modifier = Modifier.weight(1f).ownHorizontalDrag().semantics { contentDescription = hint },
             singleLine = true, textStyle = MaterialTheme.typography.bodyLarge.copy(color = lettering),
             cursorBrush = SolidColor(lime), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),

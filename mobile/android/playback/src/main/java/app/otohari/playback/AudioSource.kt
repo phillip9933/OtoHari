@@ -2,11 +2,14 @@ package app.otohari.playback
 
 import android.net.Uri
 import androidx.media3.common.C
+import androidx.media3.common.DataReader
 import androidx.media3.datasource.*
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import app.otohari.core.*
 import okhttp3.OkHttpClient
 import java.io.IOException
+import java.nio.channels.ClosedByInterruptException
+import java.nio.channels.spi.AbstractInterruptibleChannel
 import java.util.concurrent.TimeUnit
 
 /** A seek reuses byte offsets calculated by the original extractor. Even with
@@ -14,6 +17,25 @@ import java.util.concurrent.TimeUnit
 internal fun checkDownloadBinding(previous: SavedTrack?, current: SavedTrack?) {
     if (previous != null && (current == null || current.file != previous.file || current.bytes != previous.bytes))
         throw IOException("The playing download was removed or replaced.")
+}
+
+/**
+ * A seek outside Media3's buffer interrupts its loader. OkHttpDataSource cancels
+ * an interrupted open, but a socket read on an open body can ignore interruption
+ * until the read timeout. Attach cancellation only while reading that exact call.
+ */
+internal class InterruptibleStream(private val cancel: () -> Unit) : AbstractInterruptibleChannel() {
+    override fun implCloseChannel() = cancel()
+
+    fun read(source: DataReader, bytes: ByteArray, offset: Int, length: Int): Int {
+        begin()
+        try {
+            if (!isOpen) throw ClosedByInterruptException()
+            return source.read(bytes, offset, length)
+        } finally {
+            end(true)
+        }
+    }
 }
 
 /** Bind an occurrence to one representation so a network change cannot mix MP3 and raw offsets. */
@@ -25,6 +47,7 @@ internal class AudioSource(
 ) : DataSource {
     private val listeners = mutableListOf<TransferListener>()
     private var opened: DataSource? = null
+    private var networkRead: InterruptibleStream? = null
     private var selected: StreamQuality? = null
     // Unlike Timeline, this binding belongs to one DataSource / media period.
     // A fresh decoder retry can choose a stream after the user removed a file.
@@ -61,7 +84,9 @@ internal class AudioSource(
         val request = if (compatibility == null) session.stream(track, quality) else session.stream(track)
         val original = Uri.parse(request.url.toString())
         val address = compatibility?.request(original) ?: original
-        val factory = OkHttpDataSource.Factory(http).setDefaultRequestProperties(request.headers.toMap())
+        val factory = OkHttpDataSource.Factory { spec ->
+            http.newCall(spec).also { call -> networkRead = InterruptibleStream(call::cancel) }
+        }.setDefaultRequestProperties(request.headers.toMap())
         val uri = when {
             fallback -> ConversionSource.original(address)
             start > 0 -> ConversionSource.streamAt(address, start)
@@ -126,7 +151,8 @@ internal class AudioSource(
     override fun getUri(): Uri? = opened?.uri
     override fun getResponseHeaders(): Map<String, List<String>> = opened?.responseHeaders.orEmpty()
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-        val count = checkNotNull(opened).read(buffer, offset, length)
+        val source = checkNotNull(opened)
+        val count = networkRead?.read(source, buffer, offset, length) ?: source.read(buffer, offset, length)
         capture?.let { read?.append(it, buffer, offset, count) }
         return count
     }
@@ -134,6 +160,7 @@ internal class AudioSource(
         val source = opened
         read = null
         opened = null
+        networkRead = null
         source?.close()
     }
 }

@@ -115,7 +115,7 @@ internal fun PhoneAlbumHeader(session: DroppedNeedle.Session, pin: Pin, state: A
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             Box(Modifier.requiredWidth(minOf(maxWidth + 32.dp, 520.dp)).aspectRatio(1.22f)) {
-                Cover(session, pin.id, Modifier.fillMaxSize(), turn = artwork)
+                Cover(session, pin.id, Modifier.fillMaxSize(), turn = artwork, group = pin.seed?.album)
                 Box(Modifier.matchParentSize().background(Brush.verticalGradient(
                     0f to Color.Transparent, .52f to Color.Transparent, .92f to ink.copy(alpha = .95f), 1f to ink)))
                 Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) {
@@ -249,7 +249,7 @@ internal fun AlbumIcon(label: String, @DrawableRes image: Int, raised: Boolean =
 internal fun AlbumHeader(session: DroppedNeedle.Session, pin: Pin, state: AlbumDetails, stars: MutableState<Boolean>,
                          television: Boolean, versions: () -> Unit, transfers: (String) -> Unit, open: (Pin) -> Unit) {
     Row(Modifier.padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        Cover(session, pin.id, Modifier.size(if (television) 124.dp else 104.dp))
+        Cover(session, pin.id, Modifier.size(if (television) 124.dp else 104.dp), group = pin.seed?.album)
         Column(Modifier.weight(1f)) {
             val artist = state.profile?.artist
             if (artist != null) Key(artist.title) { open(artist) }

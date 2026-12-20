@@ -49,7 +49,7 @@ internal fun MiniPlayer(account: DroppedNeedle.Session, library: LibraryPlayer, 
     }
     var focused by remember { mutableStateOf(false) }
     val radius = if (touch) (LocalDeviceStyle.current?.corners ?: 12).dp else 16.dp
-    Surface(modifier = if (touch) Modifier.phonePanel(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(radius)) else Modifier,
+    Surface(modifier = if (touch) Modifier.ownHorizontalDrag().phonePanel(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(radius)) else Modifier,
         color = if (touch) Color.Transparent else panel,
         shape = RoundedCornerShape(radius)) {
         Box {

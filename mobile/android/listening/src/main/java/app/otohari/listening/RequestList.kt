@@ -152,7 +152,7 @@ internal fun ColumnScope.RequestList(account: DroppedNeedle.Session, player: app
                     Text("Requests", Modifier.weight(1f), color = lime)
                     Key("Refresh", click = ::reload)
                 }
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(Modifier.ownHorizontalDrag(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     item { Key("DN downloads", click = ::showDownloads) }
                     item { Key("Wanted") { wanted = true; message = "" } }
                     items(lanes) { section -> Key(section.label, lane == section) { select(section) } }
