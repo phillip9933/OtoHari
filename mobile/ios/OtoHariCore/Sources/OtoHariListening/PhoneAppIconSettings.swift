@@ -1,6 +1,7 @@
 #if os(iOS)
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 import OtoHariCore
 
 @MainActor
@@ -131,6 +132,7 @@ struct PhoneAppIconSettings: View {
                             .accessibilityAddTraits(chosen ? .isSelected : [])
                         }
                     }
+                    ShortcutIconEditor(initial: launcher.custom)
                 } else if launcher.mode == .follow {
                     Text("Uses the closest icon color to your base theme.").font(.caption).foregroundStyle(colors.muted)
                 }
@@ -141,6 +143,86 @@ struct PhoneAppIconSettings: View {
                 Text("App icon changes are unavailable on this device.").foregroundStyle(colors.muted)
             }
         }.padding(.vertical, 6)
+    }
+}
+private struct IconPNG: FileDocument {
+    static var readableContentTypes: [UTType] { [.png] }
+    let data: Data
+
+    init(_ data: Data) { self.data = data }
+    init(configuration: ReadConfiguration) throws {
+        guard let bytes = configuration.file.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
+        data = bytes
+    }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: data)
+    }
+}
+
+// iOS only accepts packaged alternate icons. Keep user-created artwork separate
+// so editing a shortcut never triggers an alternate-icon confirmation.
+@MainActor
+private struct ShortcutIconEditor: View {
+    @Environment(\.listeningColors) private var colors
+    let initial: PhoneLauncher.Icon
+    @AppStorage("launcher.shortcut.logo") private var logo = -1
+    @AppStorage("launcher.shortcut.background") private var paper = -1
+    @State private var document: IconPNG?
+    @State private var exporting = false
+    @State private var failed = false
+
+    private func binding(_ value: Binding<Int>, fallback: Int) -> Binding<Color> {
+        Binding(get: { ListeningColors.rgb(value.wrappedValue < 0 ? fallback : value.wrappedValue) },
+                set: { color in
+            var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0
+            guard UIColor(color).getRed(&red, green: &green, blue: &blue, alpha: nil) else { return }
+            func channel(_ c: CGFloat) -> Int { Int((min(1, max(0, c)) * 255).rounded()) }
+            value.wrappedValue = (channel(red) << 16) | (channel(green) << 8) | channel(blue)
+        })
+    }
+
+    private func artwork(_ side: CGFloat) -> some View {
+        AppGlyph(name: "symbol")
+            .frame(width: side * 0.72, height: side * 0.46)
+            .foregroundStyle(ListeningColors.rgb(logo < 0 ? initial.ink : logo))
+            .frame(width: side, height: side)
+            .background(ListeningColors.rgb(paper < 0 ? initial.paper : paper))
+    }
+
+    var body: some View {
+        DisclosureGroup("Choose your own colors") {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Create a Home Screen shortcut. The app icon above stays selected.")
+                    .font(.footnote).foregroundStyle(colors.muted)
+                HStack(spacing: 16) {
+                    artwork(80).clipShape(RoundedRectangle(cornerRadius: 18))
+                    VStack {
+                        ColorPicker("Logo", selection: binding($logo, fallback: initial.ink), supportsOpacity: false)
+                            .frame(minHeight: 44)
+                        ColorPicker("Background", selection: binding($paper, fallback: initial.paper), supportsOpacity: false)
+                            .frame(minHeight: 44)
+                    }
+                }
+                Button {
+                    let renderer = ImageRenderer(content: artwork(1024))
+                    renderer.scale = 1
+                    guard let bytes = renderer.uiImage?.pngData() else { failed = true; return }
+                    failed = false
+                    document = IconPNG(bytes)
+                    exporting = true
+                } label: {
+                    Label("Save icon to Files", systemImage: "square.and.arrow.down")
+                }.listeningSecondary()
+                .fileExporter(isPresented: $exporting, document: document, contentType: .png,
+                              defaultFilename: "OtoHari") { result in
+                    if case .failure = result { failed = true }
+                    document = nil
+                }
+                if failed { Text("Couldn’t save this icon. Try again.").foregroundStyle(colors.muted) }
+                Text("In Shortcuts, create an Open App shortcut for OtoHari. Select Add to Home Screen, then tap the icon and choose the saved file.")
+                    .font(.footnote).foregroundStyle(colors.muted)
+            }.padding(.top, 10)
+        }
     }
 }
 #endif

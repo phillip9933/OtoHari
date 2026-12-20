@@ -1440,6 +1440,12 @@ struct Library: View {
             LibraryContent { self.playerPanel(target: activeLayout) }
                 .playerSwipe(.playing, enabled: true, move: playerPane)
                 .background { playlistActionTarget }
+                .statusBarHidden()
+                .persistentSystemOverlays(.hidden)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Now Playing")
+                .accessibilityAction(.escape) { collapsePlayer() }
+                .accessibilityAction(named: Text("Back to music")) { collapsePlayer() }
         } else if automaticLayout == .phonePortrait && player.current != nil && activeLayout.resolve(player.preferences.grids) == nil {
             // Cancel the route inset here, leaving settings, lyrics and custom layouts untouched.
             LibraryContent { self.playerPanel(target: activeLayout, portrait: true) }

@@ -96,6 +96,29 @@ final class LayoutLibraryTests: XCTestCase {
         }
     }
 
+    func testFullFireplaceNeedsNoControlTilesAndRespectsManualSizing() throws {
+        for wide in [true, false] {
+            let preset = PlayerGrid.fireplace(wide: wide)
+            let custom = try XCTUnwrap(preset.removing(.close)?.removing(.more)?.removing(.transport)?.removing(.output))
+            XCTAssertTrue(custom.immersive)
+            XCTAssertFalse(custom.needsToggle)
+            XCTAssertEqual(custom.displayTiles.map(\.field), [.fireplace, .clock, .title, .artist])
+            let bare = try XCTUnwrap(custom.removing(.clock)?.removing(.title)?.removing(.artist))
+            let restored = try XCTUnwrap(PlayerGrid.decode(try bare.encode()))
+            XCTAssertTrue(restored.immersive)
+            XCTAssertFalse(restored.needsToggle)
+            XCTAssertEqual(restored.tiles.map(\.field), [.fireplace])
+            var tile = try XCTUnwrap(restored.item(.fireplace))
+            tile.padding = 4
+            let padded = try XCTUnwrap(restored.putting(tile))
+            XCTAssertFalse(padded.immersive)
+            XCTAssertTrue(padded.needsToggle)
+            tile.padding = 0
+            tile.w = 29
+            XCTAssertFalse(try XCTUnwrap(restored.putting(tile)).immersive)
+        }
+    }
+
     func testCrackleFollowsOnlyLocalMusicAtTheChosenVolume() throws {
         var fire = try XCTUnwrap(PlayerGrid.fireplace(wide: true).item(.fireplace))
         XCTAssertEqual(fire.fireplaceVolume(rendering: true, localVolume: 100), 0)

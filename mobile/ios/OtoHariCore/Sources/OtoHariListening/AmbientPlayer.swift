@@ -151,15 +151,16 @@ struct Fireplace: View {
         let videoURL = store.verifiedFile(for: ambient)
         return GeometryReader { proxy in
             let size = proxy.size
-            let width = size.width < size.height ? size.width : max(size.width, size.height * 16 / 9)
             ZStack {
                 ListeningColors.rgb(0x170c07)
                 if let poster = Self.posters[ambient] {
-                    Image(uiImage: poster).resizable().frame(width: width, height: width * 9 / 16)
+                    // Match the AVPlayerLayer's aspect-fill crop, including portrait windows.
+                    Image(uiImage: poster).resizable().scaledToFill()
+                        .frame(width: size.width, height: size.height).clipped()
                 }
                 if active, tile.still != true, let url = videoURL {
                     FireLoop(url: url, volume: volume)
-                        .frame(width: width, height: width * 9 / 16).id(url)
+                        .frame(width: size.width, height: size.height).id(url)
                 }
                 LinearGradient(stops: [
                     .init(color: .black.opacity(0.27), location: 0), .init(color: .clear, location: 0.17),

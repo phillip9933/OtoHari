@@ -207,18 +207,15 @@ struct ThemeSettings: View {
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 12) }
 
     private var artworkMenu: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                AppGlyph(name: "palette").frame(width: 20, height: 20).foregroundStyle(colors.accent)
-                Text("Album artwork background").font(.headline)
-            }
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Album artwork background").font(.headline).accessibilityAddTraits(.isHeader)
             PhoneSettingsChoice(label: "Album artwork background", options: ArtworkScope.allCases,
                                 selection: Binding(get: { prefs.artworkScope }, set: prefs.setArtworkScope),
-                                name: { $0.label }, filled: false)
+                                name: { $0.label })
             if prefs.artworkScope != .off {
                 Text("Your theme also applies when artwork is unavailable.").font(.caption).foregroundStyle(colors.muted)
             }
-        }.padding(10).phoneSurface(colors.surface, in: shape)
+        }.padding(.vertical, 6)
     }
 
     private func themeMenu(_ saved: [ThemeCopy]) -> some View {
@@ -228,20 +225,21 @@ struct ThemeSettings: View {
         for theme in saved.map(\.theme) + [prefs.theme] where !options.contains(theme) {
             options.append(theme)
         }
+        let byKey = Dictionary(options.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
         return PhoneSettingsChoice(label: "Base theme", options: options.map(\.key), selection: Binding(
             get: { prefs.theme.key },
             set: { key in
-                if let theme = options.first(where: { $0.key == key }) {
+                if let theme = byKey[key] {
                     importing = false
                     notice = ""
                     prefs.selectTheme(theme)
                 }
             }
         ), name: { key in
-            let theme = options.first { $0.key == key } ?? prefs.theme
+            let theme = byKey[key] ?? prefs.theme
             if let copy = saved.first(where: { $0.theme == theme }) { return "Saved · " + copy.name }
             return theme.style == nil ? theme.title : "Custom · " + theme.title
-        })
+        }, palette: { key in (byKey[key] ?? prefs.theme).phonePalette(dark: scheme == .dark) })
     }
 
     private func phoneAction(_ label: String, icon: String, run: @escaping () -> Void) -> some View {

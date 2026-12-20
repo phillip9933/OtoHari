@@ -1,11 +1,31 @@
 #if os(iOS)
 import SwiftUI
+import UIKit
 import OtoHariCore
 import OtoHariPlayback
 
-private struct StableChoiceItem<Value: Hashable>: Hashable {
+private struct StableChoiceItem<Value: Hashable>: Equatable {
     let value: Value
     let title: String
+    let palette: OtoHariCore.Palette?
+}
+
+// Native picker menus accept a label image, but discard arbitrary SwiftUI shapes.
+@MainActor
+func themeSwatch(_ palette: OtoHariCore.Palette) -> UIImage {
+    let size = CGSize(width: 24, height: 24)
+    let image = UIGraphicsImageRenderer(size: size).image { context in
+        let shape = UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 6)
+        shape.addClip()
+        for (index, value) in [palette.canvas, palette.raised, palette.text, palette.action].enumerated() {
+            UIColor(ListeningColors.rgb(value)).setFill()
+            context.fill(CGRect(x: CGFloat(index % 2) * 12, y: CGFloat(index / 2) * 12, width: 12, height: 12))
+        }
+        UIColor.secondaryLabel.withAlphaComponent(0.4).setStroke()
+        shape.lineWidth = 2
+        shape.stroke()
+    }
+    return image.withRenderingMode(.alwaysOriginal)
 }
 
 private struct StableChoiceMenu<Value: Hashable>: View, Equatable {
@@ -35,10 +55,21 @@ private struct StableChoiceMenu<Value: Hashable>: View, Equatable {
         })
         Menu {
             Picker(label, selection: binding) {
-                ForEach(items, id: \.value) { item in Text(item.title).tag(item.value) }
+                ForEach(items, id: \.value) { item in
+                    if let palette = item.palette {
+                        Label { Text(item.title) } icon: {
+                            Image(uiImage: themeSwatch(palette)).renderingMode(.original)
+                        }.tag(item.value)
+                    } else {
+                        Text(item.title).tag(item.value)
+                    }
+                }
             }
         } label: {
             HStack(spacing: 8) {
+                if let palette = items.first(where: { $0.value == selected })?.palette {
+                    Image(uiImage: themeSwatch(palette)).renderingMode(.original).accessibilityHidden(true)
+                }
                 Text(selectedTitle).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 AppGlyph(name: "chevron_down").frame(width: 18, height: 18).foregroundStyle(colors.accent)
@@ -59,11 +90,12 @@ struct PhoneSettingsChoice<Value: Hashable>: View {
     let name: (Value) -> String
     var radius: CGFloat = 12
     var filled = true
+    var palette: ((Value) -> OtoHariCore.Palette)? = nil
 
     var body: some View {
         StableChoiceMenu(
             label: label,
-            items: options.map { StableChoiceItem(value: $0, title: name($0)) },
+            items: options.map { StableChoiceItem(value: $0, title: name($0), palette: palette?($0)) },
             selected: selection,
             selectedTitle: name(selection),
             radius: radius,

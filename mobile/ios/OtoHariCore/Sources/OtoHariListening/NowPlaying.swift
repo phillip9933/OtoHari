@@ -392,18 +392,24 @@ struct NowPlaying: View {
     }
 
     private func customPlayer(_ track: Track, _ layout: PlayerGrid) -> some View {
+        let backdrop = layout.immersive ? layout.item(.fireplace) : nil
         let fallback = layout.needsToggle && !embeddedTransport
         let art = layout.item(.artwork)?.artwork
         let deck = art?.hasTransport == true
         return VStack(spacing: 0) {
-            PlayerCanvas(grid: layout) { tile in
+            // The grid clips tiles to its bounds. Draw a full-size fireplace behind
+            // it so the image reaches the edges while controls stay inside the safe area.
+            PlayerCanvas(grid: layout, tiles: backdrop == nil ? nil : layout.displayTiles.filter { $0.field != .fireplace }) { tile in
                 gridItem(track, tile)
                     .font(.system(size: CGFloat(tile.iconSize ?? (television ? 28 : 20))))
                     .buttonStyle(GridKeyStyle(style: tile.keyStyle(art), finish: tile.buttonFinish, tile: tile,
                                               active: keyActive(tile.field)))
                     .padding(CGFloat(tile.padding))
             }
-            if fallback || layout.item(.more) == nil {
+            .background {
+                if let backdrop { fireplace(backdrop).ignoresSafeArea(.container) }
+            }
+            if !layout.immersive && (fallback || layout.item(.more) == nil) {
                 HStack {
                     if fallback {
                         if deck && layout.item(.previous) == nil { control(language[.previous], "backward.end.fill", player.previous) }
@@ -416,10 +422,12 @@ struct NowPlaying: View {
                     if layout.item(.more) == nil { control(language[.more], "ellipsis", showActions) }
                 }
             }
-            StationControls(player: player)
-            #if os(iOS)
-            if layout.item(.output) == nil { AudioOutput(player: player) }
-            #endif
+            if !layout.immersive {
+                StationControls(player: player)
+                #if os(iOS)
+                if layout.item(.output) == nil { AudioOutput(player: player) }
+                #endif
+            }
         }.onPreferenceChange(EmbeddedTransport.self) { embeddedTransport = $0 }
         .task(id: embeddedTransport) {
             await Task.yield()
@@ -439,12 +447,15 @@ struct NowPlaying: View {
         }
     }
 
+    private func fireplace(_ tile: PlayerTile) -> some View {
+        Fireplace(tile: tile, active: phase == .active && !artworkOpen,
+                  volume: tile.fireplaceVolume(rendering: player.playing && player.rendering && !player.failed,
+                                               localVolume: player.volumePolicy.receiver ? nil : player.volume))
+    }
+
     @ViewBuilder private func gridItem(_ track: Track, _ tile: PlayerTile) -> some View {
         switch tile.field {
-        case .fireplace:
-            Fireplace(tile: tile, active: phase == .active && !artworkOpen,
-                      volume: tile.fireplaceVolume(rendering: player.playing && player.rendering && !player.failed,
-                                                   localVolume: player.volumePolicy.receiver ? nil : player.volume))
+        case .fireplace: fireplace(tile)
         case .clock: PlayerClock(tile: tile, active: phase == .active && !artworkOpen)
         case .artwork: artwork(track, onGrid: true)
         case .volume: PlayerVolume(player: player, tile: tile)

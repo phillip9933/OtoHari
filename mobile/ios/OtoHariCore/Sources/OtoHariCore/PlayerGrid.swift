@@ -358,15 +358,15 @@ public struct PlayerGrid: Equatable, Sendable {
     public let tiles: [PlayerTile]
     private static let format = "droppedneedle-player-layout"
     private init(_ tiles: [PlayerTile]) { self.tiles = tiles }
-    /// Keep a fallback transport for incomplete pairs and omit it for two dedicated keys.
     public var displayTiles: [PlayerTile] { tiles.flatMap(\.displayTiles) }
     private var hasToggle: Bool { item(.toggle) != nil || item(.transport) != nil }
     public var splitTransport: Bool { !hasToggle && item(.play) != nil && item(.pause) != nil }
     public var immersive: Bool {
         guard let tile = item(.fireplace) else { return false }
-        return tile.w == 30 && tile.h == 40 && tile.padding == 0 && item(.close) != nil && item(.more) != nil
+        return tile.w == 30 && tile.h == 40 && tile.padding == 0
     }
-    public var needsToggle: Bool { !hasToggle && !splitTransport }
+    /// A full-bleed fireplace can intentionally have no controls at all.
+    public var needsToggle: Bool { !immersive && !hasToggle && !splitTransport }
     public var usesWaveform: Bool { tiles.contains { $0.field.progress && $0.rotary != true && $0.timeline.style == .waveform } }
     public func item(_ field: PlayerField) -> PlayerTile? { tiles.first { $0.field == field } }
     public func accepts(_ tile: PlayerTile) -> Bool {
