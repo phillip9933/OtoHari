@@ -13,8 +13,7 @@ enum class SettingsTopic(private val terms: String, private vararg val labels: I
     Discover("dn account discover history recommendations weekly picks アカウント おすすめ 履歴", InterfaceLabel.DiscoverHistory),
     Screen("keep screen on awake display auto lock now playing standby 画面 常時点灯 自動ロック", InterfaceLabel.Screen),
     Cache("media cache device storage artwork cover lyrics storage clear メディア キャッシュ 画像 歌詞 ストレージ", InterfaceLabel.Cache),
-    Theme("themes appearance colors colours palette artwork background glass frosted dark light share import テーマ 配色 背景", InterfaceLabel.Theme),
-    AppIcon("app icon color colour launcher home screen アイコン"),
+    Theme("themes app icon launcher home screen community アイコン appearance colors colours palette artwork background glass frosted dark light share import テーマ 配色 背景", InterfaceLabel.Theme),
     ButtonStyle("button style and transitions panel glass blur motion quick gentle solid ボタン スタイル", InterfaceLabel.ButtonStyle),
     Start("start screen launch default automatic home library now playing discover pin reorder tabs bottom dock 起動画面 ホーム ライブラリ",
         InterfaceLabel.Start, InterfaceLabel.NavigationStart, InterfaceLabel.Docked, InterfaceLabel.Floating),
@@ -50,7 +49,7 @@ enum class SettingsTopic(private val terms: String, private vararg val labels: I
                     Cache -> cache
                     Theme, ButtonStyle, Start, Layout, Mini, Car -> listener
                     History -> history
-                    AppIcon, Language, Volume, Screen, Speed, PlayQueue, Fades, Gain, Equalizer, Quality -> true
+                    Language, Volume, Screen, Speed, PlayQueue, Fades, Gain, Equalizer, Quality -> true
                 }
                 val text = if (topic == Volume && speakerPicker)
                     index.getValue(topic) + " cast chromecast sonos"

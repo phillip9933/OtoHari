@@ -16,7 +16,7 @@ class SettingsSearchTest {
     }
 
     @Test fun labelsAndAliases() {
-        assertEquals(setOf(SettingsTopic.AppIcon), matches("app icon"))
+        assertEquals(setOf(SettingsTopic.Theme), matches("app icon"))
         assertEquals(SettingsTopic.entries.toList(), matches("  ").toList())
         assertEquals(setOf(SettingsTopic.Fades), matches(" FADE   smart "))
         assertEquals(setOf(SettingsTopic.Quality), matches("Ｗｉ－Ｆｉ 音質"))
@@ -43,7 +43,7 @@ class SettingsSearchTest {
     }
 
     @Test fun unavailableSettingsStayHidden() {
-        assertEquals(listOf(SettingsTopic.Language, SettingsTopic.Volume, SettingsTopic.Screen, SettingsTopic.AppIcon, SettingsTopic.Speed, SettingsTopic.PlayQueue, SettingsTopic.Fades,
+        assertEquals(listOf(SettingsTopic.Language, SettingsTopic.Volume, SettingsTopic.Screen, SettingsTopic.Speed, SettingsTopic.PlayQueue, SettingsTopic.Fades,
             SettingsTopic.Gain, SettingsTopic.Equalizer, SettingsTopic.Quality), matches("", false).toList())
         assertEquals(setOf(SettingsTopic.Volume), matches("audio output", false))
         for (word in listOf("profile", "キャッシュ", "timer", "history", "レイアウト", "downloads", "sonos"))

@@ -2,10 +2,6 @@ package app.otohari.listening
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.border
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.background
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.draw.blur
@@ -137,6 +133,10 @@ internal fun ListeningTheme(player: LibraryPlayer?, surface: ArtworkSurface, for
     val glass = art?.blur?.takeIf { mode.glass }
     val dark = isSystemInDarkTheme()
     val base = remember(theme, dark, television) { if (television) theme.resolve(dark) else theme.phonePalette(dark) }
+    if (!television && prefs != null) {
+        val context = androidx.compose.ui.platform.LocalContext.current
+        LaunchedEffect(base) { PhoneLauncher.sync(context, base) }
+    }
     val palette = surface.finish.palette ?: (if (mode.glass) art?.theme?.glass else art?.theme?.colors) ?: base
     WithPalette(palette, theme.custom) {
         CompositionLocalProvider(LocalTelevision provides television, LocalCoverPlayer provides player,
@@ -227,7 +227,7 @@ internal fun ThemeSettings(session: DroppedNeedle.Session, prefs: PlaybackPrefer
             Box(Modifier.weight(1f)) { PhoneSettingTitle(language[InterfaceLabel.Theme]) }
             if (!community) IconButton(onClick = { previews = !previews }) {
                 Icon(painterResource(if (previews) R.drawable.oh_list else R.drawable.oh_layout_grid),
-                    if (previews) "Show theme list" else "Show theme previews", tint = lettering)
+                    if (previews) "Show theme menu" else "Show theme previews", tint = lettering)
             }
         }
     } else {
@@ -240,20 +240,7 @@ internal fun ThemeSettings(session: DroppedNeedle.Session, prefs: PlaybackPrefer
     var notice by remember(session) { mutableStateOf("") }
     val scope by prefs.artworkScope.collectAsState()
     val shape = RoundedCornerShape(12.dp)
-    if (standalone) {
-        Column(Modifier.fillMaxWidth().phonePanel(panel, shape).padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(painterResource(R.drawable.oh_palette), null, Modifier.size(20.dp), tint = lime)
-                Text("Album artwork background", fontWeight = FontWeight.SemiBold)
-            }
-            PhoneChoice("Album artwork background", ArtworkScope.entries, scope, { it.label }, prefs::setArtworkScope)
-            if (scope != ArtworkScope.Off) {
-                Text("Your theme also applies when artwork is unavailable.", color = muted,
-                    style = MaterialTheme.typography.bodySmall)
-            }
-        }
-    } else {
+    if (!standalone) {
         Text("For this listener on this device. Import copies supported profile colors once.", color = muted)
         Text("Album artwork background")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -270,8 +257,18 @@ internal fun ThemeSettings(session: DroppedNeedle.Session, prefs: PlaybackPrefer
         prefs.setTheme(option)
     }
     ThemeLibrary(prefs, television = !standalone, cancelImport = { importing = false; notice = "" },
-        onBrowse = { community = it }) {
-        if (standalone && !previews) ThemeList(options, selectedTheme, dark, ::choose)
+        onBrowse = { community = it }) { copies ->
+        if (standalone && !previews) {
+            val choices = (options + copies.map { it.theme } + selectedTheme).distinctBy { it.key }
+            PhoneChoice("Base theme", choices, selectedTheme, { option ->
+                copies.firstOrNull { it.theme == option }?.let { "Saved · " + it.name }
+                    ?: if (option.custom == null) option.title else "Custom · " + option.title
+            }) {
+                importing = false
+                notice = ""
+                prefs.selectTheme(it)
+            }
+        }
         else ThemePreviews(options, selectedTheme, dark, ::choose)
     }
     if (community) return
@@ -282,6 +279,14 @@ internal fun ThemeSettings(session: DroppedNeedle.Session, prefs: PlaybackPrefer
     fun toggleImport() { importing = !importing; notice = "" }
     val importLabel = if (importing) "Cancel import" else "Import from DN profile"
     if (standalone) {
+        PhoneAppIconSettings(selectedTheme.phonePalette(dark))
+        Column(Modifier.fillMaxWidth().phonePanel(panel, shape).padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Album artwork background", fontWeight = FontWeight.SemiBold)
+            PhoneChoice("Album artwork background", ArtworkScope.entries, scope, { it.label }, prefs::setArtworkScope)
+            if (scope != ArtworkScope.Off) Text("Your theme also applies when artwork is unavailable.",
+                color = muted, style = MaterialTheme.typography.bodySmall)
+        }
         ThemeAction(importLabel, R.drawable.oh_download, ::toggleImport)
     } else {
         Key("Edit or share theme", click = ::editTheme)
@@ -314,34 +319,6 @@ private fun ThemeAction(label: String, icon: Int, run: () -> Unit) {
         Icon(painterResource(icon), null, Modifier.size(19.dp))
         Text(label, Modifier.weight(1f).padding(start = 10.dp), style = MaterialTheme.typography.titleMedium)
         if (icon == R.drawable.oh_pencil) Icon(painterResource(R.drawable.oh_chevron_right), null, Modifier.size(18.dp), tint = muted)
-    }
-}
-
-@Composable
-private fun ThemeList(options: List<DeviceTheme>, selectedTheme: DeviceTheme, dark: Boolean,
-                      choose: (DeviceTheme) -> Unit) {
-    val shape = RoundedCornerShape(12.dp)
-    val line = MaterialTheme.colorScheme.outlineVariant
-    Column(Modifier.fillMaxWidth().phonePanel(panel, shape).selectableGroup()) {
-        options.forEachIndexed { index, option ->
-            val colors = if (LocalTelevision.current) option.resolve(dark) else option.phonePalette(dark)
-            val active = selectedTheme == option
-            if (index > 0) HorizontalDivider(color = line)
-            Row(Modifier.fillMaxWidth().heightIn(min = 50.dp)
-                .selectable(active, role = Role.RadioButton, onClick = { choose(option) })
-                .padding(horizontal = 15.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                val tile = RoundedCornerShape(4.dp)
-                Box(Modifier.size(34.dp).clearAndSetSemantics {}.background(rgb(colors.canvas), tile)
-                    .border(1.dp, muted.copy(alpha = .45f), tile), contentAlignment = Alignment.Center) {
-                    Text("Aa", color = rgb(colors.accent), fontFamily = themeFont(option.custom?.typeface),
-                        maxLines = 1, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                }
-                Text(if (option.custom == null) option.title else "Custom · " + option.title,
-                    Modifier.weight(1f), color = if (active) lime else lettering, fontWeight = FontWeight.SemiBold)
-                if (active) Icon(painterResource(R.drawable.oh_check), null, Modifier.size(20.dp), tint = lime)
-            }
-        }
     }
 }
 

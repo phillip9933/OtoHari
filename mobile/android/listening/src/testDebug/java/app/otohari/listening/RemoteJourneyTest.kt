@@ -1917,6 +1917,7 @@ class RemoteJourneyTest {
         ui.runOnIdle { launch = 1 }
         ui.onNodeWithText("Pines").assertDoesNotExist()
         ui.runOnIdle { launch = 2 }
+        if (!tv) tap("Manage saved themes")
         ui.onNodeWithText("Pines").assertExists()
         tap("Pines")
         tap("Apply theme")
@@ -3133,11 +3134,20 @@ class RemoteJourneyTest {
                     toggle.performClick().assertIsOff()
                 }
                 if (name == "themes") {
-                    ui.onNodeWithText("Ocean").performScrollTo().performClick().assertIsSelected()
+                    ui.onNodeWithText("Dark").performScrollTo().performClick()
+                    ui.onNodeWithText("Ocean").performClick()
+                    ui.onNodeWithText("Follow theme").performScrollTo().performClick().assertIsSelected()
+                    assertEquals(LauncherColor.Ocean, PhoneLauncher.pending)
+                    ui.onNodeWithText("Custom").performClick()
+                    ui.onNodeWithText("Mint").performScrollTo().performClick().assertIsSelected()
+                    assertEquals(LauncherColor.Mint, PhoneLauncher.pending)
+                    capture("themes-custom")
+                    ui.onNodeWithText("Default").performScrollTo().performClick()
+                    ui.onNodeWithText("Mint").assertDoesNotExist()
                     ui.onNodeWithContentDescription("Show theme previews").performScrollTo().performClick()
-                    ui.onNodeWithContentDescription("Show theme list").performClick()
-                    ui.onNodeWithText("Ocean").assertIsSelected()
-                    ui.onNodeWithText("Dark").performClick().assertIsSelected()
+                    ui.onNodeWithContentDescription("Show theme menu").performClick()
+                    ui.onNodeWithText("Ocean").performClick()
+                    ui.onNodeWithText("Dark").performClick()
                     ui.onNodeWithText("Off").performClick()
                     ui.onNodeWithText("Cover colors · Now Playing").performClick()
                     ui.onNodeWithText("Cover colors · Now Playing").performClick()

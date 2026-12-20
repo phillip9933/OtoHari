@@ -10,6 +10,24 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [32])
 class PhoneLauncherTest {
+    @Test fun followsOnlyTheBasePaletteAndRemembersCustom() {
+        val context = RuntimeEnvironment.getApplication()
+        val ocean = app.otohari.core.DeviceTheme(app.otohari.core.ThemePreset.Ocean).phonePalette(true)
+        val system = app.otohari.core.DeviceTheme(app.otohari.core.ThemePreset.System)
+        PhoneLauncher.set(context, IconMode.Follow, LauncherColor.Iris, ocean)
+        assertEquals(LauncherColor.Ocean, PhoneLauncher.pending)
+        PhoneLauncher.sync(context, system.phonePalette(false))
+        assertEquals(LauncherColor.Snow, PhoneLauncher.pending)
+        PhoneLauncher.sync(context, system.phonePalette(true))
+        assertNull(PhoneLauncher.pending)
+        PhoneLauncher.set(context, IconMode.Custom, PhoneLauncher.custom(context), ocean)
+        PhoneLauncher.sync(context, system.phonePalette(false))
+        assertEquals(LauncherColor.Iris, PhoneLauncher.pending)
+        PhoneLauncher.set(context, IconMode.Default, LauncherColor.Iris, ocean)
+        assertNull(PhoneLauncher.pending)
+        assertEquals(LauncherColor.Iris, PhoneLauncher.custom(context))
+    }
+
     @Test fun olderLauncherDefersUntilStopAndRestoresTheOriginal() {
         val context = RuntimeEnvironment.getApplication()
         fun active() = LauncherColor.entries.single { it.active(context) }

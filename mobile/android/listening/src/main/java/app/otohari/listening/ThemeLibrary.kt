@@ -6,6 +6,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.selected
@@ -25,9 +26,10 @@ internal fun ThemeLibrary(prefs: PlaybackPreferences, television: Boolean, cance
                           onBrowse: (Boolean) -> Unit = {},
                           catalog: suspend () -> List<ReadTheme> = {
                               CommunityTheme.list().map { item -> suspend { item.preview() } }
-                          }, builtIns: @Composable () -> Unit) {
+                          }, builtIns: @Composable (List<ThemeCopy>) -> Unit) {
     val active by prefs.theme.collectAsState()
     var saved by remember(prefs) { mutableStateOf(prefs.themeCopies()) }
+    var manage by remember { mutableStateOf(false) }
     var community by remember { mutableStateOf(false) }
     var remote by remember { mutableStateOf(emptyList<ThemeCopy>()) }
     var remaining by remember { mutableStateOf<List<ReadTheme>?>(null) }
@@ -90,7 +92,7 @@ internal fun ThemeLibrary(prefs: PlaybackPreferences, television: Boolean, cance
     }
     if (notice.isNotEmpty()) Text(notice, color = muted)
     if (!community) {
-        builtIns()
+        builtIns(saved)
         if (active.custom != null && saved.none { it.theme == active }) {
             Key("Save theme copy") {
                 val copy = ThemeCopy.local(active)
@@ -100,8 +102,26 @@ internal fun ThemeLibrary(prefs: PlaybackPreferences, television: Boolean, cance
                 } else notice = "Couldn’t save this theme. Check available space."
             }
         }
-        if (saved.isNotEmpty()) Text("Saved themes", style = MaterialTheme.typography.titleMedium)
+        if (saved.isNotEmpty()) {
+            if (television) Text("Saved themes", style = MaterialTheme.typography.titleMedium)
+            else TextButton(onClick = { manage = !manage }) {
+                Text("Manage saved themes")
+                Icon(androidx.compose.ui.res.painterResource(R.drawable.oh_chevron_down),
+                    if (manage) "Collapse" else "Expand", Modifier.size(18.dp).rotate(if (manage) 180f else 0f))
+            }
+        }
     } else {
+        if (!television) {
+            val uri = androidx.compose.ui.platform.LocalUriHandler.current
+            TextButton(onClick = {
+                try { uri.openUri("https://phillip9933.github.io/OtoHari-Community/") }
+                catch (_: IllegalArgumentException) { issue = "No browser available." }
+            }) {
+                Text("Open OtoHari Community")
+                Spacer(Modifier.width(8.dp))
+                Icon(androidx.compose.ui.res.painterResource(R.drawable.oh_external_link), null, Modifier.size(18.dp))
+            }
+        }
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (issue.isNotEmpty()) Text(issue, color = muted)
         if (!loading) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -153,7 +173,7 @@ internal fun ThemeLibrary(prefs: PlaybackPreferences, television: Boolean, cance
         }
         if (television) return
     }
-    val choices = if (community) remote else saved
+    val choices = if (community) remote else if (television || manage) saved else emptyList()
     for (pair in choices.chunked(2)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (item in pair) key(item.id) {
