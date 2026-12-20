@@ -105,7 +105,8 @@ final class ListeningJourney: XCTestCase {
     }
 
     private func checkIconColors() throws {
-        try tap("App icon")
+        try tap("Themes")
+        try tap("Custom")
         for color in ["Original", "Snow", "Ocean", "Honey", "Coral", "Iris", "Mint", "Rose"] {
             try requireVisible(button(color), "icon " + color)
         }
@@ -121,10 +122,11 @@ final class ListeningJourney: XCTestCase {
             let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.55))
             start.press(forDuration: 0.05, thenDragTo: end)
             try requireVisible(button("Home layout"), "edge back to Settings")
-            try tap("App icon")
+            try tap("Themes")
             try requireVisible(button(color), "restored icon")
             XCTAssertTrue(button(color).isSelected)
         }
+        try tap("Default")
         try tap("Settings")
     }
 
@@ -150,7 +152,7 @@ final class ListeningJourney: XCTestCase {
         try tap("Cancel")
         try tap("Themes")
         try tap("Show theme previews")
-        try tap("Show theme list")
+        try tap("Show theme menu")
         try tap("Settings")
         try tap("Now Playing layout")
         try requireVisible(button("Add item"), "phone editor opens directly")

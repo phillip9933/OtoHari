@@ -114,16 +114,17 @@ struct ThemeSettings: View {
                 if !community { Button { previews.toggle() } label: {
                     AppGlyph(name: previews ? "list" : "layout_grid").frame(width: 22, height: 22)
                         .frame(width: 44, height: 44).contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityLabel(previews ? "Show theme list" : "Show theme previews") }
+                }.buttonStyle(.plain).accessibilityLabel(previews ? "Show theme menu" : "Show theme previews") }
             }
             #else
             Button(open ? language[.close] + " · " + language[.theme] : language[.theme] + " · " + prefs.theme.title) { open.toggle() }
             #endif
             if !television || open {
                 #if os(iOS)
-                artworkMenu
                 themeLibrary
                 if !community {
+                    PhoneAppIconSettings()
+                    artworkMenu
                     phoneAction(importLabel, icon: "download", run: toggleImport)
                     if !notice.isEmpty { Text(notice).font(.caption).foregroundStyle(.secondary) }
                     phoneAction("Edit or share theme", icon: "pencil", run: editTheme)
@@ -175,9 +176,9 @@ struct ThemeSettings: View {
     }
 
     private var themeLibrary: some View {
-        ThemeLibrary(prefs: prefs, community: $community, cancelImport: { importing = false; notice = "" }) {
+        ThemeLibrary(prefs: prefs, community: $community, cancelImport: { importing = false; notice = "" }) { saved in
             #if os(iOS)
-            if previews { previewGrid } else { themeList }
+            if previews { previewGrid } else { themeMenu(saved) }
             #else
             previewGrid
             #endif
@@ -220,33 +221,27 @@ struct ThemeSettings: View {
         }.padding(10).phoneSurface(colors.surface, in: shape)
     }
 
-    private var themeList: some View {
-        let options = ThemePreset.allCases.map(DeviceTheme.preset) + [prefs.profileTheme, prefs.customTheme].compactMap { $0 }
-        return VStack(spacing: 0) {
-            ForEach(options, id: \.key) { option in
-                if option != options.first { Rectangle().fill(colors.line).frame(height: 1) }
-                themeRow(option)
+    private func themeMenu(_ saved: [ThemeCopy]) -> some View {
+        let presets = ThemePreset.allCases.map(DeviceTheme.preset)
+        let local = [prefs.profileTheme, prefs.customTheme].compactMap { $0 }
+        var options = presets + local
+        for theme in saved.map(\.theme) + [prefs.theme] where !options.contains(theme) {
+            options.append(theme)
+        }
+        return PhoneSettingsChoice(label: "Base theme", options: options.map(\.key), selection: Binding(
+            get: { prefs.theme.key },
+            set: { key in
+                if let theme = options.first(where: { $0.key == key }) {
+                    importing = false
+                    notice = ""
+                    prefs.selectTheme(theme)
+                }
             }
-        }.phoneSurface(colors.surface, in: shape).overlay(shape.strokeBorder(colors.line))
-    }
-
-    private func themeRow(_ option: DeviceTheme) -> some View {
-        let palette = ListeningColors(option.listeningPalette(dark: scheme == .dark))
-        let active = prefs.theme == option
-        let tile = RoundedRectangle(cornerRadius: 4)
-        return Button { select(option) } label: {
-            HStack(spacing: 12) {
-                Text("Aa").font(.system(.body, design: option.style?.typeface == "serif" ? .serif : .default).bold())
-                    .lineLimit(1).minimumScaleFactor(0.4).foregroundStyle(palette.accent)
-                    .frame(width: 34, height: 34).background(palette.canvas, in: tile)
-                    .overlay(tile.strokeBorder(colors.muted.opacity(0.45))).accessibilityHidden(true)
-                Text(option.style == nil ? option.title : "Custom · " + option.title)
-                    .font(.body.weight(.semibold)).foregroundStyle(active ? colors.accent : colors.text)
-                    .multilineTextAlignment(.leading)
-                Spacer(minLength: 0)
-                if active { AppGlyph(name: "check").frame(width: 20, height: 20).foregroundStyle(colors.accent) }
-            }.padding(.horizontal, 15).padding(.vertical, 7).frame(minHeight: 50).contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
+        ), name: { key in
+            let theme = options.first { $0.key == key } ?? prefs.theme
+            if let copy = saved.first(where: { $0.theme == theme }) { return "Saved · " + copy.name }
+            return theme.style == nil ? theme.title : "Custom · " + theme.title
+        })
     }
 
     private func phoneAction(_ label: String, icon: String, run: @escaping () -> Void) -> some View {

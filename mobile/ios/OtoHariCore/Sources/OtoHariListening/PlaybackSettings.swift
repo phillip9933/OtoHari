@@ -136,7 +136,7 @@ struct PlaybackSettings: View {
         SettingsTopic.matching(search, downloads: player.downloads != nil,
                                online: !prefs.offlineOnly, cache: session.viewedMedia != nil,
                                listener: prefs.hasListener, history: player.offlineHistory != nil)
-            .subtracting(television ? [.buttonStyle, .car, .appIcon] : [])
+            .subtracting(television ? [.buttonStyle, .car] : [])
     }
 
     var body: some View {
@@ -341,12 +341,6 @@ struct PlaybackSettings: View {
             #if os(iOS)
             Text(language[.buttonStyle]).font(.title2.bold()).foregroundStyle(.tint)
             PhoneInterfaceSettings(prefs: prefs)
-            #else
-            EmptyView()
-            #endif
-        case .appIcon:
-            #if os(iOS)
-            PhoneAppIconSettings()
             #else
             EmptyView()
             #endif

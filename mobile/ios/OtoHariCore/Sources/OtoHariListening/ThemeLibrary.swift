@@ -7,9 +7,10 @@ import OtoHariPlayback
     @ObservedObject var prefs: PlaybackPreferences
     @Binding var community: Bool
     let cancelImport: () -> Void
-    @ViewBuilder let builtIns: () -> Local
+    @ViewBuilder let builtIns: ([ThemeCopy]) -> Local
 
     @State private var saved = [ThemeCopy]()
+    @State private var manage = false
     private typealias Gallery = CommunityPage<CommunityTheme, ThemeCopy>
     @State private var gallery = Gallery()
     @State private var action = Gallery.Action.more
@@ -44,6 +45,12 @@ import OtoHariPlayback
             }
             if !notice.isEmpty { Text(notice).foregroundStyle(.secondary) }
             if community {
+                #if os(iOS)
+                Link(destination: URL(string: "https://phillip9933.github.io/OtoHari-Community/")!) {
+                    Label("Open OtoHari Community", systemImage: "arrow.up.right.square")
+                        .frame(minHeight: 44)
+                }
+                #endif
                 if pending { ProgressView() }
                 if !issue.isEmpty { Text(issue).foregroundStyle(.secondary) }
                 if !pending {
@@ -54,7 +61,7 @@ import OtoHariPlayback
                     }
                 }
             } else {
-                builtIns()
+                builtIns(saved)
                 if prefs.theme.style != nil && !saved.contains(where: { $0.theme == prefs.theme }) {
                     Button("Save theme copy") {
                         if let copy = ThemeCopy.local(prefs.theme), prefs.saveThemeCopy(copy) {
@@ -63,11 +70,20 @@ import OtoHariPlayback
                         } else { notice = "Couldn’t save this theme. Check available space." }
                     }
                 }
-                if !saved.isEmpty { Text("Saved themes").font(.headline) }
+                if !saved.isEmpty {
+                    #if os(iOS)
+                    Button { manage.toggle() } label: {
+                        Label("Manage saved themes", systemImage: manage ? "chevron.up" : "chevron.down")
+                            .frame(minHeight: 44)
+                    }
+                    #else
+                    Text("Saved themes").font(.headline)
+                    #endif
+                }
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: television ? 340 : 138), spacing: television ? 30 : 12)],
                       spacing: television ? 30 : 12) {
-                ForEach(community ? gallery.items : saved) { card($0) }
+                ForEach(community ? gallery.items : (television || manage ? saved : [])) { card($0) }
             }
         }
         .onAppear { saved = prefs.themeCopies() }

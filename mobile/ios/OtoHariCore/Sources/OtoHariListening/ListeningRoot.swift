@@ -14,10 +14,19 @@ private struct LibraryHost: View {
     let account: ListeningAccount
     @ObservedObject var prefs: PlaybackPreferences
     @Binding var theme: DeviceTheme
+    #if os(iOS)
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.colorScheme) private var scheme
+    #endif
     let signOut: () -> Void
 
     var body: some View {
         Library(account: account, theme: $theme, signOut: signOut).id(prefs.offlineOnly)
+            #if os(iOS)
+            .onAppear { PhoneLauncher.shared.sync(prefs.theme.phonePalette(dark: scheme == .dark)) }
+            .onChange(of: prefs.theme.phonePalette(dark: scheme == .dark)) { PhoneLauncher.shared.sync($0) }
+            .onChange(of: phase) { if $0 == .active { PhoneLauncher.shared.update() } }
+            #endif
     }
 }
 

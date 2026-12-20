@@ -3,7 +3,7 @@ import Foundation
 /// Only static setting names are indexed. Never search account details or library data.
 public enum SettingsTopic: CaseIterable, Sendable {
     case language, offline, volume, profile, devices, listening, discover, screen, cache
-    case theme, appIcon, buttonStyle, start, layout, mini, car, speed, playQueue, fades, gain, equalizer, history, quality
+    case theme, buttonStyle, start, layout, mini, car, speed, playQueue, fades, gain, equalizer, history, quality
 
     private var labels: [InterfaceLabel] {
         switch self {
@@ -26,7 +26,7 @@ public enum SettingsTopic: CaseIterable, Sendable {
             #endif
         case .layout: return [.layout, .timeline, .builtInBar]
         case .mini: return [.mini, .miniCover, .miniSecondary, .miniProgress, .miniBefore, .miniAfter, .restoreMini]
-        case .car, .appIcon: return []
+        case .car: return []
         case .speed: return [.speed, .playbackOptions]
         case .playQueue: return [.playQueue]
         case .fades: return [.fades]
@@ -49,11 +49,10 @@ public enum SettingsTopic: CaseIterable, Sendable {
         case .screen: return "keep screen on awake display auto lock now playing standby 画面 常時点灯 自動ロック"
         case .cache: return "media cache device storage artwork cover lyrics storage clear メディア キャッシュ 画像 歌詞 ストレージ"
         case .buttonStyle: return "button style and transitions panel glass blur motion quick gentle solid ボタン スタイル"
-        case .theme: return "themes appearance colors colours palette artwork background glass frosted dark light share import テーマ 配色 背景"
+        case .theme: return "themes app icon launcher home screen community アイコン appearance colors colours palette artwork background glass frosted dark light share import テーマ 配色 背景"
         case .start: return "start screen launch default automatic home library now playing discover 起動画面 ホーム ライブラリ"
         case .layout: return "now playing layout playback bar seek position waveform progress timeline 再生位置 シーク 波形 player style grid portrait landscape tablet wide cassette record vinyl turntable cd rotary knob buttons artwork editor 再生中 レイアウト 配置 プレーヤー カセット レコード 縦長 横長 タブレット"
         case .mini: return "mini-player miniplayer cover art track progress second line next previous buttons ミニプレーヤー カバー"
-        case .appIcon: return "app icon color colour launcher home screen アイコン"
         case .car: return "carplay android auto car vehicle drive driving tabs grid buttons queue radio shuffle repeat favorite 車 カー オーディオ"
         case .speed: return "playback preferences speed rate tempo 再生速度"
         case .playQueue: return "play queue autoplay similar songs when the queue ends 自動再生"
@@ -86,7 +85,7 @@ public enum SettingsTopic: CaseIterable, Sendable {
             case .cache: available = cache
             case .theme, .buttonStyle, .start, .layout, .mini, .car: available = listener
             case .history: available = history
-            case .appIcon, .language, .volume, .screen, .speed, .playQueue, .fades, .gain, .equalizer, .quality: available = true
+            case .language, .volume, .screen, .speed, .playQueue, .fades, .gain, .equalizer, .quality: available = true
             }
             guard available, let text = index[topic] else { return false }
             return tokens.allSatisfy { text.contains($0) }

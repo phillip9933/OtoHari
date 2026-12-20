@@ -1,17 +1,20 @@
 #if os(iOS)
 import SwiftUI
 import UIKit
+import OtoHariCore
 
 @MainActor
-struct PhoneAppIconSettings: View {
-    private struct Icon {
+final class PhoneLauncher: ObservableObject {
+    static let shared = PhoneLauncher()
+    enum Mode: String, CaseIterable { case original = "Default", follow = "Follow theme", custom = "Custom" }
+    struct Icon: Equatable {
         let name: String
         let ink: Int
         let paper: Int
         var alternate: String? { name == "Original" ? nil : "OH" + name }
     }
 
-    private static let icons = [
+    static let icons = [
         Icon(name: "Original", ink: 0xc8fb6c, paper: 0x060807),
         Icon(name: "Snow", ink: 0x151c21, paper: 0xf4f4ee),
         Icon(name: "Ocean", ink: 0x74deff, paper: 0x05283f),
@@ -22,54 +25,122 @@ struct PhoneAppIconSettings: View {
         Icon(name: "Rose", ink: 0xffb8d7, paper: 0x43142d)
     ]
 
+
+    @Published private(set) var mode: Mode
+    @Published private(set) var custom: Icon
+    @Published private(set) var failed = false
+    private var desired: Icon?
+    private var changing = false
+    private var matched = PhoneLauncher.icons[0]
+
+    private init() {
+        let prefs = UserDefaults.standard
+        let current = Self.icons.first { $0.alternate == UIApplication.shared.alternateIconName } ?? Self.icons[0]
+        mode = Mode(rawValue: prefs.string(forKey: "launcher.mode") ?? "") ?? (current.alternate == nil ? .original : .custom)
+        custom = Self.icons.first { $0.name == prefs.string(forKey: "launcher.custom") } ?? current
+    }
+
+    // Match the base theme, never the changing album tint. Compare the vivid
+    // color of each icon, which can be either the logo or its background.
+    static func match(_ palette: OtoHariCore.Palette) -> Icon {
+        if !palette.dark { return icons[1] }
+        func distance(_ icon: Icon) -> Int {
+            let tint = max(icon.paper, icon.ink)
+            var sum = 0
+            for shift in [16, 8, 0] {
+                let delta = ((tint >> shift) & 255) - ((palette.accent >> shift) & 255)
+                sum += delta * delta
+            }
+            return sum
+        }
+        return icons.filter { $0.name != "Snow" }.min { distance($0) < distance($1) } ?? icons[0]
+    }
+
+    func sync(_ palette: OtoHariCore.Palette) {
+        matched = Self.match(palette)
+        update()
+    }
+
+    func select(_ value: Mode) {
+        mode = value
+        UserDefaults.standard.set(value.rawValue, forKey: "launcher.mode")
+        UserDefaults.standard.set(custom.name, forKey: "launcher.custom")
+        update()
+    }
+
+    func choose(_ icon: Icon) {
+        custom = icon
+        select(.custom)
+    }
+
+    func update() {
+        switch mode {
+        case .original: desired = Self.icons[0]
+        case .follow: desired = matched
+        case .custom: desired = custom
+        }
+        apply()
+    }
+
+    // UIKit serializes icon requests and may show an alert. Coalesce rapid theme edits.
+    private func apply() {
+        let app = UIApplication.shared
+        guard !changing, let icon = desired, app.supportsAlternateIcons, app.applicationState == .active else { return }
+        failed = false
+        guard app.alternateIconName != icon.alternate else { return }
+        changing = true
+        Task { @MainActor in
+            do { try await app.setAlternateIconName(icon.alternate) }
+            catch { failed = true }
+            changing = false
+            if desired != icon { apply() }
+        }
+    }
+}
+
+@MainActor
+struct PhoneAppIconSettings: View {
     @Environment(\.listeningColors) private var colors
-    @State private var selected = UIApplication.shared.alternateIconName
-    @State private var busy = false
-    @State private var failed = false
+    @ObservedObject private var launcher = PhoneLauncher.shared
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("App icon").font(.largeTitle.bold()).foregroundStyle(colors.accent).accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: 10) {
+            Text("App icon").font(.headline).accessibilityAddTraits(.isHeader)
             if UIApplication.shared.supportsAlternateIcons {
-                Text("Choose a color for this device. Your in-app theme stays the same.").foregroundStyle(colors.muted)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 90), spacing: 8)], spacing: 12) {
-                    ForEach(Self.icons, id: \.name) { icon in
-                        let chosen = selected == icon.alternate
-                        Button { change(to: icon) } label: {
-                            VStack(spacing: 5) {
-                                AppGlyph(name: "symbol").frame(width: 50, height: 32)
-                                    .foregroundStyle(ListeningColors.rgb(icon.ink))
-                                    .frame(width: 66, height: 66)
-                                    .background(ListeningColors.rgb(icon.paper), in: RoundedRectangle(cornerRadius: 14))
-                                    .padding(5)
-                                    .overlay(RoundedRectangle(cornerRadius: 18)
-                                        .stroke(chosen ? colors.accent : colors.line, lineWidth: chosen ? 2 : 1))
-                                Text(icon.name).font(.subheadline.weight(.medium))
-                                    .foregroundStyle(chosen ? colors.accent : colors.text)
+                Picker("App icon", selection: Binding(get: { launcher.mode }, set: launcher.select)) {
+                    ForEach(PhoneLauncher.Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.segmented)
+                if launcher.mode == .custom {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 90), spacing: 8)], spacing: 12) {
+                        ForEach(PhoneLauncher.icons, id: \.name) { icon in
+                            let chosen = launcher.custom == icon
+                            Button { launcher.choose(icon) } label: {
+                                VStack(spacing: 5) {
+                                    AppGlyph(name: "symbol").frame(width: 50, height: 32)
+                                        .foregroundStyle(ListeningColors.rgb(icon.ink))
+                                        .frame(width: 66, height: 66)
+                                        .background(ListeningColors.rgb(icon.paper), in: RoundedRectangle(cornerRadius: 14))
+                                        .padding(5)
+                                        .overlay(RoundedRectangle(cornerRadius: 18)
+                                            .stroke(chosen ? colors.accent : colors.line, lineWidth: chosen ? 2 : 1))
+                                    Text(icon.name).font(.subheadline.weight(.medium))
+                                        .foregroundStyle(chosen ? colors.accent : colors.text)
+                                }
                             }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(chosen ? .isSelected : [])
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(chosen ? .isSelected : [])
-                        .disabled(busy)
                     }
+                } else if launcher.mode == .follow {
+                    Text("Uses the closest icon color to your base theme.").font(.caption).foregroundStyle(colors.muted)
                 }
-                if failed { Text("Couldn’t change the app icon. Try again.").foregroundStyle(colors.text) }
+                if launcher.failed {
+                    Button("Retry icon change", action: launcher.update)
+                }
             } else {
                 Text("App icon changes are unavailable on this device.").foregroundStyle(colors.muted)
             }
-        }
-    }
-
-    private func change(to icon: Icon) {
-        guard !busy, selected != icon.alternate else { return }
-        busy = true
-        failed = false
-        Task { @MainActor in
-            do { try await UIApplication.shared.setAlternateIconName(icon.alternate) }
-            catch { failed = true }
-            selected = UIApplication.shared.alternateIconName
-            busy = false
-        }
+        }.padding(.vertical, 6)
     }
 }
 #endif
