@@ -25,6 +25,20 @@ class DeviceThemeTest {
         assertEquals(custom.resolve(false), custom.phonePalette(false))
     }
 
+    @Test fun accountColorsRespectSitePolicyAndOnlyClearOnExplicitReset() {
+        val row = JSONObject("""{"theme":"dark","site":{"allow_user_css":true},
+            "custom_css":{"enabled":true,"text":":root{--color-primary:#ace}"}}""")
+        assertEquals(0xaaccee, DeviceTheme.followed(row, true)?.profile?.accent)
+        row.getJSONObject("site").put("allow_user_css", false)
+        assertEquals(DeviceTheme(ThemePreset.Dark), DeviceTheme.importProfile(row, true))
+        assertEquals(DeviceTheme(ThemePreset.Dark), DeviceTheme.followed(row, true))
+        assertNull(DeviceTheme.followed(row.put("theme", JSONObject.NULL), true))
+        assertNull(DeviceTheme.followed(JSONObject("""{"theme":null,"stored":false}"""), true))
+        for (body in listOf("{}", """{"theme":"missing"}""", """{"theme":null,"site":{}}""")) {
+            assertTrue(runCatching { DeviceTheme.followed(JSONObject(body), false) }.isFailure)
+        }
+    }
+
     private fun copy(css: String) = DeviceTheme.importProfile(JSONObject().put("theme","system")
         .put("custom_css", JSONObject().put("enabled", true).put("text", css)), true)
 

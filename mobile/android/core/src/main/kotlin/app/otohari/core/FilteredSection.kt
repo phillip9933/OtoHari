@@ -28,6 +28,29 @@ data class SectionSlot(val after: Int = 0, val display: ShelfDisplay? = null, va
 fun List<FilteredSection>.onBoard(home: Boolean): List<FilteredSection> =
     filter { it.slot(home) != null }.sortedWith(compareBy({ it.slot(home)!!.after }, { it.slot(home)!!.boardIndex }))
 
+/** Include ties in saved order. Use the same row sequence for drawing and for moving one step. */
+fun List<FilteredSection>.sectionKeys(builtins: List<String>, home: Boolean): List<String> {
+    val keys = builtins.toMutableList()
+    for (row in onBoard(home).asReversed()) {
+        keys.add(minOf(checkNotNull(row.slot(home)).after, builtins.size), row.key)
+    }
+    return keys
+}
+
+/** The storage format counts preceding built-in shelves, while the editor shows one ordered list.
+ * Only rewrite the selected board, keeping each filter’s other position intact. */
+fun List<FilteredSection>.inBoardOrder(keys: List<String>, home: Boolean): List<FilteredSection> {
+    val active = onBoard(home).associateBy { it.key }
+    if (active.isEmpty()) return this
+    val positions = mutableMapOf<String, SectionSlot>()
+    var after = 0
+    keys.forEachIndexed { index, key ->
+        val slot = active[key]?.slot(home)
+        if (slot == null) after++ else positions[key] = slot.copy(after = after, boardIndex = index)
+    }
+    return map { if (it.slot(home) != null) it.placed(home, positions[it.key]) else it }
+}
+
 data class FilteredSection(
     val id: String = UUID.randomUUID().toString(), val name: String = "", val kind: SectionKind = SectionKind.Songs,
     val query: String = "", val rules: SmartRules = SmartRules(), val favoritesOnly: Boolean = false,
@@ -75,7 +98,7 @@ data class FilteredSection(
 
     companion object {
         fun from(source: BrowseSource): FilteredSection? {
-            if (source.detail != null || source.section != null) return null
+            if (!source.canSaveSection) return null
             val kind = when (source.destination) {
                 Destination.Artists -> SectionKind.Artists
                 Destination.Albums -> SectionKind.Albums
@@ -138,7 +161,7 @@ class FilterSample internal constructor(val picks: List<Pick>, private val page:
         val full = if (truncated) session.resolveSmart(rules = source.playlistRules) else page.tracks
         val start = full.indexOfFirst { it.id == id }
         if (start < 0) throw PlaylistChanged()
-        return FilterPlayback(full, start, source.continuation(page.next))
+        return FilterPlayback(full, start, source.continuation(page.next, page.extent))
     }
 }
 

@@ -129,7 +129,7 @@ private suspend fun DroppedNeedle.Session.submitAlbum(group: String, body: JSONO
     require(result.opt("success") == true && result.mbid("musicbrainz_id") == group)
     return when (result.getString("status")) {
         "awaiting_approval" -> "Awaiting approval"
-        "imported" -> "Imported"
+        "imported" -> requestReceipt(result.place(), "Imported")
         "queued", "pending", "downloading" -> "Requested"
         else -> throw IOException()
     }

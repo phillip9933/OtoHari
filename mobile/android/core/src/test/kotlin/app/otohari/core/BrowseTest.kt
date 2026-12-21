@@ -12,6 +12,19 @@ class BrowseTest {
         assertEquals("Soft Rock", picks.single { (it.genreTrackCount ?: 0) >= 10 }.pin.title)
     }
 
+    @Test fun waitingForApprovalPreservesSlotsAndSkipsLocalFiles() {
+        val page = playlistPage(JSONObject("""{"is_redacted":false,"is_owner":true,"tracks":[
+            {"id":"one","place":"waiting","source_type":"local","track_source_id":"blocked","track_name":"Pending","artist_name":"Artist"},
+            {"id":"two","place":"on_server","available_sources":["local"],"library_file_id":"shared","local_album_id":"live","album_id":"old"},
+            {"id":"three","place":"waiting","source_type":"","album_id":"held"},
+            {"id":"four","source_type":"local","track_source_id":"legacy","album_id":"legacyAlbum"}]}"""))
+        assertEquals(listOf("shared", "legacy"), page.tracks.map { it.id })
+        assertEquals(listOf("live", "legacyAlbum"), page.tracks.map { it.albumId })
+        val slots = requireNotNull(page.playlistOrder)
+        assertEquals(listOf(0, 2), slots.indices.filter { slots[it] is PlaylistSlot.Missing })
+        assertTrue(slots.filterIsInstance<PlaylistSlot.Missing>().all { it.waiting && !it.mayReview && it.sample == null })
+    }
+
     @Test fun missingPlaylistRowsKeepSourcePositionsButNeverBecomeQueueOrDownloadItems() {
         val result = playlistPage(JSONObject("""{"tracks":[
             {"id":"one","source_type":"local","track_source_id":"song"},
@@ -38,8 +51,8 @@ class BrowseTest {
     @Test fun dailyMixAndShelvesUseLibraryIds() {
         val rows = discoverRows(JSONObject("""{"sections":[
           {"content":{"shape":"mixes","mixes":[{"id":"slot","name":"Mix","tracks":[
-            {"title":"One","local_track_id":"a","album":{"local_id":"album"}},
-            {"title":"Remote","local_track_id":null},{"title":"Two","local_track_id":"b"}]}]}},
+            {"title":"One","local_track_id":"a","album":{"local_id":"album","musicbrainz_id":"22222222-2222-4222-8222-222222222222"}},
+            {"title":"Remote","local_track_id":null},{"title":"Two","local_track_id":"b","album":{"musicbrainz_id":"22222222-2222-4222-8222-222222222222"}}]}]}},
           {"content":{"shape":"shelf","shelf":{"title":"Try","items":[
             {"kind":"album","title":"Remote","musicbrainz_id":"not-local"},
             {"kind":"album","local_id":"album","title":"An album"},
@@ -50,6 +63,7 @@ class BrowseTest {
           {"content":{"shape":"future"}}]}"""))
         assertEquals(listOf("slot", "album", "artist", "Rock", "rare"), rows.map { it.pin.id })
         assertEquals(listOf("a", "b"), rows.first().tracks.map { it.id })
+        assertEquals(listOf("album", "/art/group:22222222-2222-4222-8222-222222222222"), rows.first().tracks.map { it.artworkId })
         val selected = requireNotNull(rows.first().dailyMixPage)
         assertEquals(rows.first().tracks, selected.tracks)
         assertEquals(listOf(0, null, 1), selected.mix?.entries?.map { it.queueIndex })

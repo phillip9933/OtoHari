@@ -28,6 +28,62 @@ public final class SmartFadePlanTest {
         return fade.blend(at, at, at, true, true, 1, 1);
     }
 
+    @Test public void wholeSilentWindowLeavesRoomForSpliceWithinMeasuredAudio() {
+        Edge blank = new Edge(180_000, new float[60], new float[60], null, 1);
+        SmartFadePlan tail = new SmartFadePlan(blank, edge(0, 0), 2000);
+        assertEquals(5920, tail.tail.duration - tail.tailEndMs + tail.overlapMs);
+        assertEquals(20, tail.overlapMs);
+        SmartFadePlan head = new SmartFadePlan(edge(0, 0), blank, 2000);
+        assertEquals(5900, head.headStartMs);
+        assertEquals(20, head.overlapMs);
+        assertEquals(0, new SmartFadePlan(blank, blank, 2000).overlapMs);
+        Edge missing = new Edge(180_000, new float[0], new float[0], null, 1);
+        assertEquals(0, new SmartFadePlan(missing, edge(0, 0), 2000).overlapMs);
+    }
+
+    @Test public void untaggedDitherNeedsEveryPeakBelowTheFloorBeforeAndAfterGain() {
+        float[] levels = new float[60], peaks = new float[60];
+        Arrays.fill(levels, 1f / 32768);
+        Arrays.fill(peaks, 2f / 32768);
+        Edge quiet = new Edge(28_000, levels, peaks, null, 1);
+        SmartFadePlan tail = new SmartFadePlan(quiet, edge(0, 0), 2000);
+        assertEquals(5920, tail.tail.duration - tail.tailEndMs + tail.overlapMs);
+        assertEquals(20, tail.overlapMs);
+        assertEquals(5900, new SmartFadePlan(edge(0, 0), quiet, 2000).headStartMs);
+        assertEquals(0, new SmartFadePlan(quiet, quiet, 2000).overlapMs);
+        assertEquals(0, new Edge(28_000, levels, peaks, null, 2).silenceMs);
+        peaks[10] = 3f / 32768;
+        assertEquals(0, new Edge(28_000, levels, peaks, null, 1).silenceMs);
+        assertEquals(0, new Edge(28_000, levels, peaks, null, .5).silenceMs);
+    }
+
+    @Test public void compressedSilenceKeepsSpliceWithReplayGainButProtectsPeaks() {
+        float[] levels = new float[60], peaks = new float[60];
+        Arrays.fill(levels, .00032f);
+        Arrays.fill(peaks, 48f / 32768);
+        Edge quiet = new Edge(28_000, levels, peaks, -6., 1);
+        SmartFadePlan tail = new SmartFadePlan(quiet, edge(0, 0), 2000);
+        assertEquals(5920, tail.tail.duration - tail.tailEndMs + tail.overlapMs);
+        assertEquals(20, tail.overlapMs);
+        assertEquals(5900, new SmartFadePlan(edge(0, 0), quiet, 2000).headStartMs);
+        assertEquals(0, new SmartFadePlan(quiet, quiet, 2000).overlapMs);
+        Edge louder = new Edge(28_000, levels, peaks, -6., 2);
+        assertEquals(0, new SmartFadePlan(louder, edge(0, 0), 2000).overlapMs);
+        peaks[17] = .03f;
+        Edge spike = new Edge(28_000, levels, peaks, -6., 1);
+        assertEquals(0, new SmartFadePlan(spike, edge(0, 0), 2000).overlapMs);
+    }
+
+    @Test public void delayedCutOnlyAppliesInsideMeasuredTrailingSilence() {
+        SmartFadePlan cut = new SmartFadePlan(edge(3000, 0), edge(0, 0), 2000);
+        assertEquals(20, cut.overlapMs);
+        assertTrue(cut.canStart(45, 80));
+        assertFalse(cut.canStart(81, 80));
+        assertFalse(cut.canStart(-1, 80));
+        assertFalse(new SmartFadePlan(edge(0, 0), edge(3000, 0), 2000).canStart(45, 80));
+        assertFalse(plan(0, 0, 2000).canStart(0, 80));
+    }
+
     @Test public void quietMasterWithPositiveReplayGain() {
         Edge edge = new Edge(60_000, bins(.05f), bins(.1f), 6., 2);
         assertEquals(0, edge.silenceMs);
@@ -113,6 +169,39 @@ public final class SmartFadePlanTest {
         Levels middle = at(plan.begin(), 10);
         assertEquals(.707, middle.incoming, .001);
         assertEquals(.707, middle.outgoing, .001);
+    }
+
+    private static Edge pulses(int period, int phase, int length, boolean reverse) {
+        float[] levels = new float[length];
+        for (int i = 0; i < length; i++)
+            levels[reverse ? length - i - 1 : i] = i % period == phase ? .4f : .12f;
+        return new Edge(12000, levels, levels, null, 1);
+    }
+
+    @Test public void rhythmicBoundaryMatches18WithoutFadingUnrelatedTracks() {
+        Edge tail = pulses(5, 1, 60, true);
+        Edge head = pulses(5, 2, 60, false);
+        SmartFadePlan aligned = new SmartFadePlan(tail, head, 4000);
+        assertEquals(2100, aligned.overlapMs);
+        assertEquals(0, aligned.headStartMs);
+        Handoff mix = aligned.begin();
+        at(mix, 0);
+        Levels middle = at(mix, 1050);
+        assertEquals(.7071, middle.outgoing, .001);
+        assertEquals(.7071, middle.incoming, .001);
+        assertEquals(1600, new SmartFadePlan(tail, head, 2000).overlapMs);
+        assertEquals(0, new SmartFadePlan(tail, pulses(7, 2, 60, false), 4000).overlapMs);
+        assertEquals(0, new SmartFadePlan(tail, pulses(5, 2, 20, false), 4000).overlapMs);
+        float[] gap = bins(.12f);
+        for (int i = 2; i < gap.length; i += 5) gap[i] = .4f;
+        Arrays.fill(gap, 0, 3, 0f);
+        SmartFadePlan splice = new SmartFadePlan(tail, new Edge(12000, gap, gap, null, 1), 4000);
+        assertEquals(300, splice.headStartMs);
+        assertEquals(20, splice.overlapMs);
+        float[] irregular = bins(.12f);
+        for (int i = 2; i < irregular.length; i += 5) if (i != 12) irregular[i] = .4f;
+        assertEquals(0, new SmartFadePlan(tail, new Edge(12000, irregular, irregular, null, 1), 4000).overlapMs);
+        assertEquals(0, new SmartFadePlan(tail, edge(0, 0), 4000).overlapMs);
     }
 
     @Test public void punchyToPunchyNoSilenceNoBeats() {

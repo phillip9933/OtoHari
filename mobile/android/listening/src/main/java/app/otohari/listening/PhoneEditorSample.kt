@@ -75,8 +75,8 @@ internal fun PhoneTileSample(tile: PlayerTile, deck: DeckKey?, preview: Boolean)
             PlayerField.Elapsed -> "1:24"
             PlayerField.Duration -> "3:42"
             PlayerField.Remaining -> "−2:18"
-            else -> if (preview) tile.caption("Midnight Lines", "Mira", "Night Signals", 0, 12)
-                else tile.caption("Track Title", "Artist Name", "Album Title", 0, 12)
+            else -> if (preview) tile.caption("Midnight Lines", "Mira", "Night Signals", 0, 12, 84000, 222000)
+                else tile.caption("Track Title", "Artist Name", "Album Title", 0, 12, 84000, 222000)
         }
         DeckCaption(tile, text, television = false)
         return

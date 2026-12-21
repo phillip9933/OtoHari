@@ -227,7 +227,7 @@ internal fun SelectionCell(rows: InlineRows?, index: Int?, grid: Boolean = false
     }
 }
 
-private enum class SelectionAction(val label: String, val icon: Int) {
+internal enum class SelectionAction(val label: String, val icon: Int) {
     Play("Play", R.drawable.oh_play), Shuffle("Shuffle", R.drawable.oh_shuffle),
     Next("Play next", R.drawable.oh_list_start), UpNext("Add to Up Next", R.drawable.oh_list_plus),
     Queue("Add to queue", R.drawable.oh_list_end), Playlist("Add to playlist", R.drawable.oh_list_music),
@@ -238,8 +238,30 @@ internal class PlaylistRemoval(val title: String, val entries: List<String>, val
 
 @Composable
 internal fun SelectionBar(state: InlineSelection, session: DroppedNeedle.Session, layout: HomeLayout, player: LibraryPlayer,
-                          expired: () -> Unit, playlist: (List<Track>) -> Unit, removal: PlaylistRemoval? = null) {
+                          expired: () -> Unit, playlist: (List<Track>) -> Unit, removal: PlaylistRemoval? = null,
+                          manageDownloads: Boolean = false) {
     val rows = state.rows ?: return
+    val store = if (manageDownloads && rows.offline && rows.albums == null) player.downloads else null
+    val copies = remember(store, session, rows, state.chosen) {
+        store?.selectedCopies(session, state.chosen.map(rows.songs::get))
+    }
+    var removingCopies by remember(copies) { mutableStateOf(false) }
+    fun editCopies(keep: Boolean) {
+        removingCopies = false
+        if (copies == null || store == null || player.downloads !== store || !store.editCopies(copies, keep)) {
+            state.error = "Downloads changed or are busy. Check the selection and try again."
+        } else state.close()
+    }
+    if (removingCopies && copies != null) {
+        val count = if (copies.files.size == 1) "1 offline copy" else copies.files.size.toString() + " offline copies"
+        AlertDialog(onDismissRequest = { removingCopies = false },
+            title = { Text("Remove $count from this device?") },
+            text = { Text("Your library won’t change. These songs will be excluded from automatic downloads until you save them again.") },
+            dismissButton = { TextButton(onClick = { removingCopies = false }) { Text("Keep music") } },
+            confirmButton = { TextButton(onClick = { editCopies(false) }) {
+                Text("Remove", color = MaterialTheme.colorScheme.error)
+            } })
+    }
     var confirmRemoval by remember(state, rows, removal) { mutableStateOf(false) }
     if (removal != null && confirmRemoval && state.chosen.isNotEmpty()) {
         val selected = state.chosen.map(removal.entries::get)
@@ -295,37 +317,67 @@ internal fun SelectionBar(state: InlineSelection, session: DroppedNeedle.Session
           catch (_: Exception) { state.error = "Couldn’t load the selection. Try again." }
         finally { pending = null; state.busy = false }
     }
-    val enabled = !state.busy && state.chosen.isNotEmpty()
-    var menu by remember(rows) { mutableStateOf(false) }
+    PhoneSelectionBar(state.chosen.size, state::all, offline = session.offlineOnly || rows.offline,
+        canDownload = player.downloads != null, busy = state.busy, error = state.error, close = state::close,
+        perform = { action ->
+            if (!state.busy && state.chosen.isNotEmpty()) {
+                state.error = null
+                state.busy = true
+                pending = action
+            }
+        }) { dismiss ->
+        if (copies != null) {
+            if (copies.canKeep) DropdownMenuItem(
+                text = { Text("Keep downloads") },
+                leadingIcon = { Icon(painterResource(R.drawable.oh_download), null, Modifier.size(20.dp)) },
+                onClick = { dismiss(); editCopies(true) })
+            DropdownMenuItem(
+                text = { Text("Remove selected") },
+                leadingIcon = { Icon(painterResource(R.drawable.oh_trash), null, Modifier.size(20.dp)) },
+                onClick = { dismiss(); removingCopies = true })
+        }
+        if (removal != null) DropdownMenuItem(
+            text = { Text("Remove from playlist") },
+            leadingIcon = { Icon(painterResource(R.drawable.oh_trash), null, Modifier.size(20.dp)) },
+            onClick = { dismiss(); confirmRemoval = true })
+    }
+}
+
+/** Same controls for inline Library selection and the resolved track list in Discover. */
+@Composable
+internal fun PhoneSelectionBar(
+    selectedCount: Int, selectAll: (Boolean) -> Unit, offline: Boolean, canDownload: Boolean,
+    busy: Boolean = false, error: String? = null, close: (() -> Unit)? = null,
+    perform: (SelectionAction) -> Unit, extras: @Composable (() -> Unit) -> Unit = {}
+) {
+    val enabled = !busy && selectedCount > 0
+    var menu by remember { mutableStateOf(false) }
     fun apply(action: SelectionAction) {
         menu = false
-        if (state.busy || state.chosen.isEmpty()) return
-        state.error = null
-        state.busy = true
-        pending = action
+        if (enabled) perform(action)
     }
     Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(16.dp)) {
         BoxWithConstraints {
             val scale = LocalDensity.current.fontScale
             val compact = maxWidth < (320 * scale).dp
             val showLabel = maxWidth >= (188 + 48 * scale).dp
-            val count = "${state.chosen.size} selected"
+            val count = "${selectedCount} selected"
             Column {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(modifier = Modifier.size(48.dp), onClick = state::close) { Icon(painterResource(R.drawable.oh_x), "Cancel selection") }
+                Row(Modifier.fillMaxWidth().padding(start = if (close == null) 12.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (close != null) IconButton(modifier = Modifier.size(48.dp), onClick = close) { Icon(painterResource(R.drawable.oh_x), "Cancel selection") }
                     Text(count, color = lime, style = MaterialTheme.typography.titleSmall,
                         modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
                     if (compact) {
-                        IconButton(modifier = Modifier.size(48.dp), onClick = { state.all(true) }, enabled = !state.busy) {
+                        IconButton(modifier = Modifier.size(48.dp), onClick = { selectAll(true) }, enabled = !busy) {
                             Icon(painterResource(R.drawable.oh_list_checks), "Select loaded")
                         }
                     } else {
-                        TextButton(onClick = { state.all(true) }, enabled = !state.busy) { Text("Select loaded") }
+                        TextButton(onClick = { selectAll(true) }, enabled = !busy) { Text("Select loaded") }
                     }
-                    TextButton(onClick = { state.all(false) }, enabled = enabled) { Text("Clear") }
+                    TextButton(onClick = { selectAll(false) }, enabled = enabled) { Text("Clear") }
                 }
-                if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                state.error?.let { Text(it, Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.error) }
+                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                error?.let { Text(it, Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.error) }
                 Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PrimaryButton(onClick = { apply(SelectionAction.Play) }, enabled = enabled, modifier = Modifier.weight(1f),
@@ -352,16 +404,13 @@ internal fun SelectionBar(state: InlineSelection, session: DroppedNeedle.Session
                             Text(count, Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                                 color = lime, style = MaterialTheme.typography.titleSmall)
                             for (action in listOf(SelectionAction.UpNext, SelectionAction.Queue, SelectionAction.Playlist, SelectionAction.Download)) {
-                                if (action == SelectionAction.Download && player.downloads == null) continue
-                                if ((session.offlineOnly || rows.offline) && action in listOf(SelectionAction.Download, SelectionAction.Playlist)) continue
+                                if (action == SelectionAction.Download && !canDownload) continue
+                                if (offline && action in listOf(SelectionAction.Download, SelectionAction.Playlist)) continue
                                 DropdownMenuItem(text = { Text(action.label) }, leadingIcon = {
                                     Icon(painterResource(action.icon), null, Modifier.size(20.dp))
                                 }, onClick = { apply(action) })
                             }
-                            if (removal != null) DropdownMenuItem(
-                                text = { Text("Remove from playlist") },
-                                leadingIcon = { Icon(painterResource(R.drawable.oh_trash), null, Modifier.size(20.dp)) },
-                                onClick = { menu = false; confirmRemoval = true })
+                            extras { menu = false }
                         }
                     }
                 }

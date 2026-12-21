@@ -10,6 +10,16 @@ fun genreGuide(input: String): DiscoverGuide? {
     return DiscoverGuide(name, emptyList(), block = DiscoverBlock.Genres, genre = Pin(Kind.Genre, name, name))
 }
 
+// An unlisted style can have recommendations on DN. Keep it outside library results and selection.
+fun BrowseSource.genreSearchGuide(picks: List<Pick>, libraryOnly: Boolean, offline: Boolean): DiscoverGuide? {
+    if (destination != Destination.Genres || detail != null || section != null || libraryOnly || offline ||
+        SongLink.present(query)) return null
+    val target = genreGuide(query) ?: return null
+    return target.takeUnless {
+        picks.any { it.pin.kind == Kind.Genre && it.pin.id.trim().equals(target.title, ignoreCase = true) }
+    }
+}
+
 suspend fun DroppedNeedle.Session.genrePage(genre: Pin, offset: Int = 0): ExplorePage {
     require(genre.kind == Kind.Genre && genreGuide(genre.id)?.title == genre.id && offset in 0..Int.MAX_VALUE - 24)
     val response = genreDocument(genre.id, offset)

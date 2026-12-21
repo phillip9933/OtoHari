@@ -183,7 +183,20 @@ class AutomaticDownloadsTest {
         assertEquals("Pop", calls[5].url.queryParameter("genre"))
         assertTrue(calls[6].url.encodedPath.endsWith("/smart-playlists/smart/tracks"))
         assertEquals(plan.index, DownloadIndex.decode(plan.index.encode()))
+        assertEquals(mapOf(sources[4].key to list.rules), plan.index.deviceRules)
+        assertTrue(plan.index.editing(DownloadPolicy()).deviceRules.isEmpty())
         assertTrue(plan.index.editing(DownloadPolicy()).members.isEmpty())
+    }
+
+    @Test fun removedDeviceListKeepsItsFilesAndDoesNotBlockOtherSources() = runBlocking {
+        val list = DeviceList("Gone", SmartRules(limit = 1))
+        val device = DownloadCollection.from(list.pin)!!
+        val index = DownloadIndex(DownloadPolicy(listOf(device, recent)), members = mapOf(device.key to listOf("old")))
+        val plan = session(one).downloadPlan(index, emptyList())
+        assertTrue(plan.incomplete)
+        assertEquals(listOf("old"), plan.index.members[device.key])
+        assertEquals(listOf("song"), plan.wanted.map { it.id })
+        assertTrue(plan.reconcile(listOf(SavedTrack(song.copy(id = "old"), temp.root, 200, true)), emptySet()).obsolete.isEmpty())
     }
 
     @Test fun changingOrIncompletePagesNeverBecomeDeletionPlans() = runBlocking {

@@ -158,6 +158,16 @@ internal fun ColumnScope.ServerDownloadList(
             verticalArrangement = Arrangement.spacedBy(if (television) 0.dp else 10.dp),
             contentPadding = PaddingValues(bottom = if (paging) 0.dp else LocalDockInset.current)) {
             if (!television && group == null) item(key = "held-files") { HeldFilesLink { held = "" } }
+            if (!failed) response?.let { page ->
+                page.sourceNotice?.let { message ->
+                    item(key = "source-health") {
+                        Column {
+                            Text(message, Modifier.padding(vertical = 8.dp), color = lettering)
+                            WebDetail(account.downloadSourcesPage(page), "Check download sources in DN", television)
+                        }
+                    }
+                }
+            }
             if (response?.items?.isEmpty() == true) item {
                 Text(when {
                     group != null && page == 1 -> "No DN downloads for this album."

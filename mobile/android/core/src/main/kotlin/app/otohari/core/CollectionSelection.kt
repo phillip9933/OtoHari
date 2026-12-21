@@ -37,6 +37,8 @@ class CollectionSelection private constructor(val rows: List<Pin>, private val s
         return CollectionSelection(rows, indices.toSet())
     }
     fun all() = CollectionSelection(rows, rows.indices.toSet())
+    /** Shuffle collection order while keeping each collection's internal track order intact. */
+    fun shuffledAll() = CollectionSelection(rows.shuffled(), rows.indices.toSet())
     fun clear() = CollectionSelection(rows, emptySet())
 
     suspend fun review(session: DroppedNeedle.Session, layout: HomeLayout) = review { pin, cursor ->

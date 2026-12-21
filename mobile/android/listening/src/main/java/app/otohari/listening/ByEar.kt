@@ -26,7 +26,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -41,19 +43,49 @@ import kotlinx.coroutines.ensureActive
 
 private class SoundStart(val station: Station, val play: LibraryPlayer.PlayRequest, val queue: List<Track>)
 
+// Only completed results belong to a visit. A radio request is cancelled
+// when the listener opens another page, including Now Playing and the queue.
+internal class ByEarVisit(initial: Track?) {
+    var seed by mutableStateOf(initial)
+        private set
+    var scroll = LazyListState()
+        private set
+    var matches by mutableStateOf<List<SoundMatch>?>(null)
+    var tuned by mutableStateOf<String?>(null)
+        private set
+    enum class Control { Play, Browse }
+    var restoreFocus: Control? = null
+    var compare by mutableStateOf(false)
+    var plot by mutableStateOf<SoundComparison?>(null)
+
+    fun select(id: String?) {
+        if (tuned == id) return
+        tuned = id
+        compare = false
+        plot = null
+    }
+
+    fun choose(song: Track) {
+        if (seed?.id == song.id) return
+        seed = song
+        matches = null
+        scroll = LazyListState()
+        select(null)
+    }
+}
+
 @Composable
 internal fun ColumnScope.ByEar(account: DroppedNeedle.Session, player: LibraryPlayer, current: Track?,
-                               initial: Track?, television: Boolean, expired: () -> Unit,
-                               play: (List<Track>, Int) -> Unit, station: (Pin) -> Unit, close: () -> Unit) {
-    var seed by remember { mutableStateOf(initial) }
-    var choosing by remember { mutableStateOf(initial == null) }
+                               visit: ByEarVisit, television: Boolean, expired: () -> Unit,
+                               play: (List<Track>, Int) -> Unit, station: (Pin) -> Unit, close: () -> Unit,
+                               dock: (@Composable ColumnScope.() -> Unit)?) {
+    val language = LocalLanguage.current.active
+    val selected = visit.seed
+    var choosing by remember { mutableStateOf(selected == null) }
     var attempt by remember { mutableIntStateOf(0) }
-    val selected = seed
     val search = choosing || selected == null
-    val scroll = remember(selected, attempt) { LazyListState() }
-    var matches by remember(selected, attempt) { mutableStateOf<List<SoundMatch>?>(null) }
+    val tuned = visit.tuned
     var message by remember(selected, attempt) { mutableStateOf("") }
-    var tuned by remember(selected, attempt) { mutableStateOf<String?>(null) }
     var starting by remember(tuned, search) { mutableStateOf<SoundStart?>(null) }
     var notice by remember(tuned, search) { mutableStateOf("") }
     val change = remember { FocusRequester() }
@@ -66,6 +98,7 @@ internal fun ColumnScope.ByEar(account: DroppedNeedle.Session, player: LibraryPl
             restoreChoice = television
         } else close()
     }
+    if (!television) PhoneEdgeBack(Triple(selected?.id, search, starting != null))
     BackHandler { back() }
     LaunchedEffect(starting) {
         val request = starting ?: return@LaunchedEffect
@@ -74,51 +107,54 @@ internal fun ColumnScope.ByEar(account: DroppedNeedle.Session, player: LibraryPl
             val tracks = request.station.next(account, emptyList())
             ensureActive()
             if (starting !== request || !player.acceptPlay(request.play)) return@LaunchedEffect
-            if (player.queue !== request.queue) notice = "Queue changed. Start radio again to replace it."
-            else if (tracks.isEmpty()) notice = "No playable library tracks for this station."
+            if (player.queue !== request.queue) notice = language[InterfaceLabel.EarQueueChanged]
+            else if (tracks.isEmpty()) notice = language[InterfaceLabel.ExploreStationEmpty]
             else player.startStation(request.station, tracks)
         } catch (e: CancellationException) { throw e }
           catch (_: SessionExpired) { ensureActive(); expired() }
-          catch (_: Exception) { ensureActive(); notice = "Couldn’t start this station. Try again." }
+          catch (_: Exception) { ensureActive(); notice = language[InterfaceLabel.ExploreStationError] }
         finally { if (isActive && starting === request) starting = null }
     }
     LaunchedEffect(selected, attempt) {
-        if (selected == null) return@LaunchedEffect
+        if (selected == null || visit.matches != null) return@LaunchedEffect
         try {
             val rows = account.soundMatches(selected.id)
             ensureActive()
-            matches = rows
-            tuned = rows.firstOrNull()?.track?.id
+            visit.matches = rows
+            visit.select(rows.firstOrNull()?.track?.id)
         } catch (e: CancellationException) { throw e }
           catch (_: SessionExpired) { ensureActive(); expired() }
-          catch (e: SoundUnavailable) { ensureActive(); message = e.message.orEmpty() }
-          catch (_: Exception) { ensureActive(); message = "Couldn’t load songs. Check the connection to DN." }
+          catch (e: SoundUnavailable) { ensureActive(); message = language[e.label] }
+          catch (_: Exception) { ensureActive(); message = language[InterfaceLabel.EarFailed] }
     }
     if (television) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Key("Back", click = ::back)
-            Text("By ear", Modifier.weight(1f), color = lime, style = MaterialTheme.typography.titleLarge)
+            Key(language[InterfaceLabel.Back], click = ::back)
+            Text(language[InterfaceLabel.DiscoverByEar], Modifier.weight(1f), color = lime, style = MaterialTheme.typography.titleLarge)
             if (!search) Box(Modifier.focusRequester(change)) {
-                Key("Change song") { starting = null; choosing = true }
+                Key(language[InterfaceLabel.EarChange]) { starting = null; choosing = true }
             }
         }
     } else {
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AlbumIcon("Back", R.drawable.oh_arrow_left, raised = false, click = ::back)
-            Text("By ear", Modifier.weight(1f).semantics { heading() }, color = lettering,
+            AlbumIcon(language[InterfaceLabel.Back], R.drawable.oh_arrow_left, raised = false, click = ::back)
+            Text(language[InterfaceLabel.DiscoverByEar], Modifier.weight(1f).semantics { heading() }, color = lettering,
                 style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (!search) SecondaryButton(onClick = { starting = null; choosing = true },
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            val chooseSong = { starting = null; choosing = true }
+            if (!search && androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.15f) {
+                AlbumIcon(language[InterfaceLabel.EarChange], R.drawable.oh_search, click = chooseSong)
+            } else if (!search) SecondaryButton(onClick = chooseSong,
                 shape = RoundedCornerShape(12.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
-                Text("Change song")
+                Text(language[InterfaceLabel.EarChange])
             }
         }
     }
     if (choosing || selected == null) {
         SoundSeedPicker(account, television, expired) {
-            if (selected?.id != it.id) seed = it
+            visit.choose(it)
             choosing = false
             restoreChoice = television
         }
@@ -129,51 +165,59 @@ internal fun ColumnScope.ByEar(account: DroppedNeedle.Session, player: LibraryPl
         change.requestFocus()
         restoreChoice = false
     }
-    if (television) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Cover(account, selected.albumId, Modifier.size(58.dp))
-            Column(Modifier.weight(1f)) {
-                Text(selected.title, maxLines = 1)
-                Text(selected.artist, color = muted, maxLines = 1)
+    @Composable fun summary() {
+        if (television) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Cover(account, selected.albumId, Modifier.size(58.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(selected.title, maxLines = 1)
+                    Text(selected.artist, color = muted, maxLines = 1)
+                }
             }
-        }
-    } else {
-        Surface(Modifier.fillMaxWidth().padding(vertical = 6.dp), shape = RoundedCornerShape(14.dp),
-            color = panel, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
-            Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Cover(account, selected.albumId, Modifier.size(58.dp).clip(RoundedCornerShape(10.dp)))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("Similar to", color = lime, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                    Text(selected.title, color = lettering, style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(selected.artist, color = muted, style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+        } else {
+            Surface(Modifier.fillMaxWidth().padding(vertical = 6.dp), shape = RoundedCornerShape(14.dp),
+                color = panel, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Cover(account, selected.albumId, Modifier.size(58.dp).clip(RoundedCornerShape(10.dp)))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(language[InterfaceLabel.EarSimilar], color = lime, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                        Text(selected.title, color = lettering, style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(selected.artist, color = muted, style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
         }
+        if (starting != null) LinearProgressIndicator(Modifier.fillMaxWidth())
+        else if (current != null) StationControls(player, byEarSong = current)
+        if (notice.isNotEmpty()) Text(notice, color = muted)
     }
-    if (starting != null) LinearProgressIndicator(Modifier.fillMaxWidth())
-    else if (current != null) StationControls(player, byEarSong = current)
-    if (notice.isNotEmpty()) Text(notice, color = muted)
-    val rows = matches
-    when {
-        message.isNotEmpty() -> {
-            Text(message, color = muted)
-            if (television) Key("Retry") { attempt++ }
-            else SecondaryButton(onClick = { attempt++ }, shape = RoundedCornerShape(12.dp)) { Text("Retry") }
-        }
-        rows == null -> {
-            if (television) Text("Finding matches…")
-            else Column(Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Finding matches…", color = muted)
-                LinearProgressIndicator(Modifier.fillMaxWidth())
-            }
-        }
-        rows.isEmpty() -> Text("No analyzed songs sound close to this one yet.", color = muted)
-        else -> key(selected) {
-            LazyColumn(Modifier.weight(1f), state = scroll, verticalArrangement = Arrangement.spacedBy(if (television) 8.dp else 10.dp),
-                contentPadding = PaddingValues(top = 6.dp, bottom = 20.dp + if (television) 0.dp else LocalDockInset.current)) {
+    val rows = visit.matches
+    if (television) summary()
+    @Composable fun ColumnScope.results() {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = visit.scroll,
+            verticalArrangement = Arrangement.spacedBy(if (television) 8.dp else 10.dp),
+            contentPadding = PaddingValues(top = 6.dp, bottom = 20.dp + if (television) 0.dp else LocalDockInset.current)) {
+            if (!television) item { summary() }
+            if (rows.isNullOrEmpty()) item {
+                when {
+                    message.isNotEmpty() -> {
+                        Text(message, color = muted)
+                        if (television) Key(language[InterfaceLabel.Retry]) { attempt++ }
+                        else SecondaryButton(onClick = { attempt++ }, shape = RoundedCornerShape(12.dp)) { Text(language[InterfaceLabel.Retry]) }
+                    }
+                    rows == null -> {
+                        if (television) Text(language[InterfaceLabel.EarFinding])
+                        else Column(Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(language[InterfaceLabel.EarFinding], color = muted)
+                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                        }
+                    }
+                    else -> Text(language[InterfaceLabel.EarEmpty], color = muted)
+                }
+            } else {
                 itemsIndexed(rows, key = { _, row -> row.track.id }) { index, row ->
                     val song = row.track
                     val isSelected = tuned == song.id
@@ -181,39 +225,51 @@ internal fun ColumnScope.ByEar(account: DroppedNeedle.Session, player: LibraryPl
                     if (television) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Cover(account, song.albumId, Modifier.size(48.dp))
-                            MusicRow(song.title, listOf(song.artist, row.closeness).filter(String::isNotEmpty).joinToString(" · "), isSelected,
+                            MusicRow(song.title, listOf(song.artist, row.closeness(language)).filter(String::isNotEmpty).joinToString(" · "), isSelected,
                                 Modifier.focusProperties { if (isSelected) down = playKey }) {
-                                tuned = song.id
+                                visit.select(song.id)
                             }
                         }
                         if (isSelected) {
-                            var compare by remember { mutableStateOf(false) }
+                            var compare by visit::compare
                             if (row.tags.isNotEmpty()) Text(row.tags.joinToString(" · "), color = muted)
+                            val browse = remember { FocusRequester() }
+                            visit.restoreFocus?.let { control ->
+                                LaunchedEffect(song.id, control) {
+                                    withFrameNanos { }
+                                    val target = if (control == ByEarVisit.Control.Browse && song.soundRadio != null) browse else playKey
+                                    target.requestFocus()
+                                    visit.restoreFocus = null
+                                }
+                            }
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Box(Modifier.focusRequester(playKey)) { Key("Play") { play(rows.map { it.track }, index) } }
+                                Box(Modifier.focusRequester(playKey)) { Key(language[InterfaceLabel.Play]) { play(rows.map { it.track }, index) } }
                                 song.soundRadio?.let { pin ->
-                                    Key(if (starting != null) "Cancel" else "Start radio") {
+                                    Key(if (starting != null) language[InterfaceLabel.Cancel] else language[InterfaceLabel.EarStart]) {
                                         starting = if (starting != null) null
                                             else SoundStart(Station(pin), player.requestPlay(), player.queue)
                                     }
-                                    Key("Browse radio") { station(pin) }
+                                    Box(Modifier.focusRequester(browse)) {
+                                        Key(language[InterfaceLabel.EarBrowse]) { station(pin) }
+                                    }
                                 }
-                                Key(if (compare) "Hide comparison" else "Compare sound") { compare = !compare }
+                                Key(if (compare) language[InterfaceLabel.EarHide] else language[InterfaceLabel.EarCompare]) { compare = !compare }
                             }
-                            if (compare) SoundChart(account, selected, song, expired)
+                            if (compare) SoundChart(account, selected, song, visit, expired)
                         }
                     } else {
                         val border = if (isSelected) BorderStroke(1.dp, lime.copy(alpha = .55f))
                             else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                         Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = panel, border = border) {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Row(Modifier.fillMaxWidth().clickable { tuned = song.id },
+                                Row(Modifier.fillMaxWidth().semantics { this.selected = isSelected }
+                                    .clickable(role = Role.Button) { visit.select(song.id) },
                                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Cover(account, song.albumId, Modifier.size(50.dp).clip(RoundedCornerShape(8.dp)))
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text(song.title, color = if (isSelected) lime else lettering,
                                             fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(listOf(song.artist, row.closeness).filter(String::isNotEmpty).joinToString(" · "),
+                                        Text(listOf(song.artist, row.closeness(language)).filter(String::isNotEmpty).joinToString(" · "),
                                             color = muted, style = MaterialTheme.typography.bodySmall,
                                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
@@ -221,39 +277,15 @@ internal fun ColumnScope.ByEar(account: DroppedNeedle.Session, player: LibraryPl
                                         null, Modifier.size(18.dp), tint = muted)
                                 }
                                 if (isSelected) {
-                                    var compare by remember { mutableStateOf(false) }
+                                    var compare by visit::compare
                                     if (row.tags.isNotEmpty()) Text(row.tags.joinToString(" · "), color = muted, style = MaterialTheme.typography.bodySmall)
-                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        PrimaryButton(onClick = { play(rows.map { it.track }, index) },
-                                            modifier = Modifier.heightIn(min = 42.dp),
-                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
-                                            Icon(painterResource(R.drawable.oh_play_filled), null, Modifier.size(16.dp))
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("Play", fontWeight = FontWeight.Bold)
-                                        }
-                                        song.soundRadio?.let { pin ->
-                                            SecondaryButton(onClick = {
-                                                starting = if (starting != null) null
-                                                    else SoundStart(Station(pin), player.requestPlay(), player.queue)
-                                            }, shape = RoundedCornerShape(12.dp),
-                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
-                                                Icon(painterResource(R.drawable.oh_radio), null, Modifier.size(16.dp))
-                                                Spacer(Modifier.width(6.dp))
-                                                Text(if (starting != null) "Cancel" else "Start radio")
-                                            }
-                                            SecondaryButton(onClick = { station(pin) }, shape = RoundedCornerShape(12.dp),
-                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
-                                                Text("Browse radio")
-                                            }
-                                        }
-                                        SecondaryButton(onClick = { compare = !compare }, shape = RoundedCornerShape(12.dp),
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
-                                            Icon(painterResource(R.drawable.oh_audio_lines), null, Modifier.size(16.dp))
-                                            Spacer(Modifier.width(6.dp))
-                                            Text(if (compare) "Hide comparison" else "Compare sound")
-                                        }
+                                    SoundActions(song.soundRadio, starting != null, compare,
+                                        play = { play(rows.map { it.track }, index) }, open = station,
+                                        toggle = { compare = !compare }) { pin ->
+                                        starting = if (starting != null) null
+                                            else SoundStart(Station(pin), player.requestPlay(), player.queue)
                                     }
-                                    if (compare) SoundChart(account, selected, song, expired)
+                                    if (compare) SoundChart(account, selected, song, visit, expired)
                                 }
                             }
                         }
@@ -262,12 +294,43 @@ internal fun ColumnScope.ByEar(account: DroppedNeedle.Session, player: LibraryPl
             }
         }
     }
+    if (dock == null) results()
+    else BrowseDock(LocalInterface.current.floating, dock) { results() }
+}
+
+@Composable
+private fun SoundActions(pin: Pin?, starting: Boolean, compare: Boolean, play: () -> Unit, open: (Pin) -> Unit,
+                         toggle: () -> Unit, start: (Pin) -> Unit) {
+    val language = LocalLanguage.current.active
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val compact = maxWidth < 300.dp || androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.15f
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            PrimaryButton(onClick = play, modifier = if (compact) Modifier.size(48.dp) else Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)) {
+                Icon(painterResource(R.drawable.oh_play_filled), if (compact) language[InterfaceLabel.Play] else null,
+                    Modifier.size(18.dp))
+                if (!compact) Text(language[InterfaceLabel.Play], Modifier.padding(start = 4.dp), fontWeight = FontWeight.Bold)
+            }
+            if (pin != null) {
+                val title = language[if (starting) InterfaceLabel.Cancel else InterfaceLabel.EarStart]
+                if (compact) AlbumIcon(title, if (starting) R.drawable.oh_x else R.drawable.oh_radio) { start(pin) }
+                else SecondaryButton(onClick = { start(pin) }, modifier = Modifier.weight(1.45f),
+                    shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)) {
+                    Text(title)
+                }
+                AlbumIcon(language[InterfaceLabel.EarBrowse], R.drawable.oh_list_music) { open(pin) }
+            }
+            AlbumIcon(language[if (compare) InterfaceLabel.EarHide else InterfaceLabel.EarCompare],
+                R.drawable.oh_audio_lines, active = compare, click = toggle)
+        }
+    }
 }
 
 /** Search state belongs to the picker so cancelling keeps the chosen match and its queue order. */
 @Composable
 private fun ColumnScope.SoundSeedPicker(account: DroppedNeedle.Session, television: Boolean,
                                        expired: () -> Unit, choose: (Track) -> Unit) {
+    val language = LocalLanguage.current.active
     var text by remember { mutableStateOf("") }
     val term = text.trim()
     val keyboard = LocalSoftwareKeyboardController.current
@@ -300,25 +363,25 @@ private fun ColumnScope.SoundSeedPicker(account: DroppedNeedle.Session, televisi
           catch (_: Exception) { ensureActive(); failed = true }
         finally { if (isActive) loading = false }
     }
-    Text("Pick a library song to find similar music.", color = muted, style = MaterialTheme.typography.bodyMedium)
+    Text(language[InterfaceLabel.EarChoose], color = muted, style = MaterialTheme.typography.bodyMedium)
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(text, { text = it }, singleLine = true, shape = RoundedCornerShape(12.dp),
             modifier = Modifier.weight(1f).focusRequester(field).remoteSearchNavigation(television),
-            label = { Text("Song or artist") }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            label = { Text(language[InterfaceLabel.EarQuery]) }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { submit() }))
-        if (television) Key(if (failed) "Retry" else "Search", click = ::submit)
+        if (television) Key(if (failed) language[InterfaceLabel.Retry] else language[InterfaceLabel.Search], click = ::submit)
         else PrimaryButton(onClick = ::submit, modifier = Modifier.heightIn(min = 52.dp)) {
-            Text(if (failed) "Retry" else "Search", fontWeight = FontWeight.Bold)
+            Text(if (failed) language[InterfaceLabel.Retry] else language[InterfaceLabel.Search], fontWeight = FontWeight.Bold)
         }
     }
     val songs = results
     when {
-        term.length < 2 -> Text("Enter at least two characters.", color = muted, style = MaterialTheme.typography.bodySmall)
-        failed -> Text("Couldn’t load songs. Check the connection to DN.", color = muted)
+        term.length < 2 -> Text(language[InterfaceLabel.EarShort], color = muted, style = MaterialTheme.typography.bodySmall)
+        failed -> Text(language[InterfaceLabel.EarFailed], color = muted)
         loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
         songs == null -> Unit
-        songs.isEmpty() -> Text("No library matches.", color = muted)
+        songs.isEmpty() -> Text(language[InterfaceLabel.EarNoResults], color = muted)
         else -> key(term) {
             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(top = 6.dp, bottom = 20.dp + if (television) 0.dp else LocalDockInset.current)) {
@@ -350,17 +413,22 @@ private fun ColumnScope.SoundSeedPicker(account: DroppedNeedle.Session, televisi
 }
 
 @Composable
-private fun SoundChart(session: DroppedNeedle.Session, seed: Track, song: Track, expired: () -> Unit) {
-    var plot by remember(seed, song) { mutableStateOf<SoundComparison?>(null) }
+private fun SoundChart(session: DroppedNeedle.Session, seed: Track, song: Track, visit: ByEarVisit, expired: () -> Unit) {
+    val language = LocalLanguage.current.active
     var failed by remember(seed, song) { mutableStateOf(false) }
     LaunchedEffect(seed, song) {
-        try { plot = session.compareSound(seed.id, song.id) }
+        if (visit.plot != null) return@LaunchedEffect
+        try {
+            val chart = session.compareSound(seed.id, song.id)
+            ensureActive()
+            if (visit.seed?.id == seed.id && visit.tuned == song.id) visit.plot = chart
+        }
         catch (e: CancellationException) { throw e }
         catch (_: SessionExpired) { expired() }
         catch (_: Exception) { failed = true }
     }
-    val data = plot
-    if (data == null) { Text(if (failed) "Sound comparison unavailable." else "Comparing…"); return }
+    val data = visit.plot
+    if (data == null) { Text(if (failed) language[InterfaceLabel.EarChartFailed] else language[InterfaceLabel.EarComparing], color = muted); return }
     val accent = lime
     val axis = muted
     val blue = if (ink.luminance() > .5f) Color(0xFF00477D) else Color(0xFF79CFFF)
@@ -379,5 +447,5 @@ private fun SoundChart(session: DroppedNeedle.Session, seed: Track, song: Track,
         trace(data.seed, accent)
         trace(data.match, blue)
     }
-    Text("DN sound measurements on the same scale. Overlap shows where the two songs are alike.", color = muted)
+    Text(language[InterfaceLabel.EarChart], color = muted)
 }

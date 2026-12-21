@@ -26,14 +26,18 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import app.otohari.core.*
 import app.otohari.home.HomeModel
-import app.otohari.home.PinButton
 import app.otohari.playback.LibraryPlayer
 import kotlinx.coroutines.*
 import java.util.UUID
 
+internal enum class MixSource { Library, Downloads }
+
 @Composable
 internal fun ColumnScope.MixBuilder(account: DroppedNeedle.Session, library: LibraryPlayer, home: HomeModel,
-                                    television: Boolean, expired: () -> Unit, open: (Pin) -> Unit, close: () -> Unit) {
+                                    television: Boolean, expired: () -> Unit, open: (Pin) -> Unit,
+                                    source: MixSource = MixSource.Library, close: () -> Unit) {
+    val downloadedOnly = account.offlineOnly || source == MixSource.Downloads
+    val language = LocalLanguage.current.active
     val offline = library.downloads?.status?.collectAsState()?.value?.songs
     val available = remember(offline) { DownloadedMixIndex(offline.orEmpty().associate { it.track.id to it.track }) }
     val scope = rememberCoroutineScope()
@@ -124,7 +128,7 @@ internal fun ColumnScope.MixBuilder(account: DroppedNeedle.Session, library: Lib
         BackHandler(onBack = ::leave)
         Row(Modifier.fillMaxWidth().heightIn(min = 54.dp), verticalAlignment = Alignment.CenterVertically) {
             AlbumIcon("Back", R.drawable.oh_chevron_left, raised = false, click = ::leave)
-            MixHeading("Mix Builder")
+            MixHeading(language[InterfaceLabel.SavedMixBuilder])
             if (busy) CircularProgressIndicator(Modifier.padding(start = 12.dp).size(20.dp))
         }
         if (message.isNotEmpty()) Text(message, color = warning)
@@ -134,21 +138,28 @@ internal fun ColumnScope.MixBuilder(account: DroppedNeedle.Session, library: Lib
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    CollectionCover(account, home.gallery.art(detail.pin.key).parts, Modifier.size(56.dp))
+                    CollectionCover(account, home.gallery.art(detail.pin.key).parts, Modifier.size(56.dp),
+                        cacheOnly = library.downloads.takeIf { downloadedOnly })
                     Column {
                         MixHeading(detail.title)
                         Text(detail.seeds.joinToString(" · ") { it.title }, color = muted)
                     }
                 }
+                val local = remember(available, detail) { available.songs(detail) }
+                if (downloadedOnly && local.isEmpty()) Text(language[InterfaceLabel.SavedNoMatches], color = muted)
                 if (!busy) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (!account.offlineOnly) MixAction("Play mix", R.drawable.oh_play, primary = true) { play(detail) }
-                    PinButton(detail.pin, home) { label, click -> MixAction(label, R.drawable.oh_pin, click = click) }
-                    MixAction("View songs", R.drawable.oh_list_music) { open(detail.pin) }
-                    val local = remember(available, detail) { available.songs(detail) }
-                    if (local.isNotEmpty()) MixAction("Play downloaded (${local.size})", R.drawable.oh_download) {
-                        library.play(local, 0)
-                        close()
+                    if (!downloadedOnly) MixAction("Play mix", R.drawable.oh_play, primary = true) { play(detail) }
+                    if (local.isNotEmpty()) {
+                        MixAction(language[InterfaceLabel.MixPlayDownloaded].replace("{n}", local.size.toString()),
+                            if (downloadedOnly) R.drawable.oh_play else R.drawable.oh_download, primary = downloadedOnly) {
+                            library.play(local, 0)
+                            close()
+                        }
                     }
+                    PinButton(detail.pin, home) { label, click -> MixAction(label, R.drawable.oh_pin, click = click) }
+                    if (!downloadedOnly) MixAction("View songs", R.drawable.oh_list_music) { open(detail.pin) }
+                }
+                if (!busy) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MixAction("Edit mix", R.drawable.oh_pencil) { edit(detail); selected = null }
                     MixAction("Delete mix", R.drawable.oh_x) { remove = detail }
                 }
@@ -160,7 +171,7 @@ internal fun ColumnScope.MixBuilder(account: DroppedNeedle.Session, library: Lib
         var after by remember(id, query, mode) { mutableStateOf<String?>(null) }
         var searching by remember { mutableStateOf(false) }
         var attempts by remember { mutableIntStateOf(0) }
-        val canSearch = !account.offlineOnly && seeds.size < 8
+        val canSearch = !downloadedOnly && seeds.size < 8
         LaunchedEffect(account, id, mode, query, after, attempts, canSearch) {
             searching = false
             if (!canSearch || query.isBlank()) return@LaunchedEffect
@@ -177,44 +188,72 @@ internal fun ColumnScope.MixBuilder(account: DroppedNeedle.Session, library: Lib
             catch (_: Exception) { ensureActive(); message = "Couldn’t search the library. Try again." }
             finally { if (isActive) searching = false }
         }
+        var naming by remember(id) { mutableStateOf(false) }
+        fun draft(title: String = name.ifBlank { "My mix" }) =
+            LibraryMix(title, mode, seeds, id ?: UUID.randomUUID().toString())
+        if (naming) {
+            var input by remember { mutableStateOf(name) }
+            val title = input.trim()
+            val valid = title.length in 1..120 && home.canSaveMixes && seeds.isNotEmpty() && !busy
+            AlertDialog(onDismissRequest = { naming = false }, title = { Text("Save mix") },
+                text = {
+                    OutlinedTextField(input, { input = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Mix name") }, isError = title.length > 120,
+                        supportingText = { Text(if (title.length > 120) "Use up to 120 characters." else "Saved on this device.") })
+                },
+                confirmButton = {
+                    PrimaryButton(enabled = valid, onClick = {
+                        val mix = draft(title)
+                        home.saveMix(mix)
+                        naming = false
+                        if (home.canSaveMixes && home.layout.mixes.any { it.id == mix.id && it.title == mix.title &&
+                                it.mode == mix.mode && it.seeds == mix.seeds }) {
+                            selected = mix.id
+                            edit(null)
+                        } else message = "Couldn’t save this mix."
+                    }) { Text("Save") }
+                },
+                dismissButton = { TextButton(onClick = { naming = false }) { Text("Cancel") } })
+        }
         key(id) {
             LazyColumn(Modifier.weight(1f).imePadding(), verticalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(vertical = 12.dp)) {
-                if (id == null) {
+                if (id != null) item { MixHeading("Edit " + name) }
+                if (seeds.isEmpty() && !downloadedOnly) {
                     item {
-                        Text("Choose artists or albums to make a fresh mix of songs from your DN library.",
-                            Modifier.padding(bottom = 6.dp), color = muted)
-                    }
-                    if (home.layout.mixes.isNotEmpty()) {
-                        item { MixHeading("Saved mixes") }
-                        items(home.layout.mixes, key = { "saved-" + it.id }) { mix ->
-                            TextButton(onClick = { message = ""; selected = mix.id }, enabled = !busy,
-                                modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 2.dp)) {
-                                Icon(painterResource(R.drawable.oh_list_music), null, Modifier.size(18.dp))
-                                Text(mix.title, Modifier.weight(1f).padding(start = 10.dp), color = lettering)
+                        Text("Choose up to eight artists or albums from your library.", color = muted)
+                        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                            MixMode.entries.forEachIndexed { index, choice ->
+                                SegmentedButton(selected = mode == choice, enabled = !busy,
+                                    shape = SegmentedButtonDefaults.itemShape(index, MixMode.entries.size),
+                                    colors = phoneSegmentColors(), onClick = {
+                                        if (mode != choice) { mode = choice; results = null; query = ""; message = "" }
+                                    }) { Text(choice.name) }
                             }
                         }
                     }
-                }
-                item { MixHeading(if (id == null) "New mix" else "Edit mix") }
-                item {
-                    MixField("Mix name", name, !busy, { name = it })
-                    if (name.trim().length > 120) Text("Use up to 120 characters.", color = warning)
-                }
-                item {
-                    if (seeds.isEmpty() && !busy) Box(Modifier.width(112.dp)) {
-                        PhoneChoice("Build from", MixMode.entries, mode, { it.name }) { choice ->
-                            if (mode != choice) { mode = choice; results = null; query = ""; message = "" }
-                        }
-                    } else Text(mode.name + " · " + seeds.size + "/8", color = muted)
-                }
+                } else if (seeds.isNotEmpty()) item { Text(mode.name + " · " + seeds.size + "/8", color = muted) }
                 items(seeds, key = { "selected-" + it.id }) { seed ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(seed.label(mode), Modifier.weight(1f))
                         if (!busy) AlbumIcon("Remove " + seed.title, R.drawable.oh_x, raised = false) { seeds = seeds - seed }
                     }
                 }
-                if (account.offlineOnly) item { Text("Connect to DroppedNeedle to find more music.", color = muted) }
+                if (seeds.isNotEmpty()) item {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (!downloadedOnly) PrimaryButton(enabled = !busy, onClick = { play(draft()) }) {
+                            Icon(painterResource(R.drawable.oh_play), null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Play mix")
+                        }
+                        if (home.canSaveMixes) {
+                            val save = { focus.clearFocus(); naming = true }
+                            if (downloadedOnly) PrimaryButton(enabled = !busy, onClick = save) { Text("Save mix") }
+                            else SecondaryButton(enabled = !busy, onClick = save) { Text("Save mix") }
+                        }
+                    }
+                }
+                if (downloadedOnly) item { Text("Connect to DroppedNeedle to find more music.", color = muted) }
                 else if (canSearch) {
                     item {
                         MixField("Find " + mode.name.lowercase(), query, !busy, { query = it; results = null; message = "" }) {
@@ -225,7 +264,12 @@ internal fun ColumnScope.MixBuilder(account: DroppedNeedle.Session, library: Lib
                     results?.let { page ->
                         items(page.seeds, key = { "result-" + it.id }) { seed ->
                             val added = seeds.any { it.id == seed.id }
-                            TextButton(enabled = !busy && !added, onClick = { seeds = seeds + seed },
+                            TextButton(enabled = !busy && !added, onClick = {
+                                focus.clearFocus()
+                                seeds = seeds + seed
+                                query = ""
+                                results = null
+                            },
                                 modifier = Modifier.fillMaxWidth().semantics { contentDescription = (if (added) "Added " else "Add ") + seed.label(mode) },
                                 contentPadding = PaddingValues(horizontal = 2.dp)) {
                                 Icon(painterResource(if (added) R.drawable.oh_check else R.drawable.oh_plus), null, Modifier.size(18.dp))
@@ -239,21 +283,15 @@ internal fun ColumnScope.MixBuilder(account: DroppedNeedle.Session, library: Lib
                     }
                     if (searching) item { Text("Searching…", color = muted) }
                 }
-                item {
-                    val named = name.trim().length in 1..120
-                    fun draft() = LibraryMix(if (named) name.trim() else "My mix", mode, seeds, id ?: UUID.randomUUID().toString())
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MixAction("Save mix", primary = true, enabled = !busy && home.canSaveMixes && named && seeds.isNotEmpty()) {
-                            val mix = draft()
-                            home.saveMix(mix)
-                            if (home.layout.mixes.any { it.id == mix.id }) {
-                                selected = mix.id
-                                edit(null)
-                            } else message = "Couldn’t save this mix."
+                if (id == null && query.isBlank() && home.layout.mixes.isNotEmpty()) {
+                    item { MixHeading(language[InterfaceLabel.HomeMixes]) }
+                    items(home.layout.mixes, key = { "saved-" + it.id }) { mix ->
+                        TextButton(onClick = { message = ""; selected = mix.id }, enabled = !busy,
+                            modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 2.dp)) {
+                            Icon(painterResource(R.drawable.oh_list_music), null, Modifier.size(18.dp))
+                            Text(mix.title, Modifier.weight(1f).padding(start = 10.dp), color = lettering)
                         }
-                        MixAction("Play mix", R.drawable.oh_play, enabled = !busy && !account.offlineOnly && seeds.isNotEmpty()) { play(draft()) }
                     }
-                    TextButton(onClick = { pending?.cancel(); close() }, contentPadding = PaddingValues(0.dp)) { Text("Close") }
                 }
             }
         }
@@ -296,7 +334,7 @@ internal fun ColumnScope.MixBuilder(account: DroppedNeedle.Session, library: Lib
                         Key("Play") { play(mix) }
                         Key("View songs") { open(mix.pin) }
                         val local = remember(available, mix) { available.songs(mix) }
-                        if (local.isNotEmpty()) Key("Play downloaded (" + local.size + ")") { library.play(local, 0); close() }
+                        if (local.isNotEmpty()) Key(LocalLanguage.current.active[InterfaceLabel.MixPlayDownloaded].replace("{n}", local.size.toString())) { library.play(local, 0); close() }
                         Key("Edit") { edit(mix) }
                         PinButton(mix.pin, home) { label, click -> Key(label, click = click) }
                         Key("Remove") { remove = mix }

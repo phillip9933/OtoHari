@@ -370,22 +370,28 @@ internal fun CollectionAction(policy: DownloadPolicy, collection: DownloadCollec
 }
 
 @Composable
-internal fun DownloadCollections(store: SavedMusic, lists: List<DeviceList>, filters: List<FilteredSection>, edit: (DownloadPolicy) -> Unit, play: (List<Track>) -> Unit) {
+internal fun DownloadCollections(store: SavedMusic, lists: List<DeviceList>, filters: List<FilteredSection>, television: Boolean, edit: (DownloadPolicy) -> Unit, play: (List<Track>) -> Unit) {
     val status by store.status.collectAsState()
     val index = status.index ?: return
     val unavailable by store.scheduleUnavailable.collectAsState()
     if (unavailable) Text("Background refresh unavailable. Collections still update while open.", color = muted)
     val local = remember(status.songs) { status.songs.associate { it.track.id to it.track } }
-    if (!status.busy) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Key("Download settings") { edit(index.policy) }
-        if (index.policy.sources.isNotEmpty() || status.songs.any { it.automatic }) Key("Update now") { store.update(lists, filters) }
+    if (!status.busy) {
+        val canUpdate = index.policy.sources.isNotEmpty() || status.songs.any { it.automatic }
+        if (television) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Key("Download settings") { edit(index.policy) }
+            if (canUpdate) Key("Update now") { store.update(lists, filters) }
+        } else {
+            MenuAction(false, R.drawable.oh_sliders_horizontal, "Download settings") { edit(index.policy) }
+            if (canUpdate && !store.offlineOnly) MenuAction(false, R.drawable.oh_refresh_cw, "Update now") { store.update(lists, filters) }
+        }
     }
     val cached = remember(status.songs) { status.songs.filter { it.cached } }
     if (cached.isNotEmpty()) {
         var clear by remember { mutableStateOf(false) }
         val size = android.text.format.Formatter.formatFileSize(androidx.compose.ui.platform.LocalContext.current, cached.sumOf { it.bytes })
         Text("Playback cache · ${cached.size} songs · $size", color = muted)
-        if (!status.busy) Key("Clear playback cache") { clear = true }
+        if (!status.busy) MenuAction(television, R.drawable.oh_trash, "Clear playback cache") { clear = true }
         if (clear) AlertDialog(onDismissRequest = { clear = false },
             title = { Text("Clear cached songs?") },
             text = { Text("Manual and automatic downloads will stay on this phone, along with songs in use or waiting to sync edits.") },
@@ -406,6 +412,6 @@ internal fun DownloadCollections(store: SavedMusic, lists: List<DeviceList>, fil
                 if (songs.isNotEmpty()) Key("Play") { play(songs) }
             }
         }
-        Heading("All downloads")
+        if (television) Heading("All downloads")
     }
 }

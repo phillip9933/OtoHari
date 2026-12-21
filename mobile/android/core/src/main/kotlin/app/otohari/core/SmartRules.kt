@@ -71,7 +71,7 @@ data class SmartRules(val filter: TrackFilter = TrackFilter(), val any: Boolean 
         else -> 1
     }
     private val extended get() = Condition.NotGenre in extras || Condition.NotFavorite in extras || Condition.ExactRating in extras
-    internal val orderedMerge get() = extended || groups.isNotEmpty() || any && filter.sort != TrackSort.Default ||
+    internal val orderedMerge get() = extended || groups.isNotEmpty() || any && count > 0 && filter.sort != TrackSort.Default ||
         filter.encoding != Encoding.Any && (Condition.Formats in extras || Condition.Without in extras)
     private val predicates: Int get() = extras.size + listOf(filter.favorites, filter.rating > 0, filter.encoding != Encoding.Any).count { it }
     val count: Int get() = predicates + groups.size
@@ -86,7 +86,10 @@ data class SmartRules(val filter: TrackFilter = TrackFilter(), val any: Boolean 
     }
     val valid get() = size(0) in 1..256
     private fun size(depth: Int): Int {
-        if (depth > 7 || count == 0 || count > 255 || limit != null && limit !in 1..10000 ||
+        // 1.8 permits a sorted, limited slice of the whole library. Only
+        // a bounded root may be empty. Never flatten an empty child group.
+        if (count == 0 && (depth != 0 || limit == null || scope != null)) return 257
+        if (depth > 7 || count > 255 || limit != null && limit !in 1..10000 ||
             depth > 0 && (scope != null || limit != null || filter.sort != TrackSort.Default) || !validFields) return 257
         var result = 1 + predicates
         for (group in groups) {
@@ -137,7 +140,7 @@ data class SmartRules(val filter: TrackFilter = TrackFilter(), val any: Boolean 
             }
         }
         val required = if (split) emptyMap() else scope?.params.orEmpty()
-        if (!any && !split) {
+        if ((!any || count == 0) && !split) {
             val base = parts.fold(params + required) { acc, item -> acc + item }
             val hint = titleCandidate?.takeIf { "q" !in base }
             return listOf(SmartPlan(if (hint == null) base else base + ("q" to hint), local, text = text))

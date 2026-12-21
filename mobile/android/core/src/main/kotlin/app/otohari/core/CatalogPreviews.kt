@@ -110,7 +110,7 @@ suspend fun DroppedNeedle.Session.catalogSearch(query: String, page: CatalogPage
     }
     val artists = result.optJSONArray("artists").objects().mapNotNull { it.catalogArtist() }.distinctBy { it.id }.take(if (page == null) 24 else CatalogPage.SIZE * 2)
     val partial = listOf("artist", "album", "track").any { result.label(it + "_status") !in listOf("", "ok") }
-    val local = if (page != null || link != null) libraryMatches(result) else null
+    val local = if (page != null || link != null) libraryMatches(result, libraryAccess) else null
     val profiles = artists.mapNotNull { it.local?.key }.toSet()
     val collections = local?.picks.orEmpty().map { it.pin }.filterNot { it.key in profiles }
     // A category can have only library hits and no top previews.

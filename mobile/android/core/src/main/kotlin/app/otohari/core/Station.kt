@@ -37,7 +37,7 @@ data class Station private constructor(
             return newSongs(queue, planned).filterNot { it.id in less }.take(15)
         }
         val original = requireNotNull(seed)
-        val anchor = if (pattern == SoundPattern.Trail) queue.lastOrNull() ?: original else original
+        val anchor = if (pattern.followsLastTrack) queue.lastOrNull() ?: original else original
         return neighbours(pattern, anchor, queue) { id ->
             session.similar(id, limit = 50, allowMissing = id != anchor.id)
         }

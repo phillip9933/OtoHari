@@ -8,7 +8,7 @@ enum class SettingsTopic(private val terms: String, private vararg val labels: I
     Offline("offline mode downloaded songs airplane data only オフラインモード ダウンロード", InterfaceLabel.Offline),
     Volume("player speaker volume audio output 音量 ボリューム スピーカー 出力", InterfaceLabel.Volume, InterfaceLabel.Speaker),
     Profile("dn account profile popular track flames album standouts username display name email photo avatar プロフィール 写真 アカウント", InterfaceLabel.Profile),
-    Devices("dn account devices services sessions sign out revoke connected tv television pair scan qr code sign in approve approval テレビ ペアリング スキャン コード 承認 アカウント デバイス 連携 サービス", InterfaceLabel.Devices),
+    Devices("dn account devices services player handoff linked players move queue continue here remote control sessions sign out revoke connected tv television pair scan qr code sign in approve approval テレビ ペアリング スキャン コード 承認 アカウント デバイス 連携 サービス", InterfaceLabel.Devices),
     Listening("dn account listening preferences now playing visibility privacy scrobbling scrobble last.fm lastfm listenbrainz navidrome personal mix refresh discovery listening source auto request your year アカウント プライバシー 再生履歴 公開", InterfaceLabel.Listening),
     Discover("dn account discover history recommendations weekly picks アカウント おすすめ 履歴", InterfaceLabel.DiscoverHistory),
     Screen("keep screen on awake display auto lock now playing standby 画面 常時点灯 自動ロック", InterfaceLabel.Screen),
@@ -26,7 +26,7 @@ enum class SettingsTopic(private val terms: String, private vararg val labels: I
     Gain("sound replaygain replay gain normalize normalization normalisation loudness balance track album volume 音量 正規化 音量調整", InterfaceLabel.Gain),
     Equalizer("sound output eq equalizer equaliser separate music preset bands bass treble イコライザー プリセット", InterfaceLabel.Equalizer, InterfaceLabel.Preset),
     History("record offline listens history pending plays sync オフライン 再生履歴 同期", InterfaceLabel.History),
-    Quality("streaming quality conversion transcoding transcode original files mp3 opus bitrate wi-fi wifi ethernet networks cellular mobile data ストリーミング 音質 変換 モバイルデータ", InterfaceLabel.Quality, InterfaceLabel.Wifi, InterfaceLabel.Networks, InterfaceLabel.Mobile,
+    Quality("streaming quality conversion transcoding transcode original files mp3 opus bitrate wi-fi wifi ethernet networks cellular mobile data buffering buffer read ahead 5g ストリーミング 音質 変換 モバイルデータ", InterfaceLabel.Quality, InterfaceLabel.Wifi, InterfaceLabel.Networks, InterfaceLabel.Mobile, InterfaceLabel.CellularBuffer,
         InterfaceLabel.TranscodeAudio, InterfaceLabel.DirectPlayback, InterfaceLabel.AudioBitrate);
 
     companion object {

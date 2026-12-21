@@ -64,6 +64,7 @@ internal fun ColumnScope.PlaylistTools(session: DroppedNeedle.Session, tool: Pla
     val adding = recording != null || songs.isNotEmpty()
     var options by remember { mutableStateOf(emptyList<Pin>()) }
     var creating by remember { mutableStateOf(tool == PlaylistTool.Create) }
+    var warning by remember(tool) { mutableStateOf<CopyWarning?>(null) }
     var active by remember { mutableStateOf<PlaylistDocument?>(null) }
     var confirm by remember { mutableStateOf<PlaylistChange?>(null) }
     var moving by remember { mutableStateOf<PlaylistEntry?>(null) }
@@ -79,7 +80,7 @@ internal fun ColumnScope.PlaylistTools(session: DroppedNeedle.Session, tool: Pla
         when {
             confirm != null -> confirm = null
             adding && receipt == null && (creating || active != null) -> {
-                active = null; name = ""; creating = false; error = null
+                active = null; name = ""; creating = false; error = null; warning = null
             }
             else -> close(dirty || active != null)
         }
@@ -103,6 +104,7 @@ internal fun ColumnScope.PlaylistTools(session: DroppedNeedle.Session, tool: Pla
         }
     }
     fun select(value: PlaylistDocument) {
+        warning = null
         active = value
         name = value.pin.title
         creating = false
@@ -118,7 +120,13 @@ internal fun ColumnScope.PlaylistTools(session: DroppedNeedle.Session, tool: Pla
         }
     }
     LaunchedEffect(tool) { if (tool != PlaylistTool.Create) load() }
-    fun edit(doc: PlaylistDocument, change: PlaylistChange) = runRequest(write = true) {
+    fun edit(doc: PlaylistDocument, change: PlaylistChange, check: Boolean = false) = runRequest(write = !check) {
+        if (check) {
+            warning = session.otherCopies(doc.pin.id, songs, recording)
+            if (warning != null) return@runRequest
+            dirty = true
+        }
+        warning = null
         val result = session.changePlaylist(doc, change)
         if (owner != null) {
             if (result == null && recent() == doc.pin.id) preferences.edit().remove(owner).apply()
@@ -128,8 +136,8 @@ internal fun ColumnScope.PlaylistTools(session: DroppedNeedle.Session, tool: Pla
         when {
             result == null -> { changed(doc.pin, true); close(true) }
             change is PlaylistChange.AddRecording -> receipt = "Added “${change.recording.title}” to ${doc.pin.title}"
-            change is PlaylistChange.Append -> receipt = "Added " + songs.size +
-                (if (songs.size == 1) " track to " else " tracks to ") + result.pin.title
+            change is PlaylistChange.Append -> receipt = "Added " + change.songs.size +
+                (if (change.songs.size == 1) " track to " else " tracks to ") + result.pin.title
             else -> {
                 select(result)
                 if (change is PlaylistChange.Move) {
@@ -346,7 +354,7 @@ internal fun ColumnScope.PlaylistTools(session: DroppedNeedle.Session, tool: Pla
                     if (!busy && !doc.canRename && doc.canDelete && !adding)
                         Key("Delete playlist") { confirm = PlaylistChange.Delete }
                     if (adding && doc.canEdit && !busy)
-                        Key("Add to this playlist") { edit(doc, recording?.let { PlaylistChange.AddRecording(it) } ?: PlaylistChange.Append(songs)) }
+                        Key("Add to this playlist") { edit(doc, recording?.let { PlaylistChange.AddRecording(it) } ?: PlaylistChange.Append(songs), check = true) }
                 } else {
                     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = panel,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
@@ -363,7 +371,7 @@ internal fun ColumnScope.PlaylistTools(session: DroppedNeedle.Session, tool: Pla
                             if (!doc.canEdit) Text("Track editing is unavailable for this playlist.", color = muted, style = MaterialTheme.typography.bodyMedium)
                             if (adding && doc.canEdit && !busy) {
                                 PrimaryButton(onClick = {
-                                    edit(doc, recording?.let { PlaylistChange.AddRecording(it) } ?: PlaylistChange.Append(songs))
+                                    edit(doc, recording?.let { PlaylistChange.AddRecording(it) } ?: PlaylistChange.Append(songs), check = true)
                                 }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                                     Icon(painterResource(R.drawable.oh_plus), null, Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
@@ -400,6 +408,28 @@ internal fun ColumnScope.PlaylistTools(session: DroppedNeedle.Session, tool: Pla
                 }
             }
         }
+    }
+    if (doc != null) warning?.let { duplicates ->
+        val fresh = songs.filterIndexed { index, _ -> index !in duplicates.indexes }
+        AlertDialog(onDismissRequest = { warning = null },
+            title = { Text("Already in this playlist") },
+            text = {
+                Column {
+                    Text("Songs already here, including other copies: " + duplicates.indexes.size)
+                    if (duplicates.albums.isNotEmpty()) Text(duplicates.albums.take(3).joinToString(" · "))
+                }
+            },
+            confirmButton = {
+                Column {
+                    if (fresh.isNotEmpty()) TextButton(onClick = { edit(doc, PlaylistChange.Append(fresh)) }) {
+                        Text("Add only new songs")
+                    }
+                    TextButton(onClick = {
+                        edit(doc, recording?.let { PlaylistChange.AddRecording(it) } ?: PlaylistChange.Append(songs))
+                    }) { Text("Add anyway") }
+                }
+            },
+            dismissButton = { TextButton(onClick = { warning = null }) { Text("Cancel") } })
     }
     confirm?.let { change ->
         if (doc != null) {

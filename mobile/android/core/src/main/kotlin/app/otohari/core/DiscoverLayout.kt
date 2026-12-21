@@ -41,6 +41,36 @@ enum class DiscoverBlock(val key: String, val title: String, val section: Boolea
     WeeklyArtists(HomeShelf.WeeklyArtists.key, HomeShelf.WeeklyArtists.title, true),
     WeeklyAlbums(HomeShelf.WeeklyAlbums.key, HomeShelf.WeeklyAlbums.title, true);
 
+    fun label(language: AppLanguage): String {
+        val key = when (this) {
+            Week, WeekPreview -> InterfaceLabel.ThisWeek
+            Further, FurtherPreview -> InterfaceLabel.DigFurther
+            Later, LaterPreview -> InterfaceLabel.Later
+            Past, PastPreview -> InterfaceLabel.PastWeeks
+            KeptPreview -> InterfaceLabel.KeptPicks
+            ByEar -> InterfaceLabel.DiscoverByEar
+            Taste -> InterfaceLabel.DiscoverTaste
+            Charts -> InterfaceLabel.DiscoverCharts
+            Year -> InterfaceLabel.DiscoverYear
+            Requests -> InterfaceLabel.Requests
+            Settings -> InterfaceLabel.DiscoverSettings
+            Playlist -> InterfaceLabel.DiscoverPlaylist
+            Mixes -> InterfaceLabel.DiscoverDaily
+            Stations -> InterfaceLabel.DiscoverRadio
+            Genres -> InterfaceLabel.NavGenres
+            Following -> InterfaceLabel.DiscoverFollowing
+            FollowedReleases -> InterfaceLabel.DiscoverReleases
+            Concerts -> InterfaceLabel.DiscoverConcerts
+            Suggestions -> InterfaceLabel.DiscoverSuggestions
+            Gaps -> InterfaceLabel.DiscoverGaps
+            Albums -> InterfaceLabel.DiscoverFromLibrary
+            Anniversaries -> InterfaceLabel.DiscoverAnniversaries
+            Releases -> InterfaceLabel.NewFromArtists
+            else -> return (preview ?: recommendation)?.label(language) ?: title
+        }
+        return language[key]
+    }
+
     val recommendation get() = ShelfCategory.Recommendations.shelves.firstOrNull { it.key == key }
 
     val displayKey get() = "discover.$key"
@@ -70,6 +100,12 @@ data class DiscoverLayout private constructor(
     val shortcuts = visible.filterNot { it.section }
     val sections = visible.filter { it.section }
     val order get() = keys.joinToString(",")
+
+    fun label(block: DiscoverBlock, language: AppLanguage, editor: Boolean = false): String {
+        titles[block]?.let { return it }
+        val base = block.label(language)
+        return if (editor && block.preview?.weekly != null) "$base ${language[InterfaceLabel.DiscoverPreview]}" else base
+    }
 
     fun named(names: Map<DiscoverBlock, String>) = copy(titles = names.mapNotNull { (block, raw) ->
         HomeLayout.cleanTitle(raw)?.let { block to it }

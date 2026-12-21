@@ -8,8 +8,8 @@ android {
         applicationId = 'app.otohari.tv'
         minSdk = 26
         targetSdk = rootProject.ext.targetSdkVersion
-        versionCode = 3
-        versionName = '2.0.0-beta.14'
+        versionCode = 4
+        versionName = '2.0.0-beta.16'
     }
     buildTypes {
         release {

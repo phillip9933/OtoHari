@@ -12,6 +12,40 @@ class TrackGuideTest {
         Reply(200, json.toByteArray())
     }, { 0L }, {}).Session("token", "TV")
 
+    private val mixedStation = """{"sections":[{"key":"radio_sections","content":{"shape":"shelves","shelves":[{
+            "title":"Radio: Sundown","radio_seed_type":"genre","radio_seed_id":"Jazz",
+            "items":[
+                {"kind":"genre","name":"Cool jazz"},
+                {"kind":"artist","name":"Miles","in_library":true,"local_id":"a"},
+                {"kind":"track","title":"Dawn","artist_name":"June"},
+                {"kind":"album","title":"Dusk","artist_name":"June","in_library":true,"local_id":"album1"},
+                {"kind":"album","title":"Another Dusk","artist_name":"Miles","in_library":true,"local_id":"album2"},
+                {"kind":"album","title":"Unlinked","artist_name":"June"},
+                {"kind":"album","title":"Duplicate","in_library":true,"local_id":"album1"},
+                {"kind":"artist","name":"Duplicate artist","in_library":true,"local_id":"a"},
+                {"kind":"track","title":"Dawn","artist_name":"Miles"}
+            ]}]}}]}"""
+
+    @Test fun stationGroupsKeepTrackOccurrencesAndDoNotReorderCharts() = runBlocking {
+        val api = client(mixedStation)
+        val station = api.homePicks(listOf(HomeShelf.Stations)).stations.single()
+        val page = api.guidePage(station)
+        assertEquals(listOf("Dusk", "Another Dusk", "Dawn", "Dawn", "Miles", "Cool jazz", "Unlinked"), page.items.map { it.title })
+        assertEquals(listOf("Albums", null, "Tracks", null, "Artists", "Genres", "Other recommendations"),
+            page.items.indices.map { page.heading(it) })
+        assertEquals("曲", page.heading(2, AppLanguage.ja))
+        assertNull(page.heading(-1))
+        assertNull(page.heading(page.items.size))
+        assertEquals("June", page.items[2].subtitle)
+        assertEquals("Miles", page.items[3].subtitle)
+        assertTrue(page.items[2].canLookUp)
+        val chart = api.guidePage(DiscoverGuide("Chart", station.items))
+        assertEquals("Cool jazz", chart.items.first().title)
+        assertEquals(9, chart.items.size)
+        assertNull(chart.heading(0))
+        assertEquals(1, calls.size)
+    }
+
     @Test fun homeGuidesUseOneDiscoverReadAndRefreshIndependently() = runBlocking {
         val api = client(guideDocument, """{"sections":[]}""")
         val order = listOf(HomeShelf.Highlights, HomeShelf.Stations)
@@ -329,6 +363,10 @@ class TrackGuideTest {
         val batch = GuideBatch.choices(listOf(item, remote, other, item)).single()
         assertEquals(3, batch.count)
         assertEquals(listOf(25, 1), GuideBatch.choices(List(26) { item }).map { it.count })
+        val pages = GuideBatch.choices(List(26) { item })
+        assertEquals("ライブラリで曲を探す · 26", pages.last().label(AppLanguage.ja))
+        assertEquals("Trouver des titres en bibliothèque · 1–25", pages.first().label(AppLanguage.fr))
+        for (state in DeckRefresh.entries) assertFalse(state.label(AppLanguage.en) == state.label(AppLanguage.ja))
         assertEquals(1, calls.size)
         assertEquals(listOf("file", "file"), batch.resolve(session).map { it.id })
         assertEquals(2, calls.size)
@@ -354,6 +392,21 @@ class TrackGuideTest {
         assertEquals("album", calls.last().url.queryParameter("album_id"))
         assertEquals("2", calls.last().url.queryParameter("after"))
         assertNull(session.guideTrack(track))
+    }
+
+    @Test fun newReleasesKeepFirstIdentityAcrossPagesAndBack() = runBlocking {
+        val group = "12345678-1234-1234-1234-123456789abc"
+        val row = """{"album":{"kind":"album","title":"Release","in_library":true,"local_id":"a"}}"""
+        val page = """{"items":[{"album":{"title":"Release","musicbrainz_id":"$group","in_library":true,"local_id":"saved"}},$row,$row],"next_cursor":"B","total":7}"""
+        val session = client(releases, page, releases, last, page)
+        val start = listOf(GuideCursor(""))
+        val second = start + requireNotNull(session.artistReleases(start).nextPage)
+        val middle = session.artistReleases(second)
+        assertEquals("a", middle.items.single().album?.albumID)
+        val third = second + requireNotNull(middle.nextPage)
+        assertTrue(runCatching { session.artistReleases(third) }.isFailure)
+        assertTrue(session.artistReleases(third).items.isEmpty())
+        assertEquals("a", session.artistReleases(second).items.single().album?.albumID)
     }
 
     @Test fun newReleasesRespectProxyCursorAndRejectStalePages() = runBlocking {

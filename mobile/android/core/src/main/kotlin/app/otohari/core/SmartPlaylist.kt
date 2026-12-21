@@ -21,7 +21,7 @@ data class AccountList internal constructor(
         !editable -> "DN · View only"
         definition == null -> "DN · $minimum ★ and up"
         else -> "DN · " + definition.matchLabel + " · " +
-            definition.rules.joinToString(" · ") { it.label(artistNames) }
+            (definition.rules.map { it.label(artistNames) } + definition.groups.map { it.label(artistNames) }).joinToString(" · ")
     })
     internal val condition get() = revision?.let { mapOf("expected_revision" to it.toString()) }.orEmpty()
 }
@@ -59,8 +59,13 @@ suspend fun DroppedNeedle.Session.supportsRuleGroups(): Boolean {
 
 suspend fun DroppedNeedle.Session.previewAccount(rules: AccountRules): List<Track> {
     val count = minOf(10, rules.limit ?: 10)
+    val previewSort = when (rules.playlistOrder) {
+        null -> rules.sort.key
+        PlaylistOrder.Random -> PlaylistOrder.Random.key
+        else -> TrackSort.Title.key
+    }
     val rows = read("library/tracks", params = mapOf("limit" to count.toString(), "rule_group" to rules.query(),
-        "sort" to rules.sort.key, "order" to rules.order)).getJSONArray("items")
+        "sort" to previewSort, "order" to rules.order)).getJSONArray("items")
     require(rows.length() <= count)
     return rows.objects().map { it.libraryTrack() }
 }
@@ -119,7 +124,7 @@ suspend fun DroppedNeedle.Session.saveAccountList(name: String, rules: AccountRu
     if (original != null && (!original.editable || original.definition == null || original.revision == null))
         throw PlaylistChanged()
     val body = JSONObject().put("name", title).put("rule_group", rules.group())
-        .put("sort", rules.sort.key).put("order", rules.order).put("limit", rules.limit ?: JSONObject.NULL)
+        .put("sort", rules.sortKey).put("order", rules.order).put("limit", rules.limit ?: JSONObject.NULL)
     if (original == null) body.put("idempotency_key", createKey.toString())
     return writeDefinition(body, original).also { require(it.revision != null && it.definition != null) }
 }
@@ -146,12 +151,12 @@ internal fun JSONObject.libraryTrack() =
         getString("album_title"), identifier(getString("album_id")), duration(), loudness(true), seed(),
         optInt("track_number").takeIf { it > 0 }, optInt("disc_number").takeIf { it > 0 },
         optionalID("artist_id"), dateAdded(), optionalID("album_artist_id"), albumArtistName(),
-        releaseYear(), sourceFormat())
+        releaseYear(), sourceFormat(), sourceAudio = sourceAudio())
 
 // The driver checks uniqueness across pages. A secondary stream only needs its
 // current page of IDs, since the driver will visit each matching ID exactly once.
 private class SmartCursor(private val session: DroppedNeedle.Session, private val plan: SmartPlan,
-                          private val automatic: Boolean, private val id: String? = null) {
+                          private val automatic: Boolean, private val view: AlbumView, private val id: String? = null) {
     private val path = if (id == null) listOf("library", "tracks") else listOf(endpoint, id, "tracks")
     private val cursors = hashSetOf<String>()
     private var total: Int? = null
@@ -165,6 +170,7 @@ private class SmartCursor(private val session: DroppedNeedle.Session, private va
         coroutineContext.ensureActive()
         if (ended) return null
         val params = plan.params.toMutableMap()
+        if (view != AlbumView.Mine) params["view"] = view.wire
         params["limit"] = "200"
         cursor?.let { params[if (id == null) "after" else "cursor"] = it }
         val reply = session.mutate("GET", path, query = params)
@@ -213,14 +219,26 @@ suspend fun DroppedNeedle.Session.previewSmart(rules: SmartRules): List<Track> {
 // Resolve the complete snapshot before replacing playback. A failed page must never become a short queue.
 internal suspend fun DroppedNeedle.Session.resolveSmart(id: String? = null, rules: SmartRules? = null,
     now: Double = System.currentTimeMillis() / 1000.0, automatic: Boolean = false,
-    takeFirst: Int? = null, preview: (suspend (Int, List<Track>) -> Unit)? = null): List<Track> = withContext(Dispatchers.Default) {
+    takeFirst: Int? = null, preview: (suspend (Int, List<Track>) -> Unit)? = null): List<Track> =
+    smartResults(id, rules, now, automatic, takeFirst, preview).tracks
+
+// Every stream in an ordered merge must see the same collection. Only the
+// matching driver rows decide which albums need approval, after all predicates.
+internal suspend fun DroppedNeedle.Session.smartResults(id: String? = null, rules: SmartRules? = null,
+    now: Double = System.currentTimeMillis() / 1000.0, automatic: Boolean = false,
+    takeFirst: Int? = null, preview: (suspend (Int, List<Track>) -> Unit)? = null,
+    view: AlbumView = AlbumView.Mine): TrackPage = withContext(Dispatchers.Default) {
     require((id == null) != (rules == null))
+    val access = if (view == AlbumView.Mine) null else requireNotNull(libraryAccess).also {
+        require(view in it.views() && id == null && !automatic && preview == null && takeFirst == null && rules?.limit == null)
+    }
+    val approvals = linkedMapOf<String, Pick>()
     val merge = rules?.takeIf { it.orderedMerge }?.let(::SmartMerge)
-    val others = merge?.others?.mapValues { SmartCursor(this@resolveSmart, it.value, automatic) }.orEmpty()
+    val others = merge?.others?.mapValues { SmartCursor(this@smartResults, it.value, automatic, view) }.orEmpty()
     val plans = merge?.let { listOf(it.main) } ?: rules?.plans() ?: listOf(SmartPlan())
     val union = linkedMapOf<String, Track>()
     for (plan in plans) {
-        val stream = SmartCursor(this@resolveSmart, plan, automatic, id)
+        val stream = SmartCursor(this@smartResults, plan, automatic, view, id)
         val seen = hashSetOf<String>()
         while (true) {
             val (items, stats) = stream.page() ?: break
@@ -231,9 +249,14 @@ internal suspend fun DroppedNeedle.Session.resolveSmart(id: String? = null, rule
                 if (merge != null) {
                     for ((index, other) in others) merge.flags[index] = other.consume(track.id)
                 }
-                if (merge?.matches(row, stats, now) ?: plan.matches(row, stats, now)) union.putIfAbsent(track.id, track)
-                if (union.size > 10_000) throw SmartLimit()
-                if (union.size == rules?.limit || union.size == takeFirst) return@withContext union.values.toList()
+                if (merge?.matches(row, stats, now) ?: plan.matches(row, stats, now)) {
+                    if (access == null || access.direct(row.place())) union.putIfAbsent(track.id, track)
+                    else approvals.getOrPut(track.albumId) {
+                        Pick(Pin(Kind.Album, track.albumId, track.album, row.libraryDetail(track.artist)), "Albums")
+                    }
+                }
+                if (union.size + approvals.size > 10_000) throw SmartLimit()
+                if (union.size == rules?.limit || union.size == takeFirst) return@withContext TrackPage(union.values.toList(), null)
             }
             // Preview only. Never expose a partial snapshot as a playable or saved playlist.
             if (preview != null && !stream.ended && union.isNotEmpty()) {
@@ -242,5 +265,6 @@ internal suspend fun DroppedNeedle.Session.resolveSmart(id: String? = null, rule
         }
     }
     for (other in others.values) if (other.peek() != null) throw PlaylistChanged()
-    union.values.toList()
+    if (access != null && libraryAccess != access) throw PlaylistChanged()
+    TrackPage(union.values.toList(), null).also { it.approvalAlbums = approvals.values.toList() }
 }

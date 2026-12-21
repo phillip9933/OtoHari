@@ -49,7 +49,7 @@ class AlbumDismissalUnavailable : Exception()
 
 class TransferPage internal constructor(
     val items: List<ServerDownload>, val hasMore: Boolean, internal val viewer: RequestViewer,
-    internal val group: String? = null, internal val page: Int = 1
+    internal val group: String? = null, internal val page: Int = 1, val sourceNotice: String? = null
 ) {
     val historyAction get() = if (group == null) "Hide history" else "Dismiss album notices"
     val historyScope get() = if (viewer.admin) "for everyone on this server" else "for your account"
@@ -148,13 +148,41 @@ private fun JSONObject.transfer(viewer: RequestViewer): ServerDownload? {
         active || scheduled, ticket, actions, review, held && transferID.matches(id))
 }
 
-private suspend fun DroppedNeedle.Session.transferRows(page: Int, size: Int, filter: Map<String, String>): Pair<List<JSONObject>, Boolean> {
+private data class TransferRows(val rows: List<JSONObject>, val more: Boolean, val data: JSONObject)
+
+private fun JSONObject.sourceNotice(admin: Boolean): String? {
+    val messages = linkedSetOf<String>()
+    if (opt("sources_paused") == true) messages += "DN downloads are paused until a source is available."
+    if (admin) optJSONArray("client_issues")?.let { issues ->
+        for (i in 0 until issues.length()) {
+            val issue = issues.optJSONObject(i) ?: continue
+            val client = when (issue.opt("client")) {
+                "slskd" -> "slskd"
+                "sabnzbd" -> "SABnzbd"
+                "nzbget" -> "NZBGet"
+                "deemix" -> "deemix"
+                else -> continue
+            }
+            val reason = when (issue.opt("kind")) {
+                "not_set_up" -> "needs setup"
+                "not_signed_in" -> "needs sign-in"
+                "unreachable" -> "is unreachable"
+                "folder_unusable" -> "can’t use its download folder"
+                else -> continue
+            }
+            messages += "$client $reason."
+        }
+    }
+    return messages.joinToString("\n").ifEmpty { null }
+}
+
+private suspend fun DroppedNeedle.Session.transferRows(page: Int, size: Int, filter: Map<String, String>): TransferRows {
     coroutineContext.ensureActive()
     val data = read("downloads/tasks", params = mapOf("page" to page.toString(), "page_size" to size.toString()) + filter)
     val items = data.getJSONArray("items")
     val actual = data.getInt("page_size")
     require(actual in 1..100 && items.length() <= actual && (!data.has("page") || data.getInt("page") == page))
-    return List(items.length()) { items.getJSONObject(it) } to (items.length() == actual)
+    return TransferRows(List(items.length()) { items.getJSONObject(it) }, items.length() == actual, data)
 }
 
 // History is newest-first. Keep older active tasks visible even on a busy server.
@@ -162,7 +190,7 @@ suspend fun DroppedNeedle.Session.serverDownloads(page: Int = 1, group: String? 
     require(page > 0 && (group == null || group.matches(mbid)))
     val viewer = requestViewer() ?: throw RequestChanged()
     val filter = if (group != null) mapOf("release_group_mbid" to group) else emptyMap()
-    val (recent, more) = transferRows(page, 30, filter)
+    val (recent, more, data) = transferRows(page, 30, filter)
     if (group != null && recent.any { it.mbid("release_group_mbid") != group }) throw RequestChanged()
     val tasks = recent.mapNotNull { it.transfer(viewer) }.associateByTo(linkedMapOf()) { it.id }
     if (group == null && (page > 1 || more)) for (status in listOf("downloading", "processing", "queued")) {
@@ -179,7 +207,7 @@ suspend fun DroppedNeedle.Session.serverDownloads(page: Int = 1, group: String? 
             }
         } while (next && seen.size > before)
     }
-    return TransferPage(tasks.values.sortedBy { it.stage }, more, viewer, group, page)
+    return TransferPage(tasks.values.sortedBy { it.stage }, more, viewer, group, page, data.sourceNotice(viewer.admin))
 }
 
 // The confirmation applies to all pages in the chosen album or history scope.

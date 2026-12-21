@@ -108,7 +108,7 @@ class DiscoveryPreviewTest {
           {"track_id":"one","title":"Duplicate"},{"track_id":"two","title":" "}]}"""
         val favorites = """{"items":[{"id":"fav","title":"Song","artist_name":"Band","album_title":"A","album_id":"a"}],"next":"n+1"}"""
         val finalPage = """{"items":[{"id":"end","title":"Final song","artist_name":"Band","album_title":"A","album_id":"a"}]}"""
-        val account = client(matches, favorites, finalPage, """{"items":[]}""")
+        val account = client(matches, matches, favorites, finalPage, """{"items":[]}""")
         val home = HomeLayout.restore(recent = false, shelves = listOf(HomeShelf.ByEar))
         val song = Track("now", "Seed", "Singer", "", "")
         val options = QuickMusic.shortcuts(home).first().folder!!.load(account, home, playing = song)
@@ -118,6 +118,7 @@ class DiscoveryPreviewTest {
         assertTrue(calls.single().url.encodedPath.endsWith("/now/similar"))
         assertEquals(listOf("one", "two"), selected.completeTracks(rows).map { it.id })
         assertEquals("Band · Very close · Pop", rows.first().detail)
+        assertEquals("Band · とても近い · Pop", selected.read(account, home, language = AppLanguage.ja).rows.first().detail)
         assertEquals("one", rows.first().homePin?.directTrack?.id)
         assertEquals(1, rows.last().selection!!.index)
         assertEquals("Untitled song", rows.last().title)
@@ -218,6 +219,66 @@ class DiscoveryPreviewTest {
         assertFalse(DiscoverLayout.restore(null).sections.any { it.preview != null })
     }
 
+    @Test fun chartReturnAfterFailedRefreshFollowsReleaseAcrossLibraryArrival() = runBlocking {
+        val original = """{"items":[{"title":"Same","musicbrainz_id":"$group"},{"title":"Same","in_library":true,"local_id":"a"}]}"""
+        val fresh = """{"items":[{"title":"Same","in_library":true,"local_id":"a"},{"title":"Renamed","musicbrainz_id":"$group","in_library":true,"local_id":"b"}]}"""
+        val api = client(original, "missing", fresh)
+        val shelf = HomeShelf.PopularMonth
+        val first = api.homePicks(listOf(shelf))
+        val key = first.previews.getValue(shelf).cards.first().returnKey(0)
+        val stale = first.replacing(api.homePicks(listOf(shelf)), keepUnavailable = true)
+        assertEquals(listOf(shelf), stale.unavailable)
+        assertEquals(0, stale.previews.getValue(shelf).cards.returnIndex(key, 2))
+        val retry = stale.replacing(api.homePicks(stale.unavailable), keepUnavailable = true)
+        val cards = retry.previews.getValue(shelf).cards
+        assertTrue(retry.unavailable.isEmpty())
+        assertEquals(1, cards.returnIndex(key, 2))
+        assertEquals(0, cards.returnIndex(key, 1))
+        assertEquals(0, cards.returnIndex("card:0:", 2))
+    }
+
+    @Test fun chartReturnDistinguishesRecordingsWithTheSameCover() = runBlocking {
+        val songs = suggestions.replace("\"Sample\"", "\"Song\",\"album_name\":\"Album\",\"local_album_id\":\"local\"")
+        val api = client(lists, songs)
+        val cards = api.suggestionsFor(api.playlistSeeds().first()).preview(2).cards
+        assertEquals("album:local", cards.first().tile)
+        assertEquals(cards.first().tile, cards.last().tile)
+        assertEquals(1, cards.reversed().returnIndex(cards.first().returnKey(0), 2))
+    }
+
+    @Test fun weeklyChecksKeepOtherShelvesAndIgnoreLateCompletions() = runBlocking {
+        val pending = """{"status":"being_set_out","set":null}"""
+        val api = client(pending, "missing", """{"status":"ready"}""", pending, week, pending)
+        val board = api.homeBoard(listOf(HomeShelf.Week, HomeShelf.Later), headings = setOf(HomeShelf.Later))
+        val later = board.previews.getValue(HomeShelf.Later)
+        val check = requireNotNull(board.previews.getValue(HomeShelf.Week).weeklyRefresh)
+        val waits = mutableListOf<Long>()
+        val page = requireNotNull(check.settled(api) { waits.add(it) })
+        assertEquals(List(4) { 15_000L }, waits)
+        val fresh = board.replacingWeek(check, page)
+        assertSame(later, fresh.previews[HomeShelf.Later])
+        assertNull(fresh.previews.getValue(HomeShelf.Week).weeklyRefresh)
+        assertEquals(listOf("New", "Owned"), fresh.previews.getValue(HomeShelf.Week).cards.map { it.title })
+        val refreshed = board.replacing(api.homePicks(listOf(HomeShelf.Week)))
+        assertSame(refreshed, refreshed.replacingWeek(check, page))
+        assertTrue(calls.all { it.method == "GET" && it.url.encodedPath.endsWith("/discover/week") })
+    }
+
+    @Test fun weeklyChecksRespectCancellationOfflineAndOneReadBudget() = runBlocking {
+        val api = client(*Array(12) { """{"status":"reading_history"}""" })
+        val check = WeeklyRefresh()
+        val cancelled = runCatching { check.settled(api) { throw kotlinx.coroutines.CancellationException() } }
+        assertTrue(cancelled.exceptionOrNull() is kotlinx.coroutines.CancellationException)
+        assertNull(check.settled(api) { api.offlineOnly = true })
+        assertTrue(calls.isEmpty())
+        api.offlineOnly = false
+        var waits = 0
+        assertNull(check.settled(api) { waits++ })
+        assertNull(check.settled(api) { fail("Exhausted checks should not restart") })
+        assertEquals(12, waits)
+        assertEquals(12, calls.size)
+    }
+
     @Test fun weeklyRemotePositionFollowsIdentityAndClampsToVisibleCards() = runBlocking {
         val cards = client(week).discoveryPreview(HomeShelf.Week).cards
         val owned = cards.last().returnKey(1)
@@ -280,6 +341,56 @@ class DiscoveryPreviewTest {
         assertTrue(api.homePicks(listOf(pick)).previews.getValue(pick).cards.isEmpty())
     }
 
+    @Test fun weeklyPagingReplacesPicksInPlaceOnlyWithinTheSameWeek() = runBlocking {
+        val api = client("""{"items":[{"week_start_at":1700000000000,"picks":[
+            {"album":{"title":"Original","musicbrainz_id":"$group","local_id":"a","place":"yours"}},
+            {"album":{"title":"Local","local_id":"b","in_library":true}},
+            {"album":{"title":"Same","artist_name":"A"}},
+            {"album":{"title":"Same","artist_name":"B"}}]},
+            {"week_start_at":1699395200000,"picks":[{"album":{"title":"Repeat","musicbrainz_id":"$group"}}]}],
+            "next_cursor":"p2"}""", """{"items":[{"week_start_at":1700000000,"picks":[
+            {"album":{"title":"Extra"}},
+            {"state":"arrived","plays":3,"album":{"title":"Changed","musicbrainz_id":"$group","local_id":"c","place":"waiting"}},
+            {"album":{"title":"Renamed","local_id":"b","in_library":true}},
+            {"plays":4,"album":{"title":"Same","artist_name":"A"}}]}],
+            "record":{"picked":6,"sampled":1,"answers":{"kept":2}},"next_cursor":"p3"}""")
+        val first = api.weekly(WeeklyTab.Past)
+        assertTrue(first.albums.first().playable)
+        val page = first.append(api.weekly(WeeklyTab.Past, first.next))
+        assertEquals(listOf("Changed", "Renamed", "Same", "Same", "Extra", "Repeat"), page.albums.map { it.title })
+        assertEquals("c", page.albums.first().local?.id)
+        assertFalse(page.albums.first().playable)
+        assertEquals(3, page.albums.first().plays)
+        assertEquals(4, page.albums[2].plays)
+        assertEquals("B", page.albums[3].artist)
+        assertEquals("p3", page.next)
+        assertEquals("All weeks · 6 picks · 1 sampled · 2 kept", page.note)
+        assertFalse(page.updating)
+    }
+
+    @Test fun weeklyUpdatingOnlyForPendingWeekAndSurvivesSaving() = runBlocking {
+        val api = client("""{"status":"being_set_out"}""", """{"status":"reading_history","set":null}""",
+            week.replace("ready", "kept_last_week"), week, """{"status":"nothing_yet"}""",
+            """{"status":"reading_history","items":[]}""")
+        assertTrue(api.weekly(WeeklyTab.Week).updating)
+        assertTrue(api.weekly(WeeklyTab.Week).updating)
+        val page = api.weekly(WeeklyTab.Week)
+        assertTrue(page.updating)
+        assertTrue(page.afterLater(WeeklyTab.Week, group, true).updating)
+        assertFalse(api.weekly(WeeklyTab.Week).updating)
+        assertFalse(api.weekly(WeeklyTab.Week).updating)
+        assertFalse(api.weekly(WeeklyTab.Further).updating)
+    }
+
+    @Test fun weeklyRejectsMalformedRefreshButAcceptsEmptyAndPartiallyValidSets() = runBlocking {
+        val api = client("""{"status":"ready"}""", """{"status":"ready","set":{}}""",
+            """{"status":"ready","set":{"picks":{}}}""", """{"status":"ready","set":{"picks":[null,{},{"album":{}}]}}""",
+            """{"status":"ready","set":{"picks":[]}}""", """{"status":"ready","set":{"picks":[null,{"album":{"title":"One"}}]}}""")
+        repeat(4) { assertTrue(runCatching { api.weekly(WeeklyTab.Week) }.isFailure) }
+        assertTrue(api.weekly(WeeklyTab.Week).albums.isEmpty())
+        assertEquals("One", api.weekly(WeeklyTab.Week).albums.single().title)
+    }
+
     @Test fun weeklyDatesUseMillisecondsForCurrentAndPastSets() = runBlocking {
         val api = client("""{"status":"ready","set":{"next_set_at":1700000000000,"picks":[]}}""",
             """{"items":[{"week_start_at":1700000000000,"picks":[{"album":{"title":"Test"}}]}]}""")
@@ -288,6 +399,20 @@ class DiscoveryPreviewTest {
         assertEquals("Next set $day", api.weekly(WeeklyTab.Week).note)
         assertEquals(day, api.weekly(WeeklyTab.Past).albums.single().heading)
         assertTrue(weeklyDate(Long.MAX_VALUE).isEmpty())
+    }
+
+    @Test fun failedOrRemovedPickNeverRestoresOldShelfActions() = runBlocking {
+        val api = client(week, "missing", week.replace("open", "later"))
+        val pick = api.weekly(WeeklyTab.Week).albums.first()
+        assertTrue(PickAction.Request in pick.actions(WeeklyTab.Week))
+        val failed = runCatching { api.weekly(WeeklyTab.Week) }.getOrNull()
+        assertNull(pick.confirmedIn(failed))
+        val refreshed = api.weekly(WeeklyTab.Week).selected(pick)
+        val saved = requireNotNull(pick.confirmedIn(refreshed))
+        assertTrue(saved.saved)
+        assertFalse(saved.canSave)
+        assertNull(pick.confirmedIn(refreshed.afterLater(WeeklyTab.Later, group, false)))
+        assertEquals(3, calls.size)
     }
 
     @Test fun changedWeekNeverUsesOldPositionOrTitle() = runBlocking {

@@ -62,7 +62,7 @@ internal fun MiniPlayer(account: DroppedNeedle.Session, library: LibraryPlayer, 
                         shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)
                             .playerReturnFocus(PlayerOrigin.Mini)
                             .onFocusChanged { focused = it.isFocused }
-                            .semantics { onClick(label = "Expand player", action = null) }) {
+                            .semantics { onClick(label = language[InterfaceLabel.ExpandPlayer], action = null) }) {
                         Row(Modifier.heightIn(min = 48.dp).padding(start = if (touch) 0.dp else 6.dp, end = 6.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             if (layout.artwork) {

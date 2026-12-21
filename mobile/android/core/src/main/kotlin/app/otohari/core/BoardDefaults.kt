@@ -6,7 +6,8 @@ import org.json.JSONObject
 
 /** The registry is a one-time suggestion for a new local profile, never a synced layout. */
 class BoardDefaults private constructor(val home: List<HomeShelf>, val discover: DiscoverLayout,
-                                        internal val legacyRefresh: Boolean = false) {
+                                        internal val legacyRefresh: Boolean = false,
+                                        internal val loungeEligible: Boolean = false) {
     val encoded get() = "1|" + home.joinToString(",") { it.key } + "|" + discover.order
 
     companion object {
@@ -75,7 +76,8 @@ class BoardDefaults private constructor(val home: List<HomeShelf>, val discover:
                 }
                 if (registry["genre_list"] == true) add(DiscoverBlock.Genres)
             }
-            return BoardDefaults(shelves, DiscoverLayout.restore(blocks.joinToString(",") { it.key }), legacyRefresh = !modern)
+            return BoardDefaults(shelves, DiscoverLayout.restore(blocks.joinToString(",") { it.key }), legacyRefresh = !modern,
+                loungeEligible = registry["top_picks"] == true && registry["listeners_like_you"] != false)
         }
     }
 }
@@ -87,6 +89,47 @@ suspend fun DroppedNeedle.Session.boardDefaults(): BoardDefaults? {
     } catch (e: CancellationException) { throw e }
       catch (e: SessionExpired) { throw e }
       catch (_: Exception) { null }
+}
+
+// Only diagnose a missing section after the server has finished building Home.
+// DN 3.5 moved Home out of section-prefs. A visible built-in wins over hidden
+// even when an older or inherited layout lists the widget in both places.
+internal suspend fun DroppedNeedle.Session.missingHistoryNote(): InterfaceLabel {
+    if (offlineOnly) return InterfaceLabel.HistoryNoRecent
+    val key = "recently_played"
+    return try {
+        withTimeoutOrNull(2500) {
+            val pages = sectionRegistry()?.optJSONObject("pages") ?: return@withTimeoutOrNull null
+            val legacy = pages.has("home")
+            val rows = pages.optJSONArray(if (legacy) "home" else "discover") ?: return@withTimeoutOrNull null
+            val entries = rows.objects()
+            if (entries.size != rows.length() || entries.any { it.opt("key") !is String || it.opt("enabled") !is Boolean })
+                return@withTimeoutOrNull null
+            if (legacy) {
+                val row = entries.singleOrNull { it.opt("key") == key }
+                return@withTimeoutOrNull InterfaceLabel.HistoryDisabled.takeIf { row?.opt("enabled") == false }
+            }
+            if (offlineOnly) return@withTimeoutOrNull null
+            val page = sectionRegistry(homeLayout = true) ?: return@withTimeoutOrNull null
+            if (page.opt("page") != "home") return@withTimeoutOrNull null
+            val doc = page.optJSONObject("document") ?: return@withTimeoutOrNull null
+            val items = doc.optJSONArray("items") ?: return@withTimeoutOrNull null
+            val hidden = doc.optJSONArray("hidden") ?: return@withTimeoutOrNull null
+            val visible = items.objects()
+            if (visible.size != items.length() || (0 until hidden.length()).any { hidden.opt(it) !is String })
+                return@withTimeoutOrNull null
+            InterfaceLabel.HistoryHidden.takeIf {
+                doc.opt("version") == 1 && (0 until hidden.length()).any { hidden.opt(it) == key } &&
+                    visible.all { item ->
+                        val kind = item.opt("kind")
+                        val widget = item.opt("widget")
+                        kind is String && (kind != "builtin" || widget is String && widget != key)
+                    }
+            }
+        } ?: InterfaceLabel.HistoryNoRecent
+    } catch (e: CancellationException) { throw e }
+      catch (e: SessionExpired) { throw e }
+      catch (_: Exception) { InterfaceLabel.HistoryNoRecent }
 }
 
 // Only a direct Refresh gesture may trigger the DN 3.1 background rebuild.

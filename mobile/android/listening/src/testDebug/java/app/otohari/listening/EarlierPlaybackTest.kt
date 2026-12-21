@@ -19,7 +19,8 @@ class EarlierPlaybackTest {
     @Test fun earlierStorageEscapesLegacyJavascriptSeparators() {
         val owner = "user\u2028line\u2029</script>"
         for (source in listOf(earlierPinScript("https://example.org", owner),
-                earlierHomeScript("https://example.org", owner), earlierDiscoverScript("https://example.org", owner),
+                earlierHomeScript("https://example.org", owner), earlierSectionsScript("https://example.org", owner, false),
+                earlierSectionsScript("https://example.org", owner, true),
                 earlierInterfaceScript("https://example.org", owner))) {
             check(source.none { it == '\u2028' || it == '\u2029' })
             check("\\u2028" in source && "\\u2029" in source && "\\u003c" in source)

@@ -12,7 +12,15 @@ class DiscoveryCard internal constructor(
     internal val focusID: String? get() = weekly?.let { pick ->
         val id = pick.group?.let { "group:$it" } ?: pick.local?.let { "album:" + it.id }
         id?.let { pick.heading + ":" + it }
-    } ?: preference
+    } ?: preference ?: suggestion?.let { item ->
+        // A chart song can link to an album shared by several cards.
+        // Use the recording itself, never the cover or the parent album.
+        item.song?.recording?.let { "recording:$it" }
+            ?: item.album?.group?.let { "group:$it" }
+            ?: item.album?.albumID?.let { "album:$it" }
+            ?: item.artist?.let { "artist:" + it.id }
+            ?: item.local?.takeIf { it.kind == Kind.Artist || it.kind == Kind.Genre }?.key
+    }
 
     fun returnKey(index: Int) = "card:$index:" + focusID.orEmpty()
 
@@ -41,7 +49,8 @@ fun List<DiscoveryCard>.returnIndex(key: String, capacity: Int): Int? {
 }
 
 class DiscoveryPreview internal constructor(
-    val cards: List<DiscoveryCard>, val note: String, private val weekAnswered: Int? = null
+    val cards: List<DiscoveryCard>, val note: String, private val weekAnswered: Int? = null,
+    val weeklyRefresh: WeeklyRefresh? = null
 ) {
     // The display may show only the first few cards. Count the complete set.
     fun summary(language: AppLanguage) = weekSummary(language, weekAnswered, cards.size, note)
@@ -56,17 +65,18 @@ fun DiscoverGuide.preview(capacity: Int): DiscoveryPreview {
 }
 
 /** The server chooses the first unanswered album. Never infer it from the set order. */
-internal fun nextDiscoverPick(home: JSONObject): DiscoveryPreview {
+internal fun nextDiscoverPick(home: JSONObject, access: LibraryAccess? = null): DiscoveryPreview {
     val preview = home.optJSONObject("discover_preview")
     val row = preview?.optJSONObject("next")
-    val album = row?.let { weeklyAlbum(it, WeeklyTab.Week) }
+    val album = row?.let { weeklyAlbum(it, WeeklyTab.Week, access = access) }
     if (album == null) {
         val date = weeklyDate(preview?.optLong("next_set_at") ?: 0L)
         return DiscoveryPreview(emptyList(), if (date.isEmpty()) "No new pick right now." else "Next set $date")
     }
     val tile = album.local?.let { "album:" + it.id } ?: album.group?.let { "group:$it" }
     val why = (row.opt("reason") as? String)?.trim().orEmpty()
-    return DiscoveryPreview(listOf(DiscoveryCard(album.title, album.artist, tile, weekly = album)), why)
+    val subtitle = listOfNotNull(album.artist, album.membership).filter(String::isNotBlank).joinToString(" · ")
+    return DiscoveryPreview(listOf(DiscoveryCard(album.title, subtitle, tile, weekly = album)), why)
 }
 
 internal suspend fun DroppedNeedle.Session.discoveryPreview(shelf: HomeShelf, period: ChartPeriod = ChartPeriod.Month): DiscoveryPreview {
@@ -86,15 +96,20 @@ internal suspend fun DroppedNeedle.Session.discoveryPreview(shelf: HomeShelf, pe
     }
     shelf.weekly?.let { tab ->
         val page = weekly(tab)
-        val cards = page.albums.map { album ->
-            val detail = listOf(album.artist, album.status, album.heading).filter { it.isNotBlank() }.joinToString(" · ")
-            val tile = album.local?.let { "album:" + it.id } ?: album.group?.let { "group:$it" }
-            DiscoveryCard(album.title, detail, tile, weekly = album)
-        }
-        return DiscoveryPreview(cards, page.note, if (tab == WeeklyTab.Week) page.answered(emptySet()) else null)
+        return page.shelfPreview(tab)
     }
     val page = explore(requireNotNull(shelf.explore), period)
     return DiscoveryPreview(page.items.map {
         DiscoveryCard(it.title, it.subtitle, it.tile, guide = DiscoverGuide(shelf.titleFor(period), listOf(it)))
     }, page.notice)
+}
+
+internal fun WeeklyPage.shelfPreview(tab: WeeklyTab): DiscoveryPreview {
+    val cards = albums.map { album ->
+        val detail = listOf(album.artist, album.status, album.heading).filter { it.isNotBlank() }.joinToString(" · ")
+        val tile = album.local?.let { "album:" + it.id } ?: album.group?.let { "group:$it" }
+        DiscoveryCard(album.title, detail, tile, weekly = album)
+    }
+    return DiscoveryPreview(cards, note, if (tab == WeeklyTab.Week) answered(emptySet()) else null,
+        if (updating) WeeklyRefresh() else null)
 }

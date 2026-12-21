@@ -21,8 +21,15 @@ class ConcertCitiesTest {
     private val c = ConcertCity("Nara", "JP", 34.68, 135.8, 16.0)
     private fun cities(vararg values: ConcertCity) = values.joinToString(",", """{"items":[""", "]}") { it.json().toString() }
 
+    @Test fun cityQueryCountsMatchTheServer() {
+        assertNull(concertCityQuery(" 𠮷 "))
+        assertEquals("𠮷野", concertCityQuery("  𠮷野 "))
+        assertEquals("𠮷野".repeat(50), concertCityQuery("𠮷野".repeat(50)))
+        assertNull(concertCityQuery("𠮷野".repeat(51)))
+    }
+
     @Test fun searchAndSavePreserveOtherDeviceChanges() = runBlocking {
-        val query = """{"items":[{"name":"Osaka","country":"Japan","region":"Kansai","latitude":34.7,"longitude":135.5}]}"""
+        val query = """{"items":[{"name":" Osaka ","country":"Japan","region":"Kansai","latitude":34.7,"longitude":135.5}]}"""
         val fresh = c.copy(radius = 21.5)
         val api = session(cities(a, c), query, cities(fresh, a), cities(fresh, a.copy(radius = 80.0), b))
         val original = api.concertCities()!!
@@ -46,6 +53,14 @@ class ConcertCitiesTest {
         assertEquals(listOf("Nara", "Tokyo", "Osaka"), List(3) { rows.getJSONObject(it).getString("city_name") })
         assertEquals(21.5, rows.getJSONObject(0).getDouble("radius_km"), 0.0)
         assertEquals(80, rows.getJSONObject(1).getInt("radius_km"))
+    }
+
+    @Test fun retryChecksWhetherTheFirstSaveReachedDnBeforeWritingAgain() = runBlocking {
+        val api = session(cities(a), cities(a), "{}", cities(c, a, b))
+        val draft = api.concertCities()!!.add(b)
+        assertTrue(runCatching { api.saveConcertCities(draft) }.isFailure)
+        api.saveConcertCities(draft)
+        assertEquals(listOf("GET", "GET", "PUT", "GET"), calls.map { it.method })
     }
 
     @Test fun conflictingSameCityEditsAndLimitNeverOverwrite() = runBlocking {

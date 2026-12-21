@@ -42,14 +42,14 @@ internal fun ColumnScope.PlaylistApprovals(
     if (television) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Key("Back") { back() }
-            Text(card?.title ?: "Playlist approvals", Modifier.weight(1f), color = lime, maxLines = 2)
+            Text(card?.title ?: "Playlist and library approvals", Modifier.weight(1f), color = lime, maxLines = 2)
             if (card == null) Key("Refresh") { refresh++ }
         }
     } else {
         Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             AlbumIcon("Back", R.drawable.oh_arrow_left, raised = false, click = ::back)
-            Text(card?.title ?: "Playlist approvals", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
+            Text(card?.title ?: "Playlist and library approvals", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold, color = lettering, maxLines = 2)
             if (card == null) PhoneIcon("Refresh", R.drawable.oh_refresh_cw) { refresh++ }
         }
@@ -60,10 +60,10 @@ internal fun ColumnScope.PlaylistApprovals(
             Text(notice, Modifier.padding(horizontal = 14.dp, vertical = 10.dp), color = lime, style = MaterialTheme.typography.bodyMedium)
         }
     }
-    if (failed) Text("Couldn’t load playlist approvals. Check your account or server version.", color = muted)
+    if (failed) Text("Couldn’t load approvals. Check your account or server version.", color = muted)
     else if (cards == null) LinearProgressIndicator(Modifier.fillMaxWidth())
     else if (card == null) {
-        if (cards?.isEmpty() == true) Text("No playlists awaiting approval.", color = muted)
+        if (cards?.isEmpty() == true) Text("No playlists or library additions awaiting approval.", color = muted)
         LazyColumn(Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(if (television) 0.dp else 10.dp),
             contentPadding = PaddingValues(top = if (television) 0.dp else 6.dp, bottom = LocalDockInset.current)) {

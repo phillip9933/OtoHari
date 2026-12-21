@@ -46,14 +46,19 @@ enum class LyricsMode(val key: String) {
 
 enum class InfoStyle { Plain, Display, Engraved, Label, Sleeve }
 
-enum class MediaPreset(val title: String, val design: GridArtwork, val finish: PlayerFinish) {
-    Cassette("Cassette deck", GridArtwork(style = "cassette", behind = true), PlayerFinish.Graphite),
-    Pocket("Pocket cassette", GridArtwork(style = "cassette", orientation = "vertical", mediaLabel = "track", behind = true), PlayerFinish.Graphite),
-    Portable("Portable cassette", GridArtwork(style = "cassette", cassette = "portable", orientation = "vertical", behind = true), PlayerFinish.Silver),
-    Recorder("Cassette recorder", GridArtwork(style = "cassette", cassette = "deck", mediaLabel = "track", behind = true), PlayerFinish.Silver),
-    Studio("Studio CD deck", GridArtwork(style = "cd", cd = "clear", mediaLabel = "track", behind = true), PlayerFinish.Silver),
-    Clear("Clear lid CD deck", GridArtwork(style = "cd", cd = "clear", behind = true), PlayerFinish.Graphite),
-    Disc("Portable CD player", GridArtwork(style = "cd", cd = "portable", behind = true), PlayerFinish.Graphite)
+enum class MediaPreset(val title: String, val design: GridArtwork, val finish: PlayerFinish = PlayerFinish.Graphite) {
+    Cassette("Cassette deck", GridArtwork(style = "cassette", finish = "graphite", behind = true)),
+    Pocket("Pocket cassette", GridArtwork(style = "cassette", finish = "berry", orientation = "vertical",
+        mediaLabel = "track", behind = true)),
+    Portable("Portable cassette", GridArtwork(style = "cassette", cassette = "portable", finish = "cobalt",
+        orientation = "vertical", mediaLabel = "track", behind = true)),
+    Recorder("Cassette recorder", GridArtwork(style = "cassette", cassette = "deck", finish = "silver",
+        orientation = "vertical", mediaLabel = "track", behind = true)),
+    Turntable("Record player (1.8)", GridArtwork(style = "turntable", finish = "walnut", behind = true), PlayerFinish.Walnut),
+    Halo("Halo turntable (1.8)", GridArtwork(style = "turntable", finish = "graphite", deckDesign = "halo", behind = true)),
+    Studio("Studio CD deck", GridArtwork(style = "cd", finish = "silver", mediaLabel = "track", behind = true)),
+    Clear("Clear lid CD deck", GridArtwork(style = "cd", finish = "ivory", behind = true)),
+    Disc("Portable CD player", GridArtwork(style = "cd", finish = "graphite", cd = "portable", behind = true))
 }
 
 enum class DeckKeyStyle(val key: String) {
@@ -77,9 +82,37 @@ enum class Decorations { December, Always, Off;
 
 enum class TileAlign { Start, Center, End }
 
+/** Stable v3 placeholders. Both the editor and renderer use the same vocabulary. */
+enum class CaptionField(val token: String, val label: InterfaceLabel) {
+    Title("{title}", InterfaceLabel.SortTrackTitle),
+    Artist("{artist}", InterfaceLabel.MiniArtist),
+    Album("{album}", InterfaceLabel.MiniAlbum),
+    Elapsed("{elapsed}", InterfaceLabel.CaptionElapsed),
+    Duration("{duration}", InterfaceLabel.SongLength),
+    Remaining("{remaining}", InterfaceLabel.CaptionRemaining),
+    Position("{position}", InterfaceLabel.CaptionPosition),
+    Count("{count}", InterfaceLabel.SortTrackCount);
+
+    // Selection offsets, like v3 string lengths, are in UTF-16 code units.
+    fun insert(text: String, start: Int, end: Int): String? {
+        val first = minOf(start, end)
+        val last = maxOf(start, end)
+        if (first < 0 || last > text.length || text.length - (last - first) + token.length > LIMIT) return null
+        fun splitsPair(at: Int) = at in 1 until text.length && text[at].isLowSurrogate() && text[at - 1].isHighSurrogate()
+        if (splitsPair(first) || splitsPair(last)) return null
+        return text.replaceRange(first, last, token)
+    }
+
+    companion object {
+        const val LIMIT = 512
+        internal val byToken = entries.associateBy { it.token }
+        internal val pattern = Regex(entries.joinToString("|") { Regex.escape(it.token) })
+    }
+}
+
 data class PlayerTile(val field: PlayerField, val x: Int, val y: Int, val w: Int, val h: Int,
                       val padding: Int = 0, val align: TileAlign = TileAlign.Start, val maxLines: Int = 1,
-                      val template: String = "{artist} · {album}", val iconSize: Int? = null, val playIcon: Boolean = false,
+                      val template: String = "{title} · {artist}", val iconSize: Int? = null, val playIcon: Boolean = false,
                       val timeline: TimelineOptions = TimelineOptions(),
                       val rotary: Boolean? = null, val knobStyle: String? = null, val knobSize: Int? = null,
                       val playerFinish: PlayerFinish? = null, val artwork: GridArtwork = GridArtwork(),
@@ -90,7 +123,10 @@ data class PlayerTile(val field: PlayerField, val x: Int, val y: Int, val w: Int
                       val clockFace: ClockFace? = null, val hands: ClockHands? = null,
                       val clockFormat: ClockFormat? = null, val seconds: Boolean? = null,
                       val decorations: Decorations? = null, val still: Boolean? = null, val crackle: Boolean? = null,
-                      val sectionTitle: String = "") {
+                      val sectionTitle: String = "", val numberedTextId: String? = null) {
+    // 1.8 permits several independent captions. Never renumber surviving tiles after deletion.
+    val id get() = numberedTextId ?: field.id
+    val editorTitle get() = numberedTextId?.let { "Custom text " + it.substringAfterLast('-') } ?: field.title
     // The 1.8 heading and the optional button label are independent v3 fields.
     val customTitle get() = sectionTitle.trim().ifEmpty { null }
     val displayTitle get() = customTitle ?: field.title
@@ -140,10 +176,11 @@ data class PlayerTile(val field: PlayerField, val x: Int, val y: Int, val w: Int
 
     fun keyStyle(art: GridArtwork?) = if (field.button) buttonStyle ?: art?.defaultKey ?: DeckKeyStyle.Square.takeIf { appearance.buttonColor != null || appearance.buttonIconColor != null || appearance.showLabel == true } else null
     val diameter get() = knobSize ?: iconSize ?: if (field == PlayerField.Volume) 48 else 38
-    val valid get() = (field == PlayerField.Clock || clockFace == null && hands == null && clockFormat == null && seconds == null) &&
+    val valid get() = (numberedTextId == null || field == PlayerField.Text && numberedText.matches(numberedTextId)) &&
+        (field == PlayerField.Clock || clockFace == null && hands == null && clockFormat == null && seconds == null) &&
         (field == PlayerField.Fireplace || decorations == null && still == null && crackle == null) &&
         (preview || field == PlayerField.UpNext) && x in 0..29 && y in 0..39 && w in 1..30-x && h in 1..40-y &&
-        padding in 0..32 && maxLines in 1..8 && template.length <= 512 && sectionTitle.length <= 64 &&
+        padding in 0..32 && maxLines in 0..8 && template.length <= CaptionField.LIMIT && sectionTitle.length <= 64 &&
         (if (field == PlayerField.TrackInfo) h else w) >= field.children.size &&
         appearance.valid(field) && (field.metadata || infoStyle == null) &&
         (field.button || buttonStyle == null && buttonFinish == null) &&
@@ -179,25 +216,39 @@ data class PlayerTile(val field: PlayerField, val x: Int, val y: Int, val w: Int
             else copy(x = (x + horizontal).coerceIn(0, 30 - w), y = (y + vertical).coerceIn(0, 40 - h))
     }
 
-    fun caption(title: String, artist: String, album: String, index: Int, count: Int): String = when (field) {
+    fun caption(title: String, artist: String, album: String, index: Int, count: Int,
+                position: Long = 0, duration: Long = 0, moreUnknown: Boolean = false): String = when (field) {
         PlayerField.Title -> title
         PlayerField.Artist -> artist
         PlayerField.Album -> album
-        PlayerField.Heading -> "Now Playing  ·  ${index + 1} / $count"
-        PlayerField.Text -> tokens.replace(template) { match ->
-            when (match.value) {
-                "{title}" -> title
-                "{artist}" -> artist
-                "{album}" -> album
-                "{position}" -> (index + 1).toString()
-                else -> count.toString()
+        PlayerField.Heading -> "Now Playing  ·  ${index + 1} / $count" + if (moreUnknown) "+" else ""
+        PlayerField.Text -> CaptionField.pattern.replace(template) { match ->
+            when (CaptionField.byToken.getValue(match.value)) {
+                CaptionField.Title -> title
+                CaptionField.Artist -> artist
+                CaptionField.Album -> album
+                CaptionField.Elapsed -> elapsed.stamp(position, duration)
+                CaptionField.Duration -> total.stamp(position, duration)
+                CaptionField.Remaining -> remaining.stamp(position, duration).removePrefix("−")
+                CaptionField.Position -> (index + 1).toString()
+                CaptionField.Count -> count.toString() + if (moreUnknown) "+" else ""
             }
         }
         else -> field.title
     }
 
-    private companion object { val tokens = Regex("""\{(title|artist|album|position|count)\}""") }
+    private companion object {
+        val numberedText = Regex("player-text-([2-9]|[1-9][0-9]+)")
+        val elapsed = TimelineOptions(showDuration = false)
+        val total = TimelineOptions(showElapsed = false)
+        val remaining = TimelineOptions(showElapsed = false, showDuration = false, showRemaining = true)
+    }
 }
+
+/** Visible housing inside a full-grid backdrop. The final 18% of a cassette or
+ * CD plate is hidden when the layout supplies its own transport. */
+data class DeckWindow(val left: Int, val top: Int, val right: Int, val bottom: Int,
+                      val vertical: Boolean, val cropped: Boolean)
 
 /** Portable player grid. Editing uses integer cells so rotation never rounds the saved values. */
 class PlayerGrid private constructor(val tiles: List<PlayerTile>) {
@@ -208,10 +259,35 @@ class PlayerGrid private constructor(val tiles: List<PlayerTile>) {
         item(PlayerField.Play) != null && item(PlayerField.Pause) != null
     val immersive get() = item(PlayerField.Fireplace)?.let { it.w == 30 && it.h == 40 && it.padding == 0 } == true
     val needsToggle get() = !immersive && !hasToggle && !splitTransport
+
+    // Recognize the 1.8 control arrangements, including imported copies. Keep
+    // custom-sized art and the editor's full backdrop hit area untouched.
+    val deckWindow: DeckWindow? get() {
+        val art = item(PlayerField.Artwork) ?: return null
+        if (!art.backdrop || art.w != 30 || art.h != 40) return null
+        val toggle = item(PlayerField.Toggle) ?: return null
+        val tape = art.artwork.style == "cassette"
+        val cd = art.artwork.style == "cd"
+        val halo = art.artwork.deckDesign == "halo" && art.artwork.style == "turntable"
+        if (!tape && !cd && !halo) return null
+        val vertical = tape && art.artwork.vertical
+        fun region(left: Int, top: Int, right: Int, bottom: Int) =
+            DeckWindow(left, top, right, bottom, vertical, !halo)
+        return when {
+            item(PlayerField.QueuePanel)?.x == 18 && toggle.y == 32 -> region(3, 1, 16, 21)
+            vertical && toggle.x == 23 && toggle.y == 5 -> region(1, 5, 22, 29)
+            tape && toggle.y == 31 -> region(0, 6, 30, 21)
+            cd && toggle.y == 23 -> region(0, 8, 30, 23)
+            cd && toggle.y == 31 -> region(0, 4, 30, 24)
+            halo && toggle.y == 35 -> region(0, 5, 30, 27)
+            else -> null
+        }
+    }
     val usesWaveform get() = tiles.any { it.field.progress && it.rotary != true && it.timeline.style == SeekStyle.Waveform }
     fun item(field: PlayerField) = tiles.firstOrNull { it.field == field }
+    fun item(id: String) = tiles.firstOrNull { it.id == id }
     fun accepts(tile: PlayerTile) = tile.valid && tiles.none {
-        it.field != tile.field && (it.field in tile.field.children || tile.field in it.field.children ||
+        it.id != tile.id && (it.field in tile.field.children || tile.field in it.field.children ||
             !it.backdrop && !tile.backdrop && it.overlaps(tile))
     }
 
@@ -222,27 +298,37 @@ class PlayerGrid private constructor(val tiles: List<PlayerTile>) {
             else -> tile
         }
         if (!accepts(next)) return null
-        return PlayerGrid(if (item(next.field) == null) tiles + next else tiles.map { if (it.field == next.field) next else it })
+        return PlayerGrid(if (item(next.id) == null) tiles + next else tiles.map { if (it.id == next.id) next else it })
     }
 
     // Only explicit editor moves may displace an existing tile. Imports and normal
     // insertion keep their strict overlap checks.
     fun placing(tile: PlayerTile): PlayerGrid? {
         putting(tile)?.let { return it }
-        val old = item(tile.field) ?: return null
+        val old = item(tile.id) ?: return null
         if (old.backdrop || tile.backdrop || old.w != tile.w || old.h != tile.h) return null
         val partner = tiles.singleOrNull {
-            it.field != tile.field && !it.backdrop && it.x == tile.x && it.y == tile.y && it.w == tile.w && it.h == tile.h
+            it.id != tile.id && !it.backdrop && it.x == tile.x && it.y == tile.y && it.w == tile.w && it.h == tile.h
         } ?: return null
         val moved = partner.copy(x = old.x, y = old.y)
-        val result = PlayerGrid(tiles.map { if (it.field == partner.field) moved else it }).putting(tile) ?: return null
+        val result = PlayerGrid(tiles.map { if (it.id == partner.id) moved else it }).putting(tile) ?: return null
         return result.takeIf { it.accepts(moved) }
     }
 
-    fun removing(field: PlayerField): PlayerGrid? =
-        if (tiles.size == 1 || item(field) == null) null else PlayerGrid(tiles.filterNot { it.field == field })
+    fun removing(field: PlayerField) = removing(field.id)
+    fun removing(id: String): PlayerGrid? =
+        if (tiles.size == 1 || item(id) == null) null else PlayerGrid(tiles.filterNot { it.id == id })
 
-    fun canAdd(field: PlayerField) = item(field) == null && tiles.none {
+    fun newTile(field: PlayerField): PlayerTile {
+        val tile = PlayerTile(field, 0, 0, 5, 3)
+        if (field != PlayerField.Text || item(field.id) == null) return tile
+        val used = tiles.mapTo(mutableSetOf()) { it.id }
+        var n = 2
+        while ("player-text-$n" in used) n++
+        return tile.copy(numberedTextId = "player-text-$n")
+    }
+
+    fun canAdd(field: PlayerField) = field == PlayerField.Text || item(field) == null && tiles.none {
         field in it.field.children || it.field in field.children
     }
 
@@ -260,10 +346,11 @@ class PlayerGrid private constructor(val tiles: List<PlayerTile>) {
             field.metadata -> 14 to 2
             else -> 5 to 4
         }
-        if (below != null) return PlayerTile(field, below.x, below.y + below.h, below.w, height).takeIf(::accepts)
+        val seed = newTile(field)
+        if (below != null) return seed.copy(x = below.x, y = below.y + below.h, w = below.w, h = height).takeIf(::accepts)
         for ((w, h) in listOf(width to height, 5 to 3, 3 to 2)) {
             for (y in 0..40-h) for (x in 0..30-w) {
-                val tile = PlayerTile(field, x, y, w, h)
+                val tile = seed.copy(x = x, y = y, w = w, h = h)
                 if (accepts(tile)) return tile
             }
         }
@@ -287,12 +374,12 @@ class PlayerGrid private constructor(val tiles: List<PlayerTile>) {
             field.button && field.children.isEmpty() -> 5
             else -> 15
         })
-        val tile = PlayerTile(field, queue.x, queue.y + queue.h - height, width, height)
+        val tile = newTile(field).copy(x = queue.x, y = queue.y + queue.h - height, w = width, h = height)
         return tile.takeIf { width >= 3 && adding(it) != null }
     }
 
     fun adding(tile: PlayerTile): PlayerGrid? {
-        if (!canAdd(tile.field)) return null
+        if (!canAdd(tile.field) || item(tile.id) != null) return null
         putting(tile)?.let { return it }
         val queue = item(PlayerField.QueuePanel) ?: return null
         val remaining = tile.y - queue.y
@@ -305,7 +392,7 @@ class PlayerGrid private constructor(val tiles: List<PlayerTile>) {
     fun encode(): String {
         val sections = JSONArray()
         tiles.forEach { tile ->
-            val row = JSONObject().put("id", tile.field.id).put("title", tile.sectionTitle).put("preview", tile.preview)
+            val row = JSONObject().put("id", tile.id).put("title", tile.sectionTitle).put("preview", tile.preview)
                 .put("grid", JSONObject().put("x", tile.x).put("y", tile.y).put("w", tile.w).put("h", tile.h))
                 .put("padding", tile.padding).put("align", tile.align.name.lowercase()).put("maxLines", tile.maxLines)
             tile.clockFace?.let { row.put("clockFace", it.name.lowercase()) }
@@ -354,23 +441,25 @@ class PlayerGrid private constructor(val tiles: List<PlayerTile>) {
             val version = value.integer("version")
             require(version in 2..4)
             val rows = value.getJSONArray("sections")
-            require(rows.length() in 1..PlayerField.entries.size)
+            require(rows.length() in 1..(30 * 40 + 2))
             val tiles = List(rows.length()) { i ->
                 val row = rows.getJSONObject(i)
-                val field = PlayerField.entries.first { it.id == row.get("id") }
+                val id = row.get("id") as String
+                val numbered = id.takeIf { it.startsWith("player-text-") }
+                val field = if (numbered != null) PlayerField.Text else PlayerField.entries.first { it.id == id }
                 require(row.only(fields))
                 val box = row.getJSONObject("grid")
                 require(box.only(setOf("x", "y", "w", "h")))
                 fun unit(key: String) = box.integer(key).also { require(it in 0..40) } * (if (version == 2) 2 else 1)
                 val align = if (!row.has("align")) TileAlign.Start else TileAlign.entries.first { it.name.lowercase() == row.get("align") }
                 require(!row.has("template") || field == PlayerField.Text)
-                val template = if (row.has("template")) row.get("template") as String else "{artist} · {album}"
+                val template = if (row.has("template")) row.get("template") as String else "{title} · {artist}"
                 require(!row.has("icon") || row.get("icon") == "play")
                 fun flag(key: String) = if (row.has(key)) row.get(key) as Boolean else null
                 val style = if (row.has("seekStyle")) SeekStyle.entries.first { it.key == row.get("seekStyle") } else null
                 val timeline = TimelineOptions(style, flag("showElapsed"), flag("showDuration"), flag("showRemaining"))
                 PlayerTile(field, unit("x"), unit("y"), unit("w"), unit("h"), row.integer("padding", 0),
-                    align, row.integer("maxLines", 1), template, if (row.has("iconSize")) row.integer("iconSize") else null, row.has("icon"), timeline,
+                    align, row.integer("maxLines", if (version == 3 && field.metadata) 0 else 1), template, if (row.has("iconSize")) row.integer("iconSize") else null, row.has("icon"), timeline,
                     flag("rotary"), if (row.has("knobStyle")) row.get("knobStyle") as String else null,
                     if (row.has("knobSize")) row.integer("knobSize") else null,
                     if (row.has("playerFinish")) PlayerFinish.entries.first { it.key == row.get("playerFinish") } else null, GridArtwork.decode(row),
@@ -384,14 +473,14 @@ class PlayerGrid private constructor(val tiles: List<PlayerTile>) {
                     seconds = row.opt("seconds") as Boolean?,
                     decorations = row.opt("decorations")?.let { value -> Decorations.entries.first { it.name.lowercase() == value } },
                     still = row.opt("still") as Boolean?, crackle = row.opt("crackle") as Boolean?,
-                    sectionTitle = row.get("title") as String)
+                    sectionTitle = row.get("title") as String, numberedTextId = numbered)
             }
             require((version == 4) == tiles.any { it.field.ambient })
             checked(tiles)
         }.getOrNull()
 
         private fun checked(tiles: List<PlayerTile>): PlayerGrid {
-            require(tiles.isNotEmpty() && tiles.all { it.valid } && tiles.distinctBy { it.field }.size == tiles.size)
+            require(tiles.isNotEmpty() && tiles.all { it.valid } && tiles.distinctBy { it.id }.size == tiles.size)
             return PlayerGrid(tiles).also { grid -> require(tiles.all(grid::accepts)) }
         }
 
@@ -442,29 +531,198 @@ class PlayerGrid private constructor(val tiles: List<PlayerTile>) {
                 PlayerField.Repeat), if (wide) 34 else 35, if (wide) 6 else 5)
         })
 
-        // The faceplate carries the transport. Compact windows and visual overrides use the fallback row.
         fun deck(wide: Boolean, disc: Boolean) = deck(wide, if (disc) MediaPreset.Disc else MediaPreset.Portable)
 
-        fun deck(wide: Boolean, preset: MediaPreset): PlayerGrid = checked(buildList {
+        // Preserve the 1.8 geometry independently of changes to the native Starter and record layouts.
+        // Only a new preset selection uses these defaults. Saved grids keep their original tiles.
+        fun deck(wide: Boolean, preset: MediaPreset): PlayerGrid {
             val tape = preset.design.style == "cassette"
-            val print = if (preset == MediaPreset.Disc) InfoStyle.Sleeve else InfoStyle.Label
-            add(PlayerTile(PlayerField.Artwork, 0, 0, if (wide) 15 else 30, if (wide) 40 else 24,
-                playerFinish = preset.finish, artwork = preset.design))
-            val x = if (wide) 16 else 1
-            val w = if (wide) 14 else 28
-            val y = if (wide) 0 else 24
-            add(PlayerTile(PlayerField.Title, x, y, w, 3, infoStyle = if (tape) InfoStyle.Display else print))
-            add(PlayerTile(PlayerField.Artist, x, y + 3, w, 3, infoStyle = if (tape) InfoStyle.Engraved else print))
-            add(PlayerTile(PlayerField.Timeline, x, y + 6, w, 4,
-                timeline = TimelineOptions(if (preset == MediaPreset.Disc) SeekStyle.Lcd else SeekStyle.Meter)))
-            if (wide) add(PlayerTile(PlayerField.QueuePanel, x, 10, w, 23))
-            val actions = listOf(PlayerField.Lyrics, PlayerField.Rating, PlayerField.Repeat,
-                if (wide) PlayerField.Shuffle else PlayerField.Queue, PlayerField.Output, PlayerField.More)
-            actions.forEachIndexed { i, field ->
-                val left = i * w / actions.size
-                add(PlayerTile(field, x + left, if (wide) 33 else 34, (i + 1) * w / actions.size - left, if (wide) 7 else 6))
+            val cd = preset.design.style == "cd"
+            val disc = preset == MediaPreset.Disc
+            val halo = preset == MediaPreset.Halo
+            val record = preset == MediaPreset.Turntable
+            val customPortrait = !wide && !record && preset != MediaPreset.Cassette
+            val transport = when {
+                tape -> DeckKeyStyle.Piano
+                disc -> DeckKeyStyle.Recessed
+                cd -> DeckKeyStyle.Keycap
+                halo -> DeckKeyStyle.Glass
+                else -> DeckKeyStyle.GlassRound
             }
-        })
+            val finish = when {
+                tape -> DeckKeyFinish.PianoBlack
+                halo || disc -> DeckKeyFinish.Black
+                else -> DeckKeyFinish.Silver
+            }
+            val accent = when (preset) {
+                MediaPreset.Portable -> "#c76722"
+                MediaPreset.Recorder -> "#a32d25"
+                MediaPreset.Cassette, MediaPreset.Pocket -> "#247976"
+                MediaPreset.Studio -> "#335b70"
+                MediaPreset.Clear -> "#9a4c35"
+                else -> null
+            }
+            val seek = when {
+                disc -> SeekStyle.Lcd
+                tape || cd -> SeekStyle.Meter
+                record -> SeekStyle.Glow
+                else -> SeekStyle.Fader
+            }
+            val tiles = mutableListOf<PlayerTile>()
+            fun place(field: PlayerField, x: Int, y: Int, w: Int, h: Int) {
+                val tile = PlayerTile(field, x, y, w, h)
+                tiles += when (field) {
+                    PlayerField.Artwork -> tile.copy(playerFinish = preset.finish, artwork = preset.design)
+                    PlayerField.Volume -> tile.copy(rotary = !customPortrait)
+                    PlayerField.Shuffle, PlayerField.Repeat -> tile.copy(iconSize = 22)
+                    PlayerField.Rating -> tile.copy(iconSize = 24)
+                    PlayerField.Previous, PlayerField.Toggle, PlayerField.Next -> {
+                        val toggle = field == PlayerField.Toggle
+                        val text = if (!customPortrait || halo || disc) null else when (field) {
+                            PlayerField.Previous -> "PREV"
+                            PlayerField.Next -> "NEXT"
+                            else -> "PLAY / PAUSE"
+                        }
+                        val size = if (toggle) (if (wide) 34 else 42) else (if (wide) 26 else 28)
+                        tile.copy(buttonStyle = transport, buttonFinish = finish, playIcon = toggle, iconSize = size,
+                            appearance = TileAppearance(
+                                buttonColor = accent.takeIf { toggle }, buttonIconColor = if (toggle && cd) "#fff2d9" else null,
+                                buttonOrientation = if (!customPortrait) null else if (halo || disc) "horizontal" else "vertical",
+                                iconMode = if (customPortrait) "fill" else null, showLabel = text?.let { true }, labelName = text))
+                    }
+                    PlayerField.Timeline -> {
+                        val times = disc.takeIf { customPortrait && cd }
+                        tile.copy(timeline = TimelineOptions(seek, showElapsed = times, showDuration = times),
+                            appearance = TileAppearance(faderOpacity = if (halo) 0 else null))
+                    }
+                    PlayerField.Title, PlayerField.Artist -> {
+                        val title = field == PlayerField.Title
+                        val style = if (record || disc) InfoStyle.Sleeve else if (cd) InfoStyle.Label else InfoStyle.Engraved
+                        tile.copy(infoStyle = style, align = if (customPortrait && halo) TileAlign.End else TileAlign.Start,
+                            appearance = TileAppearance(textSize = if (record || customPortrait && cd && !title) "small" else null,
+                                vAlign = if (customPortrait && cd && title) "end" else null))
+                    }
+                    PlayerField.Elapsed -> tile.copy(infoStyle = InfoStyle.Display)
+                    else -> tile
+                }
+            }
+
+            if (wide) place(PlayerField.Close, 1, 0, 2, 5)
+            when {
+                !record -> place(PlayerField.Artwork, 0, 0, 30, 40)
+                wide -> place(PlayerField.Artwork, 3, 1, 13, 21)
+                else -> place(PlayerField.Artwork, 0, 0, 30, 22)
+            }
+            when {
+                wide -> {
+                    if (!tape) {
+                        place(PlayerField.Title, 1, 22, 13, 3)
+                        place(PlayerField.Artist, 1, 25, 13, 3)
+                    }
+                    place(PlayerField.Favorite, 14, 22, 3, 5)
+                    place(PlayerField.Timeline, 1, 28, 16, 4)
+                    place(PlayerField.Repeat, 1, 32, 3, 4)
+                    place(PlayerField.Previous, 4, 32, 3, 4)
+                    place(PlayerField.Toggle, 7, 32, 4, 4)
+                    place(PlayerField.Next, 11, 32, 3, 4)
+                    place(PlayerField.Shuffle, 14, 32, 3, 4)
+                    place(PlayerField.Lyrics, 1, 36, 4, 4)
+                    place(PlayerField.Output, 5, 36, 4, 4)
+                    place(PlayerField.Queue, 9, 36, 4, 4)
+                    place(PlayerField.More, 13, 36, 4, 4)
+                    place(PlayerField.QueuePanel, 18, 1, 11, 38)
+                    if (record) place(PlayerField.Volume, 12, 18, 4, 4)
+                    else place(PlayerField.Volume, 16, 7, 2, 5)
+                }
+                !customPortrait -> {
+                    if (!tape) {
+                        place(PlayerField.Title, 2, 22, 19, 2)
+                        place(PlayerField.Artist, 2, 24, 19, 2)
+                    }
+                    place(PlayerField.Favorite, 21, 22, 4, 3)
+                    place(PlayerField.More, 25, 22, 4, 3)
+                    place(PlayerField.Timeline, 2, 26, 26, 3)
+                    place(PlayerField.Rating, 6, 29, 18, 2)
+                    place(PlayerField.Repeat, 0, 31, 6, 5)
+                    place(PlayerField.Previous, 6, 31, 6, 5)
+                    place(PlayerField.Toggle, 12, 31, 6, 5)
+                    place(PlayerField.Next, 18, 31, 6, 5)
+                    place(PlayerField.Shuffle, 24, 31, 6, 5)
+                    place(PlayerField.Lyrics, 3, 36, 8, 4)
+                    place(PlayerField.Output, 11, 36, 8, 4)
+                    place(PlayerField.Queue, 19, 36, 8, 4)
+                    if (record) place(PlayerField.Volume, 26, 18, 4, 4)
+                    else place(PlayerField.Volume, 24, 1, 5, 5)
+                }
+                tape -> {
+                    place(PlayerField.Close, 1, 0, 4, 4)
+                    place(PlayerField.Favorite, 26, 0, 4, 4)
+                    place(PlayerField.Toggle, 23, 5, 6, 6)
+                    place(PlayerField.Previous, 23, 12, 6, 5)
+                    place(PlayerField.Next, 23, 18, 6, 5)
+                    place(PlayerField.Queue, 23, 24, 6, 5)
+                    place(PlayerField.Timeline, 2, 30, 26, 4)
+                    place(PlayerField.Volume, 2, 35, 9, 4)
+                    place(PlayerField.Repeat, 11, 35, 4, 4)
+                    place(PlayerField.Shuffle, 15, 35, 4, 4)
+                    place(PlayerField.Output, 19, 35, 4, 4)
+                    place(PlayerField.Lyrics, 23, 35, 3, 4)
+                    place(PlayerField.More, 26, 35, 4, 4)
+                }
+                disc -> {
+                    place(PlayerField.Close, 1, 0, 4, 4)
+                    place(PlayerField.Output, 25, 0, 4, 4)
+                    place(PlayerField.More, 25, 4, 4, 4)
+                    place(PlayerField.Previous, 4, 23, 6, 5)
+                    place(PlayerField.Toggle, 12, 23, 6, 5)
+                    place(PlayerField.Next, 20, 23, 6, 5)
+                    place(PlayerField.Title, 3, 28, 24, 2)
+                    place(PlayerField.Artist, 3, 30, 24, 2)
+                    place(PlayerField.Timeline, 3, 32, 24, 3)
+                    place(PlayerField.Volume, 2, 35, 9, 4)
+                    place(PlayerField.Repeat, 11, 35, 3, 4)
+                    place(PlayerField.Shuffle, 14, 35, 3, 4)
+                    place(PlayerField.Lyrics, 17, 35, 3, 4)
+                    place(PlayerField.Queue, 20, 35, 3, 4)
+                    place(PlayerField.Favorite, 23, 35, 4, 4)
+                }
+                cd -> {
+                    place(PlayerField.Close, 1, 0, 4, 4)
+                    place(PlayerField.Volume, 8, 0, 13, 4)
+                    place(PlayerField.Output, 25, 0, 4, 4)
+                    place(PlayerField.Title, 3, 24, 18, 2)
+                    place(PlayerField.Artist, 3, 26, 18, 2)
+                    place(PlayerField.Elapsed, 22, 24, 6, 4)
+                    place(PlayerField.Timeline, 3, 28, 24, 3)
+                    place(PlayerField.Previous, 3, 31, 7, 6)
+                    place(PlayerField.Toggle, 11, 31, 8, 6)
+                    place(PlayerField.Next, 20, 31, 7, 6)
+                    place(PlayerField.Repeat, 2, 37, 4, 3)
+                    place(PlayerField.Shuffle, 6, 37, 4, 3)
+                    place(PlayerField.Favorite, 10, 37, 4, 3)
+                    place(PlayerField.Lyrics, 14, 37, 4, 3)
+                    place(PlayerField.Queue, 18, 37, 4, 3)
+                    place(PlayerField.More, 22, 37, 5, 3)
+                }
+                else -> {
+                    place(PlayerField.Close, 1, 0, 4, 4)
+                    place(PlayerField.Lyrics, 13, 0, 4, 4)
+                    place(PlayerField.Queue, 17, 0, 4, 4)
+                    place(PlayerField.Output, 21, 0, 4, 4)
+                    place(PlayerField.More, 25, 0, 4, 4)
+                    place(PlayerField.Volume, 2, 28, 8, 4)
+                    place(PlayerField.Title, 11, 28, 17, 2)
+                    place(PlayerField.Artist, 11, 30, 17, 2)
+                    place(PlayerField.Timeline, 2, 32, 26, 3)
+                    place(PlayerField.Shuffle, 1, 35, 5, 5)
+                    place(PlayerField.Previous, 7, 35, 5, 5)
+                    place(PlayerField.Toggle, 13, 35, 6, 5)
+                    place(PlayerField.Next, 20, 35, 5, 5)
+                    place(PlayerField.Repeat, 25, 35, 5, 5)
+                }
+            }
+            return checked(tiles)
+        }
 
         fun dials(wide: Boolean): PlayerGrid = checked(buildList {
             val left = if (wide) 15 else 0

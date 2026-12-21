@@ -18,9 +18,27 @@ enum class LibraryField(val key: String, val label: String, val descendingFirst:
     Favorited("", "Date favorited", true), Plays("server_plays", "Server plays", true)
 }
 
+val LibraryField.heading: InterfaceLabel
+    get() = when (this) {
+        LibraryField.Artist -> InterfaceLabel.MiniArtist
+        LibraryField.Album -> InterfaceLabel.MiniAlbum
+        LibraryField.AlbumTitle -> InterfaceLabel.SortAlbumTitle
+        LibraryField.ArtistName -> InterfaceLabel.SortArtistName
+        LibraryField.Genre -> InterfaceLabel.SortGenre
+        LibraryField.TrackTitle -> InterfaceLabel.SortTrackTitle
+        LibraryField.Added -> InterfaceLabel.SortAdded
+        LibraryField.Year -> InterfaceLabel.SortYear
+        LibraryField.AlbumCount -> InterfaceLabel.SortAlbumCount
+        LibraryField.TrackCount -> InterfaceLabel.SortTrackCount
+        LibraryField.Favorited -> InterfaceLabel.SortFavorited
+        LibraryField.Plays -> InterfaceLabel.SortPlays
+    }
+
 data class LibrarySort(val field: LibraryField, val descending: Boolean = field.descendingFirst) {
     val reversed get() = copy(descending = !descending)
-    val title get() = field.label + if (descending) " ↓" else " ↑"
+    private val arrow get() = if (descending) " ↓" else " ↑"
+    val title get() = field.label + arrow
+    fun title(language: AppLanguage) = language[field.heading] + arrow
     val order get() = if (descending) "desc" else "asc"
 }
 
@@ -41,7 +59,13 @@ internal fun JSONObject.serverTotal(id: String): Long {
 }
 
 enum class ArtistScope(val key: String, val title: String) {
-    Albums("album_artists", "Album artists"), Contributors("contributors", "Contributors"), All("all", "All")
+    Albums("album_artists", "Album artists"), Contributors("contributors", "Contributors"), All("all", "All");
+
+    fun label(language: AppLanguage) = language[when (this) {
+        Albums -> InterfaceLabel.ScopeAlbumArtists
+        Contributors -> InterfaceLabel.ScopeContributors
+        All -> InterfaceLabel.SavedAll
+    }]
 }
 
 enum class Destination {
@@ -54,14 +78,14 @@ enum class Destination {
 
 data class BrowsePage(val page: TrackPage? = null, val picks: List<Pick> = emptyList(), val next: String? = page?.next, val soundSeed: Track? = null,
                       val guides: List<DiscoverGuide> = emptyList(), val owned: OwnedReleases? = null, val playlistsIncomplete: Boolean = false,
-                      val progress: DiscoverProgress? = null) {
+                      val progress: DiscoverProgress? = null, val recentPlays: LibraryContents? = null) {
     fun append(more: BrowsePage) = BrowsePage(
         more.page?.let {
             val joined = page?.tracks.orEmpty() + it.tracks
             TrackPage(if (more.picks.isEmpty()) joined else joined.distinctBy { song -> song.id }, it.next,
-                serverPlays = page?.serverPlays.orEmpty() + it.serverPlays)
+                serverPlays = page?.serverPlays.orEmpty() + it.serverPlays, extent = page?.extent?.appending(it.extent))
         },
-        if (owned != null) (picks + more.picks).distinctBy { it.pin.key } else picks + more.picks,
+        if (owned != null || more.page != null && more.picks.isNotEmpty() && more.picks.all { it.pin.kind == Kind.Album }) (picks + more.picks).distinctBy { it.pin.key } else picks + more.picks,
         more.next, soundSeed, guides, owned, playlistsIncomplete || more.playlistsIncomplete, progress
     )
 }
@@ -73,7 +97,9 @@ data class BrowseSource(val destination: Destination, val detail: Pin? = null, v
                         val matchAny: Boolean = false, val conditions: Map<Condition, String> = emptyMap(),
                         val groups: List<SmartRules> = emptyList(),
                         val section: FilteredSection? = null, val returnHome: Boolean = false, val account: AccountRules? = null,
-                        val serverOrder: ServerOrder? = null, val collectionSort: LibrarySort? = null) {
+                        val serverOrder: ServerOrder? = null, val collectionSort: LibrarySort? = null,
+                        val historyShelf: HomeShelf? = null,
+                        val albumView: AlbumView = AlbumView.Mine) {
     val hasLibraryFilters get() = rules.count > 0
     val initialAccountRules get() = if (filterable && filter.sort in AccountRules.sorts)
         AccountRules(sort = filter.sort, descending = filter.descending) else AccountRules()
@@ -126,6 +152,10 @@ data class BrowseSource(val destination: Destination, val detail: Pin? = null, v
 
     val rules get() = SmartRules(filter, matchAny, conditions, groups = groups)
     val playlistRules get() = rules.within(destination == Destination.Favorites, term)
+    // Device playlists and saved sections cannot encode a server collection or a DN rule group.
+    val canSaveSection get() = supportsAccountFilter && account == null && albumView == AlbumView.Mine
+    val devicePlaylist get() = if (filterable && account == null && albumView == AlbumView.Mine)
+        playlistRules.takeIf { it.valid } else null
     private val resolved get() = filterable && rules.advanced
     val filterable get() = detail == null && (destination == Destination.Tracks || destination == Destination.Favorites)
     val supportsServerOrder get() = detail == null && section == null && !resolved &&
@@ -137,38 +167,37 @@ data class BrowseSource(val destination: Destination, val detail: Pin? = null, v
         filterable -> filter
         else -> TrackFilter()
     }
-    val isHome get() = destination == Destination.Home && detail == null
+    val isHome get() = destination == Destination.Home && detail == null && historyShelf == null
     val isSmartPlaylist get() = detail?.kind == Kind.Smart || detail?.kind == Kind.LocalSmart
-    val usesPlayHistory get() = filterable && (rules.usesPlayHistory ||
-        account?.rules?.any { it.field == RuleField.Plays || it.field == RuleField.Last } == true)
+    val usesPlayHistory get() = historyShelf != null || filterable && (rules.usesPlayHistory ||
+        account?.allRules?.any { it.field == RuleField.Plays || it.field == RuleField.Last } == true)
+    val supportsCollection get() = detail == null && section == null &&
+        destination in listOf(Destination.Albums, Destination.Artists, Destination.Tracks)
+    private val trackView get() = if (destination == Destination.Tracks && supportsCollection) albumView else AlbumView.Mine
     val supportsAccountFilter get() = section == null && detail == null &&
         (filterable || destination == Destination.Albums || destination == Destination.Artists)
 
-    // Favorites is an outer AND. DN saved lists have one flat group and no search term.
+    // Favorites is an outer AND. Only wrap an ANY filter when doing so preserves the one-level limit.
     val accountPlaylist: AccountRules? get() {
         val group = account ?: return null
-        if (!filterable || term.isNotEmpty() || !group.valid) return null
-        if (destination == Destination.Tracks) return group
-        if (group.any && group.rules.size > 1) return null
-        val favorite = RuleField.Favorite.rule()
-        if (favorite in group.rules) return group
-        return group.copy(any = false, rules = group.rules + favorite).takeIf { it.valid }
+        if (albumView != AlbumView.Mine || !filterable || term.isNotEmpty() || !group.valid) return null
+        return if (destination == Destination.Tracks) group else group.withFavorites()
     }
     val isQueue get() = destination == Destination.Queue && detail == null
     val searchable get() = detail == null && destination.searchable
     private val term get() = if (searchable) query.trim() else ""
 
-    fun continuation(cursor: String?) = cursor?.takeIf {
+    fun continuation(cursor: String?, extent: QueueExtent? = null) = cursor?.takeIf {
         !resolved && !artistCollections && (detail != null || isHome || destination == Destination.Tracks || destination == Destination.Favorites)
-    }?.let { Continuation(it, detail == null && destination == Destination.Favorites, isHome, detail, term, filter = trackFilter, account = account, serverOrder = serverOrder) }
+    }?.let { Continuation(it, detail == null && destination == Destination.Favorites, isHome, detail, term, filter = trackFilter, account = account, serverOrder = serverOrder, view = trackView, extent = extent) }
 
     // DN embeds the random order in the cursor. Never reuse the ordered browse cursor.
     suspend fun shuffled(session: DroppedNeedle.Session): Pair<List<Track>, Continuation?> {
         require(!artistCollections && !resolved)
         val first = session.tracks(destination == Destination.Favorites && detail == null,
-            source = detail, term = term, shuffle = true, filter = trackFilter, account = account)
+            source = detail, term = term, shuffle = true, filter = trackFilter, account = account, view = trackView)
         require(first.tracks.isNotEmpty())
-        return first.tracks to continuation(first.next)?.copy(shuffle = true, recent = false, serverOrder = null)
+        return first.tracks to continuation(first.next, first.extent)?.copy(shuffle = true, recent = false, serverOrder = null)
     }
 
     // Home and car menus already have independent smart shelves. Merge only in Library.
@@ -202,7 +231,11 @@ data class BrowseSource(val destination: Destination, val detail: Pin? = null, v
     suspend fun load(session: DroppedNeedle.Session, layout: HomeLayout, cursor: String? = null, owned: OwnedReleases? = null,
                      includeDeck: Boolean = false, visibleTracks: List<Track>? = null, includeSmartPlaylists: Boolean = false,
                      smartPreview: (suspend (Int, List<Track>) -> Unit)? = null,
-                     radioExclude: List<String> = emptyList()): BrowsePage {
+                     radioExclude: List<String> = emptyList(), includeLounge: Boolean = false): BrowsePage {
+        if (historyShelf != null) {
+            require(historyShelf.isHistory && destination == Destination.Home && detail == null && cursor == null)
+            return BrowsePage(recentPlays = session.readHistory(albums = historyShelf == HomeShelf.Played))
+        }
         if (serverOrder != null) require(supportsServerOrder)
         if (account != null) require(supportsAccountFilter && !rules.active)
         if (section != null) {
@@ -212,16 +245,18 @@ data class BrowseSource(val destination: Destination, val detail: Pin? = null, v
         }
         if (resolved) {
             require(cursor == null && Condition.Query !in conditions && rules.valid)
-            return BrowsePage(TrackPage(session.resolveSmart(rules = playlistRules), null))
+            val page = session.smartResults(rules = playlistRules, view = trackView)
+            return BrowsePage(page, page.approvalAlbums)
         }
         // Only a library track cursor can refill a queue. Leave release paging and
         // complete lists (including repeated playlist entries) with their own loaders.
-        if (visibleTracks != null && (!isHome || layout.recent)) {
+        if (trackView == AlbumView.Mine && visibleTracks != null && (!isHome || layout.recent)) {
             continuation(cursor)?.let { return BrowsePage(it.loadShelfPage(session, visibleTracks)) }
         }
         if (detail?.kind == Kind.Artist) {
             if (artistSection == ArtistSection.Albums && release != LibraryRelease.All)
                 return session.filteredAlbums(detail, release, cursor, owned)
+            if (artistSection == ArtistSection.Popularity && cursor == null) return BrowsePage(session.popularArtistSongs(detail))
             if (artistSection.collections) return session.artistCollections(detail, artistSection, cursor)
             return BrowsePage(session.tracks(false, cursor, detail, filter = trackFilter))
         }
@@ -243,11 +278,20 @@ data class BrowseSource(val destination: Destination, val detail: Pin? = null, v
         return when (destination) {
             Destination.Home -> BrowsePage(if (layout.recent) session.tracks(false, cursor, recent = true) else null)
             Destination.All -> session.librarySearch(term)
-            Destination.Discover -> session.discoverPage(session.read("discover"), includeDeck)
+            Destination.Discover -> session.discoverPage(session.read("discover"), includeDeck, includeLounge)
             Destination.Playlists -> playlists(session, layout, includeSmartPlaylists)
-            Destination.Tracks, Destination.Favorites -> BrowsePage(session.tracks(destination == Destination.Favorites, cursor, term = term, filter = trackFilter, account = account, serverOrder = serverOrder))
+            Destination.Tracks, Destination.Favorites -> {
+                val songs = session.tracks(destination == Destination.Favorites, cursor, term = term, filter = trackFilter,
+                    account = account, serverOrder = serverOrder, view = trackView)
+                val visible = if (visibleTracks == null) songs else songs.copy(tracks = extendQueue(visibleTracks, songs))
+                BrowsePage(visible, songs.approvalAlbums)
+            }
             Destination.Albums, Destination.Added, Destination.Artists, Destination.Genres -> {
                 val params = buildMap {
+                    if (supportsCollection && albumView != AlbumView.Mine) {
+                        require(session.libraryAccess?.views()?.contains(albumView) == true)
+                        put("view", albumView.wire)
+                    }
                     if (destination != Destination.Genres) {
                         put("limit", "40")
                         if (term.isNotEmpty()) put("q", term)
@@ -292,7 +336,7 @@ data class BrowseSource(val destination: Destination, val detail: Pin? = null, v
             val count = row.optInt("track_count")
             val amount = if (count == 1) "1 track" else "$count tracks"
             val pin = when (destination) {
-                Destination.Albums, Destination.Added -> Pin(Kind.Album, identifier(row.getString("id")), row.getString("title"), row.getString("artist_name"), seed = row.seed())
+                Destination.Albums, Destination.Added -> Pin(Kind.Album, identifier(row.getString("id")), row.getString("title"), row.libraryDetail(row.getString("artist_name")), seed = row.seed())
                 Destination.Artists -> Pin(Kind.Artist, identifier(row.getString("id")), row.getString("name"), amount, seed = row.seed())
                 Destination.Genres -> {
                     val name = row.getString("name")

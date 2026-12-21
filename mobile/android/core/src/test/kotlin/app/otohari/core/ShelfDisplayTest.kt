@@ -36,8 +36,8 @@ class ShelfDisplayTest {
 
     @Test fun playbackContinuesAfterPreviewWithOriginalFiltersAndNoStaleRows() = runBlocking {
         val items = (1..40).map { """{"id":"s$it","title":"Song","album_id":"a","artist_name":"Band","album_title":"Album"}""" }
-        val first = """{"items":[${items.joinToString(",")}],"next":"advance"}"""
-        val second = """{"items":[${items.last()},${items.first().replace("s1","s41")}],"next":"more"}"""
+        val first = """{"items":[${items.joinToString(",")}],"total":500,"next":"advance"}"""
+        val second = """{"items":[${items.last()},${items.first().replace("s1","s41")}],"total":500,"next":"more"}"""
         var count = 0
         val session = DroppedNeedle("https://music.example/dn", "client", { request, _ ->
             val n = count++
@@ -59,11 +59,17 @@ class ShelfDisplayTest {
         assertEquals(120, home.picks.size)
         for (shelf in shelves) {
             val next = home.continuation(shelf)!!
+            assertEquals(460, next.extent?.remaining)
             val page = next.load(session)
             val extended = home.appending(shelf, next, page)
             assertEquals(121, extended.picks.size)
             assertEquals("s41", extended.picks.last { it.shelf == shelf.title }.pin.id)
             assertEquals("more", extended.continuation(shelf)?.cursor)
+            val rows = extended.picks.filter { it.shelf == shelf.title }
+            val selection = requireNotNull(shelfSong(rows, 40, extended.picks, extended.continuation(shelf)))
+            assertEquals(458, selection.next?.extent?.remaining)
+            assertEquals("41 of 499 · 41 loaded", QueueCount(0, selection.tracks.size, selection.next?.extent?.remaining)
+                .position(selection.index, AppLanguage.en))
             assertSame(extended, extended.appending(shelf, next, page))
             val overlap = extended.appending(shelf, extended.continuation(shelf)!!, page)
             assertNull(overlap.continuation(shelf))
@@ -78,7 +84,7 @@ class ShelfDisplayTest {
             seen += request.url.queryParameter("after")
             val id = if (seen.size == 7) "b" else "a"
             val next = if (id == "b") "null" else org.json.JSONObject.quote(seen.size.toString())
-            Reply(200, """{"items":[{"id":"$id","title":"Song","artist_name":"Band","album_id":"x","album_title":"Album"}],"next":$next}""".toByteArray())
+            Reply(200, """{"items":[{"id":"$id","title":"Song","artist_name":"Band","album_id":"x","album_title":"Album"}],"total":7,"next":$next}""".toByteArray())
         }, { 0L }, {}).Session("token", "TV")
         val shelf = HomeShelf.Rated
         var home = session.homePicks(listOf(shelf))
@@ -91,6 +97,7 @@ class ShelfDisplayTest {
         assertEquals(listOf("a"), home.songs(shelf).map { it.id })
         assertEquals("5", home.continuation(shelf)?.cursor)
         assertEquals(5, seen.size)
+        assertEquals(2, home.continuation(shelf)?.extent?.remaining)
         advance()
         assertEquals(listOf("a", "b"), home.songs(shelf).map { it.id })
         assertNull(home.continuation(shelf))

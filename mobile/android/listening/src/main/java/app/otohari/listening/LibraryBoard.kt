@@ -11,6 +11,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Text
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.res.painterResource
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.FocusRequester
@@ -54,6 +58,14 @@ internal class BoardState {
         anchor = ShelfPosition.capture(scroll, key, width, index)
     }
     var saved by mutableStateOf<Boolean?>(null)
+    var savedArtists by mutableStateOf(ArtistScope.Albums)
+        private set
+    fun showArtists(scope: ArtistScope) {
+        if (savedArtists == scope) return
+        focus = null
+        listScroll = LazyListState()
+        savedArtists = scope
+    }
     var returnToQueues = false
     val online = mutableStateMapOf<LibraryBlock, LibraryContents>()
     var block by mutableStateOf<LibraryBlock?>(null)
@@ -63,7 +75,7 @@ internal class BoardState {
     var revision by mutableIntStateOf(0)
         private set
     fun invalidate(block: LibraryBlock) { online.remove(block); revision++ }
-    fun reset() { filtered = null; block = null; selected = null; from = null; focus = null }
+    fun reset() { savedArtists = ArtistScope.Albums; filtered = null; block = null; selected = null; from = null; focus = null }
     var deviceQuery by mutableStateOf<String?>(null)
         private set
     var category by mutableStateOf<LibraryBlock?>(null)
@@ -77,8 +89,21 @@ internal class BoardState {
         scroll = LazyListState()
     }
     fun back() {
-        if (selected == null || deviceQuery != null) block = null
+        if (selected == null || deviceQuery != null) {
+            savedArtists = ArtistScope.Albums
+            block = null
+        }
         selected = null
+    }
+}
+
+@Composable
+internal fun ArtistScopeChoices(scope: ArtistScope, choose: (ArtistScope) -> Unit) {
+    val language = LocalLanguage.current.active
+    LazyRow(Modifier.ownHorizontalDrag(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        itemsIndexed(ArtistScope.entries) { _, option ->
+            Key(option.label(language), scope == option) { choose(option) }
+        }
     }
 }
 
@@ -88,9 +113,10 @@ internal fun ColumnScope.LibraryBoard(
     queue: List<Track>, now: Int,
     showAllHome: (() -> Unit)?, searchDownloads: () -> Unit, closeSearch: () -> Unit,
     edit: () -> Unit, manage: () -> Unit, filtered: (FilteredSection) -> Unit, browse: (Destination) -> Unit, open: (Pin, List<Pin>) -> Unit, more: (Track) -> Unit,
-    chooseTracks: (TrackSelection) -> Unit, year: () -> Unit, mixes: () -> Unit,
+    chooseTracks: (TrackSelection) -> Unit, year: () -> Unit, mixes: (MixSource) -> Unit,
     queues: ((Boolean) -> Unit)?, listen: ListenSelection, expired: () -> Unit
 ) {
+    val language = LocalLanguage.current.active
     val store = player.downloads
     val offline = store?.status?.collectAsState()?.value
     val marks = store?.feedback?.collectAsState()?.value
@@ -102,11 +128,14 @@ internal fun ColumnScope.LibraryBoard(
     val pages = state.online
     // Only the visible online board may fall back to its own prior previews.
     val previous = remember(account, state, state.revision, saved) { mutableStateMapOf<LibraryBlock, LibraryContents>() }
-    var local by remember(store) { mutableStateOf(emptyMap<LibraryBlock, LibraryContents>()) }
+    val deviceLists = model.layout.smart
+    var local by remember(store, offline?.songs, offline?.index, deviceLists, marks) {
+        mutableStateOf(emptyMap<LibraryBlock, LibraryContents>())
+    }
     var filteredFiles by remember(store) { mutableStateOf(emptyMap<String, FilteredDownloads>()) }
-    val failed = remember { mutableStateListOf<LibraryBlock>() }
+    val failed = remember(account, state, state.revision) { mutableStateListOf<LibraryBlock>() }
     var refresh by remember { mutableIntStateOf(0) }
-    val directory = !television && layout.usesDefaultLayout && model.filters.onBoard(false).isEmpty()
+    val directory = !television && layout.directory && model.filters.onBoard(false).isEmpty()
     val wanted = when {
         expanded != null -> listOf(expanded)
         directory -> emptyList()
@@ -121,7 +150,8 @@ internal fun ColumnScope.LibraryBoard(
     val displays = model.displays.takeIf { home }.orEmpty()
     val query = state.deviceQuery
     val scope = state.category
-    var index by remember(store, offline?.ready, offline?.songs, offline?.index) { mutableStateOf<DownloadSearch?>(null) }
+    val needsPlaylists = query != null || LibraryBlock.Playlists in wanted
+    var index by remember(store, offline?.ready, offline?.songs, offline?.index, deviceLists, marks) { mutableStateOf<DownloadSearch?>(null) }
     var hits by remember(index, query, scope) { mutableStateOf<Map<LibraryBlock, LibraryContents>?>(null) }
     LaunchedEffect(index, query, scope) {
         val ready = index ?: return@LaunchedEffect
@@ -130,13 +160,21 @@ internal fun ColumnScope.LibraryBoard(
             hits = withContext(Dispatchers.Default) { ready.results(query, scope) }
         }
     }
-    LaunchedEffect(saved, offline?.ready, offline?.songs, offline?.index, offline?.played, marks, sections, homeLayout, displays) {
+    LaunchedEffect(saved, store, offline?.ready, offline?.songs, offline?.index, offline?.played, marks, sections,
+        homeLayout, displays, language, television, query != null, needsPlaylists, deviceLists) {
         if (!saved || offline?.ready != true || query != null && index != null) return@LaunchedEffect
         val library = withContext(Dispatchers.Default) {
             DownloadedLibrary(offline.songs.map { it.track }, offline.index, marks ?: FeedbackLedger(), offline.played.orEmpty())
         }
+        val playlists = if (needsPlaylists && (homeLayout == null || query != null)) {
+            val matches = deviceLists.associate { list ->
+                ensureActive()
+                list.id to store.matches(list)
+            }
+            withContext(Dispatchers.Default) { library.playlistPage(deviceLists, matches) }
+        } else null
         if (query != null) {
-            index = withContext(Dispatchers.Default) { DownloadSearch.build(library) }
+            index = withContext(Dispatchers.Default) { DownloadSearch.build(library, playlists) }
             return@LaunchedEffect
         }
         if (homeLayout != null) {
@@ -144,12 +182,15 @@ internal fun ColumnScope.LibraryBoard(
                 HomeShelf.Smart in homeLayout.shelves || list.pin in homeLayout
             }.associate { it.id to store.matches(it) }
             homeRows = withContext(Dispatchers.Default) {
-                library.home(homeLayout, displays, sections, matches, state.shuffleSeed)
+                library.home(homeLayout, displays, sections, matches, state.shuffleSeed, language, tv = television)
             }
             return@LaunchedEffect
         }
         local = withContext(Dispatchers.Default) {
-            LibraryBlock.entries.associateWith { ensureActive(); library.contents(it) }
+            LibraryBlock.entries.filter { it != LibraryBlock.Playlists || playlists != null }.associateWith { block ->
+                ensureActive()
+                if (block == LibraryBlock.Playlists) requireNotNull(playlists) else library.contents(block)
+            }
         }
         filteredFiles = withContext(Dispatchers.Default) {
             sections.mapNotNull { section ->
@@ -158,13 +199,13 @@ internal fun ColumnScope.LibraryBoard(
             }.toMap()
         }
     }
-    LaunchedEffect(wanted, saved, refresh, state.revision) {
+    LaunchedEffect(account, state, wanted, saved, refresh, state.revision) {
         if (saved) return@LaunchedEffect
         val limit = Semaphore(3)
         for (block in wanted) if (block !in pages && block !in failed) launch {
             limit.withPermit {
                 try {
-                    val result = account.librarySection(block)
+                    val result = account.librarySection(block, model.layout)
                     ensureActive()
                     pages[block] = result
                     previous.remove(block)
@@ -209,7 +250,24 @@ internal fun ColumnScope.LibraryBoard(
         val filterKey = state.filtered.takeIf { saved && expanded == LibraryBlock.Tracks }
         val row = homeRows?.find { it.key == filterKey }
         val shelf = if (home) row?.files else filteredFiles[filterKey]
-        val data = if (home) row?.page else if (filterKey == null) contents[expanded] else shelf?.grouped
+        val scopeArtists = saved && expanded == LibraryBlock.Artists && !home && query == null
+        val artistScope = if (scopeArtists) state.savedArtists else ArtistScope.Albums
+        // Rebuild only this page. Search, Home and saved filter sections own their own scope.
+        val data = when {
+            home -> row?.page
+            filterKey != null -> shelf?.grouped
+            artistScope == ArtistScope.Albums -> contents[expanded]
+            else -> {
+                val files = offline?.songs
+                var rows by remember(files, artistScope) { mutableStateOf<LibraryContents?>(null) }
+                LaunchedEffect(files, artistScope, offline?.ready) {
+                    if (files != null && offline?.ready == true) rows = withContext(Dispatchers.Default) {
+                        DownloadedLibrary(files.map { it.track }, null, FeedbackLedger()).artistPage(artistScope)
+                    }
+                }
+                rows
+            }
+        }
         val selected = data?.picks?.find { it.pin.key == state.selected }
         val all = remember(shelf) { shelf?.songs().orEmpty() }
         val songs = when {
@@ -221,17 +279,27 @@ internal fun ColumnScope.LibraryBoard(
         val activeRow = remember(songs, queue, now) { songs.playingRow(queue, now) }
         @Composable fun actions(batch: List<Track>) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Key("Play") { playRows(batch) }
-                Key("Shuffle") { playRows(batch, shuffle = true) }
-                if (television) Key("Select") { chooseTracks(TrackSelection(batch)) }
+                Key(language[InterfaceLabel.Play]) { playRows(batch) }
+                Key(language[InterfaceLabel.Shuffle]) { playRows(batch, shuffle = true) }
+                if (television) Key(language[InterfaceLabel.SavedSelect]) { chooseTracks(TrackSelection(batch)) }
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Key("Back") { state.back() }
-            Text(selected?.pin?.title ?: row?.title ?: shelf?.name ?: expanded.title, Modifier.weight(1f), color = lime, maxLines = 2)
+            if (television) Key(language[InterfaceLabel.Back]) { state.back() }
+            else TextButton(onClick = state::back, contentPadding = PaddingValues(end = 6.dp)) {
+                Icon(painterResource(R.drawable.oh_chevron_left), null, Modifier.size(20.dp), tint = lime)
+                Text(language[InterfaceLabel.Back], color = lime)
+            }
+            Text(selected?.pin?.title ?: row?.title ?: shelf?.name ?: layout.label(expanded, language),
+                Modifier.weight(1f), color = lime, maxLines = 2, style = MaterialTheme.typography.titleLarge)
         }
         if (canFilterOffline && saved) OfflineLibraryNotice { showOffline(false) }
-        if (!shelf?.note.isNullOrEmpty()) Text(shelf.note, color = muted)
+        shelf?.note?.let { Text(language[it], color = muted) }
+        if (scopeArtists && state.selected == null) {
+            Spacer(Modifier.height(8.dp))
+            ArtistScopeChoices(artistScope, state::showArtists)
+            Spacer(Modifier.height(8.dp))
+        }
         val scroll = state.listPosition(expanded, state.selected ?: filterKey)
         LaunchedEffect(expanded, data, state.selected) {
             if (state.selected == null && data != null && state.focus != null) {
@@ -248,19 +316,19 @@ internal fun ColumnScope.LibraryBoard(
         LazyColumn(Modifier.weight(1f).then(swipe), state = scroll, contentPadding = PaddingValues(bottom = LocalDockInset.current)) {
             if (shelf != null && data != null && state.selected == null) item { actions(all) }
             when {
-                !saved && expanded in failed -> item { Key("Retry") { failed.remove(expanded); refresh++ } }
-                home && homeRows != null && row == null -> item { Text("No downloaded music in this section.") }
-                filterKey != null && shelf == null && data == null -> item { Text("Checking downloads…") }
+                !saved && expanded in failed -> item { Key(language[InterfaceLabel.Retry]) { failed.remove(expanded); refresh++ } }
+                home && homeRows != null && row == null -> item { Text(language[InterfaceLabel.SavedEmpty]) }
+                filterKey != null && shelf == null && data == null -> item { Text(language[InterfaceLabel.SavedChecking]) }
                 shelf != null && shelf.count == 0 -> Unit
                 query != null && hits != null && data == null -> item { Text("This download is no longer available.") }
-                data == null && shelf == null -> item { Text("Loading…") }
-                data?.count == 0 -> item { Text(data.note.ifEmpty { "No music here yet." }, color = muted) }
+                data == null && shelf == null -> item { Text(language[InterfaceLabel.SavedLoading]) }
+                data?.count == 0 -> item { Text(language[data.note ?: InterfaceLabel.SavedNoMusic], color = muted) }
                 songs.isNotEmpty() -> {
                     if (home && selected?.pin?.kind == Kind.Radio) item {
-                        Text("Downloaded songs only. Reopen the station online for live radio.", color = muted)
+                        Text(language[InterfaceLabel.SavedRadioInfo], color = muted)
                     }
                     if (home && selected?.pin?.kind == Kind.Mix) item {
-                        Text("Downloaded songs from the last mix opened on this device.", color = muted)
+                        Text(language[InterfaceLabel.SavedMixInfo], color = muted)
                     }
                     val portrait = selected?.savedArtist
                     if (saved && store != null && portrait != null) item {
@@ -279,7 +347,7 @@ internal fun ColumnScope.LibraryBoard(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 MusicRow(track.title, track.artist, activeRow == i,
                                     hold = if (television) ({ chooseTracks(TrackSelection(songs, i)) }) else hold) { playRows(songs, i) }
-                                Key("More") { more(track) }
+                                Key(language[InterfaceLabel.MorePick]) { more(track) }
                             }
                         }
                     }
@@ -296,7 +364,7 @@ internal fun ColumnScope.LibraryBoard(
                             Cover(account, album.orEmpty(), Modifier.size(44.dp), store,
                                 artist = if (saved) pick?.savedArtist else null, cacheOnly = saved)
                         else if (!saved && event?.tile != null) Cover(account, "", Modifier.size(44.dp), tile = event.tile)
-                        val subtitle = if (pick?.pin?.kind == Kind.Track) pick.pin.detail else "${pick?.tracks?.size} saved"
+                        val subtitle = if (pick?.pin?.kind == Kind.Track) pick.pin.detail else language.trackCount(pick?.tracks?.size ?: 0)
                         MusicRow(event?.title ?: pick?.pin?.title.orEmpty(), event?.detail ?: subtitle, false, playedAtMs = event?.playedAtMs) {
                             activate(expanded, data, i, filterKey)
                         }
@@ -309,32 +377,32 @@ internal fun ColumnScope.LibraryBoard(
     }
     if (query != null) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Key("Back", click = closeSearch)
+            Key(language[InterfaceLabel.Back], click = closeSearch)
             OutlinedTextField(query, { state.search(it, scope) }, singleLine = true,
                 modifier = Modifier.weight(1f).remoteSearchNavigation(television),
-                label = { Text("Search downloads") },
+                label = { Text(language[InterfaceLabel.SearchDownloads]) },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { model.rememberSearch(query, scope?.destination ?: Destination.All) }))
-            if (query.isNotEmpty()) Key("Clear") { state.search("", scope) }
+            if (query.isNotEmpty()) Key(language[InterfaceLabel.Clear]) { state.search("", scope) }
         }
         LazyRow(Modifier.ownHorizontalDrag(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            item { Key("All", scope == null) { state.search(query, null) } }
+            item { Key(language[InterfaceLabel.SavedAll], scope == null) { state.search(query, null) } }
             for (category in DownloadSearch.categories) item {
-                Key(category.title, scope == category) { state.search(query, category) }
+                Key(language[category.heading], scope == category) { state.search(query, category) }
             }
         }
         val recent = model.searches.rows.filter { it.destination == Destination.All || it.downloadCategory != null }
         if (query.isBlank() && recent.isNotEmpty()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Heading("Recent searches")
+                Heading(language[InterfaceLabel.SavedRecentSearches])
                 Spacer(Modifier.weight(1f))
-                Key("Clear history") { model.clearSearches() }
+                Key(language[InterfaceLabel.SavedClearHistory]) { model.clearSearches() }
             }
             LazyRow(Modifier.ownHorizontalDrag(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 itemsIndexed(recent) { _, hint ->
                     Box(Modifier.widthIn(max = 240.dp)) {
                         Row {
-                            MusicRow(hint.term, hint.downloadCategory?.title ?: "All", false) {
+                            MusicRow(hint.term, hint.downloadCategory?.let { language[it.heading] } ?: language[InterfaceLabel.SavedAll], false) {
                                 state.search(hint.term, hint.downloadCategory)
                             }
                         }
@@ -346,17 +414,17 @@ internal fun ColumnScope.LibraryBoard(
         val matches = remember(results, scope) {
             results.orEmpty().mapValues { (_, page) -> InlineRows(if (scope == null) page.songs.take(4) else page.songs, offline = true) }
         }
-        if (results == null) Text("Checking downloads…", color = muted)
-        else if (results.isEmpty()) Text("No matches in downloaded music.", color = muted)
+        if (results == null) Text(language[InterfaceLabel.SavedChecking], color = muted)
+        else if (results.isEmpty()) Text(language[InterfaceLabel.SavedNoResults], color = muted)
         else LazyColumn(Modifier.weight(1f), state = state.scroll, contentPadding = PaddingValues(bottom = LocalDockInset.current)) {
             for (category in DownloadSearch.categories) {
                 val page = results[category] ?: continue
                 val count = if (scope == null) minOf(page.count, 4) else page.count
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Heading(category.title + " · " + page.count)
+                        Heading(language[category.heading] + " · " + page.count)
                         Spacer(Modifier.weight(1f))
-                        if (count < page.count) Key("See all") { state.search(query, category) }
+                        if (count < page.count) Key(language[InterfaceLabel.SavedSeeAll]) { state.search(query, category) }
                     }
                 }
                 items(count, key = { page.picks[it].pin.key }) { i ->
@@ -374,7 +442,7 @@ internal fun ColumnScope.LibraryBoard(
                                 model.rememberSearch(query, scope?.destination ?: Destination.All)
                                 activate(category, page, i)
                             }
-                            if (song != null) Key("More") { more(song) }
+                            if (song != null) Key(language[InterfaceLabel.MorePick]) { more(song) }
                         }
                     }
                 }
@@ -387,23 +455,23 @@ internal fun ColumnScope.LibraryBoard(
         LazyColumn(Modifier.weight(1f), state = state.scroll, contentPadding = PaddingValues(bottom = LocalDockInset.current), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             item {
                 if (television) {
-                    Heading("Home · Downloaded only")
+                    Heading(language[InterfaceLabel.SavedHome])
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (!account.offlineOnly) Key("Show all music", click = showAllHome)
-                        Key("Downloads") { browse(Destination.Downloads) }
-                        Key("Search downloads", click = searchDownloads)
-                        if (model.canEdit) Key("Edit Home", click = edit)
+                        if (!account.offlineOnly) Key(language[InterfaceLabel.SavedShowAll], click = showAllHome)
+                        Key(language[InterfaceLabel.Downloads]) { browse(Destination.Downloads) }
+                        Key(language[InterfaceLabel.SearchDownloads], click = searchDownloads)
+                        if (model.canEdit) Key(language[InterfaceLabel.SavedEditHome], click = edit)
                     }
                 } else {
-                    PageTitle(false, LocalLanguage.current.active[InterfaceLabel.Home])
+                    PageTitle(false, language[InterfaceLabel.Home])
                     if (!account.offlineOnly) OfflineLibraryNotice(showAllHome)
                 }
-                if (homeRows == null) Text("Checking downloads…", color = muted)
+                if (homeRows == null) Text(language[InterfaceLabel.SavedChecking], color = muted)
                 else if (homeRows.isNullOrEmpty()) {
-                    if (television) Text("No downloaded music in these sections. Open Downloads to see all saved songs.", color = muted)
+                    if (television) Text(language[InterfaceLabel.SavedEmptyTV], color = muted)
                     else {
-                        Text("No offline music in these sections.", color = muted)
-                        DirectoryLink("Offline music", R.drawable.oh_download) { browse(Destination.Downloads) }
+                        Text(language[InterfaceLabel.SavedEmptyHome], color = muted)
+                        DirectoryLink(language[InterfaceLabel.SavedOffline], R.drawable.oh_download) { browse(Destination.Downloads) }
                     }
                 }
             }
@@ -459,33 +527,35 @@ internal fun ColumnScope.LibraryBoard(
         LazyColumn(Modifier.weight(1f), state = state.scroll, contentPadding = PaddingValues(bottom = 16.dp + LocalDockInset.current)) {
             item {
                 Row(Modifier.padding(top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) { PageTitle(false, "Library") }
+                    Box(Modifier.weight(1f)) { PageTitle(false, language[InterfaceLabel.Library]) }
                     if (canFilterOffline) LibraryOfflineFilter(saved, ::showOffline)
-                    if (saved) PhoneIcon("Search downloads", R.drawable.oh_search, searchDownloads)
-                    if (model.canEdit) PhoneIcon("Edit Library", R.drawable.oh_pencil, edit)
+                    if (saved) PhoneIcon(language[InterfaceLabel.SearchDownloads], R.drawable.oh_search, searchDownloads)
+                    if (model.canEdit) PhoneIcon(language[InterfaceLabel.SavedEditLibrary], R.drawable.oh_pencil, edit)
                 }
                 if (canFilterOffline && saved) OfflineLibraryNotice { showOffline(false) }
                 Spacer(Modifier.height(8.dp))
             }
-            for (category in phoneLibraryCategories) item(key = category.key) {
-                DirectoryLink(category.title, category.icon, category = true) { enter(category) }
+            for (block in layout.visible.take(layout.toolsIndex)) item(key = block.key) {
+                DirectoryLink(layout.label(block, language), block.icon, category = block.category) { enter(block) }
             }
             item {
                 Spacer(Modifier.height(20.dp))
-                if (!saved) DirectoryLink("Mix Builder", R.drawable.oh_audio_lines, click = mixes)
-                DirectoryLink(LocalLanguage.current.active[InterfaceLabel.PlayQueue], R.drawable.oh_list_music,
-                    subtitle = if (saved) null else LocalLanguage.current.active[InterfaceLabel.QueueServices]) { browse(Destination.Queue) }
-                if (!saved && !account.offlineOnly) DirectoryLink("Jams", R.drawable.oh_users_round) { showJam = true }
-                if (queues != null) DirectoryLink(LocalLanguage.current.active[InterfaceLabel.SavedQueues],
+                DirectoryLink(language[InterfaceLabel.SavedMixBuilder], R.drawable.oh_audio_lines) {
+                    mixes(if (saved) MixSource.Downloads else MixSource.Library)
+                }
+                DirectoryLink(language[InterfaceLabel.PlayQueue], R.drawable.oh_list_music,
+                    subtitle = if (saved) null else language[InterfaceLabel.QueueServices]) { browse(Destination.Queue) }
+                if (!saved && !account.offlineOnly) DirectoryLink(language[InterfaceLabel.SavedJams], R.drawable.oh_users_round) { showJam = true }
+                if (queues != null) DirectoryLink(language[InterfaceLabel.SavedQueues],
                     R.drawable.oh_list_video) { queues(saved) }
                 if (store != null) {
-                    DirectoryLink("Offline music", R.drawable.oh_download) { browse(Destination.Downloads) }
+                    DirectoryLink(language[InterfaceLabel.SavedOffline], R.drawable.oh_download) { browse(Destination.Downloads) }
                 }
-                if (!saved) DirectoryLink("Your Year", R.drawable.oh_calendar_days, click = year)
-                for (block in listOf(LibraryBlock.Added, LibraryBlock.Played, LibraryBlock.Favorites)) {
-                    DirectoryLink(block.title, block.icon) { enter(block) }
+                if (!saved) DirectoryLink(language[InterfaceLabel.DiscoverYear], R.drawable.oh_calendar_days, click = year)
+                for (block in layout.visible.drop(layout.toolsIndex)) {
+                    DirectoryLink(layout.label(block, language), block.icon) { enter(block) }
                 }
-                if (!saved && model.canEdit && model.filters.isNotEmpty()) DirectoryLink("Saved filters", R.drawable.oh_sliders_horizontal, click = manage)
+                if (!saved && model.canEdit && model.filters.isNotEmpty()) DirectoryLink(language[InterfaceLabel.SavedFilters], R.drawable.oh_sliders_horizontal, click = manage)
             }
         }
         return
@@ -496,38 +566,43 @@ internal fun ColumnScope.LibraryBoard(
     LazyColumn(Modifier.weight(1f), state = state.scroll, contentPadding = PaddingValues(bottom = LocalDockInset.current), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) { PageTitle(television, "Library") }
+                Box(Modifier.weight(1f)) { PageTitle(television, language[InterfaceLabel.Library]) }
                 if (canFilterOffline) LibraryOfflineFilter(saved, ::showOffline)
-                if (!saved) PageAction(television, "Refresh", R.drawable.oh_refresh_cw) {
+                if (!saved) PageAction(television, language[InterfaceLabel.Refresh], R.drawable.oh_refresh_cw) {
                     previous.putAll(pages)
                     pages.clear()
                     failed.clear()
                     refresh++
                 }
-                if (model.canEdit) PageAction(television, if (television) "Edit" else "Edit Library", R.drawable.oh_pencil, edit)
+                if (model.canEdit) PageAction(television, if (television) language[InterfaceLabel.EditCommand] else language[InterfaceLabel.SavedEditLibrary], R.drawable.oh_pencil, edit)
             }
             if (canFilterOffline && saved) OfflineLibraryNotice { showOffline(false) }
             ShortcutGrid(television) {
                 if (store != null) {
-                    if (television && !account.offlineOnly) LibraryShortcut(television, if (saved) "Show all music" else "Downloaded only",
+                    if (television && !account.offlineOnly) LibraryShortcut(television, if (saved) language[InterfaceLabel.SavedShowAll] else language[InterfaceLabel.SavedOnly],
                         if (saved) R.drawable.oh_library_big else R.drawable.oh_download) { state.reset(); state.saved = !saved }
-                    LibraryShortcut(television, if (television) "Downloads" else "Offline music", R.drawable.oh_download) { browse(Destination.Downloads) }
-                    if (saved) LibraryShortcut(television, "Search downloads", R.drawable.oh_search, click = searchDownloads)
+                    LibraryShortcut(television, if (television) language[InterfaceLabel.Downloads] else language[InterfaceLabel.SavedOffline], R.drawable.oh_download) { browse(Destination.Downloads) }
+                    if (saved) LibraryShortcut(television, language[InterfaceLabel.SearchDownloads], R.drawable.oh_search, click = searchDownloads)
                 }
                 if (!saved) {
-                    if (television) Key("Search") { browse(Destination.All) }
-                    LibraryShortcut(television, "Favorites", R.drawable.oh_heart) { browse(Destination.Favorites) }
-                    LibraryShortcut(television, "Playlists", R.drawable.oh_list_music) { browse(Destination.Playlists) }
-                    if (model.canEdit && (television || model.filters.isNotEmpty())) LibraryShortcut(television, "Saved filters", R.drawable.oh_sliders_horizontal, click = manage)
-                    LibraryShortcut(television, "Mix Builder", R.drawable.oh_audio_lines, click = mixes)
-                    if (!television && !account.offlineOnly) LibraryShortcut(false, "Jams", R.drawable.oh_users_round) { showJam = true }
-                    LibraryShortcut(television, "Your Year", R.drawable.oh_calendar_days, click = year)
+                    if (television) Key(language[InterfaceLabel.Search]) { browse(Destination.All) }
+                    if (!layout.linksByDefault) {
+                        LibraryShortcut(television, language[InterfaceLabel.SavedFavorites], R.drawable.oh_heart) { browse(Destination.Favorites) }
+                        LibraryShortcut(television, language[InterfaceLabel.NavPlaylists], R.drawable.oh_list_music) { browse(Destination.Playlists) }
+                    }
+                    if (model.canEdit && (television || model.filters.isNotEmpty())) LibraryShortcut(television, language[InterfaceLabel.SavedFilters], R.drawable.oh_sliders_horizontal, click = manage)
+                    LibraryShortcut(television, language[InterfaceLabel.SavedMixBuilder], R.drawable.oh_audio_lines) { mixes(MixSource.Library) }
+                    if (!television && !account.offlineOnly) LibraryShortcut(false, language[InterfaceLabel.SavedJams], R.drawable.oh_users_round) { showJam = true }
+                    LibraryShortcut(television, language[InterfaceLabel.DiscoverYear], R.drawable.oh_calendar_days, click = year)
                 }
-                if (!television) LibraryShortcut(false, LocalLanguage.current.active[InterfaceLabel.PlayQueue], R.drawable.oh_list_music) { browse(Destination.Queue) }
+                if (!television && saved) LibraryShortcut(false, language[InterfaceLabel.SavedMixBuilder], R.drawable.oh_audio_lines) {
+                    mixes(MixSource.Downloads)
+                }
+                if (!television) LibraryShortcut(false, language[InterfaceLabel.PlayQueue], R.drawable.oh_list_music) { browse(Destination.Queue) }
                 if (queues != null) {
                     val focus = remember { FocusRequester() }
                     Box(Modifier.focusRequester(focus)) {
-                        LibraryShortcut(television, LocalLanguage.current.active[InterfaceLabel.SavedQueues], R.drawable.oh_list_end) {
+                        LibraryShortcut(television, language[InterfaceLabel.SavedQueues], R.drawable.oh_list_end) {
                             state.returnToQueues = television
                             queues(saved)
                         }
@@ -541,7 +616,7 @@ internal fun ColumnScope.LibraryBoard(
                     }
                 }
             }
-            if (saved && !canFilterOffline) Text("Downloaded music", color = lime)
+            if (saved && !canFilterOffline) Text(language[InterfaceLabel.SavedMusicTitle], color = lime)
         }
         for (position in 0..layout.visible.size) {
             if (saved) for (section in positions[position].orEmpty()) {
@@ -555,8 +630,8 @@ internal fun ColumnScope.LibraryBoard(
                         state.block = LibraryBlock.Tracks
                     }
                     if (display.preview) {
-                        if (files == null) Text("Checking downloads…", color = muted)
-                        else if (files.note.isNotEmpty()) Text(files.note, color = muted)
+                        if (files == null) Text(language[InterfaceLabel.SavedChecking], color = muted)
+                        else files.note?.let { Text(language[it], color = muted) }
                     }
                 }
                 if (display.preview && files != null && files.count > 0) {
@@ -577,7 +652,7 @@ internal fun ColumnScope.LibraryBoard(
             val display = layout.display(block, television)
             val data = contents[block] ?: previous[block].takeUnless { saved }
             item(key = block.key) {
-                LibrarySection(television, block) {
+                LibrarySection(television, block, layout.label(block, language)) {
                     val destination = block.destination
                     state.filtered = null
                     state.from = block
@@ -587,10 +662,15 @@ internal fun ColumnScope.LibraryBoard(
                     } else browse(destination)
                 }
                 if (display.preview) {
-                    if (!saved && block in failed) Key("Retry " + block.title) { failed.remove(block); refresh++ }
-                    else if (!saved && block in previous) Text("Refreshing…", color = muted)
-                    else if (data == null) Text("Loading…", color = muted)
-                    else if (data.count == 0) Text(data.note.ifEmpty { "No music here yet." }, color = muted)
+                    if (!saved && (block in failed || pages[block]?.playlistsIncomplete == true)) {
+                        Key(language[InterfaceLabel.Retry] + " " + layout.label(block, language)) {
+                            pages.remove(block)?.let { previous[block] = it }
+                            failed.remove(block)
+                            refresh++
+                        }
+                    } else if (!saved && block in previous) Text(language[InterfaceLabel.DiscoverRefresh], color = muted)
+                    else if (data == null) Text(language[InterfaceLabel.SavedLoading], color = muted)
+                    else if (data.count == 0) Text(language[data.note ?: InterfaceLabel.SavedNoMusic], color = muted)
                 }
             }
             if (display.preview && data != null) {
@@ -601,6 +681,3 @@ internal fun ColumnScope.LibraryBoard(
         }
     }
 }
-
-internal val phoneLibraryCategories = listOf(LibraryBlock.Playlists, LibraryBlock.Artists, LibraryBlock.Albums,
-    LibraryBlock.Tracks, LibraryBlock.Genres)

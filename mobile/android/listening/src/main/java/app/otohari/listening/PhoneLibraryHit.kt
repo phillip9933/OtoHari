@@ -16,7 +16,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.otohari.core.*
 import app.otohari.home.HomeModel
-import app.otohari.home.PinButton
 
 /** Only for validated local library hits. Catalog hits can be unowned. */
 @Composable
@@ -29,9 +28,9 @@ internal fun PhoneLibraryHit(account: DroppedNeedle.Session, home: HomeModel, pi
             onLongClickLabel = "Select music", onLongClick = hold).padding(bottom = if (compact) 4.dp else 12.dp)) {
             Box {
                 Cover(account, pin.id, Modifier.fillMaxWidth().aspectRatio(1f), artist = pin.takeIf { artist }, group = pin.seed?.album)
-                PinButton(pin, home) { label, click ->
+                PinButton(pin, home) { _, click ->
                     Box(Modifier.align(Alignment.TopEnd)) {
-                        AlbumIcon(label + " " + pin.title, R.drawable.oh_pin, active = pin in home.layout, click = click)
+                        AlbumIcon(LocalLanguage.current.active[if (pin in home.layout) InterfaceLabel.UnpinNamed else InterfaceLabel.PinNamed].replace("{title}", pin.title), R.drawable.oh_pin, active = pin in home.layout, click = click)
                     }
                 }
             }
@@ -60,9 +59,9 @@ internal fun PhoneLibraryHit(account: DroppedNeedle.Session, home: HomeModel, pi
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        PinButton(pin, home) { label, click ->
+        PinButton(pin, home) { _, click ->
             IconButton(onClick = click) {
-                Icon(painterResource(R.drawable.oh_pin), label + " " + pin.title, Modifier.size(18.dp),
+                Icon(painterResource(R.drawable.oh_pin), LocalLanguage.current.active[if (pin in home.layout) InterfaceLabel.UnpinNamed else InterfaceLabel.PinNamed].replace("{title}", pin.title), Modifier.size(18.dp),
                     tint = if (pin in home.layout) lime else muted)
             }
         }

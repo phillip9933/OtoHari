@@ -103,9 +103,14 @@ internal fun ListeningSettings(session: DroppedNeedle.Session, television: Boole
                 val scrobbling = ListeningOption.entries.filter {
                     it in value.flags && it != ListeningOption.Mix && it != ListeningOption.Year
                 }
-                if (scrobbling.isNotEmpty()) {
+                if (scrobbling.isNotEmpty() || value.customScrobbling != null) {
                     HorizontalDivider()
                     Text("Scrobbling", style = MaterialTheme.typography.titleMedium)
+                }
+                value.customScrobbling?.let { active ->
+                    Text(if (active) "DN forwards plays to custom scrobble servers." else "No custom scrobble servers are active.",
+                        color = muted)
+                    WebDetail(session.scrobbleServersPage, "Manage scrobble servers in DN", television)
                 }
                 for (option in scrobbling + listOf(ListeningOption.Year, ListeningOption.Mix)) {
                     if (option == ListeningOption.Mix && option in value.flags) {

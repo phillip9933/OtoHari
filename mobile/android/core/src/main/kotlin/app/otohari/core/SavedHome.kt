@@ -116,7 +116,11 @@ data class SavedHome(val setup: HomeSetup, val skipped: Int, val customTitles: I
                 for (shelf in targets) if (shelf.shortcut == null) styles[shelf.key] = display(row, id)
             }
             val count = filters.names.size
-            val setup = if (order.isEmpty() && count == 0) current else HomeSetup(
+            // 1.8 saved an explicit empty Home when the listener removed every shelf.
+            // A missing Home or an unsupported list must never clear the current board.
+            val pinsOnly = rows.length() == 0 && value is JSONObject && value.getJSONObject("layouts").has("home")
+            val hasHome = pinsOnly || order.isNotEmpty() || count > 0
+            val setup = if (!hasHome) current else HomeSetup(
                 HomeArrangement(HomeLayout.restore(recent = false, shelves = order.toList())), styles, filters.result, names)
 
             // Anchor to the preceding visible built-in, even if this device reordered Library.
@@ -139,7 +143,7 @@ data class SavedHome(val setup: HomeSetup, val skipped: Int, val customTitles: I
                 }
             }
             val extra = filters.names.drop(count)
-            require(order.isNotEmpty() || count > 0 || extra.isNotEmpty())
+            require(hasHome || extra.isNotEmpty())
             val combined = if (extra.isEmpty()) null else setup.copy(filters = filters.result)
             SavedHome(setup, skipped, titles, count, combined, extra, omitted)
         }.getOrNull()

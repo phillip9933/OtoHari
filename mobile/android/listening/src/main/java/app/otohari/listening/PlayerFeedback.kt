@@ -86,6 +86,7 @@ internal fun PlayerFeedback(session: DroppedNeedle.Session, library: LibraryPlay
     val key = LocalDeckKey.current ?: DeckKey(DeckKeyStyle.Outline, null)
     val favorite = field == FeedbackField.Favorite
     val phone = LocalPhoneGridButton.current
+    val pulse = rememberPlayerPulse(phone)
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val count = if (!favorite && maxWidth >= 220.dp) 5 else 1
         val size = minOf(glyph ?: 24, (maxWidth.value / count * .72f).toInt(), (maxHeight.value * .7f).toInt()).coerceAtLeast(10)
@@ -103,7 +104,7 @@ internal fun PlayerFeedback(session: DroppedNeedle.Session, library: LibraryPlay
                     // Compact ratings open the picker. Keep the same five stars as the editor.
                     PhoneGridControl(phone, label, active = favorite && lit, rating = value) { choose(null) }
                 } else if (phone != null) {
-                    IconButton(onClick = { choose(star) }, modifier = Modifier.weight(1f).fillMaxHeight()
+                    IconButton(onClick = { pulse(); choose(star) }, modifier = Modifier.weight(1f).fillMaxHeight()
                         .semantics { contentDescription = label; selected = lit }) { PhoneGridStar(phone, lit) }
                 } else if (plain && (favorite || count > 1)) {
                     val icon = when {

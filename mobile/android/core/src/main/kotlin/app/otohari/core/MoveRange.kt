@@ -6,6 +6,9 @@ class MoveRange internal constructor(val number: Int, val first: Int, val last: 
 
     fun shifted(start: Int) = MoveRange(number + start, first + start, last + start, start)
 
+    // The first loaded item may have an absolute number greater than one.
+    val startsAfterCurrent get() = first > offset + 1
+
     fun displayedPosition(index: Int) = index + 1 + offset
 
     // Step from the current draft. The displayed number includes the played prefix.

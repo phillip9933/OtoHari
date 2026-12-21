@@ -4,6 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VisualizerTest {
+    @Test fun liveStylesHaveDistinctLabelsInEveryLanguage() {
+        val modes = Visualizer.entries.filter { it.audioReactive }
+        for (language in AppLanguage.entries) {
+            assertEquals(modes.size, modes.map { it.label(language) }.distinct().size)
+            for (mode in modes) assertEquals(language == AppLanguage.en, mode.title == mode.label(language))
+        }
+    }
+
     @Test fun spoolsConserveTapeAndDiscKeepsItsOwnPeriod() {
         for (step in 0..100) {
             val tape = TapeWind(step / 100.0)

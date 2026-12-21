@@ -11,13 +11,17 @@ import okio.BufferedSource
 
 /** DN emits a multiplexed stream. Only use event names to invalidate a Jam.
  * No data field, including partial queue changes, can directly authorize playback. */
-internal fun readJamEvents(source: BufferedSource, active: () -> Boolean, wake: () -> Unit) {
+internal fun readJamEvents(source: BufferedSource, active: () -> Boolean, wake: () -> Unit) =
+    readEvents(source, active, false, wake)
+
+internal fun readEvents(source: BufferedSource, active: () -> Boolean, library: Boolean, wake: () -> Unit) {
     var relevant = false
     while (active() && !source.exhausted()) {
         val line = source.readUtf8LineStrict(1_048_576)
         if (line.startsWith("event:")) {
             relevant = when (line.substringAfter(':').trim()) {
-                "stream.hello", "jam_changed", "jam_notice" -> true
+                "stream.hello", "jam_changed", "jam_notice" -> !library
+                "library_changed" -> library
                 else -> false
             }
         } else if (line.isEmpty() && relevant) {
@@ -27,7 +31,10 @@ internal fun readJamEvents(source: BufferedSource, active: () -> Boolean, wake: 
     }
 }
 
-fun DroppedNeedle.Session.jamEvents() = callbackFlow<Unit> {
+fun DroppedNeedle.Session.jamEvents() = changes(false)
+fun DroppedNeedle.Session.libraryEvents() = changes(true)
+
+private fun DroppedNeedle.Session.changes(library: Boolean) = callbackFlow<Unit> {
     val call = liveJamCall() ?: run { close(); return@callbackFlow }
     call.enqueue(object : Callback {
         override fun onFailure(call: Call, e: IOException) { close() }
@@ -36,7 +43,7 @@ fun DroppedNeedle.Session.jamEvents() = callbackFlow<Unit> {
                 response.use {
                     if (it.code != 200 || it.header("Content-Type")?.substringBefore(';')?.trim() != "text/event-stream") return
                     val source = it.body?.source() ?: return
-                    readJamEvents(source, { !call.isCanceled() && !offlineOnly }) { trySend(Unit) }
+                    readEvents(source, { !call.isCanceled() && !offlineOnly }, library) { trySend(Unit) }
                 }
             } catch (_: IOException) { /* A proxy may close the stream. Fall back to reads. */ }
             finally { close() }

@@ -220,7 +220,7 @@ class DiscoverAnswersTest {
         val page = api.requestActivity(RequestLane.Mine)
         assertEquals("/dn/api/v3/requests/active", calls.last().url.encodedPath)
         assertEquals("true", calls.last().url.queryParameter("mine_only"))
-        assertEquals(RequestEntry("Track", "Band · Record", "Downloading", 67,
+        assertEquals(RequestEntry("Track", "Band · Record", RequestStatus.Downloading, 67,
             media = RequestMedia(CatalogKind.Track, "Track", "Band", null, null, false)), page.items.first())
         assertEquals("Waiting for release selection", page.items[1].status)
         assertEquals("Awaiting approval", page.items[2].status)
@@ -292,8 +292,10 @@ class DiscoverAnswersTest {
 
     @Test fun accountSaveOnlyWritesExplicitChanges() = runBlocking {
         val next = listening.replace("track_hidden", "offline").replace("mix\":false", "mix\":true").replace("none", "pending")
-        val api = session(listening, listening, next)
+        val active = JSONObject(listening).put("scrobble_to_servers", true).toString()
+        val api = session(active, listening, next)
         val old = requireNotNull(api.listeningPreferences())
+        assertEquals(true, old.customScrobbling)
         assertEquals(PlayVisibility.Hidden, old.visibility)
         assertEquals(false, old.flags[ListeningOption.LastFM])
         assertEquals(true, old.flags[ListeningOption.Year])

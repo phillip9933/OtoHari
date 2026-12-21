@@ -26,7 +26,7 @@ class RecommendationReview internal constructor(internal val pick: Recommendatio
 // A cached deck can still contain a pick dismissed from another client.
 // Opening a normal chart, station or weekly exploration never reads the feedback ledger.
 suspend fun DroppedNeedle.Session.guidePage(guide: DiscoverGuide): ExplorePage {
-    if (guide.items.none { it.recommendation != null }) return ExplorePage(guide.items, null, guide.notice)
+    if (guide.items.none { it.recommendation != null }) return guide.previewPage()
     val answers = try { feedbackLedger(true).items }
         catch (e: CancellationException) { throw e }
         catch (e: SessionExpired) { throw e }

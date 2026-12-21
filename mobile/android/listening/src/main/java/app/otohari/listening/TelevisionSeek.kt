@@ -24,7 +24,7 @@ import app.otohari.core.SeekStyle
 
 @Composable
 internal fun RowScope.TelevisionSeek(library: LibraryPlayer, progress: Float, elapsed: String, style: SeekStyle,
-                                     buffered: Float, peaks: PlaybackWaveform, animate: Boolean, rotary: PlayerTile? = null) {
+                                     buffered: Float, peaks: PlaybackWaveform, animate: Boolean, tile: PlayerTile? = null) {
     val player = library.player
     val token by library.occurrence.collectAsState()
     var focused by remember { mutableStateOf(false) }
@@ -36,11 +36,11 @@ internal fun RowScope.TelevisionSeek(library: LibraryPlayer, progress: Float, el
     }, shape = RoundedCornerShape(9.dp), color = if (focused) lime else panel,
         modifier = Modifier.weight(1f).heightIn(min = 40.dp).onFocusChanged { focused = it.isFocused }
             .semantics { contentDescription = "Seek, " + elapsed.ifEmpty { clockText(player.currentPosition) } }) {
-        if (rotary != null) DialFace(rotary, progress, elapsed, Modifier.padding(4.dp))
+        if (tile?.rotary == true) DialFace(tile, progress, elapsed, Modifier.padding(4.dp))
         else Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Seek", color = if (focused) ink else lime)
             Rail(style, progress, buffered, peaks, animate && preview == null,
-                Modifier.weight(1f).padding(start = 10.dp), if (focused) ink else lime)
+                Modifier.weight(1f).padding(start = 10.dp), if (focused) ink else lime, tile = tile)
         }
     }
     val state = preview ?: return
@@ -64,7 +64,7 @@ internal fun RowScope.TelevisionSeek(library: LibraryPlayer, progress: Float, el
                 verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Text("Choose a position", style = MaterialTheme.typography.titleLarge, color = lime)
                 Text(clockText(target) + " / " + clockText(state.length))
-                Rail(style, target.toFloat() / state.length, buffered, peaks, false, Modifier.fillMaxWidth())
+                Rail(style, target.toFloat() / state.length, buffered, peaks, false, Modifier.fillMaxWidth(), tile = tile)
                 Text("← / →  5 seconds     ↓ / ↑  30 seconds", color = muted)
                 Button(onClick = {
                     if (preview === state && library.occurrence.value == origin)

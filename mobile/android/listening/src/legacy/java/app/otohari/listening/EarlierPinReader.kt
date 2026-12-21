@@ -248,7 +248,7 @@ internal suspend fun importPhoneInterface(context: Context, session: app.otohari
 internal suspend fun readEarlierHome(context: Context, owner: EarlierPlaybackOwner) =
     readEarlierStorage(context, earlierHomeScript(owner.server, owner.user))
 
-internal fun earlierDiscoverScript(server: String, user: String): String {
+internal fun earlierSectionsScript(server: String, user: String, library: Boolean): String {
     val scope = JSONArray().put(server.trimEnd('/')).put(user).jsLiteral()
     return """
         (() => {
@@ -257,16 +257,19 @@ internal fun earlierDiscoverScript(server: String, user: String): String {
             const saved = localStorage.getItem('dn.mobile.boards.v2.' + JSON.stringify(scope));
             if (saved && saved.length > 2097152) return null;
             const boards = saved === null ? {} : JSON.parse(saved);
-            const modern = localStorage.getItem('otohari.discover.registry.' + scope[0]) === '3.2';
-            const hidden = (boards.initialHidden && boards.initialHidden.discover) || [];
+            const library = $library;
+            const page = library ? 'library' : 'discover';
+            const modern = !library && localStorage.getItem('otohari.discover.registry.' + scope[0]) === '3.2';
+            const hidden = (boards.initialHidden && boards.initialHidden[page]) || [];
             if (!Array.isArray(hidden) || hidden.length > 192 || hidden.some(id => typeof id !== 'string')) return null;
-            let sections = boards.layouts && boards.layouts.discover;
+            let sections = boards.layouts && boards.layouts[page];
             if (sections === undefined) {
-                const legacy = localStorage.getItem('dn.mobile.layout.v1.' + JSON.stringify(scope.concat('discover')));
+                const legacy = localStorage.getItem('dn.mobile.layout.v1.' + JSON.stringify(scope.concat(page)));
                 if (legacy !== null) {
                     if (legacy.length > 65536) return null;
                     sections = JSON.parse(legacy);
                 } else {
+                    if (library) return [];
                     // Match 1.8's starter layout only when inherited visibility changed it.
                     const defaults = modern
                         ? ['weekly_set', 'new_from_your_artists', 'gaps_in_your_artists', 'from_your_shelves',
@@ -278,8 +281,17 @@ internal fun earlierDiscoverScript(server: String, user: String): String {
                 }
             }
             if (!Array.isArray(sections) || sections.length > 192) return null;
-            // Project only Discover fields. Never return filters, account keys or other boards.
-            const rows = sections.map(({id, title, hidden, preview, display}) => ({id, title, hidden, preview, display}));
+            // Read one board. Leave filter rules, links and unrelated settings in legacy storage.
+            const rows = sections.map(({id, title, hidden, preview, display}) => {
+                if (typeof id !== 'string') throw new Error('Invalid section');
+                if (!id.startsWith(page + '-') || id.startsWith('library-filter-')) return {id};
+                let style;
+                if (display) {
+                    const {layout, columns, listColumns, rows, density} = display;
+                    style = {layout, columns, listColumns, rows, density};
+                }
+                return {id, title: typeof title === 'string' ? title : undefined, hidden, preview, display: style};
+            });
             const shallow = (value, depth) => value === null || typeof value !== 'object'
                 || (depth > 0 && Object.values(value).every(item => shallow(item, depth - 1)));
             if (!shallow(rows, 3)) return null;
@@ -290,7 +302,7 @@ internal fun earlierDiscoverScript(server: String, user: String): String {
 }
 
 internal suspend fun readEarlierDiscover(context: Context, owner: EarlierPlaybackOwner) =
-    readEarlierStorage(context, earlierDiscoverScript(owner.server, owner.user))
+    readEarlierStorage(context, earlierSectionsScript(owner.server, owner.user, library = false))
 
 internal suspend fun readEarlierPlaylistPins(context: Context, owner: EarlierPlaybackOwner): String? {
     // Distinguish a successful empty lookup from a timeout. Retry only failed reads next launch.
@@ -386,6 +398,9 @@ internal val importer: EarlierStorage? = EarlierStorage(
     playlistPins = ::readEarlierPlaylistPins,
     pins = ::readEarlierPins,
     home = ::readEarlierHome,
+    library = { context, owner ->
+        readEarlierStorage(context, earlierSectionsScript(owner.server, owner.user, library = true))
+    },
     discover = ::readEarlierDiscover,
     layouts = ::earlierLayouts,
     queues = ::earlierSavedQueues

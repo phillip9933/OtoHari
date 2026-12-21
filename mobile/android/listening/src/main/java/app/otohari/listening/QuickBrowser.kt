@@ -24,7 +24,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.otohari.core.*
 import app.otohari.home.HomeModel
-import app.otohari.home.PinButton
 import app.otohari.playback.LibraryPlayer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
@@ -105,7 +104,7 @@ internal fun QuickBrowser(account: DroppedNeedle.Session, library: LibraryPlayer
         val folder = loading ?: return@LaunchedEffect
         try {
             val result = folder.read(account, home.layout, discover = home.discover, filters = home.filters, displays = home.displays,
-                playing = song, libraryLayout = home.library, includeSamples = true)
+                playing = song, libraryLayout = home.library, includeSamples = true, language = language)
             ensureActive()
             if (loading !== folder) return@LaunchedEffect
             if (page.query != null) folder.searchHint?.let { home.rememberSearch(it.term, it.destination, it.scope) }
@@ -124,7 +123,7 @@ internal fun QuickBrowser(account: DroppedNeedle.Session, library: LibraryPlayer
           catch (e: SoundUnavailable) {
               ensureActive()
               if (loading !== folder) return@LaunchedEffect
-              history = history.open(folder, emptyList(), e.message ?: folder.emptyMessage)
+              history = history.open(folder, emptyList(), language[e.label])
           }
           catch (_: Exception) { ensureActive(); if (loading === folder) retry = folder }
         ensureActive()
@@ -278,7 +277,7 @@ internal fun QuickBrowser(account: DroppedNeedle.Session, library: LibraryPlayer
                                         }
                                     }
                                 } else row.homePin?.let { pin ->
-                                    PinButton(pin, home, if (pin.kind == Kind.Track) " song" else "") { title, click ->
+                                    PinButton(pin, home, specifyKind = pin.kind == Kind.Track) { title, click ->
                                         LabeledKey(title, title + " · " + pin.title) {
                                             if (page.followsPins) history = history.remember(QuickTarget.Row(index))
                                             click()

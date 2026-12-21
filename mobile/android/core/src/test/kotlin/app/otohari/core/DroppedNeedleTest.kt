@@ -6,6 +6,28 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DroppedNeedleTest {
+    @Test fun dn35NestedRulesValidateAndRoundTripWithPlaylistOrder() {
+        val window = AccountRule(RuleField.Added, "not_in_last", "30")
+        val match = RuleGroup(listOf(window, AccountRule(RuleField.AlbumArtist, "is_not", "band")), true)
+        val duration = AccountRule(RuleField.Duration, "between", "0", "86400")
+        val spec = AccountRules(listOf(duration, RuleField.Lossless.rule("no")), groups = listOf(match))
+        assertTrue(spec.usesClock)
+        assertTrue(runCatching { spec.browseQuery(Destination.Albums) }.isFailure)
+        assertFalse(AccountRule(RuleField.Duration, "at_least", "0").valid)
+        assertFalse(AccountRule(RuleField.Duration, "at_most", "86401").valid)
+        assertFalse(AccountRule(RuleField.Added, "never").valid)
+        assertFalse(spec.copy(groups = listOf(RuleGroup(emptyList(), true))).valid)
+        for (order in PlaylistOrder.entries) {
+            val saved = spec.copy(playlistOrder = order)
+            assertEquals(saved, AccountRules.parse(saved.snapshot()))
+        }
+        assertTrue(spec.copy(rules = List(14) { duration }).valid)
+        assertFalse(spec.copy(rules = List(15) { duration }).valid)
+        val nested = spec.copy(rules = emptyList())
+        assertTrue(nested.valid)
+        assertNull(nested.removingGroup(0))
+    }
+
     @Test fun playlistDestinationsUseStableIdAndFallBackToAlphabeticalOrder() {
         val choices = listOf(Pin(Kind.Playlist, "z", "Zoo"), Pin(Kind.Playlist, "m", "Mix"), Pin(Kind.Playlist, "a", "April"))
         assertEquals(listOf("m", "a", "z"), choices.playlistDestinations("m").map { it.id })
@@ -386,6 +408,8 @@ class DroppedNeedleTest {
         assertEquals(44.0, match.track.durationSeconds)
         assertEquals(listOf("blue", "soul"), match.tags)
         assertEquals("Very close", match.closeness)
+        assertEquals("とても近い", match.closeness(AppLanguage.ja))
+        assertEquals("Très similaire", match.closeness(AppLanguage.fr))
         assertEquals("$server/api/v3/library/tracks/seed/similar?limit=10", calls[1].url.toString())
         assertTrue(runCatching { session.soundMatches("seed") }.exceptionOrNull() is SoundUnavailable)
         assertTrue(runCatching { session.soundMatches("seed") }.exceptionOrNull()?.message.orEmpty().contains("off"))
@@ -445,7 +469,7 @@ class DroppedNeedleTest {
         val api = fixture("""{"sections":[{"content":{"shape":"shelves","shelves":[
             {"title":"Radio: R&B","radio_seed_type":"genre","radio_seed_id":"R&B: UK/US","items":[]},
             {"title":"Items","radio_seed_type":"items","radio_seed_id":"unsupported","items":[]}
-        ]}}]}""", """{"tracks":[{"track_name":"First","artist_name":"Band","in_library":true,"local_file_id":"id:1","duration_s":62.5,"file_format":"aac"},
+        ]}}]}""", """{"tracks":[{"track_name":"First","artist_name":"Band","in_library":true,"local_file_id":"id:1","duration_s":62.5,"file_format":"aac","release_group_mbid":"22222222-2222-4222-8222-222222222222"},
             {"in_library":true,"local_file_id":"id:1"},{"in_library":false,"local_file_id":"id:2"},
             {"in_library":true,"local_file_id":"../id"},{"in_library":true}]}""")
         val session = api.Session("test", "TV")
@@ -458,6 +482,7 @@ class DroppedNeedleTest {
         assertEquals("id:1", track.id)
         assertEquals(62.5, track.durationSeconds!!, 0.01)
         assertEquals("aac", track.format)
+        assertEquals("/art/group:22222222-2222-4222-8222-222222222222", track.artworkId)
         val call = calls.last()
         assertEquals("POST", call.method)
         assertEquals("$server/api/v3/discover/radio/plan", call.url.toString())
@@ -1213,6 +1238,34 @@ class DroppedNeedleTest {
         assertTrue(runCatching { DeviceList.decode(data.replace("\"version\":3", "\"version\":1")) }.isFailure)
     }
 
+    @Test fun earlierPinnedLimitOnlyPlaylistKeepsItsOrderAcrossRestart() = runBlocking {
+        val raw = """{"pins":[{"kind":"smart","id":"smart-ab000000-0000-0000-0000-000000000001","title":"Newest"}],"mixes":[],
+"smartLists":[{"id":"smart-ab000000-0000-0000-0000-000000000001","name":"Newest","limit":2,"sort":"date_added","order":"desc","rules":{"match":"all","rules":[]}}]}"""
+        val empty = HomeLayout.restore()
+        val rows = listOf("c", "b", "a").joinToString(",") { smartSong(it) }
+        val page = """{"items":[$rows],"next":"unused"}"""
+        val api = fixture(page, page).Session("test", "TV")
+        for (mode in listOf("all", "any")) {
+            val restored = EarlierPins.review(raw.replace("all", mode), empty).addingPlaylistsTo(empty)
+            val saved = DeviceList.decode(DeviceList.encode(restored.smart)).single()
+            assertEquals(listOf(saved.pin), restored.pins)
+            assertEquals(2, saved.rules.limit)
+            assertNull(saved.rules.accountRules())
+            assertEquals(mode == "any", saved.rules.any)
+            val before = calls.size
+            assertEquals(listOf("c", "b"), api.resolveSmart(rules = saved.rules).map { it.id })
+            assertEquals(before + 1, calls.size)
+            assertEquals("date_added", calls.last().url.queryParameter("sort"))
+            assertEquals("desc", calls.last().url.queryParameter("order"))
+        }
+        assertFalse(SmartRules().valid)
+        for (bad in listOf(raw.replace("[]}}", """[{"match":"all","rules":[]}]}}"""),
+            raw.replace("[]}}", """[{"field":"future","op":"is","value":"a"}]}}"""),
+            raw.replace(":2,", ":0,"))) {
+            assertTrue(EarlierPins.review(bad, empty).addingPlaylistsTo(empty).pins.isEmpty())
+        }
+    }
+
     @Test fun previewStopsAtTenAndNeverEditsTheSource() = runBlocking {
         val rows = (1..12).joinToString(",") { smartSong("t$it") }
         val api = fixture("""{"items":[$rows],"next":"more"}""").Session("test", "TV")
@@ -1460,6 +1513,21 @@ class DroppedNeedleTest {
         assertTrue(calls.all { it.method == "GET" })
     }
 
+    @Test fun discoverShowsOnlyLiveImportsOrTheResultOfThisVisit() = runBlocking {
+        val failed = freshHistory.replace("null", "\"failed\"")
+        val active = freshHistory.replace("null", "\"exporting\"")
+        val api = fixture(modern, linkedHistory, active, modern, linkedHistory, currentHistory,
+            modern, linkedHistory, currentHistory, modern, linkedHistory, failed,
+            modern, linkedHistory, failed, modern, linkedHistory, forgotten).Session("test","TV")
+        assertEquals(ImportStage.Exporting, api.discoverImportStage(false))
+        assertEquals(ImportStage.Current, api.discoverImportStage(true))
+        assertNull(api.discoverImportStage(false))
+        assertEquals(ImportStage.Failed, api.discoverImportStage(true))
+        assertNull(api.discoverImportStage(false))
+        assertNull(api.discoverImportStage(true))
+        assertTrue(calls.all { it.method == "GET" })
+    }
+
     @Test fun historyImportRequiresOptInAndRechecksTheCurrentListener() = runBlocking {
         val api = fixture(modern, linkedHistory, freshHistory, modern, freshHistory, linkedHistory,
             modern, freshHistory, linkedHistory, """{"state":"pending","plays":12,"imported_listens":0}""",
@@ -1697,8 +1765,11 @@ class DroppedNeedleTest {
         assertEquals(expected, source.accountPlaylist)
         assertEquals(expected, source.copy(account = expected).accountPlaylist)
         assertNull(source.copy(query = "rock").accountPlaylist)
-        assertNull(source.copy(account = group.copy(rules = listOf(never, RuleField.Rating.rule()))).accountPlaylist)
-        assertNull(source.copy(account = group.copy(any = false, rules = List(8) { never })).accountPlaylist)
+        val alternatives = listOf(never, RuleField.Rating.rule())
+        val wrapped = source.copy(account = group.copy(rules = alternatives)).accountPlaylist
+        assertEquals(listOf(RuleField.Favorite.rule()), wrapped?.rules)
+        assertEquals(listOf(RuleGroup(alternatives, true)), wrapped?.groups)
+        assertNull(source.copy(account = group.copy(any = false, rules = List(16) { never })).accountPlaylist)
     }
 
     @Test fun dnSmartBrowseCarryThroughQueueAndShuffle() = runBlocking {
@@ -1816,6 +1887,31 @@ class DroppedNeedleTest {
         }, { 0L }, {}).Session("test", "TV")
         repeat(3) { assertTrue(runCatching { session.supportsRuleGroups() }.exceptionOrNull() is java.io.IOException) }
         assertTrue(session.supportsRuleGroups())
+    }
+
+    @Test fun dn35DeviceCopiesKeepEncodingGroupsAndOuterFavorites() {
+        val options = SmartRules(TrackFilter(encoding = Encoding.Lossy), any = true,
+            extras = mapOf(Condition.Year to "1998"))
+        val source = SmartRules(TrackFilter(encoding = Encoding.Lossless, sort = TrackSort.Added, descending = true),
+            groups = listOf(options), limit = 20)
+        assertNull(source.accountRules())
+        val copy = requireNotNull(source.accountRules(extended = true))
+        assertEquals(listOf(RuleField.Lossless.rule()), copy.rules)
+        assertEquals(listOf(RuleGroup(listOf(RuleField.Lossless.rule("no"), AccountRule(RuleField.Year, "is", "1998")), true)), copy.groups)
+        assertEquals(TrackSort.Added, copy.sort)
+        assertTrue(copy.descending)
+        assertEquals(20, copy.limit)
+        val scoped = options.within(true, "")
+        val favorites = requireNotNull(scoped.accountRules(extended = true))
+        assertFalse(favorites.any)
+        assertEquals(listOf(RuleField.Favorite.rule()), favorites.rules)
+        assertEquals(copy.groups, favorites.groups)
+        assertNull(options.within(true, "rock").accountRules(extended = true))
+        assertNull(source.copy(groups = listOf(options.copy(extras = mapOf(Condition.Query to "rock")))).accountRules(extended = true))
+        assertNull(SmartRules(groups = listOf(source.copy(filter = TrackFilter(), limit = null))).accountRules(extended = true))
+        val sixteen = SmartRules(groups = List(8) { options })
+        assertEquals(16, sixteen.accountRules(extended = true)?.count)
+        assertNull(sixteen.within(true, "").accountRules(extended = true))
     }
 
     @Test fun onlyRepresentableRulesCanBeCopiedToDN() = runBlocking {

@@ -1,0 +1,86 @@
+package app.otohari.listening
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import app.otohari.core.CaptionField
+import app.otohari.core.InterfaceLabel
+import app.otohari.core.PlayerTile
+
+@Composable
+internal fun CaptionEditor(tile: PlayerTile, change: (PlayerTile) -> Unit) {
+    val language = LocalLanguage.current.active
+    val tv = LocalTelevision.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val field = remember { FocusRequester() }
+    var input by rememberSaveable(tile.id, stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(tile.template, TextRange(tile.template.length)))
+    }
+    var menu by remember { mutableStateOf(false) }
+    var resumeEditing by remember { mutableStateOf(false) }
+    var tooLong by remember { mutableStateOf(false) }
+
+    fun edit(next: TextFieldValue) {
+        tooLong = next.text.length > CaptionField.LIMIT
+        if (tooLong) return
+        input = next
+        if (next.text != tile.template) change(tile.copy(template = next.text))
+    }
+    LaunchedEffect(resumeEditing) {
+        if (resumeEditing) {
+            // Wait until the pop-up has returned focus to the host window.
+            withFrameNanos { }
+            field.requestFocus()
+            keyboard?.show()
+            resumeEditing = false
+        }
+    }
+    OutlinedTextField(input, ::edit, Modifier.fillMaxWidth().focusRequester(field),
+        label = { Text(language[InterfaceLabel.CaptionCustom]) },
+        minLines = 2, maxLines = 5, isError = tooLong)
+    if (tooLong) Text(language[InterfaceLabel.CaptionLimit],
+        Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = warning)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f, fill = false)) {
+            TextButton(onClick = { menu = true }) {
+                Icon(painterResource(R.drawable.oh_plus), null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(language[InterfaceLabel.CaptionInsert], color = lime)
+            }
+            ListeningMenu(menu, { menu = false }) {
+                CaptionField.entries.forEach { option ->
+                    DropdownMenuItem(
+                        text = { Text(language[option.label], color = lettering) },
+                        trailingIcon = { Text(option.token, color = muted) },
+                        modifier = Modifier.editorEntry(tv && menu && option == CaptionField.Title),
+                        onClick = {
+                            menu = false
+                            val range = input.selection
+                            val result = option.insert(input.text, range.start, range.end)
+                            if (result == null) tooLong = true
+                            else edit(TextFieldValue(result, TextRange(range.min + option.token.length)))
+                            resumeEditing = !tv
+                        })
+                }
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Text("${input.text.length}/${CaptionField.LIMIT}", color = muted, style = MaterialTheme.typography.bodySmall)
+    }
+    Text(language[InterfaceLabel.CaptionPreview], color = muted, style = MaterialTheme.typography.labelSmall)
+    Text(if (tv) tile.caption("Midnight Lines", "Mira", "Night Signals", 0, 12, 84000, 222000)
+        else tile.caption("Track Title", "Artist Name", "Album Title", 0, 12, 84000, 222000),
+        color = lettering, maxLines = 4, overflow = TextOverflow.Ellipsis)
+}

@@ -30,11 +30,7 @@ internal fun currentConnection(context: Context): Connection =
     try { connection(context) } catch (_: SecurityException) { Connection.Unknown }
 
 @Composable
-internal fun StreamingStatus(session: DroppedNeedle.Session, offline: Boolean, television: Boolean, expired: () -> Unit) {
-    if (offline) {
-        Text("Offline mode is on. Stream settings apply when you reconnect.", color = muted)
-        return
-    }
+internal fun rememberConnection(): Connection {
     val context = LocalContext.current
     var route by remember(context) { mutableStateOf(currentConnection(context)) }
     DisposableEffect(context) {
@@ -48,6 +44,16 @@ internal fun StreamingStatus(session: DroppedNeedle.Session, offline: Boolean, t
         val registered = runCatching { manager?.registerDefaultNetworkCallback(observer) }.isSuccess
         onDispose { if (registered) runCatching { manager?.unregisterNetworkCallback(observer) } }
     }
+    return route
+}
+
+@Composable
+internal fun StreamingStatus(session: DroppedNeedle.Session, offline: Boolean, television: Boolean, expired: () -> Unit) {
+    if (offline) {
+        Text("Offline mode is on. Stream settings apply when you reconnect.", color = muted)
+        return
+    }
+    val route = rememberConnection()
     Text(when (route) {
         Connection.Wifi -> "Connection · Wi-Fi"
         Connection.Ethernet -> "Connection · Ethernet"

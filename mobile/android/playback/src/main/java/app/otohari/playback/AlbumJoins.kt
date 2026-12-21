@@ -7,6 +7,8 @@ import app.otohari.core.continuesAlbum
 internal class AudioEntry(val track: Track) {
     val recovery = StreamRecovery()
     @Volatile var sourceMime: String? = null
+    @Volatile var buffer: SongSpool? = null
+    @Volatile var localFile = false
     @Volatile var converted = false
     @Volatile var compatibility: DecoderRecovery? = null
     @Volatile var signal: StreamInfo? = null

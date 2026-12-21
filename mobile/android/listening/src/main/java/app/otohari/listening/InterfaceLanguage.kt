@@ -8,6 +8,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import app.otohari.core.AppLanguage
+import app.otohari.core.InterfaceLabel
+
+internal fun AppLanguage.trackCount(count: Int): String =
+    if (count == 1) this[InterfaceLabel.QueueOneTrack]
+    else this[InterfaceLabel.QueueManyTracks].replace("{n}", count.toString())
 
 internal data class InterfaceLanguage(val active: AppLanguage, val choice: AppLanguage?,
                                       val choose: (AppLanguage?) -> Unit)

@@ -14,6 +14,11 @@ final class JourneyServer {
     volatile kotlinx.coroutines.CompletableDeferred<Unit> approval;
     final java.util.concurrent.atomic.AtomicInteger exchanges = new java.util.concurrent.atomic.AtomicInteger();
     volatile String jam, sharedQueue;
+    volatile boolean supportsHandoff;
+    volatile String handoffCommand;
+    final String peerID = "11111111-1111-4111-8111-111111111111";
+    final java.util.List<org.json.JSONObject> syncs = new java.util.concurrent.CopyOnWriteArrayList<>();
+    final java.util.List<org.json.JSONObject> controls = new java.util.concurrent.CopyOnWriteArrayList<>();
     volatile String startedJam;
     final java.util.List<org.json.JSONObject> jamStarts = new java.util.concurrent.CopyOnWriteArrayList<>();
     volatile String door = "{\"link\":null}";
@@ -40,6 +45,8 @@ final class JourneyServer {
         plan.complete(new Reply(200, body.getBytes(StandardCharsets.UTF_8), "application/json"));
     }
 
+    final java.util.List<String> feedbackWrites = new java.util.concurrent.CopyOnWriteArrayList<>();
+    java.util.Set<String> weeklyGroups = java.util.Set.of("22222222-2222-4222-8222-222222222222");
     final java.util.List<String> picks = new java.util.concurrent.CopyOnWriteArrayList<>();
     private final kotlinx.coroutines.CompletableDeferred<Reply> delayedHint =
         kotlinx.coroutines.CompletableDeferredKt.CompletableDeferred((kotlinx.coroutines.Job) null);
@@ -99,14 +106,20 @@ final class JourneyServer {
         refill.complete(new Reply(200, body.getBytes(StandardCharsets.UTF_8), "application/json"));
     }
 
-    volatile boolean pageAlbum;
+    volatile boolean pageAlbum, highResolutionAlbum;
     volatile boolean twoTracks;
     volatile boolean includeSuggestion;
     volatile String soundPreview;
     volatile String discoverDocument;
     volatile String registry;
+    volatile String homeWidgetLayout;
     volatile String favorites;
     volatile String filteredSongs;
+    final java.util.concurrent.atomic.AtomicInteger appearanceReads = new java.util.concurrent.atomic.AtomicInteger();
+    void finishAppearance(String body) {
+        waitingListPath = null;
+        waitingList.complete(new Reply(200, body.getBytes(StandardCharsets.UTF_8), "application/json"));
+    }
     volatile String waitingListPath;
     private final kotlinx.coroutines.CompletableDeferred<Reply> waitingList =
         kotlinx.coroutines.CompletableDeferredKt.CompletableDeferred((kotlinx.coroutines.Job) null);
@@ -153,6 +166,7 @@ final class JourneyServer {
 
     volatile String homeDocument;
     final java.util.concurrent.atomic.AtomicInteger sharedCoverReads = new java.util.concurrent.atomic.AtomicInteger();
+    final java.util.List<String> suggestionSeeds = new java.util.concurrent.CopyOnWriteArrayList<>();
     final java.util.List<String> playlistReads = new java.util.concurrent.CopyOnWriteArrayList<>();
     final java.util.Map<String, byte[]> sampleCovers = new java.util.HashMap<>();
     final java.util.List<String> swipeAlbums = new java.util.concurrent.CopyOnWriteArrayList<>();
@@ -177,6 +191,11 @@ final class JourneyServer {
         albumResponse.complete(new Reply(200, body.getBytes(StandardCharsets.UTF_8), "application/json"));
     }
     final java.util.List<String> lovedWrites = new java.util.concurrent.CopyOnWriteArrayList<>();
+    final java.util.List<String> exploreOffsets = new java.util.concurrent.CopyOnWriteArrayList<>();
+    final java.util.List<String> citySearches = new java.util.concurrent.CopyOnWriteArrayList<>();
+    volatile boolean loseCityConfirmation;
+    final java.util.List<String> citySaves = new java.util.concurrent.CopyOnWriteArrayList<>();
+    final java.util.concurrent.atomic.AtomicInteger weeklyReads = new java.util.concurrent.atomic.AtomicInteger();
     volatile java.util.Map<String, String> artistCapture = java.util.Collections.emptyMap();
     final java.util.List<String> missingRequests = new java.util.concurrent.CopyOnWriteArrayList<>();
     final java.util.concurrent.atomic.AtomicInteger homeReads = new java.util.concurrent.atomic.AtomicInteger();
@@ -186,6 +205,7 @@ final class JourneyServer {
     volatile boolean legacy;
     volatile boolean phoneOnly;
     volatile String profileName;
+    volatile String connectedPlaylists;
     volatile String flameSetting;
     volatile String discoverySource;
     volatile boolean discoveryViaListenBrainzOnly;
@@ -233,9 +253,12 @@ final class JourneyServer {
     final java.util.List<String> searches = new java.util.concurrent.CopyOnWriteArrayList<>();
     final java.util.concurrent.atomic.AtomicInteger profileWrites = new java.util.concurrent.atomic.AtomicInteger();
     volatile boolean playlistFixture;
+    volatile String createdPlaylist;
     final java.util.List<String> imported = new java.util.concurrent.CopyOnWriteArrayList<>();
     volatile boolean ruleGroups, rulesUnavailable;
     volatile String historyPage;
+    volatile String importStage;
+    final java.util.concurrent.atomic.AtomicInteger historyReads = new java.util.concurrent.atomic.AtomicInteger();
     final java.util.List<String> historyCursors = new java.util.concurrent.CopyOnWriteArrayList<>();
     final java.util.concurrent.atomic.AtomicInteger genreRequests = new java.util.concurrent.atomic.AtomicInteger();
     volatile String groupWrite;
@@ -243,6 +266,7 @@ final class JourneyServer {
     volatile boolean staleGroup;
     volatile boolean removedSmart;
     volatile boolean failSmart;
+    volatile boolean viewOnlySmart;
     volatile String smartMatches = "{\"items\":[],\"next_cursor\":null}";
     final java.util.concurrent.atomic.AtomicInteger smartReads = new java.util.concurrent.atomic.AtomicInteger();
 
@@ -262,10 +286,23 @@ final class JourneyServer {
                 return new Reply(staleGroup ? 409 : 200, list.getBytes(StandardCharsets.UTF_8), "application/json");
             }
         }
+        if (viewOnlySmart) list = list.replace("{\"id\":", "{\"unknown_rule\":true,\"id\":");
         if ("DELETE".equals(request.method()) && path.equals("/dn/api/v3/smart-playlists/reorder")) {
             if (removedSmart) throw new AssertionError("Repeated smart delete");
             removedSmart = true;
             return new Reply(204, new byte[0], "application/json");
+        }
+        if (request.method().equals("POST") && path.equals("/dn/api/v3/playlists")) {
+            if (createdPlaylist != null) throw new AssertionError("Duplicate playlist write");
+            try {
+                okio.Buffer buffer = new okio.Buffer();
+                request.body().writeTo(buffer);
+                createdPlaylist = new org.json.JSONObject(buffer.readUtf8()).getString("name");
+                String reply = new org.json.JSONObject().put("name", createdPlaylist).put("id", "new")
+                    .put("tracks", new org.json.JSONArray()).put("track_count", 0).put("kind", "own")
+                    .put("updated_at", 99).put("is_owner", true).put("is_redacted", false).put("can_edit", true).toString();
+                return new Reply(200, reply.getBytes(StandardCharsets.UTF_8), "application/json");
+            } catch (Exception e) { throw new AssertionError(e); }
         }
         if (request.method().equals("POST") && path.equals("/dn/api/v3/playlists/import")) {
             try {
@@ -283,7 +320,9 @@ final class JourneyServer {
         if (path.equals("/dn/api/v3/smart-playlists") && failSmart)
             return new Reply(503, new byte[0], "application/json");
         String body = switch (path) {
-            case "/dn/api/v3/playlists" -> regularDeleted ? "{\"playlists\":[]}" : imported.isEmpty() ?
+            case "/dn/api/v3/playlists" -> createdPlaylist != null ?
+                "{\"playlists\":[{\"id\":\"reorder\",\"name\":\"Regular list\"},{\"id\":\"new\",\"name\":" + org.json.JSONObject.quote(createdPlaylist) + "}]}" :
+                regularDeleted ? "{\"playlists\":[]}" : imported.isEmpty() ?
                 "{\"playlists\":[{\"id\":\"reorder\",\"name\":" + org.json.JSONObject.quote(regularName) + "}]}" :
                 "{\"playlists\":[{\"id\":\"reorder\",\"name\":\"Regular list\"},{\"id\":\"imported\",\"name\":\"Road trip\"}]}";
             case "/dn/api/v3/smart-playlists" -> removedSmart ? "[]" : "[" + list + "]";
@@ -381,6 +420,31 @@ final class JourneyServer {
 
     DroppedNeedle client(String registration, okhttp3.Call.Factory offlineCalls) {
         return new DroppedNeedle(ROOT, registration, (request, limit, continuation) -> {
+            if (request.url().encodedPath().startsWith("/dn/api/v3/playback/devices/")) {
+                if (!request.method().equals("POST")) throw new AssertionError("Unexpected handoff method");
+                try {
+                    okio.Buffer buffer = new okio.Buffer();
+                    request.body().writeTo(buffer);
+                    var payload = new org.json.JSONObject(buffer.readUtf8());
+                    if (request.url().encodedPath().endsWith("/control")) {
+                        controls.add(payload);
+                        return new Reply(204, new byte[0], "application/json");
+                    }
+                    syncs.add(payload);
+                    if (!supportsHandoff) return new Reply(404, new byte[0], "application/json");
+                    var devices = new org.json.JSONArray();
+                    devices.put(new org.json.JSONObject().put("id", payload.getString("id"))
+                        .put("name", payload.getString("name")).put("title", payload.opt("title"))
+                        .put("playing", payload.getBoolean("playing")).put("can_transfer", payload.getBoolean("can_transfer"))
+                        .put("busy", false));
+                    devices.put(new org.json.JSONObject().put("id", peerID).put("name", "Listening room")
+                        .put("playing", true).put("can_transfer", true).put("busy", false).put("title", "Midnight Lines"));
+                    var update = new org.json.JSONObject().put("devices", devices);
+                    String command = handoffCommand;
+                    if (command != null) update.put("command", new org.json.JSONObject(command));
+                    return new Reply(200, update.toString().getBytes(StandardCharsets.UTF_8), "application/json");
+                } catch (Exception e) { throw new AssertionError(e); }
+            }
             if (request.url().encodedPath().equals("/dn/api/v3/playlists/shared/cover") && sampleCovers.containsKey("record00")) {
                 int attempt = sharedCoverReads.getAndIncrement();
                 return new Reply(200, sampleCovers.get(attempt == 0 ? "record00" : "record03"), "image/png");
@@ -413,6 +477,18 @@ final class JourneyServer {
                 String artist = "{\"artist_name\":\"The Harbour\",\"stated_at\":1,\"artist_mbid\":\"" + id + "\"}";
                 return new Reply(200, artist.getBytes(StandardCharsets.UTF_8), "application/json");
             }
+            if (request.method().equals("POST") && artistCapture.containsKey("/dn/api/v3/discover/feedback")
+                    && request.url().encodedPath().equals("/dn/api/v3/discover/feedback")) {
+                try {
+                    var buffer = new okio.Buffer();
+                    request.body().writeTo(buffer);
+                    var body = new org.json.JSONObject(buffer.readUtf8());
+                    String group = body.getString("release_group_mbid");
+                    feedbackWrites.add(group + ":" + body.getString("kind") + ":" + body.getString("made_from"));
+                    body.put("target", "album").put("target_mbid", group).put("created_at", 99);
+                    return new Reply(200, body.toString().getBytes(StandardCharsets.UTF_8), "application/json");
+                } catch (Exception e) { throw new AssertionError(e); }
+            }
             if (request.method().equals("DELETE") && artistCapture.containsKey("/dn/api/v3/discover/feedback")
                     && request.url().encodedPath().startsWith("/dn/api/v3/discover/feedback/")) {
                 feedbackRemovals.add(request.url().encodedPath());
@@ -422,12 +498,45 @@ final class JourneyServer {
                 waitingForPastFilter = true;
                 return heldWeekly.await(continuation);
             }
+            if (request.method().equals("GET") && request.url().encodedPath().equals("/dn/api/v3/me/appearance"))
+                appearanceReads.incrementAndGet();
             if (request.url().encodedPath().equals(waitingListPath))
                 return waitingList.await(continuation);
             if (holdWeekly && request.url().encodedPath().equals("/dn/api/v3/discover/week"))
                 return heldWeekly.await(continuation);
+            if (request.url().encodedPath().equals("/dn/api/v3/home/popular/albums"))
+                exploreOffsets.add(request.url().queryParameter("offset"));
+            String cities = "/dn/api/v3/following/concerts/cities";
+            if (artistCapture.containsKey(cities)) {
+                if (request.method().equals("GET") && request.url().encodedPath().equals("/dn/api/v3/following/concerts/city-search"))
+                    citySearches.add(request.url().queryParameter("q"));
+                if (request.method().equals("PUT") && request.url().encodedPath().equals(cities)) {
+                    okio.Buffer body = new okio.Buffer();
+                    try { request.body().writeTo(body); } catch (java.io.IOException error) { throw new AssertionError(error); }
+                    String json = body.readUtf8();
+                    citySaves.add(json);
+                    if (loseCityConfirmation) {
+                        loseCityConfirmation = false;
+                        return new Reply(200, "{}".getBytes(StandardCharsets.UTF_8), "application/json");
+                    }
+                    return new Reply(200, json.getBytes(StandardCharsets.UTF_8), "application/json");
+                }
+            }
+            if (request.method().equals("POST") && request.url().encodedPath().equals("/dn/api/v3/discover/playlist-suggestions")) {
+                okio.Buffer body = new okio.Buffer();
+                try { request.body().writeTo(body); } catch (java.io.IOException error) { throw new AssertionError(error); }
+                try { suggestionSeeds.add(new org.json.JSONObject(body.readUtf8()).getString("playlist_id")); }
+                catch (org.json.JSONException error) { throw new AssertionError(error); }
+                String json = """
+                    {"playlist_id":"mix","suggestions":{"type":"tracks","source":"local","items":[
+                        {"kind":"track","title":"Harbour Lights","album_name":"Album","artist_name":"Band",
+                         "local_album_id":"local","musicbrainz_id":"11111111-1111-4111-8111-111111111111"}]}}
+                    """;
+                return new Reply(200, json.getBytes(StandardCharsets.UTF_8), "application/json");
+            }
             if (request.method().equals("GET") && !artistCapture.isEmpty()) {
                 String path = request.url().encodedPath();
+                if (path.equals("/dn/api/v3/discover/week")) weeklyReads.incrementAndGet();
                 if (path.startsWith("/dn/api/v3/playlists") || path.startsWith("/dn/api/v3/smart-playlists"))
                     playlistReads.add(path);
                 String sort = request.url().queryParameter("sort");
@@ -447,6 +556,16 @@ final class JourneyServer {
             if (albumTransfers && (request.url().encodedPath().startsWith("/dn/api/v3/downloads/")
                     || request.url().encodedPath().equals("/dn/openapi.json")))
                 return new Reply(200, albumTransfer(request).getBytes(StandardCharsets.UTF_8), "application/json");
+            if (highResolutionAlbum && request.url().encodedPath().equals("/dn/api/v3/library/tracks")
+                    && "record01".equals(request.url().queryParameter("album_id"))) {
+                String page = """
+                    {"items":[{"id":"1","title":"Opening","artist_name":"Band","album_id":"record01",
+                      "album_title":"Pinned album","format":"flac","bit_depth":24},
+                      {"id":"2","title":"Finale","artist_name":"Band","album_id":"record01",
+                      "album_title":"Pinned album","format":"alac","sample_rate":96000}]}
+                    """;
+                return new Reply(200, page.getBytes(StandardCharsets.UTF_8), "application/json");
+            }
             if (albumAdmin && request.url().encodedPath().equals("/dn/api/v3/library/tracks")
                     && "true".equals(request.url().queryParameter("include_server_plays"))) {
                 if (!"server_plays".equals(request.url().queryParameter("sort"))) throw new AssertionError("Expected track ranking");
@@ -770,6 +889,10 @@ final class JourneyServer {
                     yield jam;
                 }
                 case "/dn/api/v3/me/section-prefs" -> registry;
+                case "/dn/api/v3/me/layouts/home" -> {
+                    if (!request.method().equals("GET")) throw new AssertionError("History must never edit DN Home");
+                    yield homeWidgetLayout;
+                }
                 case "/dn/api/v3/auth/sessions" -> includeTV ? """
                     {"sessions":[
                     {"id":"my-phone","kind":"companion","label":"OtoHari phone","created_at":1700000000,"last_seen_at":1800000000,"expires_at":1900000000,"current":true},
@@ -860,7 +983,25 @@ final class JourneyServer {
                 }
                 case "/dn/api/v3/library/albums/record01" -> albumTransfers || albumAdmin
                     ? "{\"id\":\"record01\",\"release_group_mbid\":\"" + GROUP + "\"}" : null;
-                case "/dn/api/v3/version" -> "{\"version\":\"3.5.0-test\"}";
+                case "/dn/api/v3/version" -> importStage == null ? "{\"version\":\"3.5.0-test\"}" : "{\"version\":\"3.4.0\"}";
+                case "/dn/api/v3/home/integration-status" -> importStage == null ? null : "{\"listenbrainz\":true}";
+                case "/dn/api/v3/me/listening-history" -> {
+                    if (!request.method().equals("GET")) throw new AssertionError("Unexpected change to listening history");
+                    historyReads.incrementAndGet();
+                    yield importStage == null ? null : "{\"state\":" + importStage + ",\"plays\":12,\"imported_listens\":0}";
+                }
+                case "/dn/api/v3/me/listening-history/import" -> throw new AssertionError("Unexpected import");
+                case "/dn/api/v3/me/connect-apps" -> {
+                    if (connectedPlaylists == null) yield null;
+                    if (request.method().equals("PUT")) {
+                        try {
+                            var buffer = new okio.Buffer();
+                            request.body().writeTo(buffer);
+                            connectedPlaylists = buffer.readUtf8();
+                        } catch (Exception ex) { throw new AssertionError(ex); }
+                    }
+                    yield connectedPlaylists;
+                }
                 case "/dn/api/v3/me/appearance", "/dn/api/v3/me/scrobble-preferences" -> {
                     boolean appearance = request.url().encodedPath().endsWith("/appearance");
                     if (appearance ? flameSetting == null : discoverySource == null && !discoveryViaListenBrainzOnly) yield null;
@@ -974,7 +1115,7 @@ final class JourneyServer {
                     try {
                         request.body().writeTo(buffer);
                         var payload = new org.json.JSONObject(buffer.readUtf8());
-                        if (!payload.getString("release_group_mbid").equals("22222222-2222-4222-8222-222222222222"))
+                        if (!weeklyGroups.contains(payload.getString("release_group_mbid")))
                             throw new AssertionError("Wrong weekly album");
                         picks.add(payload.getString("event"));
                     } catch (Exception e) { throw new AssertionError(e); }

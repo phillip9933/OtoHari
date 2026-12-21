@@ -24,17 +24,24 @@ import kotlinx.coroutines.*
 
 @Composable
 internal fun ColumnScope.PlaylistDiscovery(account: DroppedNeedle.Session, television: Boolean, last: String?,
+                                           choices: List<PlaylistSeed>?, loaded: (List<PlaylistSeed>) -> Unit,
                                            expired: () -> Unit, select: (String, DiscoverGuide) -> Unit, close: () -> Unit) {
     var retry by remember { mutableIntStateOf(0) }
-    var choices by remember(retry) { mutableStateOf<List<PlaylistSeed>?>(null) }
+    var refreshing by remember(retry) { mutableStateOf(choices == null || retry > 0) }
     var pending by remember { mutableStateOf<PlaylistSeed?>(null) }
     var error by remember(retry) { mutableStateOf("") }
     BackHandler(onBack = close)
     LaunchedEffect(retry) {
-        try { choices = account.playlistSeeds() }
+        if (!refreshing) return@LaunchedEffect
+        try {
+            val result = account.playlistSeeds()
+            ensureActive()
+            loaded(result)
+        }
         catch (e: CancellationException) { throw e }
         catch (_: SessionExpired) { expired() }
         catch (_: Exception) { error = "Couldn’t load playlists." }
+        finally { if (isActive) refreshing = false }
     }
     LaunchedEffect(pending) {
         val seed = pending ?: return@LaunchedEffect
@@ -51,7 +58,7 @@ internal fun ColumnScope.PlaylistDiscovery(account: DroppedNeedle.Session, telev
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Key("Back", click = close)
             Text("For a playlist", Modifier.weight(1f), color = lime)
-            if (pending == null && (choices != null || error.isNotEmpty())) Key("Refresh") { retry++ }
+            if (pending == null && !refreshing) Key("Refresh") { retry++ }
         }
     } else {
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
@@ -59,12 +66,12 @@ internal fun ColumnScope.PlaylistDiscovery(account: DroppedNeedle.Session, telev
             AlbumIcon("Back", R.drawable.oh_arrow_left, raised = false, click = close)
             Text("For a playlist", Modifier.weight(1f).semantics { heading() }, color = lettering,
                 style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            if (pending == null && (choices != null || error.isNotEmpty())) PhoneIcon("Refresh", R.drawable.oh_refresh_cw) { retry++ }
+            if (pending == null && !refreshing) PhoneIcon("Refresh", R.drawable.oh_refresh_cw) { retry++ }
         }
     }
     Text("Choose a playlist you own. Suggestions won’t change it.", color = muted, style = MaterialTheme.typography.bodyMedium)
     if (error.isNotEmpty()) Text(error, color = muted)
-    if (pending != null || choices == null && error.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
+    if (pending != null || refreshing) LinearProgressIndicator(Modifier.fillMaxWidth())
     val rows = choices ?: return
     if (rows.isEmpty()) { Text("No playlists of your own yet.", color = muted); return }
     val target = rows.indexOfFirst { it.id == last }.coerceAtLeast(0)
@@ -84,12 +91,12 @@ internal fun ColumnScope.PlaylistDiscovery(account: DroppedNeedle.Session, telev
                 Row {
                     MusicRow(seed.title, if (seed == pending) "Finding suggestions…" else seed.category, seed == pending,
                         Modifier.focusRequester(focus)) {
-                        if (pending == null) { error = ""; pending = seed }
+                        if (!refreshing && pending == null) { error = ""; pending = seed }
                     }
                 }
             } else {
                 val active = seed == pending
-                Surface(onClick = { if (pending == null) { error = ""; pending = seed } },
+                Surface(onClick = { if (!refreshing && pending == null) { error = ""; pending = seed } },
                     modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = panel,
                     border = BorderStroke(1.dp, if (active) lime.copy(alpha = .55f) else MaterialTheme.colorScheme.outlineVariant)) {
                     Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(horizontal = 14.dp, vertical = 12.dp),

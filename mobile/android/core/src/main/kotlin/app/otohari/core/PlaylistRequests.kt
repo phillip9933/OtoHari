@@ -83,13 +83,16 @@ suspend fun DroppedNeedle.Session.requestMissing(ask: PlaylistAsk): String {
     val result = reply.json()
     if (ask.song) return when (result.opt("status")) {
         "awaiting_approval" -> "Song awaiting approval"
-        "queued", "pending", "downloading", "imported" -> "Song requested"
+        "queued", "pending", "downloading" -> "Song requested"
+        "imported" -> requestReceipt(result.place(), "Song requested")
         else -> throw IOException()
     }
     fun count(name: String) = (result.get(name) as Int).also { require(it >= 0) }
     val sent = count("requested")
     return buildList {
         add(if (sent == 1) "1 album requested" else "$sent albums requested")
+        val added = result.optInt("added")
+        if (added > 0) add("$added added")
         if (sent > 0 && result.get("needs_approval") == true) add("Awaiting approval")
         for ((field, label) in listOf("in_library" to "in library", "already_requested" to "already requested",
             "rejected_before" to "previously rejected", "over_quota" to "over quota", "over_cap" to "over the 200-album limit")) {

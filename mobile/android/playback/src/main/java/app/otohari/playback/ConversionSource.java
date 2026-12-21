@@ -33,7 +33,10 @@ public final class ConversionSource {
     private ConversionSource() {}
 
     static MediaSource create(MediaItem item, AudioEntry entry, Timeline timeline, DataSource.Factory streams) {
-        return new ProgressiveMediaSource.Factory(streams, playerId -> new Reader(timeline, new StreamSound(entry))).createMediaSource(item);
+        return new ProgressiveMediaSource.Factory(streams, playerId -> new Reader(timeline, new StreamSound(entry)))
+                // A 1 MiB check can overshoot by over a minute at low audio bitrates.
+                .setContinueLoadingCheckIntervalBytes(256 * 1024)
+                .createMediaSource(item);
     }
 
     static final class OpenedAudio {

@@ -52,7 +52,7 @@ internal fun ColumnScope.PlaylistExport(session: DroppedNeedle.Session, pin: Pin
         file = null
         if (uri == null || document == null) {
             busy = false
-            if (uri != null) message = "Prepare the playlist again to save it."
+            if (uri != null) message = language[InterfaceLabel.ExportRetry]
         } else {
             writing = true
             scope.launch {
@@ -62,14 +62,9 @@ internal fun ColumnScope.PlaylistExport(session: DroppedNeedle.Session, pin: Pin
                         checkNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { it.write(document.bytes) }
                     }
                     if (owner != null) prefs.edit().putString(owner, valid).apply()
-                    message = "Saved " + document.filename + ". " + when (document.skipped) {
-                        null -> "Skipped track count unavailable."
-                        0 -> "No tracks skipped."
-                        1 -> "One track had no exportable file."
-                        else -> document.skipped.toString() + " tracks had no exportable file."
-                    }
+                    message = language.playlistExportReceipt(document.filename, document.skipped)
                 } catch (e: CancellationException) { throw e }
-                  catch (_: Exception) { message = "Couldn’t save this file. Choose another location." }
+                  catch (_: Exception) { message = language[InterfaceLabel.ExportSaveFailed] }
                 finally { writing = false; busy = false }
             }
         }
@@ -78,10 +73,10 @@ internal fun ColumnScope.PlaylistExport(session: DroppedNeedle.Session, pin: Pin
     LazyColumn(Modifier.weight(1f).imePadding(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             if (!busy) {
-                PhoneChoice(language[InterfaceLabel.FileFormat], PlaylistFormat.entries, format, { it.label }) { format = it; message = null }
+                PhoneChoice(language[InterfaceLabel.FileFormat], PlaylistFormat.entries, format, { language[it.label] }) { format = it; message = null }
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(prefix, { prefix = it; message = null }, Modifier.fillMaxWidth(), singleLine = true,
-                    label = { Text(language[InterfaceLabel.PathPrefix]) }, placeholder = { Text("Music/") }, isError = valid == null)
+                    label = { Text(language[InterfaceLabel.PathPrefix]) }, placeholder = { Text(language[InterfaceLabel.PrefixExample]) }, isError = valid == null)
                 Text(if (valid == null) language[InterfaceLabel.PathLimit]
                     else language[InterfaceLabel.PrefixHelp],
                     color = if (valid == null) warning else muted, style = MaterialTheme.typography.bodySmall)
@@ -102,8 +97,8 @@ internal fun ColumnScope.PlaylistExport(session: DroppedNeedle.Session, pin: Pin
                     } catch (e: CancellationException) { throw e }
                       catch (_: SessionExpired) { expired() }
                       catch (_: Exception) {
+                        message = language[if (file == null) InterfaceLabel.ExportPrepareFailed else InterfaceLabel.ExportPickerFailed]
                         file = null; busy = false
-                        message = "Couldn’t prepare the export. Check your playlist access, DN version and file picker. The size limit is 64 MiB."
                     }
                 }
             }) { Text(language[InterfaceLabel.ExportFile]) }
@@ -147,9 +142,9 @@ internal fun ColumnScope.PlaylistAccess(session: DroppedNeedle.Session, pin: Pin
             } catch (_: Exception) {
                 access = null
                 message = when {
-                    leave -> "Couldn’t confirm you left. Reopen Playlists to check access."
-                    change == null -> "Sharing is unavailable. Check your connection and playlist ownership."
-                    else -> "Couldn’t confirm your changes. Reload before trying again."
+                    leave -> language[InterfaceLabel.LeavePlaylistFailed]
+                    change == null -> language[InterfaceLabel.SharingUnavailable]
+                    else -> language[InterfaceLabel.SharingSaveFailed]
                 }
             } finally { busy = false }
         }
@@ -174,8 +169,8 @@ internal fun ColumnScope.PlaylistAccess(session: DroppedNeedle.Session, pin: Pin
                 PhoneChoice(language[InterfaceLabel.WhoCanListen], listOf(false, true), current.everyone,
                     { if (it) language[InterfaceLabel.EveryoneOnServer] else language[InterfaceLabel.SelectedOnly] }) { everyone ->
                     if (everyone != current.everyone) pending = if (everyone)
-                        AccessChange(language[InterfaceLabel.ShareEveryone], "Anyone on this server will be able to listen to " + pin.title + ".")
-                    else AccessChange(language[InterfaceLabel.LimitAccess], "Only you and selected listeners will have access to " + pin.title + ".")
+                        AccessChange(language[InterfaceLabel.ShareEveryone], language[InterfaceLabel.ShareEveryoneDetail].replace("{title}", pin.title))
+                    else AccessChange(language[InterfaceLabel.LimitAccess], language[InterfaceLabel.LimitAccessDetail].replace("{title}", pin.title))
                 }
             }
             item {
@@ -183,8 +178,8 @@ internal fun ColumnScope.PlaylistAccess(session: DroppedNeedle.Session, pin: Pin
                 if (query.isNotBlank() && matches.isEmpty()) Text(language[InterfaceLabel.NoListeners], color = muted)
             }
             items(matches, key = { "add:" + it.id }) { person ->
-                MenuAction(false, R.drawable.oh_plus, "Add " + person.name) {
-                    pending = AccessChange(language[InterfaceLabel.AddListener], person.name + " will be able to listen to " + pin.title + ".", current.members + person)
+                MenuAction(false, R.drawable.oh_plus, language[InterfaceLabel.AddListenerNamed].replace("{listener}", person.name)) {
+                    pending = AccessChange(language[InterfaceLabel.AddListener], language.playlistInvitation(person.name, pin.title), current.members + person)
                 }
             }
             item {
@@ -195,16 +190,18 @@ internal fun ColumnScope.PlaylistAccess(session: DroppedNeedle.Session, pin: Pin
                 Text(person.name, color = lettering)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) {
-                        PhoneChoice("Access for " + person.name, listOf(false, true), person.editor,
+                        PhoneChoice(language[InterfaceLabel.ListenerAccess].replace("{listener}", person.name), listOf(false, true), person.editor,
                             { if (it) language[InterfaceLabel.EditTracks] else language[InterfaceLabel.CanListen] }) { edit ->
                             if (edit != person.editor) pending = AccessChange(language[InterfaceLabel.ChangeAccess],
-                                person.name + (if (edit) " will be able to edit tracks." else " will only be able to listen."),
+                                language[if (edit) InterfaceLabel.ListenerCanEdit else InterfaceLabel.ListenerCanListen]
+                                    .replace("{listener}", person.name),
                                 current.members.map { if (it.id == person.id) person.copy(editor = edit) else it })
                         }
                     }
-                    AlbumIcon("Remove " + person.name, R.drawable.oh_trash, raised = false) {
-                        pending = AccessChange(language[InterfaceLabel.RemoveListener], person.name + (if (current.everyone)
-                            " can still listen because the playlist is public." else " will lose access to this playlist."),
+                    AlbumIcon(language[InterfaceLabel.RemoveListenerNamed].replace("{listener}", person.name), R.drawable.oh_trash, raised = false) {
+                        pending = AccessChange(language[InterfaceLabel.RemoveListener],
+                            language[if (current.everyone) InterfaceLabel.RemovePublicListener else InterfaceLabel.RemovePrivateListener]
+                                .replace("{listener}", person.name),
                             current.members.filterNot { it.id == person.id })
                     }
                 }

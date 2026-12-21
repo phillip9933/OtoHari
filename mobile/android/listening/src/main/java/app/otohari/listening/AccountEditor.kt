@@ -11,8 +11,10 @@ import androidx.compose.material3.*
 import androidx.compose.ui.Alignment
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -32,15 +34,23 @@ internal fun ColumnScope.AccountEditor(session: DroppedNeedle.Session, rules: Ac
     var artists by remember { mutableStateOf(names) }
     val scroll = androidx.compose.foundation.lazy.rememberLazyListState()
     fun change(next: AccountRules) = update(next, name)
-    fun replace(index: Int, rule: AccountRule) = change(rules.copy(rules = rules.rules.toMutableList().apply { set(index, rule) }))
+    var selected by remember { mutableIntStateOf(-1) }
+    val subgroup = rules.groups.getOrNull(selected)
+    val editing = subgroup ?: RuleGroup(rules.rules, rules.any)
+    fun changeGroup(next: RuleGroup) {
+        if (subgroup == null) change(rules.copy(rules = next.rules, any = next.any))
+        else change(rules.copy(groups = rules.groups.toMutableList().apply { set(selected, next) }))
+    }
+    fun replace(index: Int, rule: AccountRule) =
+        changeGroup(editing.copy(rules = editing.rules.toMutableList().apply { set(index, rule) }))
     if (preview) {
         SmartPreview(session, SmartRules(), rules, expired) { preview = false }
         return
     }
     picking?.let { index ->
-        val rule = rules.rules[index]
+        val rule = editing.rules[index]
         RulePicker(session, rule.field, destination == Destination.Albums, expired, { picking = null }) { pin ->
-            if (rule.field == RuleField.Artist) {
+            if (rule.field.artistID) {
                 artists = artists + (pin.id to pin.title)
                 pickedArtist(pin)
             }
@@ -53,9 +63,12 @@ internal fun ColumnScope.AccountEditor(session: DroppedNeedle.Session, rules: Ac
     val playlist = destination == null
     val favorites = destination == Destination.Favorites
     val tracks = playlist || destination == Destination.Tracks || favorites
+    // Beta 2 introduced the library profile and extended rules together.
+    val extended = session.libraryAccess != null || rules.extended
+    val maximum = if (tracks && extended) 16 else 8
     val fields = RuleField.entries.filter { field ->
-        if (favorites) field != RuleField.Favorite else tracks || field in listOf(RuleField.Rating, RuleField.Favorite) ||
-            destination == Destination.Albums && field !in listOf(RuleField.Plays, RuleField.Last)
+        if (!extended && field.extended) false else if (favorites) field != RuleField.Favorite else tracks || field in listOf(RuleField.Rating, RuleField.Favorite) ||
+            destination == Destination.Albums && field.albumField
     }
     val television = LocalTelevision.current
     val styledPhone = phoneFilter || !television
@@ -101,81 +114,117 @@ internal fun ColumnScope.AccountEditor(session: DroppedNeedle.Session, rules: Ac
                 singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth(),
                 isError = title.isNotEmpty() && !named)
         }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                choice("Match all", !rules.any) { change(rules.copy(any = false)) }
-                choice("Match any", rules.any) { change(rules.copy(any = true)) }
+        if (rules.groups.isNotEmpty()) item {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                choice("Main rules", subgroup == null) { selected = -1 }
+                rules.groups.forEachIndexed { i, group ->
+                    choice("Group " + (i + 1) + " · " + group.rules.size, selected == i) { selected = i }
+                }
+            }
+            if (subgroup == null) {
+                rules.groups.forEachIndexed { i, group -> Text("Group " + (i + 1) + " · " + group.label(artists), color = muted) }
+            } else if (rules.count > subgroup.rules.size) {
+                Key("Remove group") {
+                    rules.removingGroup(selected)?.let { change(it) }
+                    selected = -1
+                }
             }
         }
-        itemsIndexed(rules.rules) { index, rule ->
+        if (!styledPhone || tracks || editing.rules.size > 1) item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                choice("Match all", !editing.any) { changeGroup(editing.copy(any = false)) }
+                choice("Match any", editing.any) { changeGroup(editing.copy(any = true)) }
+            }
+        }
+        itemsIndexed(editing.rules) { index, rule ->
             @Composable fun ruleBody() {
-                Heading((index + 1).toString() + " · " + rule.field.label)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    for (field in fields) choice(field.label, rule.field == field) {
-                        if (field != rule.field) replace(index, field.rule())
+                if (styledPhone) {
+                    RuleMenus(index, rule, fields) { replace(index, it) }
+                } else {
+                    Heading((index + 1).toString() + " · " + rule.field.label)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        for (field in fields) choice(field.label, rule.field == field) {
+                            if (field != rule.field) replace(index, field.rule())
+                        }
                     }
-                }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    for (op in rule.field.operators) choice(op.replace('_', ' ').replaceFirstChar { it.uppercase() }, op == rule.op) {
-                        if (op != rule.op) replace(index, rule.withOperator(op))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        for (op in rule.field.operators) choice(op.replace('_', ' ').replaceFirstChar { it.uppercase() }, op == rule.op) {
+                            if (op != rule.op) replace(index, rule.withOperator(op))
+                        }
                     }
                 }
                 if (!rule.noValue) when (rule.field) {
-                    RuleField.Artist, RuleField.Genre -> {
-                        val pickLabel = if (rule.value.isBlank()) "Choose " + rule.field.key
-                            else artists[rule.value].takeIf { rule.field == RuleField.Artist } ?: rule.value
+                    RuleField.Artist, RuleField.AlbumArtist, RuleField.Genre -> {
+                        val pickLabel = if (rule.value.isBlank()) "Choose " + rule.field.label.lowercase()
+                            else artists[rule.value].takeIf { rule.field.artistID } ?: rule.value
                         if (styledPhone) SecondaryButton(onClick = { picking = index }, shape = RoundedCornerShape(12.dp)) {
                             Text(pickLabel)
                             Spacer(Modifier.width(6.dp))
                             Icon(painterResource(R.drawable.oh_chevron_right), null, Modifier.size(16.dp))
                         } else Key(pickLabel) { picking = index }
                     }
-                    RuleField.Rating -> FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    RuleField.Rating -> if (styledPhone) {
+                        RuleStars(rule.value.toIntOrNull() ?: 0) { replace(index, rule.copy(value = it.toString())) }
+                    } else FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         for (n in 1..5) choice("$n ★", rule.value == n.toString()) { replace(index, rule.copy(value = "$n")) }
                     }
                     else -> {
                         RuleNumber(rule.value, when (rule.field) {
                             RuleField.Year -> "Year · 1800–2100"
-                            RuleField.Last -> "Days · 1–36,500"
+                            RuleField.Duration -> "Seconds · up to 86,400"
+                            RuleField.Last, RuleField.Added -> "Days · 1–36,500"
                             else -> if (rule.op == "at_least") "Plays · 1–1,000,000" else "Plays · 0–1,000,000"
                         }) { replace(index, rule.copy(value = it)) }
                         if (rule.op == "between") RuleNumber(rule.end, "Through") { replace(index, rule.copy(end = it)) }
-                        if (rule.op == "not_in_last") Text("Includes never played tracks.", color = muted)
+                        if (rule.field == RuleField.Last && rule.op == "not_in_last") Text("Includes never played tracks.", color = muted)
                     }
                 }
                 if (!rule.valid) Text("Complete this rule to continue.", color = muted, style = MaterialTheme.typography.bodySmall)
-                if (rules.rules.size > 1) {
+                if (editing.rules.size > 1 || subgroup == null && rules.groups.isNotEmpty()) {
                     if (styledPhone) TextButton(onClick = {
-                        change(rules.copy(rules = rules.rules.filterIndexed { i, _ -> i != index }))
+                        changeGroup(editing.copy(rules = editing.rules.filterIndexed { i, _ -> i != index }))
                     }) { Text("Remove rule", color = MaterialTheme.colorScheme.error) }
                     else Key("Remove rule") {
-                        change(rules.copy(rules = rules.rules.filterIndexed { i, _ -> i != index }))
+                        changeGroup(editing.copy(rules = editing.rules.filterIndexed { i, _ -> i != index }))
                     }
                 }
             }
             if (styledPhone) {
                 Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = panel,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { ruleBody() }
+                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { ruleBody() }
                 }
             } else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { ruleBody() }
         }
         item {
-            if (rules.rules.size < 8) {
-                val addRule = { change(rules.copy(rules = rules.rules + (if (favorites) RuleField.Last.rule() else RuleField.Favorite.rule()))) }
+            if (rules.count < maximum) {
+                val addRule = { changeGroup(editing.copy(rules = editing.rules + (if (favorites) RuleField.Last.rule() else RuleField.Favorite.rule()))) }
                 if (styledPhone) SecondaryButton(onClick = addRule, shape = RoundedCornerShape(12.dp)) {
                     Icon(painterResource(R.drawable.oh_plus), null, Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Add rule")
                 } else Key("Add rule", click = addRule)
-            } else Text("DN supports up to 8 rules.", color = muted)
+                if (tracks && extended && subgroup == null) Key("Add group") {
+                    val first = if (favorites) RuleField.Last.rule() else RuleField.Favorite.rule()
+                    selected = rules.groups.size
+                    change(rules.copy(groups = rules.groups + RuleGroup(listOf(first), !rules.any)))
+                }
+            } else Text("DN supports up to $maximum rules.", color = muted)
         }
         if (tracks) item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Heading("Sort by")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    AccountRules.sorts.forEach { sort -> choice(sort.label, rules.sort == sort) { change(rules.copy(sort = sort)) } }
-                    choice(if (rules.descending) "Descending" else "Ascending", true) { change(rules.copy(descending = !rules.descending)) }
+                    AccountRules.sorts.forEach { sort -> choice(sort.label, rules.playlistOrder == null && rules.sort == sort) { change(rules.copy(sort = sort, playlistOrder = null)) } }
+                    if (playlist && extended) PlaylistOrder.entries.forEach { order ->
+                        choice(order.label, rules.playlistOrder == order) { change(rules.copy(sort = TrackSort.Title, playlistOrder = order)) }
+                    }
+                    if (rules.playlistOrder != PlaylistOrder.Random) choice(if (rules.descending) "Descending" else "Ascending", true) { change(rules.copy(descending = !rules.descending)) }
+                }
+                if (playlist && rules.playlistOrder == PlaylistOrder.Random) {
+                    Text("Preview shuffles matches. The saved playlist can shuffle differently.", color = muted)
+                } else if (playlist && rules.playlistOrder != null) {
+                    Text("Preview shows matching songs by title. DN applies this order to the saved playlist.", color = muted)
                 }
                 if (playlist) RuleNumber(rules.limit?.toString().orEmpty(), "Track limit · 1–10,000 (optional)") {
                     change(rules.copy(limit = it.toIntOrNull()))
@@ -194,6 +243,55 @@ internal fun ColumnScope.AccountEditor(session: DroppedNeedle.Session, rules: Ac
             PrimaryButton(onClick = save, enabled = rules.valid && named,
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
                 Text(if (playlist) "Save to DN" else "Apply", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+private fun comparisonLabel(op: String) = when (op) {
+    "is_unrated" -> "Unrated"
+    "in_last" -> "In the last"
+    "not_in_last" -> "Not in the last"
+    else -> op.replace('_', ' ').replaceFirstChar { it.uppercase() }
+}
+
+@Composable
+private fun RuleMenus(index: Int, rule: AccountRule, fields: List<RuleField>, replace: (AccountRule) -> Unit) {
+    val number = index + 1
+    @Composable fun field() {
+        PhoneChoice("Rule $number field", fields, rule.field, { it.label }) {
+            if (it != rule.field) replace(it.rule())
+        }
+    }
+    @Composable fun comparison() {
+        PhoneChoice("Rule $number comparison", rule.field.operators.toList(), rule.op, ::comparisonLabel) {
+            if (it != rule.op) replace(rule.withOperator(it))
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth >= 276.dp * LocalDensity.current.fontScale) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.weight(1f)) { field() }
+                Box(Modifier.weight(1f)) { comparison() }
+            }
+        } else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            field()
+            comparison()
+        }
+    }
+}
+
+@Composable
+private fun RuleStars(value: Int, update: (Int) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        if (maxWidth < 240.dp) {
+            PhoneChoice("Rating", (1..5).toList(), value, { if (it == 1) "1 star" else "$it stars" }, update)
+        } else Row {
+            for (stars in 1..5) {
+                IconButton(onClick = { update(stars) }, modifier = Modifier.size(48.dp).semantics { selected = value == stars }) {
+                    Icon(painterResource(if (stars <= value) R.drawable.oh_star_filled else R.drawable.oh_star),
+                        if (stars == 1) "1 star" else "$stars stars", Modifier.size(22.dp), tint = lime)
+                }
             }
         }
     }
@@ -220,7 +318,7 @@ private fun ColumnScope.RulePicker(session: DroppedNeedle.Session, field: RuleFi
     var cursor by remember { mutableStateOf<String?>(null) }
     var page by remember { mutableStateOf<BrowsePage?>(null) }
     var genres by remember(session, albums) { mutableStateOf<RuleGenres?>(null) }
-    val artist = field == RuleField.Artist
+    val artist = field.artistID
     var failed by remember { mutableStateOf(false) }
     var retry by remember { mutableIntStateOf(0) }
     BackHandler { close() }
@@ -230,13 +328,13 @@ private fun ColumnScope.RulePicker(session: DroppedNeedle.Session, field: RuleFi
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             AlbumIcon("Back to rules", R.drawable.oh_arrow_left, raised = false, click = close)
-            Text("Choose " + field.key, Modifier.weight(1f).semantics { heading() }, color = lettering,
+            Text("Choose " + field.label.lowercase(), Modifier.weight(1f).semantics { heading() }, color = lettering,
                 style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         }
     }
     OutlinedTextField(term, { term = it; cursor = null; page = null }, singleLine = true,
         shape = RoundedCornerShape(12.dp),
-        label = { Text("Find " + field.key) }, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
+        label = { Text("Find " + field.label.lowercase()) }, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
     LaunchedEffect(session, artist, albums, if (artist) term else "", cursor, retry) {
         failed = false
         try {

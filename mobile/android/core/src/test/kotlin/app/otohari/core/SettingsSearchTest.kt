@@ -20,6 +20,8 @@ class SettingsSearchTest {
         assertEquals(SettingsTopic.entries.toList(), matches("  ").toList())
         assertEquals(setOf(SettingsTopic.Fades), matches(" FADE   smart "))
         assertEquals(setOf(SettingsTopic.Quality), matches("Ｗｉ－Ｆｉ 音質"))
+        assertEquals(setOf(SettingsTopic.Quality), matches("5g buffer"))
+        assertEquals(setOf(SettingsTopic.Quality), matches("曲全体を先読み"))
         assertEquals(setOf(SettingsTopic.Listening), matches("last.fm"))
         assertEquals(setOf(SettingsTopic.PlayQueue), matches("autoplay"))
         assertEquals(setOf(SettingsTopic.Gain), matches("Replay Gain"))

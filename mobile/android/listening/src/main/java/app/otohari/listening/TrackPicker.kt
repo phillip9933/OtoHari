@@ -36,107 +36,65 @@ internal fun ColumnScope.TrackPicker(initial: TrackSelection, player: LibraryPla
     val back = { if (actions) actions = false else (cancel ?: close)() }
     BackHandler(onBack = back)
     val backLabel = if (actions || cancel != null) "Back" else "Cancel"
-    if (television) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Key(backLabel, click = back)
-            Spacer(Modifier.weight(1f))
-            Text("${draft.count} of ${draft.rows.size} loaded", color = lime)
-        }
-    } else {
+    if (!television) {
+        val offline by player.preferences.offlineOnly.collectAsState()
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             AlbumIcon(backLabel, R.drawable.oh_arrow_left, raised = false, click = back)
-            Column(Modifier.weight(1f)) {
-                Text(if (actions) "Selected tracks" else "Select tracks", Modifier.semantics { heading() },
-                    color = lettering, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                Text("${draft.count} of ${draft.rows.size} loaded", color = lime, style = MaterialTheme.typography.bodySmall)
+            Text("Select tracks", Modifier.weight(1f).semantics { heading() },
+                color = lettering, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        }
+        CheckRows(draft.rows, scroll, false, { it in draft }, { draft = draft.toggle(it) },
+            { it.title }, { listOf(it.artist, it.album).filter(String::isNotBlank).joinToString(" · ") },
+            selectionBar = true) {
+            PhoneSelectionBar(draft.count, { draft = if (it) draft.all() else draft.clear() },
+                offline = offline, canDownload = false, perform = { action ->
+                    val tracks = draft.selected()
+                    if (tracks.isNotEmpty()) when (action) {
+                        SelectionAction.Play -> { player.play(tracks, 0); close() }
+                        SelectionAction.Shuffle -> { player.playShuffled(tracks); close() }
+                        SelectionAction.Next -> { player.enqueue(tracks, QueuePlacement.Next); close() }
+                        SelectionAction.UpNext -> { player.enqueue(tracks, QueuePlacement.UpNext); close() }
+                        SelectionAction.Queue -> { player.enqueue(tracks, QueuePlacement.End); close() }
+                        SelectionAction.Playlist -> if (!player.preferences.offlineOnly.value) add(tracks)
+                        SelectionAction.Download -> Unit // DownloadControl owns cached and saved states below.
+                    }
+                }) { dismiss ->
+                player.downloads?.let { store ->
+                    DownloadControl(store, remember(draft) { draft.selected() }, dropdown = dismiss)
+                }
             }
         }
+        return
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Key(backLabel, click = back)
+        Spacer(Modifier.weight(1f))
+        Text("${draft.count} of ${draft.rows.size} loaded", color = lime)
     }
     if (actions) {
         val tracks = remember(draft) { draft.selected() }
-        val remoteQueue = if (television) remember(player, draft) { RemoteQueueTarget(player) } else null
+        val remoteQueue = remember(player, draft) { RemoteQueueTarget(player) }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(if (television) 8.dp else 10.dp),
-            contentPadding = PaddingValues(top = 12.dp, bottom = 20.dp + if (television) 0.dp else LocalDockInset.current)) {
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(top = 12.dp, bottom = 20.dp)) {
+            item { RemoteDialogAction("Play", initial = true) { player.play(tracks, 0); close() } }
+            item { Key("Shuffle") { player.playShuffled(tracks); close() } }
             item {
-                val play = { player.play(tracks, 0); close() }
-                if (television) RemoteDialogAction("Play", initial = true, click = play)
-                else PrimaryButton(onClick = play, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                    Icon(painterResource(R.drawable.oh_play_filled), null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Play", fontWeight = FontWeight.Bold)
-                }
-            }
-            item {
-                if (television) Key("Shuffle") { player.playShuffled(tracks); close() }
-                else SecondaryButton(onClick = { player.playShuffled(tracks); close() },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(12.dp)) {
-                    Icon(painterResource(R.drawable.oh_shuffle), null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Shuffle")
-                }
-            }
-            if (remoteQueue != null) item {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     remoteQueue.Choices(tracks, close)
                     if (remoteQueue.changed) RemoteDialogAction(LocalLanguage.current.active[InterfaceLabel.Back], initial = true, click = back)
                 }
-            } else {
-                item {
-                    SecondaryButton(onClick = { player.enqueue(tracks, QueuePlacement.Next); close() },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(12.dp)) {
-                        Icon(painterResource(R.drawable.oh_list_start), null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Play next")
-                    }
-                }
-                item {
-                    SecondaryButton(onClick = { player.enqueue(tracks, QueuePlacement.UpNext); close() },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(12.dp)) {
-                        Icon(painterResource(R.drawable.oh_list_plus), null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Add to Up Next")
-                    }
-                }
-                item {
-                    SecondaryButton(onClick = { player.enqueue(tracks, QueuePlacement.End); close() },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(12.dp)) {
-                        Icon(painterResource(R.drawable.oh_list_end), null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Add to queue")
-                    }
-                }
             }
-            item {
-                if (television) Key("Add to playlist") { add(tracks) }
-                else SecondaryButton(onClick = { add(tracks) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    shape = RoundedCornerShape(12.dp)) {
-                    Icon(painterResource(R.drawable.oh_list_music), null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Add to playlist")
-                }
-            }
+            item { Key("Add to playlist") { add(tracks) } }
             player.downloads?.let { store -> item { DownloadControl(store, tracks) } }
         }
     } else {
-        CheckRows(draft.rows, scroll, television, { it in draft }, { draft = draft.toggle(it) },
+        CheckRows(draft.rows, scroll, true, { it in draft }, { draft = draft.toggle(it) },
             { it.title }, { listOf(it.artist, it.album).filter(String::isNotBlank).joinToString(" · ") }) {
-            if (television) {
-                Key("Select all") { draft = draft.all() }
-                Key("Clear") { draft = draft.clear() }
-                if (draft.count > 0) Key("Actions", true) { actions = true }
-            } else {
-                SecondaryButton(onClick = { draft = draft.all() }, shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) { Text("Select all") }
-                SecondaryButton(onClick = { draft = draft.clear() }, shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) { Text("Clear") }
-                if (draft.count > 0) PrimaryButton(onClick = { actions = true },
-                    modifier = Modifier.heightIn(min = 48.dp),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
-                    Text("Actions", fontWeight = FontWeight.Bold)
-                }
-            }
+            Key("Select all") { draft = draft.all() }
+            Key("Clear") { draft = draft.clear() }
+            if (draft.count > 0) Key("Actions", true) { actions = true }
         }
     }
 }
@@ -144,7 +102,8 @@ internal fun ColumnScope.TrackPicker(initial: TrackSelection, player: LibraryPla
 @Composable
 private fun <T> ColumnScope.CheckRows(entries: List<T>, scroll: androidx.compose.foundation.lazy.LazyListState,
                                       television: Boolean, contains: (Int) -> Boolean, toggle: (Int) -> Unit,
-                                      title: (T) -> String, subtitle: (T) -> String, choices: @Composable () -> Unit) {
+                                      title: (T) -> String, subtitle: (T) -> String, selectionBar: Boolean = false,
+                                      choices: @Composable () -> Unit) {
     val controls = remember { FocusRequester() }
     val initialRow = remember(scroll) { scroll.firstVisibleItemIndex }
     val initialFocus = remember { FocusRequester() }
@@ -195,6 +154,10 @@ private fun <T> ColumnScope.CheckRows(entries: List<T>, scroll: androidx.compose
         }
     } else {
         rows(Modifier.weight(1f))
+        if (selectionBar) {
+            Box(Modifier.fillMaxWidth().padding(bottom = LocalDockInset.current + 4.dp)) { choices() }
+            return
+        }
         HorizontalDivider(color = muted.copy(alpha = .25f))
         FlowRow(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { choices() }

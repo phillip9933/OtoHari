@@ -65,9 +65,10 @@ internal fun MechanicalArtwork(account: DroppedNeedle.Session, library: LibraryP
         }
     }
     val accent = lime
+    val light = actionFill
     Box(modifier.semantics { contentDescription = mode.title }, contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
-            scale(size.minDimension / 1000f, pivot = Offset.Zero) { chassis(mode, running, layout, accent) }
+            scale(size.minDimension / 1000f, pivot = Offset.Zero) { chassis(mode, running, layout, accent, light) }
         }
         val full = layout?.fullRecord == true
         val diameter = if (full) .738f else .284f
@@ -78,8 +79,8 @@ internal fun MechanicalArtwork(account: DroppedNeedle.Session, library: LibraryP
         }.clip(CircleShape), library.downloads)
         Canvas(Modifier.fillMaxSize()) {
             scale(size.minDimension / 1000f, pivot = Offset.Zero) {
-                if (full) grooves()
-                pickup(RecordSpeed.armAngle(progress).toFloat())
+                if (full) grooves(layout.roomDeck)
+                pickup(progress, layout, light)
             }
         }
     }
@@ -89,13 +90,16 @@ internal fun MechanicalArtwork(account: DroppedNeedle.Session, library: LibraryP
 internal fun SampleTurntable(mode: Visualizer, layout: GridArtwork) {
     val full = layout.fullRecord
     val accent = lime
+    val light = actionFill
     Canvas(Modifier.aspectRatio(1f)) {
         scale(size.minDimension / 1000f, pivot = Offset.Zero) {
-            chassis(mode, false, layout, accent)
-            drawCircle(Brush.linearGradient(listOf(Color(0xff6154ab), Color(0xff152745), Color(0xff499db6))),
-                if (full) 369f else 142f, spindle)
-            if (full) grooves()
-            pickup(RecordSpeed.armAngle(.38).toFloat())
+            chassis(mode, false, layout, accent, light)
+            val radius = if (full) 369f else 142f
+            val corner = Offset(radius, radius)
+            drawCircle(Brush.linearGradient(listOf(Color(0xff6154ab), Color(0xff152745), Color(0xff499db6)),
+                start = spindle - corner, end = spindle + corner), radius, spindle)
+            if (full) grooves(layout.roomDeck)
+            pickup(.38, layout, light)
         }
     }
 }
@@ -104,14 +108,26 @@ private val spindle = Offset(418f, 515f)
 private val pivotPoint = Offset(870f, 166f)
 private val steel = listOf(Color(0xff454749), Color(0xffc7c8c7), Color.White, Color(0xff797a78), Color(0xff27282a))
 
-private fun DrawScope.grooves() {
+private val GridArtwork?.roomDeck get() = this?.deckDesign == "listening-room"
+
+private fun DrawScope.grooves(room: Boolean) {
+    if (room) {
+        drawCircle(Brush.radialGradient(0f to Color.Transparent, .4f to Color.Transparent,
+            .48f to Color(0x24151718), .93f to Color(0x61151718), 1f to Color(0xff151718), center = spindle, radius = 375f),
+            375f, spindle)
+        repeat(21) { i ->
+            drawCircle(Color(0x66060805), 166f + i * 10, spindle, style = Stroke(3f))
+            drawCircle(Color(0x38909988), 169f + i * 10, spindle, style = Stroke(1.5f))
+        }
+        return
+    }
     repeat(52) { i ->
         drawCircle(if (i % 11 == 0) Color(0x32000000) else Color(0x13ffffff),
             164f + i * 4, spindle, style = Stroke(if (i % 11 == 0) 4f else 1.4f))
     }
 }
 
-private fun DrawScope.chassis(mode: Visualizer, running: Boolean, layout: GridArtwork?, accent: Color) {
+private fun DrawScope.chassis(mode: Visualizer, running: Boolean, layout: GridArtwork?, accent: Color, light: Color) {
     val halo = if (layout?.halo == true) accent else null
     val walnut = mode == Visualizer.Walnut
     val ivory = mode == Visualizer.Ivory
@@ -124,7 +140,8 @@ private fun DrawScope.chassis(mode: Visualizer, running: Boolean, layout: GridAr
         ivory -> listOf(Color(0xfff4ebd9), Color(0xffdbd0b9), Color(0xffa69e91))
         else -> listOf(Color(0xff424953), Color(0xff212733), Color(0xff0e1117))
     }
-    drawRect(Brush.linearGradient(finish, Offset.Zero, Offset(420f, 1080f)))
+    // All geometry here uses the scaled 1000-unit deck, including the background.
+    drawRect(Brush.linearGradient(finish, Offset.Zero, Offset(420f, 1080f)), size = Size(1000f, 1000f))
     if (walnut) repeat(200) { i ->
         val y = i * 5f + sin(i * 2.3f) * 2
         drawLine(if (i % 3 == 0) Color(0x16ffda9e) else Color(0x1c1b0901),
@@ -136,15 +153,33 @@ private fun DrawScope.chassis(mode: Visualizer, running: Boolean, layout: GridAr
             .7f to halo.copy(alpha = .37f), 1f to Color.Transparent, center = spindle, radius = 610f), 610f, spindle)
         drawCircle(halo, 401f, spindle)
     }
-    drawCircle(Color(0x68000000), 399f, spindle + Offset(0f, 12f))
-    drawCircle(Brush.linearGradient(steel, Offset.Zero, Offset(540f, 920f)), 395f, spindle)
-    drawCircle(Color(0xff15151b), 385f, spindle)
+    if (layout.roomDeck) {
+        drawCircle(Color(0x72000000), 414f, spindle + Offset(0f, 10f))
+        drawCircle(Color(0xff23271f), 410f, spindle)
+        drawCircle(Color(0xff272c25), 398f, spindle)
+        // Fine graduations around the matte platter, every three degrees.
+        val interval = (2 * Math.PI * 388 / 120).toFloat()
+        drawCircle(Color(0xff575e50), 388f, spindle,
+            style = Stroke(20f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, interval - 4f))))
+        drawCircle(Color(0xff181b17), 378f, spindle)
+    } else {
+        drawCircle(Color(0x68000000), 399f, spindle + Offset(0f, 12f))
+        drawCircle(Brush.linearGradient(steel, Offset.Zero, Offset(540f, 920f)), 395f, spindle)
+        drawCircle(Color(0xff15151b), 385f, spindle)
+    }
     drawCircle(Brush.sweepGradient(listOf(Color(0xff0c0c11), Color(0xff191a20), Color(0xff393941),
         Color(0xff17181d), Color(0xff090a0d), Color(0xff151518), Color(0xff36373b),
         Color(0xff1b1b20), Color(0xff0c0c11)), spindle), 375f, spindle)
-    grooves()
+    grooves(layout.roomDeck)
     drawCircle(Color(0xff07070a), 156f, spindle)
     drawCircle(Color(0xffd3ba92), 145f, spindle)
+    if (layout.roomDeck) {
+        val lamp = Offset(68f, 928f)
+        if (running) drawCircle(Brush.radialGradient(listOf(light, Color.Transparent), lamp, 31f), 31f, lamp)
+        drawCircle(Color(0xff171f22), 12f, lamp)
+        drawCircle(if (running) light else Color(0xff687274), 8f, lamp)
+        return
+    }
     // Recessed speed selector and pilot lamp.
     drawCircle(Color(0x66000000), 54f, Offset(880f, 891f))
     drawCircle(Brush.linearGradient(steel, Offset(834f, 848f), Offset(918f, 912f)), 49f, Offset(880f, 884f))
@@ -154,9 +189,17 @@ private fun DrawScope.chassis(mode: Visualizer, running: Boolean, layout: GridAr
     drawCircle(if (running) Color(0xffc4f07a) else Color(0xff6f766a), 8f, Offset(784f, 891f))
 }
 
-private fun DrawScope.pickup(angle: Float) {
-    drawCircle(Color.Black, 17f, spindle)
-    drawCircle(Brush.linearGradient(steel, Offset(408f, 504f), Offset(425f, 525f)), 13f, spindle)
+private fun DrawScope.pickup(progress: Double, layout: GridArtwork?, light: Color) {
+    if (layout.roomDeck) {
+        for (radius in listOf(22f, 40f, 48f)) drawCircle(Color(0x66131a14), radius, spindle, style = Stroke(2f))
+        drawCircle(Brush.radialGradient(listOf(Color(0xffedf2ed), Color(0xff777f75), Color(0xff242923)),
+            spindle - Offset(3f, 4f), 16f), 13f, spindle)
+    } else {
+        drawCircle(Color.Black, 17f, spindle)
+        drawCircle(Brush.linearGradient(steel, Offset(408f, 504f), Offset(425f, 525f)), 13f, spindle)
+    }
+    if (layout?.armDesign == "listening-room") return roomArm(progress, light)
+    val angle = RecordSpeed.armAngle(progress).toFloat()
     drawCircle(Color(0x77000000), 86f, pivotPoint + Offset(0f, 8f))
     drawCircle(Brush.linearGradient(steel, Offset(810f, 100f), Offset(926f, 232f)), 81f, pivotPoint)
     drawCircle(Color(0xff19191c), 63f, pivotPoint)
@@ -173,4 +216,36 @@ private fun DrawScope.pickup(angle: Float) {
     }
     drawCircle(Brush.linearGradient(steel, Offset(841f, 126f), Offset(899f, 209f)), 44f, pivotPoint)
     drawCircle(Color(0xff28282c), 34f, pivotPoint)
+}
+
+// With this pivot and a 22° elbow, the cartridge centre travels from radius
+// 334 to 201. The whole 46 × 70 head stays between the label and rim.
+private fun DrawScope.roomArm(progress: Double, light: Color) = translate(910f, 116f) {
+    val fraction = if (progress.isFinite()) progress.coerceIn(0.0, 1.0).toFloat() else 0f
+    drawCircle(Color(0x66000000), 57f, Offset(2f, 7f))
+    drawCircle(Color(0xff1c211d), 55f, Offset.Zero)
+    drawCircle(Color(0xff383d36), 50f, Offset.Zero)
+    drawCircle(Color(0xff141714), 31f, Offset.Zero)
+    rotate(15f + 13.3f * fraction, Offset.Zero) {
+        drawRoundRect(Brush.linearGradient(listOf(Color(0xff454b43), Color(0xff292e29)),
+            Offset(-26f, -76f), Offset(26f, -6f)), Offset(-26f, -76f), Size(52f, 70f), CornerRadius(10f))
+        drawRoundRect(Color(0xff666d61), Offset(-26f, -76f), Size(52f, 70f), CornerRadius(10f), style = Stroke(2f))
+        val chrome = Brush.horizontalGradient(steel, -8f, 8f)
+        drawLine(Color(0x66000000), Offset(9f, 1f), Offset(9f, 472f), 18f)
+        drawLine(chrome, Offset.Zero, Offset(0f, 466f), 16f, StrokeCap.Round)
+        translate(0f, 466f) {
+            rotate(22f, Offset.Zero) {
+                drawLine(Color(0x66000000), Offset(9f, 0f), Offset(9f, 94f), 18f)
+                drawLine(chrome, Offset.Zero, Offset(0f, 94f), 16f, StrokeCap.Round)
+                drawRoundRect(Color(0x88000000), Offset(-16f, 85f), Size(46f, 70f), CornerRadius(8f))
+                drawLine(Color(0xffc6ced0), Offset(19f, 110f), Offset(62f, 99f), 5f, StrokeCap.Round)
+                drawRoundRect(Brush.linearGradient(listOf(Color(0xff343a34), Color(0xff161a17)),
+                    Offset(-23f, 80f), Offset(23f, 140f)), Offset(-23f, 80f), Size(46f, 70f), CornerRadius(8f))
+                drawRoundRect(Color(0xff666d64), Offset(-23f, 80f), Size(46f, 70f), CornerRadius(8f), style = Stroke(2f))
+                drawRect(Color(0xffdca070), Offset(-10f, 142f), Size(20f, 9f))
+            }
+        }
+    }
+    drawCircle(Color(0xff1c211a), 19f, Offset.Zero)
+    drawCircle(light, 16f, Offset.Zero)
 }

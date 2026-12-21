@@ -3,6 +3,11 @@ package app.otohari.listening
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -227,19 +232,10 @@ internal fun ColumnScope.Taste(account: DroppedNeedle.Session, seeds: List<Taste
         if (first != null) changes()
     }
     selected?.let { artist ->
-        AlertDialog(onDismissRequest = { selected = null }, title = { Text(artist.name) }, text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Change this artist’s influence on your DroppedNeedle recommendations.")
-                Influence.entries.forEach { choice ->
-                    if (television) Key(choice.label) { selected = null; refresh { account.tune(artist, choice) } }
-                    else SecondaryButton(onClick = { selected = null; refresh { account.tune(artist, choice) } },
-                        modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) { Text(choice.label) }
-                }
-            }
-        }, confirmButton = {
-            if (television) Key("Cancel") { selected = null }
-            else TextButton(onClick = { selected = null }) { Text("Cancel") }
-        })
+        TuneInfluence(television, artist.name, cancel = { selected = null }) { choice ->
+            selected = null
+            refresh { account.tune(artist, choice) }
+        }
     }
     if (exclude) AlertDialog(onDismissRequest = { exclude = false }, title = { Text("Exclude ListenBrainz?") },
         text = { Text("Future DN recommendations will ignore this source. Your listening history stays intact.") },
@@ -253,19 +249,12 @@ internal fun ColumnScope.Taste(account: DroppedNeedle.Session, seeds: List<Taste
         })
     groupChoice?.let { group ->
         val snapshot = rows.orEmpty()
-        AlertDialog(onDismissRequest = { groupChoice = null }, title = { Text("Tune " + group.name + " group") }, text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Applies to " + group.eligible(snapshot).size + " artists on your DN account. Individual choices stay in place.")
-                Influence.entries.forEach { choice ->
-                    if (television) Key(choice.label) { groupChoice = null; refresh { account.tune(group, choice, snapshot) } }
-                    else SecondaryButton(onClick = { groupChoice = null; refresh { account.tune(group, choice, snapshot) } },
-                        modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) { Text(choice.label) }
-                }
-            }
-        }, confirmButton = {
-            if (television) Key("Cancel") { groupChoice = null }
-            else TextButton(onClick = { groupChoice = null }) { Text("Cancel") }
-        })
+        val eligible = group.eligible(snapshot)
+        val members = group.artists.filter { it.id in eligible }.map { it.name }
+        TuneInfluence(television, group.name, members, cancel = { groupChoice = null }) { choice ->
+            groupChoice = null
+            refresh { account.tune(group, choice, snapshot) }
+        }
     }
     undo?.let { statement ->
         val row = statement.first()
@@ -284,4 +273,61 @@ internal fun ColumnScope.Taste(account: DroppedNeedle.Session, seeds: List<Taste
                 else TextButton(onClick = { undo = null }) { Text("Cancel") }
             })
     }
+}
+
+@Composable
+private fun TuneInfluence(television: Boolean, name: String, members: List<String>? = null,
+                          cancel: () -> Unit, save: (Influence) -> Unit) {
+    if (television) {
+        AlertDialog(onDismissRequest = cancel, title = { Text(if (members == null) name else "Tune $name group") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(if (members == null) "Change this artist’s influence on your DroppedNeedle recommendations."
+                        else "Applies to ${members.size} artists on your DN account. Individual choices stay in place.")
+                    Influence.entries.forEach { choice -> Key(choice.label) { save(choice) } }
+                }
+            }, confirmButton = { Key("Cancel", click = cancel) })
+        return
+    }
+
+    val language = LocalLanguage.current.active
+    var draft by remember(name, members) { mutableStateOf<Influence?>(null) }
+    AlertDialog(onDismissRequest = cancel, containerColor = panel,
+        title = { Text(if (members == null) "Tune artist" else "Tune group", color = lettering) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
+                Text(name, color = lettering, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                if (members != null) {
+                    Text(if (members.size == 1) "1 artist" else "${members.size} artists", color = lime)
+                    Text(members.joinToString(", "), color = lettering)
+                    Text("Individual choices stay in place.", color = muted)
+                }
+                Text("This affects future Discover picks on your DroppedNeedle account.",
+                    Modifier.padding(top = 8.dp, bottom = 12.dp), color = muted)
+                HorizontalDivider()
+                Influence.entries.forEach { choice ->
+                    val active = choice == draft
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .selectable(active, role = Role.RadioButton) { draft = choice }
+                        .padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        RadioButton(active, onClick = null)
+                        Column(Modifier.weight(1f)) {
+                            Text(choice.label, color = if (active) lime else lettering, fontWeight = FontWeight.SemiBold)
+                            Text(when (choice) {
+                                Influence.More -> "Use this music more often to find picks."
+                                Influence.Less -> "Use this music less often to find picks."
+                                Influence.Phase -> "Ignore plays and imported listens for picks. Your history stays intact."
+                            }, color = muted, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            PrimaryButton(onClick = { draft?.let(save) }, enabled = draft != null && members?.isEmpty() != true) {
+                Text(language[InterfaceLabel.PinSave])
+            }
+        },
+        dismissButton = { TextButton(onClick = cancel) { Text(language[InterfaceLabel.Cancel]) } })
 }

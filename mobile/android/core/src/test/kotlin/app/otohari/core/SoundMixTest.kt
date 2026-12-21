@@ -9,6 +9,13 @@ class SoundMixTest {
         Track(id, id, artist, title, album)
     private val seed = song("s")
 
+    @Test fun addThreeSkipsAlreadyQueuedAndDuplicateMatchesBeforeCounting() {
+        val queue = listOf(song("1"), song("2"), song("3"))
+        val matches = queue + listOf(song("4"), song("4"), song("5"), song("6"), song("7"))
+        assertEquals(listOf("4", "5", "6"), unqueuedMixTracks(matches, queue, 3).map { it.id })
+        assertEquals(4, unqueuedMixTracks(matches, queue).size)
+    }
+
     @Test fun soundPatternsRespectOrderAndPriorPicks() = runBlocking {
         val rows = listOf(seed, song("1"), song("2", " band "), song("3", "B"), song("4", "B"), song("5", "C"), song("3"))
         suspend fun ids(mode: SoundPattern, queue: List<Track> = emptyList()) =
@@ -33,6 +40,29 @@ class SoundMixTest {
         }
         assertEquals(listOf("s", "3", "6", "9"), anchors)
         assertEquals(12, tracks.distinct().size)
+    }
+
+    @Test fun newDjModesSupportTwofersDeepCutsAndSlowDrift() = runBlocking {
+        val pool = listOf(
+            song("1", "A"), song("2", "A"), song("3", "A"),
+            song("4", "B"), song("5", "B"), song("6", "C")
+        )
+        val twofers = neighbours(SoundPattern.Twofer, seed, emptyList()) { pool }
+        assertEquals(listOf("1", "2", "4", "5", "6", "3"), twofers.map { it.id })
+
+        val deepPool = (1..15).map { song(it.toString()) }
+        val deep = neighbours(SoundPattern.DeepCuts, seed, emptyList()) { deepPool }
+        assertEquals((6..15).map { it.toString() }, deep.map { it.id })
+        val smallDeep = neighbours(SoundPattern.DeepCuts, seed, emptyList()) { listOf(song("1"), song("2"), song("3")) }
+        assertEquals(listOf("1", "2", "3"), smallDeep.map { it.id })
+
+        val driftAnchors = mutableListOf<String>()
+        val drifted = neighbours(SoundPattern.Drift, seed, emptyList()) { id ->
+            driftAnchors += id
+            (1..10).map { song(it.toString()) }
+        }
+        assertEquals(listOf("s", "1", "2", "3", "4", "5"), driftAnchors)
+        assertEquals(listOf("1", "2", "3", "4", "5", "6"), drifted.map { it.id })
     }
 
     @Test fun voteHistoryIsBoundedAndReversible() {

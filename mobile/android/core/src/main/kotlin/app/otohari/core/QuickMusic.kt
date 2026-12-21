@@ -21,7 +21,7 @@ class QuickSelection internal constructor(val tracks: List<Track>, val index: In
         val page = session.tracks(origin.favorites, source = origin.source, term = origin.term,
             shuffle = true, filter = origin.filter)
         if (page.tracks.isEmpty()) throw IOException()
-        val more = page.next?.let { origin.copy(cursor = it, recent = false, shuffle = true) }
+        val more = page.next?.let { origin.copy(cursor = it, recent = false, shuffle = true, extent = page.extent) }
         return QuickSelection(page.tracks, 0, more, null, false)
     }
 
@@ -414,6 +414,9 @@ sealed class QuickMusic(val title: String) {
                 pick.tracks.isNotEmpty() -> QuickRow(pin.title, subtitle, Songs(pin.title, pick.tracks, downloaded),
                     homePin = pin.takeIf { !downloaded && it.id.isNotBlank() && it.title.isNotBlank() })
                 downloaded || pick.mix != null -> null
+                pin.catalogOnly && !includeSamples -> null
+                pin.kind == Kind.CatalogAlbum -> QuickRow(pin.title, subtitle, sample = pin.catalogAlbum, homePin = pin)
+                pin.kind == Kind.CatalogArtist -> QuickRow(pin.title, subtitle, artistMenu(requireNotNull(pin.catalogArtist)), homePin = pin)
                 else -> collection(pin, subtitle)
             }
         }
@@ -530,7 +533,7 @@ sealed class QuickMusic(val title: String) {
             require(limit in 2..100)
             if (offset >= pins.size) return emptyList()
             val end = if (pins.size - offset > limit) offset + limit - 1 else pins.size
-            val items = collections(pins.subList(offset, end).map { Pick(it, Pins.title) })
+            val items = collections(pins.subList(offset, end).map { Pick(it, Pins.title) }, includeSamples = true)
             return if (end == pins.size) items else items + QuickRow("More", folder = PinWindow(end))
         }
 
@@ -574,7 +577,7 @@ sealed class QuickMusic(val title: String) {
                      limit: Int = 41, discover: DiscoverLayout = DiscoverLayout(),
                      filters: List<FilteredSection> = emptyList(), displays: Map<String, ShelfDisplay> = emptyMap(),
                      playing: Track? = null, libraryLayout: LibraryLayout? = null,
-                     includeSamples: Boolean = false): QuickRead {
+                     includeSamples: Boolean = false, language: AppLanguage = AppLanguage.en): QuickRead {
         var picks = emptyList<Pick>()
         var opened: Pin? = null
         var mix: DailyMix? = null
@@ -600,7 +603,7 @@ sealed class QuickMusic(val title: String) {
                 return mixRows(it)
             }
             val radio = source.detail?.takeIf { it.kind == Kind.Radio }?.let(::Station)
-            val next = source.continuation(page.next)
+            val next = source.continuation(page.next, page.page?.extent)
             val rows = page.page?.let { songs(it.tracks, next, radio) } ?: collections(page.picks)
             // Release and collection cursors still belong to Browse, never the track queue.
             if (next != null && page.page != null && radio == null)
@@ -632,7 +635,8 @@ sealed class QuickMusic(val title: String) {
                 // A layout with just chart or weekly shortcuts needs no Discover document.
                 var unavailable = false
                 val page = if (order.sections.none { it.preview == null }) BrowsePage() else try {
-                    BrowseSource(Destination.Discover).load(session, layout, includeDeck = DiscoverBlock.Deck in order.sections)
+                    BrowseSource(Destination.Discover).load(session, layout, includeDeck = DiscoverBlock.Deck in order.sections,
+                        includeLounge = DiscoverBlock.Lounge in order.sections)
                 } catch (e: CancellationException) { throw e }
                   catch (e: SessionExpired) { throw e }
                   catch (e: Exception) {
@@ -721,7 +725,7 @@ sealed class QuickMusic(val title: String) {
                 val matches = session.soundMatches(seed.id)
                 val tracks = matches.map { it.track }
                 matches.mapIndexed { index, match ->
-                    val detail = listOf(match.track.artist, match.closeness) + match.tags.take(2)
+                    val detail = listOf(match.track.artist, match.closeness(language)) + match.tags.take(2)
                     QuickRow(match.track.title.ifBlank { "Untitled song" }, detail.filter(String::isNotBlank).joinToString(" · "),
                         selection = QuickSelection(tracks, index, null, null, false), homePin = match.track.pin().takeIf { it.title.isNotBlank() }, offerExplore = true)
                 }

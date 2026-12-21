@@ -35,6 +35,7 @@ fun ColumnScope.HomeEditor(
     filterCreator: FilterCreator? = null,
     pinsOnly: Boolean = false,
     showRequests: Boolean = true,
+    language: AppLanguage = AppLanguage.en,
     close: (saved: Boolean) -> Unit
 ) {
     val initial = remember(model) { model.layout }
@@ -50,14 +51,14 @@ fun ColumnScope.HomeEditor(
         if (!reading) return@LaunchedEffect
         try {
             val raw = checkNotNull(readEarlier).invoke()
-            if (raw == null) message = "No earlier pins, mixes or smart playlists found for this account on this device."
+            if (raw == null) message = language[InterfaceLabel.HomeNoPins]
             else {
                 val allowSmart = model.canSaveSmart
                 review = withContext(Dispatchers.Default) { EarlierPins.review(raw, draft, allowSmart, downloads()) }
             }
         } catch (_: Exception) {
             coroutineContext.ensureActive()
-            message = "Couldn’t read earlier collections. Your Home is unchanged."
+            message = language[InterfaceLabel.HomePinError]
         }
         reading = false
     }
@@ -102,10 +103,10 @@ fun ColumnScope.HomeEditor(
     }
     @Composable fun options(id: String) {
         val display = styles[id]
-        if (!phone || id == ShelfDisplay.PINS) button(if (selected == id) "Close display" else display?.label ?: "Display · Standard") {
+        if (!phone || id == ShelfDisplay.PINS) button(if (selected == id) language[InterfaceLabel.BoardCloseDisplay] else display.summary(language)) {
             selected = if (selected == id) null else id
         }
-        if (selected == id) ShelfOptions(id, display, button) { value ->
+        if (selected == id) ShelfOptions(id, display, button, language, phone) { value ->
             styles = if (value == null) styles - id else styles + (id to value)
         }
     }
@@ -143,39 +144,56 @@ fun ColumnScope.HomeEditor(
     }
     fun LazyListScope.pinned() {
         if (!pinsOnly) item(key = "pinned") {
-            Text("Pinned", style = MaterialTheme.typography.titleMedium)
+            Text(language[InterfaceLabel.HomePinned], style = MaterialTheme.typography.titleMedium)
             options(ShelfDisplay.PINS)
             if (readEarlier != null && model.canPin && model.canSaveMixes) {
                 Column(Modifier.fillMaxWidth().bringIntoViewRequester(pinReview)) {
                     val found = review
                     if (found == null) {
                         // Keep the row in place while the local WebView opens.
-                        Text("Bring over pins, saved mixes and device smart playlists from the earlier app.")
-                        if (reading) button("Cancel lookup") { reading = false }
-                        else button("Review earlier pins") { message = null; reading = true }
+                        Text(language[InterfaceLabel.HomePinHint])
+                        if (reading) button(language[InterfaceLabel.HomeCancelLookup]) { reading = false }
+                        else button(language[InterfaceLabel.HomeReviewPins]) { message = null; reading = true }
                     } else {
-                        Text("New pins · " + found.pins.size + "   Saved mixes · " + found.mixes.size)
-                        Text("Device smart playlists · " + found.smart.size)
-                        if (found.skipped > 0) Text("Unavailable or unsupported items stay in the earlier app.")
-                        Text("Already here · " + found.existing + "   Skipped · " + found.skipped)
+                        Text(language[InterfaceLabel.HomeNewPins] + " · " + found.pins.size + "   " + language[InterfaceLabel.HomeMixes] + " · " + found.mixes.size)
+                        Text(language[InterfaceLabel.HomeDeviceLists] + " · " + found.smart.size)
+                        if (found.skipped > 0) Text(language[InterfaceLabel.HomeSkippedHint])
+                        Text(language[InterfaceLabel.HomeExisting] + " · " + found.existing + "   " + language[InterfaceLabel.HomeSkipped] + " · " + found.skipped)
                         Text((found.pins.map { it.title } + found.mixes.map { it.title } + found.smart.map { it.title }).distinct().take(5).joinToString(" · "))
-                        if (found.pins.isNotEmpty() || found.mixes.isNotEmpty() || found.smart.isNotEmpty()) button("Add to draft") {
+                        if (found.pins.isNotEmpty() || found.mixes.isNotEmpty() || found.smart.isNotEmpty()) button(language[InterfaceLabel.HomeAddDraft]) {
                             draft = found.addingTo(draft)
                             review = null
-                            message = "Added to draft. Save layout to keep these changes."
+                            message = language[InterfaceLabel.HomePinAdded]
                         }
-                        button("Dismiss review") { review = null }
+                        val choices = found.playlistPins
+                        if (choices.isNotEmpty() && found.pins.size + found.mixes.size + found.smart.size > 1) {
+                            var choosing by remember(found) { mutableStateOf(false) }
+                            Box {
+                                button(language[InterfaceLabel.HomeAddOne]) { choosing = true }
+                                DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
+                                    choices.forEach { pin ->
+                                        DropdownMenuItem(text = { Text(pin.title) }, onClick = {
+                                            choosing = false
+                                            draft = found.addingPlaylistsTo(draft, only = pin)
+                                            review = null
+                                            message = language[InterfaceLabel.HomePinAdded]
+                                        })
+                                    }
+                                }
+                            }
+                        }
+                        button(language[InterfaceLabel.HomeDismissReview]) { review = null }
                     }
                     message?.let { Text(it) }
                 }
             }
         }
-        if (pinsOnly && draft.pins.isEmpty()) item { Text("Save to remove all pins from Home.") }
+        if (pinsOnly && draft.pins.isEmpty()) item { Text(language[InterfaceLabel.PinRemoveAll]) }
         itemsIndexed(draft.pins, key = { _, pin -> "pin:" + pin.key }) { index, pin ->
-            val subtitle = listOf(pin.label, pin.detail).filter { it.isNotBlank() }.joinToString(" · ")
+            val subtitle = pin.caption(language, includeKind = true)
             if (phone) PhoneSectionRow(pin.title, index, draft.pins.size, false,
                 move = { draft = draft.move(pin, it) }, settings = null, remove = { draft = draft.toggle(pin) },
-                subtitle = subtitle)
+                subtitle = subtitle, language = language)
             else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = gap) {
                 Column(Modifier.weight(1f)) {
                     Text(pin.title, maxLines = 2, style = MaterialTheme.typography.titleMedium)
@@ -207,81 +225,80 @@ fun ColumnScope.HomeEditor(
                         pendingPin = null
                     }
                 }
-                if (index > 0) control("Up", -1)
-                if (index < draft.pins.lastIndex) control("Down", 1)
-                control("Unpin", 0)
+                if (index > 0) control(language[InterfaceLabel.PinUp], -1)
+                if (index < draft.pins.lastIndex) control(language[InterfaceLabel.PinDown], 1)
+                control(language[InterfaceLabel.UnpinShort], 0)
             }
         }
     }
     if (pinsOnly) {
         @Composable fun title() {
-            Text("Arrange pins", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.headlineSmall)
+            Text(language[InterfaceLabel.PinArrange], color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.headlineSmall)
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             if (!phone) {
                 title()
                 Spacer(Modifier.weight(1f))
                 val cancel = remember { FocusRequester() }
-                Box(Modifier.focusRequester(cancel)) { button("Cancel") { close(false) } }
+                Box(Modifier.focusRequester(cancel)) { button(language[InterfaceLabel.Cancel]) { close(false) } }
                 if (pendingPin != null && draft.pins.isEmpty()) LaunchedEffect(Unit) {
                     withFrameNanos { }
                     cancel.requestFocus()
                     pendingPin = null
                 }
                 Spacer(Modifier.width(10.dp))
-                if (!changed) button("Save", ::save)
+                if (!changed) button(language[InterfaceLabel.PinSave], ::save)
             } else {
-                TextButton(onClick = { close(false) }) { Text("Cancel") }
+                TextButton(onClick = { close(false) }) { Text(language[InterfaceLabel.Cancel]) }
                 Spacer(Modifier.weight(1f))
-                Button(enabled = !changed, onClick = ::save, colors = layoutSaveColors(), modifier = Modifier.heightIn(min = 48.dp)) { Text("Save") }
+                Button(enabled = !changed, onClick = ::save, colors = layoutSaveColors(), modifier = Modifier.heightIn(min = 48.dp)) { Text(language[InterfaceLabel.PinSave]) }
             }
         }
         if (phone) title()
-        if (changed) Text("Home has changed. Reopen the editor to continue.")
+        if (changed) Text(language[InterfaceLabel.PinDraftChanged])
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = scroll,
             contentPadding = PaddingValues(vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(if (phone) 0.dp else 14.dp)) { pinned() }
         return
     }
-    if (phone) PhoneLayoutActions(!changed, { close(false) }, ::save)
+    if (phone) PhoneLayoutActions(language, !changed, { close(false) }, ::save)
     else Row(verticalAlignment = Alignment.CenterVertically) {
-        button("Cancel") { close(false) }
+        button(language[InterfaceLabel.Cancel]) { close(false) }
         Spacer(Modifier.weight(1f))
-        Text("Edit Home", style = MaterialTheme.typography.titleMedium)
+        Text(language[InterfaceLabel.SavedEditHome], style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.weight(1f))
-        button("Save layout", ::save)
+        button(language[InterfaceLabel.HomeSaveLayout], ::save)
     }
-    if (changed) Text("Home has changed. Reopen the editor to continue.")
-    if (phone && failed) Text("Couldn’t save the layout. Try again.")
+    if (changed) Text(language[InterfaceLabel.PinDraftChanged])
+    if (phone && failed) Text(language[InterfaceLabel.PinSaveError])
     LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = scroll, verticalArrangement = Arrangement.spacedBy(if (phone) 0.dp else 14.dp),
         contentPadding = PaddingValues(vertical = if (phone) 0.dp else 12.dp)) {
         if (phone) {
-            item(key = "home-header") { PhoneLayoutTitle("Home layout") }
+            item(key = "home-header") { PhoneLayoutTitle(language[InterfaceLabel.BoardHome], language) }
             val available = if (model.filtersAvailable) filters else emptyList()
             val changeFilters: (List<FilteredSection>) -> Unit = { if (model.filtersAvailable) filters = it }
             stickyHeader(key = "current-heading") {
                 Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background),
                     verticalAlignment = Alignment.CenterVertically) {
-                    PhoneLayoutHeading("On this screen")
-                    Spacer(Modifier.weight(1f))
+                    PhoneLayoutHeading(language[InterfaceLabel.BoardCurrent], Modifier.weight(1f))
                     if (scroll.firstVisibleItemIndex > 0) TextButton(onClick = {
                         scope.launch { scroll.animateScrollToItem(0) }
-                    }) { Text("Back to top") }
+                    }) { Text(language[InterfaceLabel.BoardTop]) }
                 }
             }
-            phoneHomeRows(draft, available, selected, { selected = it }, { draft = it }, changeFilters, button, showRequests) { options(it) }
+            phoneHomeRows(draft, available, selected, { selected = it }, { draft = it }, changeFilters, button, showRequests, language) { options(it) }
             item(key = "section-picker") {
                 Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(if (showPins) "Pins & layouts" else "Add sections", Modifier.weight(1f),
+                    Text(if (showPins) language[InterfaceLabel.BoardPins] else language[InterfaceLabel.BoardAdd], Modifier.weight(1f),
                         style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
                     Button(onClick = { selected = null; query = ""; showPins = !showPins },
                         colors = ButtonDefaults.buttonColors(MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.onSurface),
                         modifier = Modifier.widthIn(max = 172.dp).heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)) {
-                        Text(if (showPins) "Add sections" else "Pins & layouts")
+                        Text(if (showPins) language[InterfaceLabel.BoardAdd] else language[InterfaceLabel.BoardPins])
                     }
                 }
-                if (!showPins) HomePanelPicker(panel, model.filtersAvailable, ::choose)
+                if (!showPins) HomePanelPicker(panel, model.filtersAvailable, language, ::choose)
             }
             if (showPins) {
                 sharing()
@@ -290,17 +307,17 @@ fun ColumnScope.HomeEditor(
                 if (panel == HomePanel.Filters && model.filtersAvailable) item {
                     filterCreator?.invoke(filters, true, changeFilters)
                 }
-                phoneHomeChoices(panel, draft, available, query, { query = it }, { draft = it }, changeFilters, showRequests)
+                phoneHomeChoices(panel, draft, available, query, { query = it }, { draft = it }, changeFilters, showRequests, language)
             }
             return@LazyColumn
         }
         sharing()
         item(key = "categories") {
-            Text("Choose sections", style = MaterialTheme.typography.titleMedium)
+            Text(language[InterfaceLabel.BoardChoose], style = MaterialTheme.typography.titleMedium)
             FlowRow(horizontalArrangement = gap) {
                 for (group in ShelfCategory.entries) {
                     val count = group.shelves.count { it in draft.shelves }
-                    button(if (category == group) "Close " + group.title else group.title + " · " + count + "/" + group.shelves.size) {
+                    button(if (category == group) language[InterfaceLabel.BoardClose].replace("{title}", group.label(language)) else group.label(language) + " · " + count + "/" + group.shelves.size) {
                         category = group.takeUnless { it == category }
                     }
                 }
@@ -308,29 +325,30 @@ fun ColumnScope.HomeEditor(
         }
         category?.let { group ->
             if (group == ShelfCategory.Recommendations) item {
-                Text("Only charts returned by your server appear on Home. Adding one here moves it out of Discover highlights.")
+                Text(language[InterfaceLabel.BoardHomeCharts])
             }
             items(group.shelves, key = { "choice:" + it.key }) { shelf ->
                 val included = shelf in draft.shelves
-                button((if (included) "Remove " else "Add ") + shelf.title) {
+                button(language[if (included) InterfaceLabel.HomeRemoveSection else InterfaceLabel.HomeAddSection]
+                    .replace("{title}", shelf.label(language))) {
                     draft = draft.toggle(shelf)
                     if (selected == shelf.key) selected = null
                 }
             }
         }
         pinned()
-        if (failed) item { Text("Couldn’t save the layout. Try again.") }
+        if (failed) item { Text(language[InterfaceLabel.PinSaveError]) }
         if (model.filtersAvailable) {
-            filterPositions(filters, true, draft.shelves.map(draft::title), button) { filters = it }
+            filterPositions(filters, true, draft.shelves.map { draft.title(it, language) }, button, language) { filters = it }
         }
-        item { Text("Home sections", style = MaterialTheme.typography.titleMedium) }
+        item { Text(language[InterfaceLabel.BoardHomeSections], style = MaterialTheme.typography.titleMedium) }
         itemsIndexed(draft.shelves, key = { _, shelf -> shelf.key }) { index, shelf ->
             HorizontalDivider()
-            Text(draft.title(shelf), Modifier.padding(top = 10.dp), color = MaterialTheme.colorScheme.primary)
+            Text(draft.title(shelf, language), Modifier.padding(top = 10.dp), color = MaterialTheme.colorScheme.primary)
             FlowRow(horizontalArrangement = gap) {
-                RenameHomeShelf(draft, shelf, button) { draft = it }
-                if (index > 0) button("Up") { draft = draft.move(shelf, -1) }
-                if (index < draft.shelves.lastIndex) button("Down") { draft = draft.move(shelf, 1) }
+                RenameHomeShelf(draft, shelf, button, language) { draft = it }
+                if (index > 0) button(language[InterfaceLabel.PinUp]) { draft = draft.move(shelf, -1) }
+                if (index < draft.shelves.lastIndex) button(language[InterfaceLabel.PinDown]) { draft = draft.move(shelf, 1) }
                 button("Remove") { draft = draft.toggle(shelf) }
             }
             if (shelf.shortcut == null) options(shelf.key)
@@ -342,67 +360,104 @@ fun ColumnScope.HomeEditor(
             }
             if (draft.recent) options(ShelfDisplay.RECENT)
         }
-        item { button("Save layout", ::save) }
+        item { button(language[InterfaceLabel.HomeSaveLayout], ::save) }
     }
 }
 
 @Composable
-internal fun RenameHomeShelf(draft: HomeLayout, shelf: HomeShelf, button: Control, edit: (HomeLayout) -> Unit) {
+internal fun RenameHomeShelf(draft: HomeLayout, shelf: HomeShelf, button: Control, language: AppLanguage, edit: (HomeLayout) -> Unit) {
     var editingTitle by remember { mutableStateOf(false) }
     var title by remember { mutableStateOf("") }
-    button("Rename") {
+    button(language[InterfaceLabel.HomeRename]) {
         title = draft.titles[shelf].orEmpty()
         editingTitle = true
     }
     if (editingTitle) AlertDialog(onDismissRequest = { editingTitle = false },
-        title = { Text("Home heading") },
+        title = { Text(language[InterfaceLabel.HomeHeading]) },
         text = { OutlinedTextField(title, { if (it.length <= 64) title = it }, singleLine = true,
-            label = { Text(shelf.title) }, supportingText = { Text("Leave blank to use the default heading.") }) },
-        confirmButton = { button("Apply") { edit(draft.renamed(shelf, title)); editingTitle = false } },
-        dismissButton = { button("Cancel") { editingTitle = false } })
+            label = { Text(shelf.label(language)) }, supportingText = { Text(language[InterfaceLabel.HomeHeadingHint]) }) },
+        confirmButton = { button(language[InterfaceLabel.HomeApply]) { edit(draft.renamed(shelf, title)); editingTitle = false } },
+        dismissButton = { button(language[InterfaceLabel.Cancel]) { editingTitle = false } })
 }
 
 @Composable
-internal fun ShelfOptions(id: String, display: ShelfDisplay?, button: Control, change: (ShelfDisplay?) -> Unit) {
-    val current = display ?: ShelfDisplay.suggested(id)
+internal fun ShelfOptions(id: String, display: ShelfDisplay?, button: Control, language: AppLanguage,
+                          phone: Boolean, previewByDefault: Boolean = true, change: (ShelfDisplay?) -> Unit) {
+    val current = display ?: ShelfDisplay.suggested(id).copy(preview = previewByDefault)
+    fun grid(value: Boolean) = language[if (value) InterfaceLabel.BoardGrid else InterfaceLabel.BoardList]
+    val period = ShelfDisplay.supportsPeriod(id)
+    if (phone) {
+        Column(Modifier.fillMaxWidth()) {
+            PageToggle(language[InterfaceLabel.BoardPreview], current.preview) { change(current.copy(preview = it)) }
+            if (period) PageChoice(language[InterfaceLabel.ExplorePeriod], current.period.label(language),
+                ChartPeriod.entries, { it.label(language) }) { change(current.copy(period = it)) }
+            if (current.preview) {
+                PageChoice(language[InterfaceLabel.BoardDisplay], grid(current.grid), listOf(false, true), ::grid) {
+                    change(current.copy(grid = it))
+                }
+                val counts = (1..6).toList()
+                PageChoice(language[InterfaceLabel.BoardWidth], current.width.toString(), counts, Int::toString) {
+                    change(current.resize(it))
+                }
+                PageChoice(language[InterfaceLabel.BoardRows], current.rows.toString(), counts, Int::toString) {
+                    change(current.copy(rows = it))
+                }
+                PageChoice(language[InterfaceLabel.BoardDensity], current.density.text(language),
+                    ShelfDisplay.Density.entries, { it.text(language) }) { change(current.copy(density = it)) }
+            }
+            if (display != null) TextButton({ change(null) }) { Text(language[InterfaceLabel.BoardResetDisplay]) }
+        }
+        return
+    }
     val gap = Arrangement.spacedBy(6.dp)
     Column(verticalArrangement = gap) {
         FlowRow(horizontalArrangement = gap) {
-            button(if (current.preview) "Hide preview" else "Show preview") { change(current.copy(preview = !current.preview)) }
-            if (display != null) button("Use standard") { change(null) }
+            button(language[if (current.preview) InterfaceLabel.BoardHide else InterfaceLabel.BoardPreview]) {
+                change(current.copy(preview = !current.preview))
+            }
+            if (display != null) button(language[InterfaceLabel.BoardResetDisplay]) { change(null) }
         }
-        if (ShelfDisplay.supportsPeriod(id)) {
-            Text("Chart period")
+        if (period) {
+            Text(language[InterfaceLabel.ExplorePeriod])
             FlowRow(horizontalArrangement = gap) {
-                for (period in ChartPeriod.entries) {
-                    button((if (period == current.period) "✓ " else "") + period.title) { change(current.copy(period = period)) }
+                for (value in ChartPeriod.entries) {
+                    button((if (value == current.period) "✓ " else "") + value.label(language)) { change(current.copy(period = value)) }
                 }
             }
         }
         if (current.preview) {
             FlowRow(horizontalArrangement = gap) {
-                for (grid in listOf(false, true)) {
-                    val mark = if (display?.grid == grid) "✓ " else ""
-                    button(mark + if (grid) "Grid" else "List") { change(current.copy(grid = grid)) }
+                for (value in listOf(false, true)) {
+                    button((if (current.grid == value) "✓ " else "") + grid(value)) { change(current.copy(grid = value)) }
                 }
             }
-            if (display == null) Text("Choose a layout to customize this section.")
-            else {
-                for (columns in listOf(true, false)) {
-                    Text(if (columns) "Columns" else "Preview rows")
-                    FlowRow(horizontalArrangement = gap) {
-                        val selected = if (columns) current.width else current.rows
-                        for (n in 1..6) button((if (n == selected) "✓ " else "") + n) {
-                            change(if (columns) current.resize(n) else current.copy(rows = n))
-                        }
+            for (columns in listOf(true, false)) {
+                Text(language[if (columns) InterfaceLabel.BoardWidth else InterfaceLabel.BoardRows])
+                FlowRow(horizontalArrangement = gap) {
+                    val selected = if (columns) current.width else current.rows
+                    for (n in 1..6) button((if (n == selected) "✓ " else "") + n) {
+                        change(if (columns) current.resize(n) else current.copy(rows = n))
                     }
                 }
-                Text("Row density")
-                FlowRow(horizontalArrangement = gap) {
-                    for (value in ShelfDisplay.Density.entries)
-                        button((if (value == current.density) "✓ " else "") + value.name) { change(current.copy(density = value)) }
-                }
+            }
+            Text(language[InterfaceLabel.BoardDensity])
+            FlowRow(horizontalArrangement = gap) {
+                for (value in ShelfDisplay.Density.entries)
+                    button((if (value == current.density) "✓ " else "") + value.text(language)) { change(current.copy(density = value)) }
             }
         }
     }
+}
+
+private fun ShelfDisplay.Density.text(language: AppLanguage) = language[when (this) {
+    ShelfDisplay.Density.Compact -> InterfaceLabel.BoardDense
+    ShelfDisplay.Density.Normal -> InterfaceLabel.BoardNormal
+    ShelfDisplay.Density.Spacious -> InterfaceLabel.BoardRoomy
+}]
+
+internal fun ShelfDisplay?.summary(language: AppLanguage): String {
+    if (this == null) return language[InterfaceLabel.BoardStandard]
+    if (!preview) return language[InterfaceLabel.BoardHeading]
+    return language[if (grid) InterfaceLabel.BoardGrid else InterfaceLabel.BoardList] +
+        " · $width × $rows · " + density.text(language)
 }

@@ -98,18 +98,17 @@ internal fun rememberAlbumDetails(session: DroppedNeedle.Session, source: Browse
 internal fun PhoneAlbumHeader(session: DroppedNeedle.Session, pin: Pin, state: AlbumDetails, stars: MutableState<Boolean>,
                              tracks: List<Track>, count: Int, loadedOnly: Boolean, descending: Boolean, reverse: () -> Unit,
                              savedCount: Int?, availability: PlaylistAvailability, filter: (PlaylistAvailability) -> Unit,
-                             shuffleLabel: String, back: () -> Unit, settings: () -> Unit,
+                             shuffleControl: ShuffleControl, back: () -> Unit, settings: () -> Unit,
                              download: (() -> Unit)?, versions: () -> Unit, open: (Pin) -> Unit,
                              play: () -> Unit, shuffle: () -> Unit, more: () -> Unit,
                              artwork: AlbumTurn.Artwork? = null) {
     val profile = state.profile
     val name = profile?.artist?.title ?: pin.detail.ifBlank { tracks.firstNotNullOfOrNull { it.albumArtistName }.orEmpty() }
     val artist = profile?.artist ?: tracks.firstNotNullOfOrNull { if (it.artist == name) TrackLink.Artist.target(it) else null }
-    val stats = remember(profile, pin.year, tracks) {
+    val language = LocalLanguage.current.active
+    val stats = remember(profile, pin.year, tracks, language, loadedOnly) {
         val year = profile?.stats?.substringBefore(" · ")?.toIntOrNull() ?: pin.year ?: tracks.firstNotNullOfOrNull { it.year }
-        val formats = tracks.map { it.format?.trim()?.uppercase() }.toSet()
-        val lossless = setOf("FLAC", "ALAC", "WAV", "PCM", "AIFF", "APE", "WAVPACK-LOSSLESS")
-        val quality = if (formats.isNotEmpty() && formats.all { it != null && it in lossless }) "Lossless" else formats.singleOrNull()
+        val quality = albumQuality(tracks, language, loadedOnly, profile?.trackCount)
         listOfNotNull(year?.toString(), quality?.takeIf { it.isNotBlank() }).joinToString(" · ")
     }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -135,19 +134,14 @@ internal fun PhoneAlbumHeader(session: DroppedNeedle.Session, pin: Pin, state: A
         FlowRow(Modifier.fillMaxWidth().padding(vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            AlbumIcon("More", R.drawable.oh_ellipsis_vertical, click = more)
+            AlbumIcon(LocalLanguage.current.active[InterfaceLabel.MorePick], R.drawable.oh_ellipsis_vertical, click = more)
             if (count > 0) {
-                val shuffleIcon = when (shuffleLabel) {
-                    "Cancel shuffle" -> R.drawable.oh_x
-                    "Retry shuffle" -> R.drawable.oh_refresh_cw
-                    else -> R.drawable.oh_shuffle
-                }
-                AlbumIcon(shuffleLabel, shuffleIcon, click = shuffle)
+                AlbumIcon(LocalLanguage.current.active[shuffleControl.label], shuffleControl.icon, click = shuffle)
                 PrimaryButton(onClick = play, modifier = Modifier.heightIn(min = 48.dp).widthIn(min = 128.dp),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
                     Icon(painterResource(R.drawable.oh_play), null, Modifier.size(20.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Play", fontWeight = FontWeight.Bold)
+                    Text(LocalLanguage.current.active[InterfaceLabel.Play], fontWeight = FontWeight.Bold)
                 }
             }
             if (download != null) AlbumIcon("Save album offline", R.drawable.oh_download, click = download)
@@ -247,7 +241,7 @@ internal fun AlbumIcon(label: String, @DrawableRes image: Int, raised: Boolean =
 
 @Composable
 internal fun AlbumHeader(session: DroppedNeedle.Session, pin: Pin, state: AlbumDetails, stars: MutableState<Boolean>,
-                         television: Boolean, versions: () -> Unit, transfers: (String) -> Unit, open: (Pin) -> Unit) {
+                         tracks: List<Track>, paged: Boolean, television: Boolean, versions: () -> Unit, transfers: (String) -> Unit, open: (Pin) -> Unit) {
     Row(Modifier.padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         Cover(session, pin.id, Modifier.size(if (television) 124.dp else 104.dp), group = pin.seed?.album)
         Column(Modifier.weight(1f)) {
@@ -255,6 +249,10 @@ internal fun AlbumHeader(session: DroppedNeedle.Session, pin: Pin, state: AlbumD
             if (artist != null) Key(artist.title) { open(artist) }
             else if (pin.detail.isNotEmpty()) Text(pin.detail)
             state.profile?.stats?.takeIf { it.isNotBlank() }?.let { Text(it, color = muted) }
+            val language = LocalLanguage.current.active
+            remember(tracks, paged, language, state.profile?.trackCount) {
+                albumQuality(tracks, language, paged, state.profile?.trackCount)
+            }?.let { Text(it, color = muted) }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 (state.profile?.radio ?: pin.libraryRadio)?.let { radio -> Key("Album radio") { open(radio) } }
                 Key("Copies & editions", click = versions)

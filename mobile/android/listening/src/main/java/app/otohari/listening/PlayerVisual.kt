@@ -26,20 +26,18 @@ import app.otohari.playback.LibraryPlayer
 import kotlinx.coroutines.delay
 
 @Composable
-internal fun VisualChoices(player: LibraryPlayer, compact: Boolean = false, phoneMenu: Boolean = false, open: (() -> Unit)? = null) {
+internal fun VisualChoices(player: LibraryPlayer, phoneMenu: Boolean = false,
+                           fullVisual: ((Visualizer) -> Unit)? = null, open: (() -> Unit)? = null) {
+    val language = LocalLanguage.current.active
     val mode by player.preferences.visualizer.collectAsState()
     val spinCD by player.preferences.spinCD.collectAsState()
     val speed by player.preferences.recordSpeed.collectAsState()
     var speeds by remember { mutableStateOf(false) }
     var selecting by remember { mutableStateOf(false) }
-    val deck = LocalDeckKey.current
-    if (deck != null) TransportKey("Playback visualizer", Transport.Visuals, active = mode != Visualizer.None,
-        glyph = deck.tile?.iconSize) { selecting = true }
-    else if (LocalPhoneGridButton.current != null) TransportKey("Visuals", Transport.Visuals, active = mode != Visualizer.None) { selecting = true }
-    else if (compact) PlaybackIcon("Visuals", R.drawable.oh_audio_lines, active = mode != Visualizer.None) { selecting = true }
-    else MenuAction(!phoneMenu, R.drawable.oh_chart_no_axes_combined, if (open == null) "Visuals" else "Playback visualizer", mode != Visualizer.None) { selecting = true }
+    MenuAction(!phoneMenu, R.drawable.oh_chart_no_axes_combined,
+        if (open == null) "Visuals" else language[InterfaceLabel.PlaybackVisual], fullVisual == null && mode != Visualizer.None) { selecting = true }
     if (speeds) AlertDialog(
-        onDismissRequest = { speeds = false }, title = { Text("Record speed") },
+        onDismissRequest = { speeds = false }, title = { Text(language[InterfaceLabel.VisualSpeed]) },
         text = {
             val scroll = androidx.compose.foundation.lazy.rememberLazyListState(
                 initialFirstVisibleItemIndex = (RecordSpeed.choices.indexOf(speed) - 2).coerceAtLeast(0))
@@ -55,33 +53,73 @@ internal fun VisualChoices(player: LibraryPlayer, compact: Boolean = false, phon
                 }
             }
         },
-        confirmButton = { Key("Back") { speeds = false } }
+        confirmButton = { Key(language[InterfaceLabel.Back]) { speeds = false } }
     ) else if (selecting) AlertDialog(
         onDismissRequest = { selecting = false },
-        title = { Text("Playback visualizer") },
+        title = { Text(language[InterfaceLabel.PlaybackVisual]) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (mode.turntable) Key("Record speed · " + speed.title) { speeds = true }
-                if (mode != Visualizer.None) Text("Overrides the artwork in your player layout.", color = muted)
-                if (mode.disc) Key(if (spinCD) "Spin CD · On" else "Spin CD · Off", spinCD) {
+                if (fullVisual == null && mode.turntable) Key(language[InterfaceLabel.VisualSpeed] + " · " + speed.title) { speeds = true }
+                if (fullVisual != null) Text(language[InterfaceLabel.VisualFull], color = muted)
+                else if (mode != Visualizer.None) Text(language[InterfaceLabel.VisualReplace], color = muted)
+                if (fullVisual == null && mode.disc) Key((if (spinCD) "✓  " else "") + language[InterfaceLabel.VisualSpin], spinCD) {
                     player.preferences.setSpinCD(!spinCD)
                 }
-                Visualizer.entries.forEach { style ->
-                    Key((if (mode == style) "✓  " else "") + style.title, mode == style) {
-                        player.preferences.setVisualizer(style)
+                val choices = Visualizer.entries.filter { it.audioReactive }
+                val styles = if (fullVisual != null) choices else listOf(Visualizer.None) + choices +
+                    Visualizer.entries.filter { !it.audioReactive && it != Visualizer.None }
+                styles.forEach { style ->
+                    if (style == choices.first()) Text(language[InterfaceLabel.VisualLive], color = muted)
+                    if (style == Visualizer.Walnut) Text(language[InterfaceLabel.VisualDecks], color = muted)
+                    val selected = fullVisual == null && mode == style
+                    Key((if (selected) "✓  " else "") + style.label(language), selected) {
+                        if (fullVisual != null) {
+                            player.preferences.rememberSignal(style)
+                            fullVisual(style)
+                        } else player.preferences.setVisualizer(style)
                         selecting = false
                         open?.invoke()
                     }
                 }
             }
         },
-        confirmButton = { Key("Close") { selecting = false } }
+        confirmButton = { Key(language[InterfaceLabel.Close]) { selecting = false } }
     )
+}
+
+@Composable
+internal fun FullVisual(account: DroppedNeedle.Session, library: LibraryPlayer, track: Track,
+                        mode: Visualizer, playing: Boolean, active: Boolean, television: Boolean,
+                        change: (Visualizer) -> Unit, close: () -> Unit) {
+    androidx.activity.compose.BackHandler(onBack = close)
+    val language = LocalLanguage.current.active
+    Column(Modifier.fillMaxSize().safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(Modifier.weight(1f, fill = false), contentAlignment = Alignment.Center) {
+                PlayerVisual(account, library, track, mode, Modifier.aspectRatio(1f), active)
+            }
+            Text(track.title, Modifier.padding(top = 12.dp), color = lettering, maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, fontSize = 20.sp,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+            Text(track.artist, color = muted, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        }
+        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            EntryKey(language[InterfaceLabel.Close], television, click = close)
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                LabeledKey(mode.label(language) + "  ›", language[InterfaceLabel.VisualNext] + " · " + mode.label(language), false) { change(mode.nextSignal) }
+            }
+            TransportKey(if (playing) language[InterfaceLabel.Pause] else language[InterfaceLabel.Play],
+                if (playing) Transport.Pause else Transport.Play, click = library::toggle)
+        }
+    }
 }
 
 @Composable
 internal fun PlayerVisual(account: DroppedNeedle.Session, player: LibraryPlayer, track: Track, selected: Visualizer,
                           modifier: Modifier, active: Boolean, interactive: Boolean = true, artwork: PlayerTile? = null) {
+    val language = LocalLanguage.current.active
     val layout = if (selected == Visualizer.None) artwork?.artwork else null
     val mode = layout?.mode(artwork?.playerFinish) ?: selected
     if (mode == Visualizer.None || !active) {
@@ -129,10 +167,10 @@ internal fun PlayerVisual(account: DroppedNeedle.Session, player: LibraryPlayer,
         }
     }
     Box(modifier.clip(RoundedCornerShape(16.dp)).background(Color(0xff070b15))
-        .semantics { contentDescription = mode.title }, contentAlignment = Alignment.Center) {
+        .semantics { contentDescription = mode.label(language) }, contentAlignment = Alignment.Center) {
         if (paused || unavailable) {
             Cover(account, track, Modifier.fillMaxSize(), player.downloads)
-            if (unavailable) Text("Audio levels unavailable", Modifier.align(Alignment.BottomCenter)
+            if (unavailable) Text(language[InterfaceLabel.VisualMissing], Modifier.align(Alignment.BottomCenter)
                 .background(Color.Black.copy(alpha = .8f)).padding(8.dp), color = Color.White, fontSize = 13.sp)
         } else {
             Canvas(Modifier.fillMaxSize()) {
@@ -166,7 +204,7 @@ internal fun PlayerVisual(account: DroppedNeedle.Session, player: LibraryPlayer,
                 Text("L", Modifier.align(Alignment.TopStart).fillMaxHeight(.79f).wrapContentHeight().padding(start = 12.dp), color = Color.White)
                 Text("R", Modifier.align(Alignment.BottomStart).fillMaxHeight(.79f).wrapContentHeight().padding(start = 12.dp), color = Color.White)
             }
-            Text(mode.title, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp), color = Color(0xffd2daed), fontSize = 13.sp)
+            Text(mode.label(language), Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp), color = Color(0xffd2daed), fontSize = 13.sp)
         }
     }
 }

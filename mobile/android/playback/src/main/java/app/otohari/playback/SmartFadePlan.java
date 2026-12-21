@@ -20,6 +20,7 @@ final class SmartFadePlan {
     static final class Edge {
         final long duration;
         final int silenceMs, softMs;
+        final boolean silentWindow;
         final double body, gain;
         private final float[] rms, peaks;
 
@@ -28,7 +29,8 @@ final class SmartFadePlan {
             this.rms = rms;
             this.peaks = peaks;
             this.gain = scale(gain);
-            if (trackGainDb != null && Double.isFinite(trackGainDb)) {
+            boolean tagged = trackGainDb != null && Double.isFinite(trackGainDb);
+            if (tagged) {
                 double estimate = Math.pow(10, (-18 - trackGainDb) / 20) * this.gain;
                 body = Math.max(.005, Math.min(.5, estimate));
             } else {
@@ -36,11 +38,25 @@ final class SmartFadePlan {
                 for (float value : rms) if (Float.isFinite(value)) loudest = Math.max(loudest, value);
                 body = loudest * this.gain;
             }
-            // Only dead air can be skipped. Require two consecutive bins for music.
-            int silent = run(0, Math.min(.0018, body * .01));
+            // A lossy codec may leave tiny residuals. Reserve a splice bin
+            // only when even the peaks stay within the same silence cutoff.
+            double cutoff = Math.min(.0018, body * .01);
+            int silent = run(0, cutoff);
+            // Untagged dither can become its own loudness reference. Require
+            // every bin to be within two 16-bit steps before and after gain.
+            double floor = (2.0 / 32768) * Math.min(1, this.gain);
+            boolean dither = !tagged && run(0, floor) == rms.length && quietPeaks(floor);
+            silentWindow = rms.length >= 4 && rms.length == peaks.length
+                && (dither || (silent == rms.length && quietPeaks(cutoff)));
+            if (silentWindow) silent = rms.length - 1;
             silenceMs = (int) Math.min(silent, Math.max(0, duration - 1) / (4 * BIN_MS)) * BIN_MS;
             // Allow for ReplayGain rounded to a tenth of a dB at the 20% boundary.
             softMs = sustained(Math.min(.126, Math.max(.0056, body * .201)));
+        }
+
+        private boolean quietPeaks(double cutoff) {
+            for (float peak : peaks) if (!(peak >= 0 && peak * gain <= cutoff)) return false;
+            return true;
         }
 
         private int run(int start, double limit) {
@@ -68,10 +84,63 @@ final class SmartFadePlan {
         }
     }
 
+    // Match the 1.8 pulse fallback only on two full-level edges. The tail
+    // is stored backwards. Detect rises in playback order on both edges.
+    private static final class Pulses {
+        final int[] hits;
+        int count;
+        final boolean tail;
+        final double period;
+
+        Pulses(float[] bins, boolean tail) {
+            this.tail = tail;
+            hits = new int[bins.length];
+            for (int i = 1; i < bins.length; i++) {
+                int index = tail ? bins.length - 1 - i : i;
+                double value = bins[index], prior = bins[index + (tail ? 1 : -1)];
+                if (value >= .09 && value - prior >= .035 && value >= 1.45 * prior &&
+                        (count == 0 || i - hits[count - 1] >= 3)) hits[count++] = i;
+            }
+            period = count < 5 ? 0 : (double) (hits[count - 1] - hits[0]) / (count - 1);
+        }
+
+        int offset(int index) {
+            return tail ? hits.length - hits[count - 1 - index] : hits[index];
+        }
+
+        boolean regular() {
+            if (period < 3 || period > 10 || offset(0) > period + 1) return false;
+            for (int i = 1; i < count; i++)
+                if (Math.abs(hits[i] - hits[i - 1] - period) > 1) return false;
+            return true;
+        }
+    }
+
+    private static int rhythmicOverlap(Edge tail, Edge head, int limit) {
+        if (limit < 400) return 0;
+        Pulses a = new Pulses(tail.rms, true), b = new Pulses(head.rms, false);
+        if (!a.regular() || !b.regular() || Math.abs(a.period - b.period) > .06 * Math.min(a.period, b.period)) return 0;
+        // Shorten by whole pulses. Do not clip to the cap or stretch audio.
+        for (int count = 4; count >= 2; count--) {
+            int bins = a.offset(count - 1) + b.offset(0);
+            if (bins < 4 || bins * BIN_MS > limit) continue;
+            boolean aligned = true;
+            for (int i = 1; i < count; i++)
+                if (a.offset(count - 1 - i) + b.offset(i) != bins) aligned = false;
+            if (aligned) return bins * BIN_MS;
+        }
+        return 0;
+    }
+
     final Edge tail, head;
     final int overlapMs, headStartMs;
     final long tailEndMs;
     private final int fadeOutMs, fadeInMs;
+
+    // A delayed tick is still safe inside measured trailing silence.
+    boolean canStart(long elapsed, long tolerance) {
+        return overlapMs > 0 && elapsed >= 0 && elapsed <= tolerance && elapsed < overlapMs + tail.silenceMs;
+    }
 
     SmartFadePlan(Edge tail, Edge head, int limitMs) {
         this.tail = tail;
@@ -80,9 +149,12 @@ final class SmartFadePlan {
         tailEndMs = tail.duration - tail.silenceMs;
         long window = Math.min(Math.min(tail.duration, head.duration) / 2,
                 Math.min(tail.available(), head.available()));
-        int max = (int) Math.max(0, Math.min(limitMs, window));
+        int max = tail.silentWindow && head.silentWindow ? 0 : (int) Math.max(0, Math.min(limitMs, window));
         int overlap, out, in;
-        if (tail.softMs > 0 && head.softMs > 0) {
+        if (tail.softMs == 0 && head.softMs == 0 && tail.silenceMs == 0 && head.silenceMs == 0) {
+            overlap = rhythmicOverlap(tail, head, max);
+            out = in = overlap;
+        } else if (tail.softMs > 0 && head.softMs > 0) {
             overlap = Math.min(max, tail.softMs + head.softMs);
             out = Math.min(1500, Math.max(300, tail.softMs / 2));
             in = Math.min(overlap / 4, Math.min(150, Math.max(60, head.softMs / 4)));

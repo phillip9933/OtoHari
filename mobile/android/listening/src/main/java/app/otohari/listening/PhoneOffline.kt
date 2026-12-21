@@ -6,6 +6,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import app.otohari.core.FeedbackField
+import app.otohari.core.InterfaceLabel
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -19,9 +20,9 @@ import app.otohari.core.SavedTrack
 internal fun LibraryOfflineFilter(saved: Boolean, change: (Boolean) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
-        AlbumIcon("Library filters", R.drawable.oh_filter, raised = false, active = saved) { open = true }
+        AlbumIcon(LocalLanguage.current.active[InterfaceLabel.SavedLibraryFilters], R.drawable.oh_filter, raised = false, active = saved) { open = true }
         ListeningMenu(open, { open = false }) {
-            DropdownMenuItem(text = { Text("Show offline music") },
+            DropdownMenuItem(text = { Text(LocalLanguage.current.active[InterfaceLabel.SavedShowOffline]) },
                 trailingIcon = { ListeningSwitch(checked = saved, onCheckedChange = null) },
                 onClick = { open = false; change(!saved) })
         }
@@ -32,11 +33,11 @@ internal fun LibraryOfflineFilter(saved: Boolean, change: (Boolean) -> Unit) {
 internal fun OfflineLibraryNotice(clear: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Offline music only", Modifier.weight(1f), color = muted)
+        Text(LocalLanguage.current.active[InterfaceLabel.SavedOfflineOnly], Modifier.weight(1f), color = muted)
         TextButton(onClick = clear) {
             Icon(painterResource(R.drawable.oh_x), null, Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
-            Text("Show all music")
+            Text(LocalLanguage.current.active[InterfaceLabel.SavedShowAll])
         }
     }
 }

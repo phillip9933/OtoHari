@@ -27,7 +27,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.otohari.core.*
 import app.otohari.home.HomeModel
-import app.otohari.home.PinButton
 
 // A new dialog window can start in touch mode even when a remote opened it.
 @Composable
@@ -150,15 +149,20 @@ internal fun TelevisionShelf(
                 Surface(onClick = { select(index, pin) }, shape = RoundedCornerShape(16.dp),
                     color = if (focused) lime else panel, modifier = (if (index == target) Modifier.focusRequester(requester) else Modifier).onFocusChanged { focused = it.isFocused }) {
                     Column(Modifier.fillMaxWidth().padding(6.dp)) {
-                        if (pin.kind == Kind.Artist) Cover(session, pin.id, Modifier.fillMaxWidth().aspectRatio(1f), artist = pin)
+                        if (pin.catalogOnly) Cover(session, "", Modifier.fillMaxWidth().aspectRatio(1f), tile = pin.catalogTile)
+                        else if (pin.kind == Kind.Artist) Cover(session, pin.id, Modifier.fillMaxWidth().aspectRatio(1f), artist = pin)
                         else if (pin.isCollection && (collage.isNotEmpty() || pin.hasCoverEditor || cover.isBlank()))
                             CollectionCover(session, collage, Modifier.fillMaxWidth().aspectRatio(1f), pin = pin)
                         else if (cover.isNotBlank()) Cover(session, cover, Modifier.fillMaxWidth().aspectRatio(1f))
                         else LetterCover(pin)
                         Text(pin.title, Modifier.padding(top = 6.dp), color = if (focused) ink else lettering,
                             fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        val detail = pick.mix?.summary(LocalLanguage.current.active) ?: if (pick.tracks.isEmpty()) pick.subtitle
-                            else if (pick.tracks.size == 1) "1 track" else "${pick.tracks.size} tracks"
+                        val language = LocalLanguage.current.active
+                        val detail = pick.mix?.summary(language) ?: when {
+                            pick.tracks.isNotEmpty() -> language.trackCount(pick.tracks.size)
+                            pick.serverPlays != null -> pick.subtitle
+                            else -> pin.caption(language)
+                        }
                         Text(detail, color = if (focused) ink else muted, fontSize = 13.sp,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -183,6 +187,6 @@ private fun LetterCover(pin: Pin) {
         .padding(10.dp)) {
         Text(pin.title.take(1).uppercase(), Modifier.align(Alignment.Center), color = Color.White,
             fontSize = 52.sp, fontWeight = FontWeight.Black)
-        Text(pin.label.uppercase(), Modifier.align(Alignment.BottomStart), color = lime, fontSize = 12.sp)
+        Text(pin.label(LocalLanguage.current.active).uppercase(), Modifier.align(Alignment.BottomStart), color = lime, fontSize = 12.sp)
     }
 }

@@ -25,6 +25,29 @@ enum class Visualizer(val key: String, val title: String, val bands: Boolean = t
     val disc get() = this == ClearCD || this == PortableCD
     val audioReactive get() = this != None && !turntable && !cassette && !disc
 
+    fun label(language: AppLanguage) = when (this) {
+        None -> language[InterfaceLabel.VisualNone]
+        Stereo -> language[InterfaceLabel.VisualStereo]
+        Spectrum -> language[InterfaceLabel.VisualSpectrum]
+        Mirror -> language[InterfaceLabel.VisualMirror]
+        Radial -> language[InterfaceLabel.VisualRadial]
+        History -> language[InterfaceLabel.VisualHistory]
+        Aurora -> language[InterfaceLabel.VisualAurora]
+        Prism -> language[InterfaceLabel.VisualPrism]
+        else -> title
+    }
+
+    fun signal(last: Visualizer) = when {
+        audioReactive -> this
+        last.audioReactive -> last
+        else -> Spectrum
+    }
+
+    val nextSignal: Visualizer get() {
+        val modes = entries.filter { it.audioReactive }
+        return modes[(modes.indexOf(this) + 1) % modes.size]
+    }
+
     companion object {
         fun restore(key: String?) = entries.firstOrNull { it.key == key } ?: None
     }

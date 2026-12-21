@@ -6,6 +6,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BoardDefaultsTest {
+    @Test fun discoverUsesLiveLanguageAndPreservesListenerTitles() {
+        val original = DiscoverLayout()
+        assertEquals("À l’oreille", original.label(DiscoverBlock.ByEar, AppLanguage.fr))
+        assertEquals("Cette semaine (aperçu)", original.label(DiscoverBlock.WeekPreview, AppLanguage.fr, editor = true))
+        for (block in DiscoverBlock.entries.filterNot { it.section }) {
+            assertEquals(block.title, original.label(block, AppLanguage.en))
+            assertNotEquals(block.title, original.label(block, AppLanguage.ja))
+            val renamed = original.renamed(block, "My title")
+            assertEquals("My title", renamed.label(block, AppLanguage.ja, editor = true))
+            assertEquals(original.order, renamed.order)
+        }
+    }
+
     private val modern = """{"pages":{"discover":[{"key":"weekly_set","enabled":true},{"key":"sound_bench","enabled":true},
         {"key":"daily_mixes","enabled":true},{"key":"radio_sections","enabled":true,"available":false},
         {"key":"genre_list","enabled":true,"turned_off":true},{"key":"top_picks","enabled":true}]}}"""

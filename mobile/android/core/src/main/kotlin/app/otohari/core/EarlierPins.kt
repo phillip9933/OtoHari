@@ -13,9 +13,12 @@ class EarlierPins private constructor(
         (draft.smart + smart).distinctBy { it.id }, draft.titles
     )
 
-    // Startup imports only pinned playlists. All other earlier content remains opt-in.
-    fun addingPlaylistsTo(draft: HomeLayout): HomeLayout {
-        val additions = pins.filter { it.kind == Kind.Playlist || it.kind == Kind.Smart || it.kind == Kind.LocalSmart }
+    val playlistPins get() = pins.filter { it.kind == Kind.Playlist || it.kind == Kind.Smart || it.kind == Kind.LocalSmart }
+
+    // Startup takes all eligible pins once. Manual review can recover a single missed
+    // playlist without bringing back other pins the listener deliberately removed.
+    fun addingPlaylistsTo(draft: HomeLayout, only: Pin? = null): HomeLayout {
+        val additions = playlistPins.filter { only == null || it.key == only.key }
         val local = additions.filter { it.kind == Kind.LocalSmart }.mapTo(hashSetOf()) { it.id }
         return HomeLayout.restore(draft.pins + additions, draft.recent, draft.shelves, draft.mixes,
             (draft.smart + smart.filter { it.id in local }).distinctBy { it.id }, draft.titles)
@@ -43,10 +46,7 @@ class EarlierPins private constructor(
                 add(Kind.Artist, track.seed?.artist, track.artistId)
             }
 
-            fun resolve(kind: Kind, id: String, catalog: String?): String? {
-                if (catalog == null || !catalog.matches(mbid) || !id.equals(catalog, ignoreCase = true)) return null
-                return matches[kind to catalog]?.takeIf { it.isNotEmpty() }
-            }
+            fun resolve(kind: Kind, catalog: String) = matches[kind to catalog]?.takeIf { it.isNotEmpty() }
         }
 
         fun review(raw: String, draft: HomeLayout, allowSmart: Boolean = true,
@@ -87,6 +87,15 @@ class EarlierPins private constructor(
                 LibraryIDs().also { index ->
                     downloads.forEach(index::add)
                     draft.pins.filter { it.kind == Kind.Track }.forEach { index.add(it.track()) }
+                    // An earlier catalog pin may precede the only song that identifies
+                    // its local edition. Match the songs this review actually accepts.
+                    val tracks = draft.pins.mapTo(hashSetOf()) { it.key }
+                    repeat(rows.length()) { i ->
+                        val row = rows.optJSONObject(i) ?: return@repeat
+                        if (row.opt("kind") != "track") return@repeat
+                        val pin = runCatching { trackPin(row) }.getOrNull() ?: return@repeat
+                        if (tracks.add(pin.key)) index.add(pin.track())
+                    }
                 }
             }
             repeat(rows.length()) { i ->
@@ -125,6 +134,15 @@ class EarlierPins private constructor(
             return LibraryMix(row.required("title"), mode, items, id.lowercase(), tracks.toList())
         }
 
+        private fun trackPin(row: JSONObject): Pin {
+            val id = row.required("id")
+            val track = if (row.has("track")) row.getJSONObject("track") else JSONObject()
+            require(!track.has("id") || track.field("id") == id)
+            track.put("title", row.required("title")).putOpt("artist", row.field("artist")).putOpt("album", row.field("album"))
+                .putOpt("albumId", row.field("localId")).putOpt("releaseGroupMbid", row.field("mbid"))
+            return track.earlierTrack(identifier(id)).pin()
+        }
+
         private fun readPin(row: JSONObject, mixes: Map<String, LibraryMix>, lists: Map<String, DeviceList>,
                             plans: JSONObject?, library: () -> LibraryIDs): Pin? {
             val id = row.required("id")
@@ -135,18 +153,16 @@ class EarlierPins private constructor(
                     // id can be a catalog MBID or a display name, not a DN library key.
                     val kind = if (type == "artist") Kind.Artist else Kind.Album
                     val catalog = row.field("mbid")?.lowercase()
-                    val local = if (row.isNull("localId")) library().resolve(kind, id, catalog) ?: return null
-                                else identifier(row.required("localId"))
+                    val local = if (!row.isNull("localId")) identifier(row.required("localId")) else {
+                        if (catalog == null || !catalog.matches(mbid) || !id.equals(catalog, ignoreCase = true)) return null
+                        // A missing or ambiguous edition can still open its original catalog page.
+                        library().resolve(kind, catalog) ?: return Pin(
+                            if (kind == Kind.Artist) Kind.CatalogArtist else Kind.CatalogAlbum, catalog, title, artist)
+                    }
                     val seed = JSONObject().put("musicbrainz_id", catalog).collectionSeed(kind)
                     Pin(kind, local, title, artist, seed = seed)
                 }
-                "track" -> {
-                    val track = if (row.has("track")) row.getJSONObject("track") else JSONObject()
-                    require(!track.has("id") || track.field("id") == id)
-                    track.put("title", title).putOpt("artist", row.field("artist")).putOpt("album", row.field("album"))
-                        .putOpt("albumId", row.field("localId")).putOpt("releaseGroupMbid", row.field("mbid"))
-                    track.earlierTrack(identifier(id)).pin()
-                }
+                "track" -> trackPin(row)
                 "genre" -> Pin(Kind.Genre, id, title)
                 "playlist" -> Pin(Kind.Playlist, identifier(id), title)
                 "dn-smart" -> Pin(Kind.Smart, identifier(id), title)

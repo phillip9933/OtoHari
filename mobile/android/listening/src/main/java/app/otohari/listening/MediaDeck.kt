@@ -13,6 +13,7 @@ import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -42,7 +43,9 @@ internal val LocalDeckKeys = staticCompositionLocalOf { true }
 // The cassette and CD plates have key wells baked in starting at y=825/1000.
 // Crop before rotation, keeping the reels and disc aligned when a layout supplies its own transport.
 private val DeckWithoutKeys = GenericShape { size, _ ->
-    addRect(androidx.compose.ui.geometry.Rect(0f, 0f, size.width, size.height * .82f))
+    addRoundRect(androidx.compose.ui.geometry.RoundRect(
+        androidx.compose.ui.geometry.Rect(0f, 0f, size.width, size.height * .82f),
+        androidx.compose.ui.geometry.CornerRadius(size.width * .055f)))
 }
 
 @Composable
@@ -72,8 +75,10 @@ internal fun MediaDeck(account: DroppedNeedle.Session, library: LibraryPlayer, t
         player.playWhenReady && player.playbackState != Player.STATE_ENDED -> Transport.Pause
         else -> Transport.Play
     }
+    val pulse = rememberPlayerPulse(if (layout != null) LocalDeckArtwork.current else null, app.otohari.core.DeckKeyStyle.Deck)
     DeckFace(mode, layout, modifier, track.title, track.artist, tape, motion, toggle, interactive,
         LocalPhoneMotion.current == null || canSkipForward(library), { index ->
+        pulse()
         when (index) {
             0 -> library.previous()
             2 -> library.next()
@@ -113,7 +118,7 @@ private fun DeckFace(mode: Visualizer, layout: GridArtwork?, modifier: Modifier,
             onDispose { target.attached = false }
         }
         val face = Modifier.size(side).rotate(if (vertical) -90f else 0f)
-        Box(if (showKeys) face else face.clip(DeckWithoutKeys), contentAlignment = Alignment.Center) {
+        Box(if (showKeys) face else face.shadow(side * .022f, DeckWithoutKeys, clip = true), contentAlignment = Alignment.Center) {
             if (mode.disc) {
                 val disc = Modifier.size(side * .71f).absoluteOffset(y = side * -.057f)
                     .graphicsLayer { rotationZ = motion.value.first.toFloat() }.clip(CircleShape)

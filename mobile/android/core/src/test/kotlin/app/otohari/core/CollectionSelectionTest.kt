@@ -26,6 +26,28 @@ class CollectionSelectionTest {
         assertEquals(0, chosen.all().first)
     }
 
+    @Test fun shuffledAllKeepsEveryAlbumIntactInTrackOrder() = runBlocking {
+        val albums = (1..6).map { Pin(Kind.Album, "alb-$it", "Album $it") }
+        val base = CollectionSelection.from(albums.map { Pick(it, "") })!!
+        val shuffled = base.shuffledAll()
+        assertEquals(6, shuffled.count)
+        assertEquals(albums.map { it.id }.toSet(), shuffled.rows.map { it.id }.toSet())
+        val review = shuffled.review { pin, _ ->
+            TrackPage(listOf(
+                song.copy(id = "${pin.key}-1", title = "${pin.title} · 1"),
+                song.copy(id = "${pin.key}-2", title = "${pin.title} · 2")
+            ), null)
+        }
+        val tracks = review.selected()
+        assertEquals(12, tracks.size)
+        for (i in 0 until 6) {
+            val a = tracks[i * 2].id
+            val b = tracks[i * 2 + 1].id
+            assertEquals(a.substringBeforeLast("-"), b.substringBeforeLast("-"))
+            assertTrue(a.endsWith("-1") && b.endsWith("-2"))
+        }
+    }
+
     @Test fun readsEveryPageAndKeepsDuplicateTracks() = runBlocking {
         val calls = mutableListOf<Request>()
         val api = DroppedNeedle("https://music.example/dn", "client", { request, _ ->

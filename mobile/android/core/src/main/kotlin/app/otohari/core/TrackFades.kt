@@ -47,7 +47,16 @@ data class FadeProfile(val defaults: TrackFades = TrackFades(), val songs: Map<S
 fun Track.continuesAlbum(next: Track, shuffled: Boolean): Boolean {
     if (shuffled || id == next.id) return false
     val same = if (albumId.isNotBlank() && next.albumId.isNotBlank()) albumId == next.albumId
-        else album.isNotBlank() && artist.isNotBlank() && album.equals(next.album, true) && artist.equals(next.artist, true)
+        else {
+            // Different release groups can share both title and artist.
+            val group = seed?.album
+            val other = next.seed?.album
+            if (group != null && other != null && !group.equals(other, true)) return false
+            // As in 1.8, a guest credit does not break a continuous album.
+            fun Track.credit() = albumArtistName?.trim()?.takeIf { it.isNotEmpty() } ?: artist.trim()
+            val name = credit()
+            album.isNotBlank() && name.isNotEmpty() && album.equals(next.album, true) && name.equals(next.credit(), true)
+        }
     if (!same) return false
     val from = trackNumber ?: return false
     val to = next.trackNumber ?: return false

@@ -42,10 +42,23 @@ class DiscoverProgressTest {
         assertEquals(5, calls.size)
     }
 
+    @Test fun homeLabelsPreserveCustomHeadingsAndStableGroupingKeys() {
+        for (shelf in HomeShelf.entries) {
+            assertEquals(shelf.title, shelf.label(AppLanguage.en))
+            for (language in AppLanguage.entries) assertTrue(shelf.label(language).isNotBlank())
+        }
+        val layout = HomeLayout.restore(shelves = listOf(HomeShelf.Favorites))
+        assertEquals("お気に入りの曲", layout.title(HomeShelf.Favorites, AppLanguage.ja))
+        val custom = layout.renamed(HomeShelf.Favorites, "Daily mixes")
+        assertEquals("Daily mixes", custom.title(HomeShelf.Favorites, AppLanguage.ja))
+        assertEquals("人気のアルバム · 今週", HomeShelf.PopularMonth.titleFor(ChartPeriod.Week, AppLanguage.ja))
+    }
+
     @Test fun noticesRespectVisibilityAndTitles() {
         val layout = DiscoverLayout().renamed(DiscoverBlock.Mixes, "Today")
         val state = DiscoverProgress(JSONObject("""{"section_states":[{"key":"daily_mixes","state":"needs_taste"},{"key":"unknown","state":"kept"}],"sections":[]}"""))
         assertEquals("Play more music to help DN build Today.", state.notice(layout, true))
+        assertEquals("さらに音楽を聴くと、DN が「Today」を作成できます。", state.notice(layout, true, AppLanguage.ja))
         assertNull(state.notice(layout, false))
         assertNull(state.notice(layout.toggle(DiscoverBlock.Mixes), true))
     }

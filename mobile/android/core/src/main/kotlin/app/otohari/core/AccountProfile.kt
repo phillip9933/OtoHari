@@ -23,6 +23,7 @@ class ProfileProblem(val explanation: String) : IOException(explanation)
 
 /** A missing key is unsupported. An explicit null is a field the listener can fill. */
 class AccountProfile internal constructor(internal val scope: Any, row: JSONObject) {
+    val libraryAccess = LibraryAccess.from(row)
     internal val owner = identifier(row.get("id") as String)
     val name = row.get("display_name") as String
     private fun text(row: JSONObject, key: String): String? = when {

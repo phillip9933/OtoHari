@@ -91,9 +91,8 @@ internal fun LazyListScope.shelfPreview(
                         pick == null -> ""
                         pick.pin.kind == Kind.Track -> pick.pin.detail
                         pick.mix != null -> requireNotNull(pick.mix).summary(LocalLanguage.current.active)
-                        pick.tracks.size == 1 -> "1 track"
-                        pick.tracks.isNotEmpty() -> "${pick.tracks.size} tracks"
-                        else -> pick.pin.detail.ifBlank { pick.pin.label }
+                        pick.tracks.isNotEmpty() -> LocalLanguage.current.active.trackCount(pick.tracks.size)
+                        else -> pick.pin.caption(LocalLanguage.current.active)
                     }
                     val requester = remember { FocusRequester() }
                     if (i == target) LaunchedEffect(restoreKey, refreshingCards) {
@@ -124,7 +123,7 @@ internal fun LazyListScope.shelfPreview(
                                         val art = Modifier.align(Alignment.CenterHorizontally).widthIn(max = 320.dp).fillMaxWidth().aspectRatio(1f)
                                         val pin = pick?.pin
                                         val parts = pick?.art?.parts?.ifEmpty { model.gallery.art(pick.pin.key).parts }.orEmpty()
-                                        val tile = listen?.tile ?: card?.tile ?: guide?.items?.firstNotNullOfOrNull { it.tile }
+                                        val tile = listen?.tile ?: card?.tile ?: guide?.items?.firstNotNullOfOrNull { it.tile } ?: pin?.catalogTile
                                         when {
                                             local != null && pick != null && pin?.isCollection == true ->
                                                 CollectionCover(session, pick.art.parts, art, cacheOnly = local, pin = pin)
@@ -198,7 +197,27 @@ internal fun LazyListScope.shelfPreview(
     }
 }
 
+// A trailing-only action can be skipped when the remote moves down the first column.
+@Composable
+internal fun DiscoveryHeading(title: String, restore: Boolean, restored: () -> Unit, open: () -> Unit) {
+    val requester = remember { FocusRequester() }
+    var focused by remember { mutableStateOf(false) }
+    Button(onClick = open, modifier = Modifier.fillMaxWidth().focusRequester(requester)
+        .onFocusChanged { focused = it.isFocused },
+        colors = ButtonDefaults.buttonColors(if (focused) actionFill else panel, if (focused) actionInk else lime)) {
+        Text(title, Modifier.weight(1f), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.width(12.dp))
+        Text(LocalLanguage.current.active[InterfaceLabel.HomeShowAll] + "  ›")
+    }
+    if (restore) LaunchedEffect(Unit) {
+        withFrameNanos { }
+        requester.requestFocus()
+        restored()
+    }
+}
+
 @Composable
 internal fun SectionKey(title: String, expanded: Boolean, click: () -> Unit) {
-    Key(title + if (expanded) " · Show less" else " · Show all", true, click)
+    val action = if (expanded) InterfaceLabel.HomeShowLess else InterfaceLabel.HomeShowAll
+    Key(title + " · " + LocalLanguage.current.active[action], true, click)
 }

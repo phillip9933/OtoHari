@@ -10,6 +10,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.otohari.core.AlbumPlace
 import app.otohari.core.InterfaceLabel
 import app.otohari.core.PlaylistSlot
 import app.otohari.playback.LibraryPlayer
@@ -22,7 +23,7 @@ import app.otohari.playback.DownloadState
 internal fun UnavailablePlaylistRow(row: PlaylistSlot.Missing, position: Int, player: LibraryPlayer,
                                     online: Boolean, television: Boolean, expired: () -> Unit) {
     val sample = row.sample?.takeIf { online && player.listeningAlong.collectAsState().value == null }
-    val unavailable = LocalLanguage.current.active[InterfaceLabel.PlaylistUnavailable]
+    val unavailable = if (row.waiting) AlbumPlace.Waiting.label else LocalLanguage.current.active[InterfaceLabel.PlaylistUnavailable]
     Row(Modifier.fillMaxWidth().focusable(television && sample == null).padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Text((position + 1).toString(), Modifier.widthIn(min = 38.dp).padding(horizontal = 6.dp), color = muted)
@@ -39,15 +40,17 @@ internal fun UnavailablePlaylistRow(row: PlaylistSlot.Missing, position: Int, pl
 }
 
 /** Keep selection order identical to the displayed playlist shelves. */
-internal class PlaylistShelves(val groups: Map<String, List<Pick>>) {
-    val ordered = groups.values.flatten()
+internal class PlaylistShelves(val ordered: List<Pick>) {
+    val groups = if (ordered.isEmpty()) emptyMap() else mapOf("Playlists" to ordered)
 }
 
 @Composable
 internal fun rememberPlaylistShelves(picks: List<Pick>, descending: Boolean, shelf: String? = null) = remember(picks, descending, shelf) {
     val title = compareBy<Pick> { it.pin.title.lowercase() }
     val order = if (descending) title.reversed() else title
-    PlaylistShelves(picks.filter { shelf == null || shelf == it.shelf }.groupBy { it.shelf }.mapValues { (_, entries) -> entries.sortedWith(order) })
+    // Keep the source on each card for filtering, but sort and select across sources.
+    val rows = if (shelf == null) picks else picks.filter { shelf == it.shelf }
+    PlaylistShelves(rows.sortedWith(order.thenBy { it.pin.key }))
 }
 
 /** Availability filters only the loaded songs, preserving repeated entries in the source order. */

@@ -75,7 +75,7 @@ internal fun PhoneSearchHeader(
     input: String, onInput: (String) -> Unit,
     libraryOnly: Boolean, onLibraryOnly: (Boolean) -> Unit,
     submit: () -> Unit, clear: () -> Unit, choose: (Destination) -> Unit,
-    downloads: (() -> Unit)?, year: () -> Unit, smart: () -> Unit, mixes: () -> Unit,
+    downloads: (() -> Unit)?, year: () -> Unit, mixes: () -> Unit,
     category: Destination = Destination.All,
     resultOptions: @Composable ColumnScope.(dismiss: () -> Unit) -> Unit
 ) {
@@ -141,9 +141,6 @@ internal fun PhoneSearchHeader(
                         DropdownMenuItem(text = { Text("Your Year") }, leadingIcon = {
                             Icon(painterResource(R.drawable.oh_calendar_plus), null)
                         }, onClick = { options = false; year() })
-                        DropdownMenuItem(text = { Text("Smart playlists") }, leadingIcon = {
-                            Icon(painterResource(R.drawable.oh_list_music), null)
-                        }, onClick = { options = false; smart() })
                         DropdownMenuItem(text = { Text("Mix Builder") }, leadingIcon = {
                             Icon(painterResource(R.drawable.oh_audio_lines), null)
                         }, onClick = { options = false; mixes() })

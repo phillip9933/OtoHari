@@ -128,6 +128,7 @@ internal fun ColumnScope.FilterManager(model: HomeModel, initial: FilteredSectio
 /** Add to the surrounding layout draft only. Cancelling either editor leaves the saved boards intact. */
 @Composable
 internal fun NewLayoutFilter(model: HomeModel, rows: List<FilteredSection>, home: Boolean, update: (List<FilteredSection>) -> Unit) {
+    val language = LocalLanguage.current.active
     if (rows.size >= 64) {
         Text("64 sections saved. Delete one to add another.")
         return
@@ -139,17 +140,21 @@ internal fun NewLayoutFilter(model: HomeModel, rows: List<FilteredSection>, home
         colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.onSurfaceVariant.copy(alpha = .12f).compositeOver(colors.surface),
             contentColor = colors.onBackground),
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp)) {
-        Text("New filtered section", style = MaterialTheme.typography.titleMedium)
+        Text(language[InterfaceLabel.BoardNewFilter], style = MaterialTheme.typography.titleMedium)
     }
-    if (choosing) AlertDialog(onDismissRequest = { choosing = false }, title = { Text("New filtered section") },
+    if (choosing) AlertDialog(onDismissRequest = { choosing = false }, title = { Text(language[InterfaceLabel.BoardNewFilter]) },
         text = {
             Column {
                 for (kind in SectionKind.entries) TextButton(modifier = Modifier.fillMaxWidth(), onClick = {
                     draft = FilteredSection(kind = kind, library = null).placed(home, SectionSlot())
                     choosing = false
-                }) { Text(kind.name) }
+                }) { Text(language[when (kind) {
+                    SectionKind.Songs -> InterfaceLabel.SearchSongs
+                    SectionKind.Artists -> InterfaceLabel.NavArtists
+                    SectionKind.Albums -> InterfaceLabel.NavAlbums
+                }]) }
             }
-        }, confirmButton = { TextButton({ choosing = false }) { Text("Cancel") } })
+        }, confirmButton = { TextButton({ choosing = false }) { Text(language[InterfaceLabel.Cancel]) } })
     draft?.let { row ->
         Dialog(onDismissRequest = { draft = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -231,12 +236,14 @@ private fun ColumnScope.FilterForm(model: HomeModel, row: FilteredSection, cance
         if (layoutDraft) item { Text("Save the layout to keep this section.", color = muted) }
         else item { Heading("Show on this device") }
         if (!layoutDraft) for (home in listOf(true, false)) item {
-            FilterPosition(row, home, if (home) model.layout.shelves.map { it.title } else model.library.visible.map { it.title },
+            val language = LocalLanguage.current.active
+            FilterPosition(row, home, if (home) model.layout.shelves.map { model.layout.title(it, language) }
+                else model.library.visible.map { model.library.label(it, language) },
                 { label, click ->
                     if (television) Key(label, click = click)
                     else SecondaryButton(onClick = click, shape = RoundedCornerShape(10.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) { Text(label) }
-                }, if (home) "Home" else "Library", update)
+                }, language[if (home) InterfaceLabel.Home else InterfaceLabel.Library], language, !television, update)
         }
         if (!row.valid) item { Text(if (row.name.isBlank()) "Enter a section name." else "Check your filters. Use up to 100 characters for the name and 150 for search.", color = muted) }
     }
@@ -253,7 +260,7 @@ private fun CollectionFilters(row: FilteredSection, television: Boolean, update:
     val gap = Arrangement.spacedBy(6.dp)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (row.kind == SectionKind.Artists) FlowRow(horizontalArrangement = gap, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            for (scope in ArtistScope.entries) choice(scope.title, row.scope == scope) { update(row.copy(scope = scope)) }
+            for (scope in ArtistScope.entries) choice(scope.label(LocalLanguage.current.active), row.scope == scope) { update(row.copy(scope = scope)) }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Only favorites", Modifier.weight(1f), color = lettering, style = MaterialTheme.typography.titleMedium)

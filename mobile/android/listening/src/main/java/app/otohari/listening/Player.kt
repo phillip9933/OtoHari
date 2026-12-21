@@ -29,13 +29,13 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
 import app.otohari.core.*
-import app.otohari.home.PinButton
 import app.otohari.playback.LibraryPlayer
 import app.otohari.playback.StationPhase
 import kotlinx.coroutines.CancellationException
@@ -45,7 +45,7 @@ import kotlinx.coroutines.withContext
 
 @Composable
 internal fun Heading(text: String) {
-    Text(text, Modifier.padding(top = 14.dp, bottom = 6.dp), color = lime, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+    Text(text, Modifier.semantics { heading() }.padding(top = 14.dp, bottom = 6.dp), color = headingInk, fontWeight = FontWeight.Bold, fontSize = 18.sp)
 }
 
 @Composable
@@ -192,7 +192,7 @@ internal fun ColumnScope.Deck(account: DroppedNeedle.Session, library: LibraryPl
             failed = library.playbackFailed
             buffering = playing && !failed && player.playbackState == Player.STATE_BUFFERING
             seekable = library.seekable && library.duration > 0
-            buffered = player.bufferedPosition
+            buffered = library.availablePosition
             position = player.currentPosition
             length = library.duration
             delay(300)
@@ -233,7 +233,7 @@ internal fun ColumnScope.Deck(account: DroppedNeedle.Session, library: LibraryPl
                 Box(Modifier.size(48.dp)) {
                     PlayerFeedback(account, library, track, FeedbackField.Favorite, visualActive, rate, feedbackChanged, plain = true)
                 }
-                PlaybackIcon("More", R.drawable.oh_ellipsis_vertical, click = actions)
+                PlaybackIcon(language[InterfaceLabel.MorePick], R.drawable.oh_ellipsis_vertical, click = actions)
             }
             SeekRow(library, track, true, seekable, position, length, buffered, visualActive && !buffering, timeline,
                 waveformPeaks(library, track, length, visualActive, requested = timeline.style == SeekStyle.Waveform), timesBelow = true)
@@ -320,11 +320,11 @@ internal fun ColumnScope.Deck(account: DroppedNeedle.Session, library: LibraryPl
             }
         }
         item { VisualChoices(library) }
-        item { Key("More", click = actions) }
+        item { Key(language[InterfaceLabel.MorePick], click = actions) }
         item { ShuffleButton(library, player.currentMediaItemIndex) }
         item { if (library.listeningAlong.collectAsState().value == null) RepeatButton(player) }
         track.albumPin?.let { album ->
-            item { PinButton(album, home, " album") { label, click -> Key(label, click = click) } }
+            item { PinButton(album, home, specifyKind = true) { label, click -> Key(label, click = click) } }
         }
     }
     StationControls(library)
@@ -368,8 +368,9 @@ internal fun TelevisionPlayer(account: DroppedNeedle.Session, library: LibraryPl
         Column(Modifier.weight(1.2f).fillMaxHeight().verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             val start by library.windowStart.collectAsState()
+            val count = library.queueCount(start, queue.size)
             val name by library.queueName.collectAsState()
-            Text((name?.name ?: "NOW PLAYING") + "   ·   ${start + index + 1} / ${start + queue.size}",
+            Text((name?.name ?: "NOW PLAYING") + "   ·   ${start + index + 1} / ${count.label}",
                 color = muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Deck(account, library, track, home, true, {}, lyrics, actions, rate, follow, feedbackChanged, separateCover = true, visualActive = visualActive, lyricPanel = lyricPanel)
             NextPanel(library, queue, index, showQueue)
@@ -387,22 +388,32 @@ internal fun NextPanel(library: LibraryPlayer, queue: List<Track>,
     editing?.let { QueueEditDialog(library, it, close = { editing = null }) }
     fun stillCurrent(position: Int) = library.occurrence.value == origin &&
         library.player.currentMediaItemIndex == index && library.queue.getOrNull(position) == queue[position]
-    val backFocus = if (artworkBack != null && !compact) remember { FocusRequester() } else null
+    val backFocus = if (!compact) remember { FocusRequester() } else null
     if (!compact) HorizontalDivider(color = panel)
-    if (!compact) Row(verticalAlignment = Alignment.CenterVertically) {
+    if (backFocus != null) Row(verticalAlignment = Alignment.CenterVertically) {
         Text(language[InterfaceLabel.UpNext], Modifier.weight(1f), color = lime, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-        if (artworkBack != null && backFocus != null) {
+        if (artworkBack != null) {
             TextButton(onClick = showQueue, modifier = artworkBack.focusRequester(backFocus)) { Text(language[InterfaceLabel.BackToArtwork]) }
-        } else Key(language[InterfaceLabel.FullQueue], click = showQueue)
+        } else Box(Modifier.focusRequester(backFocus)) {
+            Key(language[InterfaceLabel.FullQueue], click = showQueue)
+        }
     }
     val station by library.stationStatus.collectAsState()
     val remaining by library.sleep.remainingTracks.collectAsState()
     val order by library.upcoming.collectAsState()
     val upcoming = upcomingPositions(index, queue.size, repeatMode(library.player), remaining)
     val refill by library.queueRefill.collectAsState()
+    val paged by library.hasMoreSongs.collectAsState()
     if (remaining == 1) Text(language[InterfaceLabel.SleepAfterSong], color = muted)
-    else if (refill != null) QueueRefill(library, requireNotNull(refill))
-    else if (upcoming.isEmpty() && station == null) {
+    else if (refill != null) QueueRefill(library, requireNotNull(refill)) { backFocus?.requestFocus() }
+    else if (upcoming.isEmpty() && paged) {
+        // A restored queue can be paused on the last loaded song, before automatic refill.
+        val generation = library.queueID
+        if (library.canPageForward) Key(language[InterfaceLabel.LoadMoreSongs]) {
+            backFocus?.requestFocus()
+            library.loadMoreSongs(generation)
+        } else Text(language[InterfaceLabel.QueueOffline], color = muted)
+    } else if (upcoming.isEmpty() && station == null) {
         val auto by library.preferences.autoplay.collectAsState()
         val status by library.radioStatus.collectAsState()
         val offline by library.preferences.offlineOnly.collectAsState()

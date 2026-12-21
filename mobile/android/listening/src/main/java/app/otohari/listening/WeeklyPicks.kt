@@ -16,7 +16,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
@@ -40,7 +39,8 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun ColumnScope.WeeklyPicks(account: DroppedNeedle.Session, player: LibraryPlayer, television: Boolean, foreground: Boolean,
                                      initial: WeeklyTab, selected: WeeklyAlbum?, expired: () -> Unit,
-                                     open: (Pin) -> Unit, played: (() -> Unit)? = null, close: () -> Unit) {
+                                     open: (Pin) -> Unit, played: (() -> Unit)? = null,
+                                     actions: ArtistSelectionActions? = null, close: () -> Unit) {
     val language = LocalLanguage.current.active
     val showRequests = serverRequestsAllowed
     val scope = rememberCoroutineScope()
@@ -52,6 +52,10 @@ internal fun ColumnScope.WeeklyPicks(account: DroppedNeedle.Session, player: Lib
     val filterButton = remember { FocusRequester() }
     var restoreFilter by remember { mutableStateOf(false) }
     var page by remember { mutableStateOf<WeeklyPage?>(null) }
+    var weekBuild by remember { mutableStateOf<WeeklyRefresh?>(null) }
+    var newPicksReady by remember { mutableStateOf(false) }
+    var refreshFailed by remember { mutableStateOf(false) }
+    fun staleWeek() = newPicksReady || refreshFailed
     var busy by remember { mutableStateOf(false) }
     var writing by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -93,18 +97,40 @@ internal fun ColumnScope.WeeklyPicks(account: DroppedNeedle.Session, player: Lib
         }
     }
     fun load(section: WeeklyTab, cursor: String? = null, pick: WeeklyAlbum? = null, filter: PastFilter = applied) = runAction(language[InterfaceLabel.PicksFailed]) {
+        val keepWeek = page != null && single == null && pick == null && tab == section && tab == WeeklyTab.Week
         tab = section
         applied = filter
         editing = false
         single = pick
-        if (cursor == null) {
-            // The list is absent until the first response. A suspending scroll here waits for that list.
-            scroll.requestScrollToItem(0)
+        if (cursor == null && !keepWeek) {
+            newPicksReady = false
+            refreshFailed = false
+            // A single album must be revalidated before showing any actions.
             page = null
+            weekBuild = null
             explanations = emptyMap()
             receipts = emptyMap()
         }
-        val result = account.weekly(section, cursor, filter, language)
+        val result = try {
+            account.weekly(section, cursor, filter, language)
+        } catch (e: CancellationException) { throw e }
+          catch (e: SessionExpired) { throw e }
+          catch (e: Exception) {
+            if (!keepWeek) throw e
+            weekBuild = null
+            refreshFailed = true
+            message = language[InterfaceLabel.HomeRefreshPrevious]
+            return@runAction
+        }
+        kotlin.coroutines.coroutineContext.ensureActive()
+        if (cursor == null) {
+            newPicksReady = false
+            refreshFailed = false
+            scroll.requestScrollToItem(0)
+            explanations = emptyMap()
+            receipts = emptyMap()
+            weekBuild = if (section == WeeklyTab.Week && pick == null && result.updating) WeeklyRefresh() else null
+        }
         page = if (pick != null) result.selected(pick) else if (cursor == null) result else page?.append(result)
     }
     fun review() = runAction(language[InterfaceLabel.AnswersFailed]) {
@@ -132,7 +158,7 @@ internal fun ColumnScope.WeeklyPicks(account: DroppedNeedle.Session, player: Lib
     artistPage?.let { (index, artist) ->
         ArtistCatalog(account, artist, player, television, false, expired,
             open = { pin -> close(); open(pin) },
-            play = { songs, position -> player.play(songs, position); (played ?: close)() }) {
+            play = { songs, position -> player.play(songs, position); (played ?: close)() }, actions = actions) {
             if (television) returnToArtist = index
             artistPage = null
         }
@@ -140,95 +166,15 @@ internal fun ColumnScope.WeeklyPicks(account: DroppedNeedle.Session, player: Lib
     }
     taste?.let { Taste(account, it, television, expired) { taste = null }; return }
     if (editing) {
-        var draft by remember { mutableStateOf(applied) }
-        var submission by remember { mutableStateOf<PastFilter?>(null) }
-        var failed by remember { mutableStateOf(false) }
-        val initialChoice = remember { FocusRequester() }
-        // This effect belongs to the editor. Back cancels the read without changing the list.
-        LaunchedEffect(submission) {
-            val filter = submission ?: return@LaunchedEffect
-            failed = false
-            try {
-                val result = account.weekly(WeeklyTab.Past, filter = filter, language = language)
-                kotlin.coroutines.coroutineContext.ensureActive()
-                scroll.requestScrollToItem(0)
-                applied = filter
-                page = result
-                explanations = emptyMap()
-                receipts = emptyMap()
-                message = null
-                restoreFilter = television
-                editing = false
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: SessionExpired) {
-                expired()
-            } catch (_: Exception) {
-                failed = true
-                submission = null
-            }
-        }
-        if (!television) {
-            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AlbumIcon(language[InterfaceLabel.Back], R.drawable.oh_arrow_left, raised = false, click = ::back)
-                Text(language[InterfaceLabel.PastWeeks], Modifier.weight(1f).semantics { heading() },
-                    color = lettering, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                SecondaryButton(onClick = { if (submission == null) submission = PastFilter() },
-                    enabled = submission == null, shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
-                    Text(language[InterfaceLabel.ResetFilter])
-                }
-            }
-        }
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (television) Heading(language[InterfaceLabel.PastWeeks])
-            OutlinedTextField(draft.query, { draft = draft.copy(query = it); failed = false }, singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                label = { Text(language[InterfaceLabel.PickQuery]) }, modifier = Modifier.fillMaxWidth(), isError = !draft.valid,
-                enabled = submission == null)
-            if (!draft.valid) Text(language[InterfaceLabel.PickQueryLimit], color = MaterialTheme.colorScheme.error)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                PastAnswer.entries.forEach { answer ->
-                    val chosen = answer == draft.answer
-                    Box(if (answer == applied.answer) Modifier.focusRequester(initialChoice) else Modifier) {
-                        if (television) {
-                            val prefix = if (chosen) "✓ " else ""
-                            Key(prefix + language[answer.title], chosen) {
-                                if (submission == null) { draft = draft.copy(answer = answer); failed = false }
-                            }
-                        } else {
-                            val prefix = if (chosen) "✓ " else ""
-                            FilterChip(chosen, onClick = {
-                                if (submission == null) { draft = draft.copy(answer = answer); failed = false }
-                            }, label = { Text(prefix + language[answer.title]) }, border = null, colors = phoneChipColors())
-                        }
-                    }
-                }
-            }
-            LaunchedEffect(Unit) { if (television) initialChoice.requestFocus() }
-            if (draft.answer == PastAnswer.Kept) Text(language[InterfaceLabel.KeptHint], color = muted)
-            if (submission != null) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if (failed) Text(language[InterfaceLabel.FilterFailed], color = MaterialTheme.colorScheme.error)
-            if (television) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (draft.valid) Key(language[InterfaceLabel.ApplyFilter], true) {
-                    if (submission == null) submission = draft.copy(query = draft.query.trim())
-                }
-                Key(language[InterfaceLabel.ResetFilter]) { if (submission == null) submission = PastFilter() }
-                Key(language[InterfaceLabel.Cancel], click = ::back)
-            }
-        }
-        if (!television) {
-            HorizontalDivider(color = muted.copy(alpha = .25f))
-            Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                SecondaryButton(onClick = ::back, modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                    shape = RoundedCornerShape(12.dp)) { Text(language[InterfaceLabel.Cancel]) }
-                PrimaryButton(onClick = {
-                    if (submission == null) submission = draft.copy(query = draft.query.trim())
-                }, enabled = draft.valid && submission == null, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                    Text(language[InterfaceLabel.ApplyFilter], fontWeight = FontWeight.Bold)
-                }
-            }
+        PastWeeksEditor(account, television, applied, expired, ::back) { filter, result ->
+            scroll.requestScrollToItem(0)
+            applied = filter
+            page = result
+            explanations = emptyMap()
+            receipts = emptyMap()
+            message = null
+            restoreFilter = television
+            editing = false
         }
         return
     }
@@ -328,6 +274,14 @@ internal fun ColumnScope.WeeklyPicks(account: DroppedNeedle.Session, player: Lib
                 }
             }, confirmButton = { Key(language[InterfaceLabel.Cancel]) { adding = null } })
     }
+    fun decide(album: WeeklyAlbum, choice: PickAction) {
+        if (staleWeek() || album.group in receipts || choice !in album.actions(tab) || (!showRequests && choice == PickAction.Request)) return
+        runAction("Couldn’t confirm this change. Check DroppedNeedle before trying again.", true) {
+            val text = account.decide(album, tab, choice)
+            receipts = receipts + (requireNotNull(album.group) to text)
+            message = text
+        }
+    }
     options?.let { album ->
         AlertDialog(onDismissRequest = { options = null }, title = { Text(album.title) },
             text = {
@@ -337,11 +291,7 @@ internal fun ColumnScope.WeeklyPicks(account: DroppedNeedle.Session, player: Lib
                     for (choice in album.actions(tab).filter { showRequests || it != PickAction.Request }) {
                         Key(language[choice.title]) {
                             options = null
-                            runAction("Couldn’t confirm this change. Check DroppedNeedle before trying again.", true) {
-                                val text = account.decide(album, tab, choice)
-                                receipts = receipts + (requireNotNull(album.group) to text)
-                                message = text
-                            }
+                            decide(album, choice)
                         }
                     }
                 }
@@ -351,9 +301,25 @@ internal fun ColumnScope.WeeklyPicks(account: DroppedNeedle.Session, player: Lib
     singleDetails?.let { (item, pick) ->
         CatalogAlbumDialog(account, player, item, television, expired, pick) { singleDetails = null }
     }
-    if (!television && single != null) {
-        val current = page
-        val album = current?.albums?.firstOrNull() ?: single!!
+    val focused = single
+    if (!television && focused != null) {
+        val album = focused.confirmedIn(page)
+        if (album == null) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                AlbumIcon(language[InterfaceLabel.Back], R.drawable.oh_arrow_left, raised = false, click = ::back)
+                Text(focused.title, Modifier.weight(1f).semantics { heading() }, color = lettering,
+                    style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (!busy) PhoneIcon(language[InterfaceLabel.Refresh], R.drawable.oh_refresh_cw) { load(tab, pick = focused) }
+            }
+            val status = message ?: page?.note?.takeIf(String::isNotBlank)
+            if (busy || page == null && status == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+            else Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(status ?: language[InterfaceLabel.NoWeeklyAlbums], color = muted)
+                SecondaryButton(onClick = { load(tab) }) { Text(language[InterfaceLabel.FullList]) }
+            }
+            return
+        }
         val group = album.group
         var singleMenu by remember(album) { mutableStateOf(false) }
         val statusText = listOf(receipts[group] ?: album.status(language)).filter(String::isNotBlank).joinToString(" · ")
@@ -432,7 +398,7 @@ internal fun ColumnScope.WeeklyPicks(account: DroppedNeedle.Session, player: Lib
                                     require(tracks.tracks.isNotEmpty())
                                     kotlin.coroutines.coroutineContext.ensureActive()
                                     if (!player.acceptPlay(request)) return@runAction
-                                    player.play(tracks.tracks, 0, BrowseSource(Destination.Discover, local).continuation(tracks.next))
+                                    player.play(tracks.tracks, 0, BrowseSource(Destination.Discover, local).continuation(tracks.next, tracks.extent))
                                     (played ?: close)()
                                 }
                             }, modifier = Modifier.heightIn(min = 48.dp).widthIn(min = 128.dp),
@@ -504,12 +470,12 @@ internal fun ColumnScope.WeeklyPicks(account: DroppedNeedle.Session, player: Lib
             }
             item("discover-links") {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (album.playable) {
+                    if (album.canOpen) {
                         DiscoverDetailRow(R.drawable.oh_library_big, language[InterfaceLabel.ViewAlbum],
-                            "Open tracks, ratings, and offline downloads",
+                            if (album.playable) "Open tracks, ratings, and offline downloads" else "Check album access and requests",
                             description = language[InterfaceLabel.ViewAlbum] + " · " + album.title + " · " + album.artist) {
                             runAction("Couldn’t find this album in your library. Refresh your picks and try again.") {
-                                val pin = account.weeklyPin(album)
+                                val pin = account.weeklyPin(album, forPlayback = false)
                                 kotlin.coroutines.coroutineContext.ensureActive()
                                 close()
                                 open(pin)
@@ -535,16 +501,36 @@ internal fun ColumnScope.WeeklyPicks(account: DroppedNeedle.Session, player: Lib
         }
         return
     }
+    val week = tab == WeeklyTab.Week && single == null
+    val summary = page?.let { if (week) it.summary(language, receipts.keys) else it.note }.orEmpty()
     if (television) FlowRow(verticalArrangement = Arrangement.Center, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Key(language[InterfaceLabel.Back], click = ::back)
         if (single == null) Box(Modifier.align(Alignment.CenterVertically).weight(1f)) { Heading(language[InterfaceLabel.Discover]) }
         else Spacer(Modifier.weight(1f))
         if (single != null) Key(language[InterfaceLabel.FullList]) { load(tab) }
-        Key(language[InterfaceLabel.Refresh]) { load(tab, pick = single) }
+        Key(language[if (newPicksReady) InterfaceLabel.ShowNewPicks else InterfaceLabel.Refresh]) { load(tab, pick = single) }
     } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         AlbumIcon(language[InterfaceLabel.Back], R.drawable.oh_arrow_left, raised = false, click = ::back)
-        Text(language[InterfaceLabel.Discover], Modifier.weight(1f), color = lime, fontWeight = FontWeight.Bold,
-            fontSize = 23.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        var choosing by remember { mutableStateOf(false) }
+        Box(Modifier.weight(1f)) {
+            Row(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button) { choosing = true },
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(language[tab.title], Modifier.weight(1f, fill = false).semantics { heading() },
+                    color = lime, fontWeight = FontWeight.Bold, fontSize = 23.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.width(6.dp))
+                Icon(painterResource(R.drawable.oh_chevron_down), null, Modifier.size(18.dp), tint = lime)
+            }
+            ListeningMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
+                for (section in WeeklyTab.entries) if (section != WeeklyTab.Kept) {
+                    DropdownMenuItem(text = { Text(language[section.title]) }, onClick = {
+                        choosing = false
+                        load(section)
+                    }, trailingIcon = {
+                        if (tab == section) Icon(painterResource(R.drawable.oh_check), null, Modifier.size(18.dp), tint = lime)
+                    })
+                }
+            }
+        }
         PhoneIcon(language[InterfaceLabel.Refresh], R.drawable.oh_refresh_cw) { load(tab, pick = single) }
     }
     if (television) {
@@ -560,28 +546,15 @@ internal fun ColumnScope.WeeklyPicks(account: DroppedNeedle.Session, player: Lib
             if (restoreAnswers) { answersButton.requestFocus(); restoreAnswers = false }
         }
     } else {
-        FlowRow(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            var choosing by remember { mutableStateOf(false) }
-            Box(Modifier.align(Alignment.CenterVertically)) {
-                SecondaryButton(onClick = { choosing = true }) {
-                    Text(language[tab.title])
-                    Spacer(Modifier.width(6.dp))
-                    Icon(painterResource(R.drawable.oh_chevron_down), null, Modifier.size(18.dp))
-                }
-                ListeningMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
-                    for (section in WeeklyTab.entries) if (section != WeeklyTab.Kept) {
-                        DropdownMenuItem(text = { Text(language[section.title]) }, onClick = {
-                            choosing = false
-                            load(section)
-                        }, trailingIcon = {
-                            if (tab == section) Icon(painterResource(R.drawable.oh_check), null, Modifier.size(18.dp))
-                        })
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            if (newPicksReady) {
+                Box(Modifier.weight(1f)) {
+                    TextButton(onClick = { load(WeeklyTab.Week) }) {
+                        Text(language[InterfaceLabel.ShowNewPicks], color = lime)
                     }
                 }
-            }
-            SecondaryButton(onClick = { review() }, shape = RoundedCornerShape(12.dp)) {
-                Text(language[InterfaceLabel.Answers])
-            }
+            } else Text(summary, Modifier.weight(1f), color = muted, style = MaterialTheme.typography.bodySmall)
+            TextButton(onClick = { review() }) { Text(language[InterfaceLabel.Answers], color = lime) }
         }
     }
     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -605,15 +578,26 @@ internal fun ColumnScope.WeeklyPicks(account: DroppedNeedle.Session, player: Lib
         }
     }
     val current = page ?: return
-    val week = tab == WeeklyTab.Week && single == null
-    val summary = if (week) current.summary(language, receipts.keys) else current.note
-    if (summary.isNotEmpty()) Text(summary, color = muted)
+    if (television && !newPicksReady && summary.isNotEmpty()) Text(summary, color = muted)
+    if (week) weekBuild?.let { build ->
+        WatchWeeklySet(account, build, foreground && !busy && sampling == null && options == null &&
+            adding == null && singleDetails == null, expired) { fresh ->
+            if (build === weekBuild && tab == WeeklyTab.Week && !busy && single == null) {
+                weekBuild = null
+                when {
+                    fresh == null -> message = language[InterfaceLabel.DiscoverStillUpdating]
+                    current.albums.isEmpty() -> page = fresh
+                    else -> newPicksReady = true
+                }
+            }
+        }
+    }
     if (current.albums.isEmpty() && single == null && tab == WeeklyTab.Past)
         Text(if (applied == PastFilter()) language[InterfaceLabel.NoPastWeeks] else language[InterfaceLabel.NoMatchingPicks], color = muted)
     else if (current.albums.isEmpty() && current.note.isEmpty()) Text(language[InterfaceLabel.NoWeeklyAlbums], color = muted)
     LazyColumn(Modifier.weight(1f), state = scroll, verticalArrangement = Arrangement.spacedBy(if (television) 16.dp else 12.dp),
         contentPadding = PaddingValues(top = 12.dp, bottom = 20.dp + if (television) 0.dp else LocalDockInset.current)) {
-        if (week && current.albums.isEmpty()) item {
+        if (week && !current.updating && current.albums.isEmpty()) item {
             val entry = remember { FocusRequester() }
             Box(Modifier.focusRequester(entry)) {
                 if (television) Key(language[InterfaceLabel.AddDiscoverArtist]) { if (!busy) addingArtist = true }
@@ -633,7 +617,7 @@ internal fun ColumnScope.WeeklyPicks(account: DroppedNeedle.Session, player: Lib
                 Heading(album.heading)
             val openOwnedAlbum: () -> Unit = {
                 runAction("Couldn’t find this album in your library. Refresh your picks and try again.") {
-                    val pin = account.weeklyPin(album)
+                    val pin = account.weeklyPin(album, forPlayback = false)
                     kotlin.coroutines.coroutineContext.ensureActive()
                     close()
                     open(pin)
@@ -648,132 +632,46 @@ internal fun ColumnScope.WeeklyPicks(account: DroppedNeedle.Session, player: Lib
                         require(tracks.tracks.isNotEmpty())
                         kotlin.coroutines.coroutineContext.ensureActive()
                         if (!player.acceptPlay(request)) return@runAction
-                        player.play(tracks.tracks, 0, BrowseSource(Destination.Discover, local).continuation(tracks.next))
+                        player.play(tracks.tracks, 0, BrowseSource(Destination.Discover, local).continuation(tracks.next, tracks.extent))
                         (played ?: close)()
                     }
                 }
             }
             if (!television) {
                 val listeningAlong by player.listeningAlong.collectAsState()
-                val previewItem = if (listeningAlong == null) album.expandedSample() else null
-                val reason = explanations[group]?.text ?: album.reason
-                val pickActions = album.actions(tab).filter { showRequests || it != PickAction.Request }
-                Surface(Modifier.fillMaxWidth().pickVisibility(account, album, foreground && sampling == null),
-                    shape = RoundedCornerShape(14.dp), color = panel,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(Modifier.fillMaxWidth().clickable {
-                            if (album.playable) openOwnedAlbum()
-                            else album.detailsItem()?.let { details ->
-                                scope.launch { account.reportOpened(album) }
-                                singleDetails = details to album
-                            }
-                        }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            val size = Modifier.size(64.dp).clip(RoundedCornerShape(10.dp))
-                            if (album.local != null) Cover(account, requireNotNull(album.local).id, size)
-                            else if (group != null) Cover(account, "", size, tile = "group:$group")
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(album.title, color = lettering, style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                val sub = listOf(album.artist, receipts[group] ?: album.status(language))
-                                    .filter(String::isNotBlank).joinToString(" · ")
-                                if (sub.isNotBlank()) Text(sub, color = lime, style = MaterialTheme.typography.bodySmall,
-                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            }
-                            Icon(painterResource(R.drawable.oh_chevron_right), null, Modifier.size(18.dp), tint = muted)
+                val sample = if (listeningAlong == null) album.expandedSample() else null
+                val details = album.detailsItem()
+                val explanation = explanations[group]
+                val canSave = !staleWeek() && group != null && tab != WeeklyTab.Past && group !in receipts && (album.canSave || album.saved)
+                PhoneWeeklyCard(account, album, busy, receipts[group], explanation,
+                    modifier = Modifier.fillMaxWidth().pickVisibility(account, album, foreground && sampling == null),
+                    choices = if (staleWeek() || group in receipts) emptyList() else album.actions(tab).filter { showRequests || it != PickAction.Request },
+                    play = playOwnedAlbum, view = openOwnedAlbum,
+                    preview = sample?.let { item -> { if (!busy && player.preview.open(item, album)) sampling = item } },
+                    save = if (!canSave) null else ({
+                        runAction("Couldn’t confirm this change. Refresh Later to check.", true) {
+                            account.setLater(album, !album.saved)
+                            page = current.afterLater(tab, group, !album.saved)
+                            message = if (album.saved) language[InterfaceLabel.RemovedLater] else language[InterfaceLabel.SavedLater]
                         }
-                        if (reason.isNotBlank()) Text(reason, color = muted, style = MaterialTheme.typography.bodySmall)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (album.playable) {
-                                PrimaryButton(onClick = playOwnedAlbum, modifier = Modifier.heightIn(min = 42.dp),
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
-                                    Icon(painterResource(R.drawable.oh_play_filled), null, Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(language[InterfaceLabel.PlayAlbum], fontWeight = FontWeight.Bold)
-                                }
-                                SecondaryButton(onClick = openOwnedAlbum,
-                                    modifier = Modifier.semantics { contentDescription = language[InterfaceLabel.ViewAlbum] + " · " + album.title + " · " + album.artist },
-                                    shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
-                                    Text(language[InterfaceLabel.ViewAlbum])
-                                }
-                                if (player.current != null && station == null) {
-                                    SecondaryButton(onClick = { if (!busy) adding = player.queueID to album },
-                                        shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
-                                        Text(language[InterfaceLabel.QueueAlbum])
-                                    }
-                                }
-                            } else if (previewItem != null) {
-                                val label = language[InterfaceLabel.PreviewMusic]
-                                PrimaryButton(onClick = { if (!busy && player.preview.open(previewItem, album)) sampling = previewItem },
-                                    modifier = Modifier.heightIn(min = 42.dp).semantics { contentDescription = label + " " + album.title + " · " + album.artist },
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
-                                    Icon(painterResource(R.drawable.oh_headphones), null, Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(label, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                            if (album.playable && previewItem != null) {
-                                val label = language[InterfaceLabel.PreviewMusic]
-                                SecondaryButton(onClick = { if (!busy && player.preview.open(previewItem, album)) sampling = previewItem },
-                                    modifier = Modifier.semantics { contentDescription = label + " " + album.title + " · " + album.artist },
-                                    shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
-                                    Icon(painterResource(R.drawable.oh_headphones), null, Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(label)
-                                }
-                            }
-                            album.detailsItem()?.let { details ->
-                                SecondaryButton(onClick = {
-                                    scope.launch { account.reportOpened(album) }
-                                    singleDetails = details to album
-                                }, shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
-                                    Text(if (album.playable) language[InterfaceLabel.Editions] else language[InterfaceLabel.Details])
-                                }
-                            }
-                            album.catalogArtist?.let { artist ->
-                                SecondaryButton(onClick = { if (!busy) artistPage = index to artist },
-                                    modifier = Modifier.semantics { contentDescription = language[InterfaceLabel.MiniArtist] + " · " + artist.name + " · " + album.title },
-                                    shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
-                                    Text(language[InterfaceLabel.MiniArtist])
-                                }
-                            }
-                            if (group != null) {
-                                SecondaryButton(onClick = {
-                                    if (group in explanations) explanations = explanations - group
-                                    else runAction("Couldn’t load more details.") {
-                                        val text = account.pickReason(album)
-                                        explanations = explanations + (group to text)
-                                    }
-                                }, shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
-                                    Text(if (group in explanations) language[InterfaceLabel.LessPick] else language[InterfaceLabel.WhyPick])
-                                }
-                                explanations[group]?.seeds?.takeIf { it.isNotEmpty() }?.let { seeds ->
-                                    SecondaryButton(onClick = { if (!busy) taste = seeds },
-                                        shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
-                                        Text(language[InterfaceLabel.TuneArtists])
-                                    }
-                                }
-                                if (group !in receipts && pickActions.isNotEmpty()) {
-                                    SecondaryButton(onClick = { if (!busy) options = album },
-                                        shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
-                                        Text(language[InterfaceLabel.MorePick])
-                                    }
-                                }
-                                if (tab != WeeklyTab.Past && group !in receipts && (album.canSave || album.saved)) {
-                                    SecondaryButton(onClick = {
-                                        runAction("Couldn’t confirm this change. Refresh Later to check.", true) {
-                                            account.setLater(album, !album.saved)
-                                            page = current.afterLater(tab, group, !album.saved)
-                                            message = if (album.saved) language[InterfaceLabel.RemovedLater] else language[InterfaceLabel.SavedLater]
-                                        }
-                                    }, shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
-                                        Text(if (album.saved) language[InterfaceLabel.RemoveLater] else language[InterfaceLabel.SaveLater])
-                                    }
-                                }
-                            }
+                    }),
+                    queue = if (album.playable && player.current != null && station == null) ({
+                        adding = player.queueID to album
+                    }) else null,
+                    details = details?.let { item -> {
+                        scope.launch { account.reportOpened(album) }
+                        singleDetails = item to album
+                    } },
+                    artist = album.catalogArtist?.let { artist -> { artistPage = index to artist } },
+                    why = group?.let { id -> {
+                        if (id in explanations) explanations = explanations - id
+                        else runAction("Couldn’t load more details.") {
+                            val text = account.pickReason(album)
+                            explanations = explanations + (id to text)
                         }
-                    }
-                }
+                    } },
+                    tune = explanation?.seeds?.takeIf { it.isNotEmpty() }?.let { seeds -> { taste = seeds } },
+                    answer = { decide(album, it) })
                 return@itemsIndexed
             }
             Column(Modifier.focusable(television && album.local == null && group == null && album.sampleItem() == null),
@@ -791,8 +689,10 @@ internal fun ColumnScope.WeeklyPicks(account: DroppedNeedle.Session, player: Lib
                 val reason = explanations[group]?.text ?: album.reason
                 if (reason.isNotBlank()) Text(reason, color = muted)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (album.playable) {
+                    if (album.canOpen) {
                         LabeledKey(language[InterfaceLabel.ViewAlbum], language[InterfaceLabel.ViewAlbum] + " · " + album.title + " · " + album.artist, click = openOwnedAlbum)
+                    }
+                    if (album.playable) {
                         Key(language[InterfaceLabel.PlayAlbum], click = playOwnedAlbum)
                         if (player.current != null && station == null) Key(language[InterfaceLabel.QueueAlbum]) {
                             if (!busy) adding = player.queueID to album
@@ -832,8 +732,15 @@ internal fun ColumnScope.WeeklyPicks(account: DroppedNeedle.Session, player: Lib
                             Key(language[InterfaceLabel.TuneArtists]) { if (!busy) taste = seeds }
                         }
                         if (group !in receipts && album.actions(tab).filter { showRequests || it != PickAction.Request }.isNotEmpty())
-                            Key(language[InterfaceLabel.MorePick]) { if (!busy) options = album }
+                            Key(language[InterfaceLabel.MorePick]) {
+                                if (staleWeek()) message = language[if (newPicksReady) InterfaceLabel.ShowNewPicks else InterfaceLabel.HomeRefreshPrevious]
+                                else if (!busy) options = album
+                            }
                         if (tab != WeeklyTab.Past && group !in receipts && (album.canSave || album.saved)) Key(if (album.saved) language[InterfaceLabel.RemoveLater] else language[InterfaceLabel.SaveLater]) {
+                            if (staleWeek()) {
+                                message = language[if (newPicksReady) InterfaceLabel.ShowNewPicks else InterfaceLabel.HomeRefreshPrevious]
+                                return@Key
+                            }
                             runAction("Couldn’t confirm this change. Refresh Later to check.", true) {
                                 account.setLater(album, !album.saved)
                                 page = current.afterLater(tab, group, !album.saved)
@@ -869,6 +776,103 @@ private fun DiscoverDetailRow(icon: Int, title: String, subtitle: String, descri
                 Text(subtitle, color = muted, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             Icon(painterResource(R.drawable.oh_chevron_right), null, Modifier.size(18.dp), tint = muted)
+        }
+    }
+}
+
+// Keep the filter form and its request in their own composition. The combined
+// WeeklyPicks method produced invalid DEX registers in the optimized Android build.
+@Composable
+private fun ColumnScope.PastWeeksEditor(
+    account: DroppedNeedle.Session,
+    television: Boolean,
+    applied: PastFilter,
+    expired: () -> Unit,
+    back: () -> Unit,
+    onApplied: (PastFilter, WeeklyPage) -> Unit
+) {
+    val language = LocalLanguage.current.active
+    var draft by remember { mutableStateOf(applied) }
+    var submission by remember { mutableStateOf<PastFilter?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    val initialChoice = remember { FocusRequester() }
+    // This effect belongs to the editor. Back cancels the read without changing the list.
+    LaunchedEffect(submission) {
+        val filter = submission ?: return@LaunchedEffect
+        failed = false
+        try {
+            val result = account.weekly(WeeklyTab.Past, filter = filter, language = language)
+            kotlin.coroutines.coroutineContext.ensureActive()
+            onApplied(filter, result)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: SessionExpired) {
+            expired()
+        } catch (_: Exception) {
+            failed = true
+            submission = null
+        }
+    }
+    if (!television) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AlbumIcon(language[InterfaceLabel.Back], R.drawable.oh_arrow_left, raised = false, click = back)
+            Text(language[InterfaceLabel.PastWeeks], Modifier.weight(1f).semantics { heading() },
+                color = lettering, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            SecondaryButton(onClick = { if (submission == null) submission = PastFilter() },
+                enabled = submission == null, shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
+                Text(language[InterfaceLabel.ResetFilter])
+            }
+        }
+    }
+    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (television) Heading(language[InterfaceLabel.PastWeeks])
+        OutlinedTextField(draft.query, { draft = draft.copy(query = it); failed = false }, singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            label = { Text(language[InterfaceLabel.PickQuery]) }, modifier = Modifier.fillMaxWidth(), isError = !draft.valid,
+            enabled = submission == null)
+        if (!draft.valid) Text(language[InterfaceLabel.PickQueryLimit], color = MaterialTheme.colorScheme.error)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            for (answer in PastAnswer.entries) {
+                val chosen = answer == draft.answer
+                Box(if (answer == applied.answer) Modifier.focusRequester(initialChoice) else Modifier) {
+                    if (television) {
+                        val prefix = if (chosen) "✓ " else ""
+                        Key(prefix + language[answer.title], chosen) {
+                            if (submission == null) { draft = draft.copy(answer = answer); failed = false }
+                        }
+                    } else {
+                        val prefix = if (chosen) "✓ " else ""
+                        FilterChip(chosen, onClick = {
+                            if (submission == null) { draft = draft.copy(answer = answer); failed = false }
+                        }, label = { Text(prefix + language[answer.title]) }, border = null, colors = phoneChipColors())
+                    }
+                }
+            }
+        }
+        LaunchedEffect(Unit) { if (television) initialChoice.requestFocus() }
+        if (draft.answer == PastAnswer.Kept) Text(language[InterfaceLabel.KeptHint], color = muted)
+        if (submission != null) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (failed) Text(language[InterfaceLabel.FilterFailed], color = MaterialTheme.colorScheme.error)
+        if (television) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (draft.valid) Key(language[InterfaceLabel.ApplyFilter], true) {
+                if (submission == null) submission = draft.copy(query = draft.query.trim())
+            }
+            Key(language[InterfaceLabel.ResetFilter]) { if (submission == null) submission = PastFilter() }
+            Key(language[InterfaceLabel.Cancel], click = back)
+        }
+    }
+    if (!television) {
+        HorizontalDivider(color = muted.copy(alpha = .25f))
+        Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SecondaryButton(onClick = back, modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                shape = RoundedCornerShape(12.dp)) { Text(language[InterfaceLabel.Cancel]) }
+            PrimaryButton(onClick = {
+                if (submission == null) submission = draft.copy(query = draft.query.trim())
+            }, enabled = draft.valid && submission == null, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                Text(language[InterfaceLabel.ApplyFilter], fontWeight = FontWeight.Bold)
+            }
         }
     }
 }

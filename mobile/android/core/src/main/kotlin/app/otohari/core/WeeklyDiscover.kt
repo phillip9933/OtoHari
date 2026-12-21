@@ -31,12 +31,27 @@ data class PastFilter(val query: String = "", val answer: PastAnswer = PastAnswe
 data class WeeklyAlbum internal constructor(
     val title: String, val artist: String, val group: String?, val artistId: String?,
     val local: Pin?, val reason: String, val state: String, val heading: String, internal val requestable: Boolean,
-    val weekly: Boolean = false, val plays: Int? = null
+    val weekly: Boolean = false, val plays: Int? = null,
+    val place: AlbumPlace? = null, private val allowed: Boolean = true,
+    internal val weekKey: String = heading
 ) {
     // DN's artist_id on an AlbumRef is a MusicBrainz ID, never a library key.
     val catalogArtist: CatalogArtist? get() = artistId?.takeIf { it.matches(mbid) && artist.isNotBlank() }
         ?.let { CatalogArtist(it, artist.trim(), "", null) }
-    val playable get() = local != null || (state == "arrived" && group != null)
+    // A held album can still need approval. Keep View album available for the request.
+    val canOpen get() = place != AlbumPlace.Missing && (local != null || group != null && (state == "arrived" || place != null))
+    val playable get() = canOpen && allowed
+    internal val membership get() = place?.takeIf { it == AlbumPlace.Server || it == AlbumPlace.Waiting }?.label
+    // The shelf gives us an identity, not permission to act on an old answer.
+    // A failed refresh or a removed Later item leaves no actionable selection.
+    fun confirmedIn(page: WeeklyPage?): WeeklyAlbum? = page?.albums?.firstOrNull { candidate ->
+        candidate.weekKey == weekKey && when {
+            group != null -> candidate.group == group
+            local != null -> candidate.local?.key == local.key
+            else -> candidate.group == null && candidate.local == null && candidate.title == title && candidate.artist == artist
+        }
+    }
+
     val saved get() = state == "later"
     val canSave get() = group != null && state == "open" && local == null
     val status get() = status(AppLanguage.en)
@@ -58,14 +73,15 @@ data class WeeklyAlbum internal constructor(
             if (it == 1) language[InterfaceLabel.SingleListen]
             else language[InterfaceLabel.ListenCount].replace("{count}", it.toString())
         }
-        return listOfNotNull(answer?.let { language[it] }, count).joinToString(" · ")
+        return listOfNotNull(membership ?: answer?.let { language[it] }, count).joinToString(" · ")
     }
 }
 
 // Past weeks can report an arrival without a local ID. Match only when selected.
-suspend fun DroppedNeedle.Session.weeklyPin(album: WeeklyAlbum): Pin {
+suspend fun DroppedNeedle.Session.weeklyPin(album: WeeklyAlbum, forPlayback: Boolean = true): Pin {
+    require(album.canOpen)
+    if (forPlayback) require(album.playable && libraryAccess?.direct(album.place) != false)
     album.local?.let { return it }
-    require(album.playable)
     val group = checkedGroup(album)
     return Pin(Kind.Album, matchedAlbumID(group), album.title, album.artist, seed = RadioSeed(null, group, null, null))
 }
@@ -94,18 +110,27 @@ internal fun weekSummary(language: AppLanguage, answered: Int?, total: Int, note
     return if (note.isBlank()) progress else "$progress · $note"
 }
 
-data class WeeklyPage(val albums: List<WeeklyAlbum>, val note: String, val next: String?) {
+// Keep each week and pick in first-seen order. A later response replaces the
+// entire pick, including access to a local copy that may have changed.
+private data class WeeklyRowKey(val group: String? = null, val local: String? = null,
+                                val name: Pair<String, String>? = null)
+
+private fun mergedWeeklyAlbums(albums: List<WeeklyAlbum>) = albums.groupBy { it.weekKey }.values.flatMap { week ->
+    week.associateBy {
+        when {
+            it.group != null -> WeeklyRowKey(group = it.group)
+            it.local != null -> WeeklyRowKey(local = it.local.id)
+            else -> WeeklyRowKey(name = it.artist to it.title)
+        }
+    }.values
+}
+
+data class WeeklyPage(val albums: List<WeeklyAlbum>, val note: String, val next: String?, val updating: Boolean = false) {
     // Refresh the server state before showing a preview's actions. Never use a stale row number.
     fun selected(pick: WeeklyAlbum): WeeklyPage {
-        val match = albums.firstOrNull { candidate ->
-            candidate.heading == pick.heading && when {
-                pick.group != null -> candidate.group == pick.group
-                pick.local != null -> candidate.local?.key == pick.local.key
-                else -> candidate.group == null && candidate.local == null && candidate.title == pick.title && candidate.artist == pick.artist
-            }
-        }
-        return if (match == null) WeeklyPage(emptyList(), "This pick has changed. Open the full list to see current picks.", null)
-            else WeeklyPage(listOf(match), "", null)
+        val match = pick.confirmedIn(this)
+        return if (match == null) WeeklyPage(emptyList(), "This pick has changed. Open the full list to see current picks.", null, updating)
+            else WeeklyPage(listOf(match), "", null, updating)
     }
 
     fun afterLater(tab: WeeklyTab, group: String, saved: Boolean) = copy(albums = albums.mapNotNull {
@@ -126,25 +151,35 @@ data class WeeklyPage(val albums: List<WeeklyAlbum>, val note: String, val next:
     fun summary(language: AppLanguage, receipts: Set<String>) =
         weekSummary(language, answered(receipts), albums.size, note)
 
-    fun append(page: WeeklyPage) = copy(albums = albums + page.albums, next = page.next)
+    fun append(page: WeeklyPage) = page.copy(
+        albums = mergedWeeklyAlbums(albums + page.albums), note = page.note.ifEmpty { note }
+    )
 }
 
 private fun JSONObject.stringValue(key: String) = (opt(key) as? String)?.trim().orEmpty()
 // DN v3 uses Unix milliseconds. Retain second-based dates from older responses.
+private fun weeklyStamp(value: Long): Long? = when (value) {
+    in 1L until 100_000_000_000L -> value * 1000
+    in 100_000_000_000L..253402300799999L -> value
+    else -> null
+}
+
 internal fun weeklyDate(value: Long): String {
-    if (value !in 1..253402300799999L) return ""
-    val milliseconds = if (value < 100_000_000_000L) value * 1000 else value
+    val milliseconds = weeklyStamp(value) ?: return ""
     return DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(milliseconds))
 }
 
-internal fun weeklyAlbum(row: JSONObject, tab: WeeklyTab, heading: String = ""): WeeklyAlbum? {
+internal fun weeklyAlbum(row: JSONObject, tab: WeeklyTab, heading: String = "", access: LibraryAccess? = null,
+                         weekKey: String = heading): WeeklyAlbum? {
     val album = row.optJSONObject("album") ?: return null
     val title = album.stringValue("title").ifEmpty { return null }
     val artist = album.stringValue("artist_name")
     val group = album.mbid("musicbrainz_id")
-    val local = if (album.opt("in_library") == true) {
-        runCatching { identifier(album.stringValue("local_id")) }.getOrNull()?.let {
-            Pin(Kind.Album, it, title, artist, seed = album.collectionSeed(Kind.Album))
+    val place = album.place()
+    val held = if (place == null) album.opt("in_library") == true else place != AlbumPlace.Missing
+    val local = if (held) {
+        runCatching { identifier(album.optionalID("local_album_id") ?: album.stringValue("local_id")) }.getOrNull()?.let {
+            Pin(Kind.Album, it, title, album.libraryDetail(artist), seed = album.collectionSeed(Kind.Album))
         }
     } else null
     val state = when {
@@ -156,8 +191,9 @@ internal fun weeklyAlbum(row: JSONObject, tab: WeeklyTab, heading: String = ""):
     }
     return WeeklyAlbum(title, artist, group, album.mbid("artist_id"), local,
         row.optJSONObject("reason")?.stringValue("line").orEmpty(), state, heading,
-        album.opt("requested") == false && album.opt("in_library") == false, tab == WeeklyTab.Week,
-        (row.opt("plays") as? Int)?.takeIf { it >= 0 })
+        !held && album.opt("requested") == false && album.opt("in_library") == false, tab == WeeklyTab.Week,
+        (row.opt("plays") as? Int)?.takeIf { it >= 0 }, place,
+        access?.direct(place) ?: (place == null || place == AlbumPlace.Yours), weekKey)
 }
 
 suspend fun DroppedNeedle.Session.weekly(tab: WeeklyTab, cursor: String? = null, filter: PastFilter = PastFilter(),
@@ -175,10 +211,15 @@ suspend fun DroppedNeedle.Session.weekly(tab: WeeklyTab, cursor: String? = null,
     }
     val data = read("discover/" + tab.path, params = params)
     if (tab == WeeklyTab.Week) {
-        val set = data.optJSONObject("set")
-        val picks = set?.getJSONArray("picks").objects()
+        val status = data.getString("status")
+        // An invalid refresh must not replace a previously usable set with an empty one.
+        val set = if (data.isNull("set")) null else data.getJSONObject("set")
+        require(status != "ready" || set != null)
+        val picks = set?.getJSONArray("picks")
+        val albums = picks.objects().mapNotNull { weeklyAlbum(it, tab, access = libraryAccess) }
+        require(picks == null || picks.length() == 0 || albums.isNotEmpty())
         val next = weeklyDate(set?.optLong("next_set_at") ?: 0)
-        val message = when (data.getString("status")) {
+        val message = when (status) {
             "being_set_out" -> "Your weekly picks are being prepared."
             "reading_history" -> "DroppedNeedle is reading your listening history."
             "kept_last_week" -> "Showing the previous set while new picks are prepared."
@@ -187,13 +228,17 @@ suspend fun DroppedNeedle.Session.weekly(tab: WeeklyTab, cursor: String? = null,
         }
         val note = listOf(message, set?.stringValue("short_line").orEmpty(),
             if (next.isEmpty()) "" else "Next set $next").filter { it.isNotEmpty() }.joinToString(" · ")
-        return WeeklyPage(picks.mapNotNull { weeklyAlbum(it, tab) }, note, null)
+        return WeeklyPage(albums, note, null,
+            updating = status == "being_set_out" || status == "reading_history" || status == "kept_last_week")
     }
     val rows = data.getJSONArray("items").objects()
     val albums = if (history) rows.flatMap { week ->
-        val date = weeklyDate(week.optLong("week_start_at"))
-        week.getJSONArray("picks").objects().mapNotNull { weeklyAlbum(it, tab, date) }.filter { answer.includes(it.state) }
-    } else rows.mapNotNull { weeklyAlbum(it, tab) }
+        val start = week.optLong("week_start_at")
+        val date = weeklyDate(start)
+        val key = weeklyStamp(start)?.toString() ?: date
+        week.getJSONArray("picks").objects().mapNotNull { weeklyAlbum(it, tab, date, libraryAccess, key) }
+            .filter { answer.includes(it.state) }
+    } else rows.mapNotNull { weeklyAlbum(it, tab, access = libraryAccess) }
     val next = (data.opt("next_cursor") as? String)?.takeIf { it.isNotBlank() && it != cursor }
     val record = data.optJSONObject("record")
     val picked = record?.opt("picked") as? Int
@@ -202,7 +247,7 @@ suspend fun DroppedNeedle.Session.weekly(tab: WeeklyTab, cursor: String? = null,
     val note = if (history && picked != null && picked >= 0 && sampled != null && sampled in 0..picked && kept != null && kept in 0..picked)
         language[InterfaceLabel.AllWeeksSummary].replace("{picked}", picked.toString())
             .replace("{sampled}", sampled.toString()).replace("{kept}", kept.toString()) else ""
-    return WeeklyPage(albums, note, next)
+    return WeeklyPage(mergedWeeklyAlbums(albums), note, next)
 }
 
 suspend fun DroppedNeedle.Session.pickReason(album: WeeklyAlbum): PickReason = pickReason(checkedGroup(album))

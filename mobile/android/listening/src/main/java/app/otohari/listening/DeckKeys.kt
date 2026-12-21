@@ -11,6 +11,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -47,13 +49,14 @@ internal fun DeckAction(label: String, action: () -> Unit) {
 internal fun DeckButton(key: DeckKey, label: String, modifier: Modifier = Modifier,
                         enabled: Boolean = true, active: Boolean = false,
                         click: () -> Unit, content: @Composable (Color) -> Unit) {
+    val pulse = rememberPlayerPulse(key.tile, key.style)
     val input = remember { MutableInteractionSource() }
     val down by input.collectIsPressedAsState()
     var focused by remember { mutableStateOf(false) }
     // Keep the focus and hit rectangle steady while the key travels.
     Box(modifier.fillMaxSize().onFocusChanged { focused = it.isFocused }
         .semantics(mergeDescendants = true) { contentDescription = label; if (active) selected = true }
-        .clickable(interactionSource = input, indication = null, enabled = enabled, role = Role.Button, onClick = click)
+        .clickable(interactionSource = input, indication = null, enabled = enabled, role = Role.Button, onClick = { pulse(); click() })
         .alpha(if (enabled) 1f else .48f)) {
         DeckFaceplate(key, down, focused, active, content)
     }
@@ -122,6 +125,8 @@ internal fun DeckFaceplate(key: DeckKey, pressed: Boolean = false, focused: Bool
             else -> null
         }
         val size = if (ratio != null) Modifier.aspectRatio(ratio) else Modifier.fillMaxSize()
+        // Use the actual key face after aspect fit, not its full grid column.
+        val faceWidth = if (ratio == null) maxWidth else minOf(maxWidth, maxHeight * ratio)
         Box(size.background(if (plain) Color.Transparent else Color(0xaa080809), shape)
             .border(if (focused) 3.dp else 1.dp, if (focused) lettering else Color(0x58ffffff), shape)
             .padding(if (focused) 3.dp else 1.dp).padding(top = if (pushed) 3.dp else 0.dp, bottom = depth.dp)) {
@@ -130,7 +135,12 @@ internal fun DeckFaceplate(key: DeckKey, pressed: Boolean = false, focused: Bool
                 if (caption.isNullOrBlank() || keyHeight < 42.dp) content(fg)
                 else Column(Modifier.fillMaxSize().padding(vertical = 3.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     val line: @Composable () -> Unit = {
-                        Text(caption, color = fg, fontSize = if (keyHeight >= 80.dp) 13.sp else 9.sp,
+                        val preferred = if (keyHeight >= 80.dp) 13f else 9f
+                        val captionSize = with(androidx.compose.ui.platform.LocalDensity.current) {
+                            val fit = ((faceWidth - 8.dp) / (.63f * caption.length)).toSp()
+                            fit.value.coerceIn(9f, preferred).sp
+                        }
+                        Text(caption, color = fg, fontSize = captionSize, letterSpacing = 0.sp,
                             lineHeight = if (keyHeight >= 80.dp) 15.sp else 11.sp, fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -145,6 +155,20 @@ internal fun DeckFaceplate(key: DeckKey, pressed: Boolean = false, focused: Bool
         }
     }
 }
+
+// Measure along the tile's height before rotating. This gives vertical captions
+// the same wrapping, line reservation and right-to-left column order as 1.8.
+private fun Modifier.captionOrientation(vertical: Boolean): Modifier = if (!vertical) this else
+    layout { measurable, bounds ->
+        val content = measurable.measure(bounds.copy(
+            minWidth = bounds.minHeight, maxWidth = bounds.maxHeight,
+            minHeight = bounds.minWidth, maxHeight = bounds.maxWidth
+        ))
+        layout(content.height, content.width) {
+            val shift = (content.height - content.width) / 2
+            content.placeWithLayer(shift, -shift) { rotationZ = 90f }
+        }
+    }
 
 @Composable
 internal fun DeckCaption(tile: PlayerTile, text: String, television: Boolean, modifier: Modifier = Modifier, hearth: Boolean = false) {
@@ -173,8 +197,10 @@ internal fun DeckCaption(tile: PlayerTile, text: String, television: Boolean, mo
         else -> null
     }
     val inset = if (face == Color.Transparent) 0.dp else 8.dp
+    val vertical = tile.appearance.textOrientation == "vertical"
     Box(modifier.fillMaxSize().padding(2.dp).background(face, RoundedCornerShape(5.dp))
-        .padding(horizontal = inset), contentAlignment = when (tile.appearance.vAlign) {
+        .clipToBounds().captionOrientation(vertical).padding(horizontal = inset),
+        contentAlignment = when (tile.appearance.vAlign) {
             "start" -> Alignment.TopCenter
             "end" -> Alignment.BottomCenter
             else -> Alignment.Center
@@ -184,7 +210,8 @@ internal fun DeckCaption(tile: PlayerTile, text: String, television: Boolean, mo
                 TileAlign.Start -> TextAlign.Start
                 TileAlign.Center -> TextAlign.Center
                 TileAlign.End -> TextAlign.End
-            }, maxLines = tile.maxLines, fontSize = font.sp, lineHeight = (font + 2).sp,
+            }, minLines = if (tile.appearance.reserveLines == true) tile.maxLines.coerceAtLeast(1) else 1,
+            maxLines = if (tile.maxLines == 0) Int.MAX_VALUE else tile.maxLines, fontSize = font.sp, lineHeight = (font + 2).sp,
             letterSpacing = if (style == InfoStyle.Engraved) 1.sp else 0.sp,
             fontWeight = if (title) FontWeight.Bold else FontWeight.Normal, overflow = TextOverflow.Ellipsis)
     }

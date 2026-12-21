@@ -6,7 +6,7 @@ import kotlinx.coroutines.ensureActive
 import org.json.JSONObject
 
 enum class ArtistSection(val label: String) {
-    Songs("Songs"), Albums("Albums"), Appearances("Appears on"), Favorites("Favorites"), Rated("Rated"), Related("Similar artists");
+    Songs("Songs"), Popularity("By popularity"), Albums("Albums"), Appearances("Appears on"), Favorites("Favorites"), Rated("Rated"), Related("Similar artists");
 
     val collections get() = this == Albums || this == Appearances || this == Related
     val personal get() = this == Favorites || this == Rated
@@ -53,6 +53,42 @@ private suspend fun DroppedNeedle.Session.artistDetails(local: JSONObject, catal
     return ArtistProfile(summary, (0 until (tags?.length() ?: 0)).mapNotNull {
         (tags?.opt(it) as? String)?.trim()?.takeIf(String::isNotEmpty)
     }.distinct(), extended.field("description"), catalog?.radio, catalog, PortraitLink.parse(extended.field("image")))
+}
+
+// Rank only owned occurrences, never the remote chart entries themselves. Fetch
+// extra pages only on explicit request. A partial ranking would misorder later hits.
+internal suspend fun DroppedNeedle.Session.popularArtistSongs(pin: Pin): TrackPage {
+    val first = tracks(false, source = pin, limit = 100)
+    if (first.tracks.isEmpty()) return first
+    try {
+        val id = pin.seed?.artist?.takeIf { it.matches(mbid) } ?: artistSummary(pin).mbid("artist_mbid") ?: return first
+        val chart = read("artists/$id/top-songs", params = mapOf("source" to "listenbrainz", "count" to "50"))
+        if (chart.field("source") != "listenbrainz") return first
+        val rows = chart.optJSONArray("songs") ?: return first
+        val scores = mutableMapOf<String, Long>()
+        for (index in 0 until minOf(50, rows.length())) {
+            val row = rows.optJSONObject(index) ?: continue
+            val key = row.mbid("recording_mbid") ?: continue
+            val count = (row.opt("listen_count") as? Number)?.toString()?.toLongOrNull() ?: continue
+            if (count >= 0) scores[key] = maxOf(scores[key] ?: 0L, count)
+        }
+        if (scores.isEmpty()) return first
+        val songs = first.tracks.toMutableList()
+        val plays = first.serverPlays.toMutableMap()
+        val seen = mutableSetOf<String>()
+        var next = first.next
+        while (next != null) {
+            // Fall back to ordinary paging for giant libraries or broken cursors.
+            if (seen.size >= 19 || !seen.add(next)) return first
+            val page = tracks(false, cursor = next, source = pin, limit = 100)
+            songs.addAll(page.tracks)
+            plays.putAll(page.serverPlays)
+            next = page.next
+        }
+        return TrackPage(songs.sortedByDescending { scores[it.seed?.recording] ?: -1L }, null, serverPlays = plays)
+    } catch (e: CancellationException) { throw e }
+    catch (e: SessionExpired) { throw e }
+    catch (_: Exception) { currentCoroutineContext().ensureActive(); return first }
 }
 
 internal suspend fun DroppedNeedle.Session.artistCollections(pin: Pin, section: ArtistSection, cursor: String?): BrowsePage {

@@ -15,6 +15,7 @@ import androidx.media3.exoplayer.source.MediaSource
 import app.otohari.core.Station
 import app.otohari.core.StationVote
 import app.otohari.core.UpcomingOrder
+import app.otohari.core.upcomingPositions
 import app.otohari.core.UpcomingEdit
 import app.otohari.core.DroppedNeedle
 import app.otohari.core.Track
@@ -42,6 +43,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.distinctUntilChanged
 import app.otohari.core.Continuation
 import app.otohari.core.upcomingPage
@@ -62,8 +64,13 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
         }.build()
     private val processor = PlaybackSound.GainProcessor()
     private val outputMonitor = OutputMonitor(::updateOutput)
+    private val playingSong = PlayingSong(context.applicationContext.cacheDir)
+    private val bufferControl = MusicLoadControl(
+        context.applicationContext.getSystemService(android.app.ActivityManager::class.java)?.isLowRamDevice != false
+    )
     private val local = ExoPlayer.Builder(context.applicationContext,
         PlaybackSound.renderers(context.applicationContext, processor, outputMonitor))
+        .setLoadControl(bufferControl)
         .setMediaSourceFactory(object : MediaSource.Factory by MediaSource.Factory.UNSUPPORTED {
             override fun getSupportedTypes() = intArrayOf(androidx.media3.common.C.CONTENT_TYPE_OTHER)
             override fun createMediaSource(mediaItem: MediaItem) = source(mediaItem)
@@ -180,6 +187,17 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
     val upcoming = order.asStateFlow()
     val current: Track? get() = queue.getOrNull(player.currentMediaItemIndex)
 
+    // The display can include a local file without changing Media3 seek or stall decisions.
+    val availablePosition: Long get() {
+        if (engine.playbackState == Player.STATE_READY && speakers?.connected != true &&
+            (engine.currentMediaItem?.localConfiguration?.tag as? AudioEntry)?.let {
+                it.localFile || it.buffer?.complete == true
+            } == true) {
+            duration.takeIf { it > 0 }?.let { return it }
+        }
+        return engine.bufferedPosition
+    }
+
     val streamInfo: StreamInfo? get() {
         if (engine.playbackState == Player.STATE_IDLE || engine.playerError != null) return null
         if (speakers?.connected == true) return speakers.streamInfo
@@ -190,9 +208,13 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
     val windowStart = skippedHistory.asStateFlow()
     private val paged = MutableStateFlow(false)
     val hasMoreSongs = paged.asStateFlow()
+    // Zero for a complete queue, null while the server total is unknown.
+    private val pendingCount = MutableStateFlow<Int?>(0)
+    val remainingSongs = pendingCount.asStateFlow()
     private var continuation: Continuation? = null
         set(value) {
             field = value
+            pendingCount.value = if (value == null) 0 else value.extent?.remaining
             paged.value = value != null
         }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -373,47 +395,88 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
     private val waveformAudio = WaveformAudio(
         context.applicationContext.cacheDir, http, { downloads?.file(it) },
         { if (preferences.online) preferences.selected() else null }, { downloads?.waveform(it) },
-        waveformCache, session::stream,
+        waveformCache, playingSong::scan, stream = session::stream,
     )
     private val peaks = WaveformReader(waveformAudio::read)
+    private val localWaveform = waveformAudio::readSaved
     private var prefetchJob: Job? = null
+
+    // The waveform can finish its first attempt before the download or
+    // temporary playback file. Wait only while that song is still visible.
+    fun hasLocalWaveformSource(id: String) = playingSong.scan(id)?.complete == true ||
+        downloads?.status?.value?.songs?.any { it.track.id == id } == true
+
+    suspend fun awaitLocalWaveformSource(id: String) {
+        if (hasLocalWaveformSource(id)) return
+        val saved = downloads?.status
+        if (saved == null) playingSong.available.first { it == id }
+        else kotlinx.coroutines.flow.combine(saved, playingSong.available) { state, ready ->
+            ready == id || state.songs.any { it.track.id == id }
+        }.first { it }
+    }
 
     suspend fun waveform(track: Track, savedOnly: Boolean = false,
                          report: ((WaveformProgress) -> Unit)? = null): List<Float> {
         if (current?.id != track.id || player.playbackState == Player.STATE_IDLE) return emptyList()
         prefetchJob?.cancel()
         prefetchJob = null
-        val value = if (savedOnly) peaks.read(track, duration, waveformAudio::readSaved, report)
-            else peaks.read(track, duration, report = report)
-        if (current?.id != track.id) return emptyList()
+        val length = duration
+        val key = track.waveformKey(length)
+        if (current?.waveformKey(length) != key) return emptyList()
+        val value = if (savedOnly) peaks.read(track, length, localWaveform, report)
+            else peaks.read(track, length, report = report)
+        if (current?.waveformKey(length) != key) return emptyList()
         if (value.isNotEmpty()) scheduleNextWaveformPrefetch()
         return value
     }
 
     private fun scheduleNextWaveformPrefetch() {
-        val nextIndex = player.currentMediaItemIndex + 1
-        val nextTrack = queue.getOrNull(nextIndex) ?: return
+        fun following() = upcomingPositions(player.currentMediaItemIndex, queue.size, player.repeatMode,
+            sleep.remainingTracks.value).firstOrNull()
+        val nextIndex = following() ?: return
+        val nextTrack = queue[nextIndex]
         val nextMs = nextTrack.durationSeconds?.takeIf { it > 0 && it <= 3600 }?.let { (it * 1000).toLong() } ?: return
-        if (peaks.hasCached(nextTrack.id)) return
-        if (downloads?.file(nextTrack.id) == null && !preferences.online) return
+        if (peaks.hasCached(nextTrack, nextMs)) return
+        // Never stream another whole song for an unseen rail. Reuse the
+        // upcoming-song cache or a download, including one still in flight.
+        val files = downloads
         prefetchJob?.cancel()
         prefetchJob = scope.launch {
+            val key = nextTrack.waveformKey(nextMs)
+            fun stillNext() = following() == nextIndex && queue.getOrNull(nextIndex)?.waveformKey(nextMs) == key
             delay(1500)
-            peaks.prefetch(nextTrack, nextMs)
+            if (!stillNext()) return@launch
+            val saved = files?.status?.value?.songs?.any { it.track.id == nextTrack.id } == true
+            peaks.prefetch(nextTrack, nextMs, localWaveform)
+            if (saved || files == null || peaks.hasCached(nextTrack, nextMs)) return@launch
+            files.status.first { state -> state.songs.any { it.track.id == nextTrack.id } }
+            if (stillNext()) peaks.prefetch(nextTrack, nextMs, localWaveform)
         }
     }
 
     private suspend fun readCover(song: Track) = downloads?.cover(song) ?: session.cover(song)
 
     private val queueCovers = QueueThumbnails<android.graphics.Bitmap>(scope)
-    suspend fun queueThumbnail(song: Track) = withContext(Dispatchers.Main.immediate) {
-        queueCovers.get(song.artworkId) { decodeArtwork(readCover(song), maxEdge = 160) }
+    // A downloads-only review must never subscribe to a live artwork request.
+    private fun thumbnailKey(album: String, local: Boolean) = when {
+        album.isBlank() -> ""
+        local -> "local:$album"
+        else -> "online:$album"
+    }
+
+    suspend fun queueThumbnail(song: Track, cacheOnly: Boolean = false) = withContext(Dispatchers.Main.immediate) {
+        val local = cacheOnly || session.offlineOnly
+        queueCovers.get(thumbnailKey(song.artworkId, local)) {
+            val bytes = downloads?.cover(song) ?: session.cover(song, cacheOnly = local)
+            decodeArtwork(bytes, maxEdge = 160)
+        }
     }
 
     suspend fun albumThumbnail(albumId: String) = withContext(Dispatchers.Main.immediate) {
         if (albumId.isBlank() || '/' in albumId) return@withContext null
-        queueCovers.get(albumId) {
-            val bytes = downloads?.cover(albumId) ?: if (session.offlineOnly)
+        val local = session.offlineOnly
+        queueCovers.get(thumbnailKey(albumId, local)) {
+            val bytes = downloads?.cover(albumId) ?: if (local || session.offlineOnly)
                 session.cachedArtwork(albumId, null, null) else session.cover(albumId)
             decodeArtwork(bytes, maxEdge = 160)
         }
@@ -435,6 +498,7 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
     val offlineHistory = downloads?.let { app.droppedneedle.mobile.OfflineListening(context.applicationContext, session) }
     private val smart = SmartTransition(context.applicationContext, scope, local, session, http,
         preferences, downloads, processor, ::updateJoins)
+    val smartFadeStatus get() = smart.status
     private var advancingSpeaker = false
     private fun smartAdvance() = smart.advancing || advancingSpeaker
     private val reporter = ListenReporter(engine, session, offlineHistory, ::smartAdvance, { duration }) { current }
@@ -780,6 +844,28 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
         return true
     }
 
+    // A linked player controls only the foreground listener's own local queue.
+    // Preview, Jam, external receivers and a pending local play request take precedence.
+    val handoffReady: Boolean get() = scope.isActive && !away && !replacing && !session.offlineOnly &&
+        queueRestore?.isActive != true && pendingPlay == null && guest == null && !radio.waiting &&
+        speakers?.connected != true && preview.status.value == null
+
+    val handoffPlaying: Boolean get() = handoffReady && current != null && engine.playWhenReady &&
+        engine.playbackState != Player.STATE_ENDED && engine.playerError == null &&
+        engine.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
+
+    fun handoffSnapshot(): QueueSnapshot? {
+        if (!handoffReady || current == null || continuation != null || skippedHistory.value != 0 || feed.active) return null
+        val offset = if (engine.playbackState == Player.STATE_ENDED) 0 else engine.currentPosition.coerceAtLeast(0)
+        return QueueSnapshot(queue, engine.currentMediaItemIndex, offset, Player.REPEAT_MODE_OFF, null)
+    }
+
+    fun receiveHandoff(transfer: app.otohari.core.HandoffQueue) {
+        check(handoffReady)
+        sleep.cancel()
+        replace(transfer.snapshot.copy(repeatMode = engine.repeatMode), null, transfer.playing)
+    }
+
     fun accountSnapshot() = snapshot()?.takeIf { guest == null && !feed.active && !radio.waiting && it.canShareOnDN }
 
     // Permission lasts only for the queue the listener explicitly saved or loaded.
@@ -935,7 +1021,9 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
             feed.restore(feed.snapshot)
             stopRadio()
             smart.cancel()
+            prefetchJob?.cancel()
             peaks.cancel()
+            playingSong.select(null)
             engine.pause()
             http.dispatcher.cancelAll()
             reporter.finish()
@@ -959,7 +1047,9 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
         stopListeningAlong()
         cancelPlayRequest()
         if (downloads != null) preferences.forgetMode(session)
+        prefetchJob?.cancel()
         peaks.close()
+        playingSong.select(null)
         offlineHistory?.close(forget = true)
         downloads?.close(forget = true)
         previous.value = null
@@ -1015,7 +1105,8 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
     private fun followQueue() {
         val store = downloads ?: return
         val playing = engine.isPlaying && speakers?.connected != true
-        store.followQueue(if (playing) queue else emptyList(), engine.currentMediaItemIndex,
+        val ready = playing && !playingSong.deferUpcoming(duration - engine.currentPosition)
+        store.followQueue(if (ready) queue else emptyList(), engine.currentMediaItemIndex,
             engine.repeatMode == Player.REPEAT_MODE_ONE, engine.repeatMode == Player.REPEAT_MODE_ALL,
             sleep.remainingTracks.value)
     }
@@ -1104,6 +1195,27 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
         else application.registerReceiver(routeLoss, filter)
         local.setPlaybackSpeed(preferences.speed.value)
         local.addListener(object : Player.Listener {
+            private var watch: Job? = null
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (!events.containsAny(Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION,
+                        Player.EVENT_POSITION_DISCONTINUITY)) return
+                watch?.cancel()
+                bufferControl.extend = false
+                val entry = player.currentMediaItem?.localConfiguration?.tag as? AudioEntry
+                playingSong.select(entry)
+                if (!player.isPlaying || entry == null || entry.localFile) return
+                // Keep connectivity queries off the Media3 loading thread. A route
+                // change can make a running stream metered without a new item.
+                watch = scope.launch {
+                    while (isActive && player.isPlaying && !entry.localFile) {
+                        bufferControl.extend = !session.offlineOnly && preferences.canBufferCurrentSong()
+                        playingSong.update(scope, entry, bufferControl.extend)
+                        delay(1000)
+                    }
+                    bufferControl.extend = false
+                }
+            }
+
             override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) {
                 preferences.updateSpeed(playbackParameters.speed)
             }
@@ -1128,6 +1240,7 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
         engine.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 advancingSpeaker = false
+                prefetchJob?.cancel()
                 peaks.cancel()
                 occurrenceId.value++
                 order.value = order.value.consumed(engine.currentMediaItemIndex)
@@ -1273,7 +1386,7 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
         val duration = track.durationSeconds?.let { (it * 1_000_000).toLong() } ?: androidx.media3.common.C.TIME_UNSET
         val timeline = ConversionSource.Timeline(duration)
         return ConversionSource.create(item, entry, timeline) {
-            AudioSource(http, session, entry, downloads, timeline) {
+            AudioSource(http, session, entry, downloads, timeline, playingSong) {
                 val route = preferences.streamRoute()
                 entry.recovery.openedOn = route
                 preferences.selected(route)
@@ -1586,6 +1699,7 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
         cancelRecovery()
         application.unregisterReceiver(routeLoss)
         cancelPlayRequest()
+        prefetchJob?.cancel()
         peaks.close()
         stopVisuals()
         outputMonitor.close()

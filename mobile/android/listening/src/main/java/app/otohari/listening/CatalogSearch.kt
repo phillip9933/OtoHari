@@ -7,6 +7,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -53,26 +54,51 @@ internal fun FocusRemoteAction(focus: FocusRequester) {
     }
 }
 
+// A lookup is scoped to one approved visit. Leaving it discards even the shared link.
+internal class CatalogVisit(initial: CatalogArtist?, val scope: kotlinx.coroutines.CoroutineScope) {
+    val receipts = mutableStateMapOf<String, String>()
+    var selected by mutableStateOf(initial)
+    var artistVisit: ArtistCatalogVisit? = null
+    var result by mutableStateOf<CatalogMatches?>(null)
+    val scroll = LazyListState()
+    val categories = androidx.compose.foundation.ScrollState(0)
+    var returnSong: Int? = null
+    var returnArtist: String? = null
+}
+
+@Composable
+private fun CatalogKey(title: String, restore: Boolean, restored: () -> Unit, click: () -> Unit) {
+    val target = remember { FocusRequester() }
+    Box(Modifier.focusRequester(target)) { Key(title, click = click) }
+    if (restore) LaunchedEffect(target) {
+        withFrameNanos { }
+        target.requestFocus()
+        restored()
+    }
+}
+
 @Composable
 internal fun ColumnScope.CatalogSearch(account: DroppedNeedle.Session, player: LibraryPlayer, query: String,
                                        initial: CatalogArtist?, television: Boolean, expired: () -> Unit,
                                        open: (Pin) -> Unit, play: (List<Track>, Int) -> Unit,
-                                       addRecording: (CatalogRecording) -> Unit, close: () -> Unit) {
-    val scope = rememberCoroutineScope()
+                                       addRecording: (CatalogRecording) -> Unit, actions: ArtistSelectionActions,
+                                       visit: CatalogVisit, dock: (@Composable ColumnScope.() -> Unit)? = null,
+                                       close: () -> Unit) {
+    val scope = visit.scope
     val showRequests = serverRequestsAllowed
-    val receipts = remember(query) { mutableStateMapOf<String, String>() }
+    val receipts = visit.receipts
     var confirm by remember(query) { mutableStateOf<CatalogRecording?>(null) }
-    var selected by remember { mutableStateOf(initial) }
-    var result by remember(account, query) { mutableStateOf<CatalogMatches?>(null) }
-    val scroll = rememberLazyListState()
+    var selected by visit::selected
+    var result by visit::result
+    val scroll = visit.scroll
     var restoreFocus by remember(account, query) { mutableStateOf<FocusRequester?>(null) }
     val previousFocus = remember { FocusRequester() }
     val nextFocus = remember { FocusRequester() }
     var onPrevious by remember { mutableStateOf(false) }
     var onNext by remember { mutableStateOf(false) }
-    var requested by remember(account, query) { mutableStateOf<CatalogPage?>(null) }
+    var requested by remember(account, query) { mutableStateOf(result?.page) }
     var retry by remember { mutableIntStateOf(0) }
-    var loading by remember { mutableStateOf(true) }
+    var loading by remember { mutableStateOf(result == null) }
     var failed by remember { mutableStateOf(false) }
     fun go(page: CatalogPage?) {
         requested = page
@@ -80,7 +106,7 @@ internal fun ColumnScope.CatalogSearch(account: DroppedNeedle.Session, player: L
     }
     BackHandler(onBack = close)
     LaunchedEffect(account, query, retry) {
-        if (initial != null) return@LaunchedEffect
+        if (initial != null || retry == 0 && result != null) return@LaunchedEffect
         loading = true
         failed = false
         try {
@@ -105,17 +131,22 @@ internal fun ColumnScope.CatalogSearch(account: DroppedNeedle.Session, player: L
         restoreFocus = null
     }
     selected?.let { artist ->
-        ArtistCatalog(account, artist, player, television, initial == null, expired, open, play) {
+        val chart = visit.artistVisit ?: ArtistCatalogVisit().also { visit.artistVisit = it }
+        ArtistCatalog(account, artist, player, television, initial == null, expired, open, play, actions, chart, dock) {
+            visit.artistVisit = null
             if (initial == null) selected = null else close()
         }
         return
     }
+    if (!television) PhoneEdgeBack(visit)
     val titleText = if (SongLink.present(query)) "Song matches" else "Beyond your library"
     if (television) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             val back = remember { FocusRequester() }
             Box(Modifier.focusRequester(back)) { Key("Back", click = close) }
-            LaunchedEffect(Unit) { back.requestFocus() }
+            LaunchedEffect(Unit) {
+                if (visit.returnSong == null && visit.returnArtist == null) back.requestFocus()
+            }
             Text(titleText, fontWeight = FontWeight.Bold, color = lime, modifier = Modifier.weight(1f))
             if (!loading) Key(if (failed) "Retry" else "Refresh") { retry++ }
         }
@@ -136,7 +167,7 @@ internal fun ColumnScope.CatalogSearch(account: DroppedNeedle.Session, player: L
     }
     if (!SongLink.present(query)) {
         val current = result?.page
-        Row(Modifier.ownHorizontalDrag().horizontalScroll(rememberScrollState()).padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.ownHorizontalDrag().horizontalScroll(visit.categories).padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (television) {
                 Key("Top", current == null) { go(null) }
                 CatalogBucket.entries.forEach { bucket ->
@@ -200,8 +231,7 @@ internal fun ColumnScope.CatalogSearch(account: DroppedNeedle.Session, player: L
                 else PrimaryButton(onClick = sendRequest) { Text("Request", fontWeight = FontWeight.Bold) }
             })
     }
-    LazyColumn(Modifier.weight(1f), state = scroll, verticalArrangement = Arrangement.spacedBy(10.dp),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 20.dp + if (television) 0.dp else LocalDockInset.current)) {
+    GuideList(scroll, dock, gap = 10.dp, bottom = 20.dp) {
         if (matches.local.isNotEmpty() || matches.collections.isNotEmpty()) item { Heading("In your library") }
         itemsIndexed(matches.collections) { _, pin ->
             if (television) {
@@ -237,7 +267,10 @@ internal fun ColumnScope.CatalogSearch(account: DroppedNeedle.Session, player: L
                         Text(song.title, fontWeight = FontWeight.Bold)
                         Text(listOf(song.artist, song.album).filter { it.isNotBlank() }.joinToString(" · "), color = muted)
                     }
-                    Key("Play", click = playTrack)
+                    CatalogKey("Play", visit.returnSong == index, { visit.returnSong = null }) {
+                        visit.returnSong = index
+                        playTrack()
+                    }
                 }
             } else {
                 Surface(onClick = playTrack, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
@@ -270,7 +303,10 @@ internal fun ColumnScope.CatalogSearch(account: DroppedNeedle.Session, player: L
                         if (artist.detail.isNotBlank()) Text(artist.detail, color = muted)
                         if (artist.local != null) Text("In library", color = lime)
                     }
-                    Key("View") { selected = artist }
+                    CatalogKey("View", visit.returnArtist == artist.id, { visit.returnArtist = null }) {
+                        visit.returnArtist = artist.id
+                        selected = artist
+                    }
                 }
             } else {
                 Surface(onClick = { selected = artist }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),

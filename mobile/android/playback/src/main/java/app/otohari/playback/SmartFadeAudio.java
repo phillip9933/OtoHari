@@ -72,7 +72,7 @@ final class SmartFadeAudio {
         } finally { source.release(); }
     }
 
-    private static Edge decode(MediaDataSource data, long duration, boolean tail, boolean excerpt,
+    static Edge decode(MediaDataSource data, long duration, boolean tail, boolean excerpt,
                                int limitMs, AnalysisJob job) throws IOException {
         MediaExtractor source = new MediaExtractor();
         try {

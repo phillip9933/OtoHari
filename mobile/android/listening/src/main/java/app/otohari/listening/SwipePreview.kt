@@ -19,30 +19,40 @@ import androidx.compose.ui.unit.sp
 import app.otohari.core.*
 import app.otohari.playback.LibraryPlayer
 
+internal fun Destination.previewTitle(requests: Boolean, language: AppLanguage): String {
+    if (requests) return language[InterfaceLabel.Requests]
+    val heading = PhoneTab.entries.firstOrNull { it.route == this }?.label
+        ?: LibraryBlock.entries.firstOrNull { it.destination == this }?.heading ?: InterfaceLabel.Library
+    return language[heading]
+}
+
+internal fun LibraryLayout.previewKeys(filters: List<FilteredSection>): List<String> {
+    val keys = visible.map { it.key }
+    return if (directory && filters.onBoard(false).isEmpty()) keys.take(toolsIndex)
+        else filters.sectionKeys(keys, false).take(7)
+}
+
 /** Keep a small description of the return destination, never a second live player or library. */
 @Composable
 internal fun BrowseGesture(account: DroppedNeedle.Session, source: BrowseSource, requests: Boolean,
                           picks: List<Pick>, home: app.otohari.home.HomeModel?, blocked: Boolean, settings: () -> Unit) {
     val host = LocalPhoneMotion.current ?: return
     SettingsGesture(true, !blocked, perform = settings)
-    val title = when {
-        requests -> "Requests"
-        source.destination == Destination.All -> "Search"
-        else -> source.destination.name
-    }
+    val language = LocalLanguage.current.active
+    val title = source.destination.previewTitle(requests, language)
     val showingHome = !requests && source.isHome
     val sample = remember(picks) { picks.take(6) }
     val pins = if (showingHome && home != null) home.layout.pins.take(6) else emptyList()
     val offer = home?.yearOffer?.takeIf { showingHome && it.year > home.dismissedYear }
     val section = sample.firstOrNull()?.shelf?.takeIf { it.isNotBlank() }?.let { title ->
         val shelf = if (showingHome) HomeShelf.entries.find { it.title == title } else null
-        shelf?.let { home?.layout?.titles?.get(it) } ?: if (shelf == HomeShelf.Added) "Recently added" else title
+        shelf?.let { home?.layout?.titles?.get(it) ?: it.label(language) } ?: title
     }
     SideEffect {
         host.browse = { player ->
             if (source.detail != null) DetailPreview(account, source.detail!!)
             else {
-                PhoneHeader(account.offlineOnly, if (showingHome) null else ({}), {})
+                PhoneHeader(account.offlineOnly, if (showingHome || source.isQueue || source.destination == Destination.Discover) null else ({}), {})
                 Column(Modifier.weight(1f).fillMaxWidth()) {
                     if (showingHome) Spacer(Modifier.height(8.dp))
                     if (offer != null) {
@@ -53,14 +63,22 @@ internal fun BrowseGesture(account: DroppedNeedle.Session, source: BrowseSource,
                         PageTitle(false, title)
                         Spacer(Modifier.weight(1f))
                         if (!requests && source.destination == Destination.Library)
-                            PhoneIcon("Edit", R.drawable.oh_pencil) {}
+                            PhoneIcon(language[InterfaceLabel.SavedEditLibrary], R.drawable.oh_pencil) {}
                     }
                     if (!requests && source.destination == Destination.Library) {
-                        for (category in phoneLibraryCategories)
-                            DirectoryLink(category.title, category.icon, category = true) {}
+                        val layout = home?.library ?: LibraryLayout().forPhone(null, false)
+                        val filters = home?.filters.orEmpty()
+                        for (key in layout.previewKeys(filters)) {
+                            val block = LibraryBlock.entries.find { it.key == key }
+                            if (block != null) {
+                                DirectoryLink(layout.label(block, language), block.icon, category = block.category) {}
+                            } else filters.find { it.key == key }?.let {
+                                DirectoryLink(it.name, R.drawable.oh_sliders_horizontal) {}
+                            }
+                        }
                     } else if (!requests) {
                         if (pins.isNotEmpty()) {
-                            Heading("Pinned")
+                            Heading(language[InterfaceLabel.HomePinned])
                             pins.forEach { PreviewLine(account, it) }
                         }
                         section?.let { PhoneSection(it) {} }
@@ -126,7 +144,7 @@ private fun DetailPreview(account: DroppedNeedle.Session, pin: Pin, turn: AlbumT
         LazyColumn(Modifier.fillMaxSize(), userScrollEnabled = false) {
             item {
                 PhoneAlbumHeader(account, pin, album, stars, tracks, tracks.size, page?.next != null,
-                    false, {}, rows.savedCount, PlaylistAvailability.All, {}, "Shuffle", {}, {},
+                    false, {}, rows.savedCount, PlaylistAvailability.All, {}, ShuffleControl.Start, {}, {},
                     if (library?.downloads != null && tracks.isNotEmpty()) ({}) else null, {}, {}, {}, {}, {},
                     artwork = read?.artwork)
             }

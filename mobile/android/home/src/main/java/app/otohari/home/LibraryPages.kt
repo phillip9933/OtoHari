@@ -18,6 +18,9 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
+import app.otohari.core.AppLanguage
+import app.otohari.core.InterfaceLabel
+import app.otohari.core.LibraryBlock
 import app.otohari.core.Destination
 import app.otohari.core.ShelfDisplay
 
@@ -81,7 +84,7 @@ fun rememberLibraryPages(home: HomeModel): LibraryPagePreferences {
 }
 
 @Composable
-internal fun LibraryPages(draft: Map<Destination, LibraryPageDisplay>, change: (Map<Destination, LibraryPageDisplay>) -> Unit) {
+internal fun LibraryPages(draft: Map<Destination, LibraryPageDisplay>, language: AppLanguage, change: (Map<Destination, LibraryPageDisplay>) -> Unit) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     var page by rememberSaveable { mutableStateOf(Destination.Albums) }
     val display = draft[page] ?: displayFor(page, null)
@@ -90,34 +93,39 @@ internal fun LibraryPages(draft: Map<Destination, LibraryPageDisplay>, change: (
     Surface(Modifier.fillMaxWidth().padding(top = 12.dp), shape = RoundedCornerShape(12.dp), contentColor = colors.onBackground) {
         Column {
             Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { expanded = !expanded }
-                .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
+                .semantics { stateDescription = language[if (expanded) InterfaceLabel.SignalExpanded else InterfaceLabel.SignalCollapsed] }
                 .heightIn(min = 50.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Library pages", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                Text(language[InterfaceLabel.BoardPages], Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
                 Icon(painterResource(LocalLayoutIcons.current.down), null,
                     Modifier.size(16.dp).rotate(if (expanded) 180f else 0f), tint = colors.onSurfaceVariant)
             }
             if (expanded) Column(Modifier.padding(horizontal = 12.dp)) {
                 HorizontalDivider()
-                PageChoice("Library page", page.name, libraryPages, { it.name }) { page = it }
-                LibraryDisplayFields(page, display, ::edit)
+                fun name(of: Destination) = language[LibraryBlock.entries.first { it.destination == of }.heading]
+                PageChoice(language[InterfaceLabel.BoardPage], name(page), libraryPages, ::name) { page = it }
+                LibraryDisplayFields(page, display, language, ::edit)
             }
         }
     }
 }
 
 @Composable
-fun LibraryDisplayFields(page: Destination, display: LibraryPageDisplay, edit: (LibraryPageDisplay) -> Unit) {
+fun LibraryDisplayFields(page: Destination, display: LibraryPageDisplay, language: AppLanguage, edit: (LibraryPageDisplay) -> Unit) {
     if (page != Destination.Genres) {
-        PageChoice("Display", if (display.grid) "Grid" else "List", listOf(true, false),
-            { if (it) "Grid" else "List" }) { edit(display.copy(grid = it)) }
-        if (display.grid) LibraryGridColumns(display.columns) { edit(display.copy(columns = it)) }
+        PageChoice(language[InterfaceLabel.BoardDisplay], if (display.grid) language[InterfaceLabel.BoardGrid] else language[InterfaceLabel.BoardList], listOf(true, false),
+            { if (it) language[InterfaceLabel.BoardGrid] else language[InterfaceLabel.BoardList] }) { edit(display.copy(grid = it)) }
+        if (display.grid) LibraryGridColumns(display.columns, language) { edit(display.copy(columns = it)) }
     }
-    Row(Modifier.fillMaxWidth().toggleable(display.compact, role = Role.Switch,
-        onValueChange = { edit(display.copy(compact = it)) }).heightIn(min = 50.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Text("Compact rows", Modifier.weight(1f))
+    PageToggle(language[InterfaceLabel.BoardCompact], display.compact) { edit(display.copy(compact = it)) }
+}
+
+@Composable
+internal fun PageToggle(label: String, checked: Boolean, change: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = change)
+        .heightIn(min = 50.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f))
         val colors = MaterialTheme.colorScheme
-        Switch(display.compact, onCheckedChange = null, colors = SwitchDefaults.colors(
+        Switch(checked, onCheckedChange = null, colors = SwitchDefaults.colors(
             checkedTrackColor = colors.tertiary, checkedThumbColor = colors.onTertiary,
             uncheckedTrackColor = colors.surfaceContainerHigh, uncheckedThumbColor = colors.onSurfaceVariant,
             uncheckedBorderColor = androidx.compose.ui.graphics.Color.Transparent))
@@ -125,12 +133,12 @@ fun LibraryDisplayFields(page: Destination, display: LibraryPageDisplay, edit: (
 }
 
 @Composable
-fun LibraryGridColumns(columns: Int, resize: (Int) -> Unit) {
-    PageChoice("Grid columns", columns.toString(), (1..6).toList(), { it.toString() }, resize)
+fun LibraryGridColumns(columns: Int, language: AppLanguage, resize: (Int) -> Unit) {
+    PageChoice(language[InterfaceLabel.BoardColumns], columns.toString(), (1..6).toList(), { it.toString() }, resize)
 }
 
 @Composable
-private fun <T> PageChoice(label: String, title: String, values: List<T>, text: (T) -> String, change: (T) -> Unit) {
+internal fun <T> PageChoice(label: String, title: String, values: List<T>, text: (T) -> String, change: (T) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f))

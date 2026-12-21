@@ -4,11 +4,11 @@ import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 import java.io.IOException
 
-enum class ImportStage(val wire: String?, val label: String) {
-    None(null, "No import yet"), Pending("pending", "Waiting for ListenBrainz"),
-    Exporting("exporting", "ListenBrainz is preparing the export"),
-    Importing("importing", "Importing listening history"), Current("current", "History imported"),
-    Failed("failed", "The last import failed"), Forgotten("forgotten", "Imports paused until you start one again");
+enum class ImportStage(val wire: String?, val title: InterfaceLabel) {
+    None(null, InterfaceLabel.HistoryNoImport), Pending("pending", InterfaceLabel.HistoryWaiting),
+    Exporting("exporting", InterfaceLabel.HistoryExporting),
+    Importing("importing", InterfaceLabel.HistoryImporting), Current("current", InterfaceLabel.HistoryCurrent),
+    Failed("failed", InterfaceLabel.HistoryFailed), Forgotten("forgotten", InterfaceLabel.HistoryPaused);
 
     val active get() = this == Pending || this == Exporting || this == Importing
 }
@@ -75,8 +75,18 @@ private suspend fun DroppedNeedle.Session.historySnapshot(): DiscoverHistory? {
     return reply.history()
 }
 
-suspend fun DroppedNeedle.Session.offerHistoryImport(): Boolean =
-    supportsOptIn() && importEnabled() && historySnapshot()?.stage == ImportStage.None
+// Keep only the stage on Discover. Never expose the linked account or play counts there.
+// A completed or failed import is relevant only while following it on this visit.
+suspend fun DroppedNeedle.Session.discoverImportStage(following: Boolean): ImportStage? {
+    if (!supportsOptIn() || !importEnabled()) return null
+    return when (val stage = historySnapshot()?.stage) {
+        null, ImportStage.Forgotten -> null
+        ImportStage.Current, ImportStage.Failed -> stage.takeIf { following }
+        else -> stage
+    }
+}
+
+suspend fun DroppedNeedle.Session.offerHistoryImport(): Boolean = discoverImportStage(false) == ImportStage.None
 
 suspend fun DroppedNeedle.Session.discoverHistory(allowLegacy: Boolean = false): HistoryStatus? {
     val optIn = supportsOptIn()

@@ -23,8 +23,23 @@ import org.junit.Test
 class PlaybackPreferencesTest {
     private val values = mutableMapOf<String, Any?>()
 
+    @Test fun wholeSongCellularBufferRespectsEachListenerAndDoesNotChangeQuality() {
+        val initial = reopen("listener")
+        val profiles = initial.values.value
+        assertTrue(initial.bufferOnCellular.value)
+        assertFalse(reopen("television", cellularDefault = false).bufferOnCellular.value)
+        initial.setBufferOnCellular(false)
+        val restored = reopen("listener")
+        assertFalse(restored.bufferOnCellular.value)
+        assertEquals(profiles, restored.values.value)
+        assertFalse(restored.canBufferCurrentSong()) // No active network.
+        assertTrue(reopen("other").bufferOnCellular.value)
+        restored.setBufferOnCellular(true)
+        assertTrue(reopen("listener").bufferOnCellular.value)
+    }
+
     // Only the SharedPreferences subset used by playback. Recreate the reader on every open.
-    private fun reopen(owner: String): PlaybackPreferences {
+    private fun reopen(owner: String, cellularDefault: Boolean = true): PlaybackPreferences {
         val prefs = Proxy.newProxyInstance(javaClass.classLoader,
             arrayOf(SharedPreferences::class.java, SharedPreferences.Editor::class.java)) { proxy, method, args ->
             val key = args?.firstOrNull() as? String
@@ -38,7 +53,7 @@ class PlaybackPreferencesTest {
                 else -> error(method.name)
             }
         } as SharedPreferences
-        return PlaybackPreferences(prefs, null).also { it.connect(owner) }
+        return PlaybackPreferences(prefs, null, cellularDefault = cellularDefault).also { it.connect(owner) }
     }
 
     @Test fun customSongTimesAndExplicitOffSurviveListenerScopedRestarts() {
@@ -131,6 +146,28 @@ class PlaybackPreferencesTest {
         assertTrue(reopen("first").layoutCopies().isEmpty())
         assertEquals(saved.tiles, reader.grids.value.getValue(target).tiles)
         assertEquals(draft.tiles, reader.draft(target)?.tiles)
+    }
+
+    @Test fun visualShortcutRemembersSignalAndRestoresPreviousArtwork() {
+        val first = reopen("a")
+        first.setVisualizer(Visualizer.None)
+        first.toggleSignal()
+        assertEquals(Visualizer.Spectrum, first.visualizer.value)
+        first.setVisualizer(Visualizer.Prism)
+        first.toggleSignal()
+        assertEquals(Visualizer.None, first.visualizer.value)
+        first.setVisualizer(Visualizer.PortableCD)
+        val second = reopen("a")
+        second.toggleSignal()
+        assertEquals(Visualizer.Prism, second.visualizer.value)
+        second.setVisualizer(Visualizer.Radial)
+        val third = reopen("a")
+        third.toggleSignal()
+        assertEquals(Visualizer.PortableCD, third.visualizer.value)
+        third.rememberSignal(Visualizer.Stereo)
+        assertEquals(Visualizer.PortableCD, third.visualizer.value)
+        assertEquals(Visualizer.Stereo, reopen("a").lastSignal)
+        assertEquals(Visualizer.Stereo, Visualizer.Prism.nextSignal)
     }
 
     @Test fun cdSpinAndRecordSpeedStayIndependentWhenChangingDecks() {

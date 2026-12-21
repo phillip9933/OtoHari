@@ -348,10 +348,13 @@ internal fun LabeledKey(label: String, description: String?, selected: Boolean =
     val shape = style?.let { androidx.compose.foundation.shape.RoundedCornerShape(it.corners.dp) } ?: ButtonDefaults.shape
     val phone = !LocalTelevision.current
     val highlighted = focused || (phone && selected)
+    val roles = LocalRolePalette.current
+    val edge = if (focused) roles?.focus else if (highlighted) roles?.actionEdge else null
     val fill = if (phone) phoneRaised else panel
     val target = if (phone) Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp) else Modifier.widthIn(min = 44.dp)
     val translucent = !highlighted && LocalInterface.current.surface != app.otohari.core.PanelSurface.Solid
     Button(onClick = click, shape = shape,
+        border = edge?.let { androidx.compose.foundation.BorderStroke(if (focused) 2.dp else 1.dp, rgb(it)) },
         modifier = target.then(if (translucent) Modifier.phonePanel(fill, shape) else Modifier)
             .semantics {
                 if (description != null) contentDescription = description

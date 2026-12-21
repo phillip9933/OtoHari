@@ -13,6 +13,7 @@ internal class EarlierStorage(
     val playlistPins: suspend (Context, EarlierPlaybackOwner) -> String?,
     val pins: suspend (Context, EarlierPlaybackOwner) -> String?,
     val home: suspend (Context, EarlierPlaybackOwner) -> String?,
+    val library: suspend (Context, EarlierPlaybackOwner) -> String?,
     val discover: suspend (Context, EarlierPlaybackOwner) -> String?,
     val layouts: suspend (Context, EarlierPlaybackOwner, Boolean, Int) -> String,
     val queues: suspend (Context, EarlierPlaybackOwner, String) -> String

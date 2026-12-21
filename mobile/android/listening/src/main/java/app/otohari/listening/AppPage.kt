@@ -12,6 +12,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import app.otohari.core.AppLanguage
+import app.otohari.core.InterfaceLabel
 import app.otohari.core.DroppedNeedle
 import app.otohari.core.LibraryStatistics
 import app.otohari.core.libraryStatistics
@@ -24,26 +26,35 @@ internal enum class AppPage(val title: String, @field:DrawableRes val icon: Int,
     Statistics("Library statistics", R.drawable.oh_chart_no_axes_combined, "totals tracks artists albums storage formats lossless favorites plays stats 統計"),
     Diagnostics("Troubleshooting", R.drawable.oh_list_checks, "device diagnostic report save share connection cache activity 診断"),
     About("About", R.drawable.oh_info, "OtoHari DN version build connected server migration"),
-    Web("Open in DN web app", R.drawable.oh_external_link, "browser profile linked accounts services libraries")
+    Web("Open in DN web app", R.drawable.oh_external_link, "browser profile linked accounts services libraries");
+
+    fun label(language: AppLanguage) = language[when (this) {
+        Statistics -> InterfaceLabel.AppStats
+        Diagnostics -> InterfaceLabel.AppTrouble
+        About -> InterfaceLabel.AppAbout
+        Web -> InterfaceLabel.AppWeb
+    }]
 }
 
 @Composable
 internal fun AppPageDialog(page: AppPage, session: DroppedNeedle.Session, offline: Boolean, admin: Boolean, close: () -> Unit) {
+    val language = LocalLanguage.current.active
     if (page == AppPage.Web && !offline) {
         WebToolsDialog(session, admin, close)
         return
     }
-    AlertDialog(onDismissRequest = close, title = { Text(page.title) }, text = {
+    AlertDialog(onDismissRequest = close, title = { Text(page.label(language)) }, text = {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
             if (page == AppPage.About) AboutApp(session, offline)
-            else if (offline) Text("Go online to connect to DN.")
+            else if (offline) Text(language[InterfaceLabel.AppOnline])
             else if (page == AppPage.Statistics) LibraryTotals(session)
         }
-    }, confirmButton = { TextButton(close) { Text("Close") } })
+    }, confirmButton = { TextButton(close) { Text(language[InterfaceLabel.Close]) } })
 }
 
 @Composable
 private fun WebToolsDialog(session: DroppedNeedle.Session, admin: Boolean, close: () -> Unit) {
+    val language = LocalLanguage.current.active
     var filter by remember { mutableStateOf("") }
     val play = LocalPlayPolicy.current != null
     val groups = remember(session, admin, play) { session.webToolGroups(admin, play) }
@@ -53,13 +64,13 @@ private fun WebToolsDialog(session: DroppedNeedle.Session, admin: Boolean, close
             shape = MaterialTheme.shapes.extraLarge, tonalElevation = 6.dp) {
             Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(AppPage.Web.title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                    TextButton(close) { Text("Close") }
+                    Text(AppPage.Web.label(language), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    TextButton(close) { Text(language[InterfaceLabel.Close]) }
                 }
-                SettingsSearchBox(filter, { filter = it }, { filter = "" }, "Find a web tool")
+                SettingsSearchBox(filter, { filter = it }, { filter = "" }, language[InterfaceLabel.AppWebFind])
                 val search = filter.trim()
                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(key(search) { rememberScrollState() })) {
-                    Text("Your browser may ask you to sign in.", Modifier.padding(vertical = 8.dp), color = muted)
+                    Text(language[InterfaceLabel.AppWebSign], Modifier.padding(vertical = 8.dp), color = muted)
                     WebToolLinks(groups, search)
                 }
             }
@@ -69,6 +80,7 @@ private fun WebToolsDialog(session: DroppedNeedle.Session, admin: Boolean, close
 
 @Composable
 private fun WebToolLinks(groups: List<app.otohari.core.WebToolGroup>, search: String) {
+    val language = LocalLanguage.current.active
     var found = false
     for (group in groups) key(group.title) {
         val links = group.links.filter { (label, _) ->
@@ -83,45 +95,47 @@ private fun WebToolLinks(groups: List<app.otohari.core.WebToolGroup>, search: St
                 if (search.isEmpty()) expanded = !expanded else collapsed = !collapsed
             }, modifier = Modifier.fillMaxWidth()) {
                 Text(group.title, Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Start)
-                Icon(painterResource(R.drawable.oh_chevron_down), if (open) "Collapse" else "Expand",
+                Icon(painterResource(R.drawable.oh_chevron_down), if (open) language[InterfaceLabel.AppCollapse] else language[InterfaceLabel.AppExpand],
                     Modifier.size(18.dp).rotate(if (open) 180f else 0f))
             }
             if (open) for ((label, url) in links) WebDetail(url, label)
         }
     }
-    if (!found) Text("No matching tools.", color = muted)
+    if (!found) Text(language[InterfaceLabel.AppWebEmpty], color = muted)
 }
 
 @Composable
 private fun AboutApp(session: DroppedNeedle.Session, offline: Boolean) {
+    val language = LocalLanguage.current.active
     val context = LocalContext.current
     val app = remember(context) { context.packageManager.getPackageInfo(context.packageName, 0) }
     var retry by remember { mutableIntStateOf(0) }
-    var version by remember(offline, retry) { mutableStateOf<String?>(null) }
+    var version by remember(session, offline, retry) { mutableStateOf<String?>(null) }
     LaunchedEffect(session, offline, retry) {
         if (!offline) version = try { session.serverVersion() }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { "" }
     }
-    Text("OtoHari is an unofficial music player for DroppedNeedle.")
+    Text(language[InterfaceLabel.ConnectInfo])
     @Composable fun fact(name: String, value: String) {
         Text(name, Modifier.padding(top = 16.dp), style = MaterialTheme.typography.labelLarge, color = lime)
         Text(value)
     }
     PlayPrivacyLinks()
-    fact("OtoHari version", "${app.versionName ?: "Unknown"} (${androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(app)})")
-    fact("Connected server", session.connectedAddress)
-    fact("DN version", when {
-        offline -> "Offline"
-        version == null -> "Checking…"
-        else -> version.orEmpty().ifBlank { "Unavailable" }
+    fact(language[InterfaceLabel.AppVersion], "${app.versionName ?: language[InterfaceLabel.AppUnknown]} (${androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(app)})")
+    fact(language[InterfaceLabel.AppServer], session.connectedAddress)
+    fact(language[InterfaceLabel.AppDNVersion], when {
+        offline -> language[InterfaceLabel.AppOffline]
+        version == null -> language[InterfaceLabel.AppChecking]
+        else -> version.orEmpty().ifBlank { language[InterfaceLabel.AppUnavailable] }
     })
-    if (version == "") TextButton({ retry++ }) { Text("Retry") }
-    context.earlierStorage?.let { fact("Earlier app data", it.description) }
+    if (version == "") TextButton({ retry++ }) { Text(language[InterfaceLabel.Retry]) }
+    context.earlierStorage?.let { fact(language[InterfaceLabel.AppEarlier], it.description) }
 }
 
 @Composable
 private fun LibraryTotals(session: DroppedNeedle.Session) {
+    val language = LocalLanguage.current.active
     var retry by remember { mutableIntStateOf(0) }
     var totals by remember(session, retry) { mutableStateOf<LibraryStatistics?>(null) }
     var failed by remember(session, retry) { mutableStateOf(false) }
@@ -131,12 +145,12 @@ private fun LibraryTotals(session: DroppedNeedle.Session) {
         catch (_: Exception) { failed = true }
     }
     if (failed) {
-        Text("Couldn’t load library statistics from DN.")
-        TextButton({ retry++ }) { Text("Retry") }
+        Text(language[InterfaceLabel.AppStatsFailed])
+        TextButton({ retry++ }) { Text(language[InterfaceLabel.Retry]) }
         return
     }
     val data = totals
-    if (data == null) { Text("Checking library…"); return }
+    if (data == null) { Text(language[InterfaceLabel.AppStatsLoading]); return }
     val numbers = remember { java.text.NumberFormat.getIntegerInstance() }
     @Composable fun line(label: String, value: String) {
         Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -145,21 +159,21 @@ private fun LibraryTotals(session: DroppedNeedle.Session) {
         }
     }
     @Composable fun count(label: String, value: Long) = line(label, numbers.format(value))
-    Heading("Music library")
-    count("Artists", data.artists)
-    count("Albums", data.albums)
-    count("Playable tracks", data.tracks)
-    data.lossless?.let { count("Lossless tracks", it) }
-    line("Audio files", storageSize(data.bytes))
-    Heading("Your activity")
-    data.plays?.let { count("Plays", it) }
-    count("Favorite artists", data.favoriteArtists)
-    count("Favorite albums", data.favoriteAlbums)
-    count("Favorite tracks", data.favoriteTracks)
+    Heading(language[InterfaceLabel.AppLibrary])
+    count(language[InterfaceLabel.NavArtists], data.artists)
+    count(language[InterfaceLabel.NavAlbums], data.albums)
+    count(language[InterfaceLabel.AppPlayable], data.tracks)
+    data.lossless?.let { count(language[InterfaceLabel.AppLossless], it) }
+    line(language[InterfaceLabel.AppFiles], storageSize(data.bytes))
+    Heading(language[InterfaceLabel.AppActivity])
+    data.plays?.let { count(language[InterfaceLabel.AppPlays], it) }
+    count(language[InterfaceLabel.AppArtists], data.favoriteArtists)
+    count(language[InterfaceLabel.AppAlbums], data.favoriteAlbums)
+    count(language[InterfaceLabel.AppTracks], data.favoriteTracks)
     if (data.formats.isNotEmpty()) {
-        Heading("Tracks by format")
+        Heading(language[InterfaceLabel.AppFormats])
         for ((label, amount) in data.formats.entries.sortedWith(compareByDescending<Map.Entry<String, Long>> { it.value }.thenBy { it.key })) {
-            count(label.ifBlank { "Unknown" }, amount)
+            count(label.ifBlank { language[InterfaceLabel.AppUnknown] }, amount)
         }
     }
 }

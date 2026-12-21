@@ -11,22 +11,53 @@ class FadeBoundaryTest {
     private val b = entry(2)
     private val boundary = FadeBoundary(a, b, 8000, StreamQuality(), FadeProfile(TrackFades(500, 4000)))
 
+    @Test fun scanCanFindMusicBeyondTheSelectedOverlapWithoutExceedingTheBudget() {
+        val short = boundary.copy(limit = 2000)
+        assertEquals(6000, short.analysisWindowMs(false))
+        assertEquals(6200, short.analysisWindowMs(true))
+        assertEquals(12200, boundary.copy(limit = 12000).analysisWindowMs(true))
+        assertEquals(0, boundary.copy(limit = 0).analysisWindowMs(true))
+    }
+
     @Test fun protectsOrderedAlbumsAndSongOverridesEvenIfZero() {
         val album = AlbumJoins().prepare(a, b, false)
         assertFalse(boundary.eligible(album))
+        assertEquals(InterfaceLabel.FadeOrdered, boundary.exclusion(album))
         val shuffled = AlbumJoins().prepare(a, b, true)
         assertTrue(boundary.eligible(shuffled))
+        assertNull(boundary.exclusion(shuffled))
         for (id in listOf("id1", "id2")) {
             for (pair in listOf(TrackFades(), TrackFades(custom = true), TrackFades(500, 4000))) {
                 val profile = boundary.profile.changing(id, pair)
                 assertFalse(boundary.copy(profile = profile).eligible(shuffled))
+                assertEquals(InterfaceLabel.FadeOverride, boundary.copy(profile = profile).exclusion(shuffled))
                 val reset = profile.changing(id, SongTransition.Inherit.rule(pair))
                 assertTrue(boundary.copy(profile = reset).eligible(shuffled))
             }
         }
         assertFalse(boundary.copy(to = entry(1)).eligible(shuffled))
-        assertFalse(boundary.copy(to = entry(2, null)).eligible(shuffled))
+        assertFalse(boundary.copy(to = entry(2, Double.NaN)).eligible(shuffled))
         assertFalse(boundary.copy(to = entry(2, 7.0)).eligible(shuffled))
+    }
+
+    @Test fun missingPlaylistLengthNeedsADecodableOrRecoveredTimeline() {
+        val next = entry(2, null)
+        val original = boundary.copy(to = next)
+        val shuffled = AlbumJoins().prepare(a, next, true)
+        assertTrue(original.eligible(shuffled))
+        assertEquals(0L, original.durationMs(next))
+        assertFalse(original.fits(0))
+        assertFalse(original.fits(7999))
+        assertTrue(original.fits(8000))
+        assertFalse(original.fits(3_600_001))
+        val live = original.copy(quality = StreamQuality(Codec.MP3))
+        assertFalse(live.eligible(shuffled))
+        assertEquals(InterfaceLabel.FadeUnsupported, live.exclusion(shuffled))
+        next.mappedDurationMs = 7000
+        assertFalse(live.eligible(shuffled))
+        next.mappedDurationMs = 90000
+        assertTrue(live.eligible(shuffled))
+        assertEquals(90000L, live.durationMs(next))
     }
 
     @Test fun onlyOurOwnAdvanceCanSkipManualSeekCleanup() {

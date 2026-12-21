@@ -38,7 +38,8 @@ suspend fun DroppedNeedle.Session.requestRecording(song: CatalogRecording): Stri
         404, 405, 501 -> "This server doesn’t support song requests."
         202 -> when (reply.json().optString("status")) {
             "awaiting_approval" -> "Awaiting approval"
-            "queued", "pending", "downloading", "imported" -> "Requested"
+            "queued", "pending", "downloading" -> "Requested"
+            "imported" -> requestReceipt(reply.json().place(), "Requested")
             else -> throw IOException()
         }
         else -> throw IOException()

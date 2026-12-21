@@ -136,6 +136,7 @@ internal fun ColumnScope.AlbumVersions(account: DroppedNeedle.Session, player: L
             Box(Modifier.focusRequester(backFocus)) { Key("Back", click = ::back) }
             FocusRemoteAction(backFocus)
             Text(pin?.title ?: requireNotNull(item).title, Modifier.weight(1f).padding(start = 12.dp), color = lime, maxLines = 2)
+            item?.let { CatalogPinAction(it.homePin, true) }
         } else Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             AlbumIcon("Back", R.drawable.oh_arrow_left, raised = false, click = ::back)
@@ -320,6 +321,7 @@ internal fun ColumnScope.AlbumVersions(account: DroppedNeedle.Session, player: L
                             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) {
                                 AlbumIcon("Back", R.drawable.oh_arrow_left, click = close)
                                 Spacer(Modifier.weight(1f))
+                                CatalogPinAction(item.homePin, false)
                                 Box {
                                     AlbumIcon("More album options", R.drawable.oh_ellipsis_vertical) { remoteMenu = true }
                                     ListeningMenu(remoteMenu, { remoteMenu = false }) {

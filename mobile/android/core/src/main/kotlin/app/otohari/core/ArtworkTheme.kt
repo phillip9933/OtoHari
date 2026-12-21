@@ -2,12 +2,21 @@ package app.otohari.core
 
 import kotlin.math.roundToInt
 
-enum class ArtworkScope(val key: String, val label: String) {
-    Off("off", "Off"),
-    Player("player", "Cover colors · Now Playing"),
-    App("app", "Cover colors · Entire app"),
-    Frosted("frosted", "Frosted glass · Now Playing"),
-    FrostedApp("frosted-app", "Frosted glass · Entire app");
+enum class ArtworkScope(val key: String) {
+    Off("off"),
+    Player("player"),
+    App("app"),
+    Frosted("frosted"),
+    FrostedApp("frosted-app");
+
+    val label get() = label(AppLanguage.en)
+    fun label(language: AppLanguage) = language[when (this) {
+        Off -> InterfaceLabel.ArtDisabled
+        Player -> InterfaceLabel.ArtPlayer
+        App -> InterfaceLabel.ArtApp
+        Frosted -> InterfaceLabel.ArtFrosted
+        FrostedApp -> InterfaceLabel.ArtFrostedApp
+    }]
 
     val glass get() = this == Frosted || this == FrostedApp
     fun active(player: Boolean, queue: Boolean) = when (this) {

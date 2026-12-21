@@ -68,10 +68,10 @@ internal fun ThemeEditor(initial: ThemeDraft, television: Boolean, save: (Device
                 Column(Modifier.fillMaxWidth().background(rgb(p.canvas)).padding(draft.spacing.dp)
                     .background(rgb(p.surface), shape).border(1.dp, rgb(p.line), shape).padding(draft.spacing.dp)) {
                     Text("Now playing", color = rgb(p.muted), fontFamily = face)
-                    Text(draft.name, color = rgb(p.text), fontFamily = face, style = MaterialTheme.typography.titleLarge)
+                    Text(draft.name, color = rgb(p.heading), fontFamily = face, style = MaterialTheme.typography.titleLarge)
                     Spacer(Modifier.height(6.dp))
-                    Text("▶  Play", Modifier.background(rgb(p.accent), shape).padding(8.dp),
-                        color = rgb(p.onAccent), fontFamily = face)
+                    Text("▶  Play", Modifier.background(rgb(p.action), shape).padding(8.dp),
+                        color = rgb(p.onAction), fontFamily = face)
                 }
             }
             draft.issue?.let { Text(it, color = warning) }

@@ -34,6 +34,28 @@ class HomeSetupTest {
         assertEquals(all.code, initial.preview(all.code)?.code)
     }
 
+    @Test fun explicitEmptyHomeRestoresPinsOnlyAndKeepsTheMixRecipe() {
+        val id = "ab000000-0000-0000-0000-000000000001"
+        val raw = """{"pins":[{"kind":"mix","id":"$id","title":"Road"}],
+            "mixes":[{"id":"$id","title":"Road","mode":"artists",
+            "seeds":[{"id":"$id","title":"Band","artist":"Band","artistMbid":"$id"}]}]}"""
+        val before = HomeLayout.restore(shelves = listOf(HomeShelf.Added))
+        val pinned = EarlierPins.review(raw, before).addingTo(before)
+        val current = initial.copy(order = HomeArrangement(pinned), titles = mapOf(HomeShelf.Added to "New"))
+        val board = """{"layouts":{"home":[]},"filters":[],"initialHidden":{"home":[]}}"""
+        val setup = requireNotNull(SavedHome.read(board, current)).setup
+        val next = setup.order.applyTo(pinned)
+        assertEquals("Pins only", setup.summary)
+        assertFalse(next.recent)
+        assertTrue(next.shelves.isEmpty())
+        assertEquals(id, next.mixes.single().id)
+        assertEquals(next.mixes.single().pin, next.pins.single())
+        assertEquals(current.displays, setup.displays)
+        assertEquals(current.titles, setup.titles)
+        assertNull(SavedHome.read("""{"layouts":{},"filters":[]}""", current))
+        assertNull(SavedHome.read("""{"layouts":{"home":[{"id":"future"}]},"filters":[]}""", current))
+    }
+
     @Test fun earlierHomeUsesTheSavedServerRegistryBeforeVisibilityAndDeduplication() {
         val raw = """{"modern":true,"layouts":{"home":[
             {"id":"discover-top_picks","title":"Old slot","preview":false},

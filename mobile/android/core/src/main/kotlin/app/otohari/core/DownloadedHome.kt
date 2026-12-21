@@ -12,7 +12,8 @@ class DownloadedHomeRow internal constructor(
         val pick = page?.picks?.getOrNull(index) ?: return null
         if (pick.tracks.isEmpty()) return null
         return when (pick.pin.kind) {
-            Kind.Radio, Kind.CustomMix, Kind.Playlist, Kind.Album, Kind.Artist, Kind.Genre -> pick
+            Kind.Radio, Kind.CustomMix, Kind.Playlist, Kind.Album, Kind.Artist, Kind.Genre,
+            Kind.CatalogAlbum, Kind.CatalogArtist -> pick
             else -> null
         }
     }
@@ -36,16 +37,37 @@ class DownloadedMixIndex(private val files: Map<String, Track>,
     }
 }
 
+// Match only missing DN IDs. A release group can have multiple editions,
+// so conflicting downloads or pins make the fallback ambiguous.
+private fun HomeLayout.catalogOwners(kind: Kind, songs: List<Track>): Map<String, String> {
+    val album = kind == Kind.Album
+    val owners = mutableMapOf<String, String>()
+    for (pin in pins) {
+        if (pin.kind != kind) continue
+        val key = (if (album) pin.seed?.album else pin.seed?.artist)?.lowercase() ?: continue
+        if (!key.matches(mbid)) continue
+        owners[key] = if (key in owners && owners[key] != pin.id) "" else pin.id
+    }
+    if (owners.isEmpty()) return owners
+    for (track in songs) {
+        val local = if (album) track.albumId else track.artistId
+        if (local.isNullOrEmpty()) continue
+        val key = (if (album) track.seed?.album else track.seed?.artist)?.lowercase() ?: continue
+        if (owners[key] != local) owners.remove(key)
+    }
+    return owners.filterValues { it.isNotEmpty() }
+}
+
 fun DownloadedLibrary.home(
     layout: HomeLayout, displays: Map<String, ShelfDisplay> = emptyMap(),
     filters: List<FilteredSection> = emptyList(), matches: Map<String, List<String>> = emptyMap(),
-    shuffleSeed: Int = kotlin.random.Random.nextInt()
+    shuffleSeed: Int = kotlin.random.Random.nextInt(), language: AppLanguage = AppLanguage.en, tv: Boolean = false
 ): List<DownloadedHomeRow> {
     val rows = mutableListOf<DownloadedHomeRow>()
     fun display(key: String) = displays[key] ?: ShelfDisplay.suggested(key)
     fun songs(key: String, title: String, tracks: List<Track>) {
         if (tracks.isNotEmpty()) rows += DownloadedHomeRow(key, title, display(key),
-            FilteredDownloads(title, tracks.map { it.id }, byID, ""))
+            FilteredDownloads(title, tracks.map { it.id }, byID, null))
     }
     fun collections(key: String, title: String, picks: List<Pick>) {
         if (picks.isNotEmpty()) rows += DownloadedHomeRow(key, title, display(key), page = LibraryContents(picks))
@@ -53,9 +75,9 @@ fun DownloadedLibrary.home(
 
     val playlists by lazy { contents(LibraryBlock.Playlists).picks }
     val smart by lazy {
-        val lists = playlists.filter { it.pin.kind == Kind.LocalSmart }.associateBy { it.pin.id }
         layout.smart.mapNotNull { list ->
-            val tracks = lists[list.id]?.tracks ?: matches[list.id].orEmpty().mapNotNull(byID::get)
+            if (HomeShelf.Smart !in layout.shelves && list.pin !in layout) return@mapNotNull null
+            val tracks = deviceTracks(list, matches[list.id].orEmpty())
             if (tracks.isEmpty()) null else Pick(list.pin, HomeShelf.Smart.title, tracks)
         } + playlists.filter { it.pin.kind == Kind.Smart }
     }
@@ -68,24 +90,35 @@ fun DownloadedLibrary.home(
     val alphabetical by lazy { saved.sortedWith(compareBy({ it.title.lowercase() }, { it.id })) }
     val recent by lazy { alphabetical.filter { it.dateAdded != null }.sortedByDescending { it.dateAdded } }
     val ordered by lazy { saved.sortedWith(sequence) }
-    val albums by lazy { ordered.groupBy { it.albumId } }
+    val albums by lazy {
+        val owners = layout.catalogOwners(Kind.Album, ordered)
+        ordered.groupBy { track ->
+            track.albumId.ifEmpty { owners[track.seed?.album?.lowercase()].orEmpty() }
+        }
+    }
     val genres by lazy { ordered.groupBy { it.seed?.genre?.lowercase() } }
     val credits by lazy {
         val ids = mutableMapOf<String, MutableList<Track>>()
-        for (track in ordered) for (id in setOfNotNull(track.artistId, track.albumArtistId))
-            ids.getOrPut(id) { mutableListOf() }.add(track)
+        val owners = layout.catalogOwners(Kind.Artist, ordered)
+        for (track in ordered) {
+            val artist = track.artistId ?: owners[track.seed?.artist?.lowercase()]
+            for (id in setOfNotNull(artist, track.albumArtistId))
+                ids.getOrPut(id) { mutableListOf() }.add(track)
+        }
         ids
     }
-    val radioArtists by lazy { ordered.groupBy { it.seed?.artist } }
-    val radioAlbums by lazy { ordered.groupBy { it.seed?.album } }
+    val radioArtists by lazy { ordered.groupBy { it.seed?.artist?.lowercase() } }
+    val radioAlbums by lazy { ordered.groupBy { it.seed?.album?.lowercase() } }
     val pins = layout.pins.mapNotNull { pin ->
         val tracks = when (pin.kind) {
             Kind.Track -> listOfNotNull(byID[pin.id])
-            Kind.Album -> albums[pin.id]
+            Kind.Album -> albums[pin.id]?.sortedWith(albumOrder)
+            Kind.CatalogAlbum -> radioAlbums[pin.id]?.sortedWith(albumOrder)
+            Kind.CatalogArtist -> radioArtists[pin.id]
             Kind.Artist -> {
                 val key = DownloadCollection.from(pin)?.key
                 val members = key?.let { index?.members?.get(it) }
-                members?.mapNotNull(byID::get) ?: credits[pin.id]
+                members?.filterNot { index?.excludes(it) == true }?.mapNotNull(byID::get) ?: credits[pin.id]
             }
             Kind.Genre -> genres[pin.id.lowercase()]
             Kind.Playlist -> playlists.find { it.pin.key == pin.key }?.tracks
@@ -106,40 +139,41 @@ fun DownloadedLibrary.home(
         }
         if (tracks.isNullOrEmpty()) null else Pick(pin, "Pinned", tracks)
     }
-    collections(ShelfDisplay.PINS, "Pinned", pins)
+    collections(ShelfDisplay.PINS, language[InterfaceLabel.HomePinned], pins)
 
     // Count the original slots, including hidden or online-only shelves, before omitting empty rows.
     val custom = filters.onBoard(true).groupBy { minOf(it.home!!.after, layout.shelves.size) }
     for (i in 0..layout.shelves.size) {
         for (section in custom[i].orEmpty()) {
             val files = filtered(section) ?: continue
-            if (files.count > 0) rows += DownloadedHomeRow(section.key, section.name, section.home!!.style(section.kind, false), files)
+            if (files.count > 0) rows += DownloadedHomeRow(section.key, section.name, section.home!!.style(section.kind, tv), files)
         }
         val shelf = layout.shelves.getOrNull(i) ?: break
+        val title = layout.title(shelf, language)
         when (shelf) {
-            HomeShelf.Listens -> songs(shelf.key, layout.title(shelf), recentPlays)
+            HomeShelf.Listens -> songs(shelf.key, title, recentPlays)
             HomeShelf.Played -> {
                 val order = recentPlays.map { it.albumId }.filter { it.isNotEmpty() }.distinct()
                 if (order.isNotEmpty()) {
                     val groups = contents(LibraryBlock.Albums).picks.associateBy { it.tracks.first().albumId }
-                    collections(shelf.key, layout.title(shelf), order.mapNotNull(groups::get))
+                    collections(shelf.key, title, order.mapNotNull(groups::get))
                 }
             }
-            HomeShelf.Tracks -> songs(shelf.key, layout.title(shelf), alphabetical)
-            HomeShelf.Shuffle -> songs(shelf.key, layout.title(shelf), saved.shuffled(kotlin.random.Random(shuffleSeed)))
-            HomeShelf.Favorites -> songs(shelf.key, layout.title(shelf), alphabetical.filter { feedback[it.id, FeedbackField.Favorite]?.value == 1 })
-            HomeShelf.Rated -> songs(shelf.key, layout.title(shelf), alphabetical.filter { (feedback[it.id, FeedbackField.Rating]?.value ?: 0) >= 4 })
-            HomeShelf.Playlists -> collections(shelf.key, layout.title(shelf), playlists.filter { it.pin.kind == Kind.Playlist })
-            HomeShelf.Smart -> collections(shelf.key, layout.title(shelf), smart)
-            HomeShelf.SavedMixes -> collections(shelf.key, layout.title(shelf), mixes)
-            HomeShelf.LibraryAlbums -> collections(shelf.key, layout.title(shelf), contents(LibraryBlock.Albums).picks)
-            HomeShelf.LibraryArtists -> collections(shelf.key, layout.title(shelf), contents(LibraryBlock.Artists).picks)
+            HomeShelf.Tracks -> songs(shelf.key, title, alphabetical)
+            HomeShelf.Shuffle -> songs(shelf.key, title, saved.shuffled(kotlin.random.Random(shuffleSeed)))
+            HomeShelf.Favorites -> songs(shelf.key, title, alphabetical.filter { feedback[it.id, FeedbackField.Favorite]?.value == 1 })
+            HomeShelf.Rated -> songs(shelf.key, title, alphabetical.filter { (feedback[it.id, FeedbackField.Rating]?.value ?: 0) >= 4 })
+            HomeShelf.Playlists -> collections(shelf.key, title, playlists.filter { it.pin.kind == Kind.Playlist })
+            HomeShelf.Smart -> collections(shelf.key, title, smart)
+            HomeShelf.SavedMixes -> collections(shelf.key, title, mixes)
+            HomeShelf.LibraryAlbums -> collections(shelf.key, title, contents(LibraryBlock.Albums).picks)
+            HomeShelf.LibraryArtists -> collections(shelf.key, title, contents(LibraryBlock.Artists).picks)
             HomeShelf.Genres, HomeShelf.LibraryGenres -> if (shelf == HomeShelf.LibraryGenres || HomeShelf.LibraryGenres !in layout.shelves)
-                collections(shelf.key, layout.title(shelf), contents(LibraryBlock.Genres).picks)
-            HomeShelf.Added -> collections(shelf.key, layout.title(shelf), contents(LibraryBlock.Added).picks)
+                collections(shelf.key, title, contents(LibraryBlock.Genres).picks)
+            HomeShelf.Added -> collections(shelf.key, title, contents(LibraryBlock.Added).picks)
             else -> Unit
         }
     }
-    if (layout.recent) songs(ShelfDisplay.RECENT, "Recently added", recent)
+    if (layout.recent) songs(ShelfDisplay.RECENT, language[InterfaceLabel.SavedAdded], recent)
     return rows
 }

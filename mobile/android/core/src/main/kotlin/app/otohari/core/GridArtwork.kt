@@ -8,7 +8,8 @@ data class GridArtwork(val style: String? = null, val cassette: String? = null, 
                        val mediaLabel: String? = null, val recordCoverage: String? = null,
                        val behind: Boolean? = null, val deckDesign: String? = null, val finish: String? = null,
                        // Per-target metadata. Never write these fields into a standalone layout.
-                       val deckColor: String? = null, val tapeColor: String? = null) {
+                       val deckColor: String? = null, val tapeColor: String? = null,
+                       val armDesign: String? = null) {
     fun compatibleColors() = copy(deckColor = deckColor.takeIf { hasTransport },
         tapeColor = tapeColor.takeIf { style == "cassette" })
 
@@ -21,7 +22,8 @@ data class GridArtwork(val style: String? = null, val cassette: String? = null, 
         (orientation == null || orientation == "vertical" || orientation == "horizontal") &&
         (mediaLabel == null || mediaLabel == "artwork" || mediaLabel == "track") &&
         (recordCoverage == null || recordCoverage == "label" || recordCoverage == "full") &&
-        (deckDesign == null || deckDesign == "classic" || deckDesign == "halo") &&
+        (deckDesign == null || deckDesign in listOf("classic", "halo", "listening-room")) &&
+        (armDesign == null || armDesign == "classic" || armDesign == "listening-room") &&
         (rpm == null || rpm in 5.0..45.0 || rpm == 180.0)
 
     val tint get() = when (finish) {
@@ -68,6 +70,7 @@ data class GridArtwork(val style: String? = null, val cassette: String? = null, 
     internal fun encode(row: JSONObject) {
         finish?.let { row.put("artworkFinish", it) }
         behind?.let { row.put("artworkBehind", it) }
+        armDesign?.let { row.put("armDesign", it) }
         deckDesign?.let { row.put("deckDesign", it) }
         style?.let { row.put("artworkStyle", it) }
         cd?.let { row.put("cdDesign", it) }
@@ -80,7 +83,7 @@ data class GridArtwork(val style: String? = null, val cassette: String? = null, 
     }
 
     companion object {
-        internal val keys = setOf("artworkFinish", "artworkBehind", "deckDesign", "artworkStyle", "cassetteDesign", "cdDesign", "mediaOrientation", "spinArtwork", "recordSpeed", "mediaLabel", "recordCoverage")
+        internal val keys = setOf("artworkFinish", "artworkBehind", "deckDesign", "armDesign", "artworkStyle", "cassetteDesign", "cdDesign", "mediaOrientation", "spinArtwork", "recordSpeed", "mediaLabel", "recordCoverage")
         internal fun decode(row: JSONObject): GridArtwork {
             fun text(key: String) = if (row.has(key)) row.get(key) as String else null
             val speed = when (val value = row.opt("recordSpeed")) {
@@ -94,7 +97,8 @@ data class GridArtwork(val style: String? = null, val cassette: String? = null, 
             return GridArtwork(if (style == "record") "turntable" else style, text("cassetteDesign"), text("cdDesign"),
                 text("mediaOrientation"), if (row.has("spinArtwork")) row.get("spinArtwork") as Boolean else null, speed,
                 text("mediaLabel"), text("recordCoverage"),
-                if (row.has("artworkBehind")) row.get("artworkBehind") as Boolean else null, text("deckDesign"), text("artworkFinish"))
+                if (row.has("artworkBehind")) row.get("artworkBehind") as Boolean else null, text("deckDesign"), text("artworkFinish"),
+                armDesign = text("armDesign"))
         }
     }
 }

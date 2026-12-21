@@ -13,6 +13,25 @@ import androidx.compose.ui.unit.dp
 import app.otohari.core.PlayerField
 import app.otohari.core.PlayerTile
 
+// Use the platform's haptic preference. Editor previews never invoke this callback.
+internal val LocalDeckArtwork = compositionLocalOf<PlayerTile?> { null }
+
+@Composable
+internal fun rememberPlayerPulse(tile: PlayerTile?, style: app.otohari.core.DeckKeyStyle? = null): () -> Unit {
+    val view = androidx.compose.ui.platform.LocalView.current
+    val feedback = if (LocalTelevision.current || tile == null) "off" else tile.appearance.buttonHaptics ?:
+        if (tile.field.adjustable || style != null && style != app.otohari.core.DeckKeyStyle.Outline) "soft" else "off"
+    return remember(view, feedback) {
+        {
+            when (feedback) {
+                "firm" -> view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                "soft" -> view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+            }
+            Unit
+        }
+    }
+}
+
 // Only unstyled phone buttons use this face. A deck key always owns its finish.
 internal val LocalPhoneGridButton = compositionLocalOf<PlayerTile?> { null }
 
@@ -43,7 +62,8 @@ internal fun PlayerTile.phoneGlyph() = when (field) {
 internal fun PhoneGridControl(tile: PlayerTile, label: String, modifier: Modifier = Modifier,
                               transport: Transport? = null, active: Boolean = false,
                               enabled: Boolean = true, rating: Int? = null, click: () -> Unit) {
-    IconButton(onClick = click, enabled = enabled, modifier = modifier.fillMaxSize().semantics {
+    val pulse = rememberPlayerPulse(tile)
+    IconButton(onClick = { pulse(); click() }, enabled = enabled, modifier = modifier.fillMaxSize().semantics {
         contentDescription = label
         if (active || transport == Transport.Shuffle) selected = active
     }) {

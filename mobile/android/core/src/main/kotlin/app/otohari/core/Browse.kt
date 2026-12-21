@@ -3,7 +3,28 @@ package app.otohari.core
 import org.json.JSONArray
 import org.json.JSONObject
 
-enum class Kind { Track, Album, Artist, Genre, Playlist, Smart, LocalSmart, Mix, CustomMix, Similar, Radio }
+enum class Kind { Track, Album, Artist, Genre, Playlist, Smart, LocalSmart, Mix, CustomMix, Similar, Radio, CatalogAlbum, CatalogArtist }
+
+private val Kind.catalogOnly get() = this == Kind.CatalogAlbum || this == Kind.CatalogArtist
+val Pin.catalogOnly get() = kind.catalogOnly
+val Pin.catalogTile: String? get() = when (kind) {
+    Kind.CatalogAlbum -> "group:$id"
+    Kind.CatalogArtist -> "artist:$id"
+    else -> null
+}
+
+// Catalog identifiers are not library IDs. Reopen details with fresh ownership and request state.
+val CatalogItem.homePin: Pin? get() {
+    if (kind != CatalogKind.Album || title.isBlank()) return null
+    val id = group?.lowercase()?.takeIf(mbid::matches) ?: return null
+    return Pin(Kind.CatalogAlbum, id, title, artist)
+}
+val CatalogArtist.homePin: Pin get() = local ?: Pin(Kind.CatalogArtist, id, name, detail)
+val Pin.catalogAlbum: CatalogItem? get() = if (kind == Kind.CatalogAlbum)
+    CatalogItem(CatalogKind.Album, title, detail, "", false, group = id) else null
+val Pin.catalogArtist: CatalogArtist? get() = if (kind == Kind.CatalogArtist)
+    CatalogArtist(id, title, detail, null) else null
+
 data class Pin(val kind: Kind, val id: String, val title: String, val detail: String = "",
                val album: String = "", val albumId: String = "", val durationSeconds: Double? = null,
                val loudness: Loudness = Loudness(), val seed: RadioSeed? = null,
@@ -11,7 +32,12 @@ data class Pin(val kind: Kind, val id: String, val title: String, val detail: St
                val artistId: String? = null, val dateAdded: Double? = null,
                val albumArtistId: String? = null, val albumArtistName: String? = null,
                val year: Int? = null, val format: String? = null,
-               internal val lastBatch: List<String> = emptyList(), internal val playlistArt: String? = null) {
+               internal val lastBatch: List<String> = emptyList(), internal val playlistArt: String? = null,
+                 val sourceAudio: SourceAudio? = null) {
+    init {
+        if (kind.catalogOnly) require(id.matches(mbid) && title.isNotBlank())
+    }
+
     internal fun withBatch(ids: Sequence<String>): Pin {
         if (kind != Kind.Radio && kind != Kind.Mix) return this
         val batch = ids.filter { id ->
@@ -21,14 +47,33 @@ data class Pin(val kind: Kind, val id: String, val title: String, val detail: St
     }
     fun remembering(tracks: List<Track>) = withBatch(tracks.asSequence().map { it.id })
 
-    val label get() = when (kind) {
-        Kind.Smart, Kind.LocalSmart -> "Smart playlist"
-        Kind.Mix -> "Daily mix"
-        Kind.CustomMix -> "Mix"
-        else -> kind.name
+    val label get() = label(AppLanguage.en)
+    fun label(language: AppLanguage): String = language[when (kind) {
+        Kind.Smart, Kind.LocalSmart -> InterfaceLabel.SmartList
+        Kind.Mix -> InterfaceLabel.PinDaily
+        Kind.CustomMix -> InterfaceLabel.PinCustom
+        Kind.Radio -> InterfaceLabel.PinRadio
+        Kind.Album, Kind.CatalogAlbum -> InterfaceLabel.MiniAlbum
+        Kind.Artist, Kind.CatalogArtist -> InterfaceLabel.MiniArtist
+        Kind.Playlist -> InterfaceLabel.PinPlaylist
+        Kind.Genre -> InterfaceLabel.PinGenre
+        Kind.Track -> InterfaceLabel.PinTrack
+        Kind.Similar -> InterfaceLabel.PinSimilar
+    }]
+
+    // Translate only known generated details. Saved titles and credits are listener data.
+    fun caption(language: AppLanguage, includeKind: Boolean = false): String = when {
+        kind == Kind.CustomMix && detail == "Mix · On this device" -> language[InterfaceLabel.PinDeviceMix]
+        kind == Kind.Radio && detail == "Library radio" -> language[InterfaceLabel.PinLibraryRadio]
+        kind == Kind.Radio && detail == "Radio by sound" -> language[InterfaceLabel.PinSoundRadio]
+        kind == Kind.LocalSmart && detail == "On this device" ->
+            language[if (includeKind) InterfaceLabel.PinDeviceList else InterfaceLabel.PinDeviceOnly]
+        detail.isBlank() -> label(language)
+        includeKind -> label(language) + " · " + detail
+        else -> detail
     }
     val key get() = "${kind.name}:$id"
-    fun track() = Track(id, title, detail, album, albumId, durationSeconds, loudness, seed, trackNumber, discNumber, artistId, dateAdded, albumArtistId, albumArtistName, year, format, playlistArt)
+    fun track() = Track(id, title, detail, album, albumId, durationSeconds, loudness, seed, trackNumber, discNumber, artistId, dateAdded, albumArtistId, albumArtistName, year, format, playlistArt, sourceAudio)
 }
 
 /** A preview can be a prefix of the loaded shelf. Count playable slots, not IDs or tiles. */
@@ -54,7 +99,7 @@ fun List<Track>.playingRow(queue: List<Track>, index: Int): Int? {
     return indices.firstOrNull { this[it].id == id && preceding++ == ordinal }
 }
 
-fun Track.pin() = Pin(Kind.Track, id, title, artist, album, albumId, durationSeconds, loudness, seed, trackNumber, discNumber, artistId, dateAdded, albumArtistId, albumArtistName, year, format, playlistArt = playlistArt)
+fun Track.pin() = Pin(Kind.Track, id, title, artist, album, albumId, durationSeconds, loudness, seed, trackNumber, discNumber, artistId, dateAdded, albumArtistId, albumArtistName, year, format, playlistArt = playlistArt, sourceAudio = sourceAudio)
 data class Pick(val pin: Pin, val shelf: String, val tracks: List<Track> = emptyList(),
                 val art: CollectionArt = CollectionArt.from(tracks), val mix: DailyMix? = null, internal val anniversary: Boolean = false,
                 val serverPlays: Long? = null, val playlistTrackCount: Int? = null,
@@ -77,12 +122,18 @@ object Pins {
     fun encode(items: List<Pin>) = JSONArray().apply {
         items.distinctBy { it.key }.forEach {
             val row = JSONObject().put("kind", it.kind.name).put("id", it.id).put("title", it.title)
-                .put("detail", it.detail).put("album", it.album).put("albumId", it.albumId)
+                .put("detail", it.detail)
+            if (it.catalogOnly) {
+                put(row)
+                return@forEach
+            }
+            row.put("album", it.album).put("albumId", it.albumId)
                 .put("duration_seconds", it.durationSeconds).put("gain", it.loudness.json()).put("radio", it.seed?.json())
                 .put("track_number", it.trackNumber).put("disc_number", it.discNumber)
                 .put("artist_id", it.artistId).put("date_added", it.dateAdded)
                 .put("album_artist_id", it.albumArtistId).put("album_artist_name", it.albumArtistName)
                 .put("year", it.year).put("format", it.format).put("playlistArt", it.playlistArt)
+            it.sourceAudio?.write(row)
             if (it.lastBatch.isNotEmpty()) row.put("lastBatch", JSONArray(it.lastBatch))
             put(row)
         }
@@ -93,12 +144,14 @@ object Pins {
         val rows = JSONArray(value)
         return List(rows.length()) { index ->
             val row = rows.getJSONObject(index)
-            Pin(Kind.valueOf(row.getString("kind")), row.getString("id"), row.getString("title"),
+            val kind = Kind.valueOf(row.getString("kind"))
+            if (kind.catalogOnly) return@List Pin(kind, row.getString("id").lowercase(), row.getString("title"), row.optString("detail"))
+            Pin(kind, row.getString("id"), row.getString("title"),
                 row.optString("detail"), row.optString("album"), row.optString("albumId"),
                 row.duration(), row.optJSONObject("gain").loudness(), row.optJSONObject("radio").seed(),
                 row.optInt("track_number").takeIf { it > 0 }, row.optInt("disc_number").takeIf { it > 0 },
                 row.optionalID("artist_id"), row.dateAdded(), row.optionalID("album_artist_id"), row.albumArtistName(),
-                row.releaseYear(), row.sourceFormat(), playlistArt = row.playlistArtKey()).let { pin ->
+                row.releaseYear(), row.sourceFormat(), playlistArt = row.playlistArtKey(), sourceAudio = row.sourceAudio()).let { pin ->
                 val ids = row.optJSONArray("lastBatch") ?: return@let pin
                 pin.withBatch((0 until minOf(100, ids.length())).asSequence().mapNotNull { ids.opt(it) as? String })
             }
@@ -131,8 +184,9 @@ internal fun JSONObject.positiveNumber(key: String) = (opt(key) as? Int)?.takeIf
 sealed interface PlaylistSlot {
     data class Playable(val queueIndex: Int) : PlaylistSlot
 
-    class Missing internal constructor(val mayReview: Boolean, val title: String, val artist: String, val album: String) : PlaylistSlot {
-        val sample = if (title.isNotBlank() && artist.isNotBlank())
+    class Missing internal constructor(val mayReview: Boolean, val title: String, val artist: String, val album: String,
+                                       val waiting: Boolean) : PlaylistSlot {
+        val sample = if (!waiting && title.isNotBlank() && artist.isNotBlank())
             CatalogItem(CatalogKind.Track, title, artist, album, false) else null
     }
 }
@@ -151,8 +205,9 @@ internal fun playlistPage(json: JSONObject): TrackPage {
         } else {
             if (order == null) order = MutableList<PlaylistSlot>(songs.size) { PlaylistSlot.Playable(it) }
             fun name(key: String) = (row.opt(key) as? String)?.trim().orEmpty()
-            val review = editable && row.opt("source_type") == "" && row.local("id") != null
-            order.add(PlaylistSlot.Missing(review, name("track_name"), name("artist_name"), name("album_name")))
+            val waiting = row.place() == AlbumPlace.Waiting
+            val review = !waiting && editable && row.opt("source_type") == "" && row.local("id") != null
+            order.add(PlaylistSlot.Missing(review, name("track_name"), name("artist_name"), name("album_name"), waiting))
         }
     }
     return TrackPage(songs, null, playlistOrder = order)
@@ -162,15 +217,17 @@ internal fun JSONObject.playlistArtKey() =
     (opt("playlistArt") as? String)?.takeIf { CollectionArt.songPath(it) != null }
 
 private fun playlistSong(it: JSONObject): Track? {
+    // A local file can still require approval. Shared on_server entries are playable.
+    if (it.place() == AlbumPlace.Waiting) return null
     val sources = it.optJSONArray("available_sources")
     val id = when {
         it.text("source_type") == "local" -> it.local("library_file_id") ?: it.local("track_source_id")
         sources != null && (0 until sources.length()).any { i -> sources.optString(i) == "local" } -> it.local("library_file_id")
         else -> null
     } ?: return null
-    return Track(id, it.text("track_name"), it.text("artist_name"), it.text("album_name"), it.local("album_id").orEmpty(), it.duration(), it.loudness(true), it.seed(),
+    return Track(id, it.text("track_name"), it.text("artist_name"), it.text("album_name"), it.local("local_album_id") ?: it.local("album_id").orEmpty(), it.duration(), it.loudness(true), it.seed(),
         it.positiveNumber("track_number"), it.positiveNumber("disc_number"), year = it.releaseYear(), format = it.sourceFormat(),
-        playlistArt = CollectionArt.songKey(it.text("cover_url")))
+        playlistArt = CollectionArt.songKey(it.text("cover_url")), sourceAudio = it.sourceAudio())
 }
 
 internal fun JSONObject.collectionSeed(kind: Kind): RadioSeed? {
@@ -285,9 +342,12 @@ internal fun Pin.radioRequest(excludeTrackIds: List<String> = emptyList()): JSON
 internal fun radioTracks(result: JSONObject) = result.getJSONArray("tracks").objects().mapNotNull { row ->
     if (row.opt("in_library") != true) return@mapNotNull null
     val id = row.local("local_file_id") ?: return@mapNotNull null
+    val album = row.local("local_album_id")
     Track(id, row.text("track_name"), row.text("artist_name"), row.text("album_name"),
-        row.local("local_album_id").orEmpty(), row.duration(), row.loudness(true), row.seed(),
-        year = row.releaseYear(), format = row.discoverFormat())
+        album.orEmpty(), row.duration(), row.loudness(true), row.seed(),
+        year = row.releaseYear(), format = row.discoverFormat(),
+        playlistArt = if (album == null) row.mbid("release_group_mbid")?.let { "group:$it" } else null,
+        sourceAudio = row.sourceAudio())
 }.distinctBy { it.id }.take(25)
 
 val Track.similarPin get() = Pin(Kind.Similar, id, "More like $title", artist)

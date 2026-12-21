@@ -16,6 +16,9 @@ import app.otohari.core.MixSeed
 import app.otohari.core.SmartRules
 import app.otohari.core.TrackFilter
 import app.otohari.home.DiscoverEditor
+import app.otohari.home.LayoutIcons
+import app.otohari.home.LocalLayoutIcons
+import app.otohari.home.LibraryEditor
 import app.otohari.home.HomeEditor
 import app.otohari.home.HomeModel
 import kotlinx.coroutines.runBlocking
@@ -110,6 +113,93 @@ class EarlierPinsEditorTest {
         assertEquals(listOf(mix), fourth.layout.mixes)
         assertTrue(fourth.layout.smart.isEmpty())
         assertEquals(unsupported, prefs.getString("$owner.smart", null))
+    }
+
+    @Test fun firstAndLastLibraryFilterKeepPhoneLayoutAfterRestart() {
+        val prefs = ui.activity.getSharedPreferences("phone-library-filters", 0)
+        val session = runBlocking { JourneyServer().client("otohari").link("Phone") {} }
+        fun load() = HomeModel(prefs, phone = true).also { runBlocking { it.connect(session) } }
+        val fresh = load()
+        val owner = checkNotNull(fresh.storageKey)
+        val row = app.otohari.core.FilteredSection(name = "Repeat", library = app.otohari.core.SectionSlot())
+        assertFalse(fresh.saveFilters(listOf(row, row)))
+        assertFalse(prefs.contains("$owner.library.order"))
+        assertTrue(fresh.saveFilters(listOf(row)))
+        assertTrue(load().library.directory)
+        assertEquals(fresh.library.order, load().library.order)
+        // Emulate an earlier phone with a filtered board and no explicit layout.
+        prefs.edit().remove("$owner.library.order").remove("$owner.library.links").apply()
+        val earlier = load()
+        assertFalse(earlier.library.linksByDefault)
+        assertTrue(earlier.saveFilters(emptyList()))
+        assertFalse(load().library.linksByDefault)
+        assertEquals(earlier.library.order, load().library.order)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun earlierLibraryDraftOnPhoneCanUndoCancelRenameAndSave() {
+        val prefs = ui.activity.getSharedPreferences("earlier-library", 0)
+        val session = runBlocking { JourneyServer().client("otohari").link("Phone") {} }
+        fun load() = HomeModel(prefs, phone = true).also { runBlocking { it.connect(session, rememberedPhone = true) } }
+        val home = load()
+        val before = home.library.order
+        var generation by mutableIntStateOf(0)
+        var reads = 0
+        val icons = LayoutIcons(R.drawable.oh_symbol, R.drawable.oh_arrow_left, R.drawable.oh_sliders_horizontal,
+            R.drawable.oh_plus, R.drawable.oh_chevron_down, R.drawable.oh_x,
+            R.drawable.oh_grip_vertical, R.drawable.oh_ellipsis_vertical)
+        ui.setContent {
+            CompositionLocalProvider(LocalLayoutIcons provides icons) {
+                key(generation) {
+                    MaterialTheme {
+                        Column(Modifier.fillMaxSize()) {
+                            LibraryEditor(home, { label, click -> Button(onClick = click) { Text(label) } }, phone = true,
+                                readEarlier = {
+                                    reads++
+                                    """{"modern":false,"hidden":["library-albums"],"sections":[
+                                        {"id":"library-artists","title":"Bands","preview":false},{"id":"library-albums"},
+                                        {"id":"library-genres","display":{"columns":4,"layout":"grid"}}]}"""
+                                }) { generation++ }
+                        }
+                    }
+                }
+            }
+        }
+        fun tap(label: String) {
+            ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label))
+            ui.onNodeWithText(label).performScrollTo().performClick()
+        }
+        fun review() {
+            tap("Review earlier Library")
+            ui.waitUntilExactlyOneExists(hasText("Use in draft"), 5000)
+            ui.onNodeWithText("Heading only").assertExists()
+            ui.onNodeWithText("Grid · 4 ×", substring = true).assertExists()
+            tap("Use in draft")
+            ui.waitForIdle()
+        }
+        ui.waitForIdle()
+        assertEquals(0, reads)
+        review()
+        tap("Undo import")
+        review()
+        ui.onNodeWithText("Cancel").performClick()
+        ui.waitForIdle()
+        assertEquals(before, load().library.order)
+        review()
+        val settings = hasContentDescription("Settings for Bands")
+        ui.onNode(hasScrollToIndexAction()).performScrollToNode(settings)
+        ui.onNode(settings).performClick()
+        tap("Rename")
+        ui.onNode(hasSetTextAction() and isFocused()).performTextReplacement(" My bands ")
+        tap("Apply")
+        ui.onNodeWithText("Save layout").performClick()
+        ui.waitForIdle()
+        val restored = load().library
+        assertEquals("artists,genres", restored.order)
+        assertEquals("My bands", restored.titles.values.single())
+        assertFalse(restored.displays.getValue(restored.visible.first()).preview)
+        assertEquals(4, restored.displays.getValue(restored.visible.last()).width)
+        assertEquals(3, reads)
     }
 
     @Test fun reviewDiscoverUndoCancelAndSave() {
@@ -243,17 +333,20 @@ class EarlierPinsEditorTest {
                 }
             }
         }
-        fun review() {
+        fun review(one: Boolean = false) {
             ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Review earlier pins"))
             ui.onNodeWithText("Review earlier pins").performClick()
             ui.waitUntil(5000) { ui.onAllNodesWithText("Add to draft").fetchSemanticsNodes().isNotEmpty() }
             ui.waitForIdle()
-            ui.onNodeWithText("Add to draft").assertIsDisplayed().performClick()
+            if (one) {
+                ui.onNodeWithText("Add one playlist instead").performScrollTo().performClick()
+                ui.onNodeWithText("Great songs").performClick()
+            } else ui.onNodeWithText("Add to draft").assertIsDisplayed().performClick()
             ui.waitForIdle()
         }
         ui.waitForIdle()
         assertEquals(0, reads)
-        review()
+        review(one = true)
         ui.onNodeWithText("Cancel").performClick()
         ui.waitForIdle()
         assertTrue(load().layout.pins.isEmpty())

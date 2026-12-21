@@ -27,16 +27,21 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.unit.dp
 import app.otohari.core.*
 import app.otohari.home.HomeModel
-import app.otohari.home.PinButton
 import app.otohari.playback.LibraryPlayer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
+
+private fun playlistFilterName(shelf: String?) = when (shelf) {
+    null -> "All playlists"
+    "Playlists" -> "Regular playlists"
+    else -> shelf
+}
 
 @Composable
 internal fun PhonePlaylistBar(count: Int, grid: Boolean, descending: Boolean, search: String, change: (String) -> Unit,
                               shelves: List<String>, shelf: String?, chooseShelf: (String?) -> Unit,
                               submit: () -> Unit, clear: () -> Unit, sort: () -> Unit, view: () -> Unit,
-                              create: () -> Unit, smart: () -> Unit, mix: () -> Unit, columns: Int, resize: (Int) -> Unit,
+                              create: () -> Unit, mix: () -> Unit, columns: Int, resize: (Int) -> Unit,
                               importFile: (@Composable (Boolean) -> Unit)?) {
     var searching by remember { mutableStateOf(search.isNotEmpty()) }
     BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
@@ -55,9 +60,6 @@ internal fun PhonePlaylistBar(count: Int, grid: Boolean, descending: Boolean, se
                 ListeningMenu(menu, onDismissRequest = { menu = false }) {
                     Text("Playlists", Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                         color = lime, style = MaterialTheme.typography.titleSmall)
-                    DropdownMenuItem(text = { Text("Smart playlists") },
-                        leadingIcon = { Icon(painterResource(R.drawable.oh_list_music), null) },
-                        onClick = { menu = false; smart() })
                     DropdownMenuItem(text = { Text("Mix Builder") },
                         leadingIcon = { Icon(painterResource(R.drawable.oh_blend), null) },
                         onClick = { menu = false; mix() })
@@ -82,7 +84,7 @@ internal fun PhonePlaylistBar(count: Int, grid: Boolean, descending: Boolean, se
             var menu by remember { mutableStateOf(false) }
             AlbumIcon("Filter playlists", R.drawable.oh_filter, raised = false, active = shelf != null) { menu = true }
             ListeningMenu(menu, onDismissRequest = { menu = false }) {
-                for (name in listOf(null) + shelves.sorted()) DropdownMenuItem(text = { Text(name ?: "All playlists") },
+                for (name in listOf(null) + shelves.sorted()) DropdownMenuItem(text = { Text(playlistFilterName(name)) },
                     leadingIcon = { if (name == shelf) Icon(painterResource(R.drawable.oh_check), null) },
                     onClick = { menu = false; chooseShelf(name) })
             }
@@ -95,7 +97,7 @@ internal fun PhonePlaylistBar(count: Int, grid: Boolean, descending: Boolean, se
     }
     if (shelf != null) TextButton(onClick = { chooseShelf(null) }) {
         Icon(painterResource(R.drawable.oh_x), "Clear filter", Modifier.size(18.dp))
-        Text(shelf, Modifier.padding(start = 6.dp))
+        Text(playlistFilterName(shelf), Modifier.padding(start = 6.dp))
     }
     if (searching) Row(verticalAlignment = Alignment.CenterVertically) {
         OutlinedTextField(search, change, singleLine = true, modifier = Modifier.weight(1f),
@@ -200,7 +202,15 @@ internal fun PhonePlaylistCard(session: DroppedNeedle.Session, home: HomeModel, 
     }
     @Composable fun label() {
         Text(pin.title, color = lettering, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        val subtitle = pick.playlistTrackCount?.let { if (it == 1) "1 track" else "$it tracks" } ?: pick.subtitle
+        val language = LocalLanguage.current.active
+        val subtitle = when (pin.kind) {
+            Kind.Smart -> language[InterfaceLabel.SmartList] + " · DN"
+            Kind.LocalSmart -> language[InterfaceLabel.PinDeviceList]
+            else -> {
+                val detail = pick.playlistTrackCount?.let { if (it == 1) "1 track" else "$it tracks" } ?: pick.subtitle
+                if (pick.shelf == "Generated playlists") "Generated · $detail" else detail
+            }
+        }
         Text(subtitle, color = muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
     if (grid) Box(Modifier.fillMaxWidth().padding(bottom = if (compact) 5.dp else 14.dp)) {
@@ -228,7 +238,7 @@ internal enum class PlaylistAvailability(val label: String) {
 
 @Composable
 internal fun PhonePlaylistActions(total: Int, hasMatches: Boolean, loaded: Boolean, saved: Int?, availability: PlaylistAvailability,
-                                 filter: (PlaylistAvailability) -> Unit, shuffleLabel: String, play: () -> Unit,
+                                 filter: (PlaylistAvailability) -> Unit, shuffleControl: ShuffleControl, play: () -> Unit,
                                  shuffle: () -> Unit, refresh: (() -> Unit)?, refreshing: Boolean, more: () -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     val count = when {
@@ -251,35 +261,31 @@ internal fun PhonePlaylistActions(total: Int, hasMatches: Boolean, loaded: Boole
             }
         }
     }
-    PlaylistTransport(total, hasMatches, shuffleLabel, play, shuffle, refresh, refreshing, more)
+    PlaylistTransport(total, hasMatches, shuffleControl, play, shuffle, refresh, refreshing, more)
     if (total > 0 && !hasMatches) Text("No matching tracks.", color = muted)
 }
 
 @Composable
-internal fun PlaylistTransport(total: Int, hasMatches: Boolean, shuffleLabel: String, play: () -> Unit,
+internal fun PlaylistTransport(total: Int, hasMatches: Boolean, shuffleControl: ShuffleControl, play: () -> Unit,
                               shuffle: () -> Unit, refresh: (() -> Unit)?, refreshing: Boolean, more: () -> Unit) {
     FlowRow(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         val padding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
         if (total > 0) PrimaryButton(onClick = play, enabled = hasMatches, contentPadding = padding) {
             Icon(painterResource(R.drawable.oh_play), null, Modifier.size(18.dp))
-            Text("Play", Modifier.padding(start = 4.dp))
+            Text(LocalLanguage.current.active[InterfaceLabel.Play], Modifier.padding(start = 4.dp))
         }
         Spacer(Modifier.width(8.dp))
-        if (total > 0) SecondaryButton(onClick = shuffle, enabled = hasMatches || shuffleLabel == "Cancel shuffle",
+        if (total > 0) SecondaryButton(onClick = shuffle, enabled = hasMatches || shuffleControl == ShuffleControl.Cancel,
             colors = ButtonDefaults.outlinedButtonColors(containerColor = panel, contentColor = lettering),
             shape = RoundedCornerShape(12.dp), contentPadding = padding) {
-            Icon(painterResource(when (shuffleLabel) {
-                "Cancel shuffle" -> R.drawable.oh_x
-                "Retry shuffle" -> R.drawable.oh_refresh_cw
-                else -> R.drawable.oh_shuffle
-            }), null, Modifier.size(18.dp))
-            Text(shuffleLabel, Modifier.padding(start = 4.dp))
+            Icon(painterResource(shuffleControl.icon), null, Modifier.size(18.dp))
+            Text(LocalLanguage.current.active[shuffleControl.label], Modifier.padding(start = 4.dp))
         }
         Spacer(Modifier.weight(1f))
-        if (refresh != null) AlbumIcon(if (refreshing) "Refreshing…" else "Refresh matches", R.drawable.oh_refresh_cw) {
+        if (refresh != null) AlbumIcon(LocalLanguage.current.active[if (refreshing) InterfaceLabel.DiscoverRefresh else InterfaceLabel.HomeRefreshMatches], R.drawable.oh_refresh_cw) {
             if (!refreshing) refresh()
         }
-        AlbumIcon("More", R.drawable.oh_ellipsis_vertical, click = more)
+        AlbumIcon(LocalLanguage.current.active[InterfaceLabel.MorePick], R.drawable.oh_ellipsis_vertical, click = more)
     }
 }
 
@@ -343,18 +349,56 @@ internal fun PhonePlaylistTitle(session: DroppedNeedle.Session, home: HomeModel,
     Row(Modifier.padding(top = 6.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         val parts = mix?.art?.parts?.ifEmpty { null } ?: home.gallery.art(pin.key).parts
         Box(Modifier.size(if (artwork == null) 60.dp else 72.dp), contentAlignment = Alignment.BottomEnd) {
-            PlaylistJacket(session, pin, parts, Modifier.fillMaxSize())
+            if (pin.kind == Kind.Radio) CollectionCover(session, parts, Modifier.fillMaxSize(), pin = pin)
+            else PlaylistJacket(session, pin, parts, Modifier.fillMaxSize())
             artwork?.invoke()
         }
-        Text(pin.title, Modifier.weight(1f, fill = rename == null).padding(start = 12.dp), color = lime,
-            fontWeight = FontWeight.Bold, style = MaterialTheme.typography.headlineMedium, maxLines = 3,
-            overflow = TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f, fill = rename == null).padding(start = 12.dp)) {
+            Text(pin.title, color = lime, fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.headlineMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            if (pin.kind == Kind.Radio) Text(pin.caption(LocalLanguage.current.active), color = muted,
+                style = MaterialTheme.typography.bodyMedium)
+        }
         if (rename != null) AlbumIcon("Rename playlist", R.drawable.oh_pencil, raised = false, click = rename)
-        if (pin.kind == Kind.Mix && home.canPin) {
+        if ((pin.kind == Kind.Mix || pin.kind == Kind.Radio) && home.canPin) {
             val pinned = pin in home.layout
-            AlbumIcon(if (pinned) "Unpin from Home" else "Pin to Home", R.drawable.oh_pin, active = pinned) {
+            val label = if (pin.kind == Kind.Radio) {
+                if (pinned) InterfaceLabel.UnpinStation else InterfaceLabel.PinStation
+            } else if (pinned) InterfaceLabel.UnpinHome else InterfaceLabel.PinHome
+            AlbumIcon(LocalLanguage.current.active[label], R.drawable.oh_pin, active = pinned) {
                 home.toggle(pin)
             }
         }
+    }
+}
+
+@Composable
+internal fun PhoneRadioControls(total: Int, shuffleControl: ShuffleControl, start: () -> Unit,
+                                refresh: () -> Unit, play: () -> Unit, shuffle: () -> Unit, more: () -> Unit) {
+    val language = LocalLanguage.current.active
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        if (total > 0) Box(Modifier.weight(1f)) {
+            PrimaryButton(onClick = start, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)) {
+                Icon(painterResource(R.drawable.oh_radio), null, Modifier.size(20.dp))
+                Text(language[InterfaceLabel.ExploreStationStart], Modifier.padding(start = 8.dp))
+            }
+        }
+        if (total > 0) AlbumIcon(language[InterfaceLabel.MixRadioNew], R.drawable.oh_refresh_cw, click = refresh)
+        else SecondaryButton(onClick = refresh) { Text(language[InterfaceLabel.MixRadioNew]) }
+    }
+    if (total == 0) {
+        Text(language[InterfaceLabel.ExploreStationEmpty], color = muted)
+        return
+    }
+    Text(language[InterfaceLabel.RadioInfo], Modifier.padding(vertical = 10.dp),
+        color = muted, style = MaterialTheme.typography.bodyMedium)
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        val count = if (total == 1) InterfaceLabel.QueueOneTrack else InterfaceLabel.QueueManyTracks
+        Text(language[count].replace("{n}", total.toString()), Modifier.weight(1f), color = lettering, fontWeight = FontWeight.Bold)
+        AlbumIcon(language[InterfaceLabel.RadioPlayOnce], R.drawable.oh_play, click = play)
+        AlbumIcon(language[shuffleControl.label], shuffleControl.icon, click = shuffle)
+        AlbumIcon(language[InterfaceLabel.MorePick], R.drawable.oh_ellipsis_vertical, click = more)
     }
 }

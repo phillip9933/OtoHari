@@ -5,6 +5,7 @@ class HomeLayout private constructor(val pins: List<Pin>, val recent: Boolean, v
                                      val mixes: List<LibraryMix>, val smart: List<DeviceList>,
                                      val titles: Map<HomeShelf, String>) {
     fun title(shelf: HomeShelf) = titles[shelf] ?: shelf.title
+    fun title(shelf: HomeShelf, language: AppLanguage) = titles[shelf] ?: shelf.label(language)
 
     fun named(names: Map<HomeShelf, String>) = restore(pins, recent, shelves, mixes, smart, names)
     fun renamed(shelf: HomeShelf, value: String): HomeLayout {

@@ -44,6 +44,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.media3.common.Player
 import app.otohari.core.InterfaceLabel
+import app.otohari.core.QueueCount
 import app.otohari.core.QueueHit
 import app.otohari.core.UpcomingOrder
 import app.otohari.core.upcomingPositions
@@ -55,11 +56,19 @@ import app.otohari.playback.LibraryPlayer
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun QueueCover(library: LibraryPlayer, song: Track?, size: Int) {
+internal fun LibraryPlayer.queueCount(start: Int, loaded: Int): QueueCount {
+    val remaining by remainingSongs.collectAsState()
+    return QueueCount(start, loaded, remaining)
+}
+
+@Composable
+internal fun QueueCover(library: LibraryPlayer, song: Track?, size: Int, cacheOnly: Boolean = false) {
+    val offline by library.preferences.offlineOnly.collectAsState()
+    val local = offline || cacheOnly
     val album = song?.artworkId
     // Rows are keyed by queue position, which can be reassigned by a move or shuffle.
-    var cover by remember(library, album) { mutableStateOf<android.graphics.Bitmap?>(null) }
-    LaunchedEffect(library, album) { cover = song?.let { library.queueThumbnail(it) } }
+    var cover by remember(library, album, local) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    LaunchedEffect(library, album, local) { cover = song?.let { library.queueThumbnail(it, local) } }
     Box(Modifier.size(size.dp).clip(RoundedCornerShape(6.dp)).background(panel),
         contentAlignment = Alignment.Center) {
         val image = cover
@@ -84,7 +93,7 @@ internal fun EmbeddedQueue(library: LibraryPlayer, songs: List<Track>, current: 
     val language = LocalLanguage.current.active
     val order by library.upcoming.collectAsState()
     val start by library.windowStart.collectAsState()
-    val paged by library.hasMoreSongs.collectAsState()
+    val count = library.queueCount(start, songs.size)
     val live by library.listeningAlong.collectAsState()
     val generation = library.queueID
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -103,7 +112,7 @@ internal fun EmbeddedQueue(library: LibraryPlayer, songs: List<Track>, current: 
                     Text(language[InterfaceLabel.PlayQueue], Modifier.weight(1f).padding(horizontal = 8.dp),
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (showCount) {
-                        Text("${start + current + 1} / ${start + songs.size}" + if (paged) "+" else "", fontSize = 13.sp)
+                        Text("${start + current + 1} / ${count.label}", fontSize = 13.sp)
                     }
                 }
             }
@@ -149,11 +158,14 @@ internal fun EmbeddedQueue(library: LibraryPlayer, songs: List<Track>, current: 
 }
 
 @Composable
-internal fun QueueRefill(library: LibraryPlayer, status: LibraryPlayer.Refill) {
+internal fun QueueRefill(library: LibraryPlayer, status: LibraryPlayer.Refill, beforeRetry: () -> Unit = {}) {
     val language = LocalLanguage.current.active
     when (status) {
         LibraryPlayer.Refill.Loading -> Text(language[InterfaceLabel.LoadingSongs], color = muted)
-        LibraryPlayer.Refill.Retry -> Key(language[InterfaceLabel.RetryLoadingSongs], click = library::retryRefill)
+        LibraryPlayer.Refill.Retry -> Key(language[InterfaceLabel.RetryLoadingSongs]) {
+            beforeRetry()
+            library.retryRefill()
+        }
     }
 }
 
@@ -166,7 +178,7 @@ internal fun ColumnScope.Queue(library: LibraryPlayer, tracks: List<Track>, inde
 @Composable
 internal fun ColumnScope.Queue(library: LibraryPlayer, tracks: List<Track>, index: Int, television: Boolean,
                                session: app.otohari.core.DroppedNeedle.Session, expired: () -> Unit, savePlaylist: (List<Track>) -> Unit,
-                               back: (() -> Unit)?, backLabel: String = "Now Playing", headerModifier: Modifier = Modifier,
+                               back: (() -> Unit)?, backLabel: String = LocalLanguage.current.active[InterfaceLabel.NowPlaying], headerModifier: Modifier = Modifier,
                                jamLayout: app.otohari.core.HomeLayout? = null,
                                more: (Track) -> Unit) {
     val live by library.listeningAlong.collectAsState()
@@ -195,9 +207,8 @@ internal fun ColumnScope.Queue(library: LibraryPlayer, tracks: List<Track>, inde
     val list = if (live == null && index in tracks.indices) rememberLazyListState(initialFirstVisibleItemIndex = index) else null
     val scope = rememberCoroutineScope()
     val language = LocalLanguage.current.active
-    val positionLabel = language[if (paged) InterfaceLabel.QueuePositionLoaded else InterfaceLabel.QueuePosition]
-        .replace("{n}", (start + index + 1).toString()).replace("{total}", (start + tracks.size).toString()) +
-        (if (start > 0) " · " + language[InterfaceLabel.QueueFrom] + (start + 1) else "")
+    val count = library.queueCount(start, tracks.size)
+    val positionLabel = count.position(index, language)
     fun openOptions() {
         offline = library.reviewOfflineQueue()
         options = true
@@ -232,7 +243,7 @@ internal fun ColumnScope.Queue(library: LibraryPlayer, tracks: List<Track>, inde
                 if (list != null && (title != null || paged || start > 0)) Text(positionLabel, color = muted, style = MaterialTheme.typography.bodySmall)
             }
             if (list == null && live == null && saved != null) AlbumIcon(savedLabel, R.drawable.oh_list_video) { showSaved = true }
-            if (canEdit && !selecting) AlbumIcon(if (inlineEditing) "Done editing queue" else "Edit queue",
+            if (canEdit && !selecting) AlbumIcon(if (inlineEditing) language[InterfaceLabel.QueueEditDone] else language[InterfaceLabel.QueueEdit],
                 if (inlineEditing) R.drawable.oh_check else R.drawable.oh_pencil, active = inlineEditing) { inlineEditing = !inlineEditing }
             if (!selecting && live == null && (tracks.isNotEmpty() || !session.offlineOnly)) AlbumIcon(language[InterfaceLabel.QueueMenu], R.drawable.oh_ellipsis_vertical, click = ::openOptions)
         }
@@ -243,11 +254,11 @@ internal fun ColumnScope.Queue(library: LibraryPlayer, tracks: List<Track>, inde
         else SecondaryButton({ showJam = true }, Modifier.weight(1f)) {
             Icon(painterResource(R.drawable.oh_users_round), null, Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
-            Text("Jams")
+            Text(language[InterfaceLabel.SavedJams])
         }
-        if (live == null) AccountQueueButton(session, library, true, expired, {}, "Shared play queue")
+        if (live == null) AccountQueueButton(session, library, true, expired, {}, language[InterfaceLabel.QueueServices])
         else {
-            val stop = if (live?.jam?.host == true) "Stop hosting" else "Stop listening"
+            val stop = if (live?.jam?.host == true) language[InterfaceLabel.QueueStopHosting] else language[InterfaceLabel.QueueStopListening]
             if (television) Key(stop) { library.stopListeningAlong() }
             else {
                 Spacer(Modifier.width(8.dp))
@@ -263,12 +274,12 @@ internal fun ColumnScope.Queue(library: LibraryPlayer, tracks: List<Track>, inde
         if (jam.host) {
             if (television) JamHostKeys(library, held) else JamHostTransport(library, held)
         } else {
-            JamPlaybackAction(if (held) "Rejoin live" else "Pause here", if (held) R.drawable.oh_play else R.drawable.oh_pause) { library.pauseJam(!held) }
-            Text(if (held) "Paused here" else if (jam.playing) "Listening along" else "Host paused", color = muted)
+            JamPlaybackAction(if (held) language[InterfaceLabel.QueueRejoin] else language[InterfaceLabel.QueuePauseHere], if (held) R.drawable.oh_play else R.drawable.oh_pause) { library.pauseJam(!held) }
+            Text(if (held) language[InterfaceLabel.QueuePausedHere] else if (jam.playing) language[InterfaceLabel.QueueListening] else language[InterfaceLabel.QueueHostPaused], color = muted)
         }
         LazyColumn(Modifier.weight(1f)) {
             itemsIndexed(jam.upcoming, key = { _, song -> song.id }) { index, song ->
-                val label = song.track?.let { it.title + " · " + it.artist } ?: "Unavailable song"
+                val label = song.track?.let { it.title + " · " + it.artist } ?: language[InterfaceLabel.QueueSongUnavailable]
                 val playable = jam.host && !held && index > 0 && song.track != null
                 if (!television) JamTrack(library, song.track, current = index == 0,
                     click = if (playable) ({ library.playJamSong(jam.id, jam.upcoming.first().id, song.id) }) else null,
@@ -299,7 +310,7 @@ internal fun ColumnScope.Queue(library: LibraryPlayer, tracks: List<Track>, inde
                             options = false
                             showSaved = true
                         }
-                        if (selection != null && rows != null) MenuAction(false, R.drawable.oh_list_checks, "Select tracks") {
+                        if (selection != null && rows != null) MenuAction(false, R.drawable.oh_list_checks, language[InterfaceLabel.QueueSelectTracks]) {
                             options = false
                             selection.activate(rows)
                         }
@@ -310,26 +321,28 @@ internal fun ColumnScope.Queue(library: LibraryPlayer, tracks: List<Track>, inde
                             library.toggleShuffle()
                         }
                     }
-                    MenuAction(television, R.drawable.oh_search, language[InterfaceLabel.FindInQueue]) { options = false; finding = true }
+                    QueueDialogStart(television) {
+                        MenuAction(television, R.drawable.oh_search, language[InterfaceLabel.FindInQueue]) { options = false; finding = true }
+                    }
                     if (!television) MenuAction(false, R.drawable.oh_list_music, language[InterfaceLabel.QueueJump]) {
                         options = false
                         scope.launch { list.scrollToItem(index) }
                     }
                 }
                 if (!session.offlineOnly && !television) {
-                    MenuAction(false, R.drawable.oh_users_round, "Jams") { options = false; showJam = true }
-                    AccountQueueButton(session, library, true, expired, { options = false }, "Shared play queue")
+                    MenuAction(false, R.drawable.oh_users_round, language[InterfaceLabel.SavedJams]) { options = false; showJam = true }
+                    AccountQueueButton(session, library, true, expired, { options = false }, language[InterfaceLabel.QueueServices])
                 }
                 if (!session.offlineOnly && tracks.isNotEmpty()) {
                     if (paged && refill == null) MenuAction(television, R.drawable.oh_plus, language[InterfaceLabel.LoadMoreSongs]) {
                         options = false
                         library.loadMoreSongs(origin)
                     }
-                    MenuAction(television, R.drawable.oh_list_video, if (paged || start > 0) "Add loaded songs to playlist" else "Add to playlist") { options = false; savePlaylist(tracks) }
+                    MenuAction(television, R.drawable.oh_list_video, if (paged || start > 0) language[InterfaceLabel.QueueLoadedPlaylist] else language[InterfaceLabel.QueueToPlaylist]) { options = false; savePlaylist(tracks) }
                 }
-                if (offline != null) MenuAction(television, R.drawable.oh_download, "Keep downloaded tracks") { options = false; confirming = true }
+                if (offline != null) MenuAction(television, R.drawable.oh_download, language[InterfaceLabel.QueueKeepLocal]) { options = false; confirming = true }
                 previous?.let { title ->
-                    MenuAction(television, R.drawable.oh_list_music, "Restore previous queue") {
+                    MenuAction(television, R.drawable.oh_list_music, language[InterfaceLabel.RestoreQueue]) {
                         options = false
                         library.restorePrevious()
                         restored++
@@ -337,28 +350,30 @@ internal fun ColumnScope.Queue(library: LibraryPlayer, tracks: List<Track>, inde
                     Text(title, maxLines = 1, color = muted)
                 }
             }
-        }, confirmButton = { Key(if (television) "Close" else "Close queue options") { options = false } })
+        }, confirmButton = { Key(if (television) language[InterfaceLabel.Close] else language[InterfaceLabel.QueueCloseOptions]) { options = false } })
 
     if (confirming) offline?.let { review ->
         val result = review.result
         val resume = result.tracks[result.index]
         fun dismiss() { confirming = false; offline = null }
         AlertDialog(onDismissRequest = ::dismiss,
-            title = { Text("Keep " + result.tracks.size + " of " + review.total + " tracks?") },
+            title = { Text(language[InterfaceLabel.QueueKeepCount]
+                .replace("{n}", result.tracks.size.toString()).replace("{total}", review.total.toString())) },
             text = { Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("Queue will pause on " + resume.title + " · " + clockText(result.offsetMs), maxLines = 3)
-                Text("You can restore the full queue from Options. This replaces the previous undo.")
+                Text(language[InterfaceLabel.QueuePauseOn].replace("{song}", resume.title) +
+                    " · " + clockText(result.offsetMs), maxLines = 3)
+                Text(language[InterfaceLabel.QueueUndoHint])
             } },
-            confirmButton = { Key("Keep downloads") {
+            confirmButton = { Key(language[InterfaceLabel.QueueKeepConfirm]) {
                 if (library.keepDownloads(review)) restored++ else changed = true
                 dismiss()
             } },
-            dismissButton = { Key("Cancel") { dismiss() } })
+            dismissButton = { QueueDialogStart(television) { Key(language[InterfaceLabel.Cancel], click = ::dismiss) } })
     }
     if (changed) AlertDialog(onDismissRequest = { changed = false },
-        title = { Text("Queue or downloads changed") },
-        text = { Text("Open Options again to review the latest tracks.") },
-        confirmButton = { Key("Close") { changed = false } })
+        title = { Text(language[InterfaceLabel.QueueChanged]) },
+        text = { Text(language[InterfaceLabel.QueueCheckAgain]) },
+        confirmButton = { QueueDialogStart(television) { Key(language[InterfaceLabel.Close]) { changed = false } } })
 
     val autoplay by library.preferences.autoplay.collectAsState()
     val status by library.radioStatus.collectAsState()
@@ -373,10 +388,10 @@ internal fun ColumnScope.Queue(library: LibraryPlayer, tracks: List<Track>, inde
     val retryFocus = remember { FocusRequester() }
     val findFocus = remember { FocusRequester() }
     if (station != null && tracks.size > QueueSnapshot.STATION_LIMIT) Text(
-        if (tracks.size - index > QueueSnapshot.STATION_LIMIT) "Stations with over 5,000 tracks left won’t resume automatically."
-        else "Earlier station history will be trimmed on restart.", color = muted)
+        if (tracks.size - index > QueueSnapshot.STATION_LIMIT) language[InterfaceLabel.QueueLongStation]
+        else language[InterfaceLabel.QueueStationHistory], color = muted)
     else if (tracks.size > QueueSnapshot.RESTORE_LIMIT)
-        Text("Queues over 10,000 tracks won’t resume automatically.", color = muted)
+        Text(language[InterfaceLabel.QueueLong], color = muted)
     if (station != null) StationControls(library)
     else if (television) Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
@@ -448,14 +463,13 @@ internal fun ColumnScope.Queue(library: LibraryPlayer, tracks: List<Track>, inde
             }
         } else null
     exact?.let { edit ->
-        MoveEditor(edit.song.title, "Loaded queue", edit.moves.shifted(start), edit::entry, { exact = null }) { to ->
+        MoveDialog(edit.song.title, language[InterfaceLabel.QueueLoadedTitle], edit.moves.shifted(start), edit::entry, { exact = null }) { to ->
             exact = null
             if (moves != null && start == library.windowStart.value && library.stationStatus.value == null &&
                 library.editQueue(edit, to)) {
                 jumpTo(to)
             }
         }
-        return
     }
     SelectionViewport(selection) {
         val dock = if (selecting) 0.dp else LocalDockInset.current
@@ -473,7 +487,7 @@ internal fun ColumnScope.Queue(library: LibraryPlayer, tracks: List<Track>, inde
                         if (television) Text(if (position == index) "♫" else (start + position + 1).toString(),
                             Modifier.widthIn(min = 28.dp).padding(end = 6.dp), color = if (position == index) lime else muted)
                         else Box(Modifier.widthIn(min = 34.dp), contentAlignment = Alignment.Center) {
-                            if (position == index) Icon(painterResource(R.drawable.oh_audio_lines), "Now playing",
+                            if (position == index) Icon(painterResource(R.drawable.oh_audio_lines), language[InterfaceLabel.NowPlaying],
                                 Modifier.size(18.dp), tint = lime)
                             else Text((start + position + 1).toString(), color = lettering)
                         }
@@ -490,14 +504,14 @@ internal fun ColumnScope.Queue(library: LibraryPlayer, tracks: List<Track>, inde
                             target = null
                         }
                         if (television) {
-                            if (editable) Key("Edit", click = edit) else Key("More") { more(track) }
+                            if (editable) Key(language[InterfaceLabel.EditCommand], click = edit) else Key(language[InterfaceLabel.MorePick]) { more(track) }
                         } else if (selecting) {
                             Spacer(Modifier.width(48.dp))
                         } else {
                             val entry = if (inlineEditing && editable) targetAt(position) else null
                             if (entry != null) {
                                 IconButton(onClick = { if (start == library.windowStart.value) library.editQueue(entry, null) },
-                                    modifier = Modifier.semantics { contentDescription = "Remove from queue · " + track.title }) {
+                                    modifier = Modifier.semantics { contentDescription = language[InterfaceLabel.QueueRemove] + " · " + track.title }) {
                                     val color = MaterialTheme.colorScheme.error
                                     Canvas(Modifier.size(18.dp)) {
                                         drawLine(color, Offset(2.dp.toPx(), center.y), Offset(size.width - 2.dp.toPx(), center.y),
@@ -505,7 +519,7 @@ internal fun ColumnScope.Queue(library: LibraryPlayer, tracks: List<Track>, inde
                                     }
                                 }
                             }
-                            AlbumIcon("More actions for " + track.title, R.drawable.oh_ellipsis_vertical, raised = false) {
+                            AlbumIcon(language[InterfaceLabel.QueueMoreFor].replace("{song}", track.title), R.drawable.oh_ellipsis_vertical, raised = false) {
                                 if (editable) edit() else more(track)
                             }
                             moves?.Grip(position, track.title, R.drawable.oh_menu) { exact = targetAt(position) }
@@ -513,6 +527,14 @@ internal fun ColumnScope.Queue(library: LibraryPlayer, tracks: List<Track>, inde
                     }
                 }
                 if (!television) HorizontalDivider(color = muted.copy(alpha = .35f))
+            }
+            if (!television && !selecting && !inlineEditing && !session.offlineOnly &&
+                !options && !finding && paged && refill == null) item(key = "queue-more") {
+                Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+                    SecondaryButton(onClick = { library.loadMoreSongs(origin) }) {
+                        Text(language[InterfaceLabel.LoadMoreSongs])
+                    }
+                }
             }
         }
     }
@@ -550,6 +572,7 @@ internal fun QueueEditDialog(library: LibraryPlayer, edit: UpcomingEdit, close: 
     val start by library.windowStart.collectAsState()
     // A position typed before a page rollover must never target another occurrence.
     val openedAt = remember(edit) { start }
+    val language = LocalLanguage.current.active
     fun current() = openedAt == library.windowStart.value &&
         edit.matches(library.player.currentMediaItemIndex, library.occurrence.value, library.queue, library.upcoming.value) &&
         (more != null || library.stationStatus.value == null && edit.position in upcomingPositions(
@@ -561,23 +584,36 @@ internal fun QueueEditDialog(library: LibraryPlayer, edit: UpcomingEdit, close: 
     }
     var positioning by remember(edit) { mutableStateOf(false) }
     if (positioning) {
-        MoveDialog(edit.song.title, "Loaded queue", edit.moves.shifted(start), edit::entry, close) { move(it) }
+        MoveDialog(edit.song.title, language[InterfaceLabel.QueueLoadedTitle], edit.moves.shifted(start), edit::entry, close) { move(it) }
         return
     }
     AlertDialog(onDismissRequest = close, title = { Text(edit.song.title, maxLines = 1) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                edit.playNext?.let { MenuAction(!phone, R.drawable.oh_skip_forward, "Play next") { move(it, true) } }
-                edit.afterPicks?.let { MenuAction(!phone, R.drawable.oh_list_start, "Add to Up Next") { move(it, true) } }
-                edit.up?.let { MenuAction(!phone, R.drawable.oh_list_start, "Move up") { move(it) } }
-                edit.down?.let { MenuAction(!phone, R.drawable.oh_chevron_down, "Move down") { move(it) } }
-                if (edit.moves.first < edit.moves.last) MenuAction(!phone, R.drawable.oh_arrow_down_up, "Move to position…") { positioning = true }
-                if (more != null) MenuAction(!phone, R.drawable.oh_eighth_note, "Song details") { close(); more(edit.song) }
+                edit.playNext?.let { MenuAction(!phone, R.drawable.oh_skip_forward, language[InterfaceLabel.AlbumNext]) { move(it, true) } }
+                edit.afterPicks?.let { MenuAction(!phone, R.drawable.oh_list_start, language[InterfaceLabel.AddToUpNext]) { move(it, true) } }
+                edit.up?.let { MenuAction(!phone, R.drawable.oh_list_start, language[InterfaceLabel.MoveUp]) { move(it) } }
+                edit.down?.let { MenuAction(!phone, R.drawable.oh_chevron_down, language[InterfaceLabel.MoveDown]) { move(it) } }
+                if (edit.moves.first < edit.moves.last) MenuAction(!phone, R.drawable.oh_arrow_down_up, language[InterfaceLabel.QueueMoveTo]) { positioning = true }
+                if (more != null) MenuAction(!phone, R.drawable.oh_eighth_note, language[InterfaceLabel.QueueDetails]) { close(); more(edit.song) }
                 TextButton(onClick = {
                     if (current() && library.editQueue(edit, null) && library.queue.isNotEmpty())
                         moved(minOf(edit.position, library.queue.lastIndex))
                     close()
-                }) { Text("Remove from queue", color = MaterialTheme.colorScheme.error) }
+                }) { Text(language[InterfaceLabel.QueueRemove], color = MaterialTheme.colorScheme.error) }
             }
-        }, confirmButton = { Key("Cancel", click = close) })
+        }, confirmButton = { Key(language[InterfaceLabel.Cancel], click = close) })
+}
+
+// Put focus on a safe action when a new dialog opens. A second press
+// of the remote's center key must never confirm the queue replacement.
+@Composable
+private fun QueueDialogStart(television: Boolean, content: @Composable () -> Unit) {
+    if (!television) return content()
+    val initial = remember { FocusRequester() }
+    Box(Modifier.focusRequester(initial)) { content() }
+    LaunchedEffect(initial) {
+        withFrameNanos { }
+        initial.requestFocus()
+    }
 }

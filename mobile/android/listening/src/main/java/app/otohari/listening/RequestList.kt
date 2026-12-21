@@ -4,6 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -157,7 +159,7 @@ internal fun ColumnScope.RequestList(account: DroppedNeedle.Session, player: app
                     item { Key("Wanted") { wanted = true; message = "" } }
                     items(lanes) { section -> Key(section.label, lane == section) { select(section) } }
                 }
-                if (lane == RequestLane.Approvals) Key("Playlist approvals") { playlists = true; message = "" }
+                if (lane == RequestLane.Approvals) Key("Playlist and library approvals") { playlists = true; message = "" }
             } else PhoneRequestHeader(false, close, ::showDownloads)
             if (message.isNotEmpty()) Text(message, color = muted)
             if (failed) {
@@ -174,7 +176,7 @@ internal fun ColumnScope.RequestList(account: DroppedNeedle.Session, player: app
                         if (!television) {
                             item { RequestLink("Wanted watches", R.drawable.oh_eye) { wanted = true; message = "" } }
                             if (lane == RequestLane.Approvals) item {
-                                RequestLink("Playlist approvals", R.drawable.oh_list_music) { playlists = true; message = "" }
+                                RequestLink("Playlist and library approvals", R.drawable.oh_list_music) { playlists = true; message = "" }
                             }
                             item {
                                 Row(Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 38.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -208,7 +210,7 @@ internal fun ColumnScope.RequestList(account: DroppedNeedle.Session, player: app
                                 Text(row.title, style = MaterialTheme.typography.titleMedium)
                                 if (row.detail.isNotEmpty()) Text(row.detail, color = muted)
                                 if (row.requester.isNotBlank()) Text("Requested by " + row.requester, color = muted)
-                                Text(row.status + (row.progress?.let { " · $it%" } ?: ""), color = lime)
+                                RequestStatusChip(row, television = true)
                                 row.progress?.let { LinearProgressIndicator(progress = { it / 100f }, modifier = Modifier.fillMaxWidth()) }
                                 if (handle != null && !passive) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                     if (handle.canReview) Key("Review") { entry = row }
@@ -227,7 +229,7 @@ internal fun ColumnScope.RequestList(account: DroppedNeedle.Session, player: app
                                         Text(it.toString(), Modifier.padding(end = 6.dp), style = MaterialTheme.typography.labelLarge, color = muted)
                                     }
                                 }
-                                RequestFilters(filter, past?.admin == true || activity?.admin == true, expanded,
+                                RequestFilters(filter, past?.admin == true || activity?.admin == true, account.libraryAccess?.admin == true, expanded,
                                     { expanded = !expanded }) { filter = it; historyPage = 1 }
                                 when {
                                     historyFailed -> {
@@ -314,7 +316,7 @@ private fun RequestLink(title: String, icon: Int, disclosure: Boolean? = null, o
 }
 
 @Composable
-private fun RequestFilters(filter: RequestHistoryFilter, admin: Boolean, expanded: Boolean, toggle: () -> Unit,
+private fun RequestFilters(filter: RequestHistoryFilter, admin: Boolean, owners: Boolean, expanded: Boolean, toggle: () -> Unit,
                            change: (RequestHistoryFilter) -> Unit) {
     RequestLink("Filter and sort history", R.drawable.oh_filter, expanded, toggle)
     if (expanded) {
@@ -322,11 +324,14 @@ private fun RequestFilters(filter: RequestHistoryFilter, admin: Boolean, expande
             RequestHistoryStatus.entries.filter { admin || it != RequestHistoryStatus.Reimportable }, { it.label }) {
             change(filter.copy(status = it))
         }
+        if (admin && owners) RequestChoice("Requested by", filter.owner.label, HistoryOwner.entries, { it.label }) {
+            change(filter.copy(owner = it))
+        }
         RequestChoice("History order", filter.order.label, RequestHistoryOrder.entries, { it.label }) {
             change(filter.copy(order = it))
         }
     } else if (filter != RequestHistoryFilter()) {
-        Text(listOfNotNull(filter.status.takeIf { it != RequestHistoryStatus.Any }?.label,
+        Text(listOfNotNull(filter.owner.takeIf { it != HistoryOwner.All }?.label, filter.status.takeIf { it != RequestHistoryStatus.Any }?.label,
             filter.order.takeIf { it != RequestHistoryOrder.Newest }?.label).joinToString(" · "),
             Modifier.padding(vertical = 6.dp), color = muted, style = MaterialTheme.typography.bodyMedium)
     }
@@ -353,20 +358,74 @@ private fun <T> RequestChoice(title: String, selected: String, choices: List<T>,
 }
 
 @Composable
+private fun RequestStatusChip(row: RequestEntry, television: Boolean) {
+    val tone = row.state.tone
+    val pair = statusColors(tone)
+    val tint = when (tone) {
+        StatusTone.Success -> lime
+        StatusTone.Warning -> Color(0xFFF39B32)
+        StatusTone.Error -> warning
+        StatusTone.Info -> Color(0xFF398CE8)
+        null -> muted
+    }
+    val icon = when (row.state) {
+        RequestStatus.Completed, RequestStatus.Fulfilled, RequestStatus.Imported -> R.drawable.oh_check
+        RequestStatus.Failed, RequestStatus.Rejected, RequestStatus.AwaitingReview, RequestStatus.AwaitingApproval,
+        RequestStatus.Incomplete, RequestStatus.Partial, RequestStatus.HeldForReview, RequestStatus.NoDownloadSource,
+        RequestStatus.RequestQuotaFull, RequestStatus.StorageFull -> R.drawable.oh_info
+        RequestStatus.Processing, RequestStatus.Downloading, RequestStatus.Importing -> R.drawable.oh_download
+        RequestStatus.Watching -> R.drawable.oh_eye
+        RequestStatus.Searching -> R.drawable.oh_search
+        RequestStatus.Retrying -> R.drawable.oh_refresh_cw
+        RequestStatus.Cancelled, RequestStatus.Cancelling, RequestStatus.Stopped -> R.drawable.oh_minus
+        RequestStatus.Pending, RequestStatus.Queued, RequestStatus.WaitingToStart, RequestStatus.Unknown -> R.drawable.oh_timer
+    }
+    val glyph = pair?.second ?: tint
+    val size = if (television) 22.dp else 14.dp
+    // Reuse the bundled outline shapes for circle-check and circle-alert.
+    val mark = when (icon) {
+        R.drawable.oh_check -> Modifier.border(if (television) 2.dp else 1.dp, glyph, CircleShape).padding(if (television) 4.dp else 2.dp)
+        R.drawable.oh_info -> Modifier.rotate(180f)
+        else -> Modifier
+    }
+    Row(Modifier.background(pair?.first ?: tint.copy(alpha = .14f), RoundedCornerShape(if (television) 20.dp else 12.dp))
+        .padding(horizontal = if (television) 14.dp else 7.dp, vertical = if (television) 6.dp else 3.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (television) 8.dp else 4.dp)) {
+        Icon(painterResource(icon), null, Modifier.size(size).then(mark), tint = glyph)
+        Text(row.status + (row.progress?.let { " · $it%" } ?: ""), color = pair?.second ?: lettering,
+            style = if (television) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelMedium)
+    }
+}
+
+@Composable
 private fun PhoneRequestRow(account: DroppedNeedle.Session, player: LibraryPlayer, expired: () -> Unit,
                             row: RequestEntry, historical: Boolean, review: () -> Unit, act: (RequestAction) -> Unit) {
     val handle = row.request
     val actions = handle?.actions.orEmpty()
     val media = row.media
-    val imported = row.status == "Imported"
-    val tint = if (imported) lime else lettering
+    val imported = row.state == RequestStatus.Imported
     val sample = remember(media, imported) { if (imported) null else media?.sample() }
     Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        val cover = Modifier.padding(top = 9.dp).size(44.dp).clip(RoundedCornerShape(12.dp))
-        val group = media?.group
-        if (group != null) Cover(account, "", cover, tile = "group:" + group)
-        else Box(cover.background(panel), contentAlignment = Alignment.Center) {
-            Icon(painterResource(R.drawable.oh_disc_3), null, Modifier.size(24.dp), tint = muted)
+        Box(Modifier.padding(top = 4.dp).size(56.dp).clip(RoundedCornerShape(12.dp))) {
+            val group = media?.group
+            if (group != null) Cover(account, "", Modifier.fillMaxSize(), tile = "group:" + group)
+            else Box(Modifier.fillMaxSize().background(panel), contentAlignment = Alignment.Center) {
+                Icon(painterResource(R.drawable.oh_disc_3), null, Modifier.size(24.dp), tint = muted)
+            }
+            if (sample != null && !account.offlineOnly && player.downloads?.online != false && player.listeningAlong.collectAsState().value == null) {
+                var showing by remember(sample) { mutableStateOf(false) }
+                // The entire cover previews the track, even though the badge is small.
+                Box(Modifier.fillMaxSize().clickable(role = Role.Button) {
+                    if (!account.offlineOnly && player.downloads?.online != false && player.listeningAlong.value == null) {
+                        showing = player.preview.open(sample)
+                    }
+                }.padding(5.dp), contentAlignment = Alignment.BottomEnd) {
+                    Icon(painterResource(R.drawable.oh_headphones), LocalLanguage.current.active[InterfaceLabel.PreviewMusic] + " " + sample.title,
+                        Modifier.size(30.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(50)).padding(6.dp),
+                        tint = lime)
+                }
+                if (showing) SampleDialog(sample, player, false, expired) { showing = false }
+            }
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(row.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = lettering)
@@ -378,30 +437,12 @@ private fun PhoneRequestRow(account: DroppedNeedle.Session, player: LibraryPlaye
             val detail = listOf(row.detail, kind).filter(String::isNotEmpty).joinToString(" · ")
             if (detail.isNotEmpty()) Text(detail, style = MaterialTheme.typography.bodyMedium, color = muted)
             if (row.requester.isNotBlank()) Text("Requested by " + row.requester, style = MaterialTheme.typography.bodyMedium, color = muted)
-            Row(Modifier.background(if (imported) lime.copy(alpha = .14f) else MaterialTheme.colorScheme.surfaceContainerHigh,
-                RoundedCornerShape(12.dp)).padding(horizontal = 7.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Icon(painterResource(if (imported) R.drawable.oh_check else R.drawable.oh_clock_arrow_left),
-                    null, Modifier.size(14.dp), tint = tint)
-                Text(row.status + (row.progress?.let { " · $it%" } ?: ""), color = tint, style = MaterialTheme.typography.labelMedium)
-            }
+            RequestStatusChip(row, television = false)
             row.progress?.let { LinearProgressIndicator(progress = { it / 100f }, modifier = Modifier.fillMaxWidth()) }
             if (handle?.canReview == true) TextButton(onClick = review) {
                 Icon(painterResource(R.drawable.oh_eye), null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Review")
-            }
-            if (sample != null && !account.offlineOnly && player.downloads?.online != false && player.listeningAlong.collectAsState().value == null) {
-                var showing by remember(sample) { mutableStateOf(false) }
-                IconButton(onClick = {
-                    if (!account.offlineOnly && player.downloads?.online != false && player.listeningAlong.value == null) {
-                        showing = player.preview.open(sample)
-                    }
-                }, modifier = Modifier.size(44.dp).background(panel, RoundedCornerShape(50))
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(50))) {
-                    Icon(painterResource(R.drawable.oh_headphones), LocalLanguage.current.active[InterfaceLabel.PreviewMusic] + " " + sample.title, Modifier.size(18.dp), tint = muted)
-                }
-                if (showing) SampleDialog(sample, player, false, expired) { showing = false }
             }
             if (historical && media != null) media.timestamp?.let {
                 val label = if (media.completed) "Finished " else "Requested "

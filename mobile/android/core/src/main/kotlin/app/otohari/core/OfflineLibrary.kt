@@ -9,7 +9,37 @@ import okhttp3.OkHttpClient
 import org.json.JSONObject
 import org.json.JSONArray
 
+// Only the most recent manual batch has known failures. A paused queue on disk
+// may also contain songs we never attempted, including after a cold start.
+class ManualDownloadFailures {
+    private val ids = mutableSetOf<String>()
+    fun begin() = ids.clear()
+    fun record(track: Track) { ids.add(track.id) }
+    fun remaining(unfinished: List<Track>): List<Track> {
+        if (ids.isEmpty()) return emptyList()
+        val retry = unfinished.filter { it.id in ids }.distinctBy { it.id }
+        ids.retainAll(retry.map { it.id }.toSet())
+        return retry
+    }
+}
+
 data class SavedTrack(val track: Track, val file: File, val bytes: Long, val automatic: Boolean = false, val cached: Boolean = false)
+
+/** Bind confirmation to exact files, including their origin. A fresh copy with the same ID is not selected. */
+class SavedCopyBatch private constructor(val files: List<SavedTrack>) {
+    val canKeep get() = files.any { it.cached || it.automatic }
+    fun current(local: Map<String, SavedTrack>) = files.all { local[it.track.id] == it }
+
+    companion object {
+        fun select(tracks: List<Track>, local: Map<String, SavedTrack>): SavedCopyBatch? {
+            if (tracks.isEmpty()) return null
+            val files = tracks.distinctBy { it.id }.map { track ->
+                local[track.id]?.takeIf { it.track == track } ?: return null
+            }
+            return SavedCopyBatch(files)
+        }
+    }
+}
 
 class DownloadLimit : IOException()
 class DownloadDenied : IOException()

@@ -54,6 +54,32 @@ class AccountProfileScreenTest {
         assertEquals(1, server.profileWrites.get())
     }
 
+    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
+    fun connectedPlaylistsRespectWebChangesOnPhone() {
+        server.connectedPlaylists = """{"include_public_playlists":false,"include_smart_playlists":true}"""
+        show(false)
+        val smart = ui.onNodeWithText("My smart playlists (read-only)")
+        smart.performScrollTo().assertIsOn().performClick()
+        smart.assertIsOff()
+        val changed = """{"include_public_playlists":true,"include_smart_playlists":false}"""
+        server.connectedPlaylists = changed
+        smart.performClick()
+        ui.onNodeWithText("Your playlist preferences changed.", substring = true).assertIsDisplayed()
+        assertEquals(changed, server.connectedPlaylists)
+        ui.onNodeWithText("Refresh").performClick()
+        ui.onNodeWithText("Other listeners’ public playlists").performScrollTo().assertIsOn()
+    }
+
+    @Test fun tvRemoteChangesPlaylistVisibility() {
+        server.connectedPlaylists = """{"include_public_playlists":false,"include_smart_playlists":true}"""
+        show(true)
+        ui.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+        ui.onNodeWithText("Other listeners’ public playlists · Off").assertIsFocused()
+        ui.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
+        ui.onNodeWithText("Other listeners’ public playlists · On").assertIsDisplayed()
+        ui.onNodeWithText("My smart playlists (read-only) · On").assertIsDisplayed()
+    }
+
     @Test fun tvRemoteRefreshKeepsFocusAndPrivateFieldsOffScreen() {
         show(true)
         ui.onNodeWithText("Back").assertIsFocused()

@@ -5,6 +5,55 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LibraryBoardTest {
+    @Test fun phoneDirectoryKeepsEightLinksUntilTheListenerEditsThem() {
+        val old = LibraryLayout().renamed(LibraryBlock.Playlists, "My mixes")
+        val links = old.forPhone(null, false)
+        assertEquals("playlists,artists,albums,tracks,genres,recently-added,recently-played,favorites", links.order)
+        assertEquals("My mixes", links.label(LibraryBlock.Playlists, AppLanguage.en))
+        assertTrue(links.directory)
+        assertEquals(5, links.toolsIndex)
+        assertTrue(links.visible.none { links.display(it, false).preview })
+        val changed = links.move(LibraryBlock.Artists, -1).toggle(LibraryBlock.Genres).toggle(LibraryBlock.Favorites)
+        val reopened = LibraryLayout.restore(changed.order).forPhone(changed.linksByDefault, false)
+        assertTrue(reopened.directory)
+        assertEquals("artists,playlists,albums,tracks,recently-added,recently-played", reopened.order)
+        assertEquals(4, reopened.toolsIndex)
+        val preview = reopened.style(LibraryBlock.Albums, ShelfDisplay(true))
+        assertFalse(preview.directory)
+        assertEquals(listOf(LibraryBlock.Albums), preview.visible.filter { preview.display(it, false).preview })
+        assertTrue(preview.style(LibraryBlock.Albums, null).directory)
+        assertTrue(links.move(LibraryBlock.Added, -1).toolsIndex == 6)
+        assertTrue(old.display(LibraryBlock.Albums, true).preview)
+        assertSame(old, old.forPhone(null, true))
+        assertSame(old, old.forPhone(false, false))
+        val custom = LibraryLayout.restore("tracks,future,artists")
+        assertSame(custom, custom.forPhone(null, false))
+        val imported = EarlierLibrary.read("""{"modern":true,"hidden":[],"sections":[{"id":"library-tracks"}]}""", links)!!.layout
+        assertFalse(imported.linksByDefault)
+        assertTrue(imported.display(LibraryBlock.Tracks, false).preview)
+    }
+
+    @Test fun headingOnlyEditKeepsDirectoryUntilDisplayOrOrderChanges() {
+        val block = LibraryBlock.Albums
+        val layout = LibraryLayout().renamed(block, "Records")
+        assertTrue(layout.usesDefaultLayout)
+        assertEquals("Records", layout.label(block, AppLanguage.ja))
+        val shelves = layout.style(block, ShelfDisplay.suggested(block.displayKey))
+        assertFalse(shelves.usesDefaultLayout)
+        assertTrue(shelves.style(block, null).usesDefaultLayout)
+        assertFalse(layout.move(block, 1).usesDefaultLayout)
+        assertEquals("Records", layout.move(block, 1).label(block, AppLanguage.en))
+    }
+
+    @Test fun libraryCategoryHeadingsKeepEnglishAndLocalizeIndependentlyOfKeys() {
+        for (block in LibraryBlock.entries) {
+            assertEquals(block.title, AppLanguage.en[block.heading])
+            assertNotEquals(block.title, AppLanguage.ja[block.heading])
+        }
+        assertEquals("アルバム", AppLanguage.ja[LibraryBlock.Albums.heading])
+        assertEquals("recently-added", LibraryBlock.Added.key)
+    }
+
     @Test fun savedPlaylistReadsOnlyCurrentMembershipAndKeepsRepeats() {
         val regular = Pin(Kind.Playlist, "shared", "Road trip")
         val smart = regular.copy(kind = Kind.Smart)
@@ -131,6 +180,17 @@ class LibraryBoardTest {
         assertEquals(board.history, refreshed.history)
     }
 
+    @Test fun homeCaptionsTranslateOnlyGeneratedDetails() {
+        val mix = Pin(Kind.CustomMix, "m", "Personal", "Mix · On this device")
+        assertEquals("Mix · On this device", mix.caption(AppLanguage.en, includeKind = true))
+        assertEquals("ミックス · この端末", mix.caption(AppLanguage.ja, includeKind = true))
+        assertEquals("デイリーミックス", Pin(Kind.Mix, "slot", "My mix").caption(AppLanguage.ja))
+        assertEquals("ライブラリラジオ", Pin(Kind.Radio, "genre:jazz", "Jazz", "Library radio").caption(AppLanguage.ja, true))
+        val song = Pin(Kind.Track, "id", "Song", "Library radio")
+        assertEquals("Library radio", song.caption(AppLanguage.ja))
+        assertEquals("曲 · Library radio", song.caption(AppLanguage.ja, true))
+    }
+
     @Test fun downloadedStationAndDailyMixKeepOnlyLastMatchingFilesInOrder() = runBlocking {
         val songs = client(boardTracks).tracks(false).tracks
         val station = Pin(Kind.Radio, "genre:ROCK", "Rock")
@@ -206,6 +266,35 @@ class LibraryBoardTest {
         assertEquals(1, calls.size)
     }
 
+    @Test fun offlinePinsFillOnlyUnambiguousMissingCreditsAndPreserveOrder() {
+        val artist = "514914c2-19cb-4909-930b-c271b6d672af"
+        val album = "414914c2-19cb-4909-930b-c271b6d672af"
+        val credits = RadioSeed(artist, album, null, null)
+        val band = Pin(Kind.Artist, "band", "Band", seed = credits)
+        val record = Pin(Kind.Album, "album", "Record", seed = credits)
+        val layout = HomeLayout.restore(listOf(record, band))
+        val one = Track("1", "One", "Band", "Record", "album", artistId = "band", trackNumber = 1, seed = credits)
+        val two = one.copy(id = "2", title = "Two", artistId = null, albumArtistId = "band", albumId = "", trackNumber = 2)
+        val three = two.copy(id = "3", title = "Three", albumArtistId = null, trackNumber = 3)
+        val sameName = three.copy(id = "4", seed = null)
+        val files = listOf(three, two, sameName, one)
+        fun project(songs: List<Track>, pins: HomeLayout = layout, index: DownloadIndex? = null) =
+            DownloadedLibrary(songs, index, FeedbackLedger()).home(pins).first().page!!.picks
+                .associate { it.pin.key to it.tracks.map { track -> track.id } }
+        val result = project(files)
+        assertEquals(listOf("1", "2", "3"), result[record.key])
+        assertEquals(setOf("1", "2", "3"), result[band.key]?.toSet())
+        assertEquals(3, result[band.key]?.size)
+        val conflict = one.copy(id = "5", albumId = "edition", artistId = "other")
+        assertEquals(listOf("1"), project(files + conflict)[record.key])
+        assertEquals(setOf("1", "2"), project(files + conflict)[band.key]?.toSet())
+        val double = HomeLayout.restore(listOf(record, record.copy(id = "edition")))
+        assertEquals(mapOf(record.key to listOf("1")), project(files, double))
+        val source = DownloadCollection.from(band)!!
+        val index = DownloadIndex(DownloadPolicy(listOf(source)), setOf("2"), mapOf(source.key to listOf("2", "3")))
+        assertEquals(listOf("3"), project(files, index = index)[band.key])
+    }
+
     @Test fun offlineMixUsesOnlyMatchingSeedsWhenNoPlannedFilesRemain() {
         val artist = "514914c2-19cb-4909-930b-c271b6d672af"
         val album = "414914c2-19cb-4909-930b-c271b6d672af"
@@ -250,6 +339,35 @@ class LibraryBoardTest {
         assertEquals(listOf("album:album", "album:old"), rows[1].preview().single().art.parts)
         assertEquals(listOf("a", "a", "c"), rows[1].preview().single().tracks.map { it.id })
         assertEquals(rows.first().preview().single().art, rows.last().preview().single().art)
+    }
+
+    @Test fun offlineArtistScopeKeepsDistinctArtistsAndGuestSongs() = runBlocking {
+        val songs = client(boardTracks).tracks(false).tracks
+        val library = DownloadedLibrary(songs + songs.first(), null, FeedbackLedger())
+        val guest = library.artistPage(ArtistScope.Contributors).picks.single()
+        assertEquals("Guest", guest.pin.title)
+        assertEquals(3, guest.tracks.size)
+        assertEquals(3, library.artistPage(ArtistScope.All).count)
+        assertEquals(2, library.contents(LibraryBlock.Artists).count)
+    }
+
+    @Test fun offlineHomeHonorsLanguageCustomTitlesAndRemoteDensity() = runBlocking {
+        val songs = client(boardTracks).tracks(false).tracks
+        val saved = DownloadedLibrary(songs, null, FeedbackLedger())
+        val layout = HomeLayout.restore(listOf(songs.first().pin()), true,
+            listOf(HomeShelf.LibraryAlbums, HomeShelf.Tracks)).renamed(HomeShelf.Tracks, "My songs")
+        val section = FilteredSection(name = "Guest songs", query = "guest", home = SectionSlot())
+        fun rows(tv: Boolean, filter: FilteredSection) =
+            saved.home(layout, filters = listOf(filter), language = AppLanguage.ja, tv = tv)
+        val phone = rows(false, section)
+        assertEquals(listOf("ピン留め", "Guest songs", "ライブラリのアルバム", "My songs", "最近追加した曲"),
+            phone.map { it.title })
+        assertFalse(phone[1].display.grid)
+        val remote = rows(true, section)
+        assertEquals(phone.map { it.key }, remote.map { it.key })
+        assertEquals(5, remote[1].display.capacity)
+        val explicit = ShelfDisplay(false, preview = false)
+        assertEquals(explicit, rows(true, section.copy(home = SectionSlot(display = explicit)))[1].display)
     }
 
     @Test fun downloadedHomePositionsRatingsAndLimitedPreviews() = runBlocking {
@@ -362,10 +480,60 @@ class LibraryBoardTest {
         assertTrue(done.unavailable.isEmpty() && done.picks.isEmpty())
     }
 
+    @Test fun missingRecentPlaysCheckVisibilityOncePerHomeResponse() = runBlocking {
+        val missing = """{"refreshing":false,"sections":[]}"""
+        val old = """{"pages":{"home":[{"key":"recently_played","enabled":false}]}}"""
+        val modern = """{"pages":{"discover":[],"sidebar":[]}}"""
+        val hidden = """{"page":"home","document":{"version":1,"hidden":["recently_played"],"items":[]}}"""
+        val visible = hidden.replace(""""items":[]""", """"items":[{"kind":"builtin","widget":"recently_played"}]""")
+        val incomplete = hidden.replace(""""items":[]""", """"items":[{"kind":"builtin"}]""")
+        val api = client(missing, old, missing, modern, hidden, missing, modern, visible, missing, "invalid", missing, modern, incomplete)
+        val shelves = listOf(HomeShelf.Listens, HomeShelf.Played)
+        val board = api.homeBoard(shelves)
+        assertEquals(2, calls.size)
+        for (shelf in shelves) {
+            assertEquals(InterfaceLabel.HistoryDisabled, board.historyFor(shelf)?.note)
+            assertTrue(board.emptyPreview(shelf))
+        }
+        val page = BrowseSource(Destination.Home, historyShelf = HomeShelf.Played).load(api, HomeLayout.restore())
+        assertEquals(InterfaceLabel.HistoryHidden, page.recentPlays?.note)
+        assertEquals("/dn/api/v3/me/layouts/home", calls.last().url.encodedPath)
+        assertEquals(InterfaceLabel.HistoryNoRecent, api.librarySection(LibraryBlock.Played).note)
+        assertEquals(InterfaceLabel.HistoryNoRecent, api.librarySection(LibraryBlock.Played).note)
+        assertEquals(InterfaceLabel.HistoryNoRecent, api.librarySection(LibraryBlock.Played).note)
+        assertEquals(13, calls.size)
+        assertTrue(calls.all { it.method == "GET" })
+    }
+
+    @Test fun historyWaitsForMissingDataButDoesNotDelayExistingPlays() = runBlocking {
+        val cold = """{"refreshing":true,"sections":[]}"""
+        val empty = """{"refreshing":true,"sections":[{"key":"recently_played","content":{"shape":"shelf","shelf":{"source":"local","type":"tracks","items":[]}}}]}"""
+        val done = boardHistory.replaceFirst("{", """{"refreshing":false,""")
+        val ready = done.replace("false", "true")
+        val api = client(cold, ready, ready, empty, ready, cold)
+        val rows = listOf(HomeShelf.Listens, HomeShelf.Played)
+        val pending = api.homePicks(rows)
+        assertFalse(pending.emptyPreview(HomeShelf.Listens))
+        assertEquals(1, calls.size)
+        val next = requireNotNull(pending.homeBuild).settled(api) {}
+        assertNull(next.homeBuild)
+        assertEquals(2, next.history!!.listens.size)
+        val loaded = api.homePicks(rows)
+        assertNull(loaded.homeBuild)
+        assertTrue(loaded.history!!.listens.isNotEmpty())
+        val waits = mutableListOf<Long>()
+        assertEquals(2, api.readHistory(wait = { waits += it }).listens.size)
+        assertEquals(listOf(2000L), waits)
+        val refreshing = loaded.replacing(api.homePicks(rows), keepUnavailable = true)
+        assertEquals(loaded.history, refreshing.history)
+        assertNotNull(refreshing.homeBuild)
+        assertTrue(calls.all { it.url.encodedPath.endsWith("/home") })
+    }
+
     @Test fun homeBuildSkipsLocalAndHeadingOnlyRowsAndStopsOnTimeout() = runBlocking {
         val cold = """{"refreshing":true,"sections":[]}"""
         val session = client(cold, cold, cold, cold, cold, cold, cold)
-        val local = session.homePicks(listOf(HomeShelf.Added, HomeShelf.Listens, HomeShelf.Genres), headings = setOf(HomeShelf.Genres))
+        val local = session.homePicks(listOf(HomeShelf.Added, HomeShelf.Listens, HomeShelf.Genres), headings = setOf(HomeShelf.Listens, HomeShelf.Genres))
         assertNull(local.homeBuild)
         val board = session.homePicks(listOf(HomeShelf.Top, HomeShelf.Genres))
         val failure = requireNotNull(board.homeBuild).settled(session) {}
@@ -400,7 +568,7 @@ class LibraryBoardTest {
         assertNull(next.continuation(HomeShelf.Tracks))
         val hidden = next.replacing(session.homePicks(listOf(HomeShelf.Listens)))
         assertTrue(requireNotNull(hidden.history).listens.isEmpty())
-        assertEquals("Listening history is unavailable on this server.", requireNotNull(hidden.history).note)
+        assertEquals(InterfaceLabel.ListenHistoryUnavailable, requireNotNull(hidden.history).note)
         assertEquals(next.picks, hidden.picks)
         val refresh = next.replacing(session.homePicks(listOf(HomeShelf.Tracks)))
         assertEquals(result.history?.listens, refresh.history?.listens)
@@ -455,8 +623,35 @@ class LibraryBoardTest {
         assertEquals(listOf("a","b"), disk.filtered(songs.copy(rules = exclusions))!!.songs().map { it.id })
         assertEquals(0, disk.filtered(songs.copy(rules = SmartRules(extras = mapOf(Condition.NotFavorite to "true"))))!!.count)
         val unknown = songs.copy(rules = SmartRules(TrackFilter(encoding = Encoding.Lossless)))
-        assertTrue(disk.filtered(unknown)!!.note.contains("Keep offline"))
-        assertEquals(0, DownloadedLibrary(saved, null, marks).filtered(artist)!!.count)
+        assertEquals(InterfaceLabel.SavedMissingDetails, disk.filtered(unknown)!!.note)
+        val unsynced = DownloadedLibrary(saved, null, marks)
+        assertEquals(3, unsynced.filtered(artist)!!.count)
+        assertEquals(0, unsynced.filtered(artist.copy(rules = SmartRules(TrackFilter(favorites = true))))!!.count)
+    }
+
+    @Test fun offlineSavedSectionsUsePrintedCreditsAndKeepWholeAlbums() = runBlocking {
+        val tracks = client(boardTracks).tracks(false).tracks
+        val solo = tracks.first().copy(id = "solo", artist = "Band", artistId = "one",
+            albumId = "solo", album = "Solo", dateAdded = 400.0)
+        val library = DownloadedLibrary(tracks + solo, null, FeedbackLedger())
+        val guests = FilteredSection(name = "Guests", kind = SectionKind.Artists, query = "gUeSt",
+            scope = ArtistScope.Contributors, home = SectionSlot())
+        val albums = FilteredSection(name = "Band", kind = SectionKind.Albums, query = "band",
+            order = SectionOrder.Added, rules = SmartRules(TrackFilter(descending = true)), home = SectionSlot())
+        val sections = listOf(guests, albums)
+        val home = library.home(HomeLayout.restore(), filters = sections)
+        val guest = home.single { it.key == guests.key }.page!!.picks.single()
+        assertEquals("Guest", guest.pin.title)
+        assertEquals(listOf("b", "a", "c"), guest.tracks.map { it.id })
+        assertEquals(0, library.filtered(guests.copy(scope = ArtistScope.Albums))!!.count)
+        val all = library.filtered(guests.copy(scope = ArtistScope.All, query = ""))!!
+        assertEquals(3, all.grouped!!.picks.size)
+        assertEquals(4, all.songs().size)
+        val page = home.single { it.key == albums.key }.page!!
+        assertEquals(listOf("id:solo","id:album","id:old"), page.picks.map { it.pin.id })
+        assertEquals(listOf("b","a"), page.picks[1].tracks.map { it.id })
+        assertEquals(0, library.filtered(albums.copy(query = "Song &"))!!.count)
+        assertEquals(0, library.filtered(albums.copy(rules = SmartRules(TrackFilter(rating = 1))))!!.count)
     }
 
     @Test fun downloadedFilesRetainAlbumArtistAndPlaylistOrder() = runBlocking {

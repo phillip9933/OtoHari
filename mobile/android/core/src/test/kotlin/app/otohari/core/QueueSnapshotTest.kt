@@ -35,6 +35,10 @@ class QueueSnapshotTest {
         assertEquals(1, searchQueue(live.tracks, "#13002", live.windowStart).single().position)
         assertTrue(searchQueue(live.tracks, "#1", live.windowStart).isEmpty())
         val moves = MoveRange(3, 2, 4).shifted(13000)
+        assertTrue(moves.startsAfterCurrent)
+        val all = MoveRange(3, 1, 4).shifted(13000)
+        assertFalse(all.startsAfterCurrent)
+        assertEquals(0, all.index("13001"))
         assertEquals(1, moves.index("13002"))
         assertEquals(13002, moves.displayedPosition(1))
         assertEquals("13004", moves.step("13002", 2))
@@ -76,6 +80,7 @@ class QueueSnapshotTest {
         val source = state.copy(tracks = listOf(song, other, song), next = null)
         fun review(queue: QueueSnapshot, available: Set<String> = ids) = OfflineQueueReview.create(queue, 7, 4, available)
         assertNull(review(source.copy(next = state.next)))
+        assertNull(review(source.copy(windowStart = 1948)))
         assertNull(review(source, emptySet()))
         assertNull(review(source, ids + other.id))
         val edit = review(source)!!
@@ -105,6 +110,22 @@ class QueueSnapshotTest {
         assertNull(queue.savedStart(QueueHit(2, other.id)))
         assertNull(queue.savedStart(QueueHit(4, song.id)))
         assertNull(state.savedStart(QueueHit(0, song.id)))
+    }
+
+    @Test fun savedQueueWithMissingTailKeepsTheLastAvailableOccurrence() {
+        val other = song.copy(id = "other")
+        val entries = listOf(song, other, song, other, other)
+        val order = UpcomingOrder(5).toggle(2) { it.reversed() }!!.first
+        val queue = state.copy(tracks = entries, index = 3, next = null, order = order)
+        val restored = requireNotNull(queue.downloaded(setOf(song.id), restoringSavedQueue = true))
+        assertEquals(1, restored.index)
+        assertEquals(0L, restored.offsetMs)
+        assertEquals(listOf(song, song), restored.tracks)
+        assertEquals(2, restored.repeatMode)
+        assertTrue(restored.order!!.shuffled)
+        assertEquals(0, queue.downloaded(setOf(song.id))!!.index)
+        assertEquals(3, queue.index)
+        assertEquals(42700L, queue.offsetMs)
     }
 
     @Test fun downloadedOnlyResumesTheRightRepeatOrSkipsMissingRows() {
@@ -217,6 +238,19 @@ class QueueSnapshotTest {
         val pending = live.copy(next = null, repeatMode = 0, order = null, index = 10,
             station = StationResume(Station(requireNotNull(song.soundRadio)), false))
         assertTrue(runCatching { pending.recoveryBytes() }.isFailure)
+    }
+
+    @Test fun optionalAudioCannotDisplaceStationHistory() {
+        val station = StationResume(Station(requireNotNull(song.soundRadio)), false)
+        val small = state.copy(tracks = List(1000) { song }, next = null, repeatMode = 0, index = 800, station = station)
+        val padding = (2 * 1024 * 1024 - small.encode().size) / 1000 - 5
+        val original = small.copy(tracks = small.tracks.map { it.copy(title = it.title + "x".repeat(padding)) })
+        val tags = SourceAudio(96000, 24, 2200, 2, 3456789012L)
+        val enriched = original.copy(tracks = original.tracks.map { it.copy(sourceAudio = tags) })
+        val recovered = requireNotNull(QueueSnapshot.decode(enriched.recoveryBytes()))
+        assertEquals(1000, recovered.tracks.size)
+        assertEquals(800, recovered.index)
+        assertEquals(original, recovered)
     }
 
     @Test fun recoveryTrimsOnlyPlayedHistory() {

@@ -26,6 +26,22 @@ class ReleaseReviewTest {
             Reply(200, responses[calls.lastIndex].toByteArray())
         }, { 0 }, {}).Session("test", "TV")
 
+    @Test fun serverOutagesRespectViewerAndOlderServers() = runBlocking {
+        val paused = """{"items":[],"page_size":30,"sources_paused":true,"client_issues":[
+            {"client":"deemix","kind":"not_signed_in"},{"client":"private","kind":"not_set_up"}]}"""
+        val api = session(me, paused, admin, "{}", paused, admin, "{}", """{"items":[],"page_size":30}""")
+        val listener = api.serverDownloads()
+        val manager = api.serverDownloads()
+        val legacy = api.serverDownloads()
+        assertEquals("DN downloads are paused until a source is available.", listener.sourceNotice)
+        assertEquals("DN downloads are paused until a source is available.\ndeemix needs sign-in.", manager.sourceNotice)
+        assertNull(legacy.sourceNotice)
+        assertNull(api.downloadSourcesPage(listener))
+        assertNull(api.downloadSourcesPage(legacy))
+        assertEquals("https://music.example/dn/settings?tab=sources", api.downloadSourcesPage(manager))
+        assertEquals("https://music.example/dn/profile#my-scrobble-servers", api.scrobbleServersPage)
+    }
+
     @Test fun filteredHistoryRetryRechecksSamePageAndSortAndUsesTrackReleaseCover() = runBlocking {
         val items = """{"page":2,"total":40,"total_pages":2,"items":[{"user_id":"listener","request_kind":"track",
             "artist_name":"Band","track_title":"Track","requested_at":13,"completed_at":16,"musicbrainz_id":"$track",

@@ -37,6 +37,15 @@ import kotlinx.coroutines.ensureActive
 
 internal val LocalDeviceStyle = staticCompositionLocalOf<ThemeDraft?> { null }
 internal val LocalTelevision = staticCompositionLocalOf { false }
+internal val LocalRolePalette = staticCompositionLocalOf<Palette?> { null }
+internal val headingInk: Color @Composable get() = LocalRolePalette.current?.let { rgb(it.heading) } ?: lime
+
+@Composable
+internal fun statusColors(tone: StatusTone?): Pair<Color, Color>? =
+    LocalRolePalette.current?.statuses?.let { pairs -> tone?.let { pairs[it] } }?.let {
+        rgb(it.background) to rgb(it.foreground)
+    }
+
 // Text and free-standing icons use primary. Only a filled action gets this pair.
 internal val actionFill: Color @Composable get() = MaterialTheme.colorScheme.tertiary
 internal val actionInk: Color @Composable get() = MaterialTheme.colorScheme.onTertiary
@@ -60,7 +69,9 @@ fun PrimaryButton(
     content: @Composable RowScope.() -> Unit
 ) {
     val target = if (LocalTelevision.current) modifier else modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-    Button(onClick, target, enabled, shape, colors, contentPadding = contentPadding, content = content)
+    Button(onClick, target, enabled, shape, colors,
+        border = if (enabled) LocalRolePalette.current?.actionEdge?.let { BorderStroke(1.dp, rgb(it)) } else null,
+        contentPadding = contentPadding, content = content)
 }
 
 @Composable
@@ -179,7 +190,7 @@ internal fun WithPalette(palette: Palette?, style: ThemeDraft? = null, content: 
             background = canvas, onBackground = text, surface = surface, onSurface = text,
             surfaceVariant = surface, onSurfaceVariant = rgb(palette.muted), surfaceTint = accent,
             primaryContainer = surface, onPrimaryContainer = accent, outline = rgb(palette.muted),
-            outlineVariant = rgb(palette.line),
+            outlineVariant = rgb(palette.edge),
             surfaceContainerLowest = canvas, surfaceContainerLow = canvas, surfaceContainer = surface,
             surfaceContainerHigh = raised, surfaceContainerHighest = raised)
     }
@@ -195,7 +206,7 @@ internal fun WithPalette(palette: Palette?, style: ThemeDraft? = null, content: 
             labelLarge = normal.labelLarge.copy(fontFamily = face))
     }
     MaterialTheme(colorScheme = scheme, typography = typography) {
-        CompositionLocalProvider(LocalContentColor provides scheme.onBackground, content = content)
+        CompositionLocalProvider(LocalContentColor provides scheme.onBackground, LocalRolePalette provides palette, content = content)
     }
 }
 
@@ -232,7 +243,7 @@ internal fun ThemeSettings(session: DroppedNeedle.Session, prefs: PlaybackPrefer
             Box(Modifier.weight(1f)) { PhoneSettingTitle(language[InterfaceLabel.Theme]) }
             if (!community) IconButton(onClick = { previews = !previews }) {
                 Icon(painterResource(if (previews) R.drawable.oh_list else R.drawable.oh_layout_grid),
-                    if (previews) "Show theme menu" else "Show theme previews", tint = lettering)
+                    if (previews) language[InterfaceLabel.ThemeShowMenu] else language[InterfaceLabel.ThemeShowPreviews], tint = lettering)
             }
         }
     } else {
@@ -245,14 +256,14 @@ internal fun ThemeSettings(session: DroppedNeedle.Session, prefs: PlaybackPrefer
     var notice by remember(session) { mutableStateOf("") }
     val scope by prefs.artworkScope.collectAsState()
     if (!standalone) {
-        Text("For this listener on this device. Import copies supported profile colors once.", color = muted)
-        Text("Album artwork background")
+        Text(language[InterfaceLabel.ThemeImportHint], color = muted)
+        Text(language[InterfaceLabel.ThemeArtwork])
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             ArtworkScope.entries.forEach { option ->
-                Key(option.label, scope == option) { prefs.setArtworkScope(option) }
+                Key(option.label(language), scope == option) { prefs.setArtworkScope(option) }
             }
         }
-        Text("Base theme · also used when artwork is unavailable", color = muted)
+        Text(language[InterfaceLabel.ThemeBase], color = muted)
     }
     val options = ThemePreset.entries.map { DeviceTheme(it) } + listOfNotNull(saved, custom)
     fun choose(option: DeviceTheme) {
@@ -264,7 +275,7 @@ internal fun ThemeSettings(session: DroppedNeedle.Session, prefs: PlaybackPrefer
         onBrowse = { community = it }) { copies ->
         if (standalone && !previews) {
             val choices = (options + copies.map { it.theme } + selectedTheme).distinctBy { it.key }
-            PhoneChoice("Base theme", choices, selectedTheme, { option ->
+            PhoneChoice(language[InterfaceLabel.ThemeBase], choices, selectedTheme, { option ->
                 copies.firstOrNull { it.theme == option }?.let { "Saved · " + it.name }
                     ?: if (option.custom == null) option.title else "Custom · " + option.title
             }, preview = { ThemeSwatch(it.phonePalette(dark)) }) {
@@ -276,19 +287,19 @@ internal fun ThemeSettings(session: DroppedNeedle.Session, prefs: PlaybackPrefer
         else ThemePreviews(options, selectedTheme, dark, ::choose)
     }
     if (community) return
+    val following by prefs.followsTheme.collectAsState()
     fun editTheme() {
         importing = false
         edit(ThemeDraft.from(selectedTheme, dark, phone = standalone))
     }
     fun toggleImport() { importing = !importing; notice = "" }
-    val importLabel = if (importing) "Cancel import" else "Import from DN profile"
+    val importLabel = if (importing) language[InterfaceLabel.ThemeCancelImport] else language[InterfaceLabel.ThemeImport]
     if (standalone) {
         PhoneAppIconSettings(selectedTheme.phonePalette(dark))
-        Text("Album artwork background", Modifier.semantics { heading() }, color = lettering, fontWeight = FontWeight.SemiBold)
-        PhoneChoice("Album artwork background", ArtworkScope.entries, scope, { it.label }, prefs::setArtworkScope)
-        if (scope != ArtworkScope.Off) Text("Your theme also applies when artwork is unavailable.",
+        Text(language[InterfaceLabel.ThemeArtwork], Modifier.semantics { heading() }, color = lettering, fontWeight = FontWeight.SemiBold)
+        PhoneChoice(language[InterfaceLabel.ThemeArtwork], ArtworkScope.entries, scope, { it.label(language) }, prefs::setArtworkScope)
+        if (scope != ArtworkScope.Off) Text(language[InterfaceLabel.ThemeArtworkFallback],
             color = muted, style = MaterialTheme.typography.bodySmall)
-        val following by prefs.followsTheme.collectAsState()
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(language[InterfaceLabel.FollowAccountTheme], Modifier.weight(1f), color = lettering)
             ListeningSwitch(following, {
@@ -299,23 +310,28 @@ internal fun ThemeSettings(session: DroppedNeedle.Session, prefs: PlaybackPrefer
         }
         if (!following) ThemeAction(importLabel, R.drawable.oh_download, ::toggleImport)
     } else {
-        Key("Edit or share theme", click = ::editTheme)
-        Key(importLabel, click = ::toggleImport)
+        Key(language[InterfaceLabel.ThemeEditShare], click = ::editTheme)
+        Key(language[InterfaceLabel.FollowAccountTheme], following) {
+            importing = false
+            notice = ""
+            prefs.followTheme(!following)
+        }
+        if (!following) Key(importLabel, click = ::toggleImport)
     }
     if (notice.isNotEmpty()) Text(notice, color = muted)
-    if (standalone) ThemeAction("Edit or share theme", R.drawable.oh_pencil, ::editTheme)
+    if (standalone) ThemeAction(language[InterfaceLabel.ThemeEditShare], R.drawable.oh_pencil, ::editTheme)
     if (importing) LaunchedEffect(session) {
         try {
             val copy = session.profileTheme(dark)
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            if (copy == null) notice = "No supported readable colors found. Use a profile theme or hex colors."
+            if (copy == null) notice = language[InterfaceLabel.ThemeInvalid]
             else {
                 prefs.setTheme(copy)
-                notice = "Applied " + copy.title + " on this device."
+                notice = language[InterfaceLabel.ThemeApplied].replace("{theme}", copy.title)
             }
         } catch (e: CancellationException) { throw e }
         catch (_: SessionExpired) { expired() }
-        catch (_: Exception) { notice = "Couldn’t load your theme. Check the server and try again." }
+        catch (_: Exception) { notice = language[InterfaceLabel.ThemeLoadFailed] }
         importing = false
     }
 }
@@ -384,7 +400,7 @@ internal fun ThemeScene(colors: Palette, style: ThemeDraft?) {
     Column(Modifier.fillMaxWidth().clearAndSetSemantics {}
         .background(canvas, RoundedCornerShape(10.dp)).padding(9.dp),
         verticalArrangement = Arrangement.spacedBy(gap)) {
-        Text("Home", fontFamily = face, fontWeight = FontWeight.Bold, fontSize = 17.sp, color = accent)
+        Text("Home", fontFamily = face, fontWeight = FontWeight.Bold, fontSize = 17.sp, color = rgb(colors.heading))
         Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             for (pair in listOf(accent to rgb(colors.raised), rgb(colors.muted) to canvas, rgb(colors.surface) to accent)) {
                 Box(Modifier.weight(1f).height(36.dp).background(

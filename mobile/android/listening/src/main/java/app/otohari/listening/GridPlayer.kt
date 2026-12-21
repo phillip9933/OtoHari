@@ -32,7 +32,7 @@ internal fun GridPlayer(grid: PlayerGrid, account: DroppedNeedle.Session, librar
                         track: Track, queue: List<Track>, index: Int, playing: Boolean, television: Boolean,
                         active: Boolean, lyricPanel: LyricPanel, lyrics: () -> Unit, actions: () -> Unit, showQueue: () -> Unit,
                         rate: () -> Unit, feedbackChanged: () -> Unit, settings: () -> Unit, timer: () -> Unit, close: () -> Unit, playlist: () -> Unit, soundMix: () -> Unit,
-                        follow: (Track, TrackLink) -> Unit) {
+                        follow: (Track, TrackLink) -> Unit, fullVisual: (Visualizer) -> Unit = {}) {
     val language = LocalLanguage.current.active
     val focus = remember { FocusRequester() }
     val target = remember(grid) { DeckTarget(focus) }
@@ -53,11 +53,11 @@ internal fun GridPlayer(grid: PlayerGrid, account: DroppedNeedle.Session, librar
     val mode by library.preferences.visualizer.collectAsState()
     var position by remember(track) { mutableLongStateOf(player.currentPosition) }
     var length by remember(track) { mutableLongStateOf(library.duration) }
-    var buffered by remember(track) { mutableLongStateOf(player.bufferedPosition) }
+    var buffered by remember(track) { mutableLongStateOf(library.availablePosition) }
     var seekable by remember(track) { mutableStateOf(false) }
     if (active) LaunchedEffect(player, track) {
         while (true) {
-            buffered = player.bufferedPosition
+            buffered = library.availablePosition
             position = player.currentPosition
             length = library.duration
             seekable = library.seekable && length > 0
@@ -96,10 +96,13 @@ internal fun GridPlayer(grid: PlayerGrid, account: DroppedNeedle.Session, librar
                     when (tile.field) {
                         PlayerField.Fireplace -> Fireplace(tile, active, if (active) fireplaceVolume(tile, library) else 0f, immersive = immersive)
                         PlayerField.Clock -> PlayerClock(tile, active)
-                        PlayerField.Artwork -> CompositionLocalProvider(LocalDeckTarget provides target.takeIf { grid.needsToggle && deck }) {
+                        PlayerField.Artwork -> CompositionLocalProvider(LocalDeckArtwork provides tile,
+                            LocalDeckTarget provides target.takeIf { grid.needsToggle && deck }) {
                             ArtworkOrLyrics(lyricPanel, Modifier.fillMaxSize(), account, library, track, lyrics) {
-                                PlayerVisual(account, library, track, mode,
-                                    Modifier.aspectRatio(1f).trackSwipe(library, !television), active, artwork = tile)
+                                DeckPlacement {
+                                    PlayerVisual(account, library, track, mode,
+                                        Modifier.aspectRatio(1f).trackSwipe(library, !television), active, artwork = tile)
+                                }
                             }
                         }
                         PlayerField.Toggle -> toggle(tile.iconSize)
@@ -159,19 +162,25 @@ internal fun GridPlayer(grid: PlayerGrid, account: DroppedNeedle.Session, librar
                         PlayerField.Lyrics -> TransportKey(if (lyricPanel.open) language[InterfaceLabel.HideLyrics] else language[InterfaceLabel.Lyrics],
                             Transport.Lyrics, active = lyricPanel.open, glyph = tile.iconSize) { lyricPanel.toggle(lyrics) }
                         PlayerField.Settings -> DeckAction("Settings", settings)
-                        PlayerField.Levels -> VisualChoices(library)
+                        PlayerField.Levels -> TransportKey(language[InterfaceLabel.PlaybackVisual], Transport.Visuals,
+                            active = art != null && mode.audioReactive, glyph = tile.iconSize) {
+                            if (grid.item(PlayerField.Artwork) == null) fullVisual(mode.signal(library.preferences.lastSignal))
+                            else library.preferences.toggleSignal()
+                        }
                         PlayerField.QueuePanel -> EmbeddedQueue(library, queue, index, television, showQueue)
                         PlayerField.Volume -> PlayerVolume(library, television, tile)
                         PlayerField.Timeline, PlayerField.Seek -> if (tile.rotary == true)
                             SeekDial(tile, library, television, seekable && !finding, position, length)
-                        else SeekRow(library, track, !television, seekable, position, length, buffered, active, tile.timeline, peaks)
+                        else SeekRow(library, track, !television, seekable, position, length, buffered, active, tile.timeline, peaks, tile = tile)
                         else -> {
                             val start by library.windowStart.collectAsState()
+                            val count = library.queueCount(start, queue.size)
                             val label = when (tile.field) {
                                 PlayerField.Elapsed -> clockText(position)
                                 PlayerField.Duration -> clockText(length)
                                 PlayerField.Remaining -> if (length > 0) "−" + clockText((length - position).coerceAtLeast(0)) else "–:––"
-                                else -> tile.caption(track.title, track.artist, track.album, start + index, start + queue.size)
+                                else -> tile.caption(track.title, track.artist, track.album, start + index,
+                                    count.total, position, length, moreUnknown = count.unknown)
                             }
                             DeckCaption(tile, label, television, if (label.isBlank()) Modifier else
                                 Modifier.trackLabel(tile.field, track, details, follow), hearth)

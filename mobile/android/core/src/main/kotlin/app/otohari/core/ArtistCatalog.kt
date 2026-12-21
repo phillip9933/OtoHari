@@ -25,23 +25,28 @@ internal fun JSONObject.catalogArtist(): CatalogArtist? {
     return CatalogArtist(id, title, detail, local)
 }
 
-enum class Discography(val title: String) {
-    All("All releases"), Albums("Albums"), EPs("EPs"), Singles("Singles"), TopAlbums("Top albums"), TopSongs("Top songs")
+enum class Discography(val label: InterfaceLabel) {
+    All(InterfaceLabel.ArtistAllReleases), Albums(InterfaceLabel.NavAlbums), EPs(InterfaceLabel.ArtistEPs),
+    Singles(InterfaceLabel.ArtistSingles), TopAlbums(InterfaceLabel.ArtistTopAlbums), TopSongs(InterfaceLabel.ArtistTopSongs);
+
+    val title get() = AppLanguage.en[label]
 }
 
 class ArtistEntry internal constructor(val sample: CatalogItem, val group: String?, val owned: Boolean,
-                                       val albumID: String? = null, val song: Track? = null)
-class ArtistPage internal constructor(val entries: List<ArtistEntry>, val next: Int?, val notice: String)
+                                       val albumID: String? = null, val song: Track? = null, val place: AlbumPlace? = null)
+class ArtistPage internal constructor(val entries: List<ArtistEntry>, val next: Int?, val message: InterfaceLabel?) {
+    val notice get() = message?.let { AppLanguage.en[it] }.orEmpty()
+}
 
 private fun JSONObject.albumEntry(artist: CatalogArtist, chart: Boolean): ArtistEntry? {
     val title = string("title").ifEmpty { return null }
     val group = mbid(if (chart) "musicbrainz_id" else "id")
     val local = opt("in_library") == true
-    val album = if (chart && local) libraryID("local_id") else null
+    val album = libraryID("local_album_id") ?: if (chart && local) libraryID("local_id") else null
     val context = listOf(string(if (chart) "release_type" else "type"),
         optInt("year").takeIf { it in 1..9999 }?.toString().orEmpty()).filter(String::isNotEmpty).joinToString(" · ")
     return ArtistEntry(CatalogItem(CatalogKind.Album, title, string("artist_name").ifEmpty { artist.name },
-        context, opt("requested") == true, group, opt("in_library") == false && opt("requested") == false), group, local && (group != null || album != null), album)
+        context, opt("requested") == true, group, opt("in_library") == false && opt("requested") == false), group, local && (group != null || album != null), album, place = place())
 }
 
 suspend fun DroppedNeedle.Session.libraryAlbum(entry: ArtistEntry): Pin {
@@ -76,7 +81,7 @@ suspend fun DroppedNeedle.Session.artistPage(artist: CatalogArtist, section: Dis
         val next = if (data.opt("has_more") == true) data.optInt("next_offset", -1).also { require(it > start) } else null
         val warming = data.opt("warming") == true
         if (entries.isNotEmpty() || next == null || page == 4 || warming)
-            return ArtistPage(entries, next, if (warming) "DN is building this catalog. Refresh in a moment." else "")
+            return ArtistPage(entries, next, if (warming) InterfaceLabel.ArtistWarming else null)
         start = next
     }
     error("Unreachable page")
@@ -103,10 +108,10 @@ private suspend fun DroppedNeedle.Session.artistChart(artist: CatalogArtist, son
     val key = if (songs) "songs" else "albums"
     val data = read("artists/${artist.id}/top-$key", params = mapOf("count" to count.toString()))
     var notice = when {
-        (data.optJSONArray("needs_account")?.length() ?: 0) > 0 -> "Link a listening account in DN to see this chart."
-        data.opt("configured") == false -> "No listening service configured on this server."
-        (data.optJSONArray("unavailable_sources")?.length() ?: 0) > 0 -> "Some listening sources are unavailable."
-        else -> ""
+        (data.optJSONArray("needs_account")?.length() ?: 0) > 0 -> InterfaceLabel.ArtistLinkAccount
+        data.opt("configured") == false -> InterfaceLabel.ArtistNoService
+        (data.optJSONArray("unavailable_sources")?.length() ?: 0) > 0 -> InterfaceLabel.ArtistSomeUnavailable
+        else -> null
     }
     val rows = data.getJSONArray(key).objects().take(count)
     if (!songs) return ArtistPage(rows.mapNotNull { it.albumEntry(artist, true) }, null, notice)
@@ -118,14 +123,18 @@ private suspend fun DroppedNeedle.Session.artistChart(artist: CatalogArtist, son
         reply.json().getJSONArray("items").objects().filter { it.string("source") == "local" }
     } catch (e: SessionExpired) { throw e }
       catch (e: CancellationException) { throw e }
-      catch (_: Exception) { notice = "Couldn’t check your library. Previews are still available."; emptyList() }
+      catch (_: Exception) { notice = InterfaceLabel.ArtistPreviewOnly; emptyList() }
     val entries = rows.mapNotNull { row ->
         val title = row.string("title").ifEmpty { return@mapNotNull null }
         val name = row.string("artist_name").ifEmpty { artist.name }
         val album = row.string("release_name")
-        val file = row.position()?.let { pos -> files.firstOrNull { it.position() == pos } }
-        val track = file?.libraryID("track_source_id")?.let { id ->
-            Track(id, title, name, album, "", file.optDouble("duration").takeIf { it > 0 && it <= 604800 }, seed = row.seed())
+        val track = row.position()?.let { pos ->
+            // DN resolves one local file per position. Ambiguous answers keep the preview.
+            val file = files.singleOrNull { it.position() == pos } ?: return@let null
+            val id = file.libraryID("track_source_id") ?: return@let null
+            Track(id, title, name, album, "", file.duration(), seed = row.seed(),
+                trackNumber = pos.track, discNumber = pos.disc, format = file.sourceFormat(),
+                playlistArt = "group:" + pos.group)
         }
         ArtistEntry(CatalogItem(CatalogKind.Track, title, name, album, false), row.mbid("release_group_mbid"),
             track != null, song = track)
@@ -133,19 +142,33 @@ private suspend fun DroppedNeedle.Session.artistChart(artist: CatalogArtist, son
     return ArtistPage(entries, null, notice)
 }
 
-data class FollowState internal constructor(val artist: String, val followed: Boolean, val autoDownload: Boolean)
+// Keep approval in equality so a new grant or request invalidates an open confirmation.
+data class FollowState internal constructor(val artist: String, val followed: Boolean, val autoDownload: Boolean,
+                                            private val approval: String? = null) {
+    val pendingDownload get() = autoDownload && approval == "pending"
+}
 
 private fun JSONObject.followState(artist: CatalogArtist): FollowState {
     require(mbid("artist_mbid") == artist.id)
-    return FollowState(artist.id, get("followed") as Boolean, get("auto_download") as Boolean)
+    val approval = if (isNull("auto_download_state")) null else get("auto_download_state") as String
+    return FollowState(artist.id, get("followed") as Boolean, get("auto_download") as Boolean, approval)
+}
+
+suspend fun DroppedNeedle.Session.availableFollowStatus(artist: CatalogArtist): FollowState? {
+    val reply = mutate("GET", listOf("artists", artist.id, "follow-status"))
+    if (reply.status in listOf(403, 404, 405, 501)) return null
+    require(reply.status == 200)
+    return reply.json().followState(artist)
 }
 
 suspend fun DroppedNeedle.Session.followStatus(artist: CatalogArtist) =
-    read("artists/${artist.id}/follow-status").followState(artist)
+    requireNotNull(availableFollowStatus(artist))
 
 suspend fun DroppedNeedle.Session.toggleFollow(artist: CatalogArtist, previous: FollowState): FollowState {
     require(previous == followStatus(artist))
-    val reply = mutate("PUT", listOf("artists", artist.id, "follow"), JSONObject().put("followed", !previous.followed))
+    val body = JSONObject().put("followed", !previous.followed)
+    if (!previous.followed) body.put("artist_name", artist.name.trim())
+    val reply = mutate("PUT", listOf("artists", artist.id, "follow"), body)
     require(reply.status == 200)
     return reply.json().followState(artist).also { require(it.followed != previous.followed) }
 }

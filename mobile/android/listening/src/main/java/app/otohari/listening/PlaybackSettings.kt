@@ -10,6 +10,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material3.AlertDialog
@@ -38,11 +40,13 @@ internal val phonePlaybackTopics = linkedSetOf(
 @Composable
 internal fun PlaybackSettings(session: DroppedNeedle.Session, library: LibraryPlayer, television: Boolean,
                               settingsTopic: MutableState<SettingsTopic?>,
+                              settingsTab: MutableState<SettingsTab>,
                               back: () -> Unit, expired: () -> Unit, editGrid: (LayoutTarget) -> Unit, history: () -> Unit,
                               navigate: (Destination?) -> Unit, layoutEditor: ((Destination) -> Unit)?,
                               downloadOptions: (() -> Unit)?, signOut: () -> Unit) {
     var query by remember(session) { mutableStateOf("") }
     var selection by settingsTopic
+    var activeTab by settingsTab
     val directoryScroll = rememberScrollState()
     var profile by remember(session) { mutableStateOf(false) }
     if (profile) {
@@ -115,7 +119,8 @@ internal fun PlaybackSettings(session: DroppedNeedle.Session, library: LibraryPl
                     downloads = library.downloads != null, inSettings = true, go = navigate)
             }) {
                 PhoneSettingsDirectory(session, library, directoryScroll, offline || session.offlineOnly, topics(query), query, { query = it },
-                    ::clearSearch, back, navigate, layoutEditor, downloadOptions, expired, signOut) { topic ->
+                    ::clearSearch, back, navigate, layoutEditor, downloadOptions, expired, signOut,
+                    activeTab = activeTab, onTabChange = { activeTab = it }) { topic ->
                     focus.clearFocus()
                     when (topic) {
                         SettingsTopic.Profile -> profile = true
@@ -195,13 +200,11 @@ internal fun PlaybackSettings(session: DroppedNeedle.Session, library: LibraryPl
                 SettingsTopic.Volume -> {
                     if (!television) {
                         PhoneSettingTitle(if (language == AppLanguage.en) "Volume and audio output" else language[InterfaceLabel.Volume])
+                        PhoneOutputSettings(library)
+                    } else {
                         SpeakerButton(library)
-                        val speaker = library.speakers?.state?.collectAsState()?.value?.destination
-                        if (speaker != null)
-                            Text("Speed, equalizer, ReplayGain and fades apply to local playback only.", color = muted)
-                        if (speaker != null) Heading(language[InterfaceLabel.Speaker])
-                    } else SpeakerButton(library)
-                    PlayerVolume(library, television)
+                        PlayerVolume(library, television)
+                    }
                 }
                 SettingsTopic.Profile -> Key(language[InterfaceLabel.Profile] + " · DN") { profile = true }
                 SettingsTopic.Devices -> Key(language[InterfaceLabel.Devices] + " · DN") { access = true }
@@ -295,7 +298,13 @@ internal fun PlaybackSettings(session: DroppedNeedle.Session, library: LibraryPl
                     if (television) Heading(language[InterfaceLabel.Quality]) else PhoneSettingTitle(language[InterfaceLabel.Quality])
                     Text("Direct play keeps the original file. Turn on transcoding to reduce data use for new streams.", color = muted)
                     QualityProfile(language[InterfaceLabel.Wifi], profiles.wifi, television) { prefs.set(false, it) }
-                    QualityProfile(if (television) language[InterfaceLabel.Networks] else language[InterfaceLabel.Mobile], profiles.cellular, television) { prefs.set(true, it) }
+                    QualityProfile(if (television) language[InterfaceLabel.Networks] else language[InterfaceLabel.Mobile],
+                        profiles.cellular, television, extra = {
+                            val enabled by prefs.bufferOnCellular.collectAsState()
+                            HorizontalDivider(color = muted.copy(alpha = 0.25f))
+                            DownloadToggle(language[InterfaceLabel.CellularBuffer], enabled, change = prefs::setBufferOnCellular)
+                            Text(language[InterfaceLabel.CellularBufferHint], style = MaterialTheme.typography.bodySmall, color = muted)
+                        }) { prefs.set(true, it) }
                     StreamingStatus(session, offline || session.offlineOnly, television, expired)
                     Text("Download quality is set separately.", color = muted)
                 }
@@ -311,7 +320,8 @@ private fun <T> SettingChoice(television: Boolean, title: String, options: List<
 }
 
 @Composable
-internal fun QualityProfile(title: String, quality: StreamQuality, television: Boolean, apply: (StreamQuality) -> Unit) {
+internal fun QualityProfile(title: String, quality: StreamQuality, television: Boolean,
+                            extra: (@Composable () -> Unit)? = null, apply: (StreamQuality) -> Unit) {
     if (!television) {
         val language = LocalLanguage.current.active
         var previous by remember(title) { mutableStateOf(Codec.MP3) }
@@ -343,6 +353,7 @@ internal fun QualityProfile(title: String, quality: StreamQuality, television: B
                     }
                 }
             }
+            extra?.invoke()
         }
         return
     }
@@ -575,28 +586,28 @@ internal fun FadeControls(library: LibraryPlayer, standalone: Boolean) {
     var expanded by remember { mutableStateOf(false) }
     fun duration(ms: Int) = language.fadeDuration(ms)
     val title = language[InterfaceLabel.Fades]
-    val summary = if (smart > 0) "Smart · " + duration(smart) else if (!pair.enabled) duration(0)
-        else "${duration(pair.input)} in · ${duration(pair.output)} out"
+    val summary = if (smart > 0) language[InterfaceLabel.SmartFades] + " · " + duration(smart) else if (!pair.enabled) duration(0)
+        else "${language[InterfaceLabel.FadeIn]} ${duration(pair.input)} · ${language[InterfaceLabel.FadeOut]} ${duration(pair.output)}"
     if (standalone) {
         PhoneSettingTitle(title)
         val shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
         Column(Modifier.fillMaxWidth().phonePanel(panel, shape).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Smart fades", Modifier.weight(1f))
+                Text(language[InterfaceLabel.SmartFades], Modifier.weight(1f))
                 ListeningSwitch(smart > 0, { library.setSmartFade(if (it) library.preferences.preferredSmartFade else 0) },
-                    Modifier.semantics { contentDescription = "Smart fades" })
+                    Modifier.semantics { contentDescription = language[InterfaceLabel.SmartFades] })
             }
-            Text("Smart fades overlap quiet endings and intros up to your chosen limit. Albums played in order and individual song fades take priority.", color = muted)
+            Text(language[InterfaceLabel.SmartFadeGuide], color = muted)
             if (smart > 0) {
-                Text("Maximum smart fade")
-                PhoneChoice("Maximum smart fade", listOf(2000, 4000, 6000, 8000, 10000, 12000), smart,
+                Text(language[InterfaceLabel.SmartFadeMaximum])
+                PhoneChoice(language[InterfaceLabel.SmartFadeMaximum], listOf(2000, 4000, 6000, 8000, 10000, 12000), smart,
                     ::duration, library::setSmartFade)
-                Text("Streaming can use extra data to check each transition.", color = muted)
+                Text(language[InterfaceLabel.FadeDataHint], color = muted)
             }
             androidx.compose.material3.HorizontalDivider(color = muted.copy(alpha = .4f))
-            Text(if (smart > 0) "Fallback fades" else "Manual fades", color = lime)
-            Text("Fade in raises the volume at the start of a song. Fade out lowers it at the end.", color = muted)
+            Text(if (smart > 0) language[InterfaceLabel.FadeFallback] else language[InterfaceLabel.FadeManual], color = lime)
+            Text(language[InterfaceLabel.FadeManualGuide], color = muted)
             Text(language[InterfaceLabel.FadeIn])
             PhoneChoice(language[InterfaceLabel.FadeIn], TrackFades.durations, pair.input, ::duration) { library.setFades(null, TrackFades(it, pair.output)) }
             Text(language[InterfaceLabel.FadeOut])
@@ -604,13 +615,13 @@ internal fun FadeControls(library: LibraryPlayer, standalone: Boolean) {
         }
         return
     }
-    Key(if (expanded) "Close fades" else "$title · $summary", expanded) { expanded = !expanded }
+    Key(if (expanded) language[InterfaceLabel.FadeClose] else "$title · $summary", expanded) { expanded = !expanded }
     if (!expanded) return
-    Text("Smart Fade · maximum overlap")
+    Text(language[InterfaceLabel.FadeLimitTV])
     Choices(listOf(0, 2000, 4000, 6000, 8000, 10000, 12000), smart, ::duration, library::setSmartFade)
-    Text("Smart fades overlap quiet endings and intros up to your chosen limit. Albums played in order and individual song fades take priority.", color = muted)
-    if (smart > 0) Text("Streaming can use extra data to check each transition. Other tracks use the fades below.", color = muted)
-    Text("Fade in raises the volume at the start of a song. Fade out lowers it at the end.", color = muted)
+    Text(language[InterfaceLabel.SmartFadeGuide], color = muted)
+    if (smart > 0) Text(language[InterfaceLabel.FadeDataHint], color = muted)
+    Text(language[InterfaceLabel.FadeManualGuide], color = muted)
     Text(language[InterfaceLabel.FadeIn])
     Choices(TrackFades.durations, pair.input, ::duration) { library.setFades(null, TrackFades(it, pair.output)) }
     Text(language[InterfaceLabel.FadeOut])

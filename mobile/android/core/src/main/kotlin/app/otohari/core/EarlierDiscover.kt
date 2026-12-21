@@ -36,16 +36,7 @@ data class EarlierDiscover(val layout: DiscoverLayout, val skipped: Int) {
             if (key in retired) null else modernIDs[key] ?: key
 
         fun read(raw: String, current: DiscoverLayout): EarlierDiscover? = runCatching {
-            require(raw.length <= SavedHome.LIMIT && raw.toByteArray().size <= SavedHome.LIMIT && '\u0000' !in raw)
-            require(raw.count { it == '{' || it == '[' } <= 512)
-            val parser = JSONTokener(raw)
-            val root = parser.nextValue() as JSONObject
-            require(parser.nextClean().code == 0)
-            val modern = root.get("modern") as Boolean
-            val hidden = root.getJSONArray("hidden")
-            val rows = root.getJSONArray("sections")
-            require(rows.length() in 1..192 && hidden.length() <= 192)
-            val inherited = List(hidden.length()) { hidden.get(it) as String }.toSet()
+            val (modern, inherited, rows) = earlierSections(raw)
             val seen = mutableSetOf<DiscoverBlock>()
             val blocks = mutableListOf<DiscoverBlock>()
             val names = current.titles.toMutableMap()
@@ -69,6 +60,48 @@ data class EarlierDiscover(val layout: DiscoverLayout, val skipped: Int) {
                 draft = draft.style(block, SavedHome.display(row, "discover-$key"))
             }
             EarlierDiscover(draft.replacingVisible(blocks).named(names), skipped)
+        }.getOrNull()
+    }
+}
+
+
+// Both projections have the same limits. Neither imports or evaluates filter definitions.
+private fun earlierSections(raw: String): Triple<Boolean, Set<String>, org.json.JSONArray> {
+    require(raw.length <= SavedHome.LIMIT && raw.toByteArray().size <= SavedHome.LIMIT && '\u0000' !in raw)
+    require(raw.count { it == '{' || it == '[' } <= 512)
+    val parser = JSONTokener(raw)
+    val root = parser.nextValue() as JSONObject
+    require(parser.nextClean().code == 0)
+    val modern = root.get("modern") as Boolean
+    val hidden = root.getJSONArray("hidden")
+    val rows = root.getJSONArray("sections")
+    require(rows.length() in 1..192 && hidden.length() <= 192)
+    val inherited = List(hidden.length()) { hidden.get(it) as String }.toSet()
+    return Triple(modern, inherited, rows)
+}
+
+data class EarlierLibrary(val layout: LibraryLayout, val skipped: Int) {
+    companion object {
+        fun read(raw: String, current: LibraryLayout): EarlierLibrary? = runCatching {
+            val (_, inherited, rows) = earlierSections(raw)
+            val seen = mutableSetOf<LibraryBlock>()
+            val blocks = mutableListOf<LibraryBlock>()
+            var draft = current
+            var skipped = 0
+            for (i in 0 until rows.length()) {
+                val row = rows.getJSONObject(i)
+                val id = row.get("id") as String
+                for (flag in listOf("hidden", "preview")) require(!row.has(flag) || row.get(flag) is Boolean)
+                val block = LibraryBlock.entries.firstOrNull { id == "library-" + it.key }
+                if (block == null || !seen.add(block)) {
+                    skipped++
+                    continue
+                }
+                if (row.opt("hidden") == true || id in inherited) continue
+                blocks += block
+                draft = draft.renamed(block, row.opt("title") as? String).style(block, SavedHome.display(row, id))
+            }
+            EarlierLibrary(draft.replacingVisible(blocks), skipped)
         }.getOrNull()
     }
 }

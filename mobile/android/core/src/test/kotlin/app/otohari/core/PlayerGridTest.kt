@@ -4,6 +4,101 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlayerGridTest {
+    @Test fun fullDeckHousingLeavesTransportAndQueueClear() {
+        for (preset in MediaPreset.entries) for (wide in listOf(false, true)) {
+            val grid = PlayerGrid.deck(wide, preset)
+            if (preset == MediaPreset.Turntable) {
+                assertNull(grid.deckWindow)
+                continue
+            }
+            val window = requireNotNull(grid.deckWindow) { preset.title }
+            val toggle = requireNotNull(grid.item(PlayerField.Toggle))
+            assertTrue(window.bottom <= toggle.y || window.right <= toggle.x)
+            if (wide) assertTrue(window.right <= requireNotNull(grid.item(PlayerField.QueuePanel)).x)
+            assertEquals(preset.design.vertical, window.vertical)
+            assertEquals(preset != MediaPreset.Halo, window.cropped)
+        }
+    }
+
+    @Test fun captionFieldPickerReplacesASelectionWithoutSplittingUnicodeOrTruncatingTokens() {
+        val sample = "🎶 A\nB!"
+        assertEquals("🎶 {artist}!", CaptionField.Artist.insert(sample, 6, 3))
+        assertEquals("🎶{position} A\nB!", CaptionField.Position.insert(sample, 2, 2))
+        assertNull(CaptionField.Album.insert(sample, 1, 1))
+        assertNull(CaptionField.Title.insert(sample, -1, 0))
+        assertNull(CaptionField.Title.insert(sample, 1, 99))
+        val full = "🎵".repeat(256)
+        assertNull(CaptionField.Count.insert(full, 0, 0))
+        assertNull(CaptionField.Artist.insert(full, 0, 6))
+        assertEquals("{artist}" + full.drop(8), CaptionField.Artist.insert(full, 0, 8))
+        val template = CaptionField.entries.joinToString(" / ") { it.token }
+        val tile = PlayerTile(PlayerField.Text, 0, 0, 30, 4, template = template)
+        assertEquals("One / Two / Three / 1:24 / 3:42 / 2:18 / 4 / 12+",
+            tile.caption("One", "Two", "Three", 3, 12, 84000, 222000, true))
+    }
+
+    @Test fun repeatedTextKeepsItsIdentityAndRendersAllShippingTimeTokens() {
+        val raw = """{"format":"droppedneedle-player-layout","version":3,"sections":[
+{"id":"player-text-12","title":"","preview":true,"grid":{"x":0,"y":0,"w":15,"h":4},"maxLines":0,"reserveLines":true,"template":"{title} {elapsed}/{duration} −{remaining} {unknown}"},
+{"id":"player-text","title":"","preview":true,"grid":{"x":15,"y":0,"w":15,"h":4}},
+{"id":"player-text-2","title":"","preview":true,"grid":{"x":0,"y":4,"w":15,"h":4},"template":"{position}/{count}"}]}"""
+        val grid = requireNotNull(PlayerGrid.decode(raw))
+        val top = requireNotNull(grid.item("player-text-12"))
+        assertEquals("{duration} 1:24/3:42 −2:18 {unknown}", top.caption("{duration}", "B", "C", 1, 4, 84000, 222000))
+        assertEquals("A 0:00/–:–– −–:–– {unknown}", top.caption("A", "B", "C", 1, 4))
+        assertEquals("A · B", grid.item("player-text")?.caption("A", "B", "C", 1, 4))
+        assertEquals(0, top.maxLines)
+        assertEquals(0, grid.item("player-text")?.maxLines)
+        assertNull(grid.putting(top.copy(maxLines = -1)))
+        assertNull(grid.putting(top.copy(maxLines = 9)))
+        assertEquals("player-text-3", grid.free(PlayerField.Text)?.id)
+        assertNull(grid.adding(top))
+        val swapped = requireNotNull(grid.placing(top.copy(x = 15)))
+        assertEquals(0, swapped.item("player-text")?.x)
+        assertEquals(15, swapped.item(top.id)?.x)
+        val gap = requireNotNull(swapped.removing("player-text-2"))
+        val next = requireNotNull(gap.suggestedItem(PlayerField.Text))
+        assertEquals("player-text-2", next.id)
+        val saved = requireNotNull(gap.adding(next.copy(template = "new")))
+        assertEquals("new", saved.item(next.id)?.template)
+        assertEquals(top.template, saved.item(top.id)?.template)
+        assertEquals(saved.tiles, PlayerGrid.decode(saved.encode())?.tiles)
+        assertEquals(saved.tiles, PlayerLayoutCode.read(requireNotNull(PlayerLayoutCode.encode(saved)))?.tiles)
+        assertEquals(saved.tiles, DeviceLayout.read(DeviceLayout.encode(saved, compact = true))?.tiles)
+        for (bad in listOf("player-text-2", "player-text-0", "player-text-1", "player-text-02", "player-text-", "player-text-２", "player-title-3")) {
+            assertNull(bad, PlayerGrid.decode(raw.replace(top.id, bad)))
+        }
+    }
+
+    @Test fun shippingPlayerOptionsSurviveGroupedControlsDraftsAndQR() {
+        val raw = """{"format":"droppedneedle-player-layout","version":3,"sections":[
+{"id":"player-artwork","title":"","preview":true,"grid":{"x":0,"y":0,"w":20,"h":20},"artworkStyle":"turntable","deckDesign":"listening-room","armDesign":"listening-room"},
+{"id":"player-track","title":"","preview":true,"grid":{"x":20,"y":0,"w":10,"h":20},"textOrientation":"vertical","maxLines":3,"reserveLines":true},
+{"id":"player-timeline","title":"","preview":true,"grid":{"x":0,"y":20,"w":30,"h":6},"controlColorMode":"custom","controlFaceColor":"#aBcD12","controlIndicatorColor":"#ffeedd"},
+{"id":"player-transport","title":"","preview":true,"grid":{"x":0,"y":26,"w":20,"h":8},"buttonHaptics":"firm"},
+{"id":"player-volume","title":"","preview":true,"grid":{"x":20,"y":26,"w":10,"h":8},"controlColorMode":"theme","rotary":true,"buttonHaptics":"off"}]}"""
+        val grid = requireNotNull(PlayerGrid.decode(raw))
+        val art = requireNotNull(grid.item(PlayerField.Artwork)).artwork
+        assertEquals("listening-room", art.deckDesign)
+        assertEquals("listening-room", art.armDesign)
+        val title = grid.displayTiles.single { it.field == PlayerField.Title }.appearance
+        assertEquals("vertical", title.textOrientation)
+        assertEquals(true, title.reserveLines)
+        assertEquals("firm", grid.displayTiles.single { it.field == PlayerField.Toggle }.appearance.buttonHaptics)
+        assertEquals("off", grid.item(PlayerField.Volume)?.appearance?.buttonHaptics)
+        val bar = requireNotNull(grid.item(PlayerField.Timeline))
+        assertEquals("#aBcD12", bar.appearance.controlFaceColor)
+        assertEquals("#ffeedd", bar.appearance.controlIndicatorColor)
+        assertEquals("custom", bar.appearance.controlColorMode)
+        assertEquals(grid.tiles, PlayerGrid.decode(grid.encode())?.tiles)
+        assertEquals(grid.tiles, PlayerLayoutCode.read(requireNotNull(PlayerLayoutCode.encode(grid)))?.tiles)
+        assertEquals(grid.tiles, DeviceLayout.read(DeviceLayout.encode(grid, compact = true))?.tiles)
+        assertNull(grid.putting(bar.copy(appearance = bar.appearance.copy(textOrientation = "vertical"))))
+        for (bad in listOf("vertical", "firm", "#aBcD12", "#ffeedd", "listening-room", "custom", "reserveLines", "buttonHaptics")) {
+            assertNull(bad, PlayerGrid.decode(raw.replace(bad, "invalid")))
+        }
+    }
+
     @Test fun fullWideLayoutCanMakeRoomAndUndoBothChangesTogether() {
         val base = PlayerGrid.starter(true)
         val tile = requireNotNull(base.suggestedItem(PlayerField.Clock))
@@ -144,15 +239,93 @@ class PlayerGridTest {
             val designs = MediaPreset.entries.map { preset ->
                 val grid = PlayerGrid.deck(wide, preset)
                 val art = grid.item(PlayerField.Artwork)!!.artwork
-                assertTrue(art.hasTransport)
-                assertTrue(grid.needsToggle)
+                assertTrue(art.behind == true)
+                assertFalse(grid.needsToggle)
+                assertEquals(wide, grid.item(PlayerField.QueuePanel) != null)
                 assertNotNull(grid.item(PlayerField.Lyrics)!!.keyStyle(art))
-                assertNotNull(grid.item(PlayerField.Title)!!.infoStyle)
+                assertEquals(art.style != "cassette", grid.item(PlayerField.Title)?.infoStyle != null)
+                assertEquals(art.style != "cassette", grid.item(PlayerField.Artist)?.infoStyle != null)
+                val custom = !wide && preset != MediaPreset.Cassette && preset != MediaPreset.Turntable
+                assertEquals(!custom, grid.item(PlayerField.Volume)!!.rotary)
+                assertEquals(22, grid.item(PlayerField.Shuffle)!!.iconSize)
+                assertEquals(22, grid.item(PlayerField.Repeat)!!.iconSize)
+                for (field in listOf(PlayerField.Previous, PlayerField.Toggle, PlayerField.Next)) {
+                    val key = grid.item(field)!!
+                    assertNotNull(key.buttonStyle)
+                    assertNotNull(key.buttonFinish)
+                    assertEquals(field == PlayerField.Toggle, key.playIcon)
+                    assertEquals(if (custom) "fill" else null, key.appearance.iconMode)
+                }
                 assertNull(grid.putting(grid.item(PlayerField.Repeat)!!.copy(infoStyle = InfoStyle.Label)))
                 assertEquals(grid.tiles, PlayerLayoutCode.read(PlayerLayoutCode.encode(grid)!!)!!.tiles)
                 art
             }
-            assertEquals(7, designs.distinct().size)
+            assertEquals(9, designs.distinct().size)
+        }
+    }
+
+    @Test fun shippingHardwarePresetsRetainGeometryLabelsAndControlFinishes() {
+        fun PlayerGrid.bounds(field: PlayerField) = item(field)!!.run { listOf(x, y, w, h) }
+        val accents = mapOf(MediaPreset.Cassette to "#247976", MediaPreset.Pocket to "#247976",
+            MediaPreset.Portable to "#c76722", MediaPreset.Recorder to "#a32d25",
+            MediaPreset.Studio to "#335b70", MediaPreset.Clear to "#9a4c35")
+        for (preset in MediaPreset.entries) {
+            val portrait = PlayerGrid.deck(false, preset)
+            val wide = PlayerGrid.deck(true, preset)
+            val key = portrait.item(PlayerField.Toggle)!!
+            assertEquals(accents[preset], key.appearance.buttonColor)
+            assertEquals(listOf(7, 32, 4, 4), wide.bounds(PlayerField.Toggle))
+            assertEquals(listOf(18, 1, 11, 38), wide.bounds(PlayerField.QueuePanel))
+            assertEquals(34, wide.item(PlayerField.Toggle)!!.iconSize)
+            assertEquals(42, key.iconSize)
+            assertNull(wide.item(PlayerField.Toggle)!!.appearance.buttonOrientation)
+            if (preset != MediaPreset.Turntable) {
+                assertEquals(listOf(0, 0, 30, 40), portrait.bounds(PlayerField.Artwork))
+                assertEquals(listOf(0, 0, 30, 40), wide.bounds(PlayerField.Artwork))
+                assertEquals(listOf(16, 7, 2, 5), wide.bounds(PlayerField.Volume))
+            }
+            when (preset) {
+                MediaPreset.Cassette -> {
+                    assertEquals(listOf(24, 1, 5, 5), portrait.bounds(PlayerField.Volume))
+                    assertNull(key.buttonLabel)
+                }
+                MediaPreset.Pocket, MediaPreset.Portable, MediaPreset.Recorder -> {
+                    assertEquals(listOf(23, 5, 6, 6), portrait.bounds(PlayerField.Toggle))
+                    assertEquals(DeckKeyStyle.Piano, key.buttonStyle)
+                    assertEquals(DeckKeyFinish.PianoBlack, key.buttonFinish)
+                    assertEquals("vertical", key.appearance.buttonOrientation)
+                    assertEquals("PLAY / PAUSE", key.buttonLabel)
+                    assertEquals("PREV", portrait.item(PlayerField.Previous)!!.buttonLabel)
+                    assertEquals("NEXT", portrait.item(PlayerField.Next)!!.buttonLabel)
+                }
+                MediaPreset.Disc -> {
+                    assertEquals(listOf(12, 23, 6, 5), portrait.bounds(PlayerField.Toggle))
+                    assertEquals(DeckKeyStyle.Recessed, key.buttonStyle)
+                    assertEquals("#fff2d9", key.appearance.buttonIconColor)
+                    assertEquals(TimelineOptions(SeekStyle.Lcd, true, true), portrait.item(PlayerField.Timeline)!!.timeline)
+                    assertEquals("end", portrait.item(PlayerField.Title)!!.appearance.vAlign)
+                }
+                MediaPreset.Clear, MediaPreset.Studio -> {
+                    assertEquals(listOf(11, 31, 8, 6), portrait.bounds(PlayerField.Toggle))
+                    assertEquals(DeckKeyStyle.Keycap, key.buttonStyle)
+                    assertEquals(InfoStyle.Display, portrait.item(PlayerField.Elapsed)!!.infoStyle)
+                    assertEquals(TimelineOptions(SeekStyle.Meter, false, false), portrait.item(PlayerField.Timeline)!!.timeline)
+                    assertEquals(TimelineOptions(SeekStyle.Meter), wide.item(PlayerField.Timeline)!!.timeline)
+                }
+                MediaPreset.Turntable -> {
+                    assertEquals(listOf(0, 0, 30, 22), portrait.bounds(PlayerField.Artwork))
+                    assertEquals(listOf(3, 1, 13, 21), wide.bounds(PlayerField.Artwork))
+                    assertEquals(listOf(12, 18, 4, 4), wide.bounds(PlayerField.Volume))
+                    assertEquals(DeckKeyStyle.GlassRound, key.buttonStyle)
+                    assertEquals("small", wide.item(PlayerField.Artist)!!.appearance.textSize)
+                }
+                MediaPreset.Halo -> {
+                    assertEquals(listOf(13, 35, 6, 5), portrait.bounds(PlayerField.Toggle))
+                    assertEquals(DeckKeyStyle.Glass, key.buttonStyle)
+                    assertEquals(TileAlign.End, portrait.item(PlayerField.Title)!!.align)
+                    assertEquals(0, wide.item(PlayerField.Timeline)!!.appearance.faderOpacity)
+                }
+            }
         }
     }
 
@@ -240,7 +413,7 @@ class PlayerGridTest {
             assertEquals(if (disc) Visualizer.PortableCD else Visualizer.Portable, tile.artwork.mode(tile.playerFinish))
             assertEquals(!disc, tile.artwork.vertical)
             assertNotNull(grid.item(if (wide) PlayerField.QueuePanel else PlayerField.Queue))
-            assertTrue(grid.needsToggle)
+            assertFalse(grid.needsToggle)
             assertEquals(grid.tiles, PlayerLayoutCode.read(PlayerLayoutCode.encode(grid)!!)!!.tiles)
         }
     }

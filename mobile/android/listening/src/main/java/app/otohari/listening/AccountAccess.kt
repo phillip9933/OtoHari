@@ -45,6 +45,12 @@ internal fun AccountAccess(
     close: () -> Unit,
 ) {
     val context = LocalContext.current
+    val handoff = LocalHandoff.current
+    var showPlayers by remember(session) { mutableStateOf(false) }
+    if (showPlayers && handoff != null) {
+        HandoffScreen(handoff, television) { showPlayers = false }
+        return
+    }
     val scope = rememberCoroutineScope()
     var services by remember { mutableStateOf(false) }
     var devices by remember { mutableStateOf(emptyList<LoginDevice>()) }
@@ -229,6 +235,9 @@ internal fun AccountAccess(
         key(services) {
             LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp),
                 contentPadding = PaddingValues(bottom = 30.dp)) {
+                if (!services && handoff != null) item {
+                    PlayerHandoffRow(handoff, television) { showPlayers = true }
+                }
                 if (!services) approval?.let { url ->
                     item {
                         AccountCard {

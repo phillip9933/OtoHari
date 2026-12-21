@@ -33,6 +33,10 @@ class PlaylistImportFile private constructor(val filename: String, private val f
                 "m3u", "m3u8" -> "m3u8"
                 else -> throw PlaylistFileError("Choose an M3U, M3U8 or CSV file.")
             }
+            return PlaylistImportFile(filename, format, readText(filename, MAX_BYTES, open))
+        }
+
+        internal fun readText(filename: String, limit: Int, open: () -> InputStream): String {
             if (filename.length > 1024 || filename.any { it.isISOControl() || it == '/' || it == '\\' })
                 throw PlaylistFileError("Choose a playlist with a valid filename.")
             val data = ByteArrayOutputStream()
@@ -40,11 +44,11 @@ class PlaylistImportFile private constructor(val filename: String, private val f
                 val buffer = ByteArray(8192)
                 while (true) {
                     // Metadata and available() are not reliable for Android document providers.
-                    val remaining = MAX_BYTES - data.size()
+                    val remaining = limit - data.size()
                     val count = stream.read(buffer, 0, minOf(buffer.size, remaining + 1))
                     if (count < 0) break
                     if (count == 0) throw IOException()
-                    if (count > remaining) throw PlaylistFileError("Choose a file up to 2 MiB.")
+                    if (count > remaining) throw PlaylistFileError("Choose a file up to ${limit / 1024} KiB.")
                     data.write(buffer, 0, count)
                 }
             }
@@ -54,7 +58,7 @@ class PlaylistImportFile private constructor(val filename: String, private val f
                 throw PlaylistFileError("Choose a UTF-8 playlist file.")
             }
             if (text.isBlank() || '\u0000' in text) throw PlaylistFileError("Choose a non-empty text playlist.")
-            return PlaylistImportFile(filename, format, text)
+            return text
         }
     }
 }

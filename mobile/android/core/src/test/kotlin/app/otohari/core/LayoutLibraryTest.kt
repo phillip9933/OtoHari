@@ -100,8 +100,10 @@ class LayoutLibraryTest {
     @Test fun everyTargetCanBrowseAndSaveAllPresetTypesOffline() {
         for (profile in LayoutTarget.entries) {
             val built = LayoutChoice.builtIns(profile)
-            assertEquals(14, built.map { it.id }.distinct().size)
-            assertEquals(listOf(5, 4, 2, 3), LayoutCategory.entries.map { k -> built.count { it.category == k } })
+            assertEquals(16, built.map { it.id }.distinct().size)
+            assertEquals(PlayerGrid.record(profile.wide, false).tiles, built.single { it.id == "preset:Record player" }.grid.tiles)
+            assertEquals(PlayerGrid.record(profile.wide, true).tiles, built.single { it.id == "preset:Halo turntable" }.grid.tiles)
+            assertEquals(listOf(5, 4, 4, 3), LayoutCategory.entries.map { k -> built.count { it.category == k } })
             var shelf = requireNotNull(LayoutShelf.read(null))
             for (item in built) {
                 val copy = requireNotNull(LayoutChoice.saved(item.name, profile, item.grid))
@@ -110,7 +112,7 @@ class LayoutLibraryTest {
                 assertEquals(item.grid.tiles, shelf.copies.single { it.id == copy.id }.grid.tiles)
                 assertNull(shelf.adding(copy))
             }
-            assertEquals(14, shelf.copies.size)
+            assertEquals(16, shelf.copies.size)
         }
     }
 

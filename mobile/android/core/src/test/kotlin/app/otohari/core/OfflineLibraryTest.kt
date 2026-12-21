@@ -8,9 +8,41 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 class OfflineLibraryTest {
+    @Test fun retryOnlyLastAttemptedFailuresStillInTheManualQueue() {
+        val paused = song.copy(id = "paused")
+        val failures = ManualDownloadFailures()
+        val pending = listOf(paused, song)
+        assertTrue(failures.remaining(pending).isEmpty())
+        failures.record(song)
+        assertEquals(listOf(song), failures.remaining(pending + song))
+        assertTrue(failures.remaining(listOf(paused)).isEmpty())
+        assertTrue(failures.remaining(pending).isEmpty())
+        failures.record(song)
+        failures.begin()
+        assertTrue(failures.remaining(pending).isEmpty())
+    }
+
     @get:Rule val temp = TemporaryFolder()
     private val song = Track("id:2", "A / B", "Band", "Album", "album")
     private val bytes = "fLaC".toByteArray() + ByteArray(262144)
+
+    @Test fun selectedCopiesAreScopedToTheConfirmedFilesAndKeepOnlyTemporaryCopies() {
+        val manual = SavedTrack(song, temp.newFile(), 100)
+        val automatic = SavedTrack(song.copy(id = "auto"), temp.newFile(), 100, automatic = true)
+        val cache = SavedTrack(song.copy(id = "cache"), temp.newFile(), 100, cached = true)
+        val inventory = listOf(manual, automatic, cache).associateBy { it.track.id }
+        assertNull(SavedCopyBatch.select(emptyList(), inventory))
+        assertNull(SavedCopyBatch.select(listOf(song, song.copy(id = "missing")), inventory))
+        assertFalse(SavedCopyBatch.select(listOf(song), inventory)!!.canKeep)
+        assertTrue(SavedCopyBatch.select(listOf(cache.track), inventory)!!.canKeep)
+        val batch = SavedCopyBatch.select(listOf(automatic.track, song, automatic.track), inventory)!!
+        assertTrue(batch.canKeep)
+        assertEquals(listOf(automatic, manual), batch.files)
+        assertTrue(batch.current(inventory - "cache"))
+        assertFalse(batch.current(inventory - "auto"))
+        assertFalse(batch.current(inventory + ("auto" to automatic.copy(automatic = false))))
+        assertFalse(batch.current(inventory + (song.id to manual.copy(file = temp.newFile()))))
+    }
 
     @Test fun playOrderRequiresCompletePagesAndMatchesUniqueIDs() = runBlocking {
         val row = """{"id":"id:2","album_id":"album","title":"Song","artist_name":"Band","album_title":"A"}"""

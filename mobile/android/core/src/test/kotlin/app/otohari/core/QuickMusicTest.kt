@@ -35,6 +35,16 @@ class QuickMusicTest {
         assertSame(first, songPage.visibleRows(emptyList()))
     }
 
+    @Test fun discoverUsesTheSameLocalizedShelfNamesAsHome() {
+        val named = DiscoverLayout().renamed(DiscoverBlock.TopPicks, "Picks for me")
+        for (block in DiscoverBlock.entries) {
+            assertNotEquals(block.key, block.label(AppLanguage.en), block.label(AppLanguage.ja))
+            val shelf = block.preview ?: block.recommendation ?: continue
+            for (language in AppLanguage.entries) assertEquals(block.key, shelf.label(language), block.label(language))
+        }
+        assertEquals("Picks for me", named.label(DiscoverBlock.TopPicks, AppLanguage.ja))
+    }
+
     @Test fun unconfiguredPhonePromotesTopPicksWithoutEditingTheBoard() {
         val guide = DiscoverGuide("Picks", emptyList(), block = DiscoverBlock.TopPicks)
         val plain = DiscoverLayout()
@@ -359,6 +369,88 @@ class QuickMusicTest {
         assertEquals(listOf("/dn/api/v3/library/genres", "/dn/api/v3/library/genres"), calls.map { it.url.encodedPath })
     }
 
+    @Test fun homeLinksSurviveEmptyFailedAndPendingPreviewsWithoutInventingContent() = runBlocking {
+        val sections = listOf(HomeShelf.Genres, HomeShelf.Top, HomeShelf.Played, HomeShelf.ByEar)
+        val links = sections - HomeShelf.Top
+        val api = client("""{"sections":[]}""", """{"pages":{"home":[]}}""", "invalid", """{"sections":[],"refreshing":true}""")
+        assertEquals(links, HomePicks().sections(sections))
+        val empty = api.homeBoard(sections)
+        assertEquals(links, empty.sections(sections))
+        assertTrue(empty.emptyPreview(HomeShelf.Genres))
+        assertTrue(empty.emptyPreview(HomeShelf.Played))
+        assertFalse(empty.emptyPreview(HomeShelf.ByEar))
+        val failed = api.homeBoard(sections)
+        assertEquals(links, failed.sections(sections))
+        assertTrue(HomeShelf.Genres in failed.unavailable)
+        assertFalse(failed.emptyPreview(HomeShelf.Genres))
+        val pending = api.homeBoard(sections)
+        assertEquals(links, pending.sections(sections))
+        assertFalse(pending.emptyPreview(HomeShelf.Genres))
+        assertFalse(pending.emptyPreview(HomeShelf.Played))
+        assertEquals(4, calls.size)
+    }
+
+    @Test fun historyHeadingsKeepRepeatedPlaysAndResolveAlbumsOnlyOnDemand() = runBlocking {
+        val doc = """{"sections":[{"key":"recently_played","content":{"shape":"shelf","shelf":{"type":"tracks","source":"local","items":[{"kind":"track","title":"Rivers","artist_name":"Unit","album_name":"Signals","local_album_id":"record01"},{"kind":"track","title":"Rivers","artist_name":"Unit","album_name":"Signals","local_album_id":"record01"},{"kind":"track","title":"You and I","album_name":"Night","release_group_mbid":"514914c2-19cb-4909-930b-c271b6d672af"}]}}}]}"""
+        val api = client(doc, doc, doc)
+        val shelves = listOf(HomeShelf.Listens, HomeShelf.Played, HomeShelf.Week)
+        val board = api.homeBoard(shelves, headings = shelves.toSet())
+        assertEquals(shelves, board.visible)
+        assertTrue(calls.isEmpty())
+        val layout = HomeLayout.restore(shelves = shelves)
+        for (shelf in listOf(HomeShelf.Listens, HomeShelf.Played)) {
+            assertNull(shelf.headingSource(ArtistScope.Albums, preview = true))
+            val source = requireNotNull(shelf.headingSource(ArtistScope.Albums, preview = false))
+            assertTrue(source.returnHome && source.usesPlayHistory && !source.isHome)
+            val data = requireNotNull(source.load(api, layout).recentPlays)
+            if (shelf == HomeShelf.Listens) {
+                assertEquals(listOf("Rivers", "Rivers", "You and I"), data.listens.map { it.title })
+                assertTrue(data.albumNeighbors().isEmpty())
+            } else {
+                assertEquals(listOf("Signals", "Night"), data.listens.map { it.title })
+                assertEquals(listOf("record01"), data.albumNeighbors().map { it.id })
+            }
+        }
+        val mixed = api.homeBoard(shelves, headings = setOf(HomeShelf.Listens, HomeShelf.Week))
+        assertNull(mixed.history)
+        assertEquals(2, mixed.albumHistory?.count)
+        assertEquals(shelves, mixed.visible)
+        assertEquals(List(3) { "/dn/api/v3/home" }, calls.map { it.url.encodedPath })
+    }
+
+    @Test fun songHeadingsOpenTheRightLibraryQueryOnlyOnDemand() = runBlocking {
+        val shelves = listOf(HomeShelf.Tracks, HomeShelf.Favorites, HomeShelf.Rated)
+        val layout = HomeLayout.restore(shelves = shelves)
+        val first = """{"items":[${data("first")}],"next":"more"}"""
+        val second = """{"items":[${data("second")}]}"""
+        val account = client(first, second, first, second, first, second)
+        val board = account.homeBoard(shelves, headings = shelves.toSet())
+        assertEquals(shelves, board.visible)
+        assertTrue(board.picks.isEmpty() && board.unavailable.isEmpty() && calls.isEmpty())
+        val roots = QuickMusic.shortcuts(layout, displays = shelves.associate { it.key to ShelfDisplay(false, preview = false) })
+        for ((i, shelf) in shelves.withIndex()) {
+            assertNull(shelf.librarySource(preview = true))
+            assertTrue(requireNotNull(shelf.librarySource()).returnHome)
+            val rows = roots[i].folder!!.load(account, layout)
+            assertEquals("first", rows.first().selection!!.song.id)
+            val more = rows.last().folder!!.load(account, layout)
+            assertTrue(more.any { it.selection?.song?.id == "second" })
+            assertEquals("more", calls.last().url.queryParameter("after"))
+            for (call in calls.takeLast(2)) {
+                val url = call.url
+                assertEquals("/dn/api/v3/library/tracks", url.encodedPath)
+                assertEquals(if (i == 1) "true" else null, url.queryParameter("favorites"))
+                if (i == 0) assertEquals("title", url.queryParameter("sort"))
+                if (i == 2) {
+                    assertEquals("4", url.queryParameter("rating"))
+                    assertEquals("at_least", url.queryParameter("rating_mode"))
+                    assertEquals("date_added", url.queryParameter("sort"))
+                    assertEquals("desc", url.queryParameter("order"))
+                }
+            }
+        }
+    }
+
     @Test fun headingOnlyHomeListsUseLibraryPagingWithoutPrefetchingPreviews() = runBlocking {
         val session = client("""{"items":[{"id":"album","title":"Record","artist_name":"Band"}],"next":"more"}""",
             """{"items":[]}""", """{"items":[]}""")
@@ -681,18 +773,20 @@ class QuickMusicTest {
         val hit = """{"id":"a","title":"River 01","artist_name":"Studio Lab","album_id":"album","album_title":"Night Drive"}"""
         val first = """{"items":[$hit],"next":"more"}"""
         val other = hit.replace("\"a\"", "\"b\"")
-        val api = client("""{"sections":[]}""", doc, first, """{"items":[$other]}""", first,
+        val api = client("""{"sections":[]}""", """{"pages":{"home":[]}}""", doc, first, """{"items":[$other]}""", first,
             """{"items":[${other.replace("Studio Lab","Other")}]}""",
             """{"items":[${hit.replace("Night Drive","Remixes")},${other.replace("River 01","River 02")}]}""")
-        assertEquals("No recent plays to show.", api.librarySection(LibraryBlock.Played).note)
+        val empty = requireNotNull(api.librarySection(LibraryBlock.Played).note)
+        assertEquals(InterfaceLabel.HistoryNoRecent, empty)
+        assertEquals("最近再生した曲はありません。", AppLanguage.ja[empty])
         val row = QuickMusic.shortcuts(home).first().folder!!.load(api, home).single()
         assertEquals("River 01", row.title)
-        assertEquals(2, calls.size)
+        assertEquals(3, calls.size)
         val replay = requireNotNull(row.folder)
         assertTrue(replay.load(api, home).isEmpty())
         assertEquals("a", replay.load(api, home).single().selection!!.song.id)
         assertTrue(replay.load(api, home).isEmpty())
-        assertEquals(7, calls.size)
+        assertEquals(8, calls.size)
     }
 
     @Test fun historyResolvesOnDemandAndNeverChoosesAnAmbiguousFile() = runBlocking {

@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.sp
 import app.otohari.core.*
 import app.otohari.playback.LibraryPlayer
 import app.otohari.playback.StationPhase
+import app.otohari.playback.StationStatus
 import kotlinx.coroutines.CancellationException
 
 @Composable
@@ -93,8 +94,9 @@ internal fun SoundMixPicker(session: DroppedNeedle.Session, library: LibraryPlay
                 library.startStation(Station(selected, track), listOf(track) + results, index)
                 done(true)
             }
-            fun addNext() {
-                val fresh = unqueuedMixTracks(listOf(track) + results, library.queue)
+            fun addNext(limit: Int? = null) {
+                val fresh = if (limit == null) unqueuedMixTracks(listOf(track) + results, library.queue)
+                    else unqueuedMixTracks(results, library.queue, limit)
                 notice = when {
                     origin == null || origin != library.manualQueueID -> language[InterfaceLabel.QueueUnavailable]
                     fresh.isEmpty() -> "These songs are already in the queue."
@@ -102,23 +104,35 @@ internal fun SoundMixPicker(session: DroppedNeedle.Session, library: LibraryPlay
                     else -> language[InterfaceLabel.QueueUnavailable]
                 }
             }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (phoneMenu) {
                     PrimaryButton(onClick = { start(0) }, modifier = Modifier.heightIn(min = 48.dp),
                         shape = MaterialTheme.shapes.medium, contentPadding = PaddingValues(horizontal = 14.dp)) {
                         Icon(painterResource(R.drawable.oh_play), null, Modifier.size(18.dp))
                         Text("Start radio queue", Modifier.padding(start = 8.dp))
                     }
-                    if (offerAdd) FilledTonalButton(onClick = ::addNext,
-                        modifier = Modifier.heightIn(min = 48.dp), shape = MaterialTheme.shapes.medium,
-                        colors = ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = lettering),
-                        contentPadding = PaddingValues(horizontal = 14.dp)) {
-                        Icon(painterResource(R.drawable.oh_list_plus), null, Modifier.size(18.dp))
-                        Text("Add next", Modifier.padding(start = 8.dp))
+                    if (offerAdd) {
+                        FilledTonalButton(onClick = { addNext() },
+                            modifier = Modifier.heightIn(min = 48.dp), shape = MaterialTheme.shapes.medium,
+                            colors = ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = lettering),
+                            contentPadding = PaddingValues(horizontal = 14.dp)) {
+                            Icon(painterResource(R.drawable.oh_list_plus), null, Modifier.size(18.dp))
+                            Text("Add next", Modifier.padding(start = 8.dp))
+                        }
+                        if (results.size > 3) FilledTonalButton(onClick = { addNext(3) },
+                            modifier = Modifier.heightIn(min = 48.dp), shape = MaterialTheme.shapes.medium,
+                            colors = ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = lettering),
+                            contentPadding = PaddingValues(horizontal = 14.dp)) {
+                            Icon(painterResource(R.drawable.oh_list_start), null, Modifier.size(18.dp))
+                            Text("Add 3 next", Modifier.padding(start = 8.dp))
+                        }
                     }
                 } else {
                     Key("Start radio queue") { start(0) }
-                    if (offerAdd) Key("Add next", click = ::addNext)
+                    if (offerAdd) {
+                        Key("Add next") { addNext() }
+                        if (results.size > 3) Key("Add 3 next") { addNext(3) }
+                    }
                 }
             }
             notice?.let { Text(it, color = muted) }
@@ -137,9 +151,12 @@ internal fun SoundMixPicker(session: DroppedNeedle.Session, library: LibraryPlay
 private val SoundPattern.glyph get() = when (this) {
     SoundPattern.Close -> R.drawable.oh_audio_lines
     SoundPattern.Trail -> R.drawable.oh_compass
+    SoundPattern.Drift -> R.drawable.oh_radio
     SoundPattern.Artists -> R.drawable.oh_users_round
+    SoundPattern.Twofer -> R.drawable.oh_repeat
     SoundPattern.Albums -> R.drawable.oh_disc_3
     SoundPattern.Detour -> R.drawable.oh_shuffle
+    SoundPattern.DeepCuts -> R.drawable.oh_search
     SoundPattern.Contrast -> R.drawable.oh_blend
 }
 
@@ -176,7 +193,12 @@ internal fun StationControls(library: LibraryPlayer, byEarSong: Track? = null) {
     val status = value ?: return
     if (byEarSong != null && !status.station.isSoundRadio) return
     val label = if (byEarSong == null) status.station.label
-        else language[InterfaceLabel.OnStation] + " · " + byEarSong.title + " · " + byEarSong.artist
+        else listOf(language[InterfaceLabel.OnStation], byEarSong.title, byEarSong.artist)
+            .filter(String::isNotBlank).joinToString(" · ")
+    if (!LocalTelevision.current) {
+        PhoneStationControls(library, status, label, byEarSong != null)
+        return
+    }
     Text(when (status.phase) {
         StationPhase.Loading -> language[InterfaceLabel.LoadingSongs] + " · "
         StationPhase.Exhausted -> language[InterfaceLabel.NoMoreMatches] + " · "
@@ -196,5 +218,68 @@ internal fun StationControls(library: LibraryPlayer, byEarSong: Track? = null) {
             }
         }
         if (status.phase == StationPhase.Failed || status.phase == StationPhase.Exhausted) item { Key(language[InterfaceLabel.TryAgain]) { library.steer() } }
+    }
+}
+
+@Composable
+private fun PhoneStationControls(library: LibraryPlayer, status: StationStatus, label: String, byEar: Boolean) {
+    val language = LocalLanguage.current.active
+    val mix = status.station.pattern != null
+    val end = language[when {
+        byEar -> InterfaceLabel.StopRadio
+        mix -> InterfaceLabel.EndMix
+        else -> InterfaceLabel.EndStation
+    }]
+    fun finish() {
+        library.finishStation()
+        if (byEar) library.player.pause()
+    }
+    val phase = when (status.phase) {
+        StationPhase.Loading -> InterfaceLabel.LoadingSongs
+        StationPhase.Exhausted -> InterfaceLabel.NoMoreMatches
+        StationPhase.Failed -> InterfaceLabel.LoadSongsFailed
+        StationPhase.Ready -> null
+    }
+    Row(Modifier.fillMaxWidth().phonePanel(panel, MaterialTheme.shapes.medium)
+        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Icon(painterResource(if (mix) R.drawable.oh_blend else R.drawable.oh_radio), null,
+            Modifier.size(20.dp), tint = lime)
+        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+            Text(label, color = lettering, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (phase != null) Text(language[phase], color = muted, style = MaterialTheme.typography.bodySmall)
+        }
+        if (status.phase == StationPhase.Failed || status.phase == StationPhase.Exhausted) {
+            IconButton({ library.steer() }) {
+                Icon(painterResource(R.drawable.oh_refresh_cw), language[InterfaceLabel.TryAgain], tint = lime)
+            }
+        }
+        if (mix) IconButton(::finish) {
+            Icon(painterResource(R.drawable.oh_x), end, tint = lettering)
+        } else Box {
+            // Dismiss the menu on track changes and reject delayed taps from the previous song.
+            val occurrence by library.occurrence.collectAsState()
+            var open by remember(library, occurrence, label) { mutableStateOf(false) }
+            val openedFor = occurrence
+            fun choose(action: () -> Unit) {
+                open = false
+                if (library.occurrence.value == openedFor) action()
+            }
+            IconButton({ open = true }) {
+                Icon(painterResource(R.drawable.oh_ellipsis_vertical), language[InterfaceLabel.More] + " · " + label, tint = lettering)
+            }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                DropdownMenuItem(text = { Text(language[InterfaceLabel.MoreLikeThis]) },
+                    leadingIcon = { Icon(painterResource(R.drawable.oh_thumbs_up), null) },
+                    onClick = { choose { library.steer(StationVote.More) } })
+                DropdownMenuItem(text = { Text(language[InterfaceLabel.NotThis]) },
+                    leadingIcon = { Icon(painterResource(R.drawable.oh_thumbs_down), null) },
+                    onClick = { choose { library.steer(StationVote.Less) } })
+                HorizontalDivider()
+                DropdownMenuItem(text = { Text(end) }, leadingIcon = { Icon(painterResource(R.drawable.oh_x), null) },
+                    onClick = { choose(::finish) })
+            }
+        }
     }
 }

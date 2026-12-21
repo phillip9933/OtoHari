@@ -30,7 +30,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
 import app.otohari.core.*
-import app.otohari.home.PinButton
 import app.otohari.home.HomeEditor
 import app.otohari.home.DiscoverEditor
 import app.otohari.home.LibraryEditor
@@ -52,8 +51,9 @@ private class ShuffleRequest(val source: BrowseSource, val shelf: HomeShelf?, va
 
 private data class ReturnPage(
     val source: BrowseSource, val page: BrowsePage, val scroll: LazyListState,
-    val shelf: String?, val key: String, val guide: DiscoverGuide?, val releasePages: List<String> = emptyList(),
-    val run: DetailSequence? = null, val anchor: ShelfPosition? = null, val reload: Boolean = false, val fromSmart: Boolean = false
+    val shelf: String?, val key: String, val guide: DiscoverGuide?, val releasePages: List<GuideCursor> = emptyList(),
+    val run: DetailSequence? = null, val anchor: ShelfPosition? = null, val reload: Boolean = false, val fromSmart: Boolean = false,
+    val byEar: ByEarVisit? = null
 )
 
 // Park the parent sequence for Back and swipes. A scrolled list also needs its
@@ -68,17 +68,24 @@ private data class ScrolledList(val page: BrowsePage, val scroll: LazyListState)
 internal fun ColumnScope.Library(account: DroppedNeedle.Session, library: LibraryPlayer, television: Boolean, foreground: Boolean,
                                  onSurface: (ArtworkSurface) -> Unit, playlists: PlaylistLaunch, openPlayer: Boolean,
                                  playerOpened: () -> Unit, onSignOut: () -> Unit, fromMedia: Boolean = false) {
-    val home = rememberHome(account)
+    val home = rememberHome(account, phone = !television)
     val context = LocalContext.current
     val portraits = remember(home.storageKey, context) { home.storageKey?.let { Portraits(context, it) } }
     val offline by library.preferences.offlineOnly.collectAsState()
     // Reset online browse data when switching modes, but keep the listener in
     // the same settings page. Closing settings still resets the next visit.
     val settingsOpen = remember(account) { mutableStateOf(false) }
-    val settingsTopic = remember(account, settingsOpen.value) { mutableStateOf<SettingsTopic?>(null) }
+    // Signal path chooses the topic while opening Settings. Reset it only on exit.
+    val settingsTopic = remember(account) { mutableStateOf<SettingsTopic?>(null) }
+    val settingsTab = remember(account, settingsOpen.value) { mutableStateOf(SettingsTab.Audio) }
+    val handoff = rememberHandoff(home.storageKey, account, library, foreground && !offline, television)
     CompositionLocalProvider(LocalPortraits provides portraits, LocalLanguage provides rememberLanguage(),
+        LocalHandoff provides handoff,
+        LocalCatalogHome provides home,
+        LocalOpenSetting provides { topic -> settingsTopic.value = topic; settingsOpen.value = true },
         LocalLayoutIcons provides remember { LayoutIcons(R.drawable.oh_symbol, R.drawable.oh_arrow_left,
-            R.drawable.oh_sliders_horizontal, R.drawable.oh_plus, R.drawable.oh_chevron_down) }) {
+            R.drawable.oh_sliders_horizontal, R.drawable.oh_plus, R.drawable.oh_chevron_down, R.drawable.oh_x,
+            R.drawable.oh_grip_vertical, R.drawable.oh_ellipsis_vertical) }) {
         PhoneInterface(account, library, television) {
             key(offline) {
                 // The output sheet must also open over a detail or editor that defers player navigation.
@@ -92,7 +99,7 @@ internal fun ColumnScope.Library(account: DroppedNeedle.Session, library: Librar
                     }
                 }
                 LibraryContent(account, library, television, foreground, onSurface, playlists, openPlayer && !openOutput,
-                    playerOpened, onSignOut, home, settingsOpen, settingsTopic)
+                    playerOpened, onSignOut, home, settingsOpen, settingsTopic, settingsTab)
                 if (showOutput) SpeakerDialog(library) { showOutput = false }
             }
         }
@@ -103,7 +110,8 @@ internal fun ColumnScope.Library(account: DroppedNeedle.Session, library: Librar
 private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: LibraryPlayer, television: Boolean, foreground: Boolean,
                                        onSurface: (ArtworkSurface) -> Unit, playlists: PlaylistLaunch, openPlayer: Boolean,
                                        playerOpened: () -> Unit, onSignOut: () -> Unit, home: app.otohari.home.HomeModel,
-                                       settingsOpen: MutableState<Boolean>, settingsTopic: MutableState<SettingsTopic?>) {
+                                       settingsOpen: MutableState<Boolean>, settingsTopic: MutableState<SettingsTopic?>,
+                                       settingsTab: MutableState<SettingsTab>) {
     val context = LocalContext.current
     val signOut = {
         if (!television) home.storageKey?.let { PlaylistLaunch.remove(context, it) }
@@ -146,14 +154,19 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
             }
         }
     }
-    var releasePages by remember(account) { mutableStateOf(emptyList<String>()) }
+    var releasePages by remember(account) { mutableStateOf(emptyList<GuideCursor>()) }
     var guide by remember(account) { mutableStateOf<DiscoverGuide?>(null) }
+    var allDiscoverLinks by remember(account) { mutableStateOf(false) }
     var genreSearch by remember(account) { mutableStateOf(false) }
     var playlistDiscovery by remember(account) { mutableStateOf(false) }
+    var playlistChoices by remember(account) { mutableStateOf<List<PlaylistSeed>?>(null) }
     var lastSeed by remember(account) { mutableStateOf<String?>(null) }
     var exploring by remember(account) { mutableStateOf(false) }
     var chartPeriod by remember(account) { mutableStateOf(ChartPeriod.Month) }
     var chartStart by remember(account) { mutableStateOf(ExploreSection.Popular) }
+    val guideVisit = remember(account, guide, exploring) {
+        if (guide != null || exploring) ExploreVisit(chartStart, chartPeriod) else null
+    }
     var selectedPick by remember(account) { mutableStateOf<WeeklyAlbum?>(null) }
     var initialArtist by remember(account) { mutableStateOf<CatalogArtist?>(null) }
     var pendingSong by remember(account) { mutableStateOf<String?>(null) }
@@ -163,12 +176,14 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
     val showRequests = serverRequestsAllowed
     var requests by remember(account) { mutableStateOf(false) }
     var smartTarget by remember(account) { mutableStateOf<Pin?>(null) }
+    var newPlaylist by remember(account) { mutableStateOf(false) }
+    var playlistFilter by remember(account) { mutableStateOf<String?>(null) }
     var smart by remember(account) { mutableStateOf(false) }
     var managingSections by remember(account) { mutableStateOf(false) }
     var sectionDraft by remember(account) { mutableStateOf<FilteredSection?>(null) }
     var smartInitial by remember(account) { mutableStateOf<SmartRules?>(null) }
-    var builder by remember(account) { mutableStateOf(false) }
-    var byEar by remember(account) { mutableStateOf(false) }
+    var builder by remember(account) { mutableStateOf<MixSource?>(null) }
+    var byEar by remember(account) { mutableStateOf<ByEarVisit?>(null) }
     var choices by remember(account) { mutableStateOf<String?>(null) }
     var groupFirst by remember(account) { mutableStateOf<String?>(null) }
     var taste by remember(account) { mutableStateOf(false) }
@@ -184,6 +199,10 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
     var weekly by remember(account) { mutableStateOf<WeeklyTab?>(null) }
     var historyOpen by remember(account) { mutableStateOf(false) }
     var settings by settingsOpen
+    fun closeSettings() {
+        settingsTopic.value = null
+        settings = false
+    }
     var gridTarget by remember(account) { mutableStateOf<LayoutTarget?>(null) }
     val overrideTarget by library.preferences.layoutOverride.collectAsState()
     val activeLayout = overrideTarget ?: windowTarget(television)
@@ -317,6 +336,9 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
            neighbors: List<Pin> = emptyList(), columns: Int = 0, returnKey: String? = null, fromSmart: Boolean = false,
            fromDock: Boolean = false) {
         fileSearch = null
+        catalog = false
+        initialArtist = null
+        lookup = null
         requests = false
         recap = null
         val localBrowse = account.offlineOnly || (!television && savedHome == true)
@@ -368,8 +390,10 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
             val run = DetailSequence.start(item, neighbors, source, page.picks, page.next)
             val anchor = if (shelf != null && columns > 0 && run != null)
                 ShelfPosition.capture(scroll, shelf, columns, run.sourceIndex) else null
-            history.add(ReturnPage(source, page, scroll, shelf, returnKey ?: item.key, guide, releasePages, run, anchor, reload = !ready || failed && page.next == null, fromSmart = fromSmart))
+            history.add(ReturnPage(source, page, scroll, shelf, returnKey ?: item.key, guide, releasePages, run, anchor, reload = !ready || failed && page.next == null, fromSmart = fromSmart, byEar = byEar))
         } else if (!replaceCopy) history.clear()
+        byEar = null
+        exploring = false
         guide = null
         releasePages = emptyList()
         restored = null
@@ -483,6 +507,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
         source = parent.source
         page = parent.page
         guide = parent.guide
+        byEar = parent.byEar?.also { if (television) it.restoreFocus = ByEarVisit.Control.Browse }
         releasePages = parent.releasePages
         scroll = parent.run?.let { parent.anchor?.returning(parent.scroll, it.sourceIndex) } ?: parent.scroll
         if (parent.source.destination == Destination.Library && parent.source.detail == null && parent.run != null)
@@ -509,27 +534,58 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
     // Only an explicit refresh of the current board can reuse its rows. Navigation,
     // account changes and history removal start a different load.
     var boardRefresh by remember(account, retry) { mutableIntStateOf(0) }
-    if (!television) {
-        val follow by library.preferences.followsTheme.collectAsState()
-        val offlineMode by library.preferences.offlineOnly.collectAsState()
+    // Board pagination resets on navigation. A theme refresh belongs to the listener.
+    var themeRefresh by remember(account) { mutableIntStateOf(0) }
+    val follow by library.preferences.followsTheme.collectAsState()
+    val offlineMode by library.preferences.offlineOnly.collectAsState()
+    if (foreground && follow && !offlineMode && !account.offlineOnly) {
         val dark = androidx.compose.foundation.isSystemInDarkTheme()
-        LaunchedEffect(account, foreground, follow, offlineMode, boardRefresh, dark) {
-            if (!foreground || !follow || offlineMode || account.offlineOnly) return@LaunchedEffect
+        val offlineRoute = rememberConnection() == DeviceReport.Connection.Offline
+        LaunchedEffect(account, offlineRoute, themeRefresh, dark) {
+            if (offlineRoute) return@LaunchedEffect
             try {
-                val theme = account.profileTheme(dark) ?: return@LaunchedEffect
+                val theme = account.followedTheme(dark)
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 library.preferences.applyAccountTheme(theme)
             } catch (e: CancellationException) { throw e }
-            catch (_: SessionExpired) { signOut() }
+            catch (_: SessionExpired) { kotlinx.coroutines.currentCoroutineContext().ensureActive(); signOut() }
             catch (_: Exception) { /* Keep the last usable theme through outages. */ }
         }
     }
     var refreshing by remember(account, retry) { mutableStateOf(false) }
-    var refreshNotice by remember(account, retry) { mutableStateOf<String?>(null) }
+    var refreshNotice by remember(account, retry) { mutableStateOf<InterfaceLabel?>(null) }
+    var access by remember(account) { mutableStateOf(account.libraryAccess) }
+    var membershipRevision by remember(account) { mutableIntStateOf(0) }
+    fun libraryChanged() {
+        visits.clear()
+        for (i in history.indices) history[i] = history[i].copy(reload = true)
+        if (source.albumView !in access?.views().orEmpty()) source = source.copy(albumView = AlbumView.Mine)
+        restored = null
+        membershipRevision++
+        if (!account.offlineOnly && source.destination != Destination.Downloads && !editing) retry++
+    }
+    LaunchedEffect(account, foreground, account.offlineOnly) {
+        if (!foreground || account.offlineOnly) return@LaunchedEffect
+        suspend fun reconcile(refresh: Boolean) {
+            try {
+                val latest = account.refreshAccess()
+                val different = access != latest
+                access = latest
+                if (refresh || different) libraryChanged()
+            } catch (e: CancellationException) { throw e }
+              catch (_: SessionExpired) { signOut() }
+              catch (_: Exception) { /* Retain the last online account while reconnecting. */ }
+        }
+        reconcile(membershipRevision > 0)
+        while (access != null && !account.offlineOnly) {
+            account.libraryEvents().collect { reconcile(true) }
+            kotlinx.coroutines.delay(60_000)
+            reconcile(false)
+        }
+    }
     val recorded by library.historyRevision.collectAsState()
     var smartRead by remember(account, retry) { mutableLongStateOf(recorded) }
     var rebuildAccepted by remember(account, retry) { mutableStateOf(false) }
-    var radioExclude by remember(account, source.detail?.key) { mutableStateOf<List<String>>(emptyList()) }
     LaunchedEffect(account, retry, boardRefresh) {
         if (restoredRevision == retry && boardRefresh == 0) return@LaunchedEffect
         val manual = boardRefresh > 0
@@ -584,6 +640,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
             val atStart = library.historyRevision.value
             val loaded = (if (!manual) albumTurn.load(selected.detail, retry) else null)
                 ?: selected.load(account, home.layout, includeDeck = DiscoverBlock.Deck in home.discover.sections,
+                includeLounge = DiscoverBlock.Lounge in home.discover.sections,
                 includeSmartPlaylists = true,
                 smartPreview = if (!manual && !television && selected.isSmartPlaylist) { count, sample ->
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
@@ -591,14 +648,14 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                         if (source == selected) smartPreview = count to sample
                     }
                 } else null,
-                radioExclude = if (selected.detail?.kind == Kind.Radio) radioExclude else emptyList())
-            if (selected.detail?.kind == Kind.Radio) radioExclude = emptyList()
+                radioExclude = if (manual && selected.detail?.kind == Kind.Radio)
+                    page.page?.tracks.orEmpty().map { it.id } else emptyList())
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             if (selected.isSmartPlaylist) smartRead = atStart
             // A rebuild can acknowledge the request before any replacement rows exist.
             page = if (keepRows && loaded.progress?.refreshing == true) page.copy(progress = loaded.progress) else loaded
             if (rebuildAccepted) {
-                if (loaded.progress?.refreshing != true) refreshNotice = "Refresh requested. New recommendations may take a moment."
+                if (loaded.progress?.refreshing != true) refreshNotice = InterfaceLabel.DiscoverRequested
                 rebuildAccepted = false
             }
             val currentMix = loaded.page?.dailyMix
@@ -615,7 +672,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
           catch (_: Exception) {
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             if (keepRows) {
-                refreshNotice = "Couldn’t refresh. Showing previous results."
+                refreshNotice = InterfaceLabel.HomeRefreshPrevious
                 if (source.account?.usesClock == true && page.next != null) failed = true
             } else failed = true
         }
@@ -640,8 +697,14 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
             loadingMore = false
         }
     }
-    val pinsActive = source.isHome && !downloadedHome && !account.offlineOnly && foreground &&
-        !settings && !editing && !expanded && !historyOpen && !requests
+    // Home stays mounted under discovery pages. Cancel a pending pin when its
+    // controls disappear, including a response racing the next composition.
+    fun boardVisible() = !downloadedHome && !account.offlineOnly && foreground &&
+        !settings && !editing && !expanded && !historyOpen && !requests && !quickQueue &&
+        guide == null && !exploring && !catalog && !playlistDiscovery && byEar == null &&
+        weekly == null && !weeklySettings && choices == null && !taste && recap == null
+    fun pinsVisible() = source.isHome && boardVisible()
+    val pinsActive = pinsVisible()
     var pinPlayback by remember(account, retry, pinsActive) { mutableStateOf<PinPlayback?>(null) }
     LaunchedEffect(pinPlayback?.play) {
         val request = pinPlayback ?: return@LaunchedEffect
@@ -656,7 +719,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
           } catch (_: Exception) { null }
         ensureActive()
         if (pinPlayback !== request) return@LaunchedEffect
-        if (!library.acceptPlay(request.play) || home.layout.playbackPlan(plan.pin) != plan ||
+        if (!pinsVisible() || !library.acceptPlay(request.play) || home.layout.playbackPlan(plan.pin) != plan ||
             library.listeningAlong.value != null || store?.online == false) {
             pinPlayback = null
             return@LaunchedEffect
@@ -687,10 +750,10 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
         if (source.usesPlayHistory && !account.offlineOnly) retry++
     }
     var shuffleError by remember(retry) { mutableStateOf<ShuffleRequest?>(null) }
-    fun shuffleLabel(shelf: HomeShelf?) = when {
-        shuffling?.let { it.shelf == shelf } == true -> "Cancel shuffle"
-        shuffleError?.let { it.shelf == shelf } == true -> "Retry shuffle"
-        else -> "Shuffle"
+    fun shuffleControl(shelf: HomeShelf?) = when {
+        shuffling?.let { it.shelf == shelf } == true -> ShuffleControl.Cancel
+        shuffleError?.let { it.shelf == shelf } == true -> ShuffleControl.Retry
+        else -> ShuffleControl.Start
     }
     fun shuffle(songs: List<Track>, query: BrowseSource?, shelf: HomeShelf? = null) {
         val cancel = shuffling?.let { it.shelf == shelf } == true
@@ -714,6 +777,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
     val grids by library.preferences.grids.collectAsState()
     val custom = activeLayout.resolve(grids)
     val visual by library.preferences.visualizer.collectAsState()
+    var fullVisual by remember(library, custom, current != null) { mutableStateOf<Visualizer?>(null) }
     val lyricPanel = remember(account, expanded, custom, visual, television) {
         LyricPanel(custom?.item(PlayerField.Lyrics)?.lyricsMode ?: LyricsMode.Artwork, television)
     }
@@ -753,7 +817,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
         if (field == null) matches.orEmpty() else matches.orEmpty().filter { (ledger?.get(it.id, field)?.value ?: 0) > 0 }
     } else page.page?.tracks.orEmpty()
     val (album, showRatings) = rememberAlbumDetails(account, source, tracks, ready && !failed && page.next == null, signOut)
-    val more = source.continuation(page.next)
+    val more = source.continuation(page.next, page.page?.extent)
     val discover = tab == Destination.Discover && detail == null
     val pendingBuild = page.progress?.takeIf {
         it.refreshing && discover && ready && foreground && !failed && !refreshing && refreshNotice == null &&
@@ -765,11 +829,12 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
         val manual = boardRefresh
         fun current() = generation == retry && manual == boardRefresh && page.progress === build && !refreshing
         try {
-            val result = build.settled(account, DiscoverBlock.Deck in home.discover.sections)
+            val result = build.settled(account, DiscoverBlock.Deck in home.discover.sections,
+                includeLounge = DiscoverBlock.Lounge in home.discover.sections)
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             if (!current() || account.offlineOnly) return@LaunchedEffect
             if (result == null) {
-                refreshNotice = "DN is still updating. Try Refresh in a moment."
+                refreshNotice = InterfaceLabel.DiscoverStillUpdating
             } else {
                 page = result
                 home.refreshDailyMixes(result.picks)
@@ -779,22 +844,27 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
           catch (_: SessionExpired) { ensureActive(); if (current()) signOut() }
           catch (_: Exception) {
             ensureActive()
-            if (current() && !account.offlineOnly) refreshNotice = "Couldn’t finish updating. Try Refresh."
+            if (current() && !account.offlineOnly) refreshNotice = InterfaceLabel.DiscoverUpdateFailed
         }
     }
-    var offerImport by remember(account, home.storageKey) { mutableStateOf(false) }
-    val mayOffer = discover && foreground && !home.importDismissed && home.canEdit && !settings && !historyOpen
-    LaunchedEffect(account, mayOffer, retry) {
-        offerImport = false
-        if (mayOffer) {
-            try {
-                val show = account.offerHistoryImport()
-                kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                offerImport = show
-            } catch (e: CancellationException) { throw e }
-              catch (_: SessionExpired) { signOut() }
-              catch (_: Exception) { /* Optional. Discover still works without history controls. */ }
-        }
+    var importStage by remember(account, home.storageKey, discover) { mutableStateOf<ImportStage?>(null) }
+    val mayOffer = discover && foreground && !home.importDismissed && home.canEdit && !settings && !historyOpen &&
+        !expanded && !editing && !offlineMode && !account.offlineOnly && store?.online != false
+    LaunchedEffect(account, home.storageKey, mayOffer, retry, boardRefresh) {
+        if (!mayOffer) return@LaunchedEffect
+        try {
+            while (true) {
+                val following = importStage != null && importStage != ImportStage.None
+                val stage = account.discoverImportStage(following)
+                ensureActive()
+                if (importStage?.active == true && stage == ImportStage.Current) home.invalidateHistory()
+                importStage = stage
+                if (stage?.active != true) break
+                kotlinx.coroutines.delay(30_000)
+            }
+        } catch (e: CancellationException) { throw e }
+          catch (_: SessionExpired) { ensureActive(); signOut() }
+          catch (_: Exception) { ensureActive(); importStage = null }
     }
     val requested = when {
         downloadedHome -> emptyList()
@@ -808,7 +878,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
     }
     val headings = if (discover) home.discover.sections.mapNotNull { block ->
         block.preview?.takeIf { home.discover.displays[block]?.preview == false }
-    }.toSet() else requested.filter { (it.discovery || it.libraryDestination != null) && home.displays[it.key]?.preview == false }.toSet()
+    }.toSet() else requested.filter { it.canDeferPreview && home.displays[it.key]?.preview == false }.toSet()
     // Do not make a decorative refresh part of the board's loading state.
     val pinCovers = if (source.isHome && foreground && !account.offlineOnly && !downloadedHome && store?.online != false)
         PinnedCovers.needed(layout, headings) else null
@@ -838,6 +908,9 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
     var loadedHeadings by remember(account) { mutableStateOf(emptySet<HomeShelf>()) }
     var loadedShelves by remember(account) { mutableStateOf(emptyList<HomeShelf>()) }
     var extras by remember(account) { mutableStateOf(HomePicks()) }
+    var weeklyNotice by remember(account, extras.previews[HomeShelf.Week]?.weeklyRefresh) {
+        mutableStateOf<InterfaceLabel?>(null)
+    }
     var refreshShelves by remember(account, requested, retry) { mutableStateOf(emptyList<HomeShelf>()) }
     var shelfRevision by remember(account, requested, retry) { mutableIntStateOf(0) }
     var loadingShelves by remember(account, requested, retry, shelfRevision) { mutableStateOf(requested.isNotEmpty()) }
@@ -856,6 +929,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
         refreshNotice = null
         refreshing = true
         boardRefresh++
+        if (source.isHome || discover) themeRefresh++
         if (source.isHome && coverStore != null) coverStore.sharedCoverRevision++
         if (requested.isNotEmpty()) reloadShelves(requested)
     }
@@ -954,13 +1028,21 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
     } else if (!television && !phoneSearch && tab == Destination.Genres && detail == null && genreMinimum > 0) {
         remember(page.picks, genreMinimum) { page.picks.filter { (it.genreTrackCount ?: 0) >= genreMinimum } }
     } else page.picks
-    val discoverNotice = if (discover) refreshNotice ?: page.progress?.notice(home.discover,
-        empty = picks.isEmpty() && page.guides.isEmpty()) else null
+    val genreSuggestion = if ((phoneSearch || television) && ready && !failed && tab == Destination.Genres &&
+        search.trim() == source.query) {
+        val offlineSearch = account.offlineOnly || store?.online == false
+        remember(source, picks, libraryOnly, offlineSearch) {
+            source.genreSearchGuide(picks, libraryOnly, offlineSearch)
+        }
+    } else null
+    val boardLanguage = LocalLanguage.current.active
+    val discoverNotice = if (discover) refreshNotice?.let { boardLanguage[it] } ?: page.progress?.notice(home.discover,
+        empty = picks.isEmpty() && page.guides.isEmpty(), language = boardLanguage) else null
     val selectable = remember(picks, source.isHome, discover) {
         if (source.isHome || discover) null else CollectionSelection.from(picks)
     }
-    val visible = if (source.isHome && requested.isNotEmpty() && requested == loadedShelves)
-        extras.visible.filter { showRequests || it != HomeShelf.Requests } else emptyList()
+    val visible = if (source.isHome && requested.isNotEmpty())
+        extras.sections(requested).filter { showRequests || it != HomeShelf.Requests } else emptyList()
     fun choose(position: Int, shelf: String, rows: List<Pick>, columns: Int = 0) {
         val pick = rows[position]
         shuffling = null
@@ -1007,7 +1089,8 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
         failed = false
         source = BrowseSource(category, query = search.trim(), artistScope = scope, filter = rules.filter,
             matchAny = rules.any, conditions = rules.extras, groups = rules.groups, returnHome = source.returnHome, account = group, serverOrder = order,
-            collectionSort = source.collectionSort.takeIf { category == tab })
+            collectionSort = source.collectionSort.takeIf { category == tab },
+            albumView = if (category == tab) source.albumView else AlbumView.Mine)
         retry++
     }
     @Composable
@@ -1021,14 +1104,17 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
         }
         if (editing && onBoard) {
             BackHandler { editing = false }
-            LibraryEditor(home, { title, click -> Key(title, click = click) }, phone = !television,
-                filterCreator = creator, pages = pages.takeUnless { television }) { editing = false }
+            val owner = earlierWebOwner()
+            LibraryEditor(home, { title, click -> Key(title, click = click) }, phone = !television, language = LocalLanguage.current.active,
+                filterCreator = creator, pages = pages.takeUnless { television }, readEarlier = if (owner == null) null else ({
+                    checkNotNull(earlier).library(context, owner).also { check(account.earlierPlaybackOwner(owner.key) === owner) }
+                })) { editing = false }
             return true
         }
         if (editing && discover) {
             BackHandler { editing = false }
             val owner = earlierWebOwner()
-            DiscoverEditor(home, { title, click -> Key(title, click = click) }, showRequests = showRequests, phone = !television, readEarlier = if (owner == null) null else ({
+            DiscoverEditor(home, { title, click -> Key(title, click = click) }, language = LocalLanguage.current.active, showRequests = showRequests, phone = !television, readEarlier = if (owner == null) null else ({
                 checkNotNull(earlier).discover(context, owner).also { check(account.earlierPlaybackOwner(owner.key) === owner) }
             })) { saved ->
                 editing = false
@@ -1051,7 +1137,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
             }), readLayout = if (owner == null) null else ({
                 checkNotNull(earlier).home(context, owner).also { check(account.earlierPlaybackOwner(owner.key) === owner) }
             }), downloads = { offline?.songs.orEmpty().map { it.track } }, phone = !television, filterCreator = creator,
-                pinsOnly = arrangingPins, showRequests = showRequests) { saved ->
+                pinsOnly = arrangingPins, showRequests = showRequests, language = LocalLanguage.current.active) { saved ->
                 val onlyPins = arrangingPins
                 closePins()
                 if (saved && !onlyPins) {
@@ -1085,6 +1171,16 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
         return false
     }
     if (showLibraryEditors()) return
+    val showDiscoveryPage = television || (!expanded && !quickQueue && !settings && !requests)
+    @Composable
+    fun ColumnScope.discoveryDock(leave: () -> Unit) {
+        if (current != null) MiniPlayer(account, library, current, playing, foreground, touch = true,
+            expand = { expanded = true }, queue = { quickQueue = true }, restoreShortcut = false, restored = {})
+        PhoneNavigation(if (fromSearch) Destination.All else tab, account.offlineOnly,
+            requests = { leave(); requests = true }, settings = { settings = true },
+            downloads = store != null) { leave(); selectRoot(it) }
+    }
+
     @Composable
     fun showCategoryDetails(): Boolean {
         albumTransfers?.let { group ->
@@ -1105,15 +1201,21 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
             }) { genreSearch = false }
             return true
         }
-        if (playlistDiscovery) {
-            PlaylistDiscovery(account, television, lastSeed, signOut, { id, result ->
-                lastSeed = id
-                playlistDiscovery = false
-                guide = result
-            }) { playlistDiscovery = false }
+        if (playlistDiscovery && showDiscoveryPage && !expanded) {
+            fun leave() { playlistDiscovery = false; playlistChoices = null }
+            @Composable
+            fun ColumnScope.selector() {
+                PlaylistDiscovery(account, television, lastSeed, playlistChoices, { playlistChoices = it }, signOut, { id, result ->
+                    lastSeed = id
+                    playlistDiscovery = false
+                    guide = result
+                }, ::leave)
+            }
+            if (television) selector()
+            else BrowseDock(LocalInterface.current.floating, controls = { discoveryDock(::leave) }) { selector() }
             return true
         }
-        if (exploring || guide != null) {
+        if (guideVisit != null && showDiscoveryPage && !expanded) {
             fun leave() {
                 if (television && detail == null) guide?.genre?.let { genre ->
                     val shelf = if (discover) DiscoverBlock.Genres.displayKey else HomeShelf.Genres.title
@@ -1129,59 +1231,75 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                 guide = null
                 releasePages = emptyList()
             }
-            Explore(account, library, television, guide, chartStart, chartPeriod, releasePages, { releasePages = it }, home, { leave(); expanded = true }, signOut,
+            Explore(account, library, television, guide, chartStart, chartPeriod, releasePages, { releasePages = it }, home, { expanded = true }, signOut,
                 { pin ->
                     if (guide?.genre != null && pin.key == detail?.key) leave()
                     else { exploring = false; go(tab, pin) }
                 },
-                { songs, index -> library.play(songs, index); leave(); expanded = true },
+                { songs, index -> library.play(songs, index); expanded = true },
                 { songs -> leave(); tool = PlaylistTool.Add(songs) },
                 trackActions = { leave(); shuffling = null; actions = it },
-                recommendationsChanged = { leave(); restored = null; retry++ }) {
-                playlistDiscovery = guide?.block == DiscoverBlock.Playlist
-                leave()
-            }
+                recommendationsChanged = { leave(); restored = null; retry++ },
+                close = {
+                    playlistDiscovery = guide?.block == DiscoverBlock.Playlist
+                    leave()
+                }, visit = guideVisit, dock = if (television) null else ({ discoveryDock(::leave) }))
             return true
         }
         return false
     }
     if (showCategoryDetails()) return
-    pendingSong?.let { link ->
-        val readyToLookUp = link.isNotEmpty() && !account.offlineOnly
-        AlertDialog(onDismissRequest = { pendingSong = null },
-            title = { Text(if (readyToLookUp) "Look up song?" else "Song link") },
-            text = { Text(when {
-                link.isEmpty() -> "Unsupported song link. Search by title and artist instead."
-                account.offlineOnly -> "Go online to look up song links."
-                else -> "DN may contact the music provider to identify this song.\n\n$link"
-            }) },
-            dismissButton = { SongCancelKey(television, if (readyToLookUp) "Cancel" else "Close") { pendingSong = null } },
-            confirmButton = {
-                if (readyToLookUp) Key("Look up") {
-                    pendingSong = null
-                    lookup = link
-                    catalog = true
-                }
-            })
-    }
-    inlineCatalogAlbum?.let { item ->
-        CatalogAlbumDialog(account, library, item, false, signOut) { inlineCatalogAlbum = null }
-    }
-    inlineCatalogSongRequest?.let { song ->
-        InlineCatalogSongRequestDialog(account, inlineCatalog, song, signOut) { inlineCatalogSongRequest = null }
-    }
-    if (catalog) {
-        fun leave() {
-            restoreSearch = television && lookup != null
-            initialArtist = null
-            catalog = false
-            lookup = null
+    @Composable
+    fun showCatalog(): Boolean {
+        pendingSong?.let { link ->
+            val readyToLookUp = link.isNotEmpty() && !account.offlineOnly
+            AlertDialog(onDismissRequest = { pendingSong = null },
+                title = { Text(if (readyToLookUp) "Look up song?" else "Song link") },
+                text = { Text(when {
+                    link.isEmpty() -> "Unsupported song link. Search by title and artist instead."
+                    account.offlineOnly -> "Go online to look up song links."
+                    else -> "DN may contact the music provider to identify this song.\n\n$link"
+                }) },
+                dismissButton = { SongCancelKey(television, if (readyToLookUp) "Cancel" else "Close") { pendingSong = null } },
+                confirmButton = {
+                    if (readyToLookUp) Key("Look up") {
+                        pendingSong = null
+                        lookup = link
+                        catalog = true
+                    }
+                })
         }
-        CatalogSearch(account, library, lookup ?: source.query, initialArtist, television, signOut,
-            { leave(); go(tab, it) }, { songs, index -> library.play(songs, index); leave(); expanded = true },
-            { leave(); tool = PlaylistTool.Recording(it) }, ::leave)
-        return
+        inlineCatalogAlbum?.let { item ->
+            CatalogAlbumDialog(account, library, item, television, signOut) { inlineCatalogAlbum = null }
+        }
+        inlineCatalogSongRequest?.let { song ->
+            InlineCatalogSongRequestDialog(account, inlineCatalog, song, signOut) { inlineCatalogSongRequest = null }
+        }
+        if (catalog) {
+            fun leave() {
+                restoreSearch = television && lookup != null
+                if (television && source.isHome) initialArtist?.homePin?.takeIf { it in layout }?.let {
+                    restored = ReturnPage(source, page, scroll, "pins", it.key, null)
+                }
+                initialArtist = null
+                catalog = false
+                lookup = null
+            }
+            val query = lookup ?: source.query
+            val scope = rememberCoroutineScope()
+            val visit = remember(account, query, initialArtist) { CatalogVisit(initialArtist, scope) }
+            if (showDiscoveryPage && !expanded) {
+                CatalogSearch(account, library, query, initialArtist, television, signOut,
+                    { leave(); go(tab, it) }, { songs, index -> library.play(songs, index); expanded = true },
+                    { leave(); tool = PlaylistTool.Recording(it) },
+                    ArtistSelectionActions(layout) { leave(); tool = PlaylistTool.Add(it) }, visit,
+                    dock = if (television) null else ({ discoveryDock(::leave) }), close = ::leave)
+                return true
+            }
+        }
+        return false
     }
+    if (showCatalog()) return
     if (requests && television) {
         RequestList(account, library, television, foreground, signOut) { requests = false }
         return
@@ -1206,46 +1324,66 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
     }
     @Composable
     fun showPlaylistManager(): Boolean {
-        if (smart) {
+        if (smart || newPlaylist) {
             fun closeSmart() {
+                newPlaylist = false
                 smart = false
                 smartInitial = null
                 smartTarget = null
             }
-            SmartPlaylists(account, home, library, smartInitial, signOut, { shuffling = null; collections = it }, { pin ->
-                val fromManager = smartTarget == null
-                closeSmart()
-                if (detail?.key != pin.key) go(tab, pin, fromSmart = fromManager)
-            }, smartTarget, { pin, deleted ->
-                visits.values.removeAll { it.source.destination == Destination.Playlists }
-                for (i in history.indices) {
-                    val parent = history[i]
-                    if (parent.source.destination == Destination.Playlists || parent.source.isHome)
-                        history[i] = parent.copy(reload = true)
-                }
-                if (smartTarget?.key == pin.key && deleted) closeSmart()
-                if (detail?.key == pin.key) {
-                    if (deleted) backToList()
-                    else { source = source.copy(detail = pin); retry++ }
-                } else if (detail == null && (tab == Destination.Playlists || source.isHome)) retry++
-            }, ::closeSmart, initialDN = source.accountPlaylist,
-                initialNames = filterArtists.toMap(), television = television, add = {
+            @Composable
+            fun ColumnScope.content(creation: PlaylistCreation?) {
+                SmartPlaylists(account, home, library, smartInitial, signOut, { shuffling = null; collections = it }, { pin ->
+                    val fromManager = smartTarget == null
                     closeSmart()
-                    tool = PlaylistTool.Add(it)
-                })
+                    if (detail?.key != pin.key) go(tab, pin, fromSmart = fromManager)
+                }, smartTarget, { pin, deleted ->
+                    visits.values.removeAll { it.source.destination == Destination.Playlists }
+                    for (i in history.indices) {
+                        val parent = history[i]
+                        if (parent.source.destination == Destination.Playlists || parent.source.isHome)
+                            history[i] = parent.copy(reload = true)
+                    }
+                    if (creation != null) {
+                        board.invalidate(LibraryBlock.Playlists)
+                        if (newPlaylist && !phoneSearch) {
+                            playlistFilter = null
+                            search = ""
+                            source = source.copy(query = "")
+                        }
+                        closeSmart()
+                    }
+                    if (smartTarget?.key == pin.key && deleted) closeSmart()
+                    if (detail?.key == pin.key) {
+                        if (deleted) backToList()
+                        else { source = source.copy(detail = pin); retry++ }
+                    } else if (detail == null && (tab == Destination.Playlists || source.isHome)) retry++
+                }, ::closeSmart, initialDN = source.accountPlaylist.takeIf { creation == null },
+                    initialNames = filterArtists.toMap(), television = television, creation = creation, add = {
+                        closeSmart()
+                        tool = PlaylistTool.Add(it)
+                    })
+            }
+            if (newPlaylist || !television && smartTarget != null) {
+                PlaylistEditorSheet(smartTarget, ::closeSmart) { content(it) }
+                return false
+            }
+            content(null)
             return true
         }
-        if (builder) {
-            MixBuilder(account, library, home, television, signOut, { builder = false; go(tab, it) }) { builder = false }
+        val mixSource = builder
+        if (mixSource != null) {
+            MixBuilder(account, library, home, television, signOut, { builder = null; go(tab, it) }, mixSource) { builder = null }
             return true
         }
-        if (byEar) {
-            val initial = remember { page.soundSeed ?: library.current }
-            ByEar(account, library, current, initial, television, signOut, { songs, index ->
+        val visit = byEar
+        if (visit != null && showDiscoveryPage && !expanded) {
+            ByEar(account, library, current, visit, television, signOut, { songs, index ->
                 library.play(songs, index)
-                byEar = false
+                if (television) visit.restoreFocus = ByEarVisit.Control.Play
                 expanded = true
-            }, { pin -> byEar = false; go(tab, pin) }) { byEar = false }
+            }, { pin -> go(tab, pin) }, { byEar = null },
+                dock = if (television) null else ({ discoveryDock { byEar = null } }))
             return true
         }
         return false
@@ -1287,13 +1425,14 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
         }
         weekly?.let { initial ->
             val origin = restored?.takeIf { selectedPick != null }
-            WeeklyPicks(account, library, television, foreground, initial, selectedPick, signOut, {
-                go(tab, it, shelf = origin?.shelf, returnKey = origin?.key)
-            }) {
+            fun leaveWeekly() {
                 weekly = null
                 selectedPick = null
                 refreshPreferences()
             }
+            WeeklyPicks(account, library, television, foreground, initial, selectedPick, signOut, {
+                go(tab, it, shelf = origin?.shelf, returnKey = origin?.key)
+            }, actions = ArtistSelectionActions(layout) { leaveWeekly(); tool = PlaylistTool.Add(it) }, close = ::leaveWeekly)
             return true
         }
         return false
@@ -1420,7 +1559,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
             if (!television && detail?.hasCoverEditor == true) {
                 PhonePlaylistSheet({ batch = null }) {
                     PinButton(detail, home) { _, click ->
-                        MenuAction(false, R.drawable.oh_pin, if (detail in home.layout) "Unpin from Home" else "Pin to Home", click = click)
+                        MenuAction(false, R.drawable.oh_pin, LocalLanguage.current.active[if (detail in home.layout) InterfaceLabel.UnpinHome else InterfaceLabel.PinHome], click = click)
                     }
                     if (source.isSmartPlaylist) MenuAction(false, R.drawable.oh_pencil, "Edit smart playlist") {
                         batch = null
@@ -1477,17 +1616,20 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                 }
             } else if (!television && detail?.kind == Kind.Album) {
                 PhoneAlbumActions({ batch = null }) {
-                    @Composable fun pinRow(pin: Pin, kind: String) {
+                    @Composable fun pinRow(pin: Pin) {
                         PinButton(pin, home) { _, click ->
-                            val label = if (pin in home.layout) "Unpin $kind from Home" else "Pin $kind to Home"
+                            val pinned = pin in home.layout
+                            val label = LocalLanguage.current.active[if (pin.kind == Kind.Radio) {
+                                if (pinned) InterfaceLabel.UnpinStation else InterfaceLabel.PinStation
+                            } else if (pinned) InterfaceLabel.UnpinAlbum else InterfaceLabel.PinAlbum]
                             MenuAction(false, R.drawable.oh_pin, label, click = click)
                         }
                     }
                     album.profile?.stats?.takeIf { it.isNotBlank() }?.let { Text(it, color = muted) }
-                    pinRow(if (store != null && ready && !failed) detail.remembering(tracks) else detail, "album")
+                    pinRow(if (store != null && ready && !failed) detail.remembering(tracks) else detail)
                     (album.profile?.radio ?: detail.libraryRadio)?.let { radio ->
                         MenuAction(false, R.drawable.oh_radio, "Play album radio") { batch = null; go(tab, radio) }
-                        pinRow(radio, "station")
+                        pinRow(radio)
                     }
                     MenuAction(false, R.drawable.oh_disc_3, "Copies & editions") { batch = null; editions = true }
                     WebDetail(account.webPage(detail), "Open album in web app") { batch = null }
@@ -1528,7 +1670,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
     }
     if (historyOpen) {
         PhoneEdgeBack(SettingsTopic.Discover)
-        HistoryScreen(account, television, foreground, signOut) { changed ->
+        HistoryScreen(account, television, foreground, signOut, started = { importStage = it }) { changed ->
             historyOpen = false
             if (changed) {
                 home.invalidateHistory()
@@ -1540,14 +1682,18 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
         return
     }
     if (settings) {
-        BackHandler { settings = false }
-        PlaybackSettings(account, library, television, settingsTopic, { settings = false }, signOut, { gridTarget = it },
+        BackHandler { closeSettings() }
+        PlaybackSettings(account, library, television, settingsTopic, settingsTab, ::closeSettings, signOut, { gridTarget = it },
             history = { historyOpen = true },
             navigate = { destination ->
-                settings = false
+                closeSettings()
                 if (destination == null) {
                     quickQueue = false
                     playerPane(PlayerPane.Mini)
+                    byEar = null
+                    exploring = false
+                    guide = null
+                    releasePages = emptyList()
                     requests = true
                 } else selectRoot(destination)
             },
@@ -1609,9 +1755,9 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
             DiscoverBlock.Past -> weekly = WeeklyTab.Past
             DiscoverBlock.Year -> recap = 0
             DiscoverBlock.Settings -> weeklySettings = true
-            DiscoverBlock.Playlist -> playlistDiscovery = true
+            DiscoverBlock.Playlist -> { playlistChoices = null; playlistDiscovery = true }
             DiscoverBlock.Charts -> { chartStart = ExploreSection.Popular; chartPeriod = ChartPeriod.Month; exploring = true }
-            DiscoverBlock.ByEar -> byEar = true
+            DiscoverBlock.ByEar -> byEar = ByEarVisit(page.soundSeed ?: library.current)
             DiscoverBlock.Taste -> taste = true
             DiscoverBlock.Requests -> if (showRequests) requests = true
             else -> Unit
@@ -1672,12 +1818,12 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
         val remoteQueue = if (television) remember(library, track.id) { RemoteQueueTarget(library) } else null
         val details: @Composable () -> Unit = {
             val show = trackDetailsAction(account, library, track, television)
-            if (television) RemoteDialogAction("Track details", initial = true, click = show)
-            else MenuAction(false, R.drawable.oh_info, "Track details", click = show)
+            if (television) RemoteDialogAction(LocalLanguage.current.active[InterfaceLabel.SignalTrackDetails], initial = true, click = show)
+            else MenuAction(false, R.drawable.oh_info, LocalLanguage.current.active[InterfaceLabel.SignalTrackDetails], click = show)
         }
         val layoutAction: @Composable () -> Unit = {
             if (active && library.preferences.hasListener)
-                MenuAction(television, R.drawable.oh_pencil, "Edit player layout") { actions = null; gridTarget = activeLayout }
+                MenuAction(television, R.drawable.oh_pencil, LocalLanguage.current.active[InterfaceLabel.SignalEditPlayer]) { actions = null; gridTarget = activeLayout }
         }
         val queueActions: @Composable () -> Unit = {
             MenuAction(television, R.drawable.oh_skip_forward, "Play next") { library.enqueue(listOf(track), QueuePlacement.Next); actions = null }
@@ -1709,7 +1855,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
         val playbackActions: @Composable () -> Unit = {
             if (phonePlayer) {
                 if (active) SignalShortcut(account, library, track, television) { _, show ->
-                    MenuAction(false, R.drawable.oh_audio_lines, "Signal path", click = show)
+                    MenuAction(false, R.drawable.oh_audio_lines, LocalLanguage.current.active[InterfaceLabel.SignalPath], click = show)
                 }
                 queueActions()
                 soundActions()
@@ -1723,7 +1869,9 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                 if (!fromPlayer && allowSuggestions && !account.offlineOnly) MenuAction(television, R.drawable.oh_list_music, LocalLanguage.current.active[InterfaceLabel.QueueSuggestions]) { actions = null; suggestions = true }
                 PlaybackSpeed(library, phoneMenu = !television)
                 if (!television && expanded && custom == null) PhonePlaybackExtras(library, track) { actions = null }
-                VisualChoices(library, phoneMenu = !television) { actions = null; expanded = true }
+                VisualChoices(library, phoneMenu = !television,
+                    fullVisual = if (custom != null && custom.item(PlayerField.Artwork) == null)
+                        { style -> fullVisual = style } else null) { actions = null; expanded = true; playerQueue = false }
                 ScreenSetting(library.preferences, television)
                 if (!phonePlayer) layoutAction()
             }
@@ -1744,7 +1892,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
             MenuAction(television, R.drawable.oh_disc_3, TrackLink.Album.label) { follow(track, TrackLink.Album) }
         }
         val libraryActions: @Composable () -> Unit = {
-            if (phonePlayer && store != null) DownloadControl(store, listOf(track), single = true)
+            if (phonePlayer && store != null) DownloadControl(store, listOf(track), single = true, menu = true)
             if (remoteQueue != null) remoteQueue.Choices(listOf(track), close)
             else if (!phonePlayer) queueActions()
             addToPlaylist()
@@ -1753,22 +1901,98 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
             if (!phonePlayer) soundActions()
             if (!fromPlayer) similar()
             links()
-            PinButton(track.pin(), home, " song") { label, click -> MenuAction(television, R.drawable.oh_pin, label, click = click) }
+            PinButton(track.pin(), home, specifyKind = true) { label, click -> MenuAction(television, R.drawable.oh_pin, label, click = click) }
             if (phonePlayer) track.albumPin?.let { album ->
-                PinButton(album, home, " album") { label, click -> MenuAction(false, R.drawable.oh_pin, label, click = click) }
+                PinButton(album, home, specifyKind = true) { label, click -> MenuAction(false, R.drawable.oh_pin, label, click = click) }
             } else SongFadeControls(library, track.id, television)
             Feedback(account, track, store, ::feedbackChanged)
         }
         if (phonePlayer) {
-            PhonePlayerMenu(track, close, libraryActions, playbackActions, layoutAction,
-                collapse = { actions = null; collapsePlayer() }) {
-                details()
-                playerDiscovery()
-            }
+            PhonePlayerMenu(
+                track = track,
+                dismiss = close,
+                artwork = { Cover(account, track, Modifier.fillMaxSize(), store) },
+                feedback = { Feedback(account, track, store, ::feedbackChanged, compact = true) },
+                queueBar = {
+                    QueuePillButton("Play next", R.drawable.oh_skip_forward) {
+                        library.enqueue(listOf(track), QueuePlacement.Next); actions = null
+                    }
+                    QueuePillButton("Up Next", R.drawable.oh_list_video) {
+                        library.enqueue(listOf(track), QueuePlacement.UpNext); actions = null
+                    }
+                    QueuePillButton("Add to queue", R.drawable.oh_list_end) {
+                        library.enqueue(listOf(track), QueuePlacement.End); actions = null
+                    }
+                },
+                songActions = {
+                    if (!account.offlineOnly) addToPlaylist()
+                    if (store != null) DownloadControl(store, listOf(track), single = true, menu = true)
+                    links()
+                    PinButton(track.pin(), home, specifyKind = true) { label, click ->
+                        MenuAction(false, R.drawable.oh_pin, label, click = click)
+                    }
+                    track.albumPin?.let { album ->
+                        PinButton(album, home, specifyKind = true) { label, click ->
+                            MenuAction(false, R.drawable.oh_pin, label, click = click)
+                        }
+                    }
+                    if (!account.offlineOnly) JamButton(account, library, signOut, song = track, phoneMenu = true)
+                    details()
+                },
+                mixActions = {
+                    if (account.offlineOnly) {
+                        MenuSectionCard {
+                            Text(
+                                "Connect to DroppedNeedle to start a radio or sonic mix.",
+                                Modifier.padding(14.dp),
+                                color = muted,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    } else {
+                        MenuSectionCard {
+                            playerDiscovery()
+                        }
+                        MenuSectionCard {
+                            soundActions()
+                        }
+                    }
+                },
+                audioActions = {
+                    MenuSectionCard {
+                        if (active) SignalShortcut(account, library, track, false) { _, show ->
+                            MenuAction(false, R.drawable.oh_audio_lines, LocalLanguage.current.active[InterfaceLabel.SignalPath], click = show)
+                        } else {
+                            Box(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+                                SignalPath(account, library, track, false, phoneMenu = true)
+                            }
+                        }
+                        if (active) {
+                            if (expanded && custom?.immersive == true) {
+                                MenuAction(false, R.drawable.oh_list_music, "Play queue") { actions = null; playerPane(PlayerPane.Queue) }
+                                MenuAction(false, R.drawable.oh_timer, "Sleep timer") { actions = null; timerOpen = true }
+                            }
+                            PlaybackSpeed(library, phoneMenu = true)
+                            if (expanded && custom == null) PhonePlaybackExtras(library, track) { actions = null }
+                            VisualChoices(library, phoneMenu = true,
+                                fullVisual = if (custom != null && custom.item(PlayerField.Artwork) == null)
+                                    { style -> fullVisual = style } else null) { actions = null; expanded = true; playerQueue = false }
+                            ScreenSetting(library.preferences, false)
+                        }
+                    }
+                    MenuSectionCard {
+                        Box(Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
+                            SongFadeControls(library, track.id, false)
+                        }
+                    }
+                },
+                edit = layoutAction,
+                collapse = { actions = null; collapsePlayer() }
+            )
         } else if (!television && !expanded) {
             PhoneTrackMenu(track, close, actions = {
                 PinButton(track.pin(), home) { _, click ->
-                    MenuAction(false, R.drawable.oh_pin, if (track.pin() in home.layout) "Unpin from Home" else "Pin to Home", click = click)
+                    MenuAction(false, R.drawable.oh_pin, LocalLanguage.current.active[if (track.pin() in home.layout) InterfaceLabel.UnpinHome else InterfaceLabel.PinHome], click = click)
                 }
                 radio()
                 queueActions()
@@ -1776,6 +2000,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                 if (store != null) DownloadControl(store, listOf(track), single = true, menu = true)
                 Feedback(account, track, store, ::feedbackChanged, compact = true)
             }, extra = {
+                CopyActions(account, track, signOut, ::feedbackChanged)
                 details()
                 links()
                 if (!account.offlineOnly) JamButton(account, library, signOut, song = track, phoneMenu = true)
@@ -1809,7 +2034,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
         playlists.dismiss()
         if (store != null) {
             words = false
-            settings = false
+            closeSettings()
             search = ""
             source = source.copy(query = "")
             history.clear()
@@ -1845,6 +2070,12 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
     if (expanded && !playerQueue && current != null && foreground && actions == null && ratingTrack == null && (!television || rendering)) {
         KeepPlayerAwake(library.preferences)
     }
+    val signal = fullVisual
+    if (signal != null && current != null && expanded) {
+        FullVisual(account, library, current, signal, playing, foreground, television,
+            change = { fullVisual = it; library.preferences.rememberSignal(it) }, close = { fullVisual = null })
+        return
+    }
     if (words && current != null) {
         Lyrics(account, current, library, television) { words = false }
         return
@@ -1860,7 +2091,8 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
         }
         return
     }
-    if (expanded && current != null) {
+    @Composable
+    fun ColumnScope.expandedPlayer(current: Track) {
         if (timerOpen) {
             SleepPanel(library, television) { timerOpen = false }
             return
@@ -1877,12 +2109,11 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
             PhonePlaybackHeader(library, sleep, collapsePlayer, { timerOpen = true }, ::playerPane, custom)
         }
         if (television && custom?.immersive != true) Row(Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically) {
+            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Key("Back to music") { expanded = false }
             Spacer(Modifier.weight(1f))
             if (custom != null && custom.item(PlayerField.Queue) == null && custom.item(PlayerField.QueuePanel) == null && custom.item(PlayerField.UpNext) == null)
                 TransportKey(LocalLanguage.current.active[InterfaceLabel.Queue], Transport.Queue) { playerQueue = true }
-            Spacer(Modifier.width(6.dp))
             if (allowSuggestions && !account.offlineOnly) Key(LocalLanguage.current.active[InterfaceLabel.Suggestions]) { suggestions = true }
             Key("Artwork") { artwork = true }
             Key(sleep?.let { "Sleep · $it" } ?: "Sleep timer", sleep != null) { timerOpen = true }
@@ -1893,7 +2124,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                 lyrics = { words = true }, actions = { actions = current }, showQueue = { playerQueue = true },
                 rate = { ratingTrack = current }, feedbackChanged = ::feedbackChanged, settings = { settings = true }, timer = { timerOpen = true },
                 close = collapsePlayer, playlist = { tool = PlaylistTool.Add(listOf(current)) },
-                soundMix = { radioTrack = current }, follow = ::follow)
+                soundMix = { radioTrack = current }, follow = ::follow, fullVisual = { fullVisual = it })
         } else if (television) {
             TelevisionPlayer(account, library, home, queue, now, visualActive, lyricPanel, { words = true },
                 { shuffling = null; actions = current }, { playerQueue = true }, { ratingTrack = current }, ::follow, ::feedbackChanged)
@@ -1903,6 +2134,9 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                 rate = { ratingTrack = current }, follow = ::follow, feedbackChanged = ::feedbackChanged, touch = true, visualActive = visualActive, pane = ::playerPane, lyricPanel = lyricPanel,
                 phoneHeader = { PhonePlaybackHeader(library, sleep, collapsePlayer, { timerOpen = true }, ::playerPane) })
         }
+    }
+    if (expanded && current != null) {
+        expandedPlayer(current)
         return
     }
     // Keep the existing source, page, query and scroll position behind a temporary queue.
@@ -1924,7 +2158,8 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
         ListenLookup(account, event, signOut, dismiss = { pendingListen = null }, openAlbum = { pin ->
             if (pendingListen == event) {
                 pendingListen = null
-                go(tab, pin, shelf = "rows:" + HomeShelf.Played.title, returnKey = event.albumKey)
+                go(tab, pin, shelf = "rows:" + HomeShelf.Played.title, returnKey = event.albumKey,
+                    neighbors = page.recentPlays?.albumNeighbors().orEmpty())
             }
         }) { track ->
             if (pendingListen == event) {
@@ -1941,8 +2176,11 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
     val categoryMode = categoryHeader && tab != Destination.Playlists
     val searchPage = phoneSearch && tab in listOf(Destination.Artists, Destination.Albums, Destination.Tracks, Destination.Genres)
     val playlistBrowser = categoryHeader && tab == Destination.Playlists
-    var playlistFilter by remember(account) { mutableStateOf<String?>(null) }
-    val playlistShelves = if (playlistBrowser) rememberPlaylistShelves(picks, descendingPlaylists, playlistFilter) else null
+    val playlistShelves = when {
+        playlistBrowser -> rememberPlaylistShelves(picks, descendingPlaylists, playlistFilter)
+        phoneSearch && tab == Destination.Playlists -> rememberPlaylistShelves(picks, false)
+        else -> null
+    }
     val playlistSelection = playlistShelves?.ordered.orEmpty()
     val playPlaylist = if ((playlistBrowser || phoneSearch && tab == Destination.Playlists) && !account.offlineOnly && store?.online != false)
         playlistPlayer(account, layout, library, signOut) else null
@@ -1959,7 +2197,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
     }
     @Composable
     fun phoneArtistContent(pin: Pin) {
-        PhoneArtistHeader(account, pin, home, source, page.owned?.partial == true, tracks.size, shuffleLabel(null),
+        PhoneArtistHeader(account, pin, home, source, page.owned?.partial == true, tracks.size, shuffleControl(null),
             signOut, { go(tab, it) }, { artist -> initialArtist = artist; catalog = true },
             play = { shuffling = null; library.play(tracks, 0, more) },
             shuffle = { shuffle(tracks, source.takeIf { more != null }) },
@@ -2020,15 +2258,18 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
     val playlistNext = more.takeIf { availability == PlaylistAvailability.All }
     val daily = page.page?.mix?.takeIf { detail?.kind == Kind.Mix }
     val phoneDaily = !television && detail?.kind == Kind.Mix
+    val phoneRadio = !television && detail?.kind == Kind.Radio
     val shownSongs = when {
         daily != null -> daily.tracks
         phonePlaylist -> playlistRows
         phoneAlbum -> displayedAlbum
         else -> tracks
     }
-    val inlineSongs = remember(shownSongs, localOnly) { InlineRows(shownSongs, offline = localOnly) }
+    val inlineSongs = remember(shownSongs, localOnly, if (phoneOffline) offline?.songs else null) {
+        InlineRows(shownSongs, offline = localOnly)
+    }
     val collectionRows = remember(selectable, playlistSelection) {
-        (if (playlistBrowser) CollectionSelection.from(playlistSelection) else selectable)?.let(::InlineRows)
+        (if (playlistShelves != null) CollectionSelection.from(playlistSelection) else selectable)?.let(::InlineRows)
     }
     val selectedBoard = fileSearch ?: if (downloadedHome) downloadedBoard else if (onBoard) board else null
     val selectionScroll = selectedBoard?.let { state ->
@@ -2045,6 +2286,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
     }
     val playingRow = remember(shownSongs, queue, now) { shownSongs.playingRow(queue, now) }
     val categoryOptions = (!categoryMode && !phoneSearch) || categoryPanel == CategoryPanel.Options
+    val saveAccountPlaylist = source.accountPlaylist?.takeIf { access != null || !it.extended }
     val savePlaylistOptions = when {
         phoneSearch -> categoryPanel == CategoryPanel.Filters
         categoryMode && source.account != null -> categoryPanel == CategoryPanel.Filters || categoryOptions
@@ -2057,8 +2299,8 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
         scroll = LazyListState()
     }
     // Saved sections support local rules, search and artist scope, but cannot encode DN rule groups.
-    val canSaveFilter = home.filtersAvailable && home.filters.size < 64 && source.supportsAccountFilter &&
-        source.account == null && (source.rules.count > 0 || source.query.isNotBlank() ||
+    val canSaveFilter = home.filtersAvailable && home.filters.size < 64 && source.canSaveSection &&
+        (source.rules.count > 0 || source.query.isNotBlank() ||
             tab == Destination.Artists && source.artistScope != ArtistScope.Albums)
     val shelfSongMenu: @Composable (Track) -> Unit = { song ->
         ShelfSongMenu(library, song) { shuffling = null; actions = it }
@@ -2067,7 +2309,15 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
     @Composable
     fun browseHeader() {
         if (phoneAlbum) return
-        if (phoneArtist) ArtistTitle(detail, ::backToList) { settings = true }
+        val recent = source.historyShelf
+        if (!television && recent != null && !requests && fileSearch == null) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                AlbumIcon(boardLanguage[InterfaceLabel.Back], R.drawable.oh_chevron_left, raised = false, click = ::leaveSection)
+                Text(layout.title(recent, boardLanguage), Modifier.weight(1f), color = lime, fontWeight = FontWeight.Bold,
+                    fontSize = 23.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                PhoneIcon(boardLanguage[InterfaceLabel.Settings], R.drawable.oh_menu) { settings = true }
+            }
+        } else if (phoneArtist) ArtistTitle(detail, ::backToList) { settings = true }
         else if (categoryHeader) LibraryCategoryHeader(tab, store != null,
             back = { if (source.returnHome) leaveSection() else go(Destination.Library) },
             choose = { go(it) }, queue = { quickQueue = true }, settings = { settings = true },
@@ -2150,7 +2400,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
             clear = { search = ""; if (source.query.isNotEmpty()) submitSearch() },
             sort = { descendingPlaylists = !descendingPlaylists; scroll = LazyListState() },
             view = { pages.toggle(Destination.Playlists); scroll = LazyListState() },
-            create = { tool = PlaylistTool.Create }, smart = { smart = true }, mix = { builder = true },
+            create = { newPlaylist = true }, mix = { builder = MixSource.Library },
             importFile = if (account.offlineOnly) null else ({ PlaylistImportButton(account, signOut, it) { playlistEdited(true) } }),
             columns = categoryColumns, resize = ::resizePage)
         if (!phoneOffline && fileSearch == null && source.searchable && source.section == null) {
@@ -2166,7 +2416,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                         }
                     },
                     downloads = if (store == null) null else ({ openFiles(search) }),
-                    year = { recap = 0 }, smart = { smart = true }, mixes = { builder = true }, category = tab) { dismiss ->
+                    year = { recap = 0 }, mixes = { builder = MixSource.Library }, category = tab) { dismiss ->
                     if (searchDisplay != null) {
                         fun toggle(panel: CategoryPanel) {
                             dismiss()
@@ -2177,7 +2427,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                         DropdownMenuItem(text = { Text("Result display") }, leadingIcon = {
                             Icon(painterResource(R.drawable.oh_grid_2x2), null)
                         }, onClick = { toggle(CategoryPanel.Options) })
-                        if (searchPage) DropdownMenuItem(text = { Text("Sort · " + source.librarySort.title) }, leadingIcon = {
+                        if (searchPage) DropdownMenuItem(text = { Text(boardLanguage[InterfaceLabel.SortMenu] + " · " + source.librarySort.title(boardLanguage)) }, leadingIcon = {
                             Icon(painterResource(R.drawable.oh_arrow_down_up), null)
                         }, onClick = { toggle(CategoryPanel.Sort) })
                         if (source.supportsAccountFilter) DropdownMenuItem(text = { Text("Filters") }, leadingIcon = {
@@ -2186,7 +2436,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                         HorizontalDivider()
                     }
                     if (tab == Destination.Playlists) DropdownMenuItem(text = { Text("New playlist") },
-                        onClick = { dismiss(); tool = PlaylistTool.Create })
+                        onClick = { dismiss(); newPlaylist = true })
                     if (tracks.isNotEmpty()) DropdownMenuItem(text = { Text(if (searchSongActions) "Hide song actions" else "Song actions") },
                         onClick = {
                             dismiss()
@@ -2229,6 +2479,20 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                 catch (_: SessionExpired) { signOut() }
                 catch (_: Exception) { serverPlaysAvailable = false }
             }
+            if (source.supportsCollection && !account.offlineOnly) {
+                access?.let { viewer ->
+                    PhoneChoice("Collection", viewer.views(), source.albumView, { it.label }) { view ->
+                        if (source.albumView != view) {
+                            source = source.copy(albumView = view)
+                            restored = null
+                            page = BrowsePage()
+                            ready = false
+                            scroll = LazyListState()
+                            retry++
+                        }
+                    }
+                }
+            }
             val categorySort = (categoryMode || searchPage) && categoryPanel == CategoryPanel.Sort
             val categoryFilters = (categoryMode || searchPage) && categoryPanel == CategoryPanel.Filters
             if (searchDisplay != null && categoryPanel != null) {
@@ -2240,7 +2504,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                     }, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                     AlbumIcon("Close options", R.drawable.oh_x, raised = false) { categoryPanel = null }
                 }
-                if (categoryOptions) app.otohari.home.LibraryDisplayFields(tab, resultDisplay) {
+                if (categoryOptions) app.otohari.home.LibraryDisplayFields(tab, resultDisplay, LocalLanguage.current.active) {
                     searchDisplay.save(it)
                     scroll = LazyListState()
                 }
@@ -2252,7 +2516,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                 CategoryActionsSlot(inline?.rows != null, bar = {
                     if (inline != null) SelectionBar(inline, account, layout, library, signOut, { tool = PlaylistTool.Add(it) })
                 }) {
-                    CategoryToolbar(source, picks.size + tracks.size, page.next != null, shuffleLabel(null), categoryGrid, categoryColumns, ::resizePage, {
+                    CategoryToolbar(source, picks.size + tracks.size, page.next != null, shuffleControl(null), categoryGrid, categoryColumns, ::resizePage, {
                         pages.toggle(tab)
                         if (categoryPanel == CategoryPanel.Options) categoryPanel = null
                         scroll = LazyListState()
@@ -2267,7 +2531,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                     }) { action ->
                         if (action != CategoryAction.Shuffle) shuffling = null
                         if (tracks.isNotEmpty()) when (action) {
-                            CategoryAction.Play -> library.play(tracks, 0, more)
+                            CategoryAction.Play, CategoryAction.ShuffleAlbums -> library.play(tracks, 0, more)
                             CategoryAction.Shuffle -> shuffle(tracks, source.takeIf { more != null })
                             CategoryAction.Next -> library.enqueue(tracks, QueuePlacement.Next)
                             CategoryAction.End -> library.enqueue(tracks, QueuePlacement.End)
@@ -2282,7 +2546,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                         FilterSupport.Retry -> Unit // Retry action below.
                         FilterSupport.Available -> LaunchedEffect(source) {
                             categoryPanel = null
-                            dnDraft = source.account ?: AccountRules()
+                            dnDraft = source.account ?: source.initialAccountRules
                         }
                     }
                 }
@@ -2302,15 +2566,15 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                 }
             }
             if (!quickFilters && (!categoryMode && !phoneSearch || categoryFilters) && (source.filterable || eligible && (dnFilters == FilterSupport.Available || dnFilters == FilterSupport.Retry))) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (source.filterable && source.account == null) Key(if (categoryMode) "Track filters" else if (source.rules.active) "Filtered · Edit" else "Filter and sort", source.rules.active) {
+                if (source.filterable && source.account == null) Key(if (categoryMode) "Track filters" else if (source.hasLibraryFilters) "Filtered · Edit" else "Filter and sort", source.hasLibraryFilters) {
                     filtering = true
                 }
                 if (eligible && dnFilters == FilterSupport.Retry) {
                     Key("Retry DN filters") { dnFilters = FilterSupport.Checking }
                 }
-                if (eligible && dnFilters == FilterSupport.Available && !source.rules.active) {
+                if (eligible && dnFilters == FilterSupport.Available && !source.hasLibraryFilters) {
                     Key(if (source.account == null) "DN smart filter" else "Edit DN filter", source.account != null) {
-                        dnDraft = source.account ?: AccountRules()
+                        dnDraft = source.account ?: source.initialAccountRules
                     }
                     if (source.account != null) Key("Clear filter") { submitSearch(group = null) }
                 }
@@ -2319,6 +2583,10 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                 Row(Modifier.ownHorizontalDrag().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(active.matchLabel, color = muted)
+                    active.groups.forEachIndexed { index, group ->
+                        val label = group.label(filterArtists)
+                        LabeledKey("$label  ×", "Remove $label") { submitSearch(group = active.removingGroup(index)) }
+                    }
                     active.rules.forEachIndexed { index, rule ->
                         val label = rule.label(filterArtists, albums = tab == Destination.Albums)
                         LabeledKey("$label  ×", "Remove $label") {
@@ -2327,10 +2595,8 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                     }
                 }
             }
-            if (tab == Destination.Artists && (!categoryMode && !phoneSearch || categoryFilters)) LazyRow(Modifier.ownHorizontalDrag(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                itemsIndexed(ArtistScope.entries) { _, option ->
-                    Key(option.title, source.artistScope == option) { submitSearch(option) }
-                }
+            if (tab == Destination.Artists && (!categoryMode && !phoneSearch || categoryFilters)) {
+                ArtistScopeChoices(source.artistScope) { submitSearch(it) }
             }
             if (!phoneSearch && !categoryHeader || categoryMode && categoryPanel == CategoryPanel.Search) Row(
                 Modifier.padding(bottom = if (categoryMode) 14.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -2366,7 +2632,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
             edit = { editing = true }, manage = { managingSections = true }, filtered = ::browseSection,
             browse = { if (!television && it == Destination.Queue) quickQueue = true else go(it) }, open = { pin, pins -> go(tab, pin, neighbors = pins) },
             more = { actions = it }, chooseTracks = { selection = it }, year = { recap = 0 },
-            mixes = { builder = true },
+            mixes = { builder = it },
             queues = if (queueStore != null) ({ libraryQueueFilter = it }) else null,
             listen = ::lookupListen, expired = signOut)
         } else if (!phoneOffline && (!categoryMode || categoryPanel == CategoryPanel.Search) && home.searches.showHints(source, search)) {
@@ -2389,11 +2655,25 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                 requested.take(row.home!!.after).count { it in visible }
             } else emptyMap()
             @Composable fun discoverLinks() {
-                ShortcutGrid(television) {
-                    if (ready && DiscoverBlock.Genres in home.discover.sections && picks.none { it.pin.kind == Kind.Genre }) {
-                        LibraryShortcut(television, "Find a genre", R.drawable.oh_tags) { genreSearch = true }
+                val language = LocalLanguage.current.active
+                val findGenre = ready && DiscoverBlock.Genres in home.discover.sections && picks.none { it.pin.kind == Kind.Genre }
+                val links = home.discover.shortcuts.filter { showRequests || it != DiscoverBlock.Requests }
+                val limit = if (findGenre) 3 else 4
+                if (!television && links.size > limit) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(language[InterfaceLabel.BoardShortcuts], Modifier.weight(1f), color = lime,
+                            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        TextButton({ allDiscoverLinks = !allDiscoverLinks }) {
+                            Text(language[if (allDiscoverLinks) InterfaceLabel.HomeShowLess else InterfaceLabel.HomeShowAll])
+                        }
                     }
-                    for (action in home.discover.shortcuts.filter { showRequests || it != DiscoverBlock.Requests }) LibraryShortcut(television, home.discover.titles[action] ?: action.title, action.glyph) {
+                }
+                ShortcutGrid(television) {
+                    if (findGenre) {
+                        LibraryShortcut(television, language[InterfaceLabel.DiscoverFindGenre], R.drawable.oh_tags) { genreSearch = true }
+                    }
+                    val visibleLinks = if (television || allDiscoverLinks) links else links.take(limit)
+                    for (action in visibleLinks) LibraryShortcut(television, home.discover.label(action, language), action.glyph) {
                         openShortcut(action)
                     }
                 }
@@ -2411,6 +2691,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
             }
             val alphabet = categoryMode && !refreshing && ready &&
                 AlphabetJump.enabled(source.librarySort, picks.size + tracks.size)
+            val browseLanguage = LocalLanguage.current.active
             BrowseViewport(!television && (source.isHome || discover), refreshing || loadingShelves, ::refreshBoard) {
             LazyColumn(Modifier.fillMaxSize().padding(end = if (alphabet) 32.dp else 0.dp)
                 .then(moves?.surface() ?: swipe), state = scroll,
@@ -2425,9 +2706,10 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                 if (quickFilters) item(key = "track-filters") {
                     PhoneTrackFilters(source.rules, favoritesPage = tab == Destination.Favorites, apply = { submitSearch(rules = it, order = null) },
                         edit = { filtering = true },
-                        saveSmart = if ((source.hasLibraryFilters || source.query.isNotBlank()) && source.playlistRules.valid)
-                            ({ smartInitial = source.playlistRules; smart = true }) else null,
-                        addTracks = if (ready && !failed && !account.offlineOnly && page.next == null && tracks.isNotEmpty() &&
+                        saveSmart = source.devicePlaylist?.takeIf { source.hasLibraryFilters || source.query.isNotBlank() }?.let { draft ->
+                            { smartInitial = draft; smart = true }
+                        },
+                        addTracks = if (ready && !failed && !account.offlineOnly && page.next == null && page.picks.isEmpty() && tracks.isNotEmpty() &&
                             (source.hasLibraryFilters || source.query.isNotBlank())) ({ tool = PlaylistTool.Add(tracks) }) else null) {
                         if (source.supportsAccountFilter && !source.hasLibraryFilters) {
                             if (dnFilters == FilterSupport.Available) Key("DN smart filter") {
@@ -2437,12 +2719,19 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                         }
                     }
                 }
-                if (detail == null && source.returnHome && source.section == null) item {
-                    Key("Back to Home", click = ::leaveSection)
+                if (!categoryHeader && detail == null && source.returnHome && source.section == null &&
+                    (television || source.historyShelf == null)) item {
+                    Key(boardLanguage[InterfaceLabel.PinBackHome], click = ::leaveSection)
+                    source.historyShelf?.let { Heading(layout.title(it, boardLanguage)) }
+                }
+                page.recentPlays?.let { data ->
+                    val anchor = "rows:" + (source.historyShelf ?: HomeShelf.Played).title
+                    listenRows(account, home, data, television, preview = null, anchor = anchor, restoreKey = restored?.takeIf { it.shelf == anchor }?.key,
+                        restored = { restored = null }, listen = ::lookupListen)
                 }
                 if (tab == Destination.Added && detail == null) item {
-                    if (!source.returnHome) Key("Back to Library") { go(Destination.Library) }
-                    Heading("Recently added")
+                    if (!source.returnHome) Key(LocalLanguage.current.active[InterfaceLabel.PinBackLibrary]) { go(Destination.Library) }
+                    Heading(LocalLanguage.current.active[InterfaceLabel.SavedAdded])
                 }
                 if (source.isHome) {
                     val offer = home.yearOffer
@@ -2455,23 +2744,28 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                         } else HomeTicket(offer.year, { recap = offer.year }, { home.dismissYear(offer.year) })
                     }
                 }
+                if (genreSuggestion != null) item(key = "browse-genre") {
+                    val label = boardLanguage[InterfaceLabel.GenreSearchAction].replace("{term}", genreSuggestion.title)
+                    LibraryShortcut(television, label, R.drawable.oh_tags) {
+                        focus.clearFocus()
+                        guide = genreSuggestion
+                    }
+                }
                 if (!phoneSearch && tab == Destination.All && detail == null && source.query.isNotBlank()) item {
                     Key("Search beyond library") { catalog = true }
                 }
                 if (discover) {
                     item {
                         Row(Modifier.fillMaxWidth().padding(vertical = if (television) 0.dp else 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            PageTitle(television, if (television) "Discover" else LocalLanguage.current.active[InterfaceLabel.Discover])
+                            val language = LocalLanguage.current.active
+                            PageTitle(television, language[InterfaceLabel.Discover])
                             Spacer(Modifier.weight(1f))
-                            if (television && ready) PageAction(television, if (refreshing || loadingShelves) "Refreshing…" else "Refresh", R.drawable.oh_refresh_cw, ::refreshBoard)
-                            if (television && home.canEdit) PageAction(true, "Edit", R.drawable.oh_pencil) { editing = true }
+                            if (television && ready) PageAction(television, language[if (refreshing || loadingShelves) InterfaceLabel.DiscoverRefresh else InterfaceLabel.Refresh], R.drawable.oh_refresh_cw, ::refreshBoard)
+                            if (television && home.canEdit) PageAction(true, language[InterfaceLabel.EditCommand], R.drawable.oh_pencil) { editing = true }
                         }
                         discoverNotice?.let { Text(it, color = muted) }
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (offerImport && mayOffer) {
-                                Key("Import ListenBrainz history…") { historyOpen = true }
-                                Key("Dismiss import offer") { home.dismissImport() }
-                            }
+                        if (mayOffer) importStage?.let { stage ->
+                            HistoryBanner(stage, television, { historyOpen = true }, home::dismissImport)
                         }
                         if (television) discoverLinks()
                     }
@@ -2479,7 +2773,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                 source.section?.let { section ->
                     item {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Key(if (source.returnHome) "Back to Home" else "Back to Library", click = ::leaveSection)
+                            Key(if (source.returnHome) LocalLanguage.current.active[InterfaceLabel.PinBackHome] else LocalLanguage.current.active[InterfaceLabel.PinBackLibrary], click = ::leaveSection)
                             Text(section.name, Modifier.weight(1f).padding(start = 8.dp), color = lime)
                         }
                         val policy = offline?.index?.policy
@@ -2495,24 +2789,27 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                 if ((savePlaylistOptions || categoryPanel == CategoryPanel.Sort) && source.serverOrder != null) item {
                     Text("Saved filters and playlists keep their own sort order.", style = MaterialTheme.typography.bodySmall)
                 }
-                if (savePlaylistOptions && source.accountPlaylist != null) item {
+                if (savePlaylistOptions && saveAccountPlaylist != null) item {
                     Key("Save as smart playlist") { smart = true }
                 } else if (savePlaylistOptions && source.filterable && source.account != null) item {
                     Text(if (source.query.isNotEmpty()) "Clear the search to save these rules as a playlist."
+                        else if (source.albumView != AlbumView.Mine) "Switch to My library to save a smart playlist."
+                        else if (access != null) "Saving Favorites requires space for a Favorite rule and at most one level of groups."
                         else "To save Favorites as a playlist, use Match all with up to 7 rules.", color = muted)
                 }
-                if (savePlaylistOptions && source.account == null && source.filterable && source.playlistRules.valid) item {
-                    Key("Save as smart playlist") {
-                        smartInitial = source.playlistRules
-                        smart = true
-                    }
+                if (savePlaylistOptions) source.devicePlaylist?.let { draft ->
+                    item { Key("Save as smart playlist") { smartInitial = draft; smart = true } }
                 }
                 if ((tab == Destination.Playlists || tab == Destination.All) && detail == null) item {
                     if (!playlistBrowser && !phoneSearch) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (tab == Destination.Playlists) Key("New playlist") { tool = PlaylistTool.Create }
-                        Key("Smart playlists") { smart = true }
-                        Key("Mix Builder") { builder = true }
+                        if (tab == Destination.Playlists) Key("New playlist") {
+                            if (television) tool = PlaylistTool.Create else newPlaylist = true
+                        }
+                        if (television) Key("Smart playlists") { smart = true }
+                        Key("Mix Builder") { builder = MixSource.Library }
                     }
+                    if (playlistBrowser && picks.isNotEmpty() && playlistSelection.isEmpty())
+                        Text("No playlists match this filter.", color = muted)
                     if (page.playlistsIncomplete) {
                         Text("Some playlists couldn’t load.", color = muted)
                         Key("Retry playlists") { retry++ }
@@ -2520,14 +2817,14 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                 }
                 detail?.let { pin ->
                     item {
-                        if (phonePlaylist || phoneDaily) PhonePlaylistTitle(account, home,
-                            document?.pin ?: if (phoneDaily && store != null && ready && !failed) pin.remembering(tracks) else pin, when {
-                            history.lastOrNull()?.fromSmart == true -> "Back to smart playlists"
-                            fromSearch -> "Back to Search"
-                            tab == Destination.Home -> "Back to Home"
-                            tab == Destination.Playlists -> "Back to playlists"
-                            phoneDaily && tab == Destination.Discover -> "Back to Discover"
-                            else -> "Back"
+                        if (phonePlaylist || phoneDaily || phoneRadio) PhonePlaylistTitle(account, home,
+                            document?.pin ?: if ((phoneDaily || phoneRadio) && store != null && ready && !failed) pin.remembering(tracks) else pin, when {
+                            history.lastOrNull()?.fromSmart == true -> LocalLanguage.current.active[InterfaceLabel.PinBackSmart]
+                            fromSearch -> LocalLanguage.current.active[InterfaceLabel.PinBackSearch]
+                            tab == Destination.Home -> LocalLanguage.current.active[InterfaceLabel.PinBackHome]
+                            tab == Destination.Playlists -> LocalLanguage.current.active[InterfaceLabel.PinBackPlaylists]
+                            phoneDaily && tab == Destination.Discover -> LocalLanguage.current.active[InterfaceLabel.PinBackDiscover]
+                            else -> LocalLanguage.current.active[InterfaceLabel.Back]
                         }, ::backToList, daily, rename = if (document?.canRename == true) ({
                             playlistEdits.rename = true
                         }) else null, artwork = if (phonePlaylist) ({ coverAction(pin, pencil = true) }) else null)
@@ -2544,15 +2841,16 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                                 coverAction(pin)
                             }
                             if (pin.kind != Kind.Artist && pin.kind != Kind.Album) pin.libraryRadio?.let { station ->
-                                Key("${pin.kind.name} radio") { go(tab, station) }
+                                Key(if (pin.kind == Kind.Genre) boardLanguage[InterfaceLabel.ExploreGenreRadio]
+                                    else "${pin.kind.name} radio") { go(tab, station) }
                             }
                             if (pin.kind == Kind.Genre) genreGuide(pin.id)?.let { target ->
-                                Key("Explore genre") { guide = target }
+                                Key(boardLanguage[InterfaceLabel.ExploreGenre]) { guide = target }
                             }
                             if (pin.hasCoverEditor) Key("Manage playlist") { managePlaylist(pin) }
                             if (television) WebDetail(account.webPage(pin), "Open in web app", television = true)
                             if (source.isSmartPlaylist && ready && !failed && !account.offlineOnly) {
-                                val refreshLabel = if (refreshing) "Refreshing…" else "Refresh matches"
+                                val refreshLabel = boardLanguage[if (refreshing) InterfaceLabel.DiscoverRefresh else InterfaceLabel.HomeRefreshMatches]
                                 Key(refreshLabel, click = ::refreshBoard)
                             }
                         }
@@ -2560,9 +2858,9 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                         if (source.isSmartPlaylist && ready && !failed && !refreshing && !account.offlineOnly) {
                             val depends = pin.kind == Kind.Smart ||
                                 layout.smart.firstOrNull { it.pin.key == pin.key }?.rules?.usesPlayHistory == true
-                            val notice = refreshNotice ?: "Listening history changed. Refresh to check for new matches."
+                            val notice = refreshNotice ?: InterfaceLabel.HomeHistoryChange
                                 .takeIf { depends && smartRead != recorded }
-                            if (notice != null) Text(notice, color = muted)
+                            if (notice != null) Text(boardLanguage[notice], color = muted)
                         }
                         if (!television && !phonePlaylist && store != null && pin.kind in listOf(Kind.Playlist, Kind.Smart, Kind.LocalSmart)) {
                             home.storageKey?.let { PlaylistShortcutButton(it, pin) }
@@ -2577,13 +2875,16 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                                 else Key(moreLabel, click = loadNext)
                             }
                         }
+                        if (pin.kind == Kind.Album && !account.offlineOnly) access?.let {
+                            AlbumMembership(account, it, pin, membershipRevision, signOut, ::libraryChanged)
+                        }
                         if (phoneAlbum) {
                             PhoneAlbumHeader(account, pin, album, showRatings, tracks, displayedAlbum.size,
                                 page.next != null, descendingAlbum,
                                 reverse = { descendingAlbum = !descendingAlbum; shuffling = null; shuffleError = null },
                                 savedCount = albumRows?.savedCount, availability = availability,
                                 filter = { availability = it; shuffling = null; shuffleError = null },
-                                shuffleLabel = shuffleLabel(null), back = ::backToList, settings = { settings = true },
+                                shuffleControl = shuffleControl(null), back = ::backToList, settings = { settings = true },
                                 download = if (store == null || tracks.isEmpty()) null else ({
                                     if (offline?.ready == true && !offline.busy && !store.offlineOnly && page.next != null)
                                         store.savePagedAlbum(pin, tracks)
@@ -2597,7 +2898,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                                 more = { shuffling = null; batch = displayedAlbum },
                                 artwork = albumTurn.artwork(pin, retry))
                         } else if (pin.kind == Kind.Album) {
-                            AlbumHeader(account, pin, album, showRatings, television, { editions = true },
+                            AlbumHeader(account, pin, album, showRatings, tracks, page.next != null, television, { editions = true },
                                 { albumTransfers = it }) { go(tab, it) }
                         }
                         if (phoneArtist) phoneArtistContent(pin)
@@ -2606,21 +2907,31 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                                 television, signOut, { go(tab, it) }, { artist -> initialArtist = artist; catalog = true }, ::changeArtist)
                         }
                         if (pin.kind == Kind.Radio && ready && !failed) {
-                            Text(pin.detail, color = muted)
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                if (tracks.isNotEmpty()) Key("Start station") {
-                                    library.startStation(Station(pin), tracks)
-                                    expanded = true
-                                }
-                                Key("New radio mix") {
-                                    if (tracks.isNotEmpty()) {
-                                        home.rememberBatch(pin, tracks)
-                                        radioExclude = tracks.map { it.id }
-                                    }
-                                    retry++
+                            val startStation: () -> Unit = {
+                                shuffling = null
+                                library.startStation(Station(pin), tracks)
+                                expanded = true
+                            }
+                            val newMix: () -> Unit = {
+                                if (!refreshing) {
+                                    if (tracks.isNotEmpty()) home.rememberBatch(pin, tracks)
+                                    refreshBoard()
                                 }
                             }
-                            Text("Start station keeps adding similar tracks. Play runs this batch once.", color = muted)
+                            if (!phoneRadio) Text(pin.caption(boardLanguage), color = muted)
+                            if (refreshing) LinearProgressIndicator(Modifier.fillMaxWidth())
+                            refreshNotice?.let { Text(boardLanguage[it], color = muted) }
+                            if (phoneRadio) PhoneRadioControls(tracks.size, shuffleControl(null), startStation, newMix,
+                                play = { shuffling = null; library.play(tracks, 0, more) },
+                                shuffle = { shuffle(tracks, source.takeIf { more != null }) },
+                                more = { shuffling = null; batch = tracks })
+                            else {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    if (tracks.isNotEmpty()) Key(boardLanguage[InterfaceLabel.ExploreStationStart], click = startStation)
+                                    Key(boardLanguage[InterfaceLabel.MixRadioNew], click = newMix)
+                                }
+                                Text(boardLanguage[if (tracks.isEmpty()) InterfaceLabel.ExploreStationEmpty else InterfaceLabel.RadioInfo], color = muted)
+                            }
                         }
                     }
                 }
@@ -2643,6 +2954,12 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                     fun activate(pin: Pin) {
                         pinPlayback = null
                         shuffling = null
+                        // A release group or artist MBID belongs to Discover, never a library detail request.
+                        if (pin.catalogOnly) {
+                            pin.catalogAlbum?.let { inlineCatalogAlbum = it }
+                            pin.catalogArtist?.let { initialArtist = it; catalog = true }
+                            return
+                        }
                         val plan = layout.playbackPlan(pin)
                         if (pinsActive && plan != null && store?.online != false && library.listeningAlong.value == null) {
                             pinPlayback = PinPlayback(plan, library.requestPlay())
@@ -2654,10 +2971,10 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                                 PageTitle(false, LocalLanguage.current.active[InterfaceLabel.Home])
                                 Spacer(Modifier.weight(1f))
                             } else if (display != null && pins.isNotEmpty()) {
-                                SectionKey("Pinned", id in opened) { toggleSection(id) }
-                            } else Heading("Pinned")
+                                SectionKey(LocalLanguage.current.active[InterfaceLabel.HomePinned], id in opened) { toggleSection(id) }
+                            } else Heading(LocalLanguage.current.active[InterfaceLabel.HomePinned])
                             if (television && ready && home.canEdit && (requested.isNotEmpty() || layout.recent || positions.isNotEmpty() || pinCovers != null)) {
-                                PageAction(television, if (refreshing || loadingShelves || loadingMore) "Refreshing…" else "Refresh", R.drawable.oh_refresh_cw, ::refreshBoard)
+                                PageAction(television, LocalLanguage.current.active[if (refreshing || loadingShelves || loadingMore) InterfaceLabel.DiscoverRefresh else InterfaceLabel.Refresh], R.drawable.oh_refresh_cw, ::refreshBoard)
                             }
                             if (television && store != null) PageAction(television, "Downloaded only", R.drawable.oh_download) {
                                 downloadedBoard.reset()
@@ -2668,35 +2985,35 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                                 val focus = remember { FocusRequester() }
                                 val canArrange = television && home.canPin && pins.isNotEmpty()
                                 Box(if (!canArrange) Modifier.focusRequester(focus) else Modifier) {
-                                    PageAction(television, "Edit Home", R.drawable.oh_pencil) { editing = true }
+                                    PageAction(television, LocalLanguage.current.active[InterfaceLabel.SavedEditHome], R.drawable.oh_pencil) { editing = true }
                                 }
                                 if (canArrange) Box(Modifier.focusRequester(focus)) {
-                                    Key("Arrange pins") { arrangingPins = true; editing = true }
+                                    Key(LocalLanguage.current.active[InterfaceLabel.PinArrange]) { arrangingPins = true; editing = true }
                                 }
                                 if (returnToPins) LaunchedEffect(canArrange) {
                                     withFrameNanos { }
                                     focus.requestFocus()
                                     returnToPins = false
                                 }
-                            } else if (!home.canEdit && ready) Key("Retry pins") { retry++ }
+                            } else if (!home.canEdit && ready) Key(LocalLanguage.current.active[InterfaceLabel.PinRetry]) { retry++ }
                         }
-                        refreshNotice?.let { Text(it, color = muted) }
+                        refreshNotice?.let { Text(boardLanguage[it], color = muted) }
                         if (shelfUpdates && (extras.homeBuild != null || extras.discoverBuild != null)) {
-                            Text("Updating Home…", color = muted)
+                            Text(LocalLanguage.current.active[InterfaceLabel.PinUpdating], color = muted)
                         }
-                        if (home.canEdit && !home.canPin) Text("Couldn’t read saved pins. They’re still on this device.", color = muted)
+                        if (home.canEdit && !home.canPin) Text(LocalLanguage.current.active[InterfaceLabel.PinUnavailable], color = muted)
                         else if (pins.isEmpty() && (television || requested.isEmpty() && !layout.recent && positions.isEmpty()))
-                            Text("Pin music from Discover, Playlists or Tracks.", color = muted)
+                            Text(LocalLanguage.current.active[InterfaceLabel.PinHint], color = muted)
                         if (!television && pins.isNotEmpty()) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.weight(1f)) {
-                                    if (display != null) PhoneSection("Pinned", id in opened) { toggleSection(id) }
-                                    else Heading("Pinned")
+                                    if (display != null) PhoneSection(LocalLanguage.current.active[InterfaceLabel.HomePinned], id in opened) { toggleSection(id) }
+                                    else Heading(LocalLanguage.current.active[InterfaceLabel.HomePinned])
                                 }
                                 if (home.canPin) TextButton({ arrangingPins = true; editing = true }) {
                                     Icon(androidx.compose.ui.res.painterResource(R.drawable.oh_sliders_horizontal), null, Modifier.size(17.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Arrange pins")
+                                    Text(LocalLanguage.current.active[InterfaceLabel.PinArrange])
                                 }
                             }
                         }
@@ -2726,12 +3043,13 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                     } else itemsIndexed(layout.pins, key = { i, _ -> lineKey("pins", i) }) { _, pin ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             when (pin.kind) {
+                                Kind.CatalogAlbum, Kind.CatalogArtist -> Cover(account, "", Modifier.size(48.dp), tile = pin.catalogTile)
                                 Kind.Artist -> Cover(account, pin.id, Modifier.size(48.dp), artist = pin)
                                 Kind.Album -> Cover(account, pin.id, Modifier.size(48.dp))
                                 Kind.Track -> Cover(account, pin.track(), Modifier.size(48.dp))
                                 else -> CollectionCover(account, home.gallery.art(pin.key).parts, Modifier.size(48.dp), pin = pin)
                             }
-                            MusicRow(pin.title, listOf(pin.label, pin.detail).filter { it.isNotBlank() }.joinToString(" · "), false) {
+                            MusicRow(pin.title, pin.caption(LocalLanguage.current.active, includeKind = true), false) {
                                 activate(pin)
                             }
                         }
@@ -2759,14 +3077,19 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                     // Use the original group for data and focus. Headings can be renamed or duplicated.
                     val all = row?.rows ?: groups[rowID].orEmpty()
                     if (row?.block == DiscoverBlock.Genres) item {
-                        Key("Find a genre") { genreSearch = true }
+                        Key(LocalLanguage.current.active[InterfaceLabel.DiscoverFindGenre]) { genreSearch = true }
                     }
                     val shelf = visible.firstOrNull { it.title == rowID }
                     val customName = shelf?.let { layout.titles[it] }
                         ?: row?.block?.takeUnless { it == DiscoverBlock.Albums }?.let { home.discover.titles[it] }
-                    val name = customName ?: row?.title ?: rowID
+                    val name = when {
+                        customName != null -> customName
+                        row == null -> shelf?.label(browseLanguage) ?: rowID
+                        row.block == DiscoverBlock.Albums -> row.title
+                        else -> row.block.label(browseLanguage)
+                    }
                     val id = row?.id ?: shelf?.key
-                    val cards = row?.guides ?: shelf?.let { extras.guides(it) }.orEmpty()
+                    val cards = row?.guides ?: shelf?.takeIf { requested == loadedShelves }?.let { extras.guides(it) }.orEmpty()
                     val dedicated = row?.block?.recommendation != null || shelf?.guidePreview == true
                     val single = cards.singleOrNull()?.takeIf { dedicated }
                     val style = if (row != null) home.discover.displays[row.block] else home.displays[id]
@@ -2775,13 +3098,15 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                     val shortcut = shelf?.shortcut
                     if (shortcut != null) {
                         item(key = "shortcut:" + shortcut.key) {
-                            Key((customName ?: shortcut.title) + "  ›") { openShortcut(shortcut) }
+                            if (television) Key("$name  ›") { openShortcut(shortcut) }
+                            else PhoneSection(name) { openShortcut(shortcut) }
                         }
                         continue
                     }
-                    if (shelf == HomeShelf.Listens || shelf == HomeShelf.Played && extras.albumHistory != null) {
-                        val data = (if (shelf == HomeShelf.Played) extras.albumHistory else extras.history) ?: continue
-                        listenShelf(account, home, data, television, display, shelf.key in opened, shelf,
+                    val historyPage = shelf?.let(extras::historyFor)
+                    if (requested == loadedShelves && display?.preview != false && shelf != null &&
+                        historyPage != null && historyPage.listens.isNotEmpty()) {
+                        listenShelf(account, home, historyPage, television, display, shelf.key in opened, shelf,
                             restoreKey = restored?.takeIf { it.shelf == "rows:$rowID" }?.key, restored = { restored = null },
                             toggle = { toggleSection(shelf.key) }, listen = ::lookupListen)
                         continue
@@ -2789,13 +3114,15 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                     val feature = row?.block?.preview ?: shelf?.takeIf { it.discovery }
                     if (feature != null || single != null) {
                         val styleForCards = display ?: discoveryDisplay(television)
-                        val heading = customName ?: feature?.titleFor(styleForCards.period) ?: name
+                        val heading = customName ?: feature?.titleFor(styleForCards.period, browseLanguage) ?: name
                         val data = single?.preview(styleForCards.capacity)
                             ?: if (requested == loadedShelves && periods[feature] == loadedPeriods[feature]) extras.previews[feature] else null
                         val anchor = "rows:$rowID"
-                        item {
+                        val headingID = "heading:$anchor"
+                        item(key = headingID) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 val show = {
+                                    if (television) restored = ReturnPage(source, page, scroll, headingID, "", null)
                                     if (single != null) guide = single
                                     if (feature == HomeShelf.Told) choices = ""
                                     if (feature == HomeShelf.Groups) taste = true
@@ -2804,14 +3131,31 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                                     Unit
                                 }
                                 if (television) {
-                                    Text(heading, Modifier.weight(1f), fontWeight = FontWeight.Bold, color = lime)
-                                    Key("View all", click = show)
+                                    DiscoveryHeading(heading, restored?.shelf == headingID, { restored = null }, show)
                                 } else PhoneSection(heading, click = show)
                             }
                             if (display?.preview != false && data != null) {
-                                val summary = data.summary(LocalLanguage.current.active)
-                                if (summary.isNotBlank()) Text(summary, color = muted)
-                                else if (data.cards.isEmpty()) Text("Nothing here yet.", color = muted)
+                                val build = data.weeklyRefresh
+                                val notice = if (build != null) weeklyNotice else null
+                                if (notice == InterfaceLabel.ShowNewPicks) {
+                                    val update = { reloadShelves(listOf(HomeShelf.Week)) }
+                                    if (television) Key(boardLanguage[notice], click = update)
+                                    else TextButton(onClick = update) { Text(boardLanguage[notice], color = lime) }
+                                } else {
+                                    val summary = notice?.let { boardLanguage[it] } ?: data.summary(LocalLanguage.current.active)
+                                    if (summary.isNotBlank()) Text(summary, color = muted)
+                                    else if (data.cards.isEmpty()) Text(boardLanguage[InterfaceLabel.EmptyGuide], color = muted)
+                                }
+                                if (build != null && notice == null) WatchWeeklySet(account, build,
+                                    boardVisible() && !loadingShelves && !refreshing && store?.online != false, signOut) { fresh ->
+                                    if (extras.previews[HomeShelf.Week]?.weeklyRefresh === build && !loadingShelves) {
+                                        when {
+                                            fresh == null -> weeklyNotice = InterfaceLabel.DiscoverStillUpdating
+                                            data.cards.isNotEmpty() -> weeklyNotice = InterfaceLabel.ShowNewPicks
+                                            else -> extras = extras.replacingWeek(build, fresh)
+                                        }
+                                    }
+                                }
                             }
                         }
                         if (data != null && styleForCards.preview) {
@@ -2839,7 +3183,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                     }
                     val hasMore = shelf != null && extras.continuation(shelf) != null
                     val songSection = shelf != null && all.firstOrNull()?.pin?.kind == Kind.Track
-                    val linked = shelf?.librarySource(source.artistScope)
+                    val linked = shelf?.headingSource(source.artistScope, preview = display?.preview != false && all.isNotEmpty())
                     val controls = id != null && (linked != null || display != null || hasMore || songSection || shelf != null && all.size > ShelfDisplay.STANDARD)
                     val rows = if (shelf != null && controls && id !in opened && display == null) shelf.standardPreview(all) else all
                     if (controls) {
@@ -2847,8 +3191,8 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                             item(key = shelf.anchor) {
                                 val requester = remember { FocusRequester() }
                                 Box(Modifier.focusRequester(requester)) {
-                                    if (television) Key("$name  ›", true) { browseList(linked, shelf.anchor) }
-                                    else PhoneSection(if (shelf == HomeShelf.Added && customName == null) "Recently added" else name) {
+                                    if (television) Key("$name  ›") { browseList(linked, shelf.anchor) }
+                                    else PhoneSection(if (shelf == HomeShelf.Added && customName == null) LocalLanguage.current.active[InterfaceLabel.SavedAdded] else name) {
                                         browseList(linked, shelf.anchor)
                                     }
                                 }
@@ -2861,6 +3205,12 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                                 }
                             }
                             if (display?.preview == false) continue
+                            if (all.isEmpty() && cards.isEmpty()) {
+                                if (!loadingShelves && requested == loadedShelves && headings == loadedHeadings && extras.emptyPreview(shelf)) {
+                                    item { Text(boardLanguage[historyPage?.note ?: InterfaceLabel.EmptyGuide], color = muted) }
+                                }
+                                continue
+                            }
                         } else item {
                             if (television) SectionKey(name, id in opened) { toggleSection(id) }
                             else PhoneSection(name, id in opened) { toggleSection(id) }
@@ -2868,11 +3218,11 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                         if (songSection && id in opened) item {
                             val songs = remember(extras, shelf) { extras.songs(shelf) }
                             if (songs.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Key("Play") { shuffling = null; library.play(songs, 0, extras.continuation(shelf)) }
-                                if (songs.size > 1 || hasMore) Key(shuffleLabel(shelf)) {
+                                Key(boardLanguage[InterfaceLabel.Play]) { shuffling = null; library.play(songs, 0, extras.continuation(shelf)) }
+                                if (songs.size > 1 || hasMore) Key(boardLanguage[shuffleControl(shelf).label]) {
                                     shuffle(songs, extras.shuffleSource(shelf), shelf)
                                 }
-                                Key("More") { shuffling = null; batch = songs }
+                                Key(boardLanguage[InterfaceLabel.MorePick]) { shuffling = null; batch = songs }
                             }
                         }
                         if (id !in opened && display != null) {
@@ -2964,15 +3314,15 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                     }
                     if (hasMore && id in opened) item(key = "more:" + shelf.key) {
                         val busy = paging == shelf || loadingShelves
-                        if (busy && !television) Text("Loading…", color = muted)
+                        if (busy && !television) Text(LocalLanguage.current.active[InterfaceLabel.SavedLoading], color = muted)
                         else Box(Modifier.onFocusChanged {
                             if (it.hasFocus) focusedPager = shelf
                             else if (focusedPager == shelf) focusedPager = null
                         }) {
                             val label = when {
-                                busy -> "Loading…"
-                                pageError == shelf -> "Retry " + name
-                                else -> "Load more · " + name
+                                busy -> LocalLanguage.current.active[InterfaceLabel.SavedLoading]
+                                pageError == shelf -> boardLanguage[InterfaceLabel.HomeRetryShelf].replace("{title}", name)
+                                else -> boardLanguage[InterfaceLabel.HomeLoadShelf].replace("{title}", name)
                             }
                             Key(label) {
                                 if (!busy && paging == null) { pageError = null; paging = shelf }
@@ -2985,14 +3335,15 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                 val recentDisplay = if (source.isHome && layout.recent) home.displays[ShelfDisplay.RECENT] else null
                 val previewRecent = recentDisplay != null && ShelfDisplay.RECENT !in opened
                 if (source.isHome || discover && requested.isNotEmpty()) {
-                    if (loadingShelves) item { Text("Loading sections…", color = muted) }
+                    if (loadingShelves) item { Text(boardLanguage[InterfaceLabel.HomeLoadingSections], color = muted) }
                     if (!loadingShelves && requested == loadedShelves && extras.unavailable.isNotEmpty()) item {
-                        Text("Couldn’t update · " + extras.unavailable.joinToString { it.title }, color = muted)
-                        Key("Retry sections") { reloadShelves(extras.unavailable) }
+                        val names = extras.unavailable.joinToString { if (source.isHome) layout.title(it, boardLanguage) else it.label(boardLanguage) }
+                        Text(boardLanguage[InterfaceLabel.HomeSectionFailure].replace("{title}", names), color = muted)
+                        Key(boardLanguage[InterfaceLabel.HomeRetrySections]) { reloadShelves(extras.unavailable) }
                     }
                     if (source.isHome && layout.recent) item {
-                        if (recentDisplay == null) Heading("Recently added")
-                        else SectionKey("Recently added", !previewRecent) { toggleSection(ShelfDisplay.RECENT) }
+                        if (recentDisplay == null) Heading(LocalLanguage.current.active[InterfaceLabel.SavedAdded])
+                        else SectionKey(LocalLanguage.current.active[InterfaceLabel.SavedAdded], !previewRecent) { toggleSection(ShelfDisplay.RECENT) }
                     }
                 }
                 if (localOnly && offline != null) item {
@@ -3007,19 +3358,13 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                         EditStatus(store)
                         offline.message?.let { Text(it, color = muted) }
                         if (television || downloadTools) {
-                            if (phoneOffline) MenuAction(false, R.drawable.oh_search, "Search downloads") { openFiles(offlineFilter) }
-                            Text("${offline.songs.size} saved · ${offline.songs.sumOf { it.bytes } / 1_048_576} MiB", color = muted)
-                            DownloadCollections(store, layout.smart, home.filters, { downloadDraft = it }) { library.play(it, 0) }
-                            if (offline.songs.isNotEmpty() && !offline.busy && !account.offlineOnly) {
-                                Key("Refresh favorites and ratings") { store.refreshMarks() }
-                                Key("Refresh song details") { store.refreshDetails() }
-                                Text("Update library details without downloading audio again.", color = muted)
-                                Key(if (offline.played == null) "Save recent plays" else "Refresh recent plays") { store.refreshPlayed() }
-                                Text("Save up to 100 downloads in DN play order. Refresh here to include newer plays.", color = muted)
+                            @Composable fun tools() {
+                                Text("${offline.songs.size} saved · ${storageSize(offline.songs.sumOf { it.bytes })}", color = muted)
+                                if (phoneOffline) MenuAction(false, R.drawable.oh_search, "Search downloads") { openFiles(offlineFilter) }
+                                DownloadCollections(store, layout.smart, home.filters, television, { downloadDraft = it }) { library.play(it, 0) }
+                                DownloadMaintenance(store, offline, television)
                             }
-                            if (!offline.busy && offline.played != null) {
-                                Key("Clear saved play order") { store.clearPlayed() }
-                            }
+                            if (phoneOffline) StoragePanel { tools() } else tools()
                         }
                         if (offline.songs.isNotEmpty()) {
                             if (phoneOffline) OfflineSongFilter(localFilter) { localFilter = it }
@@ -3040,7 +3385,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                             if (available.isNotEmpty()) library.play(available, 0)
                         }, modifier = Modifier.weight(1f, fill = false)) {
                             Icon(androidx.compose.ui.res.painterResource(R.drawable.oh_play), null, Modifier.size(18.dp))
-                            Text("Play downloaded (" + savedCount + ")", Modifier.padding(start = 6.dp))
+                            Text(LocalLanguage.current.active[InterfaceLabel.MixPlayDownloaded].replace("{n}", savedCount.toString()), Modifier.padding(start = 6.dp))
                         }
                         if (phonePlaylist) AlbumIcon("More", R.drawable.oh_ellipsis_vertical) {
                             shuffling = null
@@ -3052,7 +3397,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                     if (smartLimit) Text("More than 10,000 matches. Narrow the rules to continue.")
                     if (phoneSearch) PhoneSearchFailure({ retry++ },
                         if (store == null) null else ({ openFiles(source.query) }))
-                    else Key("Couldn’t load · Retry") { retry++ }
+                    else Key(LocalLanguage.current.active[InterfaceLabel.PinLoadRetry]) { retry++ }
                     if (store != null && !smartLimit) layout.smart.firstOrNull { it.pin.key == detail?.key }?.let { list ->
                         OfflineSmartButton(store, list) { library.play(it, 0) }
                     }
@@ -3060,7 +3405,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                         val local = remember(offline?.songs, mix) {
                             DownloadedMixIndex(offline?.songs.orEmpty().associate { it.track.id to it.track }).songs(mix)
                         }
-                        if (local.isNotEmpty()) Key("Play downloaded (" + local.size + ")") { library.play(local, 0) }
+                        if (local.isNotEmpty()) Key(LocalLanguage.current.active[InterfaceLabel.MixPlayDownloaded].replace("{n}", local.size.toString())) { library.play(local, 0) }
                     }
                     if (store != null && !phoneSearch) {
                         if (source.searchable) Key("Search downloads") { openFiles(source.query) }
@@ -3070,7 +3415,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                 else if (!ready && phonePlaylist && source.isSmartPlaylist) {
                     item {
                         Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(if (smartPreview.first == 0) "Loading…" else "Loading… · " + smartPreview.first,
+                            Text(if (smartPreview.first == 0) LocalLanguage.current.active[InterfaceLabel.SavedLoading] else LocalLanguage.current.active[InterfaceLabel.SavedLoading] + " · " + smartPreview.first,
                                 color = muted, style = MaterialTheme.typography.bodyMedium)
                             LinearProgressIndicator(Modifier.fillMaxWidth(), color = lime)
                         }
@@ -3085,13 +3430,13 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                         }
                     }
                 }
-                else if (!ready) item { Text("Loading…", color = muted) }
+                else if (!ready) item { Text(LocalLanguage.current.active[InterfaceLabel.SavedLoading], color = muted) }
                 else if (discover && discoverNotice == null && discoverRows.isEmpty() && (requested.isEmpty() || !loadingShelves && requested == loadedShelves && extras.unavailable.isEmpty())) item {
-                    Text("No items in these sections yet. Edit Discover to choose other sections.", color = muted)
+                    Text(LocalLanguage.current.active[InterfaceLabel.DiscoverEmpty], color = muted)
                 }
                 else if (detail?.kind == Kind.Mix && tracks.isEmpty()) item {
-                    Text("No playable songs in this daily mix right now.", color = muted)
-                    Key("Refresh mix") { retry++ }
+                    Text(LocalLanguage.current.active[InterfaceLabel.MixDailyEmpty], color = muted)
+                    Key(LocalLanguage.current.active[InterfaceLabel.MixRefresh]) { retry++ }
                 }
                 else if (categoryMode && tab == Destination.Favorites && tracks.isEmpty() && page.next == null) item {
                     EmptyFavorites(source.query.isNotEmpty() || source.hasLibraryFilters || source.account != null) {
@@ -3100,9 +3445,9 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                         submitSearch(rules = SmartRules(), group = null, order = null)
                     }
                 }
-                else if (!discover && !(phoneSearch && tab == Destination.All && source.query.isBlank()) &&
+                else if (genreSuggestion == null && !discover && detail?.kind != Kind.Radio && !(phoneSearch && tab == Destination.All && source.query.isBlank()) &&
                     !(inlineCatalogEnabled && (inlineCatalog.loading || inlineCatalog.hasResults)) &&
-                    tracks.isEmpty() && playlistOrder == null && picks.isEmpty() && page.guides.isEmpty() && visible.isEmpty() && (!source.isHome || layout.recent)) item {
+                    page.recentPlays == null && tracks.isEmpty() && playlistOrder == null && picks.isEmpty() && page.guides.isEmpty() && visible.isEmpty() && (!source.isHome || layout.recent)) item {
                     Text(when {
                         page.owned != null && page.next != null -> "Load more to check the remaining releases."
                         page.owned != null -> "No library releases of this type."
@@ -3113,7 +3458,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                         phoneOffline -> if (localQuery.isEmpty()) shelf.empty else "No matching songs."
                         localOnly && source.query.isEmpty() -> "Use More on a song to save it here."
                         source.query.isNotEmpty() -> LocalLanguage.current.active[InterfaceLabel.SearchNoMatch]
-                        else -> "No playable library music here yet."
+                        else -> LocalLanguage.current.active[InterfaceLabel.HomeNoMusic]
                     }, color = muted)
                 }
                 if (previewRecent && tracks.isNotEmpty()) {
@@ -3127,7 +3472,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                 if (phonePlaylist && savedCount == 0) item {
                     PhonePlaylistActions(tracks.size, playlistRows.isNotEmpty(), page.next != null, playlist?.savedCount, availability,
                         filter = { availability = it; shuffling = null; shuffleError = null },
-                        shuffleLabel = shuffleLabel(null),
+                        shuffleControl = shuffleControl(null),
                         play = { shuffling = null; library.play(playlistRows, 0, playlistNext) },
                         shuffle = { shuffle(playlistRows, source.takeIf { playlistNext != null }) },
                         refresh = if (source.isSmartPlaylist && ready && !failed && !account.offlineOnly) ::refreshBoard else null,
@@ -3136,24 +3481,27 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                     MenuAction(false, R.drawable.oh_ellipsis_vertical, "More") { shuffling = null; batch = tracks }
                 }
                 if (artistOverview && !showingSongs) return@LazyColumn
-                if (phoneSearch && tab == Destination.All && tracks.isNotEmpty()) item { Heading("Songs in your library") }
-                if (!categoryMode && (!phoneSearch || searchSongActions) && !phonePlaylist && !phoneAlbum && !phoneArtist && tracks.isNotEmpty()) item {
+                if (detail?.kind == Kind.Artist && source.artistSection == ArtistSection.Popularity && tracks.isNotEmpty()) item {
+                    Text("ListenBrainz top 50 first when available. Other songs stay in library order.", color = muted)
+                }
+                if (phoneSearch && tab == Destination.All && tracks.isNotEmpty()) item { Heading(if (access == null) "Songs in your library" else "Songs on the server") }
+                if (!categoryMode && (!phoneSearch || searchSongActions) && !phonePlaylist && !phoneRadio && !phoneAlbum && !phoneArtist && tracks.isNotEmpty()) item {
                     if (source.artistSection == ArtistSection.Appearances) Heading("Guest tracks")
                     if (!phoneSearch && tab == Destination.All && detail == null) Heading("Tracks")
                     if (phoneSearch || phoneOffline || (phoneDaily && daily != null)) {
-                        PlaylistTransport(tracks.size, true, shuffleLabel(null),
+                        PlaylistTransport(tracks.size, true, shuffleControl(null),
                             play = { shuffling = null; library.play(tracks, 0, more) },
                             shuffle = { shuffle(tracks, source.takeIf { more != null }) },
                             refresh = null, refreshing = false, more = { shuffling = null; batch = tracks })
                     } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Key("Play") { shuffling = null; library.play(tracks, 0, more) }
-                        Key(shuffleLabel(null)) {
+                        Key(boardLanguage[InterfaceLabel.Play]) { shuffling = null; library.play(tracks, 0, more) }
+                        Key(boardLanguage[shuffleControl(null).label]) {
                             shuffle(tracks, source.takeIf { more != null && !it.isHome })
                         }
                         if (daily == null) {
                             Text(if (tracks.size == 1) "1 track" else "${tracks.size} tracks", Modifier.weight(1f), color = muted, fontSize = 13.sp)
                         } else Spacer(Modifier.weight(1f))
-                        Key("More") { shuffling = null; batch = tracks }
+                        Key(boardLanguage[InterfaceLabel.MorePick]) { shuffling = null; batch = tracks }
                     }
                 }
                 if (!phonePlaylist && !phoneAlbum && !phoneArtist && (if (phoneSearch) searchSongActions else categoryOptions) && store != null && !localOnly && tracks.isNotEmpty()) item {
@@ -3215,6 +3563,12 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                             select = hold,
                             more = { shuffling = null; actions = track })
                     }
+                } else if (phoneRadio) itemsIndexed(tracks) { index, song ->
+                    SelectionCell(inlineSongs, index) { hold ->
+                        CategoryTrack(account, song, song.artist, index == playingRow, grid = false,
+                            open = { shuffling = null; library.play(tracks, index, more) },
+                            hold = hold, more = { shuffling = null; actions = song })
+                    }
                 } else if (categoryMode || phoneSearch) {
                     items((tracks.size + categoryColumns - 1) / categoryColumns) { line ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -3270,20 +3624,20 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                             if (phoneArtist || phoneOffline) AlbumIcon("More", R.drawable.oh_ellipsis_vertical, raised = false) {
                                 shuffling = null
                                 actions = track
-                            } else Key("More") { shuffling = null; actions = track }
+                            } else Key(boardLanguage[InterfaceLabel.MorePick]) { shuffling = null; actions = track }
                         }
                     }
                 }
                 if (page.next != null && !refreshing) item {
-                    Key(if (loadingMore) "Loading…" else if (failed) "Retry page" else "Load more") {
+                    Key(if (loadingMore) LocalLanguage.current.active[InterfaceLabel.SavedLoading] else if (failed) "Retry page" else "Load more") {
                         refreshNotice = null
                         loadingMore = true
                     }
                     // DN expires the history filter clock after 24 hours. Let the listener
                     // replace the results instead of silently appending a different snapshot.
                     if (failed && !loadingMore && source.account?.usesClock == true) {
-                        Text(refreshNotice ?: "If this page has expired, refresh from the beginning.", color = muted)
-                        Key("Refresh from first page", click = ::refreshBoard)
+                        Text(boardLanguage[refreshNotice ?: InterfaceLabel.HomeExpiredPage], color = muted)
+                        Key(boardLanguage[InterfaceLabel.HomeFirstPage], click = ::refreshBoard)
                     }
                 } else if (detail?.kind == Kind.Album && ready && !failed) {
                     if (compareAlbum && missingAlbum.isNotEmpty() && (!phoneAlbum || availability == PlaylistAvailability.All)) {
@@ -3345,7 +3699,8 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                                     }
                                 }
                             } else null
-                        SelectionBar(inline, account, layout, library, signOut, { tool = PlaylistTool.Add(it) }, removal)
+                        SelectionBar(inline, account, layout, library, signOut, { tool = PlaylistTool.Add(it) }, removal,
+                            manageDownloads = phoneOffline && inline.rows === inlineSongs)
                     }
                     else if (!television) PhoneNavigation(if (fromSearch || fileSearch != null) Destination.All else tab, account.offlineOnly || savedHome == true,
                         requests = { requests = true }, settings = { settings = true }, downloads = store != null) { selectRoot(it) }

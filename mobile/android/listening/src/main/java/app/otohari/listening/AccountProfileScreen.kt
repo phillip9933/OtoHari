@@ -6,6 +6,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
@@ -34,6 +36,7 @@ internal fun AccountProfileScreen(session: DroppedNeedle.Session, television: Bo
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var profile by remember { mutableStateOf<AccountProfile?>(null) }
+    var connected by remember { mutableStateOf<ConnectedPlaylists?>(null) }
     var flames by remember { mutableStateOf<AlbumFlameSetting?>(null) }
     var photo by remember { mutableStateOf<Bitmap?>(null) }
     var draftPhoto by remember { mutableStateOf<Bitmap?>(null) }
@@ -84,6 +87,10 @@ internal fun AccountProfileScreen(session: DroppedNeedle.Session, television: Bo
             catch (e: SessionExpired) { throw e }
             catch (_: Exception) { message = "Couldn’t load popular track flames. Refresh to try again."; null }
         }
+        connected = try { session.connectedPlaylists() }
+        catch (e: CancellationException) { throw e }
+        catch (e: SessionExpired) { throw e }
+        catch (_: Exception) { message = "Couldn’t load connected app playlists. Refresh to try again."; null }
         if (fresh.hasPhoto) {
             try {
                 photo = withContext(Dispatchers.Default) {
@@ -95,6 +102,11 @@ internal fun AccountProfileScreen(session: DroppedNeedle.Session, television: Bo
         }
     }
     LaunchedEffect(session) { refresh() }
+    fun savePlaylistOption(current: ConnectedPlaylists, option: ConnectedPlaylist, enabled: Boolean) {
+        runChange(write = true) {
+            connected = session.setConnectedPlaylist(current, option, enabled)
+        }
+    }
     val picker = if (television) null else rememberLauncherForActivityResult(PickVisualMedia()) { uri ->
         if (uri?.scheme == "content") runChange {
             try {
@@ -140,6 +152,7 @@ internal fun AccountProfileScreen(session: DroppedNeedle.Session, television: Bo
                     Image(it, "Edit DN profile", Modifier.weight(1f).aspectRatio(1f))
                 }
             }
+            connected?.let { ConnectedPlaylistOptions(it, busy, television, ::savePlaylistOption) }
         } else if (entry != null) key(change, preview) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).imePadding(),
                 verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -233,6 +246,17 @@ internal fun AccountProfileScreen(session: DroppedNeedle.Session, television: Bo
                                 }
                             }
                         }
+                        entry.libraryAccess?.let { access ->
+                            Text(if (access.own) "Personal library" else "Whole library", color = lettering,
+                                style = MaterialTheme.typography.titleMedium)
+                            Text(when {
+                                access.restricted -> "An admin must approve albums you add from this server."
+                                access.own -> "You can add albums from this server without approval."
+                                else -> "New albums appear automatically. Albums you remove stay on the server."
+                            }, color = muted, style = MaterialTheme.typography.bodyMedium)
+                        }
+                        connected?.let { AccountCard { ConnectedPlaylistOptions(it, busy, television, ::savePlaylistOption) } }
+                        RatingSharing(session, expired)
                         Text("Profile changes apply across your DroppedNeedle devices.", color = muted,
                             style = MaterialTheme.typography.bodySmall)
                         session.serverQrAddress?.let { address ->
@@ -302,5 +326,25 @@ internal fun AccountToolbar(title: String, editing: Boolean, busy: Boolean, savi
 internal fun AccountCard(content: @Composable ColumnScope.() -> Unit) {
     Surface(Modifier.fillMaxWidth(), color = panel, contentColor = lettering, shape = RoundedCornerShape(16.dp)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+    }
+}
+
+@Composable
+private fun ConnectedPlaylistOptions(current: ConnectedPlaylists, busy: Boolean, television: Boolean,
+                                     save: (ConnectedPlaylists, ConnectedPlaylist, Boolean) -> Unit) {
+    Text("Playlists in connected apps", style = MaterialTheme.typography.titleMedium)
+    Text("Only affects OpenSubsonic and Jellyfin apps on your DN account.", color = muted,
+        style = MaterialTheme.typography.bodyMedium)
+    for (option in ConnectedPlaylist.entries) {
+        val enabled = current[option] ?: continue
+        if (television) {
+            Key(option.title + if (enabled) " · On" else " · Off") { if (!busy) save(current, option, !enabled) }
+        } else {
+            Row(Modifier.fillMaxWidth().toggleable(enabled, enabled = !busy, role = Role.Switch,
+                onValueChange = { save(current, option, it) }), verticalAlignment = Alignment.CenterVertically) {
+                Text(option.title, Modifier.weight(1f))
+                ListeningSwitch(enabled, null, enabled = !busy)
+            }
+        }
     }
 }

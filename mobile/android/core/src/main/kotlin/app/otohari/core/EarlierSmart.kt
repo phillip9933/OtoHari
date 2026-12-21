@@ -25,6 +25,8 @@ internal object EarlierSmart {
         val mode = row.get("match")
         require(mode == "all" || mode == "any")
         val children = row.getJSONArray("rules")
+        // The caller applies the validated sort and limit to the root.
+        if (depth == 0 && children.length() == 0) return SmartRules(any = mode == "any")
         require(children.length() in 1..255)
         var filter = TrackFilter()
         val extras = mutableMapOf<Condition, String>()

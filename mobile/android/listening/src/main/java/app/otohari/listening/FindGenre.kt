@@ -24,36 +24,37 @@ import app.otohari.core.*
 
 @Composable
 internal fun ColumnScope.FindGenre(rows: List<Pick>, television: Boolean, select: (DiscoverGuide) -> Unit, close: () -> Unit) {
+    val language = LocalLanguage.current.active
     var term by remember { mutableStateOf("") }
     val focus = remember { FocusRequester() }
     val target = genreGuide(term)
     BackHandler(onBack = close)
     if (television) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Key("Cancel", click = close)
+            Key(language[InterfaceLabel.Cancel], click = close)
             Spacer(Modifier.width(12.dp))
-            Heading("Find a genre")
+            Heading(language[InterfaceLabel.DiscoverFindGenre])
         }
     } else {
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AlbumIcon("Cancel", R.drawable.oh_arrow_left, raised = false, click = close)
-            Text("Find a genre", Modifier.weight(1f).semantics { heading() }, color = lettering,
+            AlbumIcon(language[InterfaceLabel.Cancel], R.drawable.oh_arrow_left, raised = false, click = close)
+            Text(language[InterfaceLabel.DiscoverFindGenre], Modifier.weight(1f).semantics { heading() }, color = lettering,
                 style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         }
     }
     OutlinedTextField(term, { term = it }, Modifier.fillMaxWidth().padding(vertical = 6.dp).focusRequester(focus),
         shape = RoundedCornerShape(12.dp),
-        label = { Text("Genre name") }, singleLine = true, isError = term.isNotBlank() && target == null,
+        label = { Text(language[InterfaceLabel.GenreInput]) }, singleLine = true, isError = term.isNotBlank() && target == null,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = { target?.let(select) }))
-    if (term.isNotBlank() && target == null) Text("Enter a shorter, valid genre name.", color = MaterialTheme.colorScheme.error)
+    if (term.isNotBlank() && target == null) Text(language[InterfaceLabel.GenreInvalid], color = MaterialTheme.colorScheme.error)
     if (target != null) {
-        if (television) Key("Browse genre", true) { select(target) }
+        if (television) Key(language[InterfaceLabel.GenreBrowse], true) { select(target) }
         else PrimaryButton(onClick = { select(target) }, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).heightIn(min = 48.dp)) {
             Icon(painterResource(R.drawable.oh_tags), null, Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
-            Text("Browse genre", fontWeight = FontWeight.Bold)
+            Text(language[InterfaceLabel.GenreBrowse], fontWeight = FontWeight.Bold)
         }
     }
     LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (television) 6.dp else 8.dp),

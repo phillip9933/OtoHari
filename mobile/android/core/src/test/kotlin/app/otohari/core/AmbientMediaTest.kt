@@ -27,7 +27,7 @@ class AmbientMediaTest {
         assertEquals(AmbientScene.HearthRoom60, AmbientScene.forFireplace(false) { true })
         for (scene in listOf(AmbientScene.Winter60, AmbientScene.HearthRoom60)) {
             assertEquals(1f, scene.playbackRate)
-            assertEquals("https://github.com/phillip9933/OtoHari/releases/download/android-v2.0.0-beta.14/" + scene.filename, scene.downloadUrl)
+            assertEquals("https://github.com/phillip9933/OtoHari/releases/download/android-v2.0.0-beta.16/" + scene.filename, scene.downloadUrl)
             assertNull(scene.archiveFor(404))
         }
     }

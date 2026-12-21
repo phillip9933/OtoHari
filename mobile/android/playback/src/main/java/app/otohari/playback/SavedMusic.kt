@@ -17,6 +17,7 @@ data class DownloadState(
     val current: Track? = null,
     val manual: Boolean = false,
     val unfinished: List<Track> = emptyList(),
+    val retryable: List<Track> = emptyList(),
     val recoveryError: Boolean = false,
     val remaining: Int = 0,
     val progress: Float = 0f,
@@ -44,6 +45,7 @@ class SavedMusic internal constructor(private val context: android.content.Conte
         set(value) { localSongs = LocalSongs(value) }
     private val matchIO = Dispatchers.IO.limitedParallelism(1)
     private var pending: Job? = null
+    private val failures = ManualDownloadFailures()
     private var usesNetwork = false
     private var index: DownloadIndex? = null
     private var pauseUntil = network.downloadPause(session.offlineScope)
@@ -222,7 +224,8 @@ class SavedMusic internal constructor(private val context: android.content.Conte
         local = saved.associateBy { it.track.id }
         val unfinished = withContext(Dispatchers.IO) { runCatching { disk.manualQueue(local.keys) }.getOrNull() }
         state.value = DownloadState(saved, true, played = played, message = message, expired = expired, index = index,
-            unfinished = unfinished.orEmpty(), recoveryError = unfinished == null)
+            unfinished = unfinished.orEmpty(), recoveryError = unfinished == null,
+            retryable = unfinished?.let(failures::remaining).orEmpty())
     }
 
     suspend fun matches(list: DeviceList) = withContext(matchIO) { disk.matches(list) }
@@ -358,7 +361,10 @@ class SavedMusic internal constructor(private val context: android.content.Conte
               catch (_: DownloadLimit) { return Transfer.Full }
               catch (_: Exception) {
                   failed++
-                  if (budget == null) lastManualFailures = failed
+                  if (budget == null) {
+                      failures.record(track)
+                      lastManualFailures = failed
+                  }
                   if (failed >= 3) break
               }
         }
@@ -474,8 +480,11 @@ class SavedMusic internal constructor(private val context: android.content.Conte
             }
         }
         val summary = if (copied == 1) "Imported 1 download." else "Imported $copied downloads."
-        if (includePending && plan.pending > 0) "$summary Choose Resume to fetch unfinished songs."
-        else "$summary Earlier copies were kept."
+        if (includePending && plan.pending > 0) {
+            val added = if (plan.pending == 1) "1 paused download" else "${plan.pending} paused downloads"
+            val imported = if (copied > 0) "$summary " else ""
+            "${imported}Added $added. Choose Resume in Downloads to start."
+        } else "$summary Earlier copies were kept."
     }
 
     fun savePagedAlbum(album: Pin, loaded: List<Track>) = runBatch {
@@ -507,6 +516,7 @@ class SavedMusic internal constructor(private val context: android.content.Conte
         }
         state.value = state.value.copy(manual = resumable)
         currentCoroutineContext().ensureActive()
+        failures.begin()
         lastManualFailures = 0
         val result = transfer(batch)
         index?.let { old ->
@@ -515,6 +525,32 @@ class SavedMusic internal constructor(private val context: android.content.Conte
         }
         return if (result == Transfer.Failed && resumable) "Some songs couldn’t be saved. Resume from Downloads."
         else result.message
+    }
+
+    fun selectedCopies(owner: DroppedNeedle.Session, tracks: List<Track>): SavedCopyBatch? =
+        if (owner === session) SavedCopyBatch.select(tracks, local) else null
+
+    // One local batch, one inventory refresh. Calling keep/remove repeatedly would drop every
+    // operation after the first while the download worker is busy.
+    fun editCopies(batch: SavedCopyBatch, keep: Boolean): Boolean {
+        if (!scope.isActive || !state.value.ready || state.value.busy || pending?.isActive == true ||
+            !batch.current(local) || (if (keep) !batch.canKeep else index == null)) return false
+        runBatch(network = false) {
+            if (!batch.current(local)) return@runBatch "Downloads changed. Select the songs again."
+            if (!keep) {
+                val before = requireNotNull(index)
+                persist(before.copy(excluded = before.excluded + batch.files.map { it.track.id }))
+            }
+            withContext(Dispatchers.IO) {
+                for (song in batch.files) {
+                    ensureActive()
+                    if (!keep) disk.remove(song)
+                    else if (song.cached || song.automatic) disk.makeManual(song)
+                }
+            }
+            if (keep) "Saved as manual downloads." else "Removed from this device."
+        }
+        return true
     }
 
     fun keep(song: SavedTrack) = runBatch(network = false) {

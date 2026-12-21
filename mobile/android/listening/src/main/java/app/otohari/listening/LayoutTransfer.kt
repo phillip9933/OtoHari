@@ -127,19 +127,19 @@ internal fun LayoutTransfer(grid: PlayerGrid, television: Boolean, close: () -> 
         if (error.isNotBlank()) Text(error, color = warning)
         parsed?.let { layout ->
             if (television) {
-                Text(layout.tiles.joinToString(" · ") { it.field.title })
+                Text(layout.tiles.joinToString(" · ") { it.editorTitle })
                 if (layout.item(PlayerField.Timeline)?.timeline?.style == SeekStyle.Waveform)
                     Text("Song waveform can use extra data for streamed tracks.", color = muted)
-                layout.item(PlayerField.Text)?.let { Text(it.template, color = muted) }
+                layout.tiles.filter { it.field == PlayerField.Text }.forEach { Text(it.template, color = muted) }
                 Key("Load into draft") { load(layout) }
             } else {
                 Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = panel,
                     border = BorderStroke(1.dp, lime.copy(alpha = .55f))) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(layout.tiles.joinToString(" · ") { it.field.title }, color = lettering, fontWeight = FontWeight.Medium)
+                        Text(layout.tiles.joinToString(" · ") { it.editorTitle }, color = lettering, fontWeight = FontWeight.Medium)
                         if (layout.item(PlayerField.Timeline)?.timeline?.style == SeekStyle.Waveform)
                             Text("Song waveform can use extra data for streamed tracks.", color = muted, style = MaterialTheme.typography.bodySmall)
-                        layout.item(PlayerField.Text)?.let { Text(it.template, color = muted, style = MaterialTheme.typography.bodySmall) }
+                        layout.tiles.filter { it.field == PlayerField.Text }.forEach { Text(it.template, color = muted, style = MaterialTheme.typography.bodySmall) }
                         PrimaryButton(onClick = { load(layout) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                             Text("Load into draft", fontWeight = FontWeight.Bold)
                         }

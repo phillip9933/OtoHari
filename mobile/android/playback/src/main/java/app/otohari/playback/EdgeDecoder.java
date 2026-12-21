@@ -49,11 +49,16 @@ final class EdgeDecoder {
 
     static boolean readPcm(MediaExtractor source, MediaFormat format, String mime, long endUs, long budget, AnalysisJob job,
                            PcmSink sink) throws IOException {
-        return readPcm(source, format, mime, endUs, budget, 4_000_000L, job, sink);
+        return readPcm(source, format, mime, endUs, budget, 4_000_000L, false, job, sink);
     }
 
-    static boolean readPcm(MediaExtractor source, MediaFormat format, String mime, long endUs, long budget,
-                           long framesLeft, AnalysisJob job, PcmSink sink) throws IOException {
+    static boolean readWaveformPcm(MediaExtractor source, MediaFormat format, String mime, long endUs,
+                                   AnalysisJob job, PcmSink sink) throws IOException {
+        return readPcm(source, format, mime, endUs, Long.MAX_VALUE, Long.MAX_VALUE, true, job, sink);
+    }
+
+    private static boolean readPcm(MediaExtractor source, MediaFormat format, String mime, long endUs, long budget,
+                                   long framesLeft, boolean waveform, AnalysisJob job, PcmSink sink) throws IOException {
         int rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE), channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
         if (rate <= 0 || rate > 192000 || channels < 1 || channels > 8)
             throw new IOException("Audio layout exceeds analysis limits.");
@@ -84,34 +89,91 @@ final class EdgeDecoder {
             MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
             boolean inputDone = false;
             boolean sampled = false;
+            MediaFormat decoded = null;
+            int decodedChannels = 0;
+            int decodedRate = 0;
+            int decodedStride = 0;
             while (true) {
                 job.check();
-                if (!inputDone) {
-                    int index = codec.dequeueInputBuffer(5000);
-                    if (index >= 0) {
+                boolean progress = false;
+                if (waveform) {
+                    // Keep the codec's input queue saturated so hardware/software
+                    // decoders run at full throughput instead of one packet per turn.
+                    while (!inputDone) {
+                        int index = codec.dequeueInputBuffer(0);
+                        if (index < 0) break;
                         ByteBuffer in = codec.getInputBuffer(index);
                         if (in == null) throw new IOException("Decoder input unavailable.");
-                        int size = source.getSampleTime() >= endUs ? -1 : source.readSampleData(in, 0);
+                        long timeUs = source.getSampleTime();
+                        int size = timeUs >= endUs ? -1 : source.readSampleData(in, 0);
                         inputDone = size < 0;
-                        codec.queueInputBuffer(index, 0, Math.max(size, 0), inputDone ? 0 : source.getSampleTime(),
+                        codec.queueInputBuffer(index, 0, Math.max(size, 0), inputDone ? 0 : timeUs,
                                 inputDone ? MediaCodec.BUFFER_FLAG_END_OF_STREAM : 0);
+                        progress = true;
                         if (!inputDone) source.advance();
                     }
-                }
-                int out = codec.dequeueOutputBuffer(info, 5000);
-                if (out >= 0) {
-                    ByteBuffer pcm = codec.getOutputBuffer(out);
-                    if (pcm != null && info.size > 0) {
-                        MediaFormat decoded = codec.getOutputFormat(out);
-                        framesLeft -= framesIn(info.size, decoded);
-                        if (framesLeft < 0 || info.size > budget || info.size > 4 * 1024 * 1024)
-                            throw new IOException("Audio exceeds analysis limits.");
-                        budget -= info.size;
-                        pcm.position(info.offset).limit(info.offset + info.size);
-                        sampled |= sink.accept(pcm, decoded, info.presentationTimeUs);
+                    // Drain every ready output buffer before polling input again.
+                    while (true) {
+                        int out = codec.dequeueOutputBuffer(info, progress ? 0 : 1000);
+                        if (out == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                            decoded = null;
+                            progress = true;
+                            continue;
+                        }
+                        if (out < 0) break;
+                        progress = true;
+                        ByteBuffer pcm = codec.getOutputBuffer(out);
+                        if (pcm != null && info.size > 0) {
+                            if (decoded == null) {
+                                decoded = codec.getOutputFormat(out);
+                                decodedChannels = decoded.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
+                                decodedRate = decoded.getInteger(MediaFormat.KEY_SAMPLE_RATE);
+                                if (decodedRate < 1 || decodedRate > 192000 || decodedChannels < 1 || decodedChannels > 8)
+                                    throw new IOException("Unsupported decoded audio layout.");
+                                int enc = decoded.containsKey(MediaFormat.KEY_PCM_ENCODING)
+                                        ? decoded.getInteger(MediaFormat.KEY_PCM_ENCODING) : AudioFormat.ENCODING_PCM_16BIT;
+                                decodedStride = decodedChannels * sampleBytes(enc);
+                            }
+                            framesLeft -= info.size / decodedStride;
+                            if (framesLeft < 0 || info.size > budget || info.size > 4 * 1024 * 1024)
+                                throw new IOException("Audio exceeds analysis limits.");
+                            budget -= info.size;
+                            pcm.position(info.offset).limit(info.offset + info.size);
+                            sampled |= sink.accept(pcm, decoded, info.presentationTimeUs);
+                        }
+                        codec.releaseOutputBuffer(out, false);
+                        if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) return sampled;
                     }
-                    codec.releaseOutputBuffer(out, false);
-                    if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) return sampled;
+                } else {
+                    if (!inputDone) {
+                        int index = codec.dequeueInputBuffer(5000);
+                        if (index >= 0) {
+                            ByteBuffer in = codec.getInputBuffer(index);
+                            if (in == null) throw new IOException("Decoder input unavailable.");
+                            long timeUs = source.getSampleTime();
+                            int size = timeUs >= endUs ? -1 : source.readSampleData(in, 0);
+                            inputDone = size < 0;
+                            codec.queueInputBuffer(index, 0, Math.max(size, 0), inputDone ? 0 : timeUs,
+                                    inputDone ? MediaCodec.BUFFER_FLAG_END_OF_STREAM : 0);
+                            if (!inputDone) source.advance();
+                        }
+                    }
+                    int out = codec.dequeueOutputBuffer(info, 5000);
+                    if (out == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) decoded = null;
+                    if (out >= 0) {
+                        ByteBuffer pcm = codec.getOutputBuffer(out);
+                        if (pcm != null && info.size > 0) {
+                            decoded = codec.getOutputFormat(out);
+                            framesLeft -= framesIn(info.size, decoded);
+                            if (framesLeft < 0 || info.size > budget || info.size > 4 * 1024 * 1024)
+                                throw new IOException("Audio exceeds analysis limits.");
+                            budget -= info.size;
+                            pcm.position(info.offset).limit(info.offset + info.size);
+                            sampled |= sink.accept(pcm, decoded, info.presentationTimeUs);
+                        }
+                        codec.releaseOutputBuffer(out, false);
+                        if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) return sampled;
+                    }
                 }
             }
         } finally { codec.release(); }

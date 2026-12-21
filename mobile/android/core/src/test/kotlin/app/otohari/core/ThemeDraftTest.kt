@@ -4,6 +4,35 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ThemeDraftTest {
+    @Test fun importedRolesAreAppliedWithoutChangingBrokenContrastInTheFile() {
+        val roles = buildMap {
+            put("--dn-title", "#fff0aa")
+            put("--dn-action", "#111111")
+            put("--dn-action-content", "#111111")
+            put("--dn-edge", "#6789ab")
+            put("--dn-action-edge", "#abc123")
+            put("--dn-focus", "#998877")
+            for (tone in StatusTone.entries) {
+                put("--color-" + tone.key, "#ffffff")
+                put("--color-" + tone.key + "-content", "#ffffff")
+            }
+        }
+        val draft = sample.copy(roles = roles)
+        val p = DeviceTheme.restore(draft.applied()!!.key).custom!!.palette!!
+        assertEquals(0xfff0aa, p.heading)
+        assertEquals(0x111111, p.action)
+        assertEquals(0xffffff, p.onAction)
+        assertEquals(0x6789ab, p.edge)
+        assertEquals(0xabc123, p.actionEdge)
+        assertEquals(0x998877, p.focus)
+        for (tone in StatusTone.entries) assertEquals(StatusColors(0xffffff, 0), p.statuses[tone])
+        assertEquals(roles, ThemeDraft.read(draft.json!!)!!.roles)
+        val partial = sample.copy(roles = mapOf("--dn-title" to sample.colors.getValue("bg"))).palette!!
+        assertEquals(partial.accent, partial.heading)
+        assertEquals(partial.line, partial.edge)
+        assertTrue(partial.statuses.isEmpty())
+    }
+
     private val sample = ThemeDraft.from(DeviceTheme(ThemePreset.Studio), true)
         .copy(name = "紙", roles = mapOf("--dn-focus" to "#ffAAbb"), typeface = "serif", spacing = 24, corners = 0)
 

@@ -23,7 +23,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.otohari.core.*
 import app.otohari.home.HomeModel
-import app.otohari.home.PinButton
 import kotlinx.coroutines.CancellationException
 
 @Composable
@@ -38,7 +37,7 @@ internal fun ArtistTitle(artist: Pin, back: () -> Unit, settings: () -> Unit) {
 
 @Composable
 internal fun PhoneArtistHeader(account: DroppedNeedle.Session, artist: Pin, home: HomeModel,
-                               source: BrowseSource, partial: Boolean, count: Int, shuffleLabel: String,
+                               source: BrowseSource, partial: Boolean, count: Int, shuffleControl: ShuffleControl,
                                expired: () -> Unit, radio: (Pin) -> Unit, browse: (CatalogArtist) -> Unit,
                                play: () -> Unit, shuffle: () -> Unit, more: () -> Unit, queue: () -> Unit, downloads: @Composable (() -> Unit) -> Unit,
                                change: (ArtistSection, LibraryRelease) -> Unit) {
@@ -78,12 +77,8 @@ internal fun PhoneArtistHeader(account: DroppedNeedle.Session, artist: Pin, home
             }
             SecondaryButton(onClick = shuffle, contentPadding = padding, modifier = Modifier.heightIn(min = 48.dp),
                 colors = ButtonDefaults.buttonColors(phoneRaised, lettering)) {
-                Icon(painterResource(when (shuffleLabel) {
-                    "Cancel shuffle" -> R.drawable.oh_x
-                    "Retry shuffle" -> R.drawable.oh_refresh_cw
-                    else -> R.drawable.oh_shuffle
-                }), null, Modifier.size(18.dp))
-                Text(if (shuffleLabel == "Shuffle") language[InterfaceLabel.ShuffleAll] else shuffleLabel, Modifier.padding(start = 4.dp))
+                Icon(painterResource(shuffleControl.icon), null, Modifier.size(18.dp))
+                Text(language[if (shuffleControl == ShuffleControl.Start) InterfaceLabel.ShuffleAll else shuffleControl.label], Modifier.padding(start = 4.dp))
             }
         }
         profile?.catalog?.let { LovedArtistButton(account, it, expired, compact = true) }
@@ -223,7 +218,7 @@ internal fun PhoneArtistOverview(account: DroppedNeedle.Session, source: BrowseS
         preview.forEachIndexed { index, track ->
             SelectionCell(choices, index) { hold ->
                 PhonePlaylistTrack(track, index, track.id == current, null, rating = ratings[track.id],
-                    play = { play(tracks, index, query.continuation(page.next)) }, select = hold, more = { more(track) })
+                    play = { play(tracks, index, query.continuation(page.next, page.page?.extent)) }, select = hold, more = { more(track) })
             }
         }
         if (tracks.size > 4 || page.next != null) TextButton(onClick = { change(personal.value, LibraryRelease.All) }) {

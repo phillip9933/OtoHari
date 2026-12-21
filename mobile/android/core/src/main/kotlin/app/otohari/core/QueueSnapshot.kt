@@ -17,7 +17,7 @@ class OfflineQueueReview private constructor(
 
     companion object {
         fun create(source: QueueSnapshot, queueID: Long, token: Long, ids: Set<String>): OfflineQueueReview? {
-            if (source.station != null || source.next != null || source.index !in source.tracks.indices ||
+            if (source.station != null || source.next != null || source.windowStart != 0 || source.index !in source.tracks.indices ||
                 source.tracks.size > QueueSnapshot.RESTORE_LIMIT) return null
             val result = source.downloaded(ids) ?: return null
             if (result.tracks.size == source.tracks.size) return null
@@ -44,11 +44,14 @@ data class QueueSnapshot(val tracks: List<Track>, val index: Int, val offsetMs: 
         return copy(tracks = tracks.toMutableList().apply { this[index] = track.copy(durationSeconds = milliseconds / 1000.0) })
     }
 
-    /** Keep the exact occurrence and offset. If it is absent, advance to the next download or wrap. */
-    fun downloaded(ids: Set<String>): QueueSnapshot? {
+    // Keep the exact occurrence and offset or advance to the next download.
+    // At the end, 1.8 saved queues resume at the last available occurrence.
+    // Filtering a live queue instead wraps to the first remaining song.
+    fun downloaded(ids: Set<String>, restoringSavedQueue: Boolean = false): QueueSnapshot? {
         val kept = tracks.indices.filter { tracks[it].id in ids }
         if (kept.isEmpty()) return null
-        val resume = kept.indexOfFirst { it >= index }.coerceAtLeast(0)
+        val resume = kept.indexOfFirst { it >= index }.takeIf { it >= 0 }
+            ?: if (restoringSavedQueue) kept.lastIndex else 0
         return copy(tracks = kept.map { tracks[it] }, index = resume,
             offsetMs = if (kept[resume] == index) offsetMs else 0, next = null, order = order?.kept(kept)?.consumed(resume), station = null, savedID = null, windowStart = 0)
     }
@@ -73,7 +76,8 @@ data class QueueSnapshot(val tracks: List<Track>, val index: Int, val offsetMs: 
             if (it.albumId.isNotEmpty()) identifier(it.albumId)
         }
         next?.let {
-            require(it.cursor.length in 1..8192)
+            require(it.cursor.length in 1..8192 && it.source?.catalogOnly != true)
+            if (it.view != AlbumView.Mine) require(!it.favorites && !it.recent && it.source == null)
             if (it.serverOrder != null) require(!it.shuffle && !it.recent && it.source == null)
             it.account?.browseQuery(Destination.Tracks)
         }
@@ -101,6 +105,17 @@ data class QueueSnapshot(val tracks: List<Track>, val index: Int, val offsetMs: 
 
     internal fun encode(named: Boolean): ByteArray {
         validate(named)
+        val limit = if (station == null) MAX_BYTES else STATION_BYTES
+        serialize(includeAudio = true).takeIf { it.size <= limit }?.let { return it }
+        // An older full queue must still fit when we learn more about its files.
+        // Drop only optional measurements before sacrificing station history.
+        if (tracks.any { it.sourceAudio != null }) {
+            serialize(includeAudio = false).takeIf { it.size <= limit }?.let { return it }
+        }
+        throw SnapshotTooLarge()
+    }
+
+    private fun serialize(includeAudio: Boolean): ByteArray {
         val rows = JSONArray()
         tracks.forEach {
             rows.put(JSONArray().put(it.id).put(it.title).put(it.artist).put(it.album).put(it.albumId).put(it.durationSeconds ?: 0.0)
@@ -108,7 +123,7 @@ data class QueueSnapshot(val tracks: List<Track>, val index: Int, val offsetMs: 
                     // Append an optional library record after the existing disc number.
                     // Older readers ignore it, and older queues still decode without it.
                     val library = it.artistId != null || it.dateAdded != null || it.albumArtistId != null || it.albumArtistName != null ||
-                        it.year != null || it.format != null || it.playlistArt != null
+                        it.year != null || it.format != null || it.playlistArt != null || (includeAudio && it.sourceAudio != null)
                     val numbered = library || it.trackNumber != null || it.discNumber != null
                     if (numbered || it.seed != null || it.loudness != Loudness()) put(it.loudness.json() ?: JSONObject.NULL)
                     if (numbered || it.seed != null) put(it.seed?.json() ?: JSONObject.NULL)
@@ -116,7 +131,8 @@ data class QueueSnapshot(val tracks: List<Track>, val index: Int, val offsetMs: 
                     if (library) put(JSONObject().put("artist_id", it.artistId)
                         .put("date_added", it.dateAdded?.takeIf { date -> date.isFinite() && date > 0 })
                         .put("album_artist_id", it.albumArtistId).put("album_artist_name", it.albumArtistName)
-                        .put("year", it.year).put("format", it.format).put("playlistArt", it.playlistArt))
+                        .put("year", it.year).put("format", it.format).put("playlistArt", it.playlistArt)
+                        .also { row -> if (includeAudio) it.sourceAudio?.write(row) })
                 })
         }
         val json = JSONObject().put("version", 1).put("tracks", rows).put("index", index)
@@ -131,9 +147,11 @@ data class QueueSnapshot(val tracks: List<Track>, val index: Int, val offsetMs: 
             json.put("next", JSONObject().put("cursor", it.cursor).put("favorites", it.favorites)
                 .put("recent", it.recent).put("source", Pins.encode(listOfNotNull(it.source)))
                 .put("term", it.term).put("shuffle", it.shuffle).put("filter", it.filter.encode())
-                .put("account", it.account?.snapshot()).put("serverOrder", it.serverOrder?.value))
+                .put("account", it.account?.snapshot()).put("serverOrder", it.serverOrder?.value)
+                .put("consumed", it.extent?.consumed).put("total", it.extent?.total)
+                .put("view", it.view.takeUnless { view -> view == AlbumView.Mine }?.wire))
         }
-        return json.toString().toByteArray().also { if (it.size > (if (station == null) MAX_BYTES else STATION_BYTES)) throw SnapshotTooLarge() }
+        return json.toString().toByteArray()
     }
 
     companion object {
@@ -157,14 +175,16 @@ data class QueueSnapshot(val tracks: List<Track>, val index: Int, val offsetMs: 
                     r.optInt(8).takeIf { it > 0 }, r.optInt(9).takeIf { it > 0 },
                     library?.optionalID("artist_id"), library?.dateAdded(),
                     library?.optionalID("album_artist_id"), library?.albumArtistName(),
-                    library?.releaseYear(), library?.sourceFormat(), library?.playlistArtKey())
+                    library?.releaseYear(), library?.sourceFormat(), library?.playlistArtKey(), library?.sourceAudio())
             }
             val next = if (!json.has("next")) null else json.getJSONObject("next").let {
                 Continuation(it.getString("cursor"), it.getBoolean("favorites"), it.getBoolean("recent"),
                     Pins.decode(it.getString("source")).singleOrNull(), it.getString("term"), it.getBoolean("shuffle"),
                     if (it.has("filter")) TrackFilter.decode(it.getJSONObject("filter")) else TrackFilter(),
                     if (it.has("account")) AccountRules.parse(it.getJSONObject("account")) else null,
-                    if (it.has("serverOrder")) ServerOrder.entries.single { order -> order.value == it.getString("serverOrder") } else null)
+                    if (it.has("serverOrder")) ServerOrder.entries.single { order -> order.value == it.getString("serverOrder") } else null,
+                    if (it.has("view")) AlbumView.entries.single { view -> view.wire == it.getString("view") } else AlbumView.Mine,
+                    QueueExtent.restored(it.opt("consumed"), it.opt("total")))
             }
             val order = if (!json.has("order")) null else json.getJSONArray("order").let { ranks ->
                 require(ranks.length() == tracks.size)

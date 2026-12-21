@@ -11,29 +11,41 @@ enum class RuleField(val key: String, val label: String, vararg val operators: S
     Genre("genre", "Genre", "is", "is_not"),
     Year("year", "Year", "is", "at_least", "at_most", "between"),
     Plays("play_count", "Play count", "is", "at_least", "at_most", "between"),
+    AlbumArtist("album_artist", "Album artist", "is", "is_not"),
+    Added("date_added", "Date added", "in_last", "not_in_last"),
+    Duration("duration", "Duration", "at_least", "at_most", "between"),
+    Lossless("lossless", "Lossless", "yes", "no"),
     Last("last_played", "Last played", "in_last", "not_in_last", "never");
+
+    val boolean get() = this == Favorite || this == Lossless
+    val artistID get() = this == Artist || this == AlbumArtist
+    val days get() = this == Last || this == Added
+    val extended get() = this in listOf(Added, Duration, AlbumArtist, Lossless)
+    val albumField get() = this in listOf(Rating, Favorite, Artist, Genre, Year)
 
     fun rule(op: String = operators.first()) = AccountRule(this, op, when (this) {
         Rating -> if (op == "is_unrated") "" else "4"
-        Last -> if (op == "never") "" else "30"
+        Duration -> "180"
+        Last, Added -> if (op == "never") "" else "30"
         Plays -> if (op == "at_least") "1" else "0"
         else -> ""
     })
 }
 
 data class AccountRule(val field: RuleField, val op: String, val value: String = "", val end: String = "") {
-    val noValue get() = this.field == RuleField.Favorite || op == "is_unrated" || op == "never"
+    val noValue get() = this.field.boolean || op == "is_unrated" || op == "never"
     val valid: Boolean get() {
         if (op !in this.field.operators || (op != "between" && end.isNotEmpty())) return false
         if (noValue) return value.isEmpty()
         val range = when (this.field) {
-            RuleField.Artist, RuleField.Genre -> return value.isNotBlank() && value == value.trim() &&
+            RuleField.Artist, RuleField.AlbumArtist, RuleField.Genre -> return value.isNotBlank() && value == value.trim() &&
                 value.none(Char::isISOControl) && value.toByteArray().size <= 120
             RuleField.Rating -> 1..5
             RuleField.Year -> 1800..2100
             RuleField.Plays -> (if (op == "at_least") 1 else 0)..1_000_000
-            RuleField.Last -> 1..36500
-            RuleField.Favorite -> return false
+            RuleField.Last, RuleField.Added -> 1..36500
+            RuleField.Duration -> (if (op == "at_least") 1 else 0)..86400
+            RuleField.Favorite, RuleField.Lossless -> return false
         }
         val first = value.toIntOrNull() ?: return false
         return first in range && (op != "between" || end.toIntOrNull() in first..range.last)
@@ -50,7 +62,11 @@ data class AccountRule(val field: RuleField, val op: String, val value: String =
         return when (field) {
             RuleField.Rating -> if (op == "is_unrated") "Unrated" else "Rating $amount ★"
             RuleField.Favorite -> if (op == "yes") "Favorite" else "Not a favorite"
-            RuleField.Artist -> "Artist $comparison " + (names[value]?.trim()?.ifEmpty { value } ?: value)
+            RuleField.Lossless -> if (op == "yes") "Lossless" else "Lossy"
+            RuleField.Duration -> "Duration $amount seconds"
+            RuleField.Added -> (if (op == "in_last") "Added" else "Not added") +
+                " in the last $value " + if (value == "1") "day" else "days"
+            RuleField.Artist, RuleField.AlbumArtist -> field.label + " $comparison " + (names[value]?.trim()?.ifEmpty { value } ?: value)
             RuleField.Genre -> "Genre $comparison $value"
             RuleField.Year -> (if (albums) "Release year " else "Track year ") + amount
             RuleField.Plays -> "Play count $amount"
@@ -65,13 +81,13 @@ data class AccountRule(val field: RuleField, val op: String, val value: String =
     internal fun wire(): JSONObject {
         require(valid)
         val row = JSONObject().put("field", field.key)
-        if (field == RuleField.Favorite) return row.put("value", op == "yes")
+        if (field.boolean) return row.put("value", op == "yes")
         row.put("op", op)
         return when {
             noValue -> row
             op == "between" -> row.put("min", value.toInt()).put("max", end.toInt())
-            field == RuleField.Last -> row.put("days", value.toInt())
-            field == RuleField.Artist -> row.put("artist_id", value)
+            field.days -> row.put("days", value.toInt())
+            field.artistID -> row.put("artist_id", value)
             field == RuleField.Genre -> row.put("value", value)
             else -> row.put("value", value.toInt())
         }
@@ -80,16 +96,16 @@ data class AccountRule(val field: RuleField, val op: String, val value: String =
     internal companion object {
         fun parse(row: JSONObject): AccountRule {
             val field = RuleField.entries.single { it.key == row.get("field") }
-            val op = if (field == RuleField.Favorite) {
+            val op = if (field.boolean) {
                 if (row.get("value") as Boolean) "yes" else "no"
             } else row.get("op") as String
             fun number(key: String) = (row.get(key) as Int).toString()
             val rule = when {
-                field == RuleField.Favorite || op == "never" || op == "is_unrated" -> AccountRule(field, op)
+                field.boolean || op == "never" || op == "is_unrated" -> AccountRule(field, op)
                 op == "between" -> AccountRule(field, op, number("min"), number("max"))
-                field == RuleField.Artist -> AccountRule(field, op, row.get("artist_id") as String)
+                field.artistID -> AccountRule(field, op, row.get("artist_id") as String)
                 field == RuleField.Genre -> AccountRule(field, op, row.get("value") as String)
-                else -> AccountRule(field, op, number(if (field == RuleField.Last) "days" else "value"))
+                else -> AccountRule(field, op, number(if (field.days) "days" else "value"))
             }
             require(rule.valid && rule.wire().length() == row.length())
             return rule
@@ -97,47 +113,79 @@ data class AccountRule(val field: RuleField, val op: String, val value: String =
     }
 }
 
+/** Extra playlist orders. Library previews can shuffle, but personal orders require a saved playlist. */
+enum class PlaylistOrder(val key: String, val label: String) {
+    Random("random", "Random"), Plays("play_count", "My play count"), Rating("rating", "Rating"), Last("last_played", "Last played")
+}
+
+data class RuleGroup(val rules: List<AccountRule>, val any: Boolean) {
+    internal fun wire() = JSONObject().put("match", if (any) "any" else "all")
+        .put("rules", JSONArray().apply { rules.forEach { put(it.wire()) } })
+    fun label(names: Map<String, String>) = (if (any) "Any of: " else "All of: ") +
+        rules.joinToString(", ") { it.label(names) }
+}
+
 data class AccountRules(val rules: List<AccountRule> = listOf(RuleField.Rating.rule()), val any: Boolean = false,
-                        val sort: TrackSort = TrackSort.Title, val descending: Boolean = false, val limit: Int? = null) {
-    val valid get() = rules.size in 1..8 && rules.all { it.valid } && sort in sorts && (limit == null || limit in 1..10000)
-    val usesClock get() = rules.any { it.field == RuleField.Last && (it.op == "in_last" || it.op == "not_in_last") }
+                        val sort: TrackSort = TrackSort.Title, val descending: Boolean = false, val limit: Int? = null,
+                        val groups: List<RuleGroup> = emptyList(), val playlistOrder: PlaylistOrder? = null) {
+    val allRules get() = rules + groups.flatMap { it.rules }
+    val count get() = rules.size + groups.sumOf { it.rules.size }
+    val valid get() = count in 1..16 && groups.all { it.rules.isNotEmpty() } && allRules.all { it.valid } &&
+        sort in sorts && (limit == null || limit in 1..10000)
+    val extended get() = count > 8 || groups.isNotEmpty() || playlistOrder != null || rules.any { it.field.extended }
+    val usesClock get() = allRules.any { it.field.days && it.op != "never" }
+    internal val sortKey get() = playlistOrder?.key ?: sort.key
     val matchLabel get() = if (any) "Match any" else "Match all"
 
     // An empty group is invalid on DN. Remove by position so repeated predicates stay independent.
     fun removing(index: Int): AccountRules? {
         if (index !in rules.indices) return this
-        return if (rules.size == 1) null else copy(rules = rules.toMutableList().apply { removeAt(index) })
+        return if (count == 1) null else copy(rules = rules.toMutableList().apply { removeAt(index) })
     }
+
+    fun removingGroup(index: Int): AccountRules? =
+        copy(groups = groups.filterIndexed { i, _ -> i != index }).takeIf { it.count > 0 }
 
     internal fun group(): JSONObject {
         require(valid)
-        return JSONObject().put("match", if (any) "any" else "all")
-            .put("rules", JSONArray().apply { rules.forEach { put(it.wire()) } })
+        return RuleGroup(rules, any).wire().apply {
+            if (groups.isNotEmpty()) put("groups", JSONArray().apply { groups.forEach { put(it.wire()) } })
+        }
     }
     internal val order get() = if (descending) "desc" else "asc"
     internal fun browseQuery(destination: Destination): String {
-        require(limit == null && when (destination) {
-            Destination.Artists -> rules.all { it.field in listOf(RuleField.Rating, RuleField.Favorite) }
-            Destination.Albums -> rules.none { it.field == RuleField.Last || it.field == RuleField.Plays }
+        require(limit == null && playlistOrder == null && when (destination) {
+            Destination.Artists -> groups.isEmpty() && count <= 8 && rules.all { it.field in listOf(RuleField.Rating, RuleField.Favorite) }
+            Destination.Albums -> groups.isEmpty() && count <= 8 && rules.all { it.field.albumField }
             Destination.Tracks -> true
             else -> false
         })
         return query()
     }
-    internal fun snapshot() = JSONObject().put("rule_group", group()).put("sort", sort.key).put("order", order)
+    internal fun snapshot() = JSONObject().put("rule_group", group()).put("sort", sortKey).put("order", order)
     internal fun query(): String = group().toString().also { require(it.toByteArray().size <= 4096) }
 
     companion object {
         val sorts = listOf(TrackSort.Title, TrackSort.Artist, TrackSort.Album, TrackSort.Added)
         internal fun parse(row: JSONObject): AccountRules {
             val group = row.getJSONObject("rule_group")
-            require(group.length() == 2 && group.get("match") in listOf("any", "all"))
+            fun leaves(node: JSONObject, root: Boolean): RuleGroup {
+                require(node.length() == (if (root && node.has("groups")) 3 else 2))
+                require(node.get("match") in listOf("any", "all"))
+                val rows = node.getJSONArray("rules")
+                require(rows.length() <= 16)
+                return RuleGroup(List(rows.length()) { AccountRule.parse(rows.getJSONObject(it)) }, node.get("match") == "any")
+            }
+            val root = leaves(group, true)
+            val nested = if (group.has("groups")) group.getJSONArray("groups") else JSONArray()
+            require(nested.length() <= 16)
+            val groups = List(nested.length()) { leaves(nested.getJSONObject(it), false) }
             require(row.get("order") in listOf("asc", "desc"))
-            val rules = group.getJSONArray("rules")
-            require(rules.length() in 1..8)
-            return AccountRules(List(rules.length()) { AccountRule.parse(rules.getJSONObject(it)) },
-                group.get("match") == "any", sorts.single { it.key == row.get("sort") }, row.get("order") == "desc",
-                if (row.isNull("limit")) null else row.get("limit") as Int).also { require(it.valid) }
+            val key = row.get("sort")
+            val extra = PlaylistOrder.entries.singleOrNull { it.key == key }
+            val sort = if (extra == null) sorts.single { it.key == key } else TrackSort.Title
+            return AccountRules(root.rules, root.any, sort, row.get("order") == "desc",
+                if (row.isNull("limit")) null else row.get("limit") as Int, groups, extra).also { require(it.valid) }
         }
     }
 }
@@ -163,12 +211,36 @@ class RuleGenres internal constructor(rows: JSONArray, albums: Boolean) {
 suspend fun DroppedNeedle.Session.ruleGenres(albums: Boolean) =
     RuleGenres(read("library/genres").getJSONArray("items"), albums)
 
-// A copy must represent every predicate, including restrictions outside an ANY group.
-fun SmartRules.accountRules(): AccountRules? {
-    if (!valid || scope != null || groups.isNotEmpty() || filter.encoding != Encoding.Any) return null
+// Favorites applies outside a Match any group. DN supports a root and one level of groups.
+internal fun AccountRules.withFavorites(): AccountRules? {
+    val favorite = RuleField.Favorite.rule()
+    if (any && rules.size + groups.size > 1) {
+        if (groups.isNotEmpty()) return null
+        return copy(any = false, rules = listOf(favorite), groups = listOf(RuleGroup(rules, true))).takeIf { it.valid }
+    }
+    if (favorite in rules) return this
+    return copy(any = false, rules = rules + favorite).takeIf { it.valid }
+}
+
+// Only offer an account copy if every condition and the ordering can be represented.
+fun SmartRules.accountRules(extended: Boolean = false): AccountRules? {
+    if (!valid || !scope?.query.isNullOrEmpty() || filter.oldestFavorites) return null
+    val children = groups.map { child ->
+        if (child.groups.isNotEmpty()) return null
+        RuleGroup(child.accountFields() ?: return null, child.any)
+    }
+    val root = AccountRules(accountFields() ?: return null, any,
+        if (filter.sort == TrackSort.Default) TrackSort.Title else filter.sort,
+        filter.sort != TrackSort.Default && filter.descending, limit, children)
+    val result = if (scope?.favorites == true) root.withFavorites() ?: return null else root
+    return result.takeIf { it.valid && (extended || !it.extended) }
+}
+
+private fun SmartRules.accountFields(): List<AccountRule>? {
     val result = mutableListOf<AccountRule>()
     if (filter.favorites) result += RuleField.Favorite.rule()
     if (filter.rating > 0) result += AccountRule(RuleField.Rating, if (filter.atMost) "at_most" else "at_least", filter.rating.toString())
+    if (filter.encoding != Encoding.Any) result += RuleField.Lossless.rule(if (filter.encoding == Encoding.Lossless) "yes" else "no")
     for (field in Condition.entries) {
         val value = extras[field]?.trim() ?: continue
         result += when (field) {
@@ -186,6 +258,5 @@ fun SmartRules.accountRules(): AccountRules? {
             else -> return null
         }
     }
-    return AccountRules(result, any, if (filter.sort == TrackSort.Default) TrackSort.Title else filter.sort,
-        filter.sort != TrackSort.Default && filter.descending, limit).takeIf { it.valid }
+    return result
 }

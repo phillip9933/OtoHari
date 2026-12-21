@@ -8,14 +8,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.unit.dp
 import app.otohari.core.*
 
-internal fun LazyListScope.filterPositions(rows: List<FilteredSection>, home: Boolean, titles: List<String>, button: Control,
+internal fun LazyListScope.filterPositions(rows: List<FilteredSection>, home: Boolean, titles: List<String>, button: Control, language: AppLanguage,
                              update: (List<FilteredSection>) -> Unit) {
     item {
-        Text("Filtered sections")
-        if (rows.isEmpty()) Text("Create one in Library → Filtered sections.")
+        Text(language[InterfaceLabel.BoardFiltered])
+        if (rows.isEmpty()) Text(language[InterfaceLabel.BoardCreateHint])
     }
     items(rows, key = { it.key }) { section ->
-        FilterPosition(section, home, titles, button, section.name) { changed ->
+        FilterPosition(section, home, titles, button, section.name, language, false) { changed ->
             update(rows.map { if (it.id == changed.id) changed else it })
         }
     }
@@ -23,27 +23,28 @@ internal fun LazyListScope.filterPositions(rows: List<FilteredSection>, home: Bo
 
 @Composable
 fun FilterPosition(section: FilteredSection, home: Boolean, titles: List<String>,
-                   button: @Composable (String, () -> Unit) -> Unit, label: String, update: (FilteredSection) -> Unit) {
+                   button: @Composable (String, () -> Unit) -> Unit, label: String, language: AppLanguage, phone: Boolean, update: (FilteredSection) -> Unit) {
     val slot = section.slot(home)
     val position = minOf(slot?.after ?: 0, titles.size)
     var editing by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(label)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            button(if (slot == null) "Add" else "Remove") {
+            button(language[if (slot == null) InterfaceLabel.BoardInclude else InterfaceLabel.BoardRemove]) {
                 update(section.placed(home, if (slot == null) SectionSlot() else null))
                 editing = false
             }
             if (slot != null) {
-                if (position > 0) button("Up") { update(section.placed(home, slot.copy(after = position - 1))) }
-                if (position < titles.size) button("Down") { update(section.placed(home, slot.copy(after = position + 1))) }
-                button(if (editing) "Close display" else slot.display?.label ?: "Display · Standard") { editing = !editing }
+                if (position > 0) button(language[InterfaceLabel.PinUp]) { update(section.placed(home, slot.copy(after = position - 1))) }
+                if (position < titles.size) button(language[InterfaceLabel.PinDown]) { update(section.placed(home, slot.copy(after = position + 1))) }
+                button(if (editing) language[InterfaceLabel.BoardCloseDisplay] else slot.display.summary(language)) { editing = !editing }
             }
         }
         if (slot != null) {
-            Text(if (position == 0) (if (home) "After pins" else "After shortcuts") else "After " + titles[position - 1])
+            Text(if (position == 0) language[if (home) InterfaceLabel.BoardAfterPins else InterfaceLabel.BoardAfterShortcuts]
+                else language[InterfaceLabel.BoardAfter].replace("{title}", titles[position - 1]))
             if (editing) ShelfOptions(if (section.kind == SectionKind.Songs) "library.tracks" else "library.albums",
-                slot.display, button) { update(section.placed(home, slot.copy(display = it))) }
+                slot.display, button, language, phone) { update(section.placed(home, slot.copy(display = it))) }
         }
     }
 }

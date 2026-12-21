@@ -34,7 +34,6 @@ import app.otohari.core.PlayerField
 import app.otohari.core.LayoutTarget
 import app.otohari.core.albumPin
 import app.otohari.home.HomeModel
-import app.otohari.home.PinButton
 import app.otohari.core.upcomingPositions
 import app.otohari.playback.LibraryPlayer
 import kotlinx.coroutines.delay
@@ -127,7 +126,7 @@ internal fun ArtworkDisplay(account: DroppedNeedle.Session, library: LibraryPlay
         while (foreground) {
             position = player.currentPosition
             length = library.duration
-            buffered = player.bufferedPosition
+            buffered = library.availablePosition
             delay(500)
         }
     }
@@ -186,9 +185,9 @@ internal fun ArtworkDisplay(account: DroppedNeedle.Session, library: LibraryPlay
                         Key(sleep?.let { "Sleep · $it" } ?: "Sleep timer", sleep != null) { pane = ArtworkPane.Timer }
                     }
                     PlaybackSpeed(library)
-                    SignalShortcut(account, library, song, television = true) { _, show -> Key("Signal path", click = show) }
+                    SignalShortcut(account, library, song, television = true) { _, show -> Key(LocalLanguage.current.active[InterfaceLabel.SignalPath], click = show) }
                     song.albumPin?.let { album ->
-                        PinButton(album, home, " album") { title, click -> Key(title, click = click) }
+                        PinButton(album, home, specifyKind = true) { title, click -> Key(title, click = click) }
                     }
                 }
                 NextPanel(library, queue, index, showQueue = { pane = ArtworkPane.Display },
@@ -210,6 +209,7 @@ internal fun ArtworkDisplay(account: DroppedNeedle.Session, library: LibraryPlay
     }
     val requester = remember { FocusRequester() }
     val start by library.windowStart.collectAsState()
+    val count = library.queueCount(start, queue.size)
     val name by library.queueName.collectAsState()
     val remaining by library.sleep.remainingTracks.collectAsState()
     val next = upcomingPositions(index, queue.size, repeatMode(player), remaining).firstOrNull()
@@ -254,7 +254,7 @@ internal fun ArtworkDisplay(account: DroppedNeedle.Session, library: LibraryPlay
             Rail(timeline.style, progress, loaded, peaks, foreground && player.isPlaying, Modifier.fillMaxWidth())
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(timeline.stamp(position, length), color = muted, fontSize = 14.sp)
-                Text((start + index + 1).toString() + " / " + (start + queue.size), color = muted, fontSize = 14.sp)
+                Text((start + index + 1).toString() + " / " + count.label, color = muted, fontSize = 14.sp)
             }
             val caption = when {
                 reconnecting -> "Reconnecting…"

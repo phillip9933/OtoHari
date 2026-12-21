@@ -55,15 +55,22 @@ internal fun LazyListScope.listenShelf(
     val anchor = "rows:$name"
     val style = display ?: if (shelf == HomeShelf.Played) discoveryDisplay(television) else LibraryLayout().display(LibraryBlock.Played, television)
     item {
-        if (television) SectionKey(model.layout.title(shelf), expanded, toggle)
-        else PhoneSection(if (shelf == HomeShelf.Listens && model.layout.titles[shelf] == null) "Recently played"
-            else model.layout.title(shelf), expanded, toggle)
+        if (television) SectionKey(model.layout.title(shelf, LocalLanguage.current.active), expanded, toggle)
+        else PhoneSection(if (shelf == HomeShelf.Listens && model.layout.titles[shelf] == null) LocalLanguage.current.active[InterfaceLabel.SavedPlayed]
+            else model.layout.title(shelf, LocalLanguage.current.active), expanded, toggle)
     }
     if (!expanded && !style.preview) return
+    listenRows(account, model, data, television, style.takeUnless { expanded }, anchor, restoreKey, restored, listen)
+}
+
+internal fun LazyListScope.listenRows(
+    account: DroppedNeedle.Session, model: HomeModel, data: LibraryContents, television: Boolean,
+    preview: ShelfDisplay?, anchor: String, restoreKey: String?, restored: () -> Unit, listen: ListenSelection
+) {
     if (data.listens.isEmpty()) {
-        item { Text(data.note.ifEmpty { "No listening history yet." }, color = muted) }
-    } else if (!expanded) {
-        shelfPreview(account, model, style, television, emptyList(), listens = data.listens, listenMenu = listen, shelf = anchor,
+        item { Text(LocalLanguage.current.active[data.note ?: InterfaceLabel.HistoryEmpty], color = muted) }
+    } else if (preview != null) {
+        shelfPreview(account, model, preview, television, emptyList(), listens = data.listens, listenMenu = listen, shelf = anchor,
             restoreKey = restoreKey, restored = restored) {
             listen(data.listens[it], ListenAction.Open)
         }

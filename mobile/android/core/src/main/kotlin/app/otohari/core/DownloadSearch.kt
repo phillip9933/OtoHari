@@ -19,10 +19,11 @@ class DownloadSearch private constructor(private val rows: Map<LibraryBlock, Lis
         private fun text(track: Track) = fold(listOfNotNull(track.title, track.artist,
             track.albumArtistName, track.album, track.seed?.genre, track.year?.toString()).joinToString("\u0000"))
 
-        suspend fun build(files: DownloadedLibrary): DownloadSearch {
+        suspend fun build(files: DownloadedLibrary, playlists: LibraryContents? = null): DownloadSearch {
             val pages = categories.associateWith { category ->
                 currentCoroutineContext().ensureActive()
-                files.contents(category).picks.mapIndexed { i, pick ->
+                val page = if (category == LibraryBlock.Playlists && playlists != null) playlists else files.contents(category)
+                page.picks.mapIndexed { i, pick ->
                     if (i % 64 == 0) currentCoroutineContext().ensureActive()
                     val pin = pick.pin
                     Entry(pick, when (category) {

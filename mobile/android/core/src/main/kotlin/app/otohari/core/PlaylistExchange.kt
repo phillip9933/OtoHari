@@ -7,8 +7,8 @@ class PlaylistFile internal constructor(val filename: String, val bytes: ByteArr
     companion object { const val MAX_BYTES = 64 * 1024 * 1024 }
 }
 
-enum class PlaylistFormat(val extension: String, val mime: String, val label: String) {
-    M3U8("m3u8", "audio/x-mpegurl", "M3U8 playlist"), CSV("csv", "text/csv", "CSV spreadsheet");
+enum class PlaylistFormat(val extension: String, val mime: String, val label: InterfaceLabel) {
+    M3U8("m3u8", "audio/x-mpegurl", InterfaceLabel.FormatM3u8), CSV("csv", "text/csv", InterfaceLabel.FormatCsv);
 
     fun prefix(input: String): String = input.trim().also {
         require(it.codePointCount(0, it.length) <= 200 && it.none(Char::isISOControl))
@@ -41,6 +41,20 @@ enum class PlaylistFormat(val extension: String, val mime: String, val label: St
     }
 }
 
+fun AppLanguage.playlistExportReceipt(filename: String, skipped: Int?): String {
+    val template = when (skipped) {
+        null -> this[InterfaceLabel.ExportSavedUnknown]
+        0 -> this[InterfaceLabel.ExportSavedAll]
+        1 -> this[InterfaceLabel.ExportSavedOneSkipped]
+        else -> this[InterfaceLabel.ExportSavedSkipped].replace("{count}", skipped.toString())
+    }
+    return template.replace("{file}", filename)
+}
+
+// Only expand placeholders in the original translation. Either name can contain literal braces.
+fun AppLanguage.playlistInvitation(listener: String, title: String): String =
+    this[InterfaceLabel.AddListenerDetail].split("{listener}").joinToString(listener) { it.replace("{title}", title) }
+
 data class PlaylistListener(val id: String, val name: String, val editor: Boolean)
 class PlaylistSharing internal constructor(
     internal val scope: Any, internal val id: String, val everyone: Boolean,
@@ -71,11 +85,20 @@ private fun JSONObject.people(): List<PlaylistListener> {
 
 private fun List<PlaylistListener>.rights() = associate { it.id to it.editor }
 
+private suspend fun DroppedNeedle.Session.playlistListeners(id: String) =
+    mutate("GET", listOf("playlists", id, "members")).also { require(it.status == 200) }.json().people()
+
+// Who keeps access after either change depends on both visibility and the full member list.
+private suspend fun DroppedNeedle.Session.checkPlaylistSharing(before: PlaylistSharing) {
+    if (read("playlists", before.id).audience(before.id) != before.everyone) throw PlaylistChanged()
+    if (playlistListeners(before.id).rights() != before.members.rights()) throw PlaylistChanged()
+}
+
 suspend fun DroppedNeedle.Session.playlistSharing(pin: Pin): PlaylistSharing {
     require(pin.kind == Kind.Playlist)
     val id = identifier(pin.id)
     val everyone = read("playlists", id).audience(id)
-    val members = mutate("GET", listOf("playlists", id, "members")).also { require(it.status == 200) }.json().people()
+    val members = playlistListeners(id)
     val me = identifier(read("me").get("id") as String)
     val directory = listenerDirectory().filterNot { it.id == me }.map { PlaylistListener(it.id, it.name, false) }
     require(directory.rights().size == directory.size)
@@ -85,7 +108,7 @@ suspend fun DroppedNeedle.Session.playlistSharing(pin: Pin): PlaylistSharing {
 // Visibility and membership use separate DN writes. Never resend an unchanged list.
 suspend fun DroppedNeedle.Session.setPlaylistVisibility(before: PlaylistSharing, everyone: Boolean): PlaylistSharing {
     require(before.scope === sessionScope && before.everyone != everyone)
-    if (read("playlists", before.id).audience(before.id) != before.everyone) throw PlaylistChanged()
+    checkPlaylistSharing(before)
     val reply = writePlaylist("PATCH", listOf(before.id, "visibility"), JSONObject().put("is_public", everyone))
     if (reply.audience(before.id) != everyone) throw PlaylistChanged()
     return PlaylistSharing(sessionScope, before.id, everyone, before.members, before.directory)
@@ -97,9 +120,7 @@ suspend fun DroppedNeedle.Session.setPlaylistListeners(before: PlaylistSharing, 
     val known = (before.members + before.directory).mapTo(hashSetOf()) { it.id }
     require(rights.size == next.size && known.containsAll(rights.keys) && rights != before.members.rights())
     val path = listOf(before.id, "members")
-    // DN replaces every listener at once. Compare IDs and permissions, ignoring display name and order.
-    val fresh = mutate("GET", listOf("playlists") + path).also { require(it.status == 200) }.json().people()
-    if (fresh.rights() != before.members.rights()) throw PlaylistChanged()
+    checkPlaylistSharing(before)
     val body = JSONObject().put("user_ids", JSONArray(rights.keys.toList()))
         .put("editor_ids", JSONArray(rights.filterValues { it }.keys.toList()))
     val result = writePlaylist("PUT", path, body).people()

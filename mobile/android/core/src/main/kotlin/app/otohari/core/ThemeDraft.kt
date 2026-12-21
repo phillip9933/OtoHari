@@ -34,8 +34,33 @@ data class ThemeDraft(
 
     val palette: Palette? get() {
         if (!valid) return null
-        return Palette(color("bg")!!, color("surface")!!, color("text")!!, color("muted")!!,
-            color("accent")!!, color("raised")!!, color("on-accent")!!, color("line")!!)
+        val bg = color("bg")!!
+        val surface = color("surface")!!
+        val accent = color("accent")!!
+        val ink = color("on-accent")!!
+        val line = color("line")!!
+        fun role(key: String) = roles[key]?.drop(1)?.toInt(16)
+        // A partial role override must never turn the label into the fill color.
+        // Preserve the exact import and repair contrast only for display.
+        fun foreground(fill: Int, requested: Int): Int = when {
+            contrasts(fill, requested) -> requested
+            contrasts(fill, 0) -> 0
+            else -> 0xffffff
+        }
+        val fill = role("--dn-action") ?: accent
+        val title = role("--dn-title")?.takeIf { contrasts(bg, it) && contrasts(surface, it) }
+        val statuses = buildMap {
+            for (tone in StatusTone.entries) {
+                val key = "--color-" + tone.key
+                if (key !in roles && "$key-content" !in roles) continue
+                val back = role(key) ?: surface
+                put(tone, StatusColors(back, foreground(back, role("$key-content") ?: color("text")!!)))
+            }
+        }
+        return Palette(bg, surface, color("text")!!, color("muted")!!, accent, color("raised")!!, ink, line,
+            action = fill, onAction = foreground(fill, role("--dn-action-content") ?: ink),
+            heading = title ?: accent, edge = role("--dn-edge") ?: line, focus = role("--dn-focus"),
+            actionEdge = role("--dn-action-edge"), statuses = statuses)
     }
 
     val issue: String? get() {

@@ -6,17 +6,22 @@ import kotlinx.coroutines.coroutineScope
 import org.json.JSONObject
 
 class SoundUnavailable(disabled: Boolean = false) : IOException(
-    if (disabled) "Sound analysis is off in DroppedNeedle." else "DN has no sound analysis for this track yet."
-)
+    AppLanguage.en[if (disabled) InterfaceLabel.EarOff else InterfaceLabel.EarNoData]
+) {
+    val label = if (disabled) InterfaceLabel.EarOff else InterfaceLabel.EarNoData
+}
 
-data class SoundMatch(val track: Track, val closeness: String, val tags: List<String>)
+data class SoundMatch(val track: Track, private val similarity: InterfaceLabel?, val tags: List<String>) {
+    fun closeness(language: AppLanguage) = similarity?.let { language[it] }.orEmpty()
+    val closeness get() = closeness(AppLanguage.en)
+}
 
 private fun benchTrack(row: JSONObject): Track? {
     fun local(key: String) = (row.opt(key) as? String)?.let { runCatching { identifier(it) }.getOrNull() }
     val id = local("track_id") ?: return null
     return Track(id, row.opt("title") as? String ?: "", row.opt("artist_name") as? String ?: "",
         row.opt("album_title") as? String ?: "", local("album_id").orEmpty(), row.duration(), row.loudness(true), row.seed(),
-        year = row.releaseYear(), format = row.sourceFormat())
+        year = row.releaseYear(), format = row.sourceFormat(), sourceAudio = row.sourceAudio())
 }
 
 internal fun soundSeed(document: JSONObject): Track? {
@@ -28,10 +33,10 @@ internal fun soundSeed(document: JSONObject): Track? {
 internal fun similarMatches(seed: String, response: JSONObject) = response.getJSONArray("tracks").objects().mapNotNull { row ->
     val song = benchTrack(row)?.takeUnless { it.id == seed } ?: return@mapNotNull null
     val closeness = when (row.optString("closeness")) {
-        "very_close" -> "Very close"
-        "close" -> "Close"
-        "further" -> "A little alike"
-        else -> ""
+        "very_close" -> InterfaceLabel.EarVeryClose
+        "close" -> InterfaceLabel.EarClose
+        "further" -> InterfaceLabel.EarFurther
+        else -> null
     }
     val tags = row.optJSONArray("shared_tags")
     SoundMatch(song, closeness, (0 until (tags?.length() ?: 0)).mapNotNull {

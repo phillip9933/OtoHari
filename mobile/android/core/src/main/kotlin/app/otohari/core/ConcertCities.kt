@@ -21,6 +21,9 @@ data class ConcertCity(val name: String, val countryCode: String?, val latitude:
 
 class CitySuggestion(val city: ConcertCity, val label: String)
 
+// DN counts Unicode scalar values, including for city names outside the BMP.
+fun concertCityQuery(input: String): String? = input.trim().takeIf { it.codePointCount(0, it.length) in 2..100 }
+
 class ConcertPlan private constructor(private val original: List<ConcertCity>, val items: List<ConcertCity>) {
     internal constructor(cities: List<ConcertCity>) : this(cities, cities)
     init { require(items.size <= 50 && items.distinctBy { it.id }.size == items.size) }
@@ -78,14 +81,13 @@ suspend fun DroppedNeedle.Session.concertCities(): ConcertPlan? {
 }
 
 suspend fun DroppedNeedle.Session.searchCities(input: String): List<CitySuggestion> {
-    val q = input.trim()
-    require(q.length in 2..100)
+    val q = requireNotNull(concertCityQuery(input))
     val reply = mutate("GET", listOf("following", "concerts", "city-search"), query = mapOf("q" to q))
     require(reply.status == 200)
     val rows = reply.json().getJSONArray("items")
     return List(rows.length()) {
         val row = rows.getJSONObject(it)
-        val city = row.city(true)
+        val city = row.city(true).let { it.copy(name = it.name.trim()) }
         val parts = listOfNotNull(city.name, row.opt("region") as? String, row.opt("country") as? String ?: city.countryCode)
         CitySuggestion(city, parts.filter { text -> text.isNotBlank() }.joinToString(", "))
     }.distinctBy { it.city.id }

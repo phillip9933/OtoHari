@@ -7,7 +7,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -15,7 +17,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
+import app.otohari.core.InterfaceLabel
 import app.otohari.playback.LibraryPlayer
+import app.otohari.playback.SpeakerState
 import app.otohari.playback.SpeakerRoom
 import app.otohari.playback.SpeakerRooms
 import app.otohari.playback.SpeakerRoute
@@ -44,13 +48,22 @@ private fun androidOutput(context: android.content.Context) = android.os.Build.V
 
 @Composable
 internal fun SpeakerButton(library: LibraryPlayer, compact: Boolean = false) {
+    SpeakerEntry(library) { state, show ->
+        val active = state?.destination
+        if (compact) TransportKey(active?.let { "Playing on $it" } ?: "Audio output",
+            Transport.Cast, active = active != null, click = show)
+        else Key(active?.let { "Playing on $it" } ?: "Audio output", active != null, show)
+    }
+}
+
+@Composable
+private fun SpeakerEntry(library: LibraryPlayer, content: @Composable (SpeakerState?, () -> Unit) -> Unit) {
     val context = LocalContext.current
     val activity = LocalActivity.current
     val television = LocalTelevision.current
     val route = library.speakers
     val state = route?.state?.collectAsState()?.value
     val offline by library.preferences.offlineOnly.collectAsState()
-    val active = state?.destination
     var open by remember(library) { mutableStateOf(false) }
     fun show() {
         if (route == null && androidOutput(context)) return
@@ -58,10 +71,68 @@ internal fun SpeakerButton(library: LibraryPlayer, compact: Boolean = false) {
         if (!television && route != null && activity != null && !offline && !route.connected)
             route.scan(activity)
     }
-    if (compact) TransportKey(active?.let { "Playing on $it" } ?: "Audio output",
-        Transport.Cast, active = active != null, click = ::show)
-    else Key(active?.let { "Playing on $it" } ?: "Audio output", active != null, ::show)
+    content(state, ::show)
     if (open) SpeakerDialog(library) { open = false }
+}
+
+// The equalizer retains the previous calibration while playback is stopped.
+// Never present that cached route (or a connected but unused device) as active.
+private data class LocalOutputInfo(val name: String, val detail: String?)
+
+@Composable
+private fun localOutputInfo(library: LibraryPlayer): LocalOutputInfo {
+    val player = library.player
+    var playing by remember(player) { mutableStateOf(player.isPlaying) }
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
+        }
+        player.addListener(listener)
+        onDispose { player.removeListener(listener) }
+    }
+    val eq by library.preferences.equalizer.collectAsState()
+    if (!playing) return LocalOutputInfo("No active output", "Play a song to see the current audio device.")
+    val output = eq.output
+    val name = output?.name?.takeUnless { it.isBlank() || it == "Audio output" }
+    return LocalOutputInfo(name ?: "Output unavailable", output?.format?.takeIf { it.isNotBlank() })
+}
+
+@Composable
+internal fun PhoneOutputSettings(library: LibraryPlayer) {
+    val language = LocalLanguage.current.active
+    SpeakerEntry(library) { state, show ->
+        val remote = state?.destination
+        val output = if (remote == null) localOutputInfo(library) else LocalOutputInfo(remote, null)
+        StoragePanel {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Icon(painterResource(if (remote != null) R.drawable.oh_volume_2 else R.drawable.oh_audio_lines),
+                    null, Modifier.size(24.dp), tint = lime)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("Current output", style = MaterialTheme.typography.labelLarge, color = muted)
+                    Text(output.name, style = MaterialTheme.typography.titleMedium, color = lettering)
+                    output.detail?.let { Text(it, color = muted, style = MaterialTheme.typography.bodySmall) }
+                }
+            }
+            SecondaryButton(onClick = show, modifier = Modifier.fillMaxWidth()) {
+                TransportGlyph(Transport.Cast, lettering, Modifier.size(20.dp), false)
+                Spacer(Modifier.width(8.dp))
+                Text(if (remote == null) "Change output" else "Manage speaker")
+            }
+        }
+        StoragePanel {
+            if (state?.destination != null) {
+                Text(language[InterfaceLabel.Speaker], style = MaterialTheme.typography.titleMedium)
+                SpeakerVolumeControls(library, library.speakers, state)
+                Text("Speed, equalizer, ReplayGain and fades apply to local playback only.",
+                    color = muted, style = MaterialTheme.typography.bodySmall)
+            } else {
+                Text(language[InterfaceLabel.Volume], style = MaterialTheme.typography.titleMedium)
+                PlayerVolume(library, false)
+                Text("Adjusts OtoHari only. Use the volume buttons for Android media volume.",
+                    color = muted, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
 }
 
 // Launching from the media card shows controls only. Discovery requires a listener action.
@@ -80,7 +151,6 @@ internal fun SpeakerDialog(library: LibraryPlayer, close: () -> Unit) {
     fun back() {
         if (rooms) rooms = false else close()
     }
-    val eq by library.preferences.equalizer.collectAsState()
     DisposableEffect(route, activity) {
         val lifecycle = (activity as? androidx.lifecycle.LifecycleOwner)?.lifecycle
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
@@ -93,11 +163,12 @@ internal fun SpeakerDialog(library: LibraryPlayer, close: () -> Unit) {
         }
     }
     if (!television) {
-        SpeakerPhoneSheet(library, route, state, activity, offline, eq.output?.name ?: "This device",
-            eq.output?.format?.takeIf { it.isNotBlank() },
+        val output = localOutputInfo(library)
+        SpeakerPhoneSheet(library, route, state, activity, offline, output.name, output.detail,
             android.os.Build.VERSION.SDK_INT >= 34 && route != null, ::system, close)
         return
     }
+    val eq by library.preferences.equalizer.collectAsState()
     AlertDialog(onDismissRequest = ::back,
         modifier = Modifier.onPreviewKeyEvent { library.speakerKey(it.nativeKeyEvent) },
         title = { Text(if (rooms) "Sonos rooms" else "Audio output") },
@@ -230,26 +301,7 @@ internal fun SpeakerPhoneSheet(
                                 } else Text("Choose a song to play.", Modifier.padding(top = 8.dp), color = muted,
                                     style = MaterialTheme.typography.bodySmall)
                                 Spacer(Modifier.height(6.dp))
-                                state.volume?.let { volume ->
-                                    Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                                        Slider(value = (volume / 100f).coerceIn(0f, 1f),
-                                            onValueChange = { library.setVolume((it * 100).roundToInt(), state.generation) },
-                                            modifier = Modifier.weight(1f).semantics {
-                                                contentDescription = "Speaker volume"
-                                                stateDescription = "$volume%"
-                                            })
-                                        Text("$volume%", color = lime)
-                                    }
-                                } ?: Text("Use the speaker’s volume controls.", color = muted)
-                                if (state.muted) Text("Muted", color = muted, style = MaterialTheme.typography.bodySmall)
-                                else if (state.volume == 0) Text("Volume is 0%", color = muted,
-                                    style = MaterialTheme.typography.bodySmall)
-                                if (state.volume != null) TextButton(onClick = {
-                                    if (route?.connected == true && route.state.value.generation == state.generation)
-                                        library.player.setDeviceMuted(!state.muted, 0)
-                                }, modifier = Modifier.heightIn(min = 48.dp)) {
-                                    Text(if (state.muted) "Unmute" else "Mute")
-                                }
+                                SpeakerVolumeControls(library, route, state)
                             }
                         }
                     }
@@ -341,6 +393,32 @@ internal fun SpeakerPhoneSheet(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SpeakerVolumeControls(library: LibraryPlayer, route: SpeakerRoute?, state: SpeakerState) {
+    key(state.generation) {
+        state.volume?.let { volume ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Slider(value = (volume / 100f).coerceIn(0f, 1f),
+                    onValueChange = { library.setVolume((it * 100).roundToInt(), state.generation) },
+                    modifier = Modifier.weight(1f).semantics {
+                        contentDescription = "Speaker volume"
+                        stateDescription = "$volume%"
+                    })
+                Text("$volume%", color = lime)
+            }
+        } ?: Text("Use the speaker’s volume controls.", color = muted)
+        if (state.muted) Text("Muted", color = muted, style = MaterialTheme.typography.bodySmall)
+        else if (state.volume == 0) Text("Volume is 0%", color = muted,
+            style = MaterialTheme.typography.bodySmall)
+        if (state.volume != null) TextButton(onClick = {
+            if (route?.connected == true && route.state.value.generation == state.generation)
+                library.player.setDeviceMuted(!state.muted, 0)
+        }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text(if (state.muted) "Unmute" else "Mute")
         }
     }
 }

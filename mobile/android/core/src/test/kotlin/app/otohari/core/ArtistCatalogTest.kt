@@ -19,6 +19,24 @@ class ArtistCatalogTest {
     }, { 0 }, {}).Session("test", "TV")
     private fun body() = JSONObject(Buffer().also { calls.last().body!!.writeTo(it) }.readUtf8())
 
+    @Test fun popularityRanksOwnedRecordingsAcrossPagesAndKeepsUnmatchedSongs() = runBlocking {
+        val pin = Pin(Kind.Artist, "a", "Band", seed = RadioSeed(id, null, null, null))
+        val source = BrowseSource(Destination.Artists, pin, artistSection = ArtistSection.Popularity)
+        val start = """{"items":[{"id":"one","artist_name":"Band","album_id":"a","album_title":"Album","title":"Extra"},{"id":"two","artist_name":"Band","album_id":"a","album_title":"Album","title":"Early","recording_mbid":"$id"}],"next":"p"}"""
+        val chart = """{"source":"listenbrainz","songs":[{"recording_mbid":"$id","listen_count":10},{"recording_mbid":"${other.uppercase()}","listen_count":23}]}"""
+        val end = """{"items":[{"id":"three","artist_name":"Band","album_id":"a","album_title":"Album","title":"Later","recording_mbid":"$other"},{"id":"four","artist_name":"Band","album_id":"a","album_title":"Album","title":"Copy","recording_mbid":"$id"}]}"""
+        val api = session(start, chart, end, start, "missing")
+        val ranked = source.load(api, HomeLayout.restore())
+        assertEquals(listOf("three", "two", "four", "one"), ranked.page!!.tracks.map { it.id })
+        assertNull(ranked.next)
+        assertEquals("listenbrainz", calls[1].url.queryParameter("source"))
+        assertEquals("50", calls[1].url.queryParameter("count"))
+        assertEquals("p", calls[2].url.queryParameter("after"))
+        val fallback = source.load(api, HomeLayout.restore())
+        assertEquals("p", fallback.next)
+        assertEquals(listOf("one", "two"), fallback.page!!.tracks.map { it.id })
+    }
+
     @Test fun highlightsKeepRankAndLibraryIdentityWithoutReplacingTheFullChart() = runBlocking {
         val chart = """{"albums":[{"title":"First","musicbrainz_id":"$other","local_id":"foreign","in_library":false},
             {"title":"Duplicate","musicbrainz_id":"$other"},{"title":"Local","local_id":"copy","in_library":true},
@@ -84,13 +102,34 @@ class ArtistCatalogTest {
             {"title":"Remote","release_group_mbid":"$other","disc_number":2,"track_number":3},{"title":"Missing"}]}""",
             """{"items":[{"source":"remote","release_group_mbid":"$other","disc_number":2,"track_number":3,"track_source_id":"wrong"},
             {"source":"local","release_group_mbid":"$id","track_number":3,"track_source_id":"other"},
-            {"source":"local","release_group_mbid":"$other","track_number":3,"track_source_id":"file","duration":42.5}]}""")
+            {"source":"local","release_group_mbid":"$other","track_number":3,"track_source_id":"file","duration":42.5,"format":"FLAC"}]}""", "cover")
         val rows = api.artistPage(artist, Discography.TopSongs).entries
         assertEquals(listOf("file", null, null), rows.map { it.song?.id })
         assertEquals(42.5, rows.first().song?.durationSeconds)
+        val song = requireNotNull(rows.first().song)
+        val snapshot = QueueSnapshot(listOf(song), 0, 2100, 0, null)
+        val restored = requireNotNull(QueueSnapshot.decode(snapshot.encode())).tracks.single()
+        assertEquals("flac", restored.format)
+        assertEquals(1, restored.discNumber)
+        assertEquals(3, restored.trackNumber)
+        assertEquals("", restored.albumId)
+        assertEquals("/art/group:$other", restored.artworkId)
+        assertEquals(listOf("group:$other"), CollectionArt.from(listOf(restored)).parts)
         assertEquals("POST", calls.last().method)
         assertEquals(2, body().getJSONArray("items").length())
         assertEquals(1, body().getJSONArray("items").getJSONObject(0).getInt("disc_number"))
+        assertEquals("cover", api.cover(restored)?.decodeToString())
+        assertEquals("/dn/api/v3/covers/release-group/$other", calls.last().url.encodedPath)
+        assertEquals(3, calls.size)
+    }
+
+    @Test fun chartWithAmbiguousFilesLeavesTheSongForPreview() = runBlocking {
+        val api = session("""{"songs":[{"title":"Two matches","release_group_mbid":"$other","track_number":1}]}""",
+            """{"items":[{"source":"local","release_group_mbid":"$other","track_number":1,"track_source_id":"a"},
+                        {"source":"local","release_group_mbid":"$other","track_number":1,"track_source_id":"b"}]}""")
+        val entry = api.artistPage(artist, Discography.TopSongs).entries.single()
+        assertNull(entry.song)
+        assertEquals("Two matches", entry.sample.title)
     }
 
     @Test fun partialChartsPreservePreviews() = runBlocking {
@@ -114,12 +153,55 @@ class ArtistCatalogTest {
         assertEquals("PUT", calls.last().method)
         assertEquals("/dn/api/v3/artists/$id/follow", calls.last().url.encodedPath)
         assertTrue(body().getBoolean("followed"))
+        assertEquals(2, body().length())
+        assertEquals(artist.name, body().getString("artist_name"))
         assertTrue(runCatching { api.followStatus(artist) }.isFailure)
+    }
+
+    @Test fun followPreservesArtistNameAndChecksApprovalBeforeUnfollowing() = runBlocking {
+        val target = CatalogArtist(id, "  七 & \"Blue\"  ", "", null)
+        val off = """{"artist_mbid":"$id","followed":false,"auto_download":false}"""
+        val pending = """{"artist_mbid":"$id","followed":true,"auto_download":true,"auto_download_state":"pending"}"""
+        val approved = pending.replace("pending", "approved")
+        val api = session(off, off, pending, approved, approved, approved, off)
+        val result = api.toggleFollow(target, api.followStatus(target))
+        assertTrue(result.pendingDownload)
+        assertTrue(runCatching { api.toggleFollow(target, result) }.isFailure)
+        assertEquals(listOf("GET", "GET", "PUT", "GET"), calls.map { it.method })
+        assertEquals(target.name.trim(), JSONObject(Buffer().also { calls[2].body!!.writeTo(it) }.readUtf8()).getString("artist_name"))
+        assertFalse(api.toggleFollow(target, api.followStatus(target)).followed)
+        assertEquals("PUT", calls.last().method)
+        assertEquals(1, body().length())
+        assertFalse(body().getBoolean("followed"))
+    }
+
+    @Test fun unsupportedFollowIsDistinctFromMalformedStatus() = runBlocking {
+        val api = session("missing", """{"artist_mbid":"$id","followed":1,"auto_download":false}""")
+        assertNull(api.availableFollowStatus(artist))
+        assertTrue(runCatching { api.availableFollowStatus(artist) }.isFailure)
+        assertEquals(listOf("GET", "GET"), calls.map { it.method })
+    }
+
+    @Test fun chartRetryRejectsMismatchedFinalPageAndKeepsTheRequestedPeriod() = runBlocking {
+        val api = session(
+            """{"items":[],"offset":0,"limit":24,"has_more":true}""",
+            """{"items":[],"offset":0,"has_more":false}""",
+            """{"items":[],"offset":24,"range_key":"this_month"}""",
+            """{"items":[],"offset":24,"has_more":1}""",
+            """{"items":[],"offset":24,"has_more":true,"limit":true}""",
+            """{"items":[{"title":"Next"}],"range_key":"this_week","offset":24,"has_more":false}""")
+        val first = api.explore(ExploreSection.Popular, ChartPeriod.Week)
+        val next = requireNotNull(first.next)
+        repeat(4) { assertTrue(runCatching { api.explore(ExploreSection.Popular, ChartPeriod.Week, next) }.isFailure) }
+        val last = api.explore(ExploreSection.Popular, ChartPeriod.Week, next)
+        assertEquals("Next", last.items.single().title)
+        assertNull(last.next)
+        assertEquals(listOf("0") + List(5) { "24" }, calls.map { it.url.queryParameter("offset") })
     }
 
     @Test fun exploreScopesChartsAndUsesOnlyVerifiedLocalIDs() = runBlocking {
         val api = session("""{"offset":24,"limit":24,"has_more":true,"items":[
-            {"title":"Owned","artist_name":"Band","local_id":"a","in_library":true,"listen_count":3},
+            {"title":"Owned","artist_name":"In library","local_id":"a","in_library":true,"listen_count":3},
             {"title":"Remote","artist_name":"Band","local_id":"bad","in_library":false}]}""",
             """{"items":[{"name":"Local","local_id":"b","in_library":true},{"name":"Other","musicbrainz_id":"$id"}]}""",
             """{"offset":0,"limit":0,"has_more":true,"items":[]}""")
@@ -127,6 +209,8 @@ class ArtistCatalogTest {
         assertEquals("this_year", calls.single().url.queryParameter("range"))
         assertEquals("/dn/api/v3/home/your-top/albums", calls.single().url.encodedPath)
         assertEquals(48, top.next)
+        assertEquals("In library · 3 plays · In library", top.items.first().subtitle)
+        assertEquals("In library · 3回再生 · ライブラリ内", top.items.first().caption(AppLanguage.ja))
         assertEquals("a", api.libraryAlbum(requireNotNull(top.items.first().album)).id)
         assertFalse(requireNotNull(top.items.last().album).owned)
         val trending = api.explore(ExploreSection.Trending).items

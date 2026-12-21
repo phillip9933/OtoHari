@@ -20,7 +20,6 @@ import androidx.compose.ui.unit.sp
 import app.otohari.core.*
 import app.otohari.home.HomeModel
 import app.otohari.home.LibraryGridColumns
-import app.otohari.home.PinButton
 import app.otohari.playback.LibraryPlayer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
@@ -28,6 +27,9 @@ import kotlinx.coroutines.ensureActive
 @Composable
 internal fun LibraryCategoryHeader(tab: Destination, saved: Boolean, back: () -> Unit, choose: (Destination) -> Unit,
                                    queue: () -> Unit, settings: () -> Unit, downloads: () -> Unit, year: () -> Unit) {
+    val language = LocalLanguage.current.active
+    fun title(item: Destination) = LibraryBlock.entries.firstOrNull { it.destination == item }
+        ?.let { language[it.heading] } ?: if (item == Destination.All) language[InterfaceLabel.SavedAll] else item.name
     var open by remember(tab) { mutableStateOf(false) }
     val icon = when (tab) {
         Destination.Artists -> R.drawable.oh_users_round
@@ -38,23 +40,23 @@ internal fun LibraryCategoryHeader(tab: Destination, saved: Boolean, back: () ->
         else -> R.drawable.oh_eighth_note
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        AlbumIcon("Back", R.drawable.oh_chevron_left, raised = false, click = back)
+        AlbumIcon(language[InterfaceLabel.Back], R.drawable.oh_chevron_left, raised = false, click = back)
         Box(Modifier.weight(1f)) {
-            Row(Modifier.heightIn(min = 48.dp).clickable(onClickLabel = "Switch category", role = Role.Button) { open = true },
+            Row(Modifier.heightIn(min = 48.dp).clickable(onClickLabel = language[InterfaceLabel.SortCategory], role = Role.Button) { open = true },
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(painterResource(icon), null, Modifier.size(24.dp), tint = lettering)
-                Text(tab.name, color = lime, fontSize = 28.sp, fontWeight = FontWeight.Bold,
+                Text(title(tab), color = lime, fontSize = 28.sp, fontWeight = FontWeight.Bold,
                     letterSpacing = (-1).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             ListeningMenu(open, { open = false }) {
                 for (item in Destination.library) if (item != tab)
-                    DropdownMenuItem(text = { Text(item.name) }, onClick = { open = false; choose(item) })
+                    DropdownMenuItem(text = { Text(title(item)) }, onClick = { open = false; choose(item) })
                 if (saved) {
-                    DropdownMenuItem(text = { Text("Downloads") }, onClick = { open = false; choose(Destination.Downloads) })
-                    DropdownMenuItem(text = { Text("Search downloads") }, onClick = { open = false; downloads() })
+                    DropdownMenuItem(text = { Text(language[InterfaceLabel.Downloads]) }, onClick = { open = false; choose(Destination.Downloads) })
+                    DropdownMenuItem(text = { Text(language[InterfaceLabel.SearchDownloads]) }, onClick = { open = false; downloads() })
                 }
-                DropdownMenuItem(text = { Text("Your Year") }, onClick = { open = false; year() })
-                DropdownMenuItem(text = { Text("Play queue") }, onClick = { open = false; queue() })
+                DropdownMenuItem(text = { Text(language[InterfaceLabel.DiscoverYear]) }, onClick = { open = false; year() })
+                DropdownMenuItem(text = { Text(language[InterfaceLabel.PlayQueue]) }, onClick = { open = false; queue() })
             }
         }
         PhoneIcon(LocalLanguage.current.active[InterfaceLabel.Settings], R.drawable.oh_menu, settings)
@@ -64,38 +66,42 @@ internal fun LibraryCategoryHeader(tab: Destination, saved: Boolean, back: () ->
 @Composable
 private fun categoryLabelLines() = if (androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.5f) 2 else 1
 
+internal enum class ShuffleControl(val label: InterfaceLabel, val icon: Int) {
+    Start(InterfaceLabel.Shuffle, R.drawable.oh_shuffle),
+    Cancel(InterfaceLabel.HomeShuffleCancel, R.drawable.oh_x),
+    Retry(InterfaceLabel.HomeShuffleRetry, R.drawable.oh_refresh_cw)
+}
+
 internal enum class CategoryPanel { Filters, Sort, Search, Options }
 internal enum class CategoryAction(val label: String, val icon: Int) {
     Play("Play", R.drawable.oh_play_filled), Shuffle("Shuffle", R.drawable.oh_shuffle),
+    ShuffleAlbums("Shuffle albums", R.drawable.oh_disc_3),
     Next("Play next", R.drawable.oh_list_start), End("Add to queue", R.drawable.oh_list_end)
 }
 
 @Composable
-internal fun CategoryToolbar(source: BrowseSource, count: Int, hasMore: Boolean, shuffleLabel: String,
+internal fun CategoryToolbar(source: BrowseSource, count: Int, hasMore: Boolean, shuffleControl: ShuffleControl,
                              grid: Boolean, columns: Int, resize: (Int) -> Unit, toggleGrid: () -> Unit,
                              reverse: () -> Unit, panel: CategoryPanel?, toggle: (CategoryPanel) -> Unit,
                              genreMinimum: Int, filterGenres: (Int) -> Unit, act: (CategoryAction) -> Unit) {
     val tab = source.destination
     val filtered = source.hasLibraryFilters || source.account != null || tab == Destination.Artists && source.artistScope != ArtistScope.Albums
-    val sort = source.librarySort.title
+    val language = LocalLanguage.current.active
+    val sort = source.librarySort.title(language)
     var options by remember(source) { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically) {
         PrimaryButton(onClick = { act(CategoryAction.Play) }, enabled = count > 0, modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(horizontal = 8.dp)) {
             Icon(painterResource(CategoryAction.Play.icon), null, Modifier.size(18.dp))
-            Text("Play", Modifier.padding(start = 6.dp))
+            Text(LocalLanguage.current.active[InterfaceLabel.Play], Modifier.padding(start = 6.dp))
         }
-        val shuffleIcon = when (shuffleLabel) {
-            "Cancel shuffle" -> R.drawable.oh_x
-            "Retry shuffle" -> R.drawable.oh_refresh_cw
-            else -> CategoryAction.Shuffle.icon
-        }
-        FilledIconButton(onClick = { act(CategoryAction.Shuffle) }, enabled = count > 0 || shuffleLabel == "Cancel shuffle",
+        val shuffleLabel = LocalLanguage.current.active[shuffleControl.label]
+        FilledIconButton(onClick = { act(CategoryAction.Shuffle) }, enabled = count > 0 || shuffleControl == ShuffleControl.Cancel,
             modifier = Modifier.size(48.dp).semantics { text = AnnotatedString(shuffleLabel) },
             colors = IconButtonDefaults.filledIconButtonColors(containerColor = phoneRaised,
                 contentColor = lettering)) {
-            Icon(painterResource(shuffleIcon), null, Modifier.size(22.dp))
+            Icon(painterResource(shuffleControl.icon), null, Modifier.size(22.dp))
         }
         if (tab == Destination.Genres) {
             var expanded by remember { mutableStateOf(false) }
@@ -122,6 +128,11 @@ internal fun CategoryToolbar(source: BrowseSource, count: Int, hasMore: Boolean,
             ListeningMenu(options, { options = false }) {
                 Text(tab.name, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = lime,
                     style = MaterialTheme.typography.titleSmall)
+                if (tab == Destination.Albums) {
+                    DropdownMenuItem(text = { Text(CategoryAction.ShuffleAlbums.label) }, enabled = count > 0,
+                        leadingIcon = { Icon(painterResource(CategoryAction.ShuffleAlbums.icon), null, Modifier.size(20.dp)) },
+                        onClick = { options = false; act(CategoryAction.ShuffleAlbums) })
+                }
                 for (action in listOf(CategoryAction.Next, CategoryAction.End)) {
                     DropdownMenuItem(text = { Text(action.label) }, enabled = count > 0,
                         leadingIcon = { Icon(painterResource(action.icon), null, Modifier.size(20.dp)) },
@@ -143,20 +154,21 @@ internal fun CategoryToolbar(source: BrowseSource, count: Int, hasMore: Boolean,
     }
     HorizontalDivider(color = muted.copy(alpha = .4f))
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(sort, Modifier.weight(1f).clickable(onClickLabel = "Reverse sort order", role = Role.Button, onClick = reverse)
+        Text(sort, Modifier.weight(1f).clickable(onClickLabel = language[InterfaceLabel.SortReverse], role = Role.Button, onClick = reverse)
             .padding(vertical = 14.dp), color = muted, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        AlbumIcon("Sort", R.drawable.oh_arrow_down_up, false, panel == CategoryPanel.Sort) { toggle(CategoryPanel.Sort) }
-        AlbumIcon("Search", R.drawable.oh_search, false, panel == CategoryPanel.Search || source.query.isNotBlank()) { toggle(CategoryPanel.Search) }
+        AlbumIcon(language[InterfaceLabel.SortMenu], R.drawable.oh_arrow_down_up, false, panel == CategoryPanel.Sort) { toggle(CategoryPanel.Sort) }
+        AlbumIcon(language[InterfaceLabel.Search], R.drawable.oh_search, false, panel == CategoryPanel.Search || source.query.isNotBlank()) { toggle(CategoryPanel.Search) }
     }
-    val summary = when {
-        tab == Destination.Favorites -> (if (count == 1) "1 track" else "$count tracks") + if (hasMore) " loaded" else ""
-        hasMore -> "$count loaded"
-        count == 1 -> "1 item"
-        else -> "$count items"
-    }
+    val summary = language[when {
+        tab == Destination.Favorites && hasMore -> if (count == 1) InterfaceLabel.SortLoadedTrack else InterfaceLabel.SortLoadedTracks
+        tab == Destination.Favorites -> if (count == 1) InterfaceLabel.QueueOneTrack else InterfaceLabel.QueueManyTracks
+        hasMore -> InterfaceLabel.SortLoaded
+        count == 1 -> InterfaceLabel.SortItem
+        else -> InterfaceLabel.SortItems
+    }].replace("{n}", count.toString())
     Text(when {
-        genreMinimum > 0 && tab == Destination.Genres -> "$summary · $genreMinimum+ tracks"
-        filtered -> "$summary · Filtered"
+        genreMinimum > 0 && tab == Destination.Genres -> summary + " · " + language[InterfaceLabel.QueueManyTracks].replace("{n}", "$genreMinimum+")
+        filtered -> summary + " · " + language[InterfaceLabel.SortFiltered]
         else -> summary
     }, Modifier.padding(bottom = 8.dp), color = muted, fontSize = 14.sp)
 }
@@ -176,7 +188,7 @@ internal fun EmptyFavorites(filtered: Boolean, reset: () -> Unit) {
 @Composable
 internal fun GridColumnSetting(columns: Int, resize: (Int) -> Unit) {
     Box(Modifier.width(216.dp).padding(horizontal = 14.dp, vertical = 4.dp)) {
-        LibraryGridColumns(columns, resize)
+        LibraryGridColumns(columns, LocalLanguage.current.active, resize)
     }
 }
 
@@ -189,7 +201,7 @@ internal fun CategorySortOptions(source: BrowseSource, serverPlaysAvailable: Boo
         for (field in choices) {
             val active = current.field == field
             FilterChip(selected = active, onClick = { select(if (active) current.reversed else LibrarySort(field)) },
-                label = { Text(field.label) }, border = null, colors = phoneChipColors())
+                label = { Text(LocalLanguage.current.active[field.heading]) }, border = null, colors = phoneChipColors())
         }
     }
     if (LibraryField.Plays in choices) {
@@ -205,12 +217,13 @@ internal fun CategoryBatch(action: CategoryAction, selection: CollectionSelectio
     var pending by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<String?>(null) }
     if (pending) LaunchedEffect(action, selection) {
-        val play = if (action == CategoryAction.Play || action == CategoryAction.Shuffle) library.requestPlay() else null
+        val play = if (action == CategoryAction.Play || action == CategoryAction.Shuffle || action == CategoryAction.ShuffleAlbums) library.requestPlay() else null
         try {
-            val songs = selection.all().review(session, layout).rows
+            val target = if (action == CategoryAction.ShuffleAlbums) selection.shuffledAll() else selection.all()
+            val songs = target.review(session, layout).rows
             ensureActive()
             if (play == null || library.acceptPlay(play)) when (action) {
-                CategoryAction.Play -> library.play(songs, 0)
+                CategoryAction.Play, CategoryAction.ShuffleAlbums -> library.play(songs, 0)
                 CategoryAction.Shuffle -> library.playShuffled(songs)
                 CategoryAction.Next -> library.enqueue(songs, QueuePlacement.Next)
                 CategoryAction.End -> library.enqueue(songs, QueuePlacement.End)
@@ -225,7 +238,8 @@ internal fun CategoryBatch(action: CategoryAction, selection: CollectionSelectio
     }
     AlertDialog(onDismissRequest = close,
         title = { Text(action.label) },
-        text = { Text(failure ?: if (pending) "Preparing tracks…" else
+        text = { Text(failure ?: if (pending) "Preparing tracks…" else if (action == CategoryAction.ShuffleAlbums)
+            "Shuffle the loaded albums (${selection.rows.size}) and play each album in track order?" else
             "Use all tracks from the loaded items (${selection.rows.size})? Repeated tracks are kept.") },
         confirmButton = { if (!pending) TextButton(onClick = { failure = null; pending = true }) { Text(action.label) } },
         dismissButton = { TextButton(onClick = close) { Text("Cancel") } })

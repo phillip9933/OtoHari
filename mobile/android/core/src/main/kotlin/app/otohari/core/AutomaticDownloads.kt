@@ -63,7 +63,8 @@ data class DownloadGroup(val parent: DownloadCollection, val positions: List<Int
 data class DownloadIndex(val policy: DownloadPolicy = DownloadPolicy(), val excluded: Set<String> = emptySet(),
                          val members: Map<String, List<String>> = emptyMap(), val refreshed: Long = 0,
                          val groups: Map<String, List<DownloadGroup>> = emptyMap(),
-                         val excludedDigests: Set<String> = emptySet()) {
+                         val excludedDigests: Set<String> = emptySet(),
+                         val deviceRules: Map<String, SmartRules> = emptyMap()) {
     // OfflineStore kept only SHA-256 IDs for removed songs. Keep even future matches excluded.
     fun excludes(id: String) = id in excluded || excludedDigests.isNotEmpty() && EarlierDownloads.digest(id) in excludedDigests
 
@@ -79,6 +80,7 @@ data class DownloadIndex(val policy: DownloadPolicy = DownloadPolicy(), val excl
         policy.scheduled && online && (!policy.unmetered || unmetered) && due(now, pauseUntil)
 
     fun editing(next: DownloadPolicy) = copy(policy = next, refreshed = 0,
+        deviceRules = deviceRules.filterKeys { key -> next.sources.any { it.key == key } },
         groups = groups.filterKeys { key -> next.sources.any { it.key == key } },
         members = members.filterKeys { key -> next.sources.any { it.key == key } })
 
@@ -87,6 +89,9 @@ data class DownloadIndex(val policy: DownloadPolicy = DownloadPolicy(), val excl
         policy.sources.forEach { list ->
             val row = JSONObject().put("kind", list.kind.name).put("id", list.id).put("name", list.name)
                 .put("members", JSONArray(members[list.key].orEmpty()))
+            // Keep the legacy members array, but distinguish a source awaiting its first sync.
+            if (list.kind == CollectionKind.Device && list.key !in members) row.put("pending", true)
+            deviceRules[list.key]?.let { row.put("deviceRules", DeviceList.ruleData(it)) }
             list.importedFilter?.let { row.put("importedFilter", FilteredSection.encode(listOf(it))) }
             groups[list.key]?.let { matches ->
                 row.put("groups", JSONArray(matches.map { (parent, positions) ->
@@ -124,6 +129,7 @@ data class DownloadIndex(val policy: DownloadPolicy = DownloadPolicy(), val excl
             fun ids(items: JSONArray) = List(items.length()) { identifier(items.get(it) as String) }
             val members = mutableMapOf<String, List<String>>()
             val groups = mutableMapOf<String, List<DownloadGroup>>()
+            val deviceRules = mutableMapOf<String, SmartRules>()
             val sources = json.getJSONArray("sources")
             fun number(key: String) = if (json.has(key)) json.get(key) as Int else 0
             fun ahead(key: String) = ReadAhead(number(key), number(key + "KiBps"))
@@ -131,7 +137,14 @@ data class DownloadIndex(val policy: DownloadPolicy = DownloadPolicy(), val excl
                 val row = sources.getJSONObject(i)
                 val source = DownloadCollection(CollectionKind.valueOf(row.getString("kind")), row.get("id") as String, row.get("name") as String,
                     if (row.has("importedFilter")) FilteredSection.decode(row.getString("importedFilter")).single() else null)
-                members[source.key] = ids(row.getJSONArray("members"))
+                val songs = ids(row.getJSONArray("members"))
+                if (row.optBoolean("pending")) {
+                    require(source.kind == CollectionKind.Device && songs.isEmpty() && !row.has("deviceRules"))
+                } else members[source.key] = songs
+                if (row.has("deviceRules")) {
+                    require(source.kind == CollectionKind.Device)
+                    deviceRules[source.key] = DeviceList.ruleData(row.getJSONObject("deviceRules")).also { require(it.valid) }
+                }
                 row.optJSONArray("groups")?.let { rows ->
                     require(source.kind == CollectionKind.Filter && rows.length() <= 100)
                     groups[source.key] = rows.objects().map { group ->
@@ -153,7 +166,7 @@ data class DownloadIndex(val policy: DownloadPolicy = DownloadPolicy(), val excl
                 completeDownloads = !json.has("completeDownloads") || json.get("completeDownloads") as Boolean)
             val hashes = if (json.has("excludedDigests")) ids(json.getJSONArray("excludedDigests")).toSet() else emptySet()
             require(hashes.all { it.length == 64 && it.all { c -> c in "0123456789abcdef" } })
-            return DownloadIndex(policy, ids(json.getJSONArray("excluded")).toSet(), members, json.getLong("refreshed"), groups, hashes)
+            return DownloadIndex(policy, ids(json.getJSONArray("excluded")).toSet(), members, json.getLong("refreshed"), groups, hashes, deviceRules)
         }
     }
 }
@@ -190,6 +203,7 @@ suspend fun DroppedNeedle.Session.downloadPlan(index: DownloadIndex, lists: List
         val wanted = linkedMapOf<String, Track>()
         val members = mutableMapOf<String, List<String>>()
         val groups = index.groups.toMutableMap()
+        val deviceRules = index.deviceRules.toMutableMap()
         var count = 0
         var incomplete = false
         val sources = index.policy.sources.toMutableList()
@@ -215,7 +229,17 @@ suspend fun DroppedNeedle.Session.downloadPlan(index: DownloadIndex, lists: List
                     if (parents.isEmpty()) groups.remove(source.key) else groups[source.key] = parents
                     songs
                 }
-                CollectionKind.Device -> resolveSmart(rules = lists.single { it.id == source.id }.rules, automatic = true)
+                CollectionKind.Device -> {
+                    val list = lists.singleOrNull { it.id == source.id }
+                    if (list == null) {
+                        // A removed or unreadable definition cannot authorize pruning other offline files.
+                        incomplete = true
+                        index.members[source.key]?.let { members[source.key] = it }
+                        continue
+                    }
+                    deviceRules[source.key] = list.rules
+                    resolveSmart(rules = list.rules, automatic = true)
+                }
                 else -> collectionTracks(source)
             }
             count += tracks.size
@@ -223,7 +247,7 @@ suspend fun DroppedNeedle.Session.downloadPlan(index: DownloadIndex, lists: List
             members[source.key] = tracks.map { it.id }
             tracks.filterNot { index.excludes(it.id) }.forEach { wanted.putIfAbsent(it.id, it) }
         }
-        DownloadPlan(index.copy(policy = index.policy.copy(sources = sources), members = members, groups = groups, refreshed = 0), wanted.values.toList(), incomplete)
+        DownloadPlan(index.copy(policy = index.policy.copy(sources = sources), members = members, groups = groups, deviceRules = deviceRules, refreshed = 0), wanted.values.toList(), incomplete)
     }
 
 suspend fun DroppedNeedle.Session.favoriteIDs(): Set<String> = withContext(Dispatchers.Default) {

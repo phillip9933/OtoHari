@@ -23,6 +23,7 @@ class EarlierDownloadsTest {
         val json = JSONObject().put("track", JSONObject().put("id", id).put("title", "Example")
             .put("artist", "Band").put("album", "One").put("albumId", "album").put("duration", 224.5)
             .put("replayGainTrackDb", -4.2).put("discNumber", 2).put("trackNumber", 7).put("format", "FLAC")
+            .put("sourceBitDepth", 24).put("sourceSampleRate", 96000).put("sourceBitrate", 2200)
             .put("streamUrl", "https://old.example/unused"))
             .put("origin", origin).put("file", file.name).put("bytes", audio.size)
         entries["track." + EarlierDownloads.digest(id)] = json.toString()
@@ -44,6 +45,7 @@ class EarlierDownloadsTest {
         }) { _, _, _ -> }
         assertEquals(2, result)
         val good = disk.scan().single { it.track.id == "a" }
+        assertEquals("FLAC · 24-bit · 96000 Hz · 2200 kbps", TrackReport(good.track).audio)
         assertEquals(listOf(LyricLine("Hello", 1250)), disk.savedLyrics(good))
         assertEquals(112, disk.savedWaveform(good)!!.size)
         assertArrayEquals(art, disk.savedCover(good))

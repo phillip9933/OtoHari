@@ -27,20 +27,18 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
-private const val loveEffect = "Use this artist for recommendations on your DroppedNeedle account. Follows and downloads stay unchanged."
-private const val stale = "Discover changed elsewhere. Review the latest list before trying again."
-private const val uncertain = "Couldn’t confirm this change. Check DroppedNeedle before trying again."
-
 @Composable
 private fun ConfirmPreference(decision: Decision?, cancel: () -> Unit, submit: (Decision) -> Unit) {
+    val language = LocalLanguage.current.active
     decision ?: return
     AlertDialog(onDismissRequest = cancel, title = { Text(decision.label) }, text = { Text(decision.effect) },
         confirmButton = { Key(decision.label) { submit(decision) } },
-        dismissButton = { Key("Cancel", click = cancel) })
+        dismissButton = { Key(language[InterfaceLabel.Cancel], click = cancel) })
 }
 
 @Composable
 internal fun LovedArtistButton(account: DroppedNeedle.Session, artist: CatalogArtist, expired: () -> Unit, compact: Boolean = false) {
+    val language = LocalLanguage.current.active
     if (!artist.canLove) return
     key(account, artist.id) {
         var current by remember { mutableStateOf<LovedArtists?>(null) }
@@ -62,11 +60,11 @@ internal fun LovedArtistButton(account: DroppedNeedle.Session, artist: CatalogAr
         val previous = list?.get(artist.id)
         if (saving) Text("Saving…")
         else if (list != null && (previous != null || !list.full)) {
-            val label = if (previous == null) "Love for Discover" else "♥ Loved for Discover"
+            val label = if (previous == null) language[InterfaceLabel.DiscoverLove] else language[InterfaceLabel.DiscoverLoved]
             val toggle = {
-                decision = if (previous == null) Decision("Love for Discover", artist.name + "\n\n" + loveEffect) {
+                decision = if (previous == null) Decision(language[InterfaceLabel.DiscoverLove], artist.name + "\n\n" + language[InterfaceLabel.DiscoverLoveEffect]) {
                     account.loveArtist(artist)
-                } else Decision("Remove", previous.name + "\n\nRemove from Artists you love on your DN account?") {
+                } else Decision(language[InterfaceLabel.DiscoverRemove], previous.name + "\n\n" + language[InterfaceLabel.DiscoverRemoveQuestion]) {
                     account.removeLovedArtist(previous)
                 }
             }
@@ -85,8 +83,8 @@ internal fun LovedArtistButton(account: DroppedNeedle.Session, artist: CatalogAr
                 try { action.send() }
                 catch (e: CancellationException) { throw e }
                 catch (_: SessionExpired) { expired() }
-                catch (_: AnswerChanged) { message = stale }
-                catch (_: Exception) { message = uncertain }
+                catch (_: AnswerChanged) { message = language[InterfaceLabel.DiscoverChanged] }
+                catch (_: Exception) { message = language[InterfaceLabel.DiscoverUncertain] }
                 finally { saving = false; reload++ }
             }
         }
@@ -98,6 +96,7 @@ internal fun ColumnScope.DiscoverChoicesScreen(
     account: DroppedNeedle.Session, initial: String, television: Boolean, expired: () -> Unit,
     artistsOnly: Boolean = false, close: () -> Unit
 ) {
+    val language = LocalLanguage.current.active
     var choices by remember { mutableStateOf<DiscoverChoices?>(null) }
     var revision by remember { mutableIntStateOf(0) }
     var notice by remember { mutableStateOf("") }
@@ -128,11 +127,11 @@ internal fun ColumnScope.DiscoverChoicesScreen(
         scope.launch {
             try {
                 action.send()
-                notice = "Saved to your DroppedNeedle account."
+                notice = language[InterfaceLabel.DiscoverSaved]
             } catch (e: CancellationException) { throw e }
             catch (_: SessionExpired) { expired() }
-            catch (_: AnswerChanged) { notice = stale }
-            catch (_: Exception) { notice = uncertain }
+            catch (_: AnswerChanged) { notice = language[InterfaceLabel.DiscoverChanged] }
+            catch (_: Exception) { notice = language[InterfaceLabel.DiscoverUncertain] }
             finally { writing = false; revision++ }
         }
     }
@@ -140,20 +139,20 @@ internal fun ColumnScope.DiscoverChoicesScreen(
     val titleText = if (searching) "Artists you love" else HomeShelf.Told.title
     if (television) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.focusRequester(entry)) { Key("Back") { back() } }
+            Box(Modifier.focusRequester(entry)) { Key(language[InterfaceLabel.Back]) { back() } }
             LaunchedEffect(searching) { entry.requestFocus() }
             Text(titleText, Modifier.weight(1f), color = lime)
-            if (!writing && (!searching || artistsOnly) && !loading) Key("Refresh") { notice = ""; revision++ }
+            if (!writing && (!searching || artistsOnly) && !loading) Key(language[InterfaceLabel.Refresh]) { notice = ""; revision++ }
         }
     } else {
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AlbumIcon("Back", R.drawable.oh_arrow_left, raised = false, click = ::back)
+            AlbumIcon(language[InterfaceLabel.Back], R.drawable.oh_arrow_left, raised = false, click = ::back)
             Text(titleText, Modifier.weight(1f).semantics { heading() }, color = lettering,
                 style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (!writing && (!searching || artistsOnly) && !loading) {
-                PhoneIcon("Refresh", R.drawable.oh_refresh_cw) { notice = ""; revision++ }
+                PhoneIcon(language[InterfaceLabel.Refresh], R.drawable.oh_refresh_cw) { notice = ""; revision++ }
             }
         }
     }
@@ -238,6 +237,7 @@ internal fun ColumnScope.DiscoverChoicesScreen(
 
 @Composable
 private fun ColumnScope.LoveSearch(account: DroppedNeedle.Session, loved: LovedArtists, television: Boolean, expired: () -> Unit, back: FocusRequester?, confirm: (Decision) -> Unit) {
+    val language = LocalLanguage.current.active
     var query by remember { mutableStateOf("") }
     var matches by remember { mutableStateOf<CatalogMatches?>(null) }
     var loading by remember { mutableStateOf(false) }
@@ -289,9 +289,9 @@ private fun ColumnScope.LoveSearch(account: DroppedNeedle.Session, loved: LovedA
                 RequestRow(included) {
                     Text(artist.name, style = MaterialTheme.typography.titleMedium)
                     if (artist.detail.isNotBlank()) Text(artist.detail, color = muted)
-                    if (included) Text("Already loved", color = lime)
-                    else Key("Love for Discover") {
-                        confirm(Decision("Love for Discover", artist.name + "\n" + artist.detail + "\n\n" + loveEffect) {
+                    if (included) Text(language[InterfaceLabel.DiscoverAlreadyLoved], color = lime)
+                    else Key(language[InterfaceLabel.DiscoverLove]) {
+                        confirm(Decision(language[InterfaceLabel.DiscoverLove], artist.name + "\n" + artist.detail + "\n\n" + language[InterfaceLabel.DiscoverLoveEffect]) {
                             account.loveArtist(artist)
                         })
                     }
@@ -305,15 +305,15 @@ private fun ColumnScope.LoveSearch(account: DroppedNeedle.Session, loved: LovedA
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(artist.name, color = lettering, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             if (artist.detail.isNotBlank()) Text(artist.detail, color = muted, style = MaterialTheme.typography.bodySmall)
-                            if (included) Text("Already loved", color = lime, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            if (included) Text(language[InterfaceLabel.DiscoverAlreadyLoved], color = lime, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                         }
                         if (!included) PrimaryButton(onClick = {
-                            confirm(Decision("Love for Discover", artist.name + "\n" + artist.detail + "\n\n" + loveEffect) {
+                            confirm(Decision(language[InterfaceLabel.DiscoverLove], artist.name + "\n" + artist.detail + "\n\n" + language[InterfaceLabel.DiscoverLoveEffect]) {
                                 account.loveArtist(artist)
                             })
                         }, modifier = Modifier.heightIn(min = 42.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
-                            Text("Love for Discover", fontWeight = FontWeight.Bold)
+                            Text(language[InterfaceLabel.DiscoverLove], fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -327,6 +327,7 @@ internal fun ColumnScope.RecommendationFeedback(
     account: DroppedNeedle.Session, pick: Recommendation, television: Boolean,
     expired: () -> Unit, close: (Boolean) -> Unit
 ) {
+    val language = LocalLanguage.current.active
     var review by remember { mutableStateOf<RecommendationReview?>(null) }
     var reason by remember { mutableStateOf<PickReason?>(null) }
     var explaining by remember { mutableStateOf(false) }
@@ -377,25 +378,25 @@ internal fun ColumnScope.RecommendationFeedback(
         scope.launch {
             try {
                 action.send()
-                notice = "Saved to your DroppedNeedle account."
+                notice = language[InterfaceLabel.DiscoverSaved]
             } catch (e: CancellationException) { throw e }
             catch (_: SessionExpired) { expired() }
-            catch (_: AnswerChanged) { notice = stale }
-            catch (_: Exception) { notice = uncertain }
+            catch (_: AnswerChanged) { notice = language[InterfaceLabel.DiscoverChanged] }
+            catch (_: Exception) { notice = language[InterfaceLabel.DiscoverUncertain] }
             finally { loading = true; writing = false; revision++ }
         }
     }
     if (television) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (!writing) Key(if (refresh) "Done" else "Back", click = ::back)
-            Text("Discover feedback", color = lime)
+            if (!writing) Key(if (refresh) language[InterfaceLabel.DiscoverDone] else language[InterfaceLabel.Back], click = ::back)
+            Text(language[InterfaceLabel.DiscoverFeedback], color = lime)
         }
     } else {
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (!writing) AlbumIcon(if (refresh) "Done" else "Back",
+            if (!writing) AlbumIcon(if (refresh) language[InterfaceLabel.DiscoverDone] else language[InterfaceLabel.Back],
                 if (refresh) R.drawable.oh_check else R.drawable.oh_arrow_left, raised = false, click = ::back)
-            Text("Discover feedback", Modifier.weight(1f).semantics { heading() }, color = lettering,
+            Text(language[InterfaceLabel.DiscoverFeedback], Modifier.weight(1f).semantics { heading() }, color = lettering,
                 style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         }
     }
@@ -422,11 +423,11 @@ internal fun ColumnScope.RecommendationFeedback(
         if (current?.legacy == false && !loading && !writing) item {
             val explanation = reason
             when {
-                explaining -> Text("Checking this pick…", color = muted)
+                explaining -> Text(language[InterfaceLabel.CheckPick], color = muted)
                 explanation == null -> {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (noDetails) Text("No more details available.", color = muted)
-                        val label = if (noDetails) "Retry details" else "Why this album?"
+                        if (noDetails) Text(language[InterfaceLabel.PickNoDetails], color = muted)
+                        val label = if (noDetails) language[InterfaceLabel.PickRetryDetails] else language[InterfaceLabel.WhyAlbum]
                         if (television) Key(label) { explaining = true }
                         else SecondaryButton(onClick = { explaining = true }, shape = RoundedCornerShape(12.dp)) {
                             Icon(painterResource(R.drawable.oh_info), null, Modifier.size(16.dp))
@@ -439,9 +440,9 @@ internal fun ColumnScope.RecommendationFeedback(
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(explanation.text, color = muted)
                         if (explanation.seeds.isNotEmpty()) {
-                            if (television) Key("Tune artists") { tune = explanation.seeds }
+                            if (television) Key(language[InterfaceLabel.TuneArtists]) { tune = explanation.seeds }
                             else SecondaryButton(onClick = { tune = explanation.seeds }, shape = RoundedCornerShape(12.dp)) {
-                                Text("Tune artists")
+                                Text(language[InterfaceLabel.TuneArtists])
                             }
                         }
                     }
@@ -452,17 +453,17 @@ internal fun ColumnScope.RecommendationFeedback(
             loading || writing -> item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             current == null -> item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Couldn’t check your Discover answers on this server.", color = muted)
-                    if (television) Key("Retry") { revision++ }
-                    else SecondaryButton(onClick = { revision++ }, shape = RoundedCornerShape(12.dp)) { Text("Retry") }
+                    Text(language[InterfaceLabel.PickReviewFailed], color = muted)
+                    if (television) Key(language[InterfaceLabel.Retry]) { revision++ }
+                    else SecondaryButton(onClick = { revision++ }, shape = RoundedCornerShape(12.dp)) { Text(language[InterfaceLabel.Retry]) }
                 }
             }
             current.previous.isNotEmpty() -> items(current.previous) { answer ->
-                val summary = answer.title + " · " + (answer.label ?: "Managed in DroppedNeedle")
+                val summary = answer.title + " · " + (answer.label(language) ?: language[InterfaceLabel.ManagedByDN])
                 if (television) {
                     Text(summary)
-                    if (answer.label != null) Key("Undo") {
-                        decision = Decision("Undo", "Remove this answer from your DroppedNeedle account?\n\n" + answer.title) {
+                    if (answer.label(language) != null) Key(language[InterfaceLabel.UndoAnswer]) {
+                        decision = Decision(language[InterfaceLabel.UndoAnswer], language[InterfaceLabel.RemovePickQuestion] + "\n\n" + answer.title) {
                             account.undoAnswer(answer)
                         }
                     }
@@ -472,32 +473,32 @@ internal fun ColumnScope.RecommendationFeedback(
                         Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             Text(summary, Modifier.weight(1f), color = lettering)
-                            if (answer.label != null) SecondaryButton(onClick = {
-                                decision = Decision("Undo", "Remove this answer from your DroppedNeedle account?\n\n" + answer.title) {
+                            if (answer.label(language) != null) SecondaryButton(onClick = {
+                                decision = Decision(language[InterfaceLabel.UndoAnswer], language[InterfaceLabel.RemovePickQuestion] + "\n\n" + answer.title) {
                                     account.undoAnswer(answer)
                                 }
-                            }, shape = RoundedCornerShape(10.dp)) { Text("Undo") }
+                            }, shape = RoundedCornerShape(10.dp)) { Text(language[InterfaceLabel.UndoAnswer]) }
                         }
                     }
                 }
             }
-            current.actions.isEmpty() -> item { Text("This server needs an artist ID to hide an album.", color = muted) }
+            current.actions.isEmpty() -> item { Text(language[InterfaceLabel.HideNeedsArtist], color = muted) }
             else -> {
-                item { Text("These choices affect Discover on your DroppedNeedle account.", color = muted, style = MaterialTheme.typography.bodySmall) }
+                item { Text(language[InterfaceLabel.DiscoverScope], color = muted, style = MaterialTheme.typography.bodySmall) }
                 items(current.actions) { action ->
                     val choose: () -> Unit = {
                         val target = if (action == PickAction.Artist) pick.artist else pick.title + " · " + pick.artist
-                        decision = Decision(action.label, target + "\n\nSave this answer to your DroppedNeedle account?") {
+                        decision = Decision(language[action.title], target + "\n\n" + language[InterfaceLabel.SavePickQuestion]) {
                             account.answerRecommendation(current, action)
                         }
                     }
-                    if (television) Key(action.label, click = choose)
+                    if (television) Key(language[action.title], click = choose)
                     else Surface(onClick = choose, modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp), color = panel,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
                         Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically) {
-                            Text(action.label, Modifier.weight(1f), color = lettering, fontWeight = FontWeight.SemiBold)
+                            Text(language[action.title], Modifier.weight(1f), color = lettering, fontWeight = FontWeight.SemiBold)
                             Icon(painterResource(R.drawable.oh_chevron_right), null, Modifier.size(18.dp), tint = muted)
                         }
                     }

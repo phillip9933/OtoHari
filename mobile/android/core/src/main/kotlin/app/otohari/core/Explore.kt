@@ -8,20 +8,56 @@ enum class ExploreSection(val title: String, internal val route: String, val cha
     Top("Your top albums", "home/your-top/albums", true),
     Following("Following", "following/artists"),
     Releases("New releases", "following/new-releases/recent"),
-    Concerts("Concerts", "following/concerts")
+    Concerts("Concerts", "following/concerts");
+
+    fun label(language: AppLanguage): String = language[when (this) {
+        Popular -> InterfaceLabel.ExplorePopular
+        Trending -> InterfaceLabel.ExploreTrending
+        Top -> InterfaceLabel.ExploreTop
+        Following -> InterfaceLabel.ExploreFollowing
+        Releases -> InterfaceLabel.ExploreReleases
+        Concerts -> InterfaceLabel.ExploreConcerts
+    }]
 }
 
 enum class ChartPeriod(val title: String, internal val value: String) {
     Week("This week", "this_week"), Month("This month", "this_month"),
-    Year("This year", "this_year"), All("All time", "all_time")
+    Year("This year", "this_year"), All("All time", "all_time");
+
+    fun label(language: AppLanguage): String = language[when (this) {
+        Week -> InterfaceLabel.ThisWeek
+        Month -> InterfaceLabel.ExploreMonth
+        Year -> InterfaceLabel.ExploreYear
+        All -> InterfaceLabel.ExploreAll
+    }]
 }
 
-class ExploreItem internal constructor(val title: String, val subtitle: String, val artist: CatalogArtist? = null,
+class ExploreItem internal constructor(val title: String, private val detail: String, val artist: CatalogArtist? = null,
                                        val album: ArtistEntry? = null, val local: Pin? = null,
                                        val trackPreview: CatalogItem? = null, val note: String = "",
                                        internal val song: GuideSong? = null,
                                        val recommendation: Recommendation? = null, val fromJamBase: Boolean = false,
-                                       internal val hasLibraryAlbum: Boolean = false, internal val matchPercent: Int? = null) {
+                                       internal val hasLibraryAlbum: Boolean = false, internal val matchPercent: Int? = null,
+                                       private val listens: Int? = null) {
+    // Keep server credits and dates separate from generated status text.
+    val subtitle get() = caption(AppLanguage.en)
+
+    fun caption(language: AppLanguage): String {
+        if (local?.kind == Kind.Genre) return language[InterfaceLabel.PinGenre]
+        val count = listens ?: return detail
+        val plays = when {
+            count <= 0 -> ""
+            count == 1 -> language[InterfaceLabel.SingleListen]
+            else -> language[InterfaceLabel.ListenCount].replace("{count}", count.toString())
+        }
+        val status = when {
+            album?.owned == true || local?.kind == Kind.Artist -> album?.place?.label ?: language[InterfaceLabel.ExploreOwnedBadge]
+            album?.sample?.requested == true -> language[InterfaceLabel.PickRequested]
+            else -> ""
+        }
+        return info(detail, plays, status)
+    }
+
     internal val needsCatalog get() = trackPreview != null || (artist != null && local == null) ||
         (album?.group != null && album.albumID == null)
     val canLookUp get() = song != null && local == null
@@ -32,14 +68,15 @@ class ExploreItem internal constructor(val title: String, val subtitle: String, 
         ?: album?.albumID?.let { "album:$it" } ?: song?.group?.let { "group:$it" }
 }
 class ExplorePage(val items: List<ExploreItem>, val next: Int?, val notice: String,
-                  val seenSection: ExploreSection? = null, internal val genreLibraryCount: Int? = null) {
+                  val seenSection: ExploreSection? = null, internal val genreLibraryCount: Int? = null,
+                  private val stationHeadings: Map<Int, InterfaceLabel> = emptyMap()) {
     val hasJamBase = items.any { it.fromJamBase }
-    fun heading(index: Int): String? {
-        val owned = genreLibraryCount ?: return null
+    fun heading(index: Int, language: AppLanguage = AppLanguage.en): String? {
+        val owned = genreLibraryCount ?: return stationHeadings[index]?.let { language[it] }
         return when {
             index !in items.indices -> null
-            index == owned -> "Popular"
-            index == 0 -> "In your library"
+            index == owned -> language[InterfaceLabel.ExplorePopular]
+            index == 0 -> language[InterfaceLabel.ExploreLibrary]
             else -> null
         }
     }
@@ -54,8 +91,8 @@ internal fun JSONObject.exploreItem(section: ExploreSection, note: String = "",
                                     origin: RecommendationOrigin? = null, matchPercent: Int? = null): ExploreItem? {
     val concerts = section == ExploreSection.Concerts
     val id = mbid(if (section.chart) "musicbrainz_id" else "artist_mbid")
-    val local = ownedID()
-    val plays = optInt("listen_count").takeIf { it > 0 }?.let { if (it == 1) "1 play" else "$it plays" }.orEmpty()
+    val local = optionalID("local_album_id") ?: ownedID()
+    val listens = optInt("listen_count")
     if (concerts || section == ExploreSection.Trending || section == ExploreSection.Following) {
         val name = field(if (concerts) "artist_name" else "name").ifEmpty { return null }
         val pin = local?.let { Pin(Kind.Artist, it, name, seed = id?.let { value -> RadioSeed(value, null, null, null) }) }
@@ -79,9 +116,9 @@ internal fun JSONObject.exploreItem(section: ExploreSection, note: String = "",
                     (if (field("city").equals(matched, ignoreCase = true)) "" else " from $matched") }.orEmpty()
             info(source, status, name, field("local_date"), field("venue_name"),
                 field("city").ifBlank { if (distance.isEmpty()) matched else "" }, field("region"), field("country_code"), distance)
-        } else info(plays, if (pin != null) "In library" else "")
+        } else ""
         return ExploreItem(if (concerts) field("event_name").ifEmpty { name } else name, detail,
-            artist = artist, local = pin, fromJamBase = concerts && field("source") == "jambase")
+            artist = artist, local = pin, listens = if (concerts) null else listens, fromJamBase = concerts && field("source") == "jambase")
     }
     val group = if (section.chart) id else mbid("release_group_mbid")
     val title = field("title").ifBlank { return null }
@@ -90,11 +127,11 @@ internal fun JSONObject.exploreItem(section: ExploreSection, note: String = "",
     val date = if (section.chart) optInt("year").takeIf { it in 1..9999 }?.toString().orEmpty() else field("first_release_date")
     val item = CatalogItem(CatalogKind.Album, title, artist, date, opt("requested") == true, group,
         opt("in_library") == false && (section == ExploreSection.Releases || opt("requested") == false))
-    val detail = info(artist, date, plays, if (owned) "In library" else if (item.requested) "Requested" else "")
+    val detail = info(artist, date)
     val recommendation = if (origin != null && group != null && artist.isNotEmpty())
         Recommendation(origin, group, mbid("artist_id"), title, artist) else null
-    return ExploreItem(title, detail, album = ArtistEntry(item, group, owned, local), note = note, recommendation = recommendation,
-        hasLibraryAlbum = opt("in_library") == true || field("local_id").isNotBlank(), matchPercent = matchPercent)
+    return ExploreItem(title, detail, album = ArtistEntry(item, group, owned, local, place = place()), note = note, recommendation = recommendation,
+        hasLibraryAlbum = opt("in_library") == true || field("local_id").isNotBlank(), matchPercent = matchPercent, listens = listens)
 }
 
 suspend fun DroppedNeedle.Session.explore(section: ExploreSection, period: ChartPeriod = ChartPeriod.Month, offset: Int = 0): ExplorePage {
@@ -111,10 +148,17 @@ suspend fun DroppedNeedle.Session.explore(section: ExploreSection, period: Chart
         section == ExploreSection.Releases -> "Artists you follow · Last 90 days · Up to 100 releases"
         else -> ""
     }
-    val next = if (section.chart && response.opt("has_more") == true) {
-        val limit = response.getInt("limit")
-        require(response.getInt("offset") == offset && limit in 1..(Int.MAX_VALUE - offset))
-        offset + limit
+    // Some older servers omit paging metadata on the final page. Never
+    // replace visible rows with a response for another page or period.
+    val next = if (section.chart) {
+        if (response.has("range_key")) require(response.opt("range_key") == period.value)
+        if (response.has("offset")) require(response.opt("offset") == offset)
+        if (response.has("has_more")) require(response.opt("has_more") is Boolean)
+        if (response.opt("has_more") == true) {
+            val limit = requireNotNull(response.positiveNumber("limit"))
+            require(response.has("offset") && limit <= Int.MAX_VALUE - offset)
+            offset + limit
+        } else null
     } else null
     val items = rows.objects().mapNotNull { it.exploreItem(section) }
     val seen = section.takeIf { items.size == rows.length() && (it == ExploreSection.Releases ||

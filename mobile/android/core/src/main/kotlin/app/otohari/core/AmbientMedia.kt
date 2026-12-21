@@ -1,7 +1,7 @@
 package app.otohari.core
 
 private const val ambientReleaseBase = "https://github.com/phillip9933/OtoHari-Community/releases/download/ambient-v1/"
-private const val smoothReleaseBase = "https://github.com/phillip9933/OtoHari/releases/download/android-v2.0.0-beta.14/"
+private const val smoothReleaseBase = "https://github.com/phillip9933/OtoHari/releases/download/android-v2.0.0-beta.16/"
 
 enum class AmbientScene(
     val id: String,

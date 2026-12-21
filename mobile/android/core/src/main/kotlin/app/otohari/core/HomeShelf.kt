@@ -17,7 +17,7 @@ suspend fun Continuation.loadShelfPage(session: DroppedNeedle.Session, visible: 
         request.load(session).also { counts = it.serverPlays }
     }
     val ids = result.additions.mapTo(hashSetOf()) { it.id }
-    return TrackPage(result.additions, result.next?.cursor, serverPlays = counts.filterKeys { it in ids })
+    return TrackPage(result.additions, result.next?.cursor, serverPlays = counts.filterKeys { it in ids }, extent = result.fetched)
 }
 
 /** Optional rows between pins and recent tracks. Persist stable keys, never response payloads. */
@@ -87,7 +87,16 @@ enum class HomeShelf(val key: String, val title: String, internal val endpoint: 
     Groups("taste_groups", "Listening groups", "taste_groups");
 
     // Collection previews are bounded by DN. Opening the heading uses the paged library.
+    val isHistory get() = this == Listens || this == Played
+    val canDeferPreview get() = discovery || libraryDestination != null || isHistory
+
+    fun headingSource(scope: ArtistScope, preview: Boolean): BrowseSource? =
+        if (isHistory && !preview) BrowseSource(Destination.Home, returnHome = true, historyShelf = this)
+        else librarySource(scope, preview)
+
     val libraryDestination: Destination? get() = when (this) {
+        Tracks, Rated -> Destination.Tracks
+        Favorites -> Destination.Favorites
         LibraryAlbums -> Destination.Albums
         Added -> Destination.Added
         LibraryArtists -> Destination.Artists
@@ -96,16 +105,90 @@ enum class HomeShelf(val key: String, val title: String, internal val endpoint: 
         else -> null
     }
     val anchor get() = "browse:$key"
-    fun librarySource(scope: ArtistScope = ArtistScope.Albums) = libraryDestination?.let {
-        BrowseSource(it, artistScope = scope, returnHome = true)
+    fun librarySource(scope: ArtistScope = ArtistScope.Albums, preview: Boolean = false): BrowseSource? {
+        val destination = libraryDestination ?: return null
+        // Expanded song previews have their own Play, Shuffle and paging controls.
+        // Only a heading-only song row needs a separate Library destination.
+        if (preview && (destination == Destination.Tracks || destination == Destination.Favorites)) return null
+        val filter = when (this) {
+            Tracks -> TrackFilter(sort = TrackSort.Title)
+            Rated -> TrackFilter(rating = 4, sort = TrackSort.Added, descending = true)
+            else -> TrackFilter()
+        }
+        return BrowseSource(destination, artistScope = scope, filter = filter, returnHome = true)
     }
 
     val shortcut: DiscoverBlock? get() = if (endpoint == "shortcut") DiscoverBlock.entries.single { it.key == key } else null
 
-    fun titleFor(period: ChartPeriod): String {
-        if (explore?.chart != true) return title
-        val label = if (explore == ExploreSection.Popular) "Popular albums" else explore.title
-        return label + " · " + period.title
+    // Keep title as the stable grouping key for returned rows and focus.
+    fun label(language: AppLanguage) = language[when (this) {
+        Mixes -> InterfaceLabel.DiscoverDaily
+        Stations -> InterfaceLabel.DiscoverRadio
+        Playlists -> InterfaceLabel.NavPlaylists
+        Smart -> InterfaceLabel.HomeSmart
+        SavedMixes -> InterfaceLabel.HomeMixes
+        Top -> InterfaceLabel.ExploreTop
+        Popular -> InterfaceLabel.HomePopular
+        Trending -> InterfaceLabel.ExploreTrending
+        Artists -> InterfaceLabel.HomeArtists
+        Loved -> InterfaceLabel.HomeLoved
+        Genres -> InterfaceLabel.NavGenres
+        LibraryGenres -> InterfaceLabel.HomeLibraryGenres
+        Favorites -> InterfaceLabel.HomeFavorites
+        Rated -> InterfaceLabel.HomeRated
+        Shuffle -> InterfaceLabel.HomeShuffle
+        Played -> InterfaceLabel.HomePlayed
+        Added -> InterfaceLabel.HomeAdded
+        LibraryArtists -> InterfaceLabel.HomeLibraryArtists
+        LibraryAlbums -> InterfaceLabel.HomeLibraryAlbums
+        Latest -> InterfaceLabel.HomeLatest
+        Anniversaries -> InterfaceLabel.HomeAnniversaries
+        NewReleases -> InterfaceLabel.NewFromArtists
+        Rediscover -> InterfaceLabel.HomeRediscover
+        NeverPlayed -> InterfaceLabel.HomeNeverPlayed
+        Highlights -> InterfaceLabel.HomeHighlights
+        NextPick -> InterfaceLabel.HomeNextPick
+        Week -> InterfaceLabel.ThisWeek
+        Further -> InterfaceLabel.DigFurther
+        Later -> InterfaceLabel.Later
+        Past -> InterfaceLabel.PastWeeks
+        Kept -> InterfaceLabel.KeptPicks
+        Following -> InterfaceLabel.DiscoverFollowing
+        FollowedReleases -> InterfaceLabel.DiscoverReleases
+        Concerts -> InterfaceLabel.DiscoverConcerts
+        Tracks -> InterfaceLabel.ExploreGenreTracks
+        Listens -> InterfaceLabel.HomeListens
+        PopularMonth -> InterfaceLabel.HomePopularMonth
+        TrendingMonth -> InterfaceLabel.HomeTrendingMonth
+        TopMonth -> InterfaceLabel.HomeTopMonth
+        Exploration -> InterfaceLabel.HomeExploration
+        Gaps -> InterfaceLabel.DiscoverGaps
+        Deck -> InterfaceLabel.HomeDeck
+        Fresh -> InterfaceLabel.HomeFresh
+        NewFollowed -> InterfaceLabel.HomeNewFollowed
+        TopPicks -> InterfaceLabel.HomeTopPicks
+        Lounge -> InterfaceLabel.HomeLounge
+        Because -> InterfaceLabel.HomeBecause
+        MoreArtists -> InterfaceLabel.HomeMoreArtists
+        GenrePicks -> InterfaceLabel.HomeGenrePicks
+        Essentials -> InterfaceLabel.HomeEssentials
+        Unexplored -> InterfaceLabel.HomeUnexplored
+        Worldwide -> InterfaceLabel.HomeWorldwide
+        Scrobbles -> InterfaceLabel.HomeScrobbles
+        WeeklyArtists -> InterfaceLabel.HomeWeeklyArtists
+        WeeklyAlbums -> InterfaceLabel.HomeWeeklyAlbums
+        ByEar -> InterfaceLabel.DiscoverByEar
+        Taste -> InterfaceLabel.DiscoverTaste
+        ForPlaylist -> InterfaceLabel.DiscoverPlaylist
+        Requests -> InterfaceLabel.Requests
+        Told -> InterfaceLabel.HomeTold
+        Groups -> InterfaceLabel.HomeGroups
+    }]
+
+    fun titleFor(period: ChartPeriod, language: AppLanguage = AppLanguage.en): String {
+        if (explore?.chart != true) return label(language)
+        val heading = if (explore == ExploreSection.Popular) language[InterfaceLabel.HomePopular] else explore.label(language)
+        return heading + " · " + period.label(language)
     }
 
     internal val catalog get() = this == Popular || this == Trending || this == Top || this == Artists || this == NewReleases
@@ -150,6 +233,16 @@ enum class ShelfCategory(val title: String, val shelves: List<HomeShelf>) {
         HomeShelf.TrendingMonth, HomeShelf.TopMonth))
 }
 
+fun ShelfCategory.label(language: AppLanguage): String = language[when (this) {
+    ShelfCategory.Library -> InterfaceLabel.Library
+    ShelfCategory.Collections -> InterfaceLabel.BoardCollections
+    ShelfCategory.Picks -> InterfaceLabel.BoardPicks
+    ShelfCategory.Discover -> InterfaceLabel.Discover
+    ShelfCategory.Recommendations -> InterfaceLabel.DiscoverSuggestions
+    ShelfCategory.Following -> InterfaceLabel.ExploreFollowing
+    ShelfCategory.Charts -> InterfaceLabel.BoardCharts
+}]
+
 // Local Home rows are already current even while DN builds the provider charts.
 private val HomeShelf.background get() = endpoint == "discover" || when (this) {
     HomeShelf.Popular, HomeShelf.Trending, HomeShelf.Top, HomeShelf.Artists, HomeShelf.Genres -> true
@@ -163,7 +256,7 @@ data class ShelfBuild internal constructor(private val shelves: List<HomeShelf>)
                         wait: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) }): HomePicks {
         val path = shelves.first().endpoint
         val document = try {
-            session.awaitBoard(path, wait)
+            session.awaitBoard(path, wait, historyOnly = shelves.all { it.isHistory })
         } catch (e: CancellationException) { throw e }
           catch (e: SessionExpired) { throw e }
           catch (_: Exception) { null }
@@ -193,13 +286,29 @@ class HomePicks internal constructor(
     }
     fun guides(shelf: HomeShelf) = if (shelf == HomeShelf.Highlights) highlights else guidesByShelf[shelf].orEmpty()
     val visible = order.filter {
-        it.shortcut != null || when (it) {
+        it.shortcut != null || it in previews || when (it) {
             HomeShelf.Highlights -> highlights.isNotEmpty()
             HomeShelf.Listens -> history != null
             HomeShelf.Played -> albumHistory != null || !groups[it].isNullOrEmpty()
-            else -> guides(it).isNotEmpty() || it in previews || !groups[it].isNullOrEmpty()
+            else -> guides(it).isNotEmpty() || !groups[it].isNullOrEmpty()
         }
     }
+    // Preview contents are also used to merge refreshed data. Keep navigation
+    // independent so a failed or empty preview cannot remove a saved link.
+    fun sections(requested: List<HomeShelf>): List<HomeShelf> {
+        val populated = if (requested == order) visible.toSet() else emptySet()
+        return requested.filter { it.canDeferPreview || it.shortcut != null || it in populated }
+    }
+
+    fun historyFor(shelf: HomeShelf) = when (shelf) {
+        HomeShelf.Listens -> history
+        HomeShelf.Played -> albumHistory
+        else -> null
+    }
+
+    fun emptyPreview(shelf: HomeShelf) = shelf in order && (shelf !in visible || historyFor(shelf)?.count == 0) &&
+        shelf !in unavailable && shelf !in building
+
     internal val anniversaries get() = groups[HomeShelf.Anniversaries].orEmpty()
     val picks = order.flatMap { groups[it].orEmpty() }
 
@@ -228,9 +337,16 @@ class HomePicks internal constructor(
         val more = cursors.toMutableMap()
         more.remove(shelf)
         if (page.next != null && page.next != expected.cursor) {
-            more[shelf] = expected.copy(cursor = page.next)
+            more[shelf] = expected.copy(cursor = page.next, extent = expected.extent?.appending(page.extent))
         }
         return HomePicks(order, groups + (shelf to existing + fresh), unavailable, guidesByShelf, stations, more, previews, history, albumHistory, building)
+    }
+
+    // A manual refresh or a layout change invalidates only its own pending preview.
+    fun replacingWeek(build: WeeklyRefresh, page: WeeklyPage): HomePicks {
+        if (previews[HomeShelf.Week]?.weeklyRefresh !== build || page.updating) return this
+        return replacing(HomePicks(listOf(HomeShelf.Week), emptyMap(), emptyList(),
+            previews = mapOf(HomeShelf.Week to page.shelfPreview(WeeklyTab.Week))))
     }
 
     // Only retain failed reads on the same screen. Successful empty reads clear old data.
@@ -290,7 +406,7 @@ private suspend fun DroppedNeedle.Session.loadHomePicks(
     var stations = emptyList<DiscoverGuide>()
     for ((path, requested) in shelves.distinct().groupBy { it.endpoint }) {
         if (path == "shortcut") continue
-        val (hidden, rows) = requested.partition { (it.discovery || it.libraryDestination != null) && it in headings }
+        val (hidden, rows) = requested.partition { it.canDeferPreview && it in headings }
         for (heading in hidden) previews[heading] = DiscoveryPreview(emptyList(), "")
         if (rows.isEmpty()) continue
         try {
@@ -337,7 +453,7 @@ private suspend fun DroppedNeedle.Session.loadHomePicks(
                 groups[shelf] = page.tracks.map { Pick(it.pin(), shelf.title) }
                 page.next?.let {
                     cursors[shelf] = Continuation(it, shelf == HomeShelf.Favorites, shelf == HomeShelf.Rated,
-                        null, shuffle = shelf == HomeShelf.Shuffle, filter = filter)
+                        null, shuffle = shelf == HomeShelf.Shuffle, filter = filter, extent = page.extent)
                 }
                 continue
             }
@@ -353,14 +469,27 @@ private suspend fun DroppedNeedle.Session.loadHomePicks(
                 if (HomeShelf.Stations in rows) stations = guides.filter { it.station != null }
                 val charts = guides.filter { it.station == null }
                 if (HomeShelf.Highlights in rows) guidesByShelf[HomeShelf.Highlights] = charts.filterNot { it.localOnly }
+                val selected = if (HomeShelf.Lounge in rows) withLounge(document, charts) else charts
                 for (shelf in rows.filter { it in ShelfCategory.Recommendations.shelves }) {
-                    guidesByShelf[shelf] = charts.filter { it.block.recommendation == shelf }
+                    guidesByShelf[shelf] = selected.filter { it.block.recommendation == shelf }
                 }
             }
+            // Share one visibility lookup and one pending Home read between
+            // the song and album views. Hidden previews are already excluded.
+            val histories = rows.filter { it.isHistory }
+            val pendingHistory = histories.isNotEmpty() && historyPending(document)
+            if (pendingHistory) building.addAll(histories)
+            val missing = if (!pendingHistory && histories.isNotEmpty() && sections.none { it.opt("key") == "recently_played" })
+                LibraryContents(note = missingHistoryNote()) else null
             for (shelf in rows) {
                 if (shelf in guidesByShelf) continue
+                if (shelf.isHistory && pendingHistory) continue
+                if (shelf.isHistory && missing != null) {
+                    if (shelf == HomeShelf.Listens) history = missing else albumHistory = missing
+                    continue
+                }
                 if (shelf == HomeShelf.NextPick) {
-                    previews[shelf] = nextDiscoverPick(document)
+                    previews[shelf] = nextDiscoverPick(document, libraryAccess)
                     continue
                 }
                 if (shelf == HomeShelf.Listens) {

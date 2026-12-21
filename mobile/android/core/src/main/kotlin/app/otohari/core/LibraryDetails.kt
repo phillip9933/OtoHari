@@ -71,6 +71,7 @@ class LibraryDetails private constructor(val tracks: List<Track>) {
             loudness = loudness.filling(old.loudness), seed = radio.takeUnless { it == RadioSeed(null, null, null, null) },
             trackNumber = trackNumber ?: old.trackNumber, discNumber = discNumber ?: old.discNumber,
             artistId = artistId ?: old.artistId?.takeIf { sameArtist }, dateAdded = dateAdded ?: old.dateAdded,
+            sourceAudio = sourceAudio ?: old.sourceAudio?.takeIf { format == null || format == old.format },
             year = year ?: old.year, format = format ?: old.format, playlistArt = playlistArt ?: old.playlistArt,
             albumArtistId = albumArtistId ?: old.albumArtistId?.takeIf { sameCredit },
             albumArtistName = albumArtistName ?: old.albumArtistName?.takeIf { sameCredit })

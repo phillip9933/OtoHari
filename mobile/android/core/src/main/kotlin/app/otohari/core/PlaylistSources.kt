@@ -15,7 +15,7 @@ internal suspend fun DroppedNeedle.Session.playablePlaylist(id: String, automati
     }
     var detail = load()
     val rows = detail.optJSONArray("tracks").objects()
-    val unresolved = rows.filter { it.opt("source_type") == "" && it.isNull("library_file_id") &&
+    val unresolved = rows.filter { it.place() != AlbumPlace.Waiting && it.opt("source_type") == "" && it.isNull("library_file_id") &&
         (it.opt("album_id") as? String)?.isNotBlank() == true }
     if (detail.opt("is_owner") == true && unresolved.isNotEmpty()) {
         try {
@@ -33,7 +33,9 @@ internal suspend fun DroppedNeedle.Session.playablePlaylist(id: String, automati
                 val after = playlistDocument(refreshed)
                 require(refreshed.opt("is_owner") == true && before.entries.map { it.id } == after.entries.map { it.id })
                 val confirmed = refreshed.getJSONArray("tracks").objects().filter { it.getString("id") in linked }
-                require(playlistTracks(JSONObject().put("tracks", org.json.JSONArray(confirmed))).size == linked.size)
+                val playable = confirmed.filter { it.place() != AlbumPlace.Waiting }
+                require(confirmed.size == linked.size &&
+                    playlistTracks(JSONObject().put("tracks", org.json.JSONArray(playable))).size == playable.size)
                 detail = refreshed
             }
         } catch (e: CancellationException) { throw e }

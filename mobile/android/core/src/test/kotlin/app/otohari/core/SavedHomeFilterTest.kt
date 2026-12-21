@@ -18,6 +18,25 @@ class SavedHomeFilterTest {
 {"id":"library-filter-ccc00005-a312-4fec-91c3-234560000000","name":"Library only","kind":"songs"}]}"""
     private val one = """{"layouts":{"home":[{"id":"library-filter-ccc00001-a312-4fec-91c3-234560000000"}]},"filters":[{"id":"library-filter-ccc00001-a312-4fec-91c3-234560000000","name":"Low stars","kind":"songs","query":"Band","favorites":true,"sort":"date_added","rating":3,"ratingMode":"at_most","formats":["FLAC","mp3","flac"],"formatMode":"without"}]}"""
 
+    @Test fun editAdjacentFiltersAndBuiltinWithoutMovingTheOtherBoard() {
+        val first = FilteredSection(name = "First", home = SectionSlot(display = ShelfDisplay(false)))
+        val second = FilteredSection(name = "Second", home = SectionSlot())
+        val rows = listOf(first, second)
+        val builtins = listOf("albums", "artists")
+        assertEquals(listOf(first.key, second.key, "albums", "artists"), rows.sectionKeys(builtins, true))
+        val swapped = rows.inBoardOrder(listOf(second.key, first.key, "albums", "artists"), true)
+        val moved = swapped.inBoardOrder(listOf(second.key, "albums", first.key, "artists"), true)
+        val restored = FilteredSection.decode(FilteredSection.encode(moved))
+        assertEquals(listOf(second.key, "albums", first.key, "artists"), restored.sectionKeys(builtins, true))
+        assertEquals(first.home?.display, restored.first().home?.display)
+        assertEquals(rows.map { it.library }, restored.map { it.library })
+        val removed = restored.inBoardOrder(listOf(second.key, first.key, "artists"), true)
+        assertEquals(listOf(second.key, first.key, "artists"), removed.sectionKeys(listOf("artists"), true))
+        val hidden = removed.inBoardOrder(listOf(first.key, "artists"), true)
+        assertNull(hidden.last().home)
+        assertEquals(listOf(first.key, second.key), hidden.sectionKeys(emptyList(), false))
+    }
+
     @Test fun sharedFiltersRetainSeparateOrderAfterReload() {
         val extra = """{"id":"library-filter-ccc00003-a312-4fec-91c3-234560000000"},{"id":"library-filter-ccc00002-a312-4fec-91c3-234560000000"},"""
         val raw = store.replace("\"library\":[", "\"library\":[" + extra)

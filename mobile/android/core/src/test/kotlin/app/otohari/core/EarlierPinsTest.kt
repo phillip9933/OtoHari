@@ -1,10 +1,11 @@
 package app.otohari.core
 
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
 class EarlierPinsTest {
-    @Test fun catalogPinsNeedOneExactLocalMatchAndKeepExplicitEditions() {
+    @Test fun catalogPinsPreferExplicitEditionsThenOneExactLocalMatch() {
         val raw = """
 {"mixes":[],"pins":[
 {"kind":"album","id":"ab000000-0000-0000-0000-000000000001","mbid":"AB000000-0000-0000-0000-000000000001","title":"Record"},
@@ -17,7 +18,13 @@ class EarlierPinsTest {
         val track = Track("file", "Song", "Artist", "Record", "album", artistId = "artist",
             albumArtistId = "other", seed = RadioSeed(id, id, null, null))
         val empty = HomeLayout.restore()
-        assertEquals(4, EarlierPins.review(raw, empty).skipped)
+        val catalog = EarlierPins.review(raw, empty)
+        assertEquals(2, catalog.skipped)
+        assertEquals(listOf(Kind.CatalogAlbum, Kind.CatalogArtist, Kind.Album), catalog.pins.map { it.kind })
+        assertEquals(listOf(id, id, "specific"), catalog.pins.map { it.id })
+        val restored = catalog.addingTo(empty)
+        assertEquals(catalog.pins, restored.pins)
+        assertEquals(3, EarlierPins.review(raw, restored).existing)
         val one = EarlierPins.review(raw, empty, downloads = listOf(track, track.copy(id = "another")))
         assertEquals(listOf("album", "artist", "specific"), one.pins.map { it.id })
         assertEquals(2, one.skipped)
@@ -27,7 +34,91 @@ class EarlierPinsTest {
         assertEquals(3, again.existing)
         assertTrue(again.pins.isEmpty())
         val conflict = EarlierPins.review(raw, draft, downloads = listOf(track.copy(albumId = "other"), track))
-        assertEquals(listOf("artist", "specific"), conflict.pins.map { it.id })
+        assertEquals(listOf(id, "artist", "specific"), conflict.pins.map { it.id })
+        assertEquals(Kind.CatalogAlbum, conflict.pins.first().kind)
+    }
+
+    @Test fun catalogPinsResolveFromLaterAcceptedTrackInSameReview() {
+        val raw = """
+{"mixes":[],"pins":[
+{"kind":"album","id":"ab000000-0000-0000-0000-000000000001","mbid":"ab000000-0000-0000-0000-000000000001","title":"Record"},
+{"kind":"artist","id":"ab000000-0000-0000-0000-000000000002","mbid":"ab000000-0000-0000-0000-000000000002","title":"Band"},
+{"kind":"track","id":"broken","title":"Invalid","localId":"wrong","mbid":"ab000000-0000-0000-0000-000000000001","track":{"id":"different"}},
+{"kind":"track","id":"file","title":"Song","localId":"album","mbid":"ab000000-0000-0000-0000-000000000001","track":{"id":"file","artistId":"artist","artistMbid":"ab000000-0000-0000-0000-000000000002"}},
+{"kind":"track","id":"file","title":"Duplicate","localId":"wrong","mbid":"ab000000-0000-0000-0000-000000000001"}]}
+        """
+        val empty = HomeLayout.restore()
+        val review = EarlierPins.review(raw, empty)
+        assertEquals(listOf("album", "artist", "file"), review.pins.map { it.id })
+        assertEquals(1, review.skipped)
+        assertEquals(1, review.existing)
+        assertTrue(EarlierPins.review(raw, review.addingTo(empty)).pins.isEmpty())
+        val song = review.pins.last().track()
+        val alternate = song.copy(id = "another", albumId = "other")
+        val conflict = EarlierPins.review(raw, empty, downloads = listOf(alternate))
+        assertEquals(Kind.CatalogAlbum, conflict.pins.first().kind)
+        assertEquals(listOf("artist", "file"), conflict.pins.drop(1).map { it.id })
+        val edited = HomeLayout.restore(listOf(song.copy(albumId = "newer").pin()))
+        assertEquals(listOf("newer", "artist"), EarlierPins.review(raw, edited).pins.map { it.id })
+    }
+
+    @Test fun catalogPinsPersistOnlyStableIdentityAndDisplayText() {
+        val id = "ab000000-0000-0000-0000-000000000001"
+        val album = CatalogItem(CatalogKind.Album, "Record", "Artist", "transient", true, id.uppercase(), true, 71).homePin!!
+        val artist = CatalogArtist(id, "Artist", "Credit", null).homePin
+        val local = Pin(Kind.Artist, id, "Local artist")
+        assertSame(local, CatalogArtist(id, "Artist", "", local).homePin)
+        assertNull(CatalogItem(CatalogKind.Track, "Song", "Artist", "", false, id).homePin)
+        assertNull(CatalogItem(CatalogKind.Album, "Record", "Artist", "", false, "../album").homePin)
+        val encoded = Pins.encode(listOf(album, artist, local, album))
+        assertFalse(encoded.contains("transient"))
+        val pins = Pins.decode(encoded)
+        assertEquals(listOf(album, artist, local), pins)
+        assertEquals(listOf("group:$id", "artist:$id", null), pins.map { it.catalogTile })
+        assertEquals(artist, pins[1].catalogArtist!!.homePin)
+        val item = pins.first().catalogAlbum!!
+        assertEquals(album, item.homePin)
+        assertFalse(item.requested)
+        assertFalse(item.requestable)
+        assertNull(item.heldID)
+        assertTrue(runCatching { Pins.decode(encoded.replace(id, "../album")) }.isFailure)
+        assertTrue(runCatching { album.copy(title = " ") }.isFailure)
+    }
+
+    @Test fun catalogShortcutsStayOutOfLibraryPlaybackAndQueueContinuation() = runBlocking {
+        val id = "ab000000-0000-0000-0000-000000000001"
+        val album = Pin(Kind.CatalogAlbum, id, "Record", "Artist")
+        val artist = Pin(Kind.CatalogArtist, id, "Artist")
+        val song = Track("file", "Song", "Artist", "Record", "album")
+        val layout = HomeLayout.restore(listOf(album, artist, song.pin()))
+        val session = DroppedNeedle("https://music.example/dn", "client", { _, _ -> error("Unexpected request") },
+            { 0L }, {}).Session("token", "TV")
+        val interactive = QuickMusic.Pins.load(session, layout, includeSamples = true)
+        assertEquals(album, interactive[0].sample?.homePin)
+        assertNotNull(interactive[1].folder)
+        assertEquals(artist, interactive[1].homePin)
+        assertEquals(song, QuickMusic.Pins.load(session, layout).single().selection?.song)
+        for (pin in listOf(album, artist)) {
+            assertNull(layout.playbackPlan(pin))
+            assertNull(DownloadCollection.from(pin))
+            assertTrue(runCatching { session.open(pin) }.exceptionOrNull() is IllegalArgumentException)
+            val next = Continuation("cursor", false, false, pin)
+            assertTrue(runCatching { QueueSnapshot(listOf(song), 0, 0, 0, next).encode() }.isFailure)
+        }
+    }
+
+    @Test fun offlineCatalogPinsUseOnlyMatchingMusicBrainzCredits() {
+        val id = "ab000000-0000-0000-0000-000000000001"
+        val album = Pin(Kind.CatalogAlbum, id, "Record", "Artist")
+        val artist = Pin(Kind.CatalogArtist, id, "Artist")
+        val layout = HomeLayout.restore(listOf(album, artist))
+        val unrelated = Track("other", "Song", "Artist", "Record", id, artistId = id)
+        val second = unrelated.copy(id = "second", trackNumber = 2, seed = RadioSeed(null, id, null, null))
+        val first = unrelated.copy(id = "first", trackNumber = 1, seed = RadioSeed(id, id.uppercase(), null, null))
+        val library = DownloadedLibrary(listOf(second, unrelated, first), null, FeedbackLedger())
+        val row = library.home(layout).single { it.key == ShelfDisplay.PINS }
+        assertEquals(listOf(first, second), row.playbackPin(0)?.tracks)
+        assertEquals(listOf(first), row.playbackPin(1)?.tracks)
     }
 
     private val source = """
@@ -165,6 +256,19 @@ class EarlierPinsTest {
         for (raw in listOf("{}", "null", "[", " ".repeat(2097153))) {
             assertTrue(runCatching { EarlierPins.review(raw, HomeLayout.restore()) }.isFailure)
         }
+    }
+
+    @Test fun manualRecoveryOnlyTakesSelectedPlaylistAndItsDefinition() {
+        val empty = HomeLayout.restore()
+        val raw = earlier.replaceFirst("[{", """[{"kind":"playlist","id":"other","title":"Removed"},{""")
+        val review = EarlierPins.review(raw, empty)
+        assertEquals(listOf("Removed", "Party"), review.playlistPins.map { it.title })
+        val local = review.addingPlaylistsTo(empty, only = review.playlistPins.last())
+        assertEquals(listOf("Party"), local.smart.map { it.title })
+        assertEquals(listOf(local.smart.single().pin), local.pins)
+        val server = review.addingPlaylistsTo(empty, only = review.playlistPins.first())
+        assertTrue(server.smart.isEmpty())
+        assertEquals(listOf("Removed"), server.pins.map { it.title })
     }
 
     @Test fun automaticRecoveryOnlyAddsPlaylistPinsAndReferencedExactDefinitions() {

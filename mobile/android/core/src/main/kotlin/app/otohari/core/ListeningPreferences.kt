@@ -27,7 +27,8 @@ private val listeningPath = listOf("me", "scrobble-preferences")
 
 /** Missing values are unsupported, never implicit consent or an editable false. */
 data class ListeningPreferences(val visibility: PlayVisibility?, val flags: Map<ListeningOption, Boolean>,
-                                val approval: String?, val source: DiscoverySource? = null) {
+                                val approval: String?, val source: DiscoverySource? = null,
+                                val customScrobbling: Boolean? = null) {
     internal fun patch(draft: ListeningPreferences): JSONObject {
         require(flags.keys == draft.flags.keys && (visibility == null) == (draft.visibility == null) && approval == draft.approval)
         require((source == null) == (draft.source == null))
@@ -47,9 +48,10 @@ private fun Reply.listening(): ListeningPreferences? {
         (row.opt(option.key) as? Boolean)?.let { option to it }
     }.toMap()
     val source = DiscoverySource.entries.find { it.key == row.opt(sourceKey) }
-    if (source == null && visibility == null && flags.isEmpty()) return null
+    val custom = row.opt("scrobble_to_servers") as? Boolean
+    if (custom == null && source == null && visibility == null && flags.isEmpty()) return null
     val approval = (row.opt("auto_request_state") as? String)?.takeIf { it in setOf("pending", "approved", "rejected", "revoked") }
-    return ListeningPreferences(visibility, flags, approval, source)
+    return ListeningPreferences(visibility, flags, approval, source, custom)
 }
 
 suspend fun DroppedNeedle.Session.listeningPreferences(): ListeningPreferences? {
@@ -60,7 +62,7 @@ suspend fun DroppedNeedle.Session.listeningPreferences(): ListeningPreferences? 
 suspend fun DroppedNeedle.Session.saveListeningPreferences(original: ListeningPreferences, draft: ListeningPreferences) {
     if (original == draft) return
     val body = original.patch(draft)
-    if (listeningPreferences() != original) throw AnswerChanged()
+    if (listeningPreferences()?.copy(customScrobbling = original.customScrobbling) != original) throw AnswerChanged()
     val result = mutate("PUT", listeningPath, body)
     if (result.status in listOf(409, 412)) throw AnswerChanged()
     val saved = result.listening() ?: throw IOException()

@@ -35,10 +35,12 @@ import kotlinx.coroutines.flow.asStateFlow
 class PlaybackPreferences internal constructor(
     private val prefs: SharedPreferences,
     private val network: ConnectivityManager?,
-    private val earlier: EarlierPlayback? = null
+    private val earlier: EarlierPlayback? = null,
+    private val cellularDefault: Boolean = true
 ) {
     constructor(context: Context) : this(context.getSharedPreferences("playback", Context.MODE_PRIVATE),
-        context.getSystemService(ConnectivityManager::class.java), EarlierPlayback(context.applicationContext))
+        context.getSystemService(ConnectivityManager::class.java), EarlierPlayback(context.applicationContext),
+        !context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK))
 
     init { earlier?.device(prefs) }
 
@@ -78,7 +80,24 @@ class PlaybackPreferences internal constructor(
     private val visual = MutableStateFlow(Visualizer.restore(prefs.getString("visualizer", null)))
     val visualizer = visual.asStateFlow()
 
+    val lastSignal get() = Visualizer.restore(prefs.getString("visualizerSignal", null))
+
+    fun rememberSignal(style: Visualizer) {
+        if (style.audioReactive) prefs.edit().putString("visualizerSignal", style.key).apply()
+    }
+
+    fun toggleSignal() {
+        val current = visual.value
+        val previous = Visualizer.restore(prefs.getString("visualizerArtwork", null))
+        setVisualizer(if (current.audioReactive) previous.takeUnless { it.audioReactive } ?: Visualizer.None
+            else current.signal(lastSignal))
+    }
+
     fun setVisualizer(style: Visualizer) {
+        val old = visual.value
+        if (style.audioReactive && !old.audioReactive)
+            prefs.edit().putString("visualizerArtwork", old.key).apply()
+        rememberSignal(if (style.audioReactive) style else old)
         visual.value = style
         prefs.edit().putString("visualizer", style.key).apply()
     }
@@ -207,11 +226,31 @@ class PlaybackPreferences internal constructor(
         edit.apply()
     }
 
-    internal val unmetered get() = network?.let { manager ->
-        val path = manager.getNetworkCapabilities(manager.activeNetwork)
-        path != null && path.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
-            !path.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
-    } == true
+    private val mobileBuffer = MutableStateFlow(false)
+    val bufferOnCellular = mobileBuffer.asStateFlow()
+
+    fun setBufferOnCellular(enabled: Boolean) {
+        mobileBuffer.value = enabled
+        val key = owner ?: return
+        prefs.edit().putBoolean("$key.bufferOnCellular", enabled).apply()
+    }
+
+    // This affects only the playing stream. Upcoming tracks and downloads
+    // have independent limits. A metered hotspot is not a cellular route.
+    internal fun canBufferCurrentSong(): Boolean {
+        val manager = network ?: return false
+        if (forced.value) return false
+        val path = manager.getNetworkCapabilities(manager.activeNetwork) ?: return false
+        if (!path.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) return path.unmetered
+        return mobileBuffer.value &&
+            manager.restrictBackgroundStatus == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED
+    }
+
+    // Download policy must never inherit the current-song exception.
+    private val NetworkCapabilities.unmetered get() =
+        hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) && !hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+
+    internal val unmetered get() = network?.let { it.getNetworkCapabilities(it.activeNetwork)?.unmetered } == true
 
     private val forced = MutableStateFlow(false)
     val offlineOnly = forced.asStateFlow()
@@ -262,11 +301,11 @@ class PlaybackPreferences internal constructor(
         return DeviceTheme.restore(cached ?: prefs.getString("$key.theme", null))
     }
 
-    fun applyAccountTheme(value: DeviceTheme) {
+    fun applyAccountTheme(value: DeviceTheme?) {
         val key = owner ?: return
         if (!following.value) return
-        prefs.edit().putString("$key.accountTheme", value.key).apply()
-        appearance.value = value
+        prefs.edit().putString("$key.accountTheme", value?.key).apply()
+        appearance.value = value ?: resolvedTheme(key)
     }
     private val imported = MutableStateFlow<DeviceTheme?>(null)
     val profileTheme = imported.asStateFlow()
@@ -453,6 +492,7 @@ class PlaybackPreferences internal constructor(
             }
         })
         auto.value = prefs.getBoolean("$key.autoplay", false)
+        mobileBuffer.value = prefs.getBoolean("$key.bufferOnCellular", cellularDefault)
         profiles.value = StreamProfiles(StreamQuality.parse(prefs.getString("$key.wifi", null)),
             StreamQuality.parse(prefs.getString("$key.cellular", null)))
     }

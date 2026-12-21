@@ -15,9 +15,52 @@ class DiscoverGuide internal constructor(
     internal val deckId: String? = null,
     val genre: Pin? = null
 ) {
+    // Keep a genre in the browse list, even when it can also seed a station.
+    val playbackStation get() = station ?: genre?.libraryRadio
     val canRefreshDeck get() = block == DiscoverBlock.Deck && !deckId.isNullOrBlank()
     val releases get() = block == DiscoverBlock.Releases
     val hint: String get() = items.take(3).joinToString(" · ") { it.title }.ifEmpty { notice.ifEmpty { "Browse releases" } }
+}
+
+// Only the station preview groups recommendations. Keep the source shelf, ranked
+// charts and playable queue in server order. Song occurrences may share a title.
+internal fun DiscoverGuide.previewPage(): ExplorePage {
+    if (station == null) return ExplorePage(items, null, notice)
+    val albums = mutableListOf<ExploreItem>()
+    val songs = mutableListOf<ExploreItem>()
+    val artists = mutableListOf<ExploreItem>()
+    val genres = mutableListOf<ExploreItem>()
+    val other = mutableListOf<ExploreItem>()
+    val seen = mutableSetOf<String>()
+    for (row in items) {
+        val album = row.album
+        when {
+            album != null -> {
+                val key = album.albumID?.let { "album:$it" } ?: album.group?.let { "group:$it" }
+                if (key == null) other.add(row) else if (seen.add(key)) albums.add(row)
+            }
+            row.local?.kind == Kind.Genre -> genres.add(row)
+            row.artist != null || row.local?.kind == Kind.Artist -> {
+                val key = row.artist?.let { "artist:" + it.id } ?: "local:" + row.local?.id
+                if (seen.add(key)) artists.add(row)
+            }
+            row.song != null || row.trackPreview != null || row.local?.kind == Kind.Album -> songs.add(row)
+            else -> other.add(row)
+        }
+    }
+    val ordered = mutableListOf<ExploreItem>()
+    val headings = mutableMapOf<Int, InterfaceLabel>()
+    fun section(label: InterfaceLabel, rows: List<ExploreItem>) {
+        if (rows.isEmpty()) return
+        headings[ordered.size] = label
+        ordered.addAll(rows)
+    }
+    section(InterfaceLabel.NavAlbums, albums)
+    section(InterfaceLabel.NavTracks, songs)
+    section(InterfaceLabel.NavArtists, artists)
+    section(InterfaceLabel.NavGenres, genres)
+    section(InterfaceLabel.StationOther, other)
+    return ExplorePage(ordered, null, notice, stationHeadings = headings)
 }
 
 private fun JSONObject.label(key: String) = (opt(key) as? String)?.trim().orEmpty()
@@ -116,6 +159,43 @@ internal fun discoverGuides(document: JSONObject, includeLocal: Boolean = false)
     }
 }
 
+// As in 1.8, keep similar listeners first and reserve the first three picks for the headline.
+internal suspend fun DroppedNeedle.Session.withLounge(document: JSONObject, guides: List<DiscoverGuide>): List<DiscoverGuide> {
+    val sections = document.optJSONArray("sections").objects()
+    val picks = sections.singleOrNull { it.label("key") == DiscoverBlock.TopPicks.key }?.optJSONObject("content")
+        ?.takeIf { it.label("shape") == "picks" }?.optJSONObject("picks")?.optJSONArray("items") ?: return guides
+    if (picks.length() <= 3 || document.opt("refreshing") == true) return guides
+    val key = DiscoverBlock.Lounge.key
+    val prior = guides.firstOrNull { it.block == DiscoverBlock.Lounge }
+    if (prior == null) {
+        // A failed/unsupported section is not an invitation to replace it.
+        if (sections.any { it.label("key") == key } ||
+            document.optJSONArray("section_states").objects().any { it.label("key") == key && it.label("state") != "ready" })
+            return guides
+    } else if (prior.station != null || prior.notice.isNotEmpty() || prior.items.any { it.album == null }) return guides
+
+    val groups = mutableSetOf<String>()
+    val ids = mutableSetOf<String>()
+    val merged = mutableListOf<ExploreItem>()
+    fun add(item: ExploreItem) {
+        val album = item.album ?: return
+        val group = album.group
+        val id = album.albumID
+        if (group == null && id == null || group in groups || id in ids) return
+        if (group != null) groups.add(group)
+        if (id != null) ids.add(id)
+        merged.add(item)
+    }
+    for (item in prior?.items.orEmpty().take(15)) add(item)
+    for (i in 3 until picks.length()) {
+        if (merged.size == 15) break
+        picks.optJSONObject(i)?.suggestedAlbum()?.let(::add)
+    }
+    if (merged.isEmpty() || prior == null && boardDefaults()?.loungeEligible != true) return guides
+    val row = DiscoverGuide(prior?.title ?: HomeShelf.Lounge.title, merged, block = DiscoverBlock.Lounge)
+    return if (prior == null) guides + row else guides.map { if (it === prior) row else it }
+}
+
 // Legacy DN advertises a separate album deck. A failed deck must leave other rows usable.
 internal suspend fun DroppedNeedle.Session.boardGuides(document: JSONObject, includeDeck: Boolean): List<DiscoverGuide> {
     val rows = discoverGuides(document)
@@ -146,9 +226,21 @@ internal suspend fun DroppedNeedle.Session.boardGuides(document: JSONObject, inc
       catch (_: Exception) { message("Couldn’t load Discover queue. Refresh to retry.") }
 }
 
-class ReleaseList internal constructor(val items: List<ExploreItem>, val cursor: String?, val total: Int)
+// Keep only the preceding page's identities with each cursor. Returning from
+// an album or backing up a page restores the exact prefix to exclude.
+class GuideCursor internal constructor(val value: String, internal val previous: Set<String>) {
+    constructor(value: String) : this(value, emptySet())
+}
 
-suspend fun DroppedNeedle.Session.artistReleases(after: String? = null): ReleaseList {
+class ReleaseList internal constructor(val items: List<ExploreItem>, val nextPage: GuideCursor?, val total: Int) {
+    val cursor get() = nextPage?.value
+}
+
+suspend fun DroppedNeedle.Session.artistReleases(after: String? = null) =
+    artistReleases(after?.let { require(it.isNotEmpty()); listOf(GuideCursor(it)) }.orEmpty())
+
+suspend fun DroppedNeedle.Session.artistReleases(pages: List<GuideCursor>): ReleaseList {
+    val after = pages.lastOrNull()?.value?.ifEmpty { null }
     val params = mutableMapOf("limit" to "50")
     if (after != null) params["cursor"] = after.also { require(it.length in 1..8192) }
     val page = read("discover/new-releases", params = params)
@@ -156,13 +248,22 @@ suspend fun DroppedNeedle.Session.artistReleases(after: String? = null): Release
     val total = page.get("total") as Int
     require(rows.length() <= 50 && total >= rows.length())
     val next = if (page.isNull("next_cursor")) null else (page.get("next_cursor") as String).also {
-        require(it.length in 1..8192 && it != after && rows.length() > 0)
+        require(it.length in 1..8192 && pages.none { page -> page.value == it } && rows.length() > 0)
     }
-    return ReleaseList(rows.objects().mapNotNull { it.suggestedAlbum() }, next, total)
+    val earlier = pages.flatMapTo(hashSetOf()) { it.previous }
+    val current = mutableSetOf<String>()
+    val items = rows.objects().mapNotNull { it.suggestedAlbum() }.filter { item ->
+        val key = item.album?.group?.let { "group:$it" }
+            ?: item.album?.albumID?.let { "album:$it" } ?: return@filter true
+        key !in earlier && current.add(key)
+    }
+    return ReleaseList(items, next?.let { GuideCursor(it, current) }, total)
 }
 
 /** Only issue library reads after a selection. Bound work even for unusually large server lists. */
-class GuideBatch private constructor(private val items: List<ExploreItem>, val title: String) {
+class GuideBatch private constructor(private val items: List<ExploreItem>, private val range: String) {
+    val title get() = label(AppLanguage.en)
+    fun label(language: AppLanguage) = language[InterfaceLabel.GuideFind] + range
     val count get() = items.size
     companion object {
         fun choices(rows: List<ExploreItem>): List<GuideBatch> {
@@ -170,8 +271,12 @@ class GuideBatch private constructor(private val items: List<ExploreItem>, val t
             if (songs.size < 2) return emptyList()
             return songs.chunked(25).mapIndexed { index, entries ->
                 val start = 25 * index
-                val range = if (songs.size > 25) " · " + (start + 1) + "–" + (start + entries.size) else ""
-                GuideBatch(entries, "Find library songs" + range)
+                val range = when {
+                    songs.size <= 25 -> ""
+                    entries.size == 1 -> " · " + (start + 1)
+                    else -> " · " + (start + 1) + "–" + (start + entries.size)
+                }
+                GuideBatch(entries, range)
             }
         }
     }

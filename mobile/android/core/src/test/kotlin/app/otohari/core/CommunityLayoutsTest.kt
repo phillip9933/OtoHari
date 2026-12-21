@@ -111,7 +111,7 @@ class CommunityLayoutsTest {
     }
 
     @Test fun verifiedSourceTargetAppearanceSurvivesSavingCopyingAndEditingButIsNotShared() {
-        val base = PlayerGrid.deck(true, false).putting(PlayerTile(PlayerField.Volume, 0, 0, 6, 6, rotary = true))!!
+        val base = PlayerGrid.deck(true, false).putting(PlayerTile(PlayerField.Volume, 6, 0, 6, 6, rotary = true))!!
         val bytes = base.encode().toByteArray()
         val wide = asset(bytes, "phone-landscape", "cassette")
         val settings = JSONObject().put("deckColor", "#228984").put("tapeColor", "#B53D64").put("knobOnly", true)
@@ -162,9 +162,11 @@ class CommunityLayoutsTest {
         assertTrue(design(JSONObject().put("phone-portrait", color)).isEmpty())
         assertEquals("#FFccAA", design(JSONObject().put("tv", color)).single().verified(cd)!!
             .grid.item(PlayerField.Artwork)!!.artwork.deckColor)
-        for (bad in listOf(JSONObject().put("tapeColor", "#112233"), JSONObject().put("knobOnly", true))) {
-            assertNull(design(JSONObject().put("tv", bad)).single().verified(cd))
-        }
+        assertNull(design(JSONObject().put("tv", JSONObject().put("tapeColor", "#112233"))).single().verified(cd))
+        val dial = JSONObject().put("tv", JSONObject().put("knobOnly", true))
+        assertTrue(design(dial).single().verified(cd)!!.grid.item(PlayerField.Volume)!!.knobOnly)
+        val noDial = PlayerGrid.deck(true, MediaPreset.Studio).removing(PlayerField.Volume)!!.encode().toByteArray()
+        assertNull(read(revision(1, asset(noDial, "tv", "cd")).put("appearance", dial)).single().verified(noDial))
     }
 
     @Test fun invalidAndAmbiguousAssetsCannotReplaceADesign() {

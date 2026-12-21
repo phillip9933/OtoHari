@@ -40,7 +40,8 @@ class DailyMix internal constructor(mix: JSONObject, owner: Any?) {
                 val position = songs.size
                 songs.add(Track(it, title, artist, record, held.orEmpty(), row.duration(), row.loudness(true),
                     row.seed(album), year = row.releaseYear() ?: album.releaseYear(),
-                    format = row.sourceFormat("file_format") ?: row.sourceFormat()))
+                    format = row.sourceFormat("file_format") ?: row.sourceFormat(),
+                    playlistArt = if (held == null) group?.let { "group:$it" } else null, sourceAudio = row.sourceAudio()))
                 position
             }
             val local = if (held != null && record.isNotEmpty())

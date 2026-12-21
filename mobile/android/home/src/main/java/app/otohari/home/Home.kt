@@ -10,7 +10,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
 /** Keep one instance for the signed-in screen tree, including non-Home pin buttons. */
-class HomeModel(private val prefs: SharedPreferences) {
+class HomeModel(private val prefs: SharedPreferences, private val phone: Boolean = false) {
     private var key by mutableStateOf<String?>(null)
     val storageKey get() = key
     val canEdit get() = key != null
@@ -53,12 +53,22 @@ class HomeModel(private val prefs: SharedPreferences) {
         if (!filtersAvailable) return false
         if (next == filters) return true
         val data = runCatching { FilteredSection.encode(next) }.getOrNull() ?: return false
-        prefs.edit { putString("$owner.filters", data) }
+        // Older installs inferred the phone layout from the presence of a
+        // Library filter. Pin that choice when crossing the zero-filter boundary.
+        val changedMode = filters.any { it.library != null } != next.any { it.library != null }
+        prefs.edit {
+            if (phone && changedMode && !prefs.contains("$owner.library.links") &&
+                (library.linksByDefault || library.usesDefaultLayout)) {
+                putString("$owner.library.order", library.order)
+                putBoolean("$owner.library.links", library.linksByDefault)
+            }
+            putString("$owner.filters", data)
+        }
         filters = next
         return true
     }
 
-    var library by mutableStateOf(LibraryLayout())
+    var library by mutableStateOf(if (phone) LibraryLayout().forPhone(null, false) else LibraryLayout())
         private set
 
     internal fun saveLibrary(draft: LibraryLayout) {
@@ -66,6 +76,10 @@ class HomeModel(private val prefs: SharedPreferences) {
         if (draft.visible.isEmpty()) return
         prefs.edit {
             putString("$owner.library.order", draft.order)
+            if (phone) putBoolean("$owner.library.links", draft.linksByDefault)
+            for (block in LibraryBlock.entries) if (library.titles[block] != draft.titles[block]) {
+                putString("$owner.title." + block.displayKey, draft.titles[block])
+            }
             for (block in LibraryBlock.entries) if (library.displays[block] != draft.displays[block]) {
                 putString("$owner.display." + block.displayKey, draft.displays[block]?.encode())
             }
@@ -270,8 +284,16 @@ class HomeModel(private val prefs: SharedPreferences) {
         val sections = readFilters(owner)
         filtersAvailable = sections.isSuccess
         filters = sections.getOrNull().orEmpty()
-        library = LibraryLayout.restore(prefs.getString("$owner.library.order", null)) {
+        val restored = LibraryLayout.restore(prefs.getString("$owner.library.order", null)) {
             prefs.getString("$owner.display." + it.displayKey, null)
+        }
+        val links = if (phone && prefs.contains("$owner.library.links")) {
+            runCatching { prefs.getBoolean("$owner.library.links", false) }.getOrNull()
+        } else null
+        val resolved = if (phone) restored.forPhone(links, filters.any { it.library != null }) else restored
+        library = LibraryBlock.entries.fold(resolved) { layout, block ->
+            val title = prefs.getString("$owner.title." + block.displayKey, null)
+            if (title == null) layout else layout.renamed(block, title)
         }
         discover = readDiscover(owner)
         gallery = CollectionGallery.decode(prefs.getString("$owner.art", "[]") ?: "[]")
@@ -340,19 +362,7 @@ class HomeModel(private val prefs: SharedPreferences) {
 }
 
 @Composable
-fun rememberHome(session: DroppedNeedle.Session): HomeModel {
+fun rememberHome(session: DroppedNeedle.Session, phone: Boolean): HomeModel {
     val context = LocalContext.current.applicationContext
-    return remember(session) { HomeModel(context.getSharedPreferences("home", Context.MODE_PRIVATE)) }
-}
-
-@Composable
-fun PinButton(
-    pin: Pin,
-    model: HomeModel,
-    suffix: String = "",
-    button: @Composable (String, () -> Unit) -> Unit
-) {
-    if (model.canPin) {
-        button((if (pin in model.layout) "Unpin" else "Pin") + suffix) { model.toggle(pin) }
-    }
+    return remember(session, phone) { HomeModel(context.getSharedPreferences("home", Context.MODE_PRIVATE), phone) }
 }

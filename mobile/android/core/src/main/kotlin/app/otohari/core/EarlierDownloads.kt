@@ -144,7 +144,7 @@ class EarlierDownloads private constructor(
                 radio.seed(), optInt("trackNumber").takeIf { it > 0 }, optInt("discNumber").takeIf { it > 0 },
                 optionalID("artistId"), number("dateAdded")?.takeIf { it > 0 },
                 optionalID("albumArtistId"), text("albumArtist")?.trim()?.takeIf { it.isNotEmpty() },
-                releaseYear(), sourceFormat())
+                releaseYear(), sourceFormat(), sourceAudio = sourceAudio(earlier = true))
         }
     }
 }

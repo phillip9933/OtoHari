@@ -2,9 +2,59 @@ package app.otohari.core
 
 import org.json.JSONObject
 
-data class RequestEntry(val title: String, val detail: String, val status: String, val progress: Int?,
+// Terminal and approval rows can still carry details from an earlier task.
+enum class RequestStatus(val key: String, val label: String, val tone: StatusTone? = null) {
+    Pending("pending", "Pending"),
+    Queued("queued", "Queued"),
+    Downloading("downloading", "Downloading", StatusTone.Info),
+    AwaitingReview("awaiting_review", "Waiting for release selection", StatusTone.Warning),
+    AwaitingApproval("awaiting_approval", "Awaiting approval", StatusTone.Warning),
+    Importing("importing", "Importing", StatusTone.Info),
+    Searching("searching", "Searching"),
+    Cancelling("cancelling", "Cancelling"),
+    Cancelled("cancelled", "Cancelled"),
+    Failed("failed", "Failed", StatusTone.Error),
+    Imported("imported", "Imported", StatusTone.Success),
+    Incomplete("incomplete", "Incomplete", StatusTone.Warning),
+    Rejected("rejected", "Declined", StatusTone.Error),
+    NoDownloadSource("no_download_source", "Waiting for a download source", StatusTone.Warning),
+    RequestQuotaFull("request_quota_full", "Waiting for request quota", StatusTone.Warning),
+    StorageFull("storage_full", "Waiting for storage space", StatusTone.Warning),
+    WaitingToStart("waiting_to_start", "Waiting to start"),
+    Completed("completed", "Completed", StatusTone.Success),
+    Fulfilled("fulfilled", "Fulfilled", StatusTone.Success),
+    Partial("partial", "Partial", StatusTone.Warning),
+    Processing("processing", "Processing", StatusTone.Info),
+    HeldForReview("held_for_review", "Held for review", StatusTone.Warning),
+    Watching("watching", "Watching", StatusTone.Info),
+    Retrying("retrying", "Retrying", StatusTone.Warning),
+    Stopped("stopped", "Stopped"),
+    Unknown("unknown", "Status unavailable");
+
+    companion object {
+        private val states = entries.associateBy { it.key }
+
+        internal fun resolve(state: String, task: String, waiting: String): RequestStatus {
+            val row = states[state] ?: Unknown
+            if (row != Pending && row != Queued && row != Downloading) return row
+            when (val live = states[task] ?: Unknown) {
+                AwaitingReview, Importing, Searching, Downloading, Queued,
+                Processing, HeldForReview, Watching, Retrying -> return live
+                else -> Unit
+            }
+            return when (val reason = states[waiting] ?: Unknown) {
+                NoDownloadSource, RequestQuotaFull, StorageFull, WaitingToStart -> reason
+                else -> row
+            }
+        }
+    }
+}
+
+data class RequestEntry(val title: String, val detail: String, val state: RequestStatus, val progress: Int?,
                         val request: RequestHandle? = null, val requester: String = "",
-                        val media: RequestMedia? = null)
+                        val media: RequestMedia? = null) {
+    val status get() = state.label
+}
 data class RequestMedia(val kind: CatalogKind, val title: String, val artist: String, val group: String?,
                         val timestamp: Long?, val completed: Boolean) {
     fun sample() = if (title.isNotBlank() && artist.isNotBlank()) CatalogItem(kind, title, artist, "", true) else null
@@ -17,7 +67,11 @@ enum class RequestHistoryStatus(val label: String, val key: String) {
 enum class RequestHistoryOrder(val label: String, val key: String) {
     Newest("Newest first", ""), Oldest("Oldest first", "oldest"), Status("By status", "status")
 }
-data class RequestHistoryFilter(val status: RequestHistoryStatus = RequestHistoryStatus.Any, val order: RequestHistoryOrder = RequestHistoryOrder.Newest)
+enum class HistoryOwner(val label: String, val key: String) {
+    All("Everyone", ""), Mine("My requests", "mine"), Others("Other listeners", "others")
+}
+data class RequestHistoryFilter(val status: RequestHistoryStatus = RequestHistoryStatus.Any, val order: RequestHistoryOrder = RequestHistoryOrder.Newest,
+                                val owner: HistoryOwner = HistoryOwner.All)
 
 data class RequestActivity(val items: List<RequestEntry>, val page: Int, val pages: Int, val admin: Boolean, val total: Int? = null)
 
@@ -27,35 +81,9 @@ private fun JSONObject.entry(viewer: RequestViewer?, lane: RequestLane, page: In
     val track = text("track_title").takeIf { text("request_kind") == "track" }.orEmpty()
     val detail = listOf(text("artist_name"), if (track.isNotEmpty()) album else "", text("quality"))
         .filter(String::isNotEmpty).joinToString(" · ")
-    val state = text("status")
-    val task = text("task_state")
-    val active = state in setOf("pending", "queued", "downloading", "awaiting_review")
-    val status = when {
-        !active -> when (state) {
-            "awaiting_approval" -> "Awaiting approval"
-            "cancelling" -> "Cancelling"
-            "cancelled" -> "Cancelled"
-            "failed" -> "Failed"
-            "imported" -> "Imported"
-            "incomplete" -> "Incomplete"
-            "rejected" -> "Declined"
-            else -> "Status unavailable"
-        }
-        task == "awaiting_review" || state == "awaiting_review" -> "Waiting for release selection"
-        task == "importing" -> "Importing"
-        task == "searching" -> "Searching"
-        task == "downloading" -> "Downloading"
-        task == "queued" -> "Queued"
-        text("waiting_reason") == "no_download_source" -> "Waiting for a download source"
-        text("waiting_reason") == "request_quota_full" -> "Waiting for request quota"
-        text("waiting_reason") == "storage_full" -> "Waiting for storage space"
-        text("waiting_reason") == "waiting_to_start" -> "Waiting to start"
-        state == "downloading" -> "Downloading"
-        state == "queued" -> "Queued"
-        else -> "Pending"
-    }
+    val state = RequestStatus.resolve(text("status"), text("task_state"), text("waiting_reason"))
     val progress = (opt("progress") as? Number)?.toDouble()?.takeIf {
-        status == "Downloading" && it in 0.0..100.0
+        state == RequestStatus.Downloading && it in 0.0..100.0
     }?.toInt()
     fun timestamp(key: String) = (opt(key) as? Number)?.toLong()?.takeIf { it in 1L..253402300799L }
     val completed = timestamp("completed_at")
@@ -65,7 +93,7 @@ private fun JSONObject.entry(viewer: RequestViewer?, lane: RequestLane, page: In
         "album" -> RequestMedia(CatalogKind.Album, album, text("artist_name"), mbid("musicbrainz_id"), time, completed != null)
         else -> null
     }
-    return RequestEntry(track.ifEmpty { album }.ifEmpty { "Untitled" }, detail, status, progress,
+    return RequestEntry(track.ifEmpty { album }.ifEmpty { "Untitled" }, detail, state, progress,
         viewer?.let { handle(it, lane, page, filter) }, if (viewer?.admin == true) text("requested_by_name") else "", media)
 }
 
@@ -150,6 +178,10 @@ suspend fun DroppedNeedle.Session.requestActivity(lane: RequestLane, page: Int =
         RequestLane.History -> read("requests/history", params = buildMap {
             put("page", page.toString())
             put("page_size", "30")
+            if (filter.owner != HistoryOwner.All) {
+                require(viewer?.admin == true && libraryAccess?.admin == true)
+                put("requester", filter.owner.key)
+            }
             if (filter.status != RequestHistoryStatus.Any) put("status", filter.status.key)
             if (filter.order != RequestHistoryOrder.Newest) put("sort", filter.order.key)
         })

@@ -5,6 +5,34 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GenreDiscoveryTest {
+    @Test fun genreSearchOffersOnlySafeUnmatchedOnlineTerms() {
+        val source = BrowseSource(Destination.Genres, query = "  R&B / Soul  ")
+        val related = Pick(Pin(Kind.Genre, "R&B / Soul mix", "R&B / Soul mix"), "Genres")
+        val exact = Pick(Pin(Kind.Genre, "r&b / SOUL", "r&b / SOUL"), "Genres")
+        val target = requireNotNull(source.genreSearchGuide(listOf(related), libraryOnly = false, offline = false))
+        assertEquals("R&B / Soul", target.genre?.id)
+        assertEquals("Browse “R&B / Soul” as a genre", AppLanguage.en[InterfaceLabel.GenreSearchAction].replace("{term}", target.title))
+        assertNull(source.genreSearchGuide(listOf(related, exact), false, false))
+        assertNull(source.genreSearchGuide(emptyList(), true, false))
+        assertNull(source.genreSearchGuide(emptyList(), false, true))
+        assertNull(source.copy(destination = Destination.Playlists).genreSearchGuide(emptyList(), false, false))
+        assertNull(source.copy(detail = exact.pin).genreSearchGuide(emptyList(), false, false))
+        for (term in listOf("  ", "../bad", "https://music.example/test", "猫".repeat(67))) {
+            assertNull(source.copy(query = term).genreSearchGuide(emptyList(), false, false))
+        }
+    }
+
+    @Test fun localizedChartAndGenreLabelsKeepCustomNames() {
+        for (section in ExploreSection.entries) assertEquals(section.title, section.label(AppLanguage.en))
+        for (period in ChartPeriod.entries) assertEquals(period.title, period.label(AppLanguage.en))
+        assertEquals("今月", ChartPeriod.Month.label(AppLanguage.ja))
+        val original = DiscoverLayout()
+        val custom = original.renamed(DiscoverBlock.Mixes, "Daily mixes")
+        assertEquals("デイリーミックス", original.label(DiscoverBlock.Mixes, AppLanguage.ja))
+        assertEquals("Daily mixes", custom.label(DiscoverBlock.Mixes, AppLanguage.ja))
+        assertEquals(original.order, custom.order)
+    }
+
     @Test fun libraryOnlyOnFirstPageAndPopularRowsKeepOwnership() = runBlocking {
         val calls = mutableListOf<okhttp3.Request>()
         val session = DroppedNeedle("https://example.test/dn", "client", { call, _ ->
@@ -20,6 +48,8 @@ class GenreDiscoveryTest {
         assertEquals(listOf("Local", "Band", "New", "Popular artist"), first.items.map { it.title })
         assertEquals("In your library", first.heading(0))
         assertEquals("Popular", first.heading(2))
+        assertEquals("ライブラリ内", first.heading(0, AppLanguage.ja))
+        assertEquals("人気", first.heading(2, AppLanguage.ja))
         assertNull(first.heading(1))
         assertEquals("L", first.items[0].album?.albumID)
         assertEquals("A", first.items[1].local?.id)

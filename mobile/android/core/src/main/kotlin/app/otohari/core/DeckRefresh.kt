@@ -6,9 +6,12 @@ import kotlinx.coroutines.ensureActive
 import org.json.JSONObject
 import java.io.IOException
 
-enum class DeckRefresh(val label: String) {
-    Ready("Show updated picks"), Building("Still updating. Reopen Discover later."),
-    Disabled("Queue refresh is disabled on this server."), Failed("DroppedNeedle couldn’t update these picks.")
+enum class DeckRefresh(private val message: InterfaceLabel) {
+    Ready(InterfaceLabel.DeckReady), Building(InterfaceLabel.DeckBuilding),
+    Disabled(InterfaceLabel.DeckDisabled), Failed(InterfaceLabel.DeckFailed);
+
+    val label get() = label(AppLanguage.en)
+    fun label(language: AppLanguage) = language[message]
 }
 
 // DN 3.0–3.1 only. A force request replaces the listener’s deck across clients.

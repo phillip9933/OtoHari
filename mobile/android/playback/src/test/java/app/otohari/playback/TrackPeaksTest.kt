@@ -64,6 +64,30 @@ class TrackPeaksTest {
         }
     }
 
+    @Test fun integerEnergyHandlesFullScaleSignedSamplesAndOddPackedOffsets() {
+        val peaks = TrackPeaks(112000L)
+        val full = ByteBuffer.allocateDirect(2 * 192 * 8).order(ByteOrder.LITTLE_ENDIAN)
+        repeat(192 * 8) { full.putShort(Short.MIN_VALUE) }
+        full.flip()
+        peaks.add(full, 8, 192000, ENCODING_PCM_16BIT, 0)
+        assertEquals(1f, peaks.rawRms()[0], 0f)
+
+        val packed = ByteBuffer.allocateDirect(1 + 3 * 8).order(ByteOrder.LITTLE_ENDIAN)
+        packed.put(0)
+        val values = intArrayOf(-8388608, 8388607, 0, -1, 17, -1234567, 111111, -7654321)
+        for (sample in values) {
+            packed.put(sample.toByte()).putShort((sample shr 8).toShort())
+        }
+        packed.position(1)
+        peaks.add(packed, 1, 8000, ENCODING_PCM_24BIT_PACKED, 1000)
+        assertFalse(packed.hasRemaining())
+        val expected = sqrt(values.sumOf { it.toDouble() * it } / values.size) / 8388608.0
+        assertEquals(expected.toFloat(), peaks.rawRms()[1], 0f)
+        val last = ByteBuffer.wrap(byteArrayOf(0, 0, -128))
+        peaks.add(last, 1, 8000, ENCODING_PCM_24BIT_PACKED, 2000)
+        assertEquals(1f, peaks.rawRms()[2], 0f)
+    }
+
     @Test fun floatingPointLosslessAudioUsesTheSameBinBoundaries() {
         val peaks = TrackPeaks(112000L)
         val data = ByteBuffer.allocate(192 * 2 * 4).order(ByteOrder.LITTLE_ENDIAN)

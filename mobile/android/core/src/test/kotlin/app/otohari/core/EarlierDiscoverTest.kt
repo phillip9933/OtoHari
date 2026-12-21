@@ -4,6 +4,30 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class EarlierDiscoverTest {
+    @Test fun libraryReviewLeavesNativeEditsAndUnknownKeysUntilAccepted() {
+        val raw = """{"modern":false,"hidden":["library-tracks"],"sections":[
+            {"id":"library-playlists","title":"  My picks  ","preview":false},
+            {"id":"library-albums","display":{"layout":"list","listColumns":4,"rows":5,"density":"compact"}},
+            {"id":"library-artists","hidden":true},{"id":"library-artists"},{"id":"library-tracks"},
+            {"id":"library-filter-custom"},{"id":"discover-genre_list"}]}"""
+        val current = LibraryLayout.restore("future,albums").renamed(LibraryBlock.Albums, "My albums")
+        val review = requireNotNull(EarlierLibrary.read(raw, current))
+        assertEquals(3, review.skipped)
+        val draft = review.layout
+        assertEquals("playlists,albums,future", draft.order)
+        assertEquals("My picks", draft.label(LibraryBlock.Playlists, AppLanguage.en))
+        assertEquals("Albums", draft.label(LibraryBlock.Albums, AppLanguage.en))
+        assertFalse(draft.displays.getValue(LibraryBlock.Playlists).preview)
+        assertEquals(ShelfDisplay(false, listColumns = 4, rows = 5, density = ShelfDisplay.Density.Compact),
+            draft.displays[LibraryBlock.Albums])
+        assertEquals("My albums", current.titles[LibraryBlock.Albums])
+        assertEquals(draft.titles, draft.move(LibraryBlock.Albums, -1).toggle(LibraryBlock.Genres).titles)
+        assertNull(EarlierLibrary.read(raw.replace("library-", "bad-"), current))
+        assertNull(EarlierLibrary.read(raw.replace("false", "0"), current))
+        assertNull(EarlierLibrary.read(raw + "x", current))
+        assertNull(EarlierLibrary.read(" ".repeat(65537) + raw, current))
+    }
+
     @Test fun migrationPreservesVisibilityAndDisplay() {
         val raw = """
             {"modern":true,"hidden":["discover-genre_list"],"sections":[

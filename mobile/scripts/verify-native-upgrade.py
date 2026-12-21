@@ -71,8 +71,8 @@ def inspect(original, candidate, unsigned, direct_updates=False):
         return hashes[0]
 
     manifest = ET.fromstring(subprocess.check_output([analyzer, "manifest", "print", candidate]))
-    expected_version = "2.0.0-beta.14" if direct_updates else "2.0.0-private.9"
-    expected_code = "66" if direct_updates else "64"
+    expected_version = "2.0.0-beta.16" if direct_updates else "2.0.0-private.9"
+    expected_code = "69" if direct_updates else "64"
     require(manifest.get("package") == PACKAGE and manifest.get(ANDROID + "versionCode") == expected_code
             and manifest.get(ANDROID + "versionName") == expected_version,
             f"Expected native {expected_version} with direct version code {expected_code}.")

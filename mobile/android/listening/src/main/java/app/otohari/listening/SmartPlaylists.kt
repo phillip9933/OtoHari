@@ -23,7 +23,6 @@ import androidx.compose.ui.unit.dp
 import app.otohari.core.*
 import app.otohari.playback.LibraryPlayer
 import app.otohari.home.HomeModel
-import app.otohari.home.PinButton
 import kotlinx.coroutines.*
 import java.util.UUID
 
@@ -104,13 +103,16 @@ internal fun SmartDeleteDialog(item: SmartDeletion, session: DroppedNeedle.Sessi
 
 private data class SmartDraft(val title: String = "", val rules: SmartRules = SmartRules(),
                               val local: DeviceList? = null, val remote: AccountList? = null,
-                              val account: AccountRules? = remote?.definition, val key: UUID = UUID.randomUUID())
+                              val account: AccountRules? = remote?.definition, val importedNames: Map<String, String>? = null,
+                              val key: UUID = UUID.randomUUID())
+
+private fun AccountList.editDraft() = SmartDraft(title, SmartRules(TrackFilter(rating = minimum)), remote = this)
 
 @Composable
 internal fun ColumnScope.SmartPlaylists(session: DroppedNeedle.Session, home: HomeModel, player: LibraryPlayer, initial: SmartRules?,
                                         expired: () -> Unit, select: (CollectionSelection) -> Unit, open: (Pin) -> Unit,
                                         target: Pin?, changed: (Pin, Boolean) -> Unit, close: () -> Unit, initialDN: AccountRules? = null,
-                                        initialNames: Map<String, String> = emptyMap(), television: Boolean, add: (List<Track>) -> Unit) {
+                                        initialNames: Map<String, String> = emptyMap(), television: Boolean, creation: PlaylistCreation? = null, add: (List<Track>) -> Unit) {
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
     fun saved(pin: Pin, deleted: Boolean) {
@@ -122,11 +124,21 @@ internal fun ColumnScope.SmartPlaylists(session: DroppedNeedle.Session, home: Ho
     var revision by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(true) }
     var failed by remember { mutableStateOf(false) }
-    var draft by remember { mutableStateOf(initialDN?.let { SmartDraft(account = it) } ?: initial?.let { SmartDraft(rules = it) }) }
+    val direct = target?.takeIf { !television }
+    var draft by remember(direct?.key) {
+        mutableStateOf(when {
+            direct?.kind == Kind.LocalSmart && home.canSaveSmart -> home.layout.smart
+                .singleOrNull { it.pin.key == direct.key }?.let { SmartDraft(it.title, it.rules, local = it) }
+            direct != null -> null // Fetch the current DN definition and revision before editing.
+            initialDN != null -> SmartDraft(account = initialDN)
+            else -> initial?.let { SmartDraft(rules = it) }
+        })
+    }
     var removal by remember { mutableStateOf<SmartDraft?>(null) }
-    var saving by remember { mutableStateOf(false) }
+    var saving by remember(creation) { creation?.saving ?: mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
-    LaunchedEffect(revision, target?.key) {
+    LaunchedEffect(revision, target?.key, creation?.smart) {
+        if (direct == null && creation != null && !creation.smart) return@LaunchedEffect
         if (target?.kind == Kind.LocalSmart || initialDN != null) { loading = false; return@LaunchedEffect }
         loading = true
         failed = false
@@ -135,11 +147,15 @@ internal fun ColumnScope.SmartPlaylists(session: DroppedNeedle.Session, home: Ho
             ensureActive()
             grouped = when {
                 result == null -> false
+                direct != null -> result.singleOrNull { it.pin.key == direct.key }?.usesRuleGroup == true
                 result.isNotEmpty() -> result.any { it.usesRuleGroup }
                 else -> session.supportsRuleGroups()
             }
             ensureActive()
             remote = result
+            if (direct != null && draft == null) {
+                draft = result?.singleOrNull { it.pin.key == direct.key && it.editable }?.editDraft()
+            }
             result?.forEach { home.reconcilePlaylist(it.pin, false) }
         } catch (e: CancellationException) { throw e }
           catch (_: SessionExpired) { expired() }
@@ -149,7 +165,10 @@ internal fun ColumnScope.SmartPlaylists(session: DroppedNeedle.Session, home: Ho
     fun back() {
         if (saving) return
         message = ""
-        if (draft == null || initial != null || initialDN != null) close() else draft = null
+        if (direct != null || draft == null || initial != null || initialDN != null) close() else {
+            if (creation != null) creation.name = draft?.title.orEmpty()
+            draft = null
+        }
     }
     fun write(action: suspend () -> Unit) {
         if (saving) return
@@ -165,15 +184,61 @@ internal fun ColumnScope.SmartPlaylists(session: DroppedNeedle.Session, home: Ho
               catch (_: SessionExpired) { expired() }
               catch (_: PlaylistChanged) {
                   message = "Playlist changed. Reopen it before editing."
-                  if (draft?.account == null) draft = null
-                  revision++
+                  if (direct == null) {
+                      if (draft?.account == null) draft = null
+                      revision++
+                  }
               }
-              catch (_: Exception) { message = "Couldn’t confirm the change. Check DN before retrying."; revision++ }
+              catch (_: Exception) {
+                  message = "Couldn’t confirm the change. Check DN before retrying."
+                  if (direct == null) revision++
+              }
             finally { saving = false }
         }
     }
     BackHandler { back() }
     val editor = draft
+    if (creation != null) SideEffect {
+        // Only complex rule editors need the tall sheet. Let a rating or retry fit its content.
+        creation.editing = editor != null && (editor.remote == null || editor.account != null)
+    }
+    if (direct != null && editor == null) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            AlbumIcon("Cancel", R.drawable.oh_arrow_left, raised = false, click = ::back)
+            Text(direct.title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        when {
+            loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
+            failed -> {
+                Text("Couldn’t load this smart playlist.", color = muted)
+                TextButton(onClick = { revision++ }) { Text("Retry") }
+            }
+            direct.kind == Kind.LocalSmart -> Text(if (home.canSaveSmart) "This playlist is no longer on this device."
+                else "Couldn’t read saved smart playlists.", color = muted)
+            remote.orEmpty().none { it.pin.key == direct.key } -> Text("This playlist is no longer available.", color = muted)
+            else -> Text("This smart playlist is view only. Open it in DroppedNeedle to review its rules.", color = muted)
+        }
+        return
+    }
+    if (creation != null && direct == null) {
+        if (editor == null) {
+            NewPlaylistForm(creation, session, !loading && grouped && remote != null, loading, failed,
+                message, expired, ::back, retry = { revision++ },
+                regular = { name ->
+                    write {
+                        val created = session.createPlaylist(name)
+                        currentCoroutineContext().ensureActive()
+                        saved(created.pin, false)
+                    }
+                },
+                smart = { name, account, names ->
+                    message = ""
+                    draft = SmartDraft(title = name, account = account, importedNames = names)
+                })
+            return
+        }
+    }
     if (saving) { Text("Saving to DroppedNeedle…"); return }
     if (editor != null) {
         fun save(title: String, rating: Int?, rules: AccountRules?) {
@@ -191,17 +256,18 @@ internal fun ColumnScope.SmartPlaylists(session: DroppedNeedle.Session, home: Ho
             draft = if (next == editor) editor else next.copy(key = UUID.randomUUID())
         }
         if (editor.account != null) {
-            AccountEditor(session, editor.account, editor.title, editor.remote?.artistNames ?: initialNames, message, expired,
+            AccountEditor(session, editor.account, editor.title, editor.remote?.artistNames ?: editor.importedNames ?: initialNames, message, expired,
                 ::back, { rules, title -> update(editor.copy(account = rules, title = title)) },
                 { save(editor.title.trim(), null, editor.account) })
             return
         }
-        SmartEditor(session, expired, editor, home.canSaveSmart, remote != null && !loading, grouped, message, ::back, ::update,
+        SmartEditor(session, expired, editor, home.canSaveSmart, remote != null && !loading, grouped,
+            session.libraryAccess != null || remote?.any { it.definition?.extended == true } == true, message, ::back, ::update,
             saveLocal = { title ->
                 val previous = editor.local
                 if (previous != null && previous !in home.layout.smart) {
                     message = "Playlist changed. Reopen it before editing."
-                    draft = null
+                    if (direct == null) draft = null
                 } else {
                     val list = DeviceList(title, editor.rules, previous?.id ?: UUID.randomUUID().toString())
                     home.saveSmart(list)
@@ -281,6 +347,12 @@ internal fun ColumnScope.SmartPlaylists(session: DroppedNeedle.Session, home: Ho
                             Spacer(Modifier.width(6.dp))
                             Text("New DN smart playlist", fontWeight = FontWeight.SemiBold)
                         }
+                        if (!television && session.libraryAccess != null && !session.offlineOnly) {
+                            NspButton(session, expired) { report ->
+                                message = ""
+                                draft = SmartDraft(title = report.title, account = report.rules, importedNames = report.artists)
+                            }
+                        }
                     }
                     when {
                         loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -299,7 +371,7 @@ internal fun ColumnScope.SmartPlaylists(session: DroppedNeedle.Session, home: Ho
                 }
             }
             if (!loading) items(account, key = { it.pin.key }) { list ->
-                val value = SmartDraft(list.title, SmartRules(TrackFilter(rating = list.minimum)), remote = list)
+                val value = list.editDraft()
                 SelectionCell(choices, choices?.index(list.pin)) { hold ->
                     SmartRow(session, list.pin, home, list.editable, television, if (television) null else hold, open, { message = ""; draft = value }, { removal = value })
                 }
@@ -401,11 +473,15 @@ private fun SmartRow(session: DroppedNeedle.Session, pin: Pin, home: HomeModel, 
 }
 
 @Composable
-private fun ColumnScope.SmartEditor(session: DroppedNeedle.Session, expired: () -> Unit, draft: SmartDraft, local: Boolean, remote: Boolean, grouped: Boolean, message: String,
+private fun ColumnScope.SmartEditor(session: DroppedNeedle.Session, expired: () -> Unit, draft: SmartDraft, local: Boolean, remote: Boolean, grouped: Boolean, extended: Boolean, message: String,
                                      cancel: () -> Unit, change: (SmartDraft) -> Unit,
                                      saveLocal: (String) -> Unit, saveRemote: (String, Int) -> Unit, review: (AccountRules) -> Unit) {
     val television = LocalTelevision.current
+    val language = LocalLanguage.current.active
     val rules = draft.rules
+    val accountCopy = if (remote && grouped && draft.remote == null) rules.accountRules(extended) else null
+    val invalidHint = if (rules.count == 0 && rules.limit == null) language[InterfaceLabel.SmartWholeHint]
+        else language[InterfaceLabel.SmartSetRule]
     val filter = rules.filter
     val name = draft.title.trim()
     val named = name.isNotBlank() && name.toByteArray().size <= 200 && name.none(Char::isISOControl)
@@ -434,26 +510,26 @@ private fun ColumnScope.SmartEditor(session: DroppedNeedle.Session, expired: () 
         if (television) Key(label, selected, action)
         else FilterChip(selected, action, label = { Text(label) }, border = null, colors = phoneChipColors())
     }
-    val headingText = if (draft.remote == null) "Smart playlist" else "Edit in DN"
+    val headingText = if (draft.remote == null) language[InterfaceLabel.SmartList] else language[InterfaceLabel.SmartEditDN]
     if (television) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Key("Cancel", click = cancel)
+            Key(language[InterfaceLabel.Cancel], click = cancel)
             Spacer(Modifier.weight(1f))
             Heading(headingText)
         }
     } else {
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AlbumIcon("Cancel", R.drawable.oh_arrow_left, raised = false, click = cancel)
+            AlbumIcon(language[InterfaceLabel.Cancel], R.drawable.oh_arrow_left, raised = false, click = cancel)
             Text(headingText, Modifier.weight(1f).semantics { heading() }, color = lettering,
                 style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         }
     }
     if (message.isNotEmpty()) Text(message, color = muted)
-    LazyColumn(Modifier.weight(1f), state = scroll, verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(vertical = 8.dp)) {
+    LazyColumn(Modifier.weight(1f, fill = television || draft.remote == null), state = scroll,
+        verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
         item {
-            OutlinedTextField(draft.title, { change(draft.copy(title = it)) }, label = { Text("Playlist name") },
+            OutlinedTextField(draft.title, { change(draft.copy(title = it)) }, label = { Text(language[InterfaceLabel.SmartName]) },
                 singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth(),
                 isError = name.isNotEmpty() && !named)
         }
@@ -462,22 +538,22 @@ private fun ColumnScope.SmartEditor(session: DroppedNeedle.Session, expired: () 
                 rules.scope?.let { scope ->
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Within " + scope.label, Modifier.weight(1f), color = muted)
-                        if (television) Key("Remove restriction") { update(rules.copy(scope = null)) }
-                        else TextButton(onClick = { update(rules.copy(scope = null)) }) { Text("Remove restriction") }
+                        if (television) Key(language[InterfaceLabel.SmartRemoveScope]) { update(rules.copy(scope = null)) }
+                        else TextButton(onClick = { update(rules.copy(scope = null)) }) { Text(language[InterfaceLabel.SmartRemoveScope]) }
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    choice("Match all", !rules.any) { update(rules.copy(any = false)) }
-                    choice("Match any", rules.any) { update(rules.copy(any = true)) }
+                    choice(language[InterfaceLabel.SmartAll], !rules.any) { update(rules.copy(any = false)) }
+                    choice(language[InterfaceLabel.SmartAny], rules.any) { update(rules.copy(any = true)) }
                 }
-                if (television) Key("Favorites, audio and sort") { filtering = true }
+                if (television) Key(language[InterfaceLabel.SmartChooseFilters]) { filtering = true }
                 else SecondaryButton(onClick = { filtering = true }, shape = RoundedCornerShape(12.dp)) {
                     Icon(painterResource(R.drawable.oh_sliders_horizontal), null, Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Favorites, audio and sort")
+                    Text(language[InterfaceLabel.SmartChooseFilters])
                 }
                 val summary = listOfNotNull(
-                    if (filter.favorites) "Only favorites" else null,
+                    if (filter.favorites) language[InterfaceLabel.SmartFavorites] else null,
                     if (filter.encoding != Encoding.Any) filter.encoding.label else null,
                     if (filter.sort != TrackSort.Default) filter.sort.label + if (filter.descending) " ↓" else " ↑" else null
                 ).joinToString(" · ")
@@ -486,18 +562,27 @@ private fun ColumnScope.SmartEditor(session: DroppedNeedle.Session, expired: () 
         }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Heading("Your rating")
+                Heading(language[InterfaceLabel.SmartRating])
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     for (stars in (if (draft.remote == null) 0 else 1)..5) {
-                        choice(if (stars == 0) "Any" else "$stars ★", filter.rating == stars) {
-                            update(rules.copy(filter = filter.copy(rating = stars)))
+                        val label = if (stars == 0) language[InterfaceLabel.SmartAnyRating] else "$stars ★"
+                        val selected = filter.rating == stars
+                        val choose = { update(rules.copy(filter = filter.copy(rating = stars))) }
+                        if (television) Key(label, selected, choose)
+                        else Surface(selected = selected, onClick = choose, shape = RoundedCornerShape(8.dp),
+                            color = if (selected) actionFill else phoneRaised,
+                            contentColor = if (selected) actionInk else lettering) {
+                            Box(Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 36.dp)
+                                .padding(horizontal = 8.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
+                                Text(label, style = MaterialTheme.typography.labelLarge)
+                            }
                         }
                     }
                 }
                 if (draft.remote == null && filter.rating > 0) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    choice("At least", !filter.atMost) { update(rules.copy(filter = filter.copy(atMost = false))) }
-                    choice("At most", filter.atMost) { update(rules.copy(filter = filter.copy(atMost = true))) }
-                } else if (draft.remote != null) Text("Include songs rated this many stars or higher.", color = muted)
+                    choice(language[InterfaceLabel.SmartAtLeast], !filter.atMost) { update(rules.copy(filter = filter.copy(atMost = false))) }
+                    choice(language[InterfaceLabel.SmartAtMost], filter.atMost) { update(rules.copy(filter = filter.copy(atMost = true))) }
+                } else if (draft.remote != null) Text(language[InterfaceLabel.SmartMinimum], color = muted)
             }
         }
         if (draft.remote == null) item {
@@ -505,32 +590,34 @@ private fun ColumnScope.SmartEditor(session: DroppedNeedle.Session, expired: () 
                 RuleFields(rules, true, 0, { editing = it }, ::update)
                 OutlinedTextField(rules.limit?.toString().orEmpty(), { value ->
                     if (value.length <= 5 && value.all { it in '0'..'9' }) update(rules.copy(limit = value.toIntOrNull()))
-                }, label = { Text("Track limit (optional)") }, placeholder = { Text("1–10,000") },
+                }, label = { Text(language[InterfaceLabel.SmartLimitLabel]) }, placeholder = { Text("1–10,000") },
                     shape = RoundedCornerShape(12.dp),
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
                     singleLine = true, modifier = Modifier.fillMaxWidth(), isError = rules.limit != null && rules.limit !in 1..10000)
                 if (rules.valid) {
-                    if (television) Key("Preview tracks") { preview = true }
+                    if (rules.count == 0) Text(language[InterfaceLabel.SmartWhole], color = muted,
+                        style = MaterialTheme.typography.bodySmall)
+                    if (television) Key(language[InterfaceLabel.SmartPreview]) { preview = true }
                     else SecondaryButton(onClick = { preview = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         shape = RoundedCornerShape(12.dp)) {
                         Icon(painterResource(R.drawable.oh_eye), null, Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Preview tracks")
+                        Text(language[InterfaceLabel.SmartPreview])
                     }
                 }
-                if (remote && grouped && rules.valid && rules.accountRules() == null)
-                    Text("This combination can only be saved on this device.", color = muted, style = MaterialTheme.typography.bodySmall)
+                if (remote && grouped && rules.valid && accountCopy == null)
+                    Text(language[InterfaceLabel.SmartOnlyLocal], color = muted, style = MaterialTheme.typography.bodySmall)
                 else if (remote && !grouped && rules.accountRating == null)
-                    Text("This server can save a minimum star rating. Combined rules stay on this device.", color = muted, style = MaterialTheme.typography.bodySmall)
+                    Text(language[InterfaceLabel.SmartRatingOnly], color = muted, style = MaterialTheme.typography.bodySmall)
             }
         }
     }
     if (television) {
         if (named && rules.valid) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (local && draft.remote == null) Key("Save on device", true) { saveLocal(name) }
-            if (remote && grouped && draft.remote == null) rules.accountRules()?.let { Key("Review in DN editor") { review(it) } }
-            else if (remote) rules.accountRating?.let { Key(if (draft.local == null) "Save to DN" else "Save copy to DN") { saveRemote(name, it) } }
-        } else Text(if (!named) "Enter a name to save." else "Add a rule and complete each value.", color = muted)
+            if (local && draft.remote == null) Key(language[InterfaceLabel.SmartLocalSave], true) { saveLocal(name) }
+            if (remote && grouped && draft.remote == null) accountCopy?.let { Key(language[InterfaceLabel.SmartReview]) { review(it) } }
+            else if (remote) rules.accountRating?.let { Key(if (draft.local == null) language[InterfaceLabel.SmartServerSave] else language[InterfaceLabel.SmartServerCopy]) { saveRemote(name, it) } }
+        } else Text(if (!named) language[InterfaceLabel.SmartSetName] else invalidHint, color = muted)
     } else {
         HorizontalDivider(color = muted.copy(alpha = .25f))
         if (named && rules.valid) {
@@ -538,15 +625,15 @@ private fun ColumnScope.SmartEditor(session: DroppedNeedle.Session, expired: () 
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (local && draft.remote == null) {
                     PrimaryButton(onClick = { saveLocal(name) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text("Save on device", fontWeight = FontWeight.Bold)
+                        Text(language[InterfaceLabel.SmartLocalSave], fontWeight = FontWeight.Bold)
                     }
                 }
-                if (remote && grouped && draft.remote == null) rules.accountRules()?.let {
+                if (remote && grouped && draft.remote == null) accountCopy?.let {
                     SecondaryButton(onClick = { review(it) }, modifier = Modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(12.dp)) {
-                        Text("Review in DN editor")
+                        Text(language[InterfaceLabel.SmartReview])
                     }
                 } else if (remote) rules.accountRating?.let {
-                    val label = if (draft.local == null) "Save to DN" else "Save copy to DN"
+                    val label = if (draft.local == null) language[InterfaceLabel.SmartServerSave] else language[InterfaceLabel.SmartServerCopy]
                     if (draft.remote != null || !local) {
                         PrimaryButton(onClick = { saveRemote(name, it) }, modifier = Modifier.heightIn(min = 48.dp)) {
                             Text(label, fontWeight = FontWeight.Bold)
@@ -559,7 +646,7 @@ private fun ColumnScope.SmartEditor(session: DroppedNeedle.Session, expired: () 
                 }
             }
         } else {
-            Text(if (!named) "Enter a name to save." else "Add a rule and complete each value.",
+            Text(if (!named) language[InterfaceLabel.SmartSetName] else invalidHint,
                 Modifier.padding(vertical = 10.dp), color = muted, style = MaterialTheme.typography.bodySmall)
         }
     }

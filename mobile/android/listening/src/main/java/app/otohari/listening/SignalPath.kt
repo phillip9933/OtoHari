@@ -1,11 +1,27 @@
 package app.otohari.listening
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.Icon
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.focus.focusProperties
@@ -30,12 +46,90 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+internal val LocalOpenSetting = staticCompositionLocalOf<((SettingsTopic) -> Unit)?> { null }
+
+private enum class SignalTone { Lossless, Enhanced, Standard }
+
+private val signalAmber = Color(0xFFF0B44C)
+
+private fun isLosslessText(value: String?): Boolean {
+    if (value.isNullOrBlank()) return false
+    val upper = value.uppercase()
+    return "FLAC" in upper || "ALAC" in upper || "WAV" in upper || "AIFF" in upper || "PCM" in upper || "DSD" in upper
+}
+
+private fun isHiResText(value: String?): Boolean {
+    if (!isLosslessText(value) || value == null) return false
+    return "24-BIT" in value.uppercase() || "32-BIT" in value.uppercase() ||
+        Regex("\\b(88\\.2|96|176\\.4|192|352\\.8|384)\\s*K?HZ\\b", RegexOption.IGNORE_CASE).containsMatchIn(value)
+}
+
+@Composable
+private fun SignalTone.dotColor(): Color = when (this) {
+    SignalTone.Lossless -> lime
+    SignalTone.Enhanced -> signalAmber
+    SignalTone.Standard -> muted
+}
+
+@Composable
+private fun SignalPill(label: String, tone: SignalTone) {
+    val accent = tone.dotColor()
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = if (tone == SignalTone.Standard) phoneRaised else accent.copy(alpha = 0.14f),
+        border = BorderStroke(1.dp, if (tone == SignalTone.Standard) muted.copy(alpha = 0.35f) else accent.copy(alpha = 0.6f))
+    ) {
+        Text(
+            label,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            color = if (tone == SignalTone.Standard) muted else accent,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = FontFamily.Monospace,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun SignalStageNode(
+    title: String,
+    tone: SignalTone,
+    badge: String?,
+    last: Boolean,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val dot = tone.dotColor()
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.width(20.dp).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(Modifier.padding(top = 4.dp).size(16.dp), contentAlignment = Alignment.Center) {
+                if (tone != SignalTone.Standard) {
+                    Box(Modifier.size(16.dp).clip(CircleShape).background(dot.copy(alpha = 0.22f)))
+                }
+                Box(Modifier.size(9.dp).clip(CircleShape).background(dot))
+            }
+            if (!last) {
+                Box(Modifier.padding(top = 4.dp, bottom = 2.dp).width(1.5.dp).weight(1f).background(muted.copy(alpha = 0.32f)))
+            }
+        }
+        Column(Modifier.weight(1f).padding(bottom = if (last) 2.dp else 14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(title, Modifier.weight(1f), color = lettering, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                if (badge != null) SignalPill(badge, tone)
+            }
+            content()
+        }
+    }
+}
+
 /** Pull file metadata only when requested. Never attach the current decoder to another song. */
 @Composable
 internal fun SignalPath(session: DroppedNeedle.Session, player: LibraryPlayer, track: Track, current: Boolean, phoneMenu: Boolean = false) {
     var expanded by remember(track.id) { mutableStateOf(false) }
-    val title = if (current) "Signal path" else "Audio quality"
-    MenuAction(!phoneMenu, R.drawable.oh_audio_lines, if (expanded) "Hide " + title.lowercase() else title, expanded) { expanded = !expanded }
+    val label = if (current) {
+        if (expanded) InterfaceLabel.SignalHide else InterfaceLabel.SignalPath
+    } else if (expanded) InterfaceLabel.SignalHideQuality else InterfaceLabel.SignalQuality
+    MenuAction(!phoneMenu, R.drawable.oh_audio_lines, LocalLanguage.current.active[label], expanded) { expanded = !expanded }
     if (expanded) SignalDetails(session, player, track, current)
 }
 
@@ -45,9 +139,9 @@ internal fun QualityBadge(session: DroppedNeedle.Session, player: LibraryPlayer,
         var focused by remember { mutableStateOf(false) }
         val stream = currentStream(player, track, active && !open)
         Box(Modifier.fillMaxSize().onFocusChanged { focused = it.isFocused }
-            .clickable(onClickLabel = "Signal path", role = Role.Button, onClick = show),
+            .clickable(onClickLabel = LocalLanguage.current.active[InterfaceLabel.SignalPath], role = Role.Button, onClick = show),
             contentAlignment = Alignment.Center) {
-            Text(stream?.format?.ifBlank { null } ?: "Audio quality", color = if (focused) lime else muted,
+            Text(stream?.format?.ifBlank { null } ?: LocalLanguage.current.active[InterfaceLabel.SignalQuality], color = if (focused) lime else muted,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -60,9 +154,19 @@ internal fun SignalShortcut(session: DroppedNeedle.Session, player: LibraryPlaye
     var open by remember(occurrence) { mutableStateOf(false) }
     button(open) { open = true }
     if (!open) return
-    ReportDialog("Signal path", { open = false }, television) {
-        Text(track.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        SignalDetails(session, player, track, current = true)
+    ReportDialog(LocalLanguage.current.active[InterfaceLabel.SignalPath], { open = false }, television) {
+        Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Cover(session, track, Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)), player.downloads)
+            Column(Modifier.weight(1f)) {
+                Text(track.title, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                val subtitle = listOf(track.artist, track.album).filter { it.isNotBlank() }.joinToString(" · ")
+                if (subtitle.isNotEmpty()) Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = muted, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        SignalDetails(session, player, track, current = true, dismiss = { open = false }, television = television)
     }
 }
 
@@ -84,7 +188,7 @@ private fun ReportDialog(title: String, close: () -> Unit, television: Boolean, 
                 }
                 if (it.type == KeyEventType.KeyDown) scroll.dispatchRawDelta(direction * scroll.viewportSize * .7f)
                 true
-            }) { Key("Close", click = close) }
+            }) { Key(LocalLanguage.current.active[InterfaceLabel.Close], click = close) }
             LaunchedEffect(Unit) { withFrameNanos { }; focus.requestFocus() }
         })
 }
@@ -105,56 +209,164 @@ private fun currentStream(player: LibraryPlayer, track: Track, active: Boolean):
 
 @Composable
 private fun DeliveryDetails(stream: StreamInfo) {
+    val language = LocalLanguage.current.active
     stream.delivery?.let { delivery ->
-        Text("Stream profile · " + delivery.profile, color = muted)
-        Text("Requested quality · " + delivery.requested, color = muted)
-        delivery.response?.let { Text("DN response · " + it, color = muted) }
+        Text(language[InterfaceLabel.SignalProfile] + " · " + language.signalValue(delivery.profile), color = muted)
+        Text(language[InterfaceLabel.SignalRequested] + " · " + language.signalValue(delivery.requested), color = muted)
+        delivery.response?.let { Text(language[InterfaceLabel.SignalResponse] + " · " + language.signalValue(it), color = muted) }
     }
 }
 
 @Composable
-private fun SignalDetails(session: DroppedNeedle.Session, player: LibraryPlayer, track: Track, current: Boolean) {
+private fun SignalDetails(session: DroppedNeedle.Session, player: LibraryPlayer, track: Track, current: Boolean,
+                          dismiss: (() -> Unit)? = null, television: Boolean = LocalTelevision.current) {
     val offline by player.preferences.offlineOnly.collectAsState()
-    var source by remember(session, track, offline) { mutableStateOf("Checking library…") }
-    LaunchedEffect(session, track, offline) {
+    val language = LocalLanguage.current.active
+    val openSetting = LocalOpenSetting.current
+    var source by remember(session, track, offline, language) { mutableStateOf(language[InterfaceLabel.SignalChecking]) }
+    LaunchedEffect(session, track, offline, language) {
         val remote = try { session.libraryAudio(track) }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { null }
         // The decoder may be playing a transcode. Only library tags describe the original file.
         source = remote ?: run {
             val saved = player.downloads?.downloaded(listOf(track.id))?.firstOrNull()
-            TrackReport(track, saved).codec?.let { "$it · Local metadata" } ?: "Unavailable"
+            TrackReport(track, saved).audio.takeIf { it.isNotEmpty() }?.let { it + " · " + language[InterfaceLabel.SignalMetadata] } ?: language[InterfaceLabel.AppUnavailable]
         }
     }
-    Heading("Library file")
-    Text(source, color = muted)
-    if (!current) return
+    val sourceLossless = isLosslessText(source)
+    val sourceHiRes = isHiResText(source)
+    val sourceTone = if (sourceLossless) SignalTone.Lossless else SignalTone.Standard
+    val sourceBadge = when {
+        sourceHiRes -> "HI-RES"
+        sourceLossless -> "LOSSLESS"
+        else -> null
+    }
+    if (!current) {
+        SignalStageNode(language[InterfaceLabel.SignalFile], sourceTone, sourceBadge, last = true) {
+            Text(source, color = muted, style = MaterialTheme.typography.bodySmall)
+        }
+        return
+    }
     val speaker = player.speakers?.state?.collectAsState()?.value?.destination
     if (speaker != null) {
-        Heading("Network speaker")
-        Text(speaker)
-        currentStream(player, track, true)?.let { stream ->
-            Text(stream.source, color = muted)
-            DeliveryDetails(stream)
-            Text("Sent to receiver · " + stream.format, color = muted)
+        val limit by player.preferences.smartFade.collectAsState()
+        val stream = currentStream(player, track, true)
+        SignalStageNode(language[InterfaceLabel.SignalFile], sourceTone, sourceBadge, last = false) {
+            Text(source, color = muted, style = MaterialTheme.typography.bodySmall)
         }
-        Text("The receiver decodes the audio. Its output format is unavailable.", color = muted)
+        if (limit > 0) {
+            SignalStageNode(language[InterfaceLabel.SmartFades], SignalTone.Standard, null, last = false) {
+                Text(language[InterfaceLabel.FadeExternal], color = muted, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        SignalStageNode(language[InterfaceLabel.SignalSpeaker], SignalTone.Standard, "CAST", last = true) {
+            Text(speaker, color = lettering, style = MaterialTheme.typography.bodyMedium)
+            stream?.let {
+                Text(language.signalValue(it.source), color = muted, style = MaterialTheme.typography.bodySmall)
+                DeliveryDetails(it)
+                Text(language[InterfaceLabel.SignalReceiver] + " · " + it.format, color = muted, style = MaterialTheme.typography.bodySmall)
+            }
+            Text(language[InterfaceLabel.SignalDecoding], color = muted, style = MaterialTheme.typography.bodySmall)
+        }
         return
     }
     val eq by player.preferences.equalizer.collectAsState()
     val stream = currentStream(player, track, true)
-    Heading(stream?.source ?: "Playback")
-    Text(stream?.format?.takeIf { it.isNotBlank() } ?: "Format unavailable", color = muted)
-    if (stream != null) DeliveryDetails(stream)
     val speed by player.preferences.speed.collectAsState()
     val settings = eq.effective
-    Heading("Audio processing")
-    Text("Playback speed · " + speedLabel(speed), color = muted)
-    Text("Equalizer · " + if (settings.enabled) "On" else "Off", color = muted)
-    Text("ReplayGain setting · " + settings.gain.name, color = muted)
-    Heading(eq.output?.let { "Last detected · " + it.name } ?: "Audio output")
-    Text(eq.output?.format?.takeIf { it.isNotBlank() } ?: "Output format unavailable", color = muted)
-    Text("Android or your receiver may convert this signal again.", color = muted)
+    val phase by player.smartFadeStatus.collectAsState()
+
+    val converted = stream?.delivery?.response?.contains("conversion", ignoreCase = true) == true
+    val streamLossless = !converted && (isLosslessText(stream?.format) || (sourceLossless && stream?.format.isNullOrBlank()))
+    val deliveryTone = if (streamLossless) SignalTone.Lossless else SignalTone.Standard
+    val deliveryBadge = when {
+        converted -> "CONVERTED"
+        stream?.source?.contains("download", ignoreCase = true) == true || stream?.source?.contains("cache", ignoreCase = true) == true -> "LOCAL"
+        streamLossless -> "DIRECT"
+        else -> null
+    }
+    val dspActive = settings.enabled || settings.gain != ReplayGain.Off || kotlin.math.abs(speed - 1f) > 0.01f
+    val processingTone = if (dspActive) SignalTone.Enhanced else SignalTone.Lossless
+    val processingBadge = if (dspActive) "ENHANCED" else "BYPASSED"
+    val overallTone = when {
+        !streamLossless -> SignalTone.Standard
+        dspActive -> SignalTone.Enhanced
+        else -> SignalTone.Lossless
+    }
+    val overallLabel = when {
+        overallTone == SignalTone.Lossless && sourceHiRes -> "Hi-Res Lossless"
+        overallTone == SignalTone.Lossless -> "Lossless"
+        overallTone == SignalTone.Enhanced -> "Enhanced"
+        converted -> "Converted"
+        else -> "Standard"
+    }
+
+    // Overall path quality pill banner
+    val summaryDetail = when {
+        overallTone == SignalTone.Lossless -> "Direct lossless"
+        overallTone == SignalTone.Enhanced -> "DSP active"
+        converted -> "Server stream"
+        else -> "Direct stream"
+    }
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = phoneRaised,
+        border = BorderStroke(1.dp, overallTone.dotColor().copy(alpha = 0.35f))
+    ) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(overallTone.dotColor()))
+            Text(overallLabel, color = if (overallTone == SignalTone.Standard) lettering else overallTone.dotColor(),
+                style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.weight(1f))
+            Text(summaryDetail, color = muted,
+                style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+
+    // Direction A: Connected vertical signal chain
+    SignalStageNode(language[InterfaceLabel.SignalFile], sourceTone, sourceBadge, last = false) {
+        Text(source, color = muted, style = MaterialTheme.typography.bodySmall)
+    }
+    SignalStageNode(stream?.source?.let(language::signalValue) ?: language[InterfaceLabel.SignalPlayback], deliveryTone, deliveryBadge, last = false) {
+        Text(stream?.format?.takeIf { it.isNotBlank() } ?: language[InterfaceLabel.SignalFormat], color = muted, style = MaterialTheme.typography.bodySmall)
+        if (stream != null) DeliveryDetails(stream)
+    }
+    SignalStageNode(language[InterfaceLabel.SignalProcessing], processingTone, processingBadge, last = false) {
+        Text(language[InterfaceLabel.Speed] + " · " + speedLabel(speed), color = muted, style = MaterialTheme.typography.bodySmall)
+        Text(language[InterfaceLabel.SignalEqualizer] + " · " + if (settings.enabled) language[InterfaceLabel.SignalEnabled] else language[InterfaceLabel.SignalDisabled], color = muted, style = MaterialTheme.typography.bodySmall)
+        Text(language[InterfaceLabel.SignalGain] + " · " + language.signalValue(settings.gain.name), color = muted, style = MaterialTheme.typography.bodySmall)
+    }
+    phase?.let { reason ->
+        SignalStageNode(language[InterfaceLabel.SmartFades], SignalTone.Lossless, null, last = false) {
+            Text(language[reason], color = muted, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+    val outputTone = if (streamLossless) SignalTone.Lossless else SignalTone.Standard
+    SignalStageNode(eq.output?.let { language[InterfaceLabel.SignalDetected] + " · " + it.name } ?: language[InterfaceLabel.SignalOutput], outputTone, null, last = true) {
+        Text(eq.output?.format?.takeIf { it.isNotBlank() } ?: language[InterfaceLabel.SignalOutputFormat], color = muted, style = MaterialTheme.typography.bodySmall)
+        Text(language[InterfaceLabel.SignalAndroid], color = muted, style = MaterialTheme.typography.bodySmall)
+    }
+
+    // Direction C: Quick-jump audio tools strip on phones
+    if (!television && openSetting != null) {
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            @Composable
+            fun jump(label: String, topic: SettingsTopic) {
+                SecondaryButton(
+                    onClick = { dismiss?.invoke(); openSetting(topic) },
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
+                ) { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp) }
+            }
+            jump(language[InterfaceLabel.Equalizer], SettingsTopic.Equalizer)
+            jump(language[InterfaceLabel.Quality], SettingsTopic.Quality)
+            jump(language[InterfaceLabel.Fades], SettingsTopic.Fades)
+        }
+    }
 }
 
 // Keep the selected file stable if playback advances while the listener reads.
@@ -162,17 +374,19 @@ private fun SignalDetails(session: DroppedNeedle.Session, player: LibraryPlayer,
 internal fun trackDetailsAction(session: DroppedNeedle.Session, player: LibraryPlayer, song: Track, television: Boolean): () -> Unit {
     var selected by remember(session) { mutableStateOf<Track?>(null) }
     selected?.let { track ->
-        ReportDialog("Track details", { selected = null }, television) { TrackFacts(session, player, track, television) }
+        ReportDialog(LocalLanguage.current.active[InterfaceLabel.SignalTrackDetails], { selected = null }, television) { TrackFacts(session, player, track, television) }
     }
     return { selected = song }
 }
 
 @Composable
-private fun Fact(label: String, value: String?) {
+private fun Fact(label: String, value: String?, icon: Int? = null) {
     if (value == null) return
-    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(label, Modifier.weight(0.43f), color = muted)
-        Text(value, Modifier.weight(0.57f))
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp).semantics(mergeDescendants = true) {},
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (icon != null) Icon(painterResource(icon), null, Modifier.size(18.dp), tint = muted)
+        Text(label, Modifier.weight(0.46f), color = muted)
+        Text(value, Modifier.weight(0.54f), textAlign = TextAlign.End)
     }
 }
 
@@ -207,51 +421,66 @@ private fun TrackFacts(session: DroppedNeedle.Session, player: LibraryPlayer, tr
     val occurrence by player.occurrence.collectAsState()
     val current = remember(player, occurrence, track.id) { player.current?.id == track.id }
     val stream = if (current) currentStream(player, track, true) else null
-    Text(track.title, style = androidx.compose.material3.MaterialTheme.typography.titleLarge)
-    if (loaded == null) Text(when {
-        checking -> "Checking library…"
-        session.offlineOnly -> "Offline · Showing details on this device"
-        else -> "Library details unavailable · Showing details on this device"
-    }, color = muted)
-    Fact("Artist", info.artist)
-    Fact("Album", info.album)
-    Fact("Album artist", info.albumArtist)
-    Fact("Genre", info.genre)
+    val language = LocalLanguage.current.active
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Cover(session, track, Modifier.size(if (television) 64.dp else 52.dp), player.downloads)
+        Text(track.title, Modifier.weight(1f), style = androidx.compose.material3.MaterialTheme.typography.titleLarge)
+    }
+    if (loaded == null) Text(language[when {
+        session.offlineOnly -> InterfaceLabel.SongLocal
+        checking -> InterfaceLabel.SignalChecking
+        else -> InterfaceLabel.SongLocalFallback
+    }], color = muted)
     val plays by produceState<Long?>(null, session, track.id, offline) {
         value = try { session.serverPlays(track) }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { null }
     }
-    Fact("Server plays", plays?.toString())
-    Fact("Year", info.year?.toString())
-    Fact("Disc", info.disc?.toString())
-    Fact("Track", info.number?.toString())
-    Fact("Added to library", info.added?.let {
-        java.text.DateFormat.getDateInstance().format(java.util.Date((it * 1000).toLong()))
-    })
     Spacer(Modifier.height(12.dp))
-    Heading("Library file")
-    Fact("Media provider", "DroppedNeedle")
-    val duration = info.duration?.let { (it * 1000).toLong() } ?: player.duration.takeIf { current && it > 0 }
-    Fact("Duration", duration?.let { TimelineOptions(showElapsed = false).stamp(0, it) })
-    Fact("Codec or container", info.codec)
-    Fact("Bitrate", info.bitrate?.let { "$it kbps" })
-    Fact("Sample rate", info.sampleRate?.let { "$it Hz" })
-    Fact("Bit depth", info.depth?.let { "$it-bit" })
-    Fact("Channels", info.channels?.toString())
-    Fact("File size", info.bytes?.let { android.text.format.Formatter.formatFileSize(context, it) })
+    Heading(language[InterfaceLabel.SignalFile])
+    Fact(language[InterfaceLabel.SongProvider], "DroppedNeedle", R.drawable.oh_library_big)
     if (storage?.ready == true) {
-        Fact("Offline copy", saved?.playbackSource ?: "Not saved")
-        Fact("Size on device", saved?.let { android.text.format.Formatter.formatFileSize(context, it.bytes) })
+        Fact(language[InterfaceLabel.SongOffline], saved?.playbackSource?.let(language::signalValue)
+            ?: language[InterfaceLabel.SongNotSaved], R.drawable.oh_download)
+    }
+    Fact(language[InterfaceLabel.SongFileSize], info.bytes?.let { android.text.format.Formatter.formatFileSize(context, it) }, R.drawable.oh_hard_drive)
+    Fact(language[InterfaceLabel.SongDeviceSize], saved?.takeIf { storage?.ready == true }?.let {
+        android.text.format.Formatter.formatFileSize(context, it.bytes)
+    }, R.drawable.oh_smartphone)
+    val duration = info.duration?.let { (it * 1000).toLong() } ?: player.duration.takeIf { current && it > 0 }
+    if (duration != null || info.audio.isNotEmpty()) {
+        Spacer(Modifier.height(12.dp))
+        Heading(language[InterfaceLabel.SongFormat])
+        Fact(language[InterfaceLabel.SongLength], duration?.let { TimelineOptions(showElapsed = false).stamp(0, it) }, R.drawable.oh_timer)
+        Fact(language[InterfaceLabel.SongCodec], info.codec, R.drawable.oh_disc_3)
+        Fact(language[InterfaceLabel.AudioBitrate], info.bitrate?.let { "$it kbps" }, R.drawable.oh_gauge)
+        Fact(language[InterfaceLabel.SongRate], info.sampleRate?.let { "$it Hz" }, R.drawable.oh_audio_lines)
+        Fact(language[InterfaceLabel.SongDepth], info.depth?.let { "$it-bit" }, R.drawable.oh_sliders_horizontal)
+        Fact(language[InterfaceLabel.SongChannels], info.channels?.toString(), R.drawable.oh_headphones)
+    }
+    if (info.hasCredits || plays != null) {
+        Spacer(Modifier.height(12.dp))
+        Heading(language[InterfaceLabel.SongMetadata])
+        Fact(language[InterfaceLabel.MiniArtist], info.artist, R.drawable.oh_user_round)
+        Fact(language[InterfaceLabel.MiniAlbum], info.album, R.drawable.oh_disc_3)
+        Fact(language[InterfaceLabel.SongAlbumArtist], info.albumArtist, R.drawable.oh_users_round)
+        Fact(language[InterfaceLabel.PinGenre], info.genre, R.drawable.oh_tags)
+        Fact(language[InterfaceLabel.SortPlays], plays?.toString(), R.drawable.oh_chart_no_axes_combined)
+        Fact(language[InterfaceLabel.SongYear], info.year?.toString(), R.drawable.oh_calendar_days)
+        Fact(language[InterfaceLabel.SongDisc], info.disc?.toString(), R.drawable.oh_disc_3)
+        Fact(language[InterfaceLabel.PinTrack], info.number?.toString(), R.drawable.oh_list_music)
+        Fact(language[InterfaceLabel.SongAdded], info.added?.let {
+            java.text.DateFormat.getDateInstance().format(java.util.Date((it * 1000).toLong()))
+        }, R.drawable.oh_calendar_plus)
     }
     if (stream != null) {
         Spacer(Modifier.height(12.dp))
-        Heading("Current playback")
+        Heading(LocalLanguage.current.active[InterfaceLabel.SignalCurrent])
         SignalShortcut(session, player, track, television) { _, show ->
-            Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Open signal path", onClick = show)
+            Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = LocalLanguage.current.active[InterfaceLabel.SignalOpen], onClick = show)
                 .padding(vertical = 8.dp)) {
-                Fact(stream.source, stream.format.ifBlank { "Format unavailable" })
-                Text("Signal path", color = lime)
+                Fact(language.signalValue(stream.source), stream.format.ifBlank { LocalLanguage.current.active[InterfaceLabel.SignalFormat] })
+                Text(LocalLanguage.current.active[InterfaceLabel.SignalPath], color = lime)
             }
         }
     }

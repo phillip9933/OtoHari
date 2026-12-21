@@ -3,10 +3,15 @@ package app.otohari.core
 import kotlin.math.pow
 import org.json.JSONObject
 
+enum class StatusTone(val key: String) { Info("info"), Success("success"), Warning("warning"), Error("error") }
+data class StatusColors(val background: Int, val foreground: Int)
+
 /** sRGB values without alpha, in the same order as the device theme key. */
 data class Palette(val canvas: Int, val surface: Int, val text: Int, val muted: Int, val accent: Int,
                    val raised: Int = surface, val onAccent: Int = canvas, val line: Int = muted,
-                   val action: Int = accent, val onAction: Int = onAccent) {
+                   val action: Int = accent, val onAction: Int = onAccent,
+                   val heading: Int = accent, val edge: Int = line, val focus: Int? = null,
+                   val actionEdge: Int? = null, val statuses: Map<StatusTone, StatusColors> = emptyMap()) {
     internal val values get() = listOf(canvas, surface, text, muted, accent)
     val dark get() = light(canvas) < light(text)
     internal val readable get() = listOf(canvas, surface).all { bg ->
@@ -67,7 +72,6 @@ data class DeviceTheme private constructor(val preset: ThemePreset?, val profile
     companion object {
         internal fun custom(value: ThemeDraft) = DeviceTheme(null, null, value)
         private val roles = listOf("--color-base-100", "--color-base-200", "--color-base-content", "--dn-muted", "--color-primary")
-        private val literal = Regex("#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})")
         private fun withoutComments(css: String): String? {
             val clean = StringBuilder()
             var pos = 0
@@ -94,6 +98,19 @@ data class DeviceTheme private constructor(val preset: ThemePreset?, val profile
         }
 
         // A one-time local copy. Only flat, top-level selectors and literal colors are supported.
+        private fun allowsProfileColors(row: JSONObject): Boolean =
+            !row.has("site") || row.optJSONObject("site")?.opt("allow_user_css") == true
+
+        // Only an explicit reset can clear the last usable palette. A missing field,
+        // unsupported theme or broken response must leave the offline copy alone.
+        internal fun followed(row: JSONObject, dark: Boolean): DeviceTheme? {
+            importProfile(row, dark)?.let { return it }
+            if (row.opt("theme") === JSONObject.NULL && (row.opt("stored") == false ||
+                row.optJSONObject("site")?.opt("allow_user_css") == false ||
+                row.optJSONObject("custom_css")?.opt("enabled") == false)) return null
+            throw IllegalArgumentException("Unsupported account theme")
+        }
+
         internal fun importProfile(row: JSONObject, dark: Boolean): DeviceTheme? {
             val preset = when (row.opt("theme")) {
                 "dark" -> ThemePreset.Dark
@@ -102,6 +119,8 @@ data class DeviceTheme private constructor(val preset: ThemePreset?, val profile
                 "system" -> ThemePreset.System
                 else -> null
             }
+            // DN keeps the listener's sheet in the response even when the site disables it.
+            if (!allowsProfileColors(row)) return preset?.let { DeviceTheme(it) }
             val custom = row.optJSONObject("custom_css")
             val css = if (custom?.opt("enabled") == true) custom.opt("text") as? String ?: return null else ""
             if (css.length > 65536) return null
@@ -139,9 +158,8 @@ data class DeviceTheme private constructor(val preset: ThemePreset?, val profile
                     for (part in clean.substring(block, index).split(';')) {
                         val slot = roles.indexOf(part.substringBefore(':').trim())
                         if (slot < 0 || ranks[slot] > rank) continue
-                        val value = literal.matchEntire(part.substringAfter(':').trim())?.groupValues?.get(1) ?: continue
-                        val hex = if (value.length == 3) value.map { "$it$it" }.joinToString("") else value
-                        values[slot] = hex.toInt(16)
+                        val value = ProfileColor.parse(part.substringAfter(':').trim()) ?: continue
+                        values[slot] = value
                         ranks[slot] = rank
                     }
                 }
@@ -152,3 +170,4 @@ data class DeviceTheme private constructor(val preset: ThemePreset?, val profile
 }
 
 suspend fun DroppedNeedle.Session.profileTheme(dark: Boolean) = DeviceTheme.importProfile(read("me/appearance"), dark)
+suspend fun DroppedNeedle.Session.followedTheme(dark: Boolean) = DeviceTheme.followed(read("me/appearance"), dark)

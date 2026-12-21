@@ -69,7 +69,7 @@ internal val phoneRaised @Composable get() = MaterialTheme.colorScheme.run {
 
 @Composable
 internal fun PageTitle(television: Boolean, title: String) {
-    if (television) Heading(title) else Text(title, color = lime, fontWeight = FontWeight.Bold,
+    if (television) Heading(title) else Text(title, color = headingInk, fontWeight = FontWeight.Bold,
         style = MaterialTheme.typography.headlineLarge, letterSpacing = (-1.1).sp)
 }
 
@@ -130,12 +130,12 @@ internal val DiscoverBlock.glyph get() = when (this) {
 }
 
 @Composable
-internal fun LibrarySection(television: Boolean, block: LibraryBlock, click: () -> Unit) {
+internal fun LibrarySection(television: Boolean, block: LibraryBlock, title: String, click: () -> Unit) {
     if (television) {
-        Key(block.title + "  ›", click = click)
+        Key(title + "  ›", click = click)
         return
     }
-    DirectoryLink(block.title, block.icon, click = click)
+    DirectoryLink(title, block.icon, click = click)
 }
 
 internal val LibraryBlock.icon get() = when (this) {
@@ -150,19 +150,20 @@ internal val LibraryBlock.icon get() = when (this) {
 }
 
 @Composable
-internal fun PhoneSection(label: String, expanded: Boolean = false, click: () -> Unit) {
+internal fun PhoneSection(label: String, expanded: Boolean? = null, click: () -> Unit) {
     Surface(onClick = click, color = androidx.compose.ui.graphics.Color.Transparent) {
         Row(Modifier.fillMaxWidth().heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(label, Modifier.weight(1f), color = lettering, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            Icon(painterResource(R.drawable.oh_chevron_right), if (expanded) "Show less" else "Show all",
-                Modifier.size(18.dp).then(if (expanded) Modifier.rotate(-90f) else Modifier), tint = muted)
+            Icon(painterResource(R.drawable.oh_chevron_right), LocalLanguage.current.active[if (expanded == true) InterfaceLabel.HomeShowLess else InterfaceLabel.HomeShowAll],
+                Modifier.size(18.dp).rotate(when (expanded) { true -> -90f; false -> 90f; null -> 0f }), tint = muted)
         }
     }
 }
 
 @Composable
 internal fun DirectoryLink(label: String, @DrawableRes icon: Int, category: Boolean = false,
-                           subtitle: String? = null, click: () -> Unit) {
+                           subtitle: String? = null, value: String? = null, highlightValue: Boolean = false,
+                           click: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Surface(onClick = click, color = androidx.compose.ui.graphics.Color.Transparent) {
         Column {
@@ -179,6 +180,13 @@ internal fun DirectoryLink(label: String, @DrawableRes icon: Int, category: Bool
                     Text(label, style = MaterialTheme.typography.titleMedium,
                         fontSize = if (category) 17.sp else 16.sp, fontWeight = FontWeight.SemiBold, color = lettering)
                     if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = muted)
+                }
+                if (!value.isNullOrBlank()) {
+                    Text(value, style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (highlightValue) lime else muted,
+                        maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 132.dp))
                 }
                 Icon(painterResource(R.drawable.oh_chevron_right), null, Modifier.size(if (category) 18.dp else 16.dp), tint = muted)
             }

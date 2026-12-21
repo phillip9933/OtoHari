@@ -23,7 +23,18 @@ data class Track @JvmOverloads constructor(val id: String, val title: String, va
                  val trackNumber: Int? = null, val discNumber: Int? = null,
                  val artistId: String? = null, val dateAdded: Double? = null,
                  val albumArtistId: String? = null, val albumArtistName: String? = null,
-                 val year: Int? = null, val format: String? = null, internal val playlistArt: String? = null) {
+                 val year: Int? = null, val format: String? = null, internal val playlistArt: String? = null,
+                 val sourceAudio: SourceAudio? = null) {
+    // Keep prefetch hits across small timing differences from codec padding.
+    // A changed source or a materially different decoder timeline needs new peaks.
+    fun waveformKey(durationMs: Long): String {
+        val expected = durationSeconds?.takeIf { it > 0 && it <= 604800 }?.let { (it * 1000).toLong() }
+        val measured = expected?.takeIf { durationMs in (it - 250)..(it + 250) } ?: durationMs
+        val audio = sourceAudio
+        return listOf("wave3", id, expected ?: measured, measured, format.orEmpty(), audio?.bytes ?: 0L,
+            audio?.sampleRate ?: 0, audio?.depth ?: 0, audio?.channels ?: 0).joinToString("/")
+    }
+
     // Slashes cannot occur in a library ID. Missing albums must not share a bitmap.
     val artworkId: String get() = when {
         playlistArt != null && playlistArt != "album:$albumId" -> "/art/$playlistArt"
@@ -32,7 +43,9 @@ data class Track @JvmOverloads constructor(val id: String, val title: String, va
     }
 }
 data class TrackPage(val tracks: List<Track>, val next: String?, val dailyMix: Pin? = null, val mix: DailyMix? = null,
-                     val serverPlays: Map<String, Long> = emptyMap(), val playlistOrder: List<PlaylistSlot>? = null) {
+                     val serverPlays: Map<String, Long> = emptyMap(), val playlistOrder: List<PlaylistSlot>? = null,
+                     val extent: QueueExtent? = null) {
+    internal var approvalAlbums: List<Pick> = emptyList()
     internal var playStats: JSONObject? = null
     // The complete server order (including unplayable rows) belongs to this exact page.
     var playlistDocument: PlaylistDocument? = null
@@ -385,6 +398,8 @@ class DroppedNeedle private constructor(
     }
 
     inner class Session internal constructor(private val token: String, private val device: String) {
+        @Volatile var libraryAccess: LibraryAccess? = null
+            private set
         // Older servers ignore unknown query fields on downloads/clear. Never probe support with a write.
         internal suspend fun supportsAlbumDismissal(): Boolean {
             val call = (proxy?.schema()?.newBuilder() ?: Request.Builder().url(base.newBuilder().addPathSegment("openapi.json").build()))
@@ -516,6 +531,7 @@ class DroppedNeedle private constructor(
 
         fun webPage(pin: Pin): String? = when (pin.kind) {
             Kind.Album -> webDetail("library/albums", pin.id)
+            Kind.CatalogAlbum -> webAlbum(pin.id)
             Kind.Artist -> webDetail("library/artists", pin.id)
             Kind.Playlist -> webDetail("playlists", pin.id)
             else -> null
@@ -560,6 +576,13 @@ class DroppedNeedle private constructor(
             get() = base.newBuilder().addPathSegment("profile").fragment("account").build().toString()
         val servicesPage: String
             get() = base.newBuilder().addPathSegment("profile").fragment("connected-services").build().toString()
+        val scrobbleServersPage: String?
+            get() = if (offlineOnly) null else base.newBuilder().addPathSegment("profile").fragment("my-scrobble-servers").build().toString()
+
+        fun downloadSourcesPage(page: TransferPage): String? =
+            if (libraryOnly || offlineOnly || !page.viewer.admin || page.sourceNotice == null) null
+            else base.newBuilder().addPathSegment("settings").addQueryParameter("tab", "sources").build().toString()
+
         val historyUploadPage: String
             get() = base.newBuilder().addPathSegment("profile").fragment("scrobbling").build().toString()
 
@@ -630,8 +653,10 @@ class DroppedNeedle private constructor(
             // Relax one constraint at a time, but never guess by name or accept duplicates.
             val queries = if (recoverMetadata && params.size == 3)
                 listOf(params, params - "q", params - "album_id") else listOf(params)
+            // Shared playlist tracks can be playable outside the personal library.
+            val scope = if (libraryAccess != null) mapOf("view" to AlbumView.Server.wire) else emptyMap()
             for (query in queries) {
-                val rows = read("library/tracks", params = query).getJSONArray("items")
+                val rows = read("library/tracks", params = query + scope).getJSONArray("items")
                 require(rows.length() <= 40)
                 val matches = rows.objects().filter { it.opt("id") == track.id }
                 if (matches.isNotEmpty()) return matches.singleOrNull()
@@ -666,8 +691,9 @@ class DroppedNeedle private constructor(
             return result.opt("accepted") == true && result.opt("scrobbled") == true
         }
 
-        internal suspend fun sectionRegistry(): JSONObject? {
-            val call = authenticated(endpoint("me/section-prefs").build()).newBuilder()
+        internal suspend fun sectionRegistry(homeLayout: Boolean = false): JSONObject? {
+            val path = if (homeLayout) "me/layouts/home" else "me/section-prefs"
+            val call = authenticated(endpoint(path).build()).newBuilder()
                 .tag(SectionRegistryRequest::class.java, SectionRegistryRequest).build()
             return request(call, 524288).takeIf { it.status == 200 }?.json()
         }
@@ -689,7 +715,7 @@ class DroppedNeedle private constructor(
             if (id != null) url.addPathSegment(identifier(id))
             val response = request(authenticated(url.build()), 8_388_608)
             if (response.status != 200) throw IOException()
-            return response.json()
+            return response.json().also { if (path == "me") libraryAccess = LibraryAccess.from(it) }
         }
 
         suspend fun exportPlaylist(pin: Pin, format: PlaylistFormat, prefix: String): PlaylistFile {
@@ -882,12 +908,21 @@ class DroppedNeedle private constructor(
 
         suspend fun tracks(favorites: Boolean, cursor: String? = null, source: Pin? = null, recent: Boolean = false, term: String = "", shuffle: Boolean = false, filter: TrackFilter = TrackFilter(),
                            contributor: String? = null, limit: Int = 40, includePlayStats: Boolean = false, account: AccountRules? = null,
-                           serverOrder: ServerOrder? = null): TrackPage {
+                           serverOrder: ServerOrder? = null, view: AlbumView = AlbumView.Mine): TrackPage {
             require(limit in 1..100)
+            // An unmapped source would fetch the entire library.
+            require(source?.catalogOnly != true)
             val query = endpoint("library/tracks").addQueryParameter("limit", limit.toString())
+            if (view != AlbumView.Mine) {
+                require(source == null && !favorites && !recent && libraryAccess?.views()?.contains(view) == true)
+                query.addQueryParameter("view", view.wire)
+            }
             if (includePlayStats) query.addQueryParameter("include_play_stats", "true")
             when (source?.kind) {
-                Kind.Album -> query.addQueryParameter("album_id", source.id)
+                Kind.Album -> {
+                    query.addQueryParameter("album_id", source.id)
+                    if (libraryAccess?.restricted == false) query.addQueryParameter("view", "server")
+                }
                 Kind.Artist -> query.addQueryParameter("artist_id", source.id)
                 Kind.Genre -> query.addQueryParameter("genre", source.id)
                 else -> Unit
@@ -922,10 +957,25 @@ class DroppedNeedle private constructor(
             require(items.length() <= limit)
             val next = if (page.isNull("next")) null else page.getString("next")
             require(next == null || (next.length in 1..8192 && next != cursor))
-            val tracks = List(items.length()) { i -> items.getJSONObject(i).libraryTrack() }
+            val access = libraryAccess
+            if (view != AlbumView.Mine) require(access?.views()?.contains(view) == true)
+            val approvals = linkedMapOf<String, Pick>()
+            val tracks = items.objects().mapNotNull { row ->
+                val song = row.libraryTrack()
+                if (view == AlbumView.Mine || access?.direct(row.place()) == true) song
+                else {
+                    approvals[song.albumId] = Pick(Pin(Kind.Album, song.albumId, song.album,
+                        row.libraryDetail(song.artist)), "Albums")
+                    null
+                }
+            }
             val counts = serverOrder?.let { page.getJSONObject("server_plays") }
             val totals = if (counts == null) emptyMap() else tracks.associate { it.id to counts.serverTotal(it.id) }
-            return TrackPage(tracks, next, serverPlays = totals).also {
+            // A non-personal view can contain approval-only rows. They are not songs in the queue.
+            val extent = if (next != null && view == AlbumView.Mine)
+                QueueExtent.fromPage(items.length(), page.opt("total")) else null
+            return TrackPage(tracks, next, serverPlays = totals, extent = extent).also {
+                it.approvalAlbums = approvals.values.toList()
                 if (includePlayStats) it.playStats = page.optJSONObject("play_stats")
             }
         }
@@ -1003,12 +1053,12 @@ class DroppedNeedle private constructor(
             return reply.bytes.takeIf { reply.status == 200 }
         }
 
-        suspend fun cover(track: Track, cache: Boolean = true): ByteArray? {
+        suspend fun cover(track: Track, cache: Boolean = true, cacheOnly: Boolean = false): ByteArray? {
             val preferred = CollectionArt.songPath(track.playlistArt)
             val album = track.albumId.takeIf { it.isNotBlank() }?.let { "covers/album/" + identifier(it) }
             val paths = listOfNotNull(preferred, album).distinct()
             val alias = "track-artwork/" + identifier(track.id)
-            if (offlineOnly) {
+            if (offlineOnly || cacheOnly) {
                 if (!cache) return null
                 for (path in paths + alias) viewedMedia?.lookup(ViewedKind.Artwork, path)?.data?.let { return it }
                 return null

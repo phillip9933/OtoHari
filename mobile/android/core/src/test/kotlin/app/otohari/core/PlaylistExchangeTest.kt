@@ -23,6 +23,29 @@ class PlaylistExchangeTest {
         Reply(200, body.toByteArray())
     }, { 0 }, {}).Session("test", "Phone")
 
+    @Test fun invitationsKeepListenerAndPlaylistNamesVerbatim() {
+        val listener = "Ann {title} 50%"
+        val title = "Mix {listener}"
+        for (language in AppLanguage.entries) {
+            val detail = language.playlistInvitation(listener, title)
+            assertTrue(detail.contains(listener))
+            assertTrue(detail.contains(title))
+        }
+        assertEquals("Ann {title} 50% will be able to listen to Mix {listener}.", AppLanguage.en.playlistInvitation(listener, title))
+        assertEquals("「Mix {listener}」を Ann {title} 50% が再生できるようになります。", AppLanguage.ja.playlistInvitation(listener, title))
+    }
+
+    @Test fun receiptsKeepFilenamesAndDistinguishSkippedTrackCounts() {
+        val filename = "X {count} {file}.csv"
+        for (language in AppLanguage.entries) {
+            val messages = listOf(null, 0, 1, 35).map { language.playlistExportReceipt(filename, it) }
+            assertEquals(4, messages.toSet().size)
+            assertTrue(messages.all { it.contains(filename) })
+            assertTrue(messages.last().contains("35"))
+        }
+        assertEquals("Saved X {count} {file}.csv. One track had no exportable file.", AppLanguage.en.playlistExportReceipt(filename, 1))
+    }
+
     @Test fun exportBoundedTypedAndScoped() = runBlocking {
         val api = DroppedNeedle("https://music.example/dn", "client", { req, limit ->
             assertEquals(64L * 1024 * 1024, limit)
@@ -54,26 +77,37 @@ class PlaylistExchangeTest {
     }
 
     @Test fun sharingUpdatesOnlyIntendedFields() = runBlocking {
-        val api = session(own, members, me, directory, members, editor, own, visible)
+        val api = session(own, members, me, directory, own, members, editor, own, editor, visible)
         val initial = api.playlistSharing(pin)
         assertEquals(listOf("c"), initial.matches("a").map { it.id })
         val updated = api.setPlaylistListeners(initial, initial.members.map { it.copy(editor = true) })
         assertTrue(updated.members.single().editor)
         assertTrue(api.setPlaylistVisibility(updated, true).everyone)
-        assertEquals(listOf("PUT", "PATCH"), calls.filter { it.method != "GET" }.map { it.method })
-        assertEquals("/dn/api/v3/playlists/p/members", calls[5].url.encodedPath)
-        val body = JSONObject(Buffer().also { calls[5].body!!.writeTo(it) }.readUtf8())
+        val writes = calls.filter { it.method != "GET" }
+        assertEquals(listOf("PUT", "PATCH"), writes.map { it.method })
+        assertEquals("/dn/api/v3/playlists/p/members", writes[0].url.encodedPath)
+        val body = JSONObject(Buffer().also { writes[0].body!!.writeTo(it) }.readUtf8())
         assertEquals("b", body.getJSONArray("editor_ids").getString(0))
         assertEquals("b", body.getJSONArray("user_ids").getString(0))
-        assertEquals("/dn/api/v3/playlists/p/visibility", calls[7].url.encodedPath)
+        assertEquals("/dn/api/v3/playlists/p/visibility", writes[1].url.encodedPath)
     }
 
     @Test fun staleAndCrossSessionChangesNeverOverwrite() = runBlocking {
-        val api = session(own, members, me, directory, editor, visible)
+        val api = session(own, members, me, directory, own, editor, visible)
         val before = api.playlistSharing(pin)
         assertTrue(runCatching { session().setPlaylistListeners(before, emptyList()) }.isFailure)
         assertTrue(runCatching { api.setPlaylistListeners(before, emptyList()) }.exceptionOrNull() is PlaylistChanged)
         assertTrue(runCatching { api.setPlaylistVisibility(before, true) }.exceptionOrNull() is PlaylistChanged)
+        assertTrue(calls.all { it.method == "GET" })
+    }
+
+    @Test fun sharingConfirmationDependsOnBothAudienceAndListeners() = runBlocking {
+        val api = session(own, members, me, directory, visible, own, editor)
+        val initial = api.playlistSharing(pin)
+        // Another device made it public. Removing Bea would no longer revoke access.
+        assertTrue(runCatching { api.setPlaylistListeners(initial, emptyList()) }.exceptionOrNull() is PlaylistChanged)
+        // Now private again, but the listener gained edit rights.
+        assertTrue(runCatching { api.setPlaylistVisibility(initial, true) }.exceptionOrNull() is PlaylistChanged)
         assertTrue(calls.all { it.method == "GET" })
     }
 
