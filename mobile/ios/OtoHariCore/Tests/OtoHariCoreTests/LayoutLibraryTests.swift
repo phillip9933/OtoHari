@@ -136,8 +136,8 @@ final class LayoutLibraryTests: XCTestCase {
     func testEveryTargetCanBrowseAndSaveAllPresetTypesOffline() throws {
         for target in LayoutTarget.allCases {
             let presets = LayoutChoice.builtIns(target)
-            XCTAssertEqual(Set(presets.map(\.id)).count, 14)
-            XCTAssertEqual(LayoutCategory.allCases.map { k in presets.filter { $0.category == k }.count }, [5, 4, 2, 3])
+            XCTAssertEqual(Set(presets.map(\.id)).count, 16)
+            XCTAssertEqual(LayoutCategory.allCases.map { k in presets.filter { $0.category == k }.count }, [5, 4, 4, 3])
             var shelf = try XCTUnwrap(LayoutShelf(nil))
             for item in presets {
                 let saved = try XCTUnwrap(LayoutChoice.saved(item.name, target: target, grid: item.grid))
@@ -146,7 +146,7 @@ final class LayoutLibraryTests: XCTestCase {
                 XCTAssertEqual(shelf.copies.first { $0.id == saved.id }?.grid, item.grid)
                 XCTAssertNil(shelf.adding(saved))
             }
-            XCTAssertEqual(shelf.copies.count, 14)
+            XCTAssertEqual(shelf.copies.count, 16)
         }
     }
 

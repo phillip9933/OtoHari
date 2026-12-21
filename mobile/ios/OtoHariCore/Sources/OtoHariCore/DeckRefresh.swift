@@ -8,6 +8,15 @@ public enum DeckRefresh: String, Sendable {
     case building = "Still updating. Reopen Discover later."
     case disabled = "Queue refresh is disabled on this server."
     case failed = "DroppedNeedle couldn’t update these picks."
+
+    public func label(_ language: AppLanguage) -> String {
+        switch self {
+        case .ready: return language[.deckReady]
+        case .building: return language[.deckBuilding]
+        case .disabled: return language[.deckDisabled]
+        case .failed: return language[.deckFailed]
+        }
+    }
 }
 
 extension DroppedNeedle.LibrarySession {

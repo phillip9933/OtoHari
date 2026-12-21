@@ -9,13 +9,19 @@ struct ConcertCities: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.listeningColors) private var colors
     @State private var revision = 0
-    @State private var notice: String?
+    @Environment(\.appLanguage) private var language
+    @State private var notice: InterfaceLabel?
     @State private var draft: ConcertPlan?
     @State private var saving: Task<Void, Never>?
     @State private var expanded: ConcertCity.Point?
     @State private var text = ""
     @State private var query = ""
     @State private var attempt = 0
+    @State private var submitted = false
+    @State private var reveal: ConcertCity.Point?
+    #if os(tvOS)
+    @FocusState private var cityFocus: ConcertCity.Point?
+    #endif
     @State private var results: [CitySuggestion]?
     @State private var failed = false
     @FocusState private var focused: Bool
@@ -24,31 +30,39 @@ struct ConcertCities: View {
         VStack(alignment: .leading, spacing: television ? 24 : 12) {
             #if os(iOS)
             HStack(spacing: 10) {
-                PhoneAlbumButton(label: "Cancel", icon: "arrow_left", raised: false) { dismiss() }
+                PhoneAlbumButton(label: language[.cancel], icon: "arrow_left", raised: false) { dismiss() }
                     .disabled(saving != nil)
-                Text("Concert cities").font(.title3.weight(.semibold)).foregroundStyle(colors.text).lineLimit(1)
+                Text(language[.exploreConcertCities]).font(.title3.weight(.semibold)).foregroundStyle(colors.text).lineLimit(1)
                 Spacer()
                 if draft?.dirty == true && notice == nil {
-                    Button("Save to DN", action: save).listeningPrimary().disabled(saving != nil)
+                    Button(language[.smartServerSave], action: save).listeningPrimary().disabled(saving != nil)
                 }
             }
             #else
             HStack {
-                Button("Cancel") { dismiss() }.disabled(saving != nil)
+                Button(language[.cancel]) { dismiss() }.disabled(saving != nil)
                 Spacer()
                 if draft?.dirty == true && notice == nil {
-                    Button("Save to DN", action: save).disabled(saving != nil)
+                    Button(language[.smartServerSave], action: save).disabled(saving != nil)
                 }
             }
-            Text("Concert cities").font(.title2.bold()).foregroundStyle(.tint)
+            Text(language[.exploreConcertCities]).font(.title2.bold()).foregroundStyle(.tint)
             #endif
             if let notice {
-                Text(notice)
-                #if os(iOS)
-                Button("Reload") { revision += 1 }.listeningSecondary()
-                #else
-                Button("Reload") { revision += 1 }
-                #endif
+                Text(language[notice])
+                if notice == .cityVerifyFailed {
+                    #if os(iOS)
+                    Button(language[.cityRetrySave], action: save).listeningPrimary()
+                    #else
+                    Button(language[.cityRetrySave], action: save)
+                    #endif
+                } else {
+                    #if os(iOS)
+                    Button(language[.cityReload]) { revision += 1 }.listeningSecondary()
+                    #else
+                    Button(language[.cityReload]) { revision += 1 }
+                    #endif
+                }
             } else if let draft, saving == nil {
                 picker(draft)
             } else { ProgressView() }
@@ -62,19 +76,25 @@ struct ConcertCities: View {
             draft = nil
             notice = nil
             expanded = nil
+            reveal = nil
             clearSearch()
             do {
                 let plan = try await session.concertCities()
                 try Task.checkCancellation()
                 draft = plan
-                if plan == nil { notice = "Manage concert cities in DroppedNeedle on this server." }
+                if plan == nil { notice = .cityManage }
             } catch DNError.signedOut { if !Task.isCancelled { expired() } }
-            catch { if !Task.isCancelled { notice = "Couldn’t load concert cities." } }
+            catch { if !Task.isCancelled { notice = .cityLoadFailed } }
         }
         .task(id: attempt) {
-            guard !query.isEmpty else { return }
+            let term = query
+            guard !term.isEmpty else { return }
             do {
-                let matches = try await session.searchCities(query)
+                if !submitted { try await Task.sleep(nanoseconds: 300_000_000) }
+                try Task.checkCancellation()
+                // A Search key press during this read should only dismiss the keyboard.
+                submitted = true
+                let matches = try await session.searchCities(term)
                 try Task.checkCancellation()
                 results = matches
             } catch DNError.signedOut { if !Task.isCancelled { expired() } }
@@ -89,7 +109,8 @@ struct ConcertCities: View {
     }
 
     private func save() {
-        guard saving == nil, let draft, draft.dirty, notice == nil else { return }
+        guard saving == nil, let draft, draft.dirty, notice == nil || notice == .cityVerifyFailed else { return }
+        notice = nil
         clearSearch()
         saving = Task { @MainActor in
             defer { saving = nil }
@@ -99,56 +120,80 @@ struct ConcertCities: View {
                 saved()
                 dismiss()
             } catch DNError.signedOut { if !Task.isCancelled { expired() } }
-            catch is AnswerChanged { notice = "Cities changed on another device. Reload to review them." }
-            catch { if !Task.isCancelled { notice = "Couldn’t verify your changes. Reload to check your cities." } }
+            catch is AnswerChanged { notice = .cityConflict }
+            catch { if !Task.isCancelled { notice = .cityVerifyFailed } }
         }
     }
 
     private func clearSearch(_ value: String = "") {
         text = value
-        query = ""
+        submitted = false
+        query = television ? "" : (concertCityQuery(value) ?? "")
         results = nil
         failed = false
         attempt += 1
     }
 
-    private var valid: Bool { (2...100).contains(text.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count) }
+    private var valid: Bool { concertCityQuery(text) != nil }
 
     private func search() {
-        guard valid else { return }
+        guard let term = concertCityQuery(text) else { return }
         focused = false
-        query = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard query != term || failed || (!submitted && results == nil) else { return }
+        submitted = true
+        query = term
         results = nil
         failed = false
         attempt += 1
+    }
+
+    private func add(_ city: ConcertCity) {
+        focused = false
+        draft?.add(city)
+        expanded = city.id
+        clearSearch()
+        reveal = city.id
     }
 
     private func picker(_ plan: ConcertPlan) -> some View {
+        ScrollViewReader { scroll in
+            cities(plan)
+                .onChange(of: reveal) { target in
+                    guard let target else { return }
+                    scroll.scrollTo(target, anchor: .top)
+                    #if os(iOS)
+                    reveal = nil
+                    #endif
+                }
+        }
+    }
+
+    private func cities(_ plan: ConcertPlan) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: television ? 28 : 14) {
-                Text("Find concerts near these cities on all devices using your DroppedNeedle account.")
+                Text(language[.cityHelp])
                     .font(television ? .body : .subheadline)
                     .foregroundStyle(.secondary)
                 if plan.full {
-                    Text("50 cities selected. Remove a city to add another.").foregroundStyle(.secondary)
+                    Text(language[.cityFull]).foregroundStyle(.secondary)
                 } else {
                     HStack(spacing: 10) {
                         #if os(iOS)
-                        TextField("Find a city", text: Binding(get: { text }, set: { clearSearch($0) }))
-                            .focused($focused).onSubmit(search)
+                        TextField(language[.cityFind], text: Binding(get: { text }, set: { clearSearch($0) }))
+                            .focused($focused).submitLabel(.search).onSubmit(search)
                             .listeningInput()
-                        Button("Search", action: search).listeningPrimary().disabled(!valid)
+                        Button(language[.search], action: search).listeningSecondary().disabled(!valid)
                         #else
-                        TextField("Find a city", text: Binding(get: { text }, set: { clearSearch($0) }))
+                        TextField(language[.cityFind], text: Binding(get: { text }, set: { clearSearch($0) }))
                             .focused($focused).onSubmit(search)
                             .padding(12).background(colors.surface, in: RoundedRectangle(cornerRadius: 12))
-                        Button("Search", action: search).disabled(!valid)
+                        Button(language[.search], action: search).disabled(!valid)
                         #endif
                     }
-                    if !text.isEmpty && !valid { Text("Enter 2–100 characters.").font(.caption).foregroundStyle(.secondary) }
+                    if !text.isEmpty && !valid { Text(language[.cityLength]).font(.caption).foregroundStyle(.secondary) }
                     if !query.isEmpty { matches(plan) }
                 }
-                Text("Cities · " + String(plan.items.count) + " of 50").font(.headline)
+                Text(language[.cityCount].replacingOccurrences(of: "{count}", with: String(plan.items.count))).font(.headline)
                     .foregroundStyle(television ? AnyShapeStyle(.primary) : AnyShapeStyle(colors.accent))
                 ForEach(plan.items) { city in
                     #if os(iOS)
@@ -175,43 +220,49 @@ struct ConcertCities: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 14))
                     .overlay(RoundedRectangle(cornerRadius: 14).stroke(colors.line))
+                    .id(city.id)
                     #else
-                    Button(city.label + " · " + city.radius.formatted() + " km") {
-                        expanded = expanded == city.id ? nil : city.id
+                    VStack(alignment: .leading, spacing: 20) {
+                        Button(city.label + " · " + city.radius.formatted() + " km") {
+                            expanded = expanded == city.id ? nil : city.id
+                        }
+                        .focused($cityFocus, equals: city.id)
+                        if expanded == city.id { radius(city, plan) }
                     }
-                    if expanded == city.id { radius(city, plan) }
+                    .id(city.id)
+                    .task(id: reveal) {
+                        guard reveal == city.id else { return }
+                        cityFocus = city.id
+                        reveal = nil
+                    }
                     #endif
                 }
+                #if os(tvOS)
                 if plan.dirty && plan.items.count > 4 {
-                    #if os(iOS)
-                    Button("Save to DN", action: save).listeningPrimary()
-                    #else
-                    Button("Save to DN", action: save)
-                    #endif
+                    Button(language[.smartServerSave], action: save)
                 }
+                #endif
             }.padding(television ? 24 : 4)
         }
     }
 
     @ViewBuilder private func matches(_ plan: ConcertPlan) -> some View {
-        if failed { Text("City search unavailable. Try again.") }
+        if failed { Text(language[.cityUnavailable]) }
         else if let results {
-            if results.isEmpty { Text("No cities found.").foregroundStyle(.secondary) }
+            if results.isEmpty { Text(language[.cityMissing]).foregroundStyle(.secondary) }
             ForEach(results, id: \.city.id) { match in
                 #if os(iOS)
                 HStack(spacing: 12) {
                     Text(match.label).font(.body.weight(.medium)).foregroundStyle(colors.text)
                     Spacer(minLength: 8)
                     if plan.contains(match.city) {
-                        Text("Added").font(.caption.weight(.semibold)).foregroundStyle(colors.muted)
+                        Text(language[.cityAdded]).font(.caption.weight(.semibold)).foregroundStyle(colors.muted)
                     } else {
-                        Button("Add") {
-                            draft?.add(match.city)
-                            expanded = match.city.id
-                            clearSearch()
+                        Button(language[.boardInclude]) {
+                            add(match.city)
                         }
                         .listeningSecondary()
-                        .accessibilityLabel("Add " + match.label)
+                        .accessibilityLabel(language[.homeAddSection].replacingOccurrences(of: "{title}", with: match.label))
                     }
                 }
                 .padding(.horizontal, 14).padding(.vertical, 10)
@@ -219,12 +270,10 @@ struct ConcertCities: View {
                 .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 14))
                 .overlay(RoundedRectangle(cornerRadius: 14).stroke(colors.line))
                 #else
-                if plan.contains(match.city) { Text(match.label + " · Added").foregroundStyle(.secondary) }
+                if plan.contains(match.city) { Text(match.label + " · " + language[.cityAdded]).foregroundStyle(.secondary) }
                 else {
-                    Button("Add " + match.label) {
-                        draft?.add(match.city)
-                        expanded = match.city.id
-                        clearSearch()
+                    Button(language[.homeAddSection].replacingOccurrences(of: "{title}", with: match.label)) {
+                        add(match.city)
                     }
                 }
                 #endif
@@ -233,7 +282,7 @@ struct ConcertCities: View {
     }
 
     @ViewBuilder private func radius(_ city: ConcertCity, _ plan: ConcertPlan) -> some View {
-        Text("Concert radius for " + city.name).font(television ? .body : .caption).foregroundStyle(.secondary)
+        Text(language[.cityRadius].replacingOccurrences(of: "{city}", with: city.name)).font(television ? .body : .caption).foregroundStyle(.secondary)
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: television ? 28 : 8) {
                 ForEach(plan.radii(city), id: \.self) { km in
@@ -244,10 +293,10 @@ struct ConcertCities: View {
                     } label: {
                         Text(km.formatted() + " km")
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(selected ? colors.onAccent : colors.text)
+                            .foregroundStyle(selected ? colors.onAction : colors.text)
                             .padding(.horizontal, 12).padding(.vertical, 8)
                             .frame(minHeight: 40)
-                            .phoneSurface(selected ? colors.accent : colors.raised, in: Capsule())
+                            .phoneSurface(selected ? colors.action : colors.raised, in: Capsule())
                             .overlay(Capsule().stroke(selected ? Color.clear : colors.line))
                     }
                     .buttonStyle(.plain)
@@ -265,12 +314,12 @@ struct ConcertCities: View {
             expanded = nil
             draft?.remove(city)
         } label: {
-            Label("Remove " + city.name, systemImage: "trash")
+            Label(language[.homeRemoveSection].replacingOccurrences(of: "{title}", with: city.name), systemImage: "trash")
                 .font(.subheadline.weight(.semibold))
                 .frame(minHeight: 44)
         }
         #else
-        Button("Remove " + city.name, role: .destructive) {
+        Button(language[.homeRemoveSection].replacingOccurrences(of: "{title}", with: city.name), role: .destructive) {
             expanded = nil
             draft?.remove(city)
         }

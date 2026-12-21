@@ -3,6 +3,44 @@ import XCTest
 @testable import OtoHariHome
 
 final class EarlierDiscoverTests: XCTestCase {
+    func testLibraryReviewPreservesPagesUnknownKeysAndAccount() throws {
+        let raw = """
+            {"modern":false,"hidden":["library-tracks"],"sections":[
+            {"id":"library-playlists","title":"  My picks  ","preview":false},
+            {"id":"library-albums","display":{"layout":"list","listColumns":4,"rows":5,"density":"compact"}},
+            {"id":"library-artists","hidden":true},{"id":"library-artists"},{"id":"library-tracks"},
+            {"id":"library-filter-custom"},{"id":"discover-genre_list"}]}
+            """
+        var current = LibraryLayout(order: "future,albums")
+        current.rename(.albums, "My albums")
+        current.pages[.albums].resize(6)
+        let review = try XCTUnwrap(EarlierLibrary(raw, current: current))
+        XCTAssertEqual(review.skipped, 3)
+        let draft = review.layout
+        XCTAssertEqual(draft.order, "playlists,albums,future")
+        XCTAssertEqual(draft.label(.playlists, .en), "My picks")
+        XCTAssertEqual(draft.label(.albums, .en), "Albums")
+        XCTAssertEqual(draft.displays[.playlists]?.preview, false)
+        XCTAssertEqual(draft.displays[.albums], ShelfDisplay(grid: false, columns: 2, listColumns: 4, rows: 5, density: .compact, preview: true))
+        XCTAssertEqual(draft.pages, current.pages)
+        XCTAssertEqual(current.titles[.albums], "My albums")
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = HomeStorage(defaults: defaults, key: "one")
+        store.saveLibrary(current, replacing: LibraryLayout())
+        store.saveLibrary(draft, replacing: current)
+        XCTAssertEqual(store.library(), draft)
+        XCTAssertTrue(HomeStorage(defaults: defaults, key: "two").library().titles.isEmpty)
+        store.saveLibrary(current, replacing: draft)
+        XCTAssertEqual(store.library(), current)
+        for bad in [raw + "x", raw.replacingOccurrences(of: "library-", with: "bad-"),
+                    raw.replacingOccurrences(of: "false", with: "0"), raw.replacingOccurrences(of: "true", with: "1"),
+                    String(repeating: " ", count: 65537) + raw] {
+            XCTAssertNil(EarlierLibrary(bad, current: current))
+        }
+    }
+
     func testMigrationPreservesVisibilityDisplayAndAccount() throws {
         let raw = """
             {"modern":true,"hidden":["discover-genre_list"],"sections":[

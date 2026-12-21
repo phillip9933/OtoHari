@@ -4,6 +4,7 @@ from pathlib import Path
 import plistlib
 import runpy
 import unittest
+from tempfile import TemporaryDirectory
 
 verify = runpy.run_path(str(Path(__file__).with_name("verify-signed.py")))
 check = verify["check_distribution"]
@@ -20,6 +21,7 @@ class DistributionTests(unittest.TestCase):
     def test_host_and_widget_must_match(self):
         self.validate()
         self.validate("app.dnmusic.mobile.NowPlayingWidget")
+        self.validate("app.dnmusic.mobile.ShareSong")
         with self.assertRaises(SystemExit):
             self.validate("app.otohari.phone")
         self.info["CFBundleVersion"] = "90"
@@ -65,6 +67,24 @@ class DistributionTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             validate(widget, {}, False, "group." + identifier)
 
+    def test_share_song_entry_point_and_activation(self):
+        root = Path(__file__).parent / "ShareSong"
+        info = plistlib.loads((root / "Info.plist").read_bytes()
+                              .replace(b"$(PRODUCT_BUNDLE_IDENTIFIER)", b"app.dnmusic.mobile.ShareSong")
+                              .replace(b"$(PRODUCT_MODULE_NAME)", b"ShareSong"))
+        privacy = plistlib.loads((root / "PrivacyInfo.xcprivacy").read_bytes())
+        def validate(extension):
+            verify["check_package"]({**info, "NSExtension": extension}, privacy, False, "group.app.dnmusic.mobile")
+        ext = info["NSExtension"]
+        validate(ext)
+        with self.assertRaises(SystemExit):
+            validate({**ext, "NSExtensionPrincipalClass": "ShareSong.WrongController"})
+        for key in ("NSExtensionActivationSupportsText", "NSExtensionActivationSupportsWebURLWithMaxCount"):
+            rule = ext["NSExtensionAttributes"]["NSExtensionActivationRule"].copy()
+            rule.pop(key)
+            with self.subTest(missing=key), self.assertRaises(SystemExit):
+                validate({**ext, "NSExtensionAttributes": {"NSExtensionActivationRule": rule}})
+
     def test_native_hosts_restore_the_shipping_scene_without_the_web_storyboard(self):
         root = Path(__file__).parent
         # Both 1.8 scene manifests registered this name. The native-only CI archive omits the Capacitor target.
@@ -78,6 +98,40 @@ class DistributionTests(unittest.TestCase):
                     self.assertEqual(scene["UISceneConfigurationName"], name)
                     self.assertEqual(scene["UISceneDelegateClassName"], "$(PRODUCT_MODULE_NAME).RestoredPhoneSceneDelegate")
                     self.assertNotIn("UISceneStoryboardFile", scene)
+
+    def test_resource_identifiers_must_be_distinct_from_host_and_each_other(self):
+        with TemporaryDirectory() as root:
+            app = Path(root)
+            def put(name, identifier):
+                bundle = app / f"OtoHariCore_{name}.bundle"
+                bundle.mkdir(exist_ok=True)
+                (bundle / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": identifier}))
+            host = "app.dnmusic.mobile"
+            put("OtoHariListening", host)
+            put("OtoHariMigration", "migration.resources")
+            with self.assertRaises(SystemExit):
+                verify["check_resource_ids"](app, host)
+            put("OtoHariListening", "migration.resources")
+            with self.assertRaises(SystemExit):
+                verify["check_resource_ids"](app, host)
+            put("OtoHariListening", "listening.resources")
+            verify["check_resource_ids"](app, host)
+
+    def test_packaged_navigation_requires_actual_templates(self):
+        with TemporaryDirectory() as root:
+            app = Path(root)
+            resources = app / "OtoHariCore_OtoHariListening.bundle"
+            resources.mkdir()
+            (resources / "Assets.car").touch()
+            with self.assertRaises(SystemExit):
+                verify["check_navigation"](app)
+            source = Path(__file__).resolve().parents[1] / "OtoHariCore/Sources/OtoHariListening/NavigationPNG"
+            for file in source.glob("*.png"):
+                (resources / file.name).write_bytes(file.read_bytes())
+            verify["check_navigation"](app)
+            (resources / "oh_menu_template.png").write_bytes(b"")
+            with self.assertRaises(SystemExit):
+                verify["check_navigation"](app)
 
     def test_carplay_host_only(self):
         check_roles = verify["check"]

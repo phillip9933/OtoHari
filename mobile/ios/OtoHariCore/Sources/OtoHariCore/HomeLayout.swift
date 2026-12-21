@@ -11,6 +11,7 @@ public struct HomeLayout: Equatable, Sendable {
 
     public private(set) var titles: [HomeShelf: String]
     public func title(_ shelf: HomeShelf) -> String { titles[shelf] ?? shelf.title }
+    public func title(_ shelf: HomeShelf, _ language: AppLanguage) -> String { titles[shelf] ?? shelf.label(language) }
 
     public static func cleanTitle(_ value: String?) -> String? {
         guard let value else { return nil }
@@ -34,7 +35,7 @@ public struct HomeLayout: Equatable, Sendable {
         self.smart = smart
         self.mixes = mixes
         var seen = Set<String>()
-        self.pins = pins.filter { seen.insert($0.id).inserted }
+        self.pins = pins.filter { (!$0.catalogOnly || $0.catalogTile != nil) && seen.insert($0.id).inserted }
         self.recent = recent
         var ids = Set<HomeShelf>()
         self.shelves = shelves.filter { ids.insert($0).inserted }
@@ -122,6 +123,7 @@ public struct HomeLayout: Equatable, Sendable {
     }
 
     public mutating func toggle(_ pin: Pin) {
+        guard !pin.catalogOnly || pin.catalogTile != nil else { return }
         if contains(pin) { pins.removeAll { $0.id == pin.id } }
         else { pins.append(pin) }
     }

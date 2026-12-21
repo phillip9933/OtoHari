@@ -29,6 +29,12 @@ public struct ConcertCity: Equatable, Sendable, Identifiable, Codable {
     }
 }
 
+// Match DN’s Rust char count rather than UTF-16 storage units.
+public func concertCityQuery(_ input: String) -> String? {
+    let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
+    return (2...100).contains(value.unicodeScalars.count) ? value : nil
+}
+
 public struct CitySuggestion: Decodable, Sendable {
     public let city: ConcertCity
     public let label: String
@@ -37,7 +43,7 @@ public struct CitySuggestion: Decodable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let row = try decoder.container(keyedBy: Key.self)
-        let name = try row.decode(String.self, forKey: .name)
+        let name = try row.decode(String.self, forKey: .name).trimmingCharacters(in: .whitespacesAndNewlines)
         let code = try row.decodeIfPresent(String.self, forKey: .countryCode)
         city = try ConcertCity(name: name, countryCode: code, latitude: row.decode(Double.self, forKey: .latitude),
                                longitude: row.decode(Double.self, forKey: .longitude), radius: 32)
@@ -119,8 +125,7 @@ public extension DroppedNeedle.LibrarySession {
 
     func searchCities(_ input: String) async throws -> [CitySuggestion] {
         struct Results: Decodable { let items: [CitySuggestion] }
-        let q = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard (2...100).contains(q.utf16.count) else { throw DNError.invalidResponse }
+        guard let q = concertCityQuery(input) else { throw DNError.invalidResponse }
         let call = request("following/concerts/city-search", query: [.init(name: "q", value: q)])
         let reply = try await client.fetch(call, 262144)
         guard reply.status == 200 else { throw DNError.invalidResponse }

@@ -33,7 +33,7 @@ public enum SettingsTopic: CaseIterable, Sendable {
         case .gain: return [.gain]
         case .equalizer: return [.equalizer, .preset]
         case .history: return [.history]
-        case .quality: return [.quality, .wifi, .networks, .mobile, .transcodeAudio, .directPlayback, .audioBitrate]
+        case .quality: return [.quality, .wifi, .networks, .mobile, .cellularBuffer, .transcodeAudio, .directPlayback, .audioBitrate]
         }
     }
 
@@ -43,7 +43,7 @@ public enum SettingsTopic: CaseIterable, Sendable {
         case .offline: return "offline mode downloaded songs airplane data only オフラインモード ダウンロード"
         case .volume: return "player speaker volume cast audio output airplay bluetooth sonos 音量 ボリューム 出力 スピーカー"
         case .profile: return "dn account profile popular track flames album standouts username display name email photo avatar プロフィール 写真 アカウント"
-        case .devices: return "dn account devices services sessions sign out revoke connected tv television pair scan qr code sign in approve approval テレビ ペアリング スキャン コード 承認 アカウント デバイス 連携 サービス"
+        case .devices: return "dn account devices services sessions player handoff remote control transfer queue continue here sign out revoke connected tv television pair scan qr code sign in approve approval テレビ ペアリング スキャン コード 承認 アカウント デバイス 連携 サービス"
         case .listening: return "dn account listening preferences now playing visibility privacy scrobbling scrobble last.fm lastfm listenbrainz navidrome personal mix refresh discovery listening source auto request your year アカウント プライバシー 再生履歴 公開"
         case .discover: return "dn account discover history recommendations weekly picks アカウント おすすめ 履歴"
         case .screen: return "keep screen on awake display auto lock now playing standby 画面 常時点灯 自動ロック"
@@ -60,7 +60,7 @@ public enum SettingsTopic: CaseIterable, Sendable {
         case .gain: return "sound replaygain replay gain normalize normalization normalisation loudness balance track album volume 音量 正規化 音量調整"
         case .equalizer: return "sound output eq equalizer equaliser separate music preset bands bass treble イコライザー プリセット"
         case .history: return "record offline listens history pending plays sync オフライン 再生履歴 同期"
-        case .quality: return "streaming quality conversion transcoding transcode original files mp3 opus bitrate wi-fi wifi ethernet networks cellular mobile data ストリーミング 音質 変換 モバイルデータ"
+        case .quality: return "streaming quality conversion transcoding transcode original files mp3 opus bitrate wi-fi wifi ethernet networks cellular mobile data buffering buffer read ahead 5g ストリーミング 音質 変換 モバイルデータ"
         }
     }
 

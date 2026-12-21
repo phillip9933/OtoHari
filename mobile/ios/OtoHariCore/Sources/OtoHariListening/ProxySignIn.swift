@@ -3,6 +3,8 @@ import SwiftUI
 import OtoHariCore
 
 struct ProxySignIn: View {
+    @Environment(\.appLanguage) private var language
+    @Environment(\.listeningColors) private var colors
     let client: DroppedNeedle
     let configured: Bool
     let apply: (DroppedNeedle?) -> Void
@@ -14,23 +16,23 @@ struct ProxySignIn: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: television ? 26 : 18) {
-                Text("Proxy authentication").font(.title2.bold())
-                Text(client.serverAddress).foregroundStyle(.tint)
-                Text("For servers using Cloudflare Access service tokens. Only use a token for this server. Browser approval may need a separate login.")
-                    .font(.callout).foregroundStyle(.secondary)
-                SecureField("Client ID", text: $id)
-                    .autocorrectionDisabled().textInputAutocapitalization(.never)
-                SecureField("Client secret", text: $secret)
-                    .autocorrectionDisabled().textInputAutocapitalization(.never)
-                if invalid { Text("Check both values. Spaces and line breaks aren't allowed.").foregroundStyle(.orange) }
-                Text("Saved securely on this device with your session. Sign out to stop using this token here.")
-                    .font(.callout).foregroundStyle(.secondary)
-                Button(configured ? "Replace token" : "Use token") {
+                Text(language[.proxyAuth]).font(.title2.bold())
+                Text(client.serverAddress).foregroundStyle(colors.accent)
+                Text(language[.proxyHelp])
+                    .font(.callout).foregroundStyle(colors.muted)
+                SecureField(language[.clientId], text: $id)
+                    .autocorrectionDisabled().textInputAutocapitalization(.never).listeningInput()
+                SecureField(language[.clientSecret], text: $secret)
+                    .autocorrectionDisabled().textInputAutocapitalization(.never).listeningInput()
+                if invalid { Text(language[.proxyInvalid]).foregroundStyle(.orange) }
+                Text(language[.proxySaved])
+                    .font(.callout).foregroundStyle(colors.muted)
+                Button(configured ? language[.replaceToken] : language[.useToken]) {
                     guard let next = try? client.withProxy(id: id, secret: secret) else { invalid = true; return }
                     apply(next)
-                }
-                if configured { Button("Remove token") { apply(nil) } }
-                Button("Cancel", action: cancel)
+                }.listeningPrimary()
+                if configured { Button(language[.removeToken]) { apply(nil) }.listeningSecondary() }
+                Button(language[.cancel], action: cancel).listeningSecondary()
             }
             .frame(maxWidth: television ? 1100 : .infinity, alignment: .leading)
             .padding(television ? 60 : 20)
@@ -38,7 +40,7 @@ struct ProxySignIn: View {
         #if os(tvOS)
         .onExitCommand(perform: cancel)
         #else
-        .textFieldStyle(.roundedBorder)
+        .listeningSheetSurface()
         #endif
     }
 }

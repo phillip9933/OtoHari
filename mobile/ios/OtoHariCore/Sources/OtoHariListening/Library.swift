@@ -50,10 +50,11 @@ private struct ReturnPage {
     var serverPlays = [String: Int]()
     var picks: [Pick]
     var next: String?
+    var queueExtent: QueueExtent?
     let shelf: String?
     var pinID: String
     let guide: DiscoverGuide?
-    let releasePages: [String]
+    let releasePages: [GuideCursor]
     let owned: OwnedReleases?
     var reload = false
     var run: DetailSequence?
@@ -65,6 +66,8 @@ private struct ReturnPage {
     var playlistDocument: PlaylistDocument?
     var fromSmart = false
     var playlistsIncomplete = false
+    var recentPlays: LibraryContents?
+    var byEar: ByEarVisit?
 
     var anchor: String? {
         guard let shelf else { return nil }
@@ -97,7 +100,7 @@ struct UnavailablePlaylistRow: View {
             Text(String(position + 1)).font(.caption.monospacedDigit()).frame(minWidth: 25)
             VStack(alignment: .leading, spacing: 3) {
                 if !entry.title.isEmpty { Text(entry.title).font(.headline).foregroundStyle(colors.text).lineLimit(2) }
-                Text([entry.artist, entry.album, language[.playlistUnavailable]].filter { !$0.isEmpty }.joined(separator: " · "))
+                Text([entry.artist, entry.album, entry.waiting ? AlbumPlace.waiting.label : language[.playlistUnavailable]].filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(.caption).fixedSize(horizontal: false, vertical: true)
             }.frame(maxWidth: .infinity, alignment: .leading)
             if let sample {
@@ -142,9 +145,12 @@ struct Library: View {
     private var onBoard: Bool { tab == .collection && detail == nil }
     @ObservedObject private var model: HomeModel
 
-    init(account: ListeningAccount, theme: Binding<DeviceTheme>, signOut: @escaping () -> Void) {
+    init(account: ListeningAccount, theme: Binding<DeviceTheme>, settings: Binding<Bool>,
+         settingsTab: Binding<SettingsTab>, signOut: @escaping () -> Void) {
         self.account = account
         self._theme = theme
+        self._settings = settings
+        self._settingsTab = settingsTab
         self.signOut = signOut
         self.player = account.player
         self.model = account.model
@@ -161,6 +167,8 @@ struct Library: View {
         !loading && !failed && next == nil && !tracks.isEmpty && !source.rules.active && source.account == nil
     }
     private var stars: Bool { albumPin != nil && showRatings || source.artistSection == .rated }
+    @State private var access: LibraryAccess?
+    @State private var membershipRevision = 0
     @State private var source = BrowseSource(.home)
     @State private var history = [ReturnPage]()
     @State private var visits = [Destination: LibraryVisit]()
@@ -186,11 +194,38 @@ struct Library: View {
     private var tab: Destination { source.destination }
     private var detail: Pin? { source.detail }
     @State private var historyOpen = false
-    @State private var offerImport = false
+    @State private var importPrompt: HistoryPrompt?
     private var mayOffer: Bool {
-        discover && phase == .active && !model.importDismissed && model.canEdit && !settings && !historyOpen
+        discover && phase == .active && !model.importDismissed && model.canEdit && !settings && !historyOpen &&
+            !expanded && !editing && !session.offlineOnly && player.downloads?.online != false
     }
-    @State private var settings = false
+    private struct HistoryVisit: Equatable {
+        let owner: String?
+        let revision: Int
+    }
+
+    @MainActor private func checkImportProgress() async {
+        guard mayOffer else { return }
+        let owner = model.storageKey
+        do {
+            repeat {
+                let following = importPrompt != nil && importPrompt != .offer
+                let next = try await session.discoverImportPrompt(following: following)
+                guard !Task.isCancelled, owner == model.storageKey else { return }
+                if importPrompt?.active == true && next == .progress(.current) { model.invalidateHistory() }
+                importPrompt = next
+                guard next?.active == true else { return }
+                try await Task.sleep(nanoseconds: 30_000_000_000)
+            } while !Task.isCancelled
+        } catch DNError.signedOut {
+            if !Task.isCancelled, owner == model.storageKey { forget() }
+        } catch {
+            if !Task.isCancelled, owner == model.storageKey { importPrompt = nil }
+        }
+    }
+    @Binding private var settings: Bool
+    @Binding private var settingsTab: SettingsTab
+    @State private var settingsTopic: SettingsTopic?
     @State private var timerOpen = false
     @State private var gridTarget: LayoutTarget?
     @State private var savedQueues: SavedQueues?
@@ -233,6 +268,7 @@ struct Library: View {
     @State private var playlistProblem: String?
     #endif
     @State private var mixReceipts = [String: String]()
+    @State private var recentPlays: LibraryContents?
     @State private var libraryPicks: [Pick] = []
     @State private var paging: HomeShelf?
     @State private var pageError: HomeShelf?
@@ -256,7 +292,7 @@ struct Library: View {
                 model.discover.displays[block]?.preview == false ? block.preview : nil
             })
         }
-        return Set(requested.filter { ($0.discovery || $0.libraryDestination != nil) && model.displays[$0.rawValue]?.preview == false })
+        return Set(requested.filter { $0.canDeferPreview && model.displays[$0.rawValue]?.preview == false })
     }
     private var shelfLoadID: [String] {
         let hidden = headings, ranges = periods
@@ -267,6 +303,7 @@ struct Library: View {
     }
     @State private var extras = HomePicks()
     @State private var loadingShelves = false
+    @State private var weeklyNotice: (build: WeeklyRefresh, label: InterfaceLabel)?
     @State private var shelfRetry = 0
     @State private var refreshShelves = [HomeShelf]()
     @State private var genreMinimum = 0
@@ -287,24 +324,26 @@ struct Library: View {
         return shelves
     }
     @State private var next: String?
+    @State private var queueExtent: QueueExtent?
     @State private var owned: OwnedReleases?
     @State private var loading = true
     @State private var smartLimit = false
     @State private var failed = false
+    @State private var themeRefresh = 0
     @State private var revision = 0
     @State private var observedPlayRevision = 0
     @State private var smartRead = 0
     @State private var boardRevision: Int?
     @State private var rebuildRequest: Int?
     @State private var rebuildAccepted = false
-    @State private var refreshNotice: String?
+    @State private var refreshNotice: InterfaceLabel?
     private var reloadingBoard: Bool { boardRevision == revision }
     private var shelves: Bool {
         television && (source.artistCollections || detail == nil && [.home, .discover, .all, .collection, .added, .artists, .albums, .playlists].contains(tab))
     }
     private var discover: Bool { tab == .discover && detail == nil }
     private var home: Bool { source.isHome }
-    private var more: QueueContinuation? { source.continuation(next) }
+    private var more: QueueContinuation? { source.continuation(next, extent: queueExtent) }
 
     @State private var search = ""
     @State private var libraryOnly = false
@@ -320,6 +359,7 @@ struct Library: View {
     @State private var searchDisplayOverrides = [String: ShelfDisplay]()
     @State private var playlistDisplay = PhonePlaylistDisplay()
     @State private var importingPlaylist = false
+    @State private var creatingPlaylist = false
     @StateObject private var inlineCatalog = InlineCatalogModel()
     private var inlineCatalogEnabled: Bool {
         phoneSearch && !libraryOnly && detail == nil && !source.query.isEmpty &&
@@ -356,6 +396,7 @@ struct Library: View {
         playerQueue = pane == .queue
     }
     @State private var artwork = false
+    @State private var fullVisual: Visualizer?
     @State private var musicHistory = QuickHistory()
     @State private var queueFromArtwork = false
     @State private var lyrics = false
@@ -378,18 +419,18 @@ struct Library: View {
         phoneLibraryPage != nil && source.filterable && source.account == nil
     }
     private var saveFilteredRules: (() -> Void)? {
-        guard (source.hasLibraryFilters || !source.query.isEmpty), source.playlistRules.valid else { return nil }
-        return { smartInitial = source.playlistRules; smart = true }
+        guard source.hasLibraryFilters || !source.query.isEmpty, let draft = source.devicePlaylist else { return nil }
+        return { smartInitial = draft; smart = true }
     }
     private var addFilteredSongs: (() -> Void)? {
-        // Don't silently save only the first page of a long result set.
+        // "Add all" requires a complete result without albums awaiting approval.
         guard (source.hasLibraryFilters || !source.query.isEmpty), !loading, !failed, !session.offlineOnly,
-              next == nil, !tracks.isEmpty else { return nil }
+              next == nil, picks.isEmpty, !tracks.isEmpty else { return nil }
         return { playlistTool = .add(tracks) }
     }
     private var canSaveFilter: Bool {
         // A saved section can store local rules, a search term and artist scope, but not a DN rule group.
-        model.filtersAvailable && model.filters.count < 64 && source.supportsAccountFilter && source.account == nil &&
+        model.filtersAvailable && model.filters.count < 64 && source.canSaveSection &&
             (source.rules.count > 0 || !source.query.isEmpty || (tab == .artists && source.artistScope != .albums))
     }
     @State private var dnDraft: AccountRules?
@@ -403,21 +444,23 @@ struct Library: View {
     @State private var managingSections = false
     @State private var sectionDraft: FilteredSection?
     @State private var smartInitial: SmartRules?
-    @State private var builder = false
-    @State private var byEar = false
+    @State private var builder: MixSource?
+    @State private var byEar: ByEarVisit?
     @State private var soundSeed: Track?
-    @State private var byEarStart: Track?
     @State private var choices: String?
     @State private var groupFirst: String?
     @State private var taste = false
     @State private var playlistDiscovery = false
+    @State private var playlistChoices: [PlaylistSeed]?
     @State private var lastSeed: String?
     @State private var exploring = false
     @State private var guides = [DiscoverGuide]()
     @State private var progress: DiscoverProgress?
+    @State private var allDiscoverLinks = false
     @State private var guide: DiscoverGuide?
-    @State private var releasePages = [String]()
+    @State private var releasePages = [GuideCursor]()
     @State private var initialArtist: CatalogArtist?
+    @State private var pinnedCatalogAlbum: Pin?
     @State private var pendingSong: String?
     @State private var lookup: String?
     @State private var catalog = false
@@ -432,7 +475,6 @@ struct Library: View {
     @State private var queueChanged = false
     @State private var showQueueSuggestions = false
     @State private var radioTrack: Track?
-    @State private var radioExclude = [String]()
     @State private var ratingTrack: Track?
     @State private var actions: Track?
     #if os(iOS)
@@ -443,15 +485,21 @@ struct Library: View {
     @State private var playerFeedbackRevision = 0
     #endif
     @State private var pinPlayback: PinPlayback?
-    private var pinsActive: Bool {
-        home && !downloadedHome && !session.offlineOnly && phase == .active &&
-            !settings && !editing && !expanded && !historyOpen && !requests
+    // Home stays mounted behind discovery pages. Pending pin playback belongs
+    // to the visible board, even when navigation doesn't change the source.
+    private var pinsActive: Bool { home && boardVisible }
+    private var boardVisible: Bool {
+        !downloadedHome && !session.offlineOnly && phase == .active &&
+            !settings && !editing && !expanded && !historyOpen && !requests && !quickQueue &&
+            guide == nil && !exploring && !catalog && !playlistDiscovery && byEar == nil &&
+            weekly == nil && !weeklySettings && choices == nil && !taste && recap == nil
     }
     @State private var shuffling: ShuffleRequest?
     @State private var shuffleError: ShuffleRequest?
 
     var body: some View {
         libraryContent
+            .task(id: phase) { await observeLibrary() }
             #if os(iOS)
             .onChange(of: player.preferences.interfaceAppearance.tabs) { _ in visits.removeAll() }
             .withLayoutFilterForm(model)
@@ -499,7 +547,7 @@ struct Library: View {
         if catalog { return "catalog" }
         if smart { return "smart" }
         if playlistTool != nil { return "playlist-tools" }
-        if builder { return "builder" }
+        if builder != nil { return "builder" }
         if editing { return "layout" }
         return tab.rawValue + "/" + (detail?.id ?? "")
     }
@@ -532,18 +580,30 @@ struct Library: View {
                 PhoneHeader(offline: session.offlineOnly || savedHome == true, queue: home || discover || tab == .queue ? nil : {}, settings: {})
                 if home && !requests && fileSearch == nil && !downloadedHome { yearBanner }
                 Text(requests ? language[.requests] : detail?.title ?? navigationLabel(tab))
-                    .font(.largeTitle.bold()).foregroundStyle(uiColors.accent)
+                    .font(.largeTitle.bold()).foregroundStyle(uiColors.heading)
                 if requests || fileSearch != nil {
                     Divider()
                 } else if onBoard {
-                    ForEach(model.library.visible.prefix(7), id: \.self) { block in
-                        LibrarySectionLabel(block: block)
+                    let layout = model.library
+                    let sections = model.filters.onBoard(false)
+                    let directory = layout.directory && sections.isEmpty
+                    let keys = sections.sectionKeys(layout.visible.map(\.rawValue), home: false)
+                    ForEach(keys.prefix(directory ? layout.toolsIndex : 7), id: \.self) { key in
+                        if let block = LibraryBlock(rawValue: key) {
+                            if directory {
+                                DirectoryLink(label: layout.label(block, language), icon: block.directoryGlyph, category: block.category) {}
+                            } else {
+                                LibrarySectionLabel(title: layout.label(block, language), block: block)
+                            }
+                        } else if let section = sections.first(where: { $0.key == key }) {
+                            DirectoryLink(label: section.name, icon: "sliders_horizontal") {}
+                        }
                     }
                 } else {
                     let pins = home && !downloadedHome ? Array(model.layout.pins.prefix(7)) : []
                     let sample = picks.isEmpty ? tracks.prefix(7).map(\.pin) : picks.prefix(7).map(\.pin)
                     let rows = Array((pins + sample).prefix(7))
-                    if !pins.isEmpty { Text("Pinned").font(.headline) }
+                    if !pins.isEmpty { Text(language[.homePinned]).font(.headline) }
                     ForEach(rows.indices, id: \.self) { i in
                         let pin = rows[i]
                         HStack {
@@ -595,6 +655,9 @@ struct Library: View {
             .modifier(AlbumAppearance(player: player, prefs: player.preferences, target: activeLayout,
                                       expanded: expanded && !playerQueue && !settings && gridTarget == nil,
                                       queue: !settings && (playerQueue || !expanded && (quickQueue || source.isQueue))))
+            .onChange(of: player.current == nil) { empty in
+                if empty { fullVisual = nil }
+            }
             .onChange(of: expanded) { open in
                 guard !open else { return }
                 playerQueue = false
@@ -609,9 +672,9 @@ struct Library: View {
     private var handlesRemoteBack: Bool {
         !historyOpen && sectionDraft == nil && !managingSections
         && pendingListen == nil && pendingLink == nil && gridTarget == nil && selection == nil
-        && collections == nil && !editions && albumTransfers == nil && !smart && !builder && !filtering && dnDraft == nil && !requests
-        && recap == nil && !weeklySettings && weekly == nil && choices == nil && !taste && !byEar
-        && !exploring && guide == nil && !catalog && playlistTool == nil
+        && collections == nil && !editions && albumTransfers == nil && !smart && builder == nil && !filtering && dnDraft == nil && !requests
+        && recap == nil && !weeklySettings && weekly == nil && choices == nil && !taste && (byEar == nil || expanded)
+        && (expanded || (!exploring && guide == nil && !catalog)) && playlistTool == nil
         && (playlistDiscovery || quickQueue || savedFilter != nil || timerOpen || settings || showQueueSuggestions
             || radioTrack != nil || ratingTrack != nil || actions != nil || lyrics || expanded
             || editing || detail != nil || tab != .home)
@@ -626,6 +689,21 @@ struct Library: View {
             .onExitCommand(perform: exitAction)
         #else
         return libraryScreen
+            .sheet(item: $smartTarget) { pin in
+                smartEditor(pin) { smartTarget = nil }.editorSheet()
+            }
+            .sheet(isPresented: $creatingPlaylist) {
+                PhoneCreatePlaylist(session: session, model: model, player: player, expired: forget) {
+                    creatingPlaylist = false
+                    if phonePlaylists {
+                        playlistDisplay.shelf = nil
+                        playlistDisplay.searching = false
+                        search = ""
+                        source = BrowseSource(.playlists, returnHome: source.returnHome)
+                    }
+                    playlistEdited(true)
+                }
+            }
             .sheet(isPresented: Binding(get: { savedFilter != nil && savedQueues != nil },
                                         set: { if !$0 { savedFilter = nil } })) {
                 if let savedFilter, let savedQueues {
@@ -646,7 +724,8 @@ struct Library: View {
         .modifier(ListenLookup(session: session, player: player, pending: $pendingListen, request: listenRequest,
                                action: listenAction, options: { shuffling = nil; actions = $0 }, expired: forget,
                                openAlbum: { pin, event in
-            go(tab, pin, shelf: "rows:" + HomeShelf.played.title, returnKey: event.albumKey)
+            go(tab, pin, shelf: "rows:" + HomeShelf.played.title,
+               neighbors: recentPlays?.albumNeighbors ?? [], returnKey: event.albumKey)
         }))
     }
 
@@ -707,7 +786,24 @@ struct Library: View {
 
     private var libraryContent: some View {
         libraryDialogs
+        .fullScreenCover(item: $pinnedCatalogAlbum) { pin in
+            if let item = pin.catalogAlbum {
+                AlbumVersions(session: session, player: player, pin: nil, profile: nil, expired: forget,
+                              open: { _ in }, item: item, close: { pinnedCatalogAlbum = nil })
+                    .padding(television ? 64 : 0)
+            }
+        }
+        .environment(\.catalogHome, model)
         .environment(\.portraitScope, artworkScope)
+        #if os(iOS)
+        .environment(\.openSetting, { topic in
+            playerActions = nil
+            actions = nil
+            settingsTab = .audio
+            settingsTopic = topic
+            settings = true
+        })
+        #endif
         #if os(iOS)
         .task(id: editing ? nil : model.storageKey) {
             guard !editing, model.storageKey != nil, EarlierSignIn.canReadEarlierWebStorage else { return }
@@ -726,15 +822,10 @@ struct Library: View {
                 if !Task.isCancelled, model.storageKey == refresh.owner { forget() }
             } catch { /* Leave the last good artwork in place. */ }
         }
-        .task(id: mayOffer ? revision : nil) {
-            offerImport = false
-            guard mayOffer else { return }
-            do {
-                let show = try await session.offerHistoryImport()
-                try Task.checkCancellation()
-                offerImport = show
-            } catch DNError.signedOut { if !Task.isCancelled { forget() } }
-            catch { /* Discover still works without the optional prompt. */ }
+        .onChange(of: discover) { if !$0 { importPrompt = nil } }
+        .onChange(of: model.storageKey) { _ in importPrompt = nil }
+        .task(id: mayOffer ? HistoryVisit(owner: model.storageKey, revision: revision) : nil) {
+            await checkImportProgress()
         }
         .task(id: home && !downloadedHome && phase == .active && model.storageKey != nil && !historyOpen) {
             guard home, !downloadedHome, !historyOpen, phase == .active, model.storageKey != nil else { return }
@@ -742,6 +833,7 @@ struct Library: View {
             catch DNError.signedOut { if !Task.isCancelled { forget() } }
             catch { /* Optional. Home remains usable offline. */ }
         }
+        .background { AccountThemeRefresh(prefs: player.preferences, session: session, refresh: themeRefresh, expired: forget) }
         .onReceive(player.preferences.$theme.removeDuplicates()) { value in
             if theme != value { theme = value }
         }
@@ -778,16 +870,17 @@ struct Library: View {
     }
 
     private var discoverNotice: String? {
-        refreshNotice ?? progress?.notice(model.discover, empty: picks.isEmpty && guides.isEmpty)
+        refreshNotice.map { language[$0] } ?? progress?.notice(model.discover, empty: picks.isEmpty && guides.isEmpty, language: language)
     }
 
     private func finishBuild(_ id: Int) async {
         guard let progress, pendingBuild == id else { return }
         do {
-            let result = try await progress.settled(session, includeDeck: model.discover.sections.contains(.deck))
+            let result = try await progress.settled(session, includeDeck: model.discover.sections.contains(.deck),
+                                                    includeLounge: model.discover.sections.contains(.lounge))
             guard !Task.isCancelled, pendingBuild == id else { return }
             guard let result else {
-                refreshNotice = "DN is still updating. Try Refresh in a moment."
+                refreshNotice = .discoverStillUpdating
                 return
             }
             libraryPicks = result.picks
@@ -798,7 +891,7 @@ struct Library: View {
             model.rememberArt(result.picks)
         } catch DNError.signedOut { if !Task.isCancelled && pendingBuild == id { forget() } }
         catch {
-            if !Task.isCancelled && pendingBuild == id { refreshNotice = "Couldn’t finish updating. Try Refresh." }
+            if !Task.isCancelled && pendingBuild == id { refreshNotice = .discoverUpdateFailed }
         }
     }
 
@@ -867,7 +960,7 @@ struct Library: View {
                 // Leave focus alone if the listener has moved on while the request was in flight.
                 if television && focusedPager == shelf && opened.contains(shelf.rawValue),
                    let target = extras.focusAfterPaging(shelf, previousCount: visible.count) {
-                    restored = ReturnPage(source: source, tracks: tracks, serverPlays: serverPlays, picks: libraryPicks, next: self.next,
+                    restored = ReturnPage(source: source, tracks: tracks, serverPlays: serverPlays, picks: libraryPicks, next: self.next, queueExtent: queueExtent,
                                           shelf: "rows:" + shelf.title, pinID: target, guide: nil,
                                           releasePages: [], owned: nil)
                 }
@@ -902,7 +995,13 @@ struct Library: View {
     }
 
     private func libraryRoutes(automaticLayout: LayoutTarget, split: Bool) -> AnyView {
-        if let choices = Binding($collections) {
+        if let style = fullVisual, player.current != nil {
+            return routePage {
+                FullVisual(player: player, session: session, style: style, change: { fullVisual = $0 }, close: { fullVisual = nil })
+                    .background { PlayerScreen(player: player) }
+            }
+        }
+        if let choices = $collections.whilePresented() {
             return routePage {
                 CollectionPicker(session: session, player: player, layout: model.layout, draft: choices, expired: forget, add: {
                     smart = false
@@ -911,7 +1010,7 @@ struct Library: View {
                     playlistTool = .add($0)
                 }) { collections = nil }
             }
-        } else if let draft = Binding($selection) {
+        } else if let draft = $selection.whilePresented() {
             return routePage {
                 TrackPicker(session: session, player: player, draft: draft, add: {
                     selection = nil
@@ -924,11 +1023,11 @@ struct Library: View {
             }
         } else if editing && onBoard {
             return routePage {
-                LibraryEditor(model: model) { _ in editing = false }
+                LibraryEditor(model: model, language: language) { _ in editing = false }
             }
         } else if editing && discover {
             return routePage {
-                DiscoverEditor(model: model) { saved in
+                DiscoverEditor(model: model, language: language) { saved in
                     editing = false
                     if saved {
                         if model.discover.sections.contains(.deck), !guides.contains(where: { $0.block == .deck }) {
@@ -941,7 +1040,7 @@ struct Library: View {
             }
         } else if editing {
             return routePage {
-                HomeEditor(model: model, pinsOnly: arrangingPins, downloads: { player.downloads?.songs.map(\.track) ?? [] }, transfer: { code, review in
+                HomeEditor(model: model, language: language, pinsOnly: arrangingPins, downloads: { player.downloads?.songs.map(\.track) ?? [] }, transfer: { code, review in
                     HomeLayoutTransfer(code: code, review: review)
                 }) { saved in
                     let onlyPins = arrangingPins
@@ -990,52 +1089,119 @@ struct Library: View {
         }
     }
 
+    #if os(iOS)
+    private func artistSelection(_ source: String, leave: @escaping () -> Void) -> ArtistSelectionScope {
+        ArtistSelectionScope(session: session, player: player, layout: model.layout, source: source,
+                             expired: forget, add: { songs in
+            leave()
+            playlistTool = .add(songs)
+        }, selection: phoneSelection)
+    }
+    #endif
+
+    @ViewBuilder private var exploreDock: some View {
+        #if os(iOS)
+        phoneDock(split: false)
+        #else
+        EmptyView()
+        #endif
+    }
+
+    private func byEarPage(_ visit: ByEarVisit) -> AnyView {
+        routePage {
+            ByEar(session: session, player: player, visit: visit, expired: forget, play: { tracks, index in
+                player.play(tracks, at: index, session: session)
+                if television { visit.returnControl = .play }
+                expanded = true
+            }, station: { go(tab, $0) }, close: { byEar = nil }, dock: exploreDock, inset: screenInset,
+                  interactive: television || (!expanded && !quickQueue && actions == nil))
+        }
+    }
+
+    private func explorePage() -> AnyView {
+        return routePage {
+            Explore(session: session, player: player, guide: guide, cursors: $releasePages, model: model, started: {
+                expanded = true
+            }, expired: forget, open: { pin in
+                if guide?.genre != nil && detail?.id == pin.id { leaveExplore() }
+                else { exploring = false; go(tab, pin) }
+            }, play: { tracks, index in
+                player.play(tracks, at: index, session: session)
+                expanded = true
+            }, add: { songs in
+                leaveExplore()
+                playlistTool = .add(songs)
+            }, trackActions: { track in
+                leaveExplore()
+                shuffling = nil
+                actions = track
+            }, recommendationsChanged: {
+                leaveExplore()
+                restored = nil
+                refresh()
+            }, close: {
+                playlistDiscovery = guide?.block == .playlist
+                leaveExplore()
+            }, section: chartStart, period: chartPeriod, dock: exploreDock,
+               inset: screenInset, interactive: !expanded && !quickQueue && actions == nil)
+            #if os(iOS)
+            .modifier(artistSelection("explore", leave: leaveExplore))
+            #endif
+        }
+    }
+
+    private func closePlaylistDiscovery() {
+        playlistDiscovery = false
+        playlistChoices = nil
+    }
+
+    private func playlistDiscoveryPage() -> AnyView {
+        routePage {
+            PlaylistDiscovery(session: session, last: lastSeed, choices: $playlistChoices, expired: forget, select: { id, result in
+                lastSeed = id
+                playlistDiscovery = false
+                guide = result
+            }, close: closePlaylistDiscovery)
+            #if os(iOS)
+            .modifier(ArtistBrowseDock(controls: exploreDock, inset: screenInset))
+            #endif
+        }
+    }
+
+    private func catalogPage() -> AnyView {
+        routePage {
+            CatalogSearch(session: session, player: player, query: lookup ?? source.query, initial: initialArtist, expired: forget,
+                          open: { leaveCatalog(); go(tab, $0) }, play: { tracks, index in
+                player.play(tracks, at: index, session: session)
+                expanded = true
+            }, addRecording: { leaveCatalog(); playlistTool = .recording($0) }, close: leaveCatalog)
+            #if os(iOS)
+            .modifier(ArtistBrowseDock(controls: exploreDock, inset: screenInset))
+            .modifier(artistSelection("catalog", leave: leaveCatalog))
+            #endif
+        }
+    }
+
+    @ViewBuilder private var televisionBrowser: some View {
+        if exploring || guide != nil { explorePage() }
+        else { catalogPage() }
+    }
+
     private func discoveryRoutes(automaticLayout: LayoutTarget, split: Bool) -> AnyView {
-        if playlistDiscovery {
+        if television && playlistDiscovery {
+            return playlistDiscoveryPage()
+        } else if television && (exploring || guide != nil || catalog) {
+            // Retain the loaded guide and its nested artist chart beneath Now Playing.
             return routePage {
-                PlaylistDiscovery(session: session, last: lastSeed, expired: forget, select: { id, result in
-                    lastSeed = id
-                    playlistDiscovery = false
-                    guide = result
-                }, close: { playlistDiscovery = false })
-            }
-        } else if exploring || guide != nil {
-            return routePage {
-                Explore(session: session, player: player, guide: guide, cursors: $releasePages, model: model, started: {
-                    leaveExplore()
-                    expanded = true
-                }, expired: forget, open: { pin in
-                    if guide?.genre != nil && detail?.id == pin.id { leaveExplore() }
-                    else { exploring = false; go(tab, pin) }
-                },
-                        play: { tracks, index in
-                    player.play(tracks, at: index, session: session)
-                    leaveExplore()
-                    expanded = true
-                }, add: { songs in
-                    leaveExplore()
-                    playlistTool = .add(songs)
-                }, trackActions: { track in
-                    leaveExplore()
-                    shuffling = nil
-                    actions = track
-                }, recommendationsChanged: {
-                    leaveExplore()
-                    restored = nil
-                    refresh()
-                }, close: {
-                    playlistDiscovery = guide?.block == .playlist
-                    leaveExplore()
-                }, section: chartStart, period: chartPeriod)
-            }
-        } else if catalog {
-            return routePage {
-                CatalogSearch(session: session, player: player, query: lookup ?? source.query, initial: initialArtist, expired: forget,
-                              open: { leaveCatalog(); go(tab, $0) }, play: { tracks, index in
-                    player.play(tracks, at: index, session: session)
-                    leaveCatalog()
-                    expanded = true
-                }, addRecording: { leaveCatalog(); playlistTool = .recording($0) }, close: leaveCatalog)
+                ZStack {
+                    televisionBrowser.opacity(expanded ? 0 : 1).disabled(expanded)
+                        .allowsHitTesting(!expanded).accessibilityHidden(expanded)
+                    if expanded {
+                        VStack(spacing: theme.style.map { CGFloat($0.spacing) * 1.5 } ?? 24) {
+                            playbackRoutes(automaticLayout: automaticLayout, split: split)
+                        }
+                    }
+                }
             }
         } else if television && requests {
             return routePage {
@@ -1060,22 +1226,13 @@ struct Library: View {
                     }, model: phoneSelection))
                     #endif
             }
-        } else if builder {
+        } else if let source = builder {
             return routePage {
                 MixBuilder(session: session, player: player, model: model, expired: forget,
-                           open: { builder = false; go(tab, $0) }) { builder = false }
+                           open: { builder = nil; go(tab, $0) }, source: source) { builder = nil }
             }
-        } else if byEar {
-            return routePage {
-                ByEar(session: session, player: player, initial: byEarStart, expired: forget, play: { tracks, index in
-                    player.play(tracks, at: index, session: session)
-                    byEar = false
-                    expanded = true
-                }, station: { pin in
-                    byEar = false
-                    go(tab, pin)
-                }, close: { byEar = false })
-            }
+        } else if television, !expanded, let byEar {
+            return byEarPage(byEar)
         } else {
             return personalRoutes(automaticLayout: automaticLayout, split: split)
         }
@@ -1118,12 +1275,16 @@ struct Library: View {
         } else if let initial = weekly {
             return routePage {
                 let origin = selectedPick == nil ? nil : restored
-                WeeklyPicks(session: session, player: player, initial: initial, selected: selectedPick, expired: forget,
-                            open: { go(tab, $0, shelf: origin?.shelf, returnKey: origin?.pinID) }) {
+                let leave = {
                     weekly = nil
                     selectedPick = nil
                     refreshPreferences()
                 }
+                WeeklyPicks(session: session, player: player, initial: initial, selected: selectedPick, expired: forget,
+                            open: { go(tab, $0, shelf: origin?.shelf, returnKey: origin?.pinID) }, close: leave)
+                #if os(iOS)
+                .modifier(artistSelection("weekly", leave: leave))
+                #endif
             }
         } else if let playlistTool {
             return routePage {
@@ -1140,7 +1301,7 @@ struct Library: View {
             }
         } else if historyOpen {
             return routePage {
-                HistoryScreen(session: session, expired: forget) { changed in
+                HistoryScreen(session: session, expired: forget, started: { importPrompt = .progress($0) }) { changed in
                     historyOpen = false
                     if changed {
                         model.invalidateHistory()
@@ -1164,13 +1325,24 @@ struct Library: View {
               source.account == nil, [.albums, .artists, .genres, .tracks].contains(tab),
               let row = viewport.row, row.index > 0 else { return nil }
         return ReturnPage(source: source, tracks: tracks, serverPlays: serverPlays, picks: libraryPicks,
-                          next: next, shelf: row.shelf, pinID: row.key, guide: nil, releasePages: [], owned: owned)
+                          next: next, queueExtent: queueExtent, shelf: row.shelf, pinID: row.key, guide: nil, releasePages: [], owned: owned)
         #else
         return nil
         #endif
     }
 
+    private func openRequestsTab() {
+        closePlaylistDiscovery()
+        if catalog { leaveCatalog() }
+        byEar = nil
+        if exploring || guide != nil { leaveExplore() }
+        recap = nil
+        requests = true
+    }
+
     private func selectRoot(_ destination: Destination) {
+        closePlaylistDiscovery()
+        if catalog { leaveCatalog() }
         guard !television, !session.offlineOnly, savedHome != true else {
             visits.removeAll()
             go(destination)
@@ -1206,12 +1378,18 @@ struct Library: View {
         }
     }
 
-    private func navigateFromSettings(_ destination: Destination?) {
+    private func closeSettings() {
         settings = false
+        settingsTopic = nil
+        settingsTab = .audio
+    }
+
+    private func navigateFromSettings(_ destination: Destination?) {
+        closeSettings()
         quickQueue = false
         playerPane(.mini)
         if let destination { selectRoot(destination) }
-        else { requests = true }
+        else { openRequestsTab() }
     }
 
     private var layoutEditorAction: ((Destination) -> Void)? {
@@ -1232,10 +1410,11 @@ struct Library: View {
         if settings {
             return routePage {
                 PlaybackSettings(session: session, player: player, prefs: player.preferences, automaticLayout: automaticLayout,
-                                 back: { settings = false }, signOut: forget, editGrid: { gridTarget = $0 }, history: { historyOpen = true },
+                                 back: closeSettings, signOut: forget, editGrid: { gridTarget = $0 }, history: { historyOpen = true },
                                  navigate: navigateFromSettings,
                                  layoutEditor: layoutEditorAction,
-                                 downloadOptions: downloadSettingsAction, swipeBack: !expanded && !quickQueue)
+                                 downloadOptions: downloadSettingsAction, swipeBack: !expanded && !quickQueue,
+                                 selected: $settingsTopic, settingsTab: $settingsTab)
             }
         } else if showQueueSuggestions {
             return routePage {
@@ -1301,14 +1480,24 @@ struct Library: View {
             target.resolve(player.preferences.grids)?.immersive == true
     }
 
+    #if os(iOS)
+    @ViewBuilder private func phoneBrowser(split: Bool) -> some View {
+        if playlistDiscovery { playlistDiscoveryPage() }
+        else if let byEar { byEarPage(byEar) }
+        else if exploring || guide != nil { explorePage() }
+        else if catalog { catalogPage() }
+        else { browsing(split: split && recap == nil) }
+    }
+    #endif
+
     private func nowPlayingRoutes(automaticLayout: LayoutTarget, split: Bool) -> AnyView {
         let activeLayout = player.preferences.layoutOverride ?? automaticLayout
         #if os(iOS)
         return routePage {
             ZStack {
-                LibraryContent { self.browsing(split: split && self.recap == nil) }
+                LibraryContent { self.phoneBrowser(split: split) }
                     .onAppear { if player.current == nil { playerOrigin = nil } }
-                    .settingsSwipe(open: true, enabled: !expanded && recap == nil && sequence == nil && !quickQueue && !source.isQueue &&
+                    .settingsSwipe(open: true, enabled: !expanded && !playlistDiscovery && byEar == nil && !exploring && guide == nil && !catalog && recap == nil && sequence == nil && !quickQueue && !source.isQueue &&
                                    actions == nil && !split && !quickFilters && fileSearch == nil &&
                                    (!onBoard || board.selected == nil)) { settings = true }
                     .background { playlistActionTarget }
@@ -1330,7 +1519,11 @@ struct Library: View {
                     }
 
                 if expanded {
+                    // The dock extends past the page inset. Size the sliding layer
+                    // to the whole screen, keeping only its controls inset.
+                    let inset = immersivePlayer(activeLayout) ? CGFloat.zero : screenInset
                     phoneExpandedPlayer(automaticLayout: automaticLayout, activeLayout: activeLayout)
+                        .padding(standardPortrait(automaticLayout, activeLayout) ? 0 : inset)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(uiColors.canvas.ignoresSafeArea())
                         .allowsHitTesting(!playerQueue)
@@ -1340,14 +1533,17 @@ struct Library: View {
                                                    collapse: { playerPane(.mini) }) { origin, step in
                             if step > 0 { swipePreview(origin, step: step) }
                         })
+                        .padding(-inset)
                 }
 
                 if expanded && playerQueue {
                     VStack(spacing: 10) { queuePanel }
+                        .padding(screenInset)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(uiColors.canvas.ignoresSafeArea())
                         .background { playlistActionTarget }
                         .modifier(PhoneSlideLayers(route: "queue", revealsUnderlay: true) { _, _ in EmptyView() })
+                        .padding(-screenInset)
                 }
             }
         }
@@ -1435,6 +1631,10 @@ struct Library: View {
     }
 
     #if os(iOS)
+    private func standardPortrait(_ automatic: LayoutTarget, _ active: LayoutTarget) -> Bool {
+        automatic == .phonePortrait && player.current != nil && active.resolve(player.preferences.grids) == nil
+    }
+
     @ViewBuilder private func phoneExpandedPlayer(automaticLayout: LayoutTarget, activeLayout: LayoutTarget) -> some View {
         if immersivePlayer(activeLayout) {
             LibraryContent { self.playerPanel(target: activeLayout) }
@@ -1446,10 +1646,8 @@ struct Library: View {
                 .accessibilityLabel("Now Playing")
                 .accessibilityAction(.escape) { collapsePlayer() }
                 .accessibilityAction(named: Text("Back to music")) { collapsePlayer() }
-        } else if automaticLayout == .phonePortrait && player.current != nil && activeLayout.resolve(player.preferences.grids) == nil {
-            // Cancel the route inset here, leaving settings, lyrics and custom layouts untouched.
+        } else if standardPortrait(automaticLayout, activeLayout) {
             LibraryContent { self.playerPanel(target: activeLayout, portrait: true) }
-                .padding(-screenInset)
                 .background { PlayerScreen(player: player) }
                 .background { playlistActionTarget }
                 .sheet(item: $playerActions) { track in
@@ -1489,6 +1687,7 @@ struct Library: View {
     }
 
     private var phoneEdgeBackAction: (() -> Void)? {
+        if fullVisual != nil { return { fullVisual = nil } }
         // Never interfere with vertical player/queue modals, active editors, or multi-select.
         if expanded || quickQueue || lyrics || timerOpen || ratingTrack != nil || actions != nil { return nil }
         if editing || editingPlaylist || gridTarget != nil || downloadDraft != nil || dnDraft != nil
@@ -1496,15 +1695,15 @@ struct Library: View {
             || collections != nil || selection != nil || phoneSelection.isSelecting || playlistWrite != nil {
             return nil
         }
-        if settings { return { settings = false } }
+        if settings { return nil } // PlaybackSettings owns the directory and its child routes.
         if editions { return { editions = false } }
         if albumTransfers != nil { return { albumTransfers = nil } }
-        if exploring || guide != nil { return { exploring = false; guide = nil } }
-        if playlistDiscovery { return { playlistDiscovery = false } }
-        if catalog { return { catalog = false } }
+        if exploring || guide != nil { return nil } // Explore owns its nested pages and Back gesture.
+        if playlistDiscovery { return closePlaylistDiscovery }
+        if catalog { return nil } // CatalogSearch owns Back, including the selected artist.
         if smart { return { closeSmart() } }
-        if builder { return { builder = false } }
-        if byEar { return { byEar = false } }
+        if builder != nil { return { builder = nil } }
+        if byEar != nil { return nil } // By Ear handles picker and pending station cancellation.
         if choices != nil { return { choices = nil } }
         if taste { return { taste = false } }
         if weekly != nil { return { weekly = nil } }
@@ -1573,6 +1772,16 @@ struct Library: View {
             if phoneSearch { LibraryContent { self.searchHeader } }
             #endif
             LibraryContent { self.categoryStrip }
+            if source.supportsCollection, !session.offlineOnly, let access {
+                Picker("Collection", selection: Binding(get: { source.albumView }, set: { view in
+                    guard view != source.albumView else { return }
+                    source.albumView = view
+                    restored = nil
+                    refresh(reset: true)
+                })) {
+                    ForEach(access.views, id: \.self) { view in Text(view.label).tag(view) }
+                }.pickerStyle(.menu)
+            }
             LibraryContent { self.sortActions }
             LibraryContent { self.filterActions }
             if let group = source.account { LibraryContent { self.activeRules(group) } }
@@ -1597,7 +1806,10 @@ struct Library: View {
                 }
             },
             downloads: player.downloads == nil ? nil : { openFiles(search) },
-            year: { recap = 0 }, smart: { smart = true }, mixes: { builder = true }, category: tab) {
+            year: { recap = 0 }, playlists: {
+                playlistDisplay = PhonePlaylistDisplay()
+                go(.playlists, fromDock: true)
+            }, mixes: { builder = .library }, category: tab) {
                 LibraryContent { self.searchResultOptions }
             }
             .onChange(of: tab) { _ in searchSongActions = false }
@@ -1609,7 +1821,7 @@ struct Library: View {
         PhonePlaylistToolbar(display: $playlistDisplay, grid: model.library.pages[.playlists].grid,
                              toggleGrid: { model.togglePageGrid(.playlists) }, picks: picks,
                              importFile: session.offlineOnly ? nil : { importingPlaylist = true },
-                             create: { playlistTool = .create }, smart: { smart = true },
+                             create: { creatingPlaylist = true },
                              hasQuery: !source.query.isEmpty, clear: {
             search = ""
             if !source.query.isEmpty { submitSearch() }
@@ -1652,18 +1864,7 @@ struct Library: View {
 
     @ViewBuilder private var scopeControls: some View {
         if tab == .artists && !phoneSearch && !phoneCategory {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: television ? 24 : 12) {
-                    ForEach(ArtistScope.allCases, id: \.self) { option in
-                        Button(option.title) { filterArtists(option) }
-                            .frame(minHeight: 44)
-                            .overlay(alignment: .bottom) {
-                                if source.artistScope == option { Capsule().fill(.tint).frame(height: 3) }
-                            }
-                            .accessibilityAddTraits(source.artistScope == option ? .isSelected : [])
-                    }
-                }.padding(television ? 20 : 4)
-            }.preserveHorizontalScroll()
+            ArtistScopeChoices(scope: source.artistScope) { filterArtists($0) }
         }
         if !phoneSearch && !phonePlaylists && (!phoneCategory || categorySearching) {
             librarySearchField.padding(.bottom, phoneLibraryPage == nil ? 0 : 14)
@@ -1684,7 +1885,7 @@ struct Library: View {
                             source = source.withSort(next)
                             refresh(reset: true)
                         }
-                        PhoneAlbumButton(label: "Search", icon: "search", active: categorySearching || !source.query.isEmpty, raised: false) {
+                        PhoneAlbumButton(label: language[.search], icon: "search", active: categorySearching || !source.query.isEmpty, raised: false) {
                             categorySearching.toggle()
                             if categorySearching { quickFilters = false } else { search = source.query }
                         }
@@ -1737,6 +1938,15 @@ struct Library: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: television ? 24 : 12) {
                 Text(group.matchLabel).foregroundStyle(.secondary)
+                ForEach(group.groups.indices, id: \.self) { index in
+                    let label = group.groups[index].label(names: filterArtistNames)
+                    Button {
+                        let next = group.removingGroup(at: index)
+                        filterArtists(source.artistScope, group: next, clearGroup: next == nil)
+                    } label: {
+                        HStack { Text(label); Image(systemName: "xmark.circle") }.frame(minHeight: 44)
+                    }.accessibilityLabel(Text("Remove " + label))
+                }
                 ForEach(group.rules.indices, id: \.self) { index in
                     let label = group.rules[index].label(names: filterArtistNames, albums: tab == .albums)
                     Button {
@@ -1765,7 +1975,7 @@ struct Library: View {
                     }.frame(minHeight: 44)
                 }.accessibilityAddTraits(quickFilters ? .isSelected : [])
             } else if source.filterable && source.account == nil {
-                Button(source.rules.active ? "Filtered · Edit" : "Filter and sort") { filtering = true }
+                Button(source.hasLibraryFilters ? "Filtered · Edit" : "Filter and sort") { filtering = true }
             }
             if !phoneSearch && showFilterActions && eligible && dnFilters == .retry {
                 Button("Retry DN filters") { dnFilters = .checking }
@@ -1815,7 +2025,8 @@ struct Library: View {
                               filter: options.filter, matchAny: options.any, conditions: options.extras, groups: options.groups,
                               returnHome: source.returnHome, account: clearGroup || destination != tab ? nil : group ?? source.account,
                               serverOrder: clearOrder || destination != tab ? nil : order ?? source.serverOrder,
-                              collectionSort: destination == tab ? source.collectionSort : nil)
+                              collectionSort: destination == tab ? source.collectionSort : nil,
+                              albumView: destination == tab ? source.albumView : .mine)
         refresh(reset: true)
     }
 
@@ -1824,9 +2035,10 @@ struct Library: View {
         PhonePlayerActions(session: session, player: player, model: model, track: track, expired: forget, changed: {
             playerFeedbackRevision += 1
             feedbackChanged()
-        }) { destination in
+        }, hasArtwork: hasArtwork(target)) { destination in
             playerActions = nil
             switch destination {
+            case .visual(let style): fullVisual = style
             case .dismiss: break
             case .close: collapsePlayer()
             case .edit: gridTarget = target
@@ -1839,6 +2051,11 @@ struct Library: View {
         }
     }
     #endif
+
+    private func hasArtwork(_ target: LayoutTarget) -> Bool {
+        guard let layout = target.resolve(player.preferences.grids) else { return true }
+        return layout.item(.artwork) != nil
+    }
 
     private func playerPanel(target: LayoutTarget, portrait: Bool = false) -> some View {
         #if os(iOS)
@@ -1857,7 +2074,7 @@ struct Library: View {
                    showRating: { ratingTrack = player.current }, feedbackChanged: feedbackChanged, showQueue: { playerPane(.queue) },
                    grid: target.resolve(player.preferences.grids), artworkOpen: artwork, follow: follow, showSettings: { settings = true }, showSleep: { timerOpen = true },
                    playlist: { playlistTool = .add([$0]) }, soundMix: { radioTrack = $0 },
-                   portrait: portrait, feedbackRevision: revision)
+                   fullVisual: { fullVisual = $0 }, portrait: portrait, feedbackRevision: revision)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -1897,11 +2114,12 @@ struct Library: View {
     #if os(iOS)
     private func browseTrackMenu(_ track: Track, target: LayoutTarget) -> some View {
         PhoneTrackActions(session: session, player: player, model: model, track: track,
-                          expired: forget, changed: feedbackChanged) { action in
+                          expired: forget, changed: feedbackChanged, hasArtwork: hasArtwork(target)) { action in
             actions = nil
             switch action {
             case .close: break
             case .playlist: playlistTool = .add([track])
+            case .visual(let style): fullVisual = style
             case .player: expanded = true
             case .editLayout: gridTarget = target
             case .suggestions: showQueueSuggestions = true
@@ -1941,11 +2159,12 @@ struct Library: View {
                             Button("Back ten seconds") { player.seek(by: -10) }
                             Button("Forward ten seconds") { player.seek(by: 10) }
                         }.disabled(!player.canSeek)
-                        if let album = track.albumPin { PinButton(album, model: model, suffix: " album") }
+                        if let album = track.albumPin { PinButton(album, model: model, specifyKind: true) }
                     }
                     #endif
                     PlaybackSpeed(player: player)
-                    VisualChoices(open: { actions = nil; expanded = true })
+                    VisualChoices(open: { actions = nil; expanded = true },
+                                  fullVisual: hasArtwork(target) ? nil : { actions = nil; fullVisual = $0 })
                     ScreenSetting()
                     if player.preferences.hasListener {
                         Button("Edit player layout") { actions = nil; gridTarget = target }
@@ -1982,7 +2201,7 @@ struct Library: View {
                 }
                 Button(TrackLink.artist.rawValue) { follow(track, .artist) }
                 Button(TrackLink.album.rawValue) { follow(track, .album) }
-                PinButton(track.pin, model: model, suffix: " song")
+                PinButton(track.pin, model: model, specifyKind: true)
                 FadeControls(player: player, prefs: player.preferences, id: track.id)
                 Feedback(session: session, track: track, store: player.downloads, changed: feedbackChanged).id(track.id)
                 Button("Close") { actions = nil }
@@ -1990,19 +2209,34 @@ struct Library: View {
         }.frame(maxWidth: .infinity)
     }
 
+    #if os(iOS)
+    private var alphabetEnabled: Bool {
+        phoneCategory && AlphabetJump.enabled(source.librarySort, count: picks.count + tracks.count)
+    }
+    #endif
+
     private var results: some View {
         ScrollViewReader { proxy in
             refreshableRows.observePicks(session).task(id: restored?.anchor) {
                 guard let anchor = restored?.anchor else { return }
                 await Task.yield()
                 guard !Task.isCancelled else { return }
-                if anchor == "rows:" + HomeShelf.played.title, opened.contains(HomeShelf.played.rawValue),
-                   extras.albumHistory != nil, let pinID = restored?.pinID {
+                if anchor == "rows:" + HomeShelf.played.title,
+                   source.historyShelf == .played || (opened.contains(HomeShelf.played.rawValue) && extras.albumHistory != nil),
+                   let pinID = restored?.pinID {
                     proxy.scrollTo("listen:" + pinID, anchor: .center)
                 } else { proxy.scrollTo(anchor, anchor: .center) }
                 if anchor.hasPrefix("item:") { restored = nil }
             }
             #if os(iOS)
+            .overlay(alignment: .trailing) {
+                if alphabetEnabled {
+                    AlphabetRail(selection: phoneSelection, sort: source.librarySort, picks: picks, tracks: tracks,
+                                 next: next, loading: loading, failed: failed, more: { refresh() }) {
+                        proxy.scrollTo($0, anchor: .top)
+                    }.id([tab.rawValue, source.query, source.librarySort.title, source.artistScope.rawValue])
+                }
+            }
             .onChange(of: quickFilters) { expanded in
                 if expanded && phoneTrackFilters { proxy.scrollTo("track-filters", anchor: .top) }
             }
@@ -2076,6 +2310,9 @@ struct Library: View {
                 LibraryContent { self.resultTracks }
                 LibraryContent { self.resultFooter }
             }.padding(television ? 28 : 4)
+            #if os(iOS)
+            .padding(.trailing, alphabetEnabled ? 32 : 0)
+            #endif
         }
         #if os(iOS)
         .disabled(playlistWrite != nil && (detail?.kind == .playlist || source.isSmartPlaylist))
@@ -2096,15 +2333,28 @@ struct Library: View {
         .id(detail?.id ?? tab.rawValue + source.query)
     }
 
+    private var genreSuggestion: DiscoverGuide? {
+        guard (phoneSearch || television), !loading, !failed, tab == .genres,
+              search.trimmingCharacters(in: .whitespacesAndNewlines) == source.query else { return nil }
+        return source.genreSearchGuide(picks, libraryOnly: libraryOnly,
+                                       offline: session.offlineOnly || player.downloads?.online == false)
+    }
+
     @ViewBuilder private var resultIntro: some View {
-        if detail == nil && source.returnHome && source.section == nil {
-            Button("Back to Home", action: leaveSection)
+        if detail == nil && source.returnHome && source.section == nil &&
+            (television || (phoneLibraryPage == nil && source.historyShelf == nil) || requests || fileSearch != nil) {
+            Button(language[.pinBackHome], action: leaveSection)
+            if let shelf = source.historyShelf { heading(model.layout.title(shelf, language)) }
         }
         if tab == .added && detail == nil {
-            if !source.returnHome { Button("Back to Library") { go(.collection) } }
-            Text("Recently added").font(.headline).foregroundStyle(.tint)
+            if !source.returnHome { Button(language[.pinBackLibrary]) { go(.collection) } }
+            Text(language[.savedAdded]).font(.headline).foregroundStyle(.tint)
         }
         if home { yearBanner }
+        if let target = genreSuggestion {
+            LibraryShortcut(label: language[.genreSearchAction].replacingOccurrences(of: "{term}", with: target.title),
+                            icon: "tags") { guide = target }
+        }
         if !phoneSearch && tab == .all && detail == nil && !source.query.isEmpty {
             Button(language[.searchBeyond]) { catalog = true }
         }
@@ -2122,7 +2372,7 @@ struct Library: View {
         #endif
         if let section = source.section {
             HStack {
-                Button(source.returnHome ? "Back to Home" : "Back to Library", action: leaveSection)
+                Button(source.returnHome ? language[.pinBackHome] : language[.pinBackLibrary], action: leaveSection)
                 Text(section.name).font(.headline).foregroundStyle(.tint)
             }
             if let store = player.downloads, let collection = DownloadCollection(section) {
@@ -2133,28 +2383,43 @@ struct Library: View {
         }
     }
 
+    private var canSaveAccountPlaylist: Bool {
+        guard let playlist = source.accountPlaylist else { return false }
+        return access != nil || !playlist.extended
+    }
+
     @ViewBuilder private var resultCommands: some View {
         if !phoneSearch && source.serverOrder != nil {
             Text("Saved filters and playlists keep their own sort order.").font(.caption).foregroundStyle(.secondary)
         }
-        if !phoneSearch && source.accountPlaylist != nil {
+        if !phoneSearch && canSaveAccountPlaylist {
             Button("Save as smart playlist") { smart = true }
         } else if !phoneSearch && source.filterable && source.account != nil {
             Text(!source.query.isEmpty ? "Clear the search to save these rules as a playlist."
+                 : source.albumView != .mine ? "Switch to My library to save a smart playlist."
+                 : access != nil ? "Saving Favorites requires space for a Favorite rule and at most one level of groups."
                  : "To save Favorites as a playlist, use Match all with up to 7 rules.").foregroundStyle(.secondary)
         }
-        if !phoneSearch && !phoneCategory && source.account == nil && source.filterable && source.playlistRules.valid {
+        if !phoneSearch && !phoneCategory, let draft = source.devicePlaylist {
             Button("Save as smart playlist") {
-                smartInitial = source.playlistRules
+                smartInitial = draft
                 smart = true
             }
         }
         if (tab == .playlists || tab == .all) && detail == nil {
             if !phonePlaylists && !phoneSearch {
+                #if os(tvOS)
                 Button("Smart playlists") { smart = true }
+                #endif
                 HStack {
-                    if tab == .playlists { Button("New playlist") { playlistTool = .create } }
-                    Button("Mix Builder") { builder = true }
+                    if tab == .playlists {
+                        #if os(tvOS)
+                        Button("New playlist") { playlistTool = .create }
+                        #else
+                        Button("New playlist") { creatingPlaylist = true }
+                        #endif
+                    }
+                    Button("Mix Builder") { builder = .library }
                 }
             }
             if playlistsIncomplete {
@@ -2167,7 +2432,7 @@ struct Library: View {
     @ViewBuilder private var resultDetail: some View {
         if let detail {
             let candidate = player.downloads != nil && !loading && !failed ? detail.remembering(tracks) : detail
-            if !phoneArtist && !phonePlaylistDetail && (television || (detail.kind != .album && detail.kind != .mix)) {
+            if !phoneArtist && !phonePlaylistDetail && (television || (detail.kind != .album && detail.kind != .mix && detail.kind != .radio)) {
                 HStack {
                     Button("Back", action: backToList)
                     Text(detail.title).lineLimit(1).foregroundStyle(.tint)
@@ -2187,7 +2452,7 @@ struct Library: View {
             }
             #endif
             #if os(iOS)
-            if detail.kind == .mix {
+            if detail.kind == .mix || detail.kind == .radio {
                 let parts = daily.map { CollectionArt(mix: $0).parts } ?? []
                 PhonePlaylistTitle(session: session, pin: candidate,
                                    parts: parts.isEmpty ? model.gallery.art(detail.id).parts : parts,
@@ -2211,37 +2476,77 @@ struct Library: View {
                 smartRefresh(detail)
             }
             if detail.kind == .album {
+                if let access, !session.offlineOnly {
+                    AlbumMembership(session: session, access: access, pin: detail, expired: forget, changed: libraryChanged)
+                        .id(detail.id + String(membershipRevision))
+                }
                 #if os(iOS)
                 LibraryContent { self.phoneAlbum(candidate) }
                 #else
-                AlbumHeader(session: session, pin: detail, state: album, stars: $showRatings, versions: { editions = true },
+                AlbumHeader(tracks: tracks, paged: next != nil, session: session, pin: detail, state: album, stars: $showRatings, versions: { editions = true },
                             transfers: { albumTransfers = $0 }) { go(tab, $0) }
                 #endif
             } else if detail.kind == .artist {
                 LibraryContent { self.artistHeader(detail) }
-            } else if !phonePlaylistDetail, let station = detail.libraryRadio { Button(detail.label + " radio") { go(tab, station) } }
-            if detail.kind == .genre, let target = genreGuide(detail.key) {
-                Button("Explore genre") { guide = target }
+            } else if !phonePlaylistDetail, let station = detail.libraryRadio {
+                Button(detail.kind == .genre ? language[.exploreGenreRadio] : detail.label + " radio") { go(tab, station) }
             }
-            if detail.kind == .radio && !loading && !failed {
-                Text(detail.detail).font(.caption).foregroundStyle(.secondary)
-                HStack {
-                    if !tracks.isEmpty {
-                        Button("Start station") {
-                            player.startStation(Station(radio: detail), tracks: tracks, session: session)
-                            expanded = true
-                        }
-                    }
-                    Button("New radio mix") {
-                        if !tracks.isEmpty { model.rememberBatch(detail, songs: tracks) }
-                        radioExclude = tracks.map(\.id)
-                        refresh(reset: true)
-                    }
-                }.font(.caption)
-                Text("Start station keeps adding similar tracks. Play runs this batch once.")
+            if detail.kind == .genre, let target = genreGuide(detail.key) {
+                Button(language[.exploreGenre]) { guide = target }
+            }
+            if detail.kind == .radio && (!loading || reloadingBoard) && !failed {
+                radioControls(detail)
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
+    }
+
+    @ViewBuilder private func radioControls(_ pin: Pin) -> some View {
+        let start: () -> Void = {
+            shuffling = nil
+            player.startStation(Station(radio: pin), tracks: tracks, session: session)
+            expanded = true
+        }
+        let newMix: () -> Void = {
+            guard !loading else { return }
+            if !tracks.isEmpty { model.rememberBatch(pin, songs: tracks) }
+            refreshBoard()
+        }
+        if television { Text(pin.caption(language)).font(.caption).foregroundStyle(.secondary) }
+        if let refreshNotice { Text(language[refreshNotice]).foregroundStyle(.secondary) }
+        #if os(iOS)
+        if tracks.isEmpty {
+            Button(language[.mixRadioNew], action: newMix).listeningSecondary()
+            Text(language[.exploreStationEmpty]).foregroundStyle(.secondary)
+        } else {
+            HStack {
+                Button(action: start) {
+                    Label(language[.exploreStationStart], systemImage: "radio")
+                }.listeningPrimary()
+                Spacer(minLength: 4)
+                PhoneAlbumButton(label: language[.mixRadioNew], icon: "refresh_cw", action: newMix)
+            }
+            Text(language[.radioInfo]).font(.subheadline).foregroundStyle(.secondary)
+            Divider()
+            HStack(spacing: 4) {
+                Text(language[tracks.count == 1 ? .queueOneTrack : .queueManyTracks]
+                    .replacingOccurrences(of: "{n}", with: String(tracks.count))).font(.headline)
+                Spacer(minLength: 0)
+                PhoneAlbumButton(label: language[.radioPlayOnce], icon: "play") {
+                    shuffling = nil
+                    player.play(tracks, at: 0, session: session, next: more)
+                }
+                shuffleButton(tracks, query: more == nil ? nil : source, albumStyle: true)
+                PhoneAlbumButton(label: language[.morePick], icon: "ellipsis_vertical") { offerTracks(tracks) }
+            }
+        }
+        #else
+        HStack {
+            if !tracks.isEmpty { Button(language[.exploreStationStart], action: start) }
+            Button(language[.mixRadioNew], action: newMix)
+        }.font(.caption)
+        Text(language[tracks.isEmpty ? .exploreStationEmpty : .radioInfo]).font(.caption).foregroundStyle(.secondary)
+        #endif
     }
 
     @ViewBuilder private var homeResultShelves: some View {
@@ -2251,27 +2556,27 @@ struct Library: View {
             if let shortcut = shelf.shortcut {
                 Button { openShortcut(shortcut) } label: {
                     HStack {
-                        Text(model.layout.titles[shelf] ?? shortcut.title)
+                        Text(model.layout.title(shelf, language))
                         Spacer()
                         Image(systemName: "chevron.right")
-                    }.frame(minHeight: 44)
+                    }.frame(minHeight: 44).contentShape(Rectangle())
                 }
                 #if os(iOS)
-                .listeningSecondary()
+                .font(.headline).buttonStyle(.plain)
                 #endif
-            } else if (shelf == .listens || shelf == .played),
-                      let data = shelf == .played ? extras.albumHistory : extras.history {
+            } else if requested == loadedShelves, model.displays[shelf.rawValue]?.preview != false,
+                      let data = extras.historyFor(shelf), !data.listens.isEmpty {
                 let anchor = "rows:" + shelf.title
                 let style = model.displays[shelf.rawValue] ?? (shelf == .played ? ShelfDisplay.discovery(television: television) : nil)
                 let title = !television && shelf == .listens && model.layout.titles[shelf] == nil
-                    ? "Recently played" : model.layout.title(shelf)
+                    ? language[.savedPlayed] : model.layout.title(shelf, language)
                 sectionHeading(title, shelf.rawValue, expandable: true)
                 ListenShelf(session: session, model: model, data: data,
                             display: style, expanded: opened.contains(shelf.rawValue),
                             restoreID: restored?.shelf == anchor ? restored?.pinID : nil,
                             restored: { restored = nil }, listen: lookupListen)
                     .id(anchor)
-            } else if shelf.discovery || (shelf.guidePreview && extras.guides(shelf).count == 1) {
+            } else if shelf.discovery || (requested == loadedShelves && shelf.guidePreview && extras.guides(shelf).count == 1) {
                 discoverySection(shelf, display: model.displays[shelf.rawValue], anchor: "rows:" + shelf.title,
                                  chart: extras.guides(shelf).first)
             } else { LibraryContent { self.homeSection(shelf) } }
@@ -2305,7 +2610,12 @@ struct Library: View {
     }
 
     @ViewBuilder private var resultShelves: some View {
-        if home {
+        if let recentPlays {
+            let anchor = "rows:" + HomeShelf.played.title
+            ListenShelf(session: session, model: model, data: recentPlays, display: nil, expanded: true,
+                        restoreID: restored?.shelf == anchor ? restored?.pinID : nil,
+                        restored: { restored = nil }, listen: lookupListen)
+        } else if home {
             LibraryContent { self.homeResultShelves }
         } else if discover {
             LibraryContent { self.discoverResultShelves }
@@ -2317,12 +2627,14 @@ struct Library: View {
 
     @ViewBuilder private var resultExtras: some View {
         if home || (discover && !requested.isEmpty) {
-            if loadingShelves { ProgressView("Loading sections…") }
+            if loadingShelves { ProgressView(language[.homeLoadingSections]) }
             if !loadingShelves && requested == loadedShelves && !requested.isEmpty && !extras.unavailable.isEmpty {
-                Text("Couldn’t update · " + extras.unavailable.map { $0.title }.joined(separator: ", ")).foregroundStyle(.secondary)
-                Button("Retry sections") { reloadShelves(extras.unavailable) }
+                let names = extras.unavailable.map { home ? model.layout.title($0, language) : $0.label(language) }
+                Text(language[.homeSectionFailure].replacingOccurrences(of: "{title}", with: names.joined(separator: ", ")))
+                    .foregroundStyle(.secondary)
+                Button(language[.homeRetrySections]) { reloadShelves(extras.unavailable) }
             }
-            if home && model.layout.recent { sectionHeading("Recently added", ShelfDisplay.recent) }
+            if home && model.layout.recent { sectionHeading(language[.savedAdded], ShelfDisplay.recent) }
         }
         if loading || failed, next == nil, tracks.isEmpty, !phonePlaylistDetail,
            let detail, let store = player.downloads {
@@ -2339,13 +2651,13 @@ struct Library: View {
             if phoneSearch {
                 PhoneSearchFailure(retry: { refresh() },
                                    downloads: player.downloads == nil ? nil : { openFiles(source.query) })
-            } else { Button("Couldn’t load · Retry") { refresh() } }
+            } else { Button(language[.pinLoadRetry]) { refresh() } }
             #else
-            Button("Couldn’t load · Retry") { refresh() }
+            Button(language[.pinLoadRetry]) { refresh() }
             #endif
             if next != nil, source.account?.usesClock == true {
-                Text(refreshNotice ?? "If this page has expired, refresh from the beginning.").foregroundStyle(.secondary)
-                Button("Refresh from first page", action: refreshBoard)
+                Text(language[refreshNotice ?? .homeExpiredPage]).foregroundStyle(.secondary)
+                Button(language[.homeFirstPage], action: refreshBoard)
             }
             if !smartLimit, let list = model.layout.smart.first(where: { $0.pin.id == detail?.id }), let store = player.downloads {
                 OfflineSmartButton(store: store, list: list) { player.play($0, at: 0, session: session) }
@@ -2359,34 +2671,38 @@ struct Library: View {
             }
         } else if loading && phonePlaylistDetail && source.isSmartPlaylist && !reloadingBoard {
             if let preview = smartPreview, preview.revision == revision {
-                ProgressView("Loading… · \(preview.count)")
+                ProgressView("\(language[.savedLoading]) · \(preview.count)")
                 ForEach(preview.tracks.indices, id: \.self) { index in
                     LoadingPlaylistRow(number: index + 1, track: preview.tracks[index])
                 }
-            } else { ProgressView("Loading…") }
+            } else { ProgressView(language[.savedLoading]) }
         } else if loading { ProgressView() }
         else if owned != nil && picks.isEmpty {
             Text(next == nil ? "No library releases of this type." : "Load more to check the remaining releases.")
                 .foregroundStyle(.secondary)
         }
         else if detail?.kind == .mix && tracks.isEmpty {
-            Text("No playable songs in this daily mix right now.").foregroundStyle(.secondary)
-            Button("Refresh mix") { refresh(reset: true) }
+            Text(language[.mixDailyEmpty]).foregroundStyle(.secondary)
+            Button(language[.mixRefresh]) { refresh(reset: true) }
         }
         else if phoneLibraryPage == .favorites && tracks.isEmpty && next == nil {
             emptyFavorites
         }
-        else if !(phoneSearch && tab == .all && source.query.isEmpty) && !inlineCatalogSuppressesEmpty && tracks.isEmpty && playlistOrder == nil && picks.isEmpty && visible.isEmpty && !discover && (!home || model.layout.recent) {
+        else if detail?.kind != .radio && !(phoneSearch && tab == .all && source.query.isEmpty) && !inlineCatalogSuppressesEmpty && recentPlays == nil && tracks.isEmpty && playlistOrder == nil && picks.isEmpty && visible.isEmpty && genreSuggestion == nil && !discover && (!home || model.layout.recent) {
             Text(detail?.kind == .artist ? "No matches in your library for " + source.artistSection.rawValue + "." :
                  tab == .all && detail == nil && source.query.isEmpty ? "Search artists, albums and tracks together." : source.query.isEmpty ?
-                 "No playable library music here yet." : language[.searchNoMatch])
+                 language[.homeNoMusic] : language[.searchNoMatch])
                 .foregroundStyle(.secondary)
         }
     }
 
     @ViewBuilder private var resultTracks: some View {
-        if tab == .all && detail == nil && !tracks.isEmpty { heading(phoneSearch ? "Songs in your library" : "Tracks") }
+        if tab == .all && detail == nil && !tracks.isEmpty { heading(phoneSearch ? (access == nil ? "Songs in your library" : "Songs on the server") : "Tracks") }
         if source.artistSection == .appearances && !tracks.isEmpty { heading("Guest tracks") }
+        if detail?.kind == .artist && source.artistSection == .popularity && !tracks.isEmpty {
+            Text("ListenBrainz top 50 first when available. Other songs stay in library order.")
+                .font(.callout).foregroundStyle(.secondary)
+        }
         if phoneArtist { Text("All songs").font(.headline).frame(maxWidth: .infinity, alignment: .leading).id("artist-songs") }
         if home, let display = preview(ShelfDisplay.recent), !tracks.isEmpty {
             ShelfPreview(session: session, model: model, display: display,
@@ -2455,35 +2771,51 @@ struct Library: View {
 
     @ViewBuilder private var discoverHeader: some View {
         HStack {
-            if television { heading("Discover") } else { Text(language[.discover]).font(.largeTitle.bold()).foregroundStyle(.tint) }
+            if television { heading(language[.discover]) } else { Text(language[.discover]).font(.largeTitle.bold()).foregroundStyle(uiColors.heading) }
             Spacer()
             if television && (!loading || reloadingBoard) {
-                PageAction(label: loading || loadingShelves ? "Refreshing…" : "Refresh", icon: "refresh_cw", action: refreshBoard)
+                PageAction(label: language[loading || loadingShelves ? .discoverRefresh : .refresh], icon: "refresh_cw", action: refreshBoard)
             }
-            if television && model.canEdit { PageAction(label: "Edit", icon: "pencil") { editing = true }.accessibilityLabel("Edit Discover") }
+            if television && model.canEdit { PageAction(label: language[.editCommand], icon: "pencil") { editing = true }.accessibilityLabel(language[.discoverEdit]) }
         }.font(.caption)
         if let discoverNotice { Text(discoverNotice).font(.caption).foregroundStyle(.secondary) }
-        if offerImport && mayOffer {
-            Button("Import ListenBrainz history…") { historyOpen = true }
-            Button("Dismiss import offer") { model.dismissImport() }.font(.caption)
+        if mayOffer, let importPrompt {
+            HistoryBanner(prompt: importPrompt, open: { historyOpen = true }, dismiss: model.dismissImport)
         }
         if television { discoverShortcuts }
     }
 
     @ViewBuilder private var discoverShortcuts: some View {
-        if !loading && model.discover.sections.contains(.genres) && !picks.contains(where: { $0.pin.kind == .genre }) {
+        let findGenre = !loading && model.discover.sections.contains(.genres) && !picks.contains(where: { $0.pin.kind == .genre })
+        let links = model.discover.shortcuts
+        let limit = findGenre ? 3 : 4
+        if television && findGenre {
             FindGenre(rows: []) { guide = $0 }
         }
-        if !model.discover.shortcuts.isEmpty {
+        if !television && links.count > limit {
+            HStack {
+                Text(language[.boardShortcuts]).font(.headline).foregroundStyle(uiColors.accent).accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button { allDiscoverLinks.toggle() } label: {
+                    Text(language[allDiscoverLinks ? .homeShowLess : .homeShowAll])
+                        .font(.subheadline.weight(.semibold)).frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).foregroundStyle(uiColors.accent)
+                .accessibilityLabel(language[allDiscoverLinks ? .homeShowLess : .homeShowAll] + " · " + language[.boardShortcuts])
+            }
+        }
+        if !links.isEmpty || (!television && findGenre) {
             let gap: CGFloat = television ? 30 : 10
+            let visibleLinks = links.prefix(television || allDiscoverLinks ? links.count : limit)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: television ? 320 : 130), spacing: gap)], spacing: gap) {
-                ForEach(model.discover.shortcuts, id: \.rawValue) { action in
+                if !television && findGenre { FindGenre(rows: []) { guide = $0 } }
+                ForEach(visibleLinks, id: \.rawValue) { action in
                     #if os(tvOS)
                     Button { openShortcut(action) } label: {
-                        Text(model.discover.titles[action] ?? action.title).frame(maxWidth: .infinity, minHeight: 38)
+                        Text(model.discover.label(action, language)).frame(maxWidth: .infinity, minHeight: 38)
                     }
                     #else
-                    LibraryShortcut(label: model.discover.titles[action] ?? action.title, icon: action.shortcutGlyph) {
+                    LibraryShortcut(label: model.discover.label(action, language), icon: action.shortcutGlyph) {
                         openShortcut(action)
                     }
                     #endif
@@ -2500,9 +2832,9 @@ struct Library: View {
         case .past: weekly = .past
         case .year: recap = 0
         case .settings: weeklySettings = true
-        case .playlist: playlistDiscovery = true
+        case .playlist: playlistChoices = nil; playlistDiscovery = true
         case .charts: chartStart = .popular; chartPeriod = .month; exploring = true
-        case .byEar: byEarStart = soundSeed ?? player.current; byEar = true
+        case .byEar: byEar = ByEarVisit(seed: soundSeed ?? player.current)
         case .taste: taste = true
         case .requests: requests = true
         default: break
@@ -2512,19 +2844,20 @@ struct Library: View {
     @ViewBuilder private var discoverRows: some View {
         let sections = model.discover.rows(picks, guides, extras: requested == loadedShelves ? extras : HomePicks(), phone: !television)
         if sections.isEmpty && discoverNotice == nil && !loading && !failed && (requested.isEmpty || (!loadingShelves && requested == loadedShelves && extras.unavailable.isEmpty)) {
-            Text("No items in these sections yet. Edit Discover to choose other sections.").foregroundStyle(.secondary)
+            Text(language[.discoverEmpty]).foregroundStyle(.secondary)
         }
         ForEach(sections) { row in
             let display = model.discover.displays[row.block] ??
                 (row.block.recommendation == nil ? nil : ShelfDisplay.discovery(television: television))
             let name = "rows:" + row.id
+            let title = row.block == .albums ? row.title : model.discover.label(row.block, language)
             if row.block == .genres { FindGenre(rows: row.rows) { guide = $0 } }
             if let feature = row.block.preview {
                 discoverySection(feature, display: display, anchor: name, customName: model.discover.titles[row.block])
             } else if let shelf = row.block.recommendation, row.guides.count == 1 {
                 discoverySection(shelf, display: display, anchor: name, chart: row.guides.first, customName: model.discover.titles[row.block])
             } else {
-                if display != nil { sectionHeading(row.title, row.id, expandable: true) }
+                if display != nil { sectionHeading(title, row.id, expandable: true) }
                 if let display, !opened.contains(row.id) {
                     ShelfPreview(session: session, model: model, display: display, picks: row.rows,
                                  guides: row.guides, restoreID: restored?.shelf == name ? restored?.pinID : nil,
@@ -2534,20 +2867,49 @@ struct Library: View {
                     }.id(name)
                 } else if !row.guides.isEmpty {
                     if row.guides.count == 1, let one = row.guides.first, one.title == row.title {
-                        if display == nil { heading(row.title) }
+                        if display == nil { heading(title) }
                         HStack {
                             if let tile = one.items.first(where: { $0.tile != nil })?.tile {
                                 AlbumThumbnail(session: session, id: "", side: television ? 100 : 56, tile: tile)
                             }
                             musicRow(one.hint, "Browse") { guide = one }
                         }
-                    } else { suggestions(row.guides, row.title, showTitle: display == nil) }
+                    } else { suggestions(row.guides, title, showTitle: display == nil) }
                 } else if shelves {
-                    televisionGroup(row.title, row.rows, showTitle: display == nil, rowID: row.id)
+                    televisionGroup(title, row.rows, showTitle: display == nil, rowID: row.id)
                 } else {
-                    if display == nil { heading(row.title) }
+                    if display == nil { heading(title) }
                     pickRows(row.rows, showTitle: false, group: row.id)
                 }
+            }
+        }
+    }
+
+    @ViewBuilder private func weeklyShelfUpdate(_ build: WeeklyRefresh, summary: String, hasPicks: Bool) -> some View {
+        let active = boardVisible && !loading && !loadingShelves && player.downloads?.online != false
+        if let notice = weeklyNotice, notice.build === build {
+            if notice.label == .showNewPicks {
+                Button(language[.showNewPicks]) { reloadShelves([.week]) }
+                    #if os(iOS)
+                    .listeningSecondary()
+                    #endif
+                    .disabled(!active)
+            } else {
+                Text(language[notice.label]).font(.caption).foregroundStyle(.secondary)
+            }
+        } else {
+            Text(summary).font(.caption).foregroundStyle(.secondary).task(id: active ? build : nil) {
+                guard active else { return }
+                do {
+                    let page = try await build.settled(session, language: language)
+                    guard !Task.isCancelled, extras.previews[.week]?.weeklyRefresh === build, !session.offlineOnly else { return }
+                    if let page, !hasPicks {
+                        extras = extras.replacingWeek(build, with: page)
+                    } else {
+                        weeklyNotice = (build, page == nil ? .discoverStillUpdating : .showNewPicks)
+                    }
+                } catch DNError.signedOut { if !Task.isCancelled { forget() } }
+                catch { /* A hidden shelf resumes its remaining checks on return. */ }
             }
         }
     }
@@ -2557,44 +2919,57 @@ struct Library: View {
         let style = display ?? .discovery(television: television)
         let current = requested == loadedShelves && periods[shelf] == loadedPeriods[shelf]
         let data = chart?.preview(capacity: style.capacity) ?? (current ? extras.previews[shelf] : nil)
-        let label = customName ?? (home ? model.layout.titles[shelf] : nil) ?? shelf.titleFor(style.period)
+        let label = customName ?? (home ? model.layout.titles[shelf] : nil) ?? shelf.titleFor(style.period, language: language)
+        let headingID = "heading:" + anchor
         let open: () -> Void = {
+            if television {
+                restored = ReturnPage(source: source, tracks: tracks, serverPlays: serverPlays, picks: libraryPicks, next: next, queueExtent: queueExtent,
+                                      shelf: headingID, pinID: "", guide: nil, releasePages: [], owned: nil)
+            }
             if let chart { guide = chart }
             if shelf == .told { choices = "" }
             if shelf == .groups { taste = true }
             if let tab = shelf.weekly { weekly = tab }
             if let section = shelf.explore { chartStart = section; chartPeriod = style.period; exploring = true }
         }
-        if discover && !television {
+        if !television {
             Button(action: open) {
                 HStack {
                     Text(label).font(.headline).foregroundStyle(uiColors.text)
                     Spacer()
                     AppGlyph(name: "chevron_right").frame(width: 20, height: 20).foregroundStyle(uiColors.muted)
                 }.frame(minHeight: 44).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel("View all · " + label).accessibilityAddTraits(.isHeader)
-        } else if television {
+            }.buttonStyle(.plain).accessibilityLabel(language[.homeShowAll] + " · " + label).accessibilityAddTraits(.isHeader)
+        } else {
             // Up and Down follow the current column. A trailing-only action
             // can be skipped entirely between the shortcuts and the cards.
             Button(action: open) {
                 HStack {
                     Text(label).font(.headline)
                     Spacer()
-                    Text("View all").font(.caption)
+                    Text(language[.homeShowAll]).font(.caption)
                     Image(systemName: "chevron.right").font(.caption)
                 }.frame(maxWidth: .infinity).contentShape(Rectangle())
-            }.accessibilityLabel("View all · " + label)
-        } else {
-            HStack {
-                heading(label)
-                Spacer()
-                Button("View all", action: open).font(.caption).accessibilityLabel("View all · " + label)
-            }
+            }.accessibilityLabel(language[.homeShowAll] + " · " + label)
+                .focused($homeLinkFocus, equals: headingID)
+                .id(headingID)
+                .task(id: restored?.shelf) {
+                    guard restored?.shelf == headingID else { return }
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    homeLinkFocus = headingID
+                    restored = nil
+                }
         }
         if let data, style.preview {
             let summary = data.summary(language)
-            if !summary.isEmpty { Text(summary).font(.caption).foregroundStyle(.secondary) }
-            else if data.cards.isEmpty { Text("Nothing here yet.").foregroundStyle(.secondary) }
+            if let build = data.weeklyRefresh {
+                weeklyShelfUpdate(build, summary: summary, hasPicks: !data.cards.isEmpty)
+            } else if !summary.isEmpty {
+                Text(summary).font(.caption).foregroundStyle(.secondary)
+            } else if data.cards.isEmpty {
+                Text(language[.emptyGuide]).font(.caption).foregroundStyle(.secondary)
+            }
             // Pass the value from this player observer, so joining or leaving
             // a Jam updates all visible cards without a subscription per tile.
             let canPreview = player.listeningAlong == nil && !session.offlineOnly && player.downloads?.online != false
@@ -2604,7 +2979,7 @@ struct Library: View {
                          discovery: (player, forget, canPreview)) { index in
                 let card = data.cards[index]
                 if television {
-                    restored = ReturnPage(source: source, tracks: tracks, serverPlays: serverPlays, picks: libraryPicks, next: next,
+                    restored = ReturnPage(source: source, tracks: tracks, serverPlays: serverPlays, picks: libraryPicks, next: next, queueExtent: queueExtent,
                                           shelf: anchor, pinID: card.returnKey(index), guide: nil, releasePages: [], owned: nil)
                 }
                 if shelf == .told { choices = card.preference ?? "" }
@@ -2633,11 +3008,11 @@ struct Library: View {
                 HStack {
                     Text(title)
                     Spacer()
-                    Image(systemName: expanded ? "chevron.up" : "chevron.right")
-                        .accessibilityLabel(expanded ? "Show less" : "Show all")
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        .accessibilityLabel(language[expanded ? .homeShowLess : .homeShowAll])
                 }.frame(minHeight: 44).contentShape(Rectangle())
                 #else
-                Text(title + (expanded ? " · Show less" : " · Show all"))
+                Text(title + " · " + language[expanded ? .homeShowLess : .homeShowAll])
                 #endif
             }.font(.headline).frame(maxWidth: .infinity, alignment: .leading)
             #if os(iOS)
@@ -2648,13 +3023,14 @@ struct Library: View {
 
     @ViewBuilder private func homeSection(_ shelf: HomeShelf) -> some View {
         let name = "rows:" + shelf.title
-        let label = !television && shelf == .added && model.layout.titles[shelf] == nil ? "Recently added" : model.layout.title(shelf)
+        let label = !television && shelf == .added && model.layout.titles[shelf] == nil ? language[.savedAdded] : model.layout.title(shelf, language)
         let all = picks.filter { $0.shelf == shelf.title }
-        let charts = extras.guides(shelf)
+        let charts = requested == loadedShelves ? extras.guides(shelf) : []
         let chartDisplay: ShelfDisplay? = shelf.guidePreview || (!television && shelf == .added) ? .discovery(television: television) : nil
-        let hasMore = extras.continuation(shelf) != nil
+        let hasMore = requested == loadedShelves && extras.continuation(shelf) != nil
         let custom = model.displays[shelf.rawValue] != nil || chartDisplay != nil
-        let linked = shelf.librarySource(source.artistScope)
+        let preview = model.displays[shelf.rawValue]?.preview != false
+        let linked = shelf.headingSource(source.artistScope, preview: preview && !all.isEmpty)
         let controls = linked != nil || custom || hasMore || all.first?.pin.kind == .track || all.count > ShelfDisplay.standard
         let rows = controls && !custom && !opened.contains(shelf.rawValue) ? shelf.standardPreview(all) : all
         if let linked {
@@ -2663,8 +3039,11 @@ struct Library: View {
                     Text(label)
                     Spacer()
                     Image(systemName: "chevron.right")
-                }.font(.headline).frame(minHeight: 44)
+                }.font(.headline).frame(minHeight: 44).contentShape(Rectangle())
             }
+            #if os(iOS)
+            .buttonStyle(.plain)
+            #endif
             .focused($homeLinkFocus, equals: shelf.anchor)
             .id(shelf.anchor)
             .task(id: restored?.shelf) {
@@ -2676,10 +3055,14 @@ struct Library: View {
             }
         } else if controls { sectionHeading(label, shelf.rawValue, expandable: true) }
         if !controls && (!rows.isEmpty || !charts.isEmpty) { heading(label) }
-        if opened.contains(shelf.rawValue), all.first?.pin.kind == .track {
+        if linked == nil && opened.contains(shelf.rawValue), all.first?.pin.kind == .track {
             shelfActions(shelf, songs: extras.songs(shelf))
         }
-        if !opened.contains(shelf.rawValue), let display = model.displays[shelf.rawValue] ?? chartDisplay {
+        if linked != nil && (!preview || (all.isEmpty && charts.isEmpty)) {
+            if preview && !loadingShelves && requested == loadedShelves && headings == loadedHeadings && extras.emptyPreview(shelf) {
+                Text(language[extras.historyFor(shelf)?.note ?? .emptyGuide]).foregroundStyle(.secondary)
+            }
+        } else if !opened.contains(shelf.rawValue), let display = model.displays[shelf.rawValue] ?? chartDisplay {
             ShelfPreview(session: session, model: model, display: display, picks: rows,
                          guides: charts,
                          restoreID: restored?.shelf == name ? restored?.pinID : nil,
@@ -2690,8 +3073,9 @@ struct Library: View {
         } else if !charts.isEmpty { suggestions(charts, shelf.title, showTitle: false) }
         else if shelves { televisionGroup(shelf.title, rows, showTitle: false) }
         else { pickRows(rows, showTitle: false) }
-        if hasMore && opened.contains(shelf.rawValue) {
-            Button((pageError == shelf ? "Retry " : paging == shelf ? "Loading · " : "Load more · ") + label) {
+        if linked == nil && hasMore && opened.contains(shelf.rawValue) {
+            let action: InterfaceLabel = pageError == shelf ? .homeRetryShelf : paging == shelf ? .homeLoadingShelf : .homeLoadShelf
+            Button(language[action].replacingOccurrences(of: "{title}", with: label)) {
                 guard paging == nil, !loadingShelves else { return }
                 pageError = nil
                 paging = shelf
@@ -2705,7 +3089,7 @@ struct Library: View {
                                             albumStyle: Bool = false, artistStyle: Bool = false) -> some View {
         let cancel = shuffling.map { $0.shelf == shelf } ?? false
         let retry = shuffleError.map { $0.shelf == shelf } ?? false
-        let label = cancel ? "Cancel shuffle" : retry ? "Retry shuffle" : "Shuffle"
+        let label = language[cancel ? .homeShuffleCancel : retry ? .homeShuffleRetry : .shuffle]
         let action: () -> Void = {
             shuffleError = nil
             shuffling = nil
@@ -2734,11 +3118,11 @@ struct Library: View {
         if !songs.isEmpty {
             let next = extras.continuation(shelf)
             HStack(spacing: television ? 28 : 8) {
-                Button("Play") { shuffling = nil; player.play(songs, at: 0, session: session, next: next) }
+                Button(language[.play]) { shuffling = nil; player.play(songs, at: 0, session: session, next: next) }
                 if songs.count > 1 || next != nil {
                     shuffleButton(songs, query: extras.shuffleSource(shelf), shelf: shelf)
                 }
-                Button("More") { offerTracks(songs) }
+                Button(language[.morePick]) { offerTracks(songs) }
             }.font(.caption)
         }
     }
@@ -2746,6 +3130,12 @@ struct Library: View {
     private func activatePin(_ pin: Pin) {
         pinPlayback = nil
         shuffling = nil
+        // Catalog IDs identify Discover pages, never local tracks or playback plans.
+        if pin.catalogOnly {
+            if pin.catalogAlbum != nil { pinnedCatalogAlbum = pin }
+            else if let artist = pin.catalogArtist { initialArtist = artist; catalog = true }
+            return
+        }
         if pinsActive, player.downloads?.online != false, player.listeningAlong == nil,
            let plan = model.layout.playbackPlan(pin) {
             pinPlayback = PinPlayback(plan: plan, play: player.requestPlay())
@@ -2844,33 +3234,33 @@ struct Library: View {
         let pins = model.layout.pins
         HStack {
             if !television {
-                Text(language[.home]).font(.largeTitle.bold()).foregroundStyle(.tint)
+                Text(language[.home]).font(.largeTitle.bold()).foregroundStyle(uiColors.heading)
                 Spacer()
-            } else if pins.isEmpty { heading("Pinned") }
-            else { sectionHeading("Pinned", ShelfDisplay.pins) }
+            } else if pins.isEmpty { heading(language[.homePinned]) }
+            else { sectionHeading(language[.homePinned], ShelfDisplay.pins) }
             if television && model.canEdit && (!requested.isEmpty || model.layout.recent || model.filters.contains(where: { $0.home != nil }) || pinCoverRefresh != nil) {
-                PageAction(label: "Refresh Home", icon: "refresh_cw", action: refreshBoard)
+                PageAction(label: language[.homeRefreshButton], icon: "refresh_cw", action: refreshBoard)
                 .disabled(loading || loadingShelves)
             }
             if television && model.canEdit {
-                PageAction(label: "Edit Home", icon: "pencil") { editing = true }
+                PageAction(label: language[.savedEditHome], icon: "pencil") { editing = true }
                     .font(.caption).focused($pinShortcut, equals: .edit)
                 #if os(tvOS)
                 if model.canPin && !pins.isEmpty {
-                    Button("Arrange pins") { arrangingPins = true; editing = true }
+                    Button(language[.pinArrange]) { arrangingPins = true; editing = true }
                         .font(.caption).focused($pinShortcut, equals: .pins)
                 }
                 #endif
-            } else if !model.canEdit && !loading { Button("Retry pins") { refresh(reset: true) } }
+            } else if !model.canEdit && !loading { Button(language[.pinRetry]) { refresh(reset: true) } }
         }
         .task {
             guard returnToPins else { return }
             pinShortcut = model.canPin && !pins.isEmpty ? .pins : .edit
             returnToPins = false
         }
-        if reloadingBoard, let refreshNotice { Text(refreshNotice).font(.caption).foregroundStyle(.secondary) }
+        if reloadingBoard, let refreshNotice { Text(language[refreshNotice]).font(.caption).foregroundStyle(.secondary) }
         if homeBuild != nil || homeDiscoverBuild != nil {
-            Text("Updating Home…").font(.caption).foregroundStyle(.secondary)
+            Text(language[.pinUpdating]).font(.caption).foregroundStyle(.secondary)
         }
         if television && player.downloads != nil {
             Button("Downloaded only", action: openDownloadedHome).font(.caption)
@@ -2878,10 +3268,10 @@ struct Library: View {
         #if os(iOS)
         if !pins.isEmpty {
             HStack {
-                sectionHeading("Pinned", ShelfDisplay.pins)
+                sectionHeading(language[.homePinned], ShelfDisplay.pins)
                 if model.canPin {
                     Button { arrangingPins = true; editing = true } label: {
-                        Label("Arrange pins", systemImage: "slider.horizontal.3")
+                        Label(language[.pinArrange], systemImage: "slider.horizontal.3")
                             .font(.subheadline.weight(.semibold)).frame(minHeight: 44)
                     }.buttonStyle(.plain).foregroundStyle(.tint).layoutPriority(1)
                 }
@@ -2890,10 +3280,10 @@ struct Library: View {
         #endif
         pinPlaybackStatus
         if model.canEdit && !model.canPin {
-            Text("Couldn’t read saved pins. They’re still on this device.").font(.caption).foregroundStyle(.secondary)
+            Text(language[.pinUnavailable]).font(.caption).foregroundStyle(.secondary)
         } else if model.layout.pins.isEmpty {
             if television || requested.isEmpty && !model.layout.recent && !model.filters.contains(where: { $0.home != nil }) {
-                Text("Pin music from Discover, Playlists or Tracks.").font(.caption).foregroundStyle(.secondary)
+                Text(language[.pinHint]).font(.caption).foregroundStyle(.secondary)
             }
         } else if let display = preview(ShelfDisplay.pins) {
             ShelfPreview(session: session, model: model, display: display,
@@ -2910,7 +3300,9 @@ struct Library: View {
         } else {
             ForEach(pins) { pin in
                 HStack {
-                    if pin.kind == .artist {
+                    if let tile = pin.catalogTile {
+                        AlbumThumbnail(session: session, id: "", tile: tile)
+                    } else if pin.kind == .artist {
                         AlbumThumbnail(session: session, id: pin.key, artist: pin)
                     } else if pin.kind == .album {
                         AlbumThumbnail(session: session, id: pin.key)
@@ -2919,7 +3311,7 @@ struct Library: View {
                     } else {
                         CollectionCover(session: session, parts: model.gallery.art(pin.id).parts, side: 48, pin: pin)
                     }
-                    musicRow(pin.title, pin.detail.isEmpty ? pin.label : pin.label + " · " + pin.detail) { activatePin(pin) }
+                    musicRow(pin.title, pin.caption(language, includeKind: true)) { activatePin(pin) }
                 }.id("item:pins:" + pin.id)
             }
         }
@@ -2963,7 +3355,7 @@ struct Library: View {
     }
 
     private var visible: [HomeShelf] {
-        home && !requested.isEmpty && requested == loadedShelves ? extras.visible : []
+        home ? extras.sections(requested) : []
     }
 
     @ViewBuilder private func suggestions(_ recommendations: [DiscoverGuide], _ title: String, showTitle: Bool = true) -> some View {
@@ -3140,27 +3532,28 @@ struct Library: View {
     #if os(iOS)
     private func categoryHeader(_ page: LibraryBlock) -> some View {
         HStack(spacing: 6) {
-            PhoneAlbumButton(label: "Back", icon: "chevron_left", raised: false) {
+            PhoneAlbumButton(label: language[.back], icon: "chevron_left", raised: false) {
                 if source.returnHome { leaveSection() } else { go(.collection) }
             }
             Menu {
                 ForEach(Destination.library.filter { $0 != tab }, id: \.self) { destination in
-                    Button(destination.rawValue.capitalized) { go(destination) }
+                    let block = LibraryBlock.allCases.first { $0.destination == destination }
+                    Button(block.map { language[$0.heading] } ?? language[.savedAll]) { go(destination) }
                 }
                 if player.downloads != nil {
-                    Button("Downloads") { go(.downloads) }
-                    Button("Search downloads") { openFiles(search) }
+                    Button(language[.downloads]) { go(.downloads) }
+                    Button(language[.searchDownloads]) { openFiles(search) }
                 }
-                Button("Your Year") { recap = 0 }
+                Button(language[.discoverYear]) { recap = 0 }
                 Button(language[.playQueue]) { quickQueue = true }
             } label: {
                 HStack(spacing: 6) {
                     AppGlyph(name: page.directoryGlyph).frame(width: 22, height: 22)
-                    Text(page.title).font(.title.bold()).foregroundStyle(uiColors.accent).lineLimit(1)
+                    Text(language[page.heading]).font(.title.bold()).foregroundStyle(uiColors.accent).lineLimit(1)
                         .minimumScaleFactor(0.8)
                     Image(systemName: "chevron.down").font(.caption)
                 }.frame(minHeight: 44)
-            }.buttonStyle(.plain).accessibilityHint("Switch category").accessibilityAddTraits(.isHeader)
+            }.buttonStyle(.plain).accessibilityHint(language[.sortCategory]).accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
             PageAction(label: language[.settings], icon: "menu") { settings = true }
         }
@@ -3168,7 +3561,7 @@ struct Library: View {
 
     private func categoryCommands(_ page: LibraryBlock) -> some View {
         let rows = tracks
-        return PhoneCategoryCommands(session: session, player: player, layout: model.layout, title: page.title,
+        return PhoneCategoryCommands(session: session, player: player, layout: model.layout, title: language[page.heading],
             picks: picks, tracks: rows, next: more, expired: forget, cancelShuffle: { shuffling = nil }) {
                 shuffleButton(rows, query: more == nil ? nil : source, albumStyle: true)
             } filter: {
@@ -3199,8 +3592,8 @@ struct Library: View {
             Menu {
                 ForEach(ArtistScope.allCases, id: \.self) { scope in
                     Button { filterArtists(scope) } label: {
-                        if scope == source.artistScope { Label(scope.title, systemImage: "checkmark") }
-                        else { Text(scope.title) }
+                        if scope == source.artistScope { Label(scope.label(language), systemImage: "checkmark") }
+                        else { Text(scope.label(language)) }
                     }
                 }
                 if dnFilters == .available {
@@ -3210,7 +3603,7 @@ struct Library: View {
                 AppGlyph(name: "filter").frame(width: 20, height: 20)
                     .foregroundStyle(filtered ? uiColors.accent : uiColors.text).frame(width: 44, height: 44)
                     .phoneSurface(uiColors.phoneRaised, in: Circle(), role: .control)
-            }.accessibilityLabel(Text(title)).accessibilityValue(Text(source.artistScope.title))
+            }.accessibilityLabel(Text(title)).accessibilityValue(Text(source.artistScope.label(language)))
         } else if source.supportsAccountFilter && (phoneTrackFilters || dnFilters == .available || dnFilters == .retry) {
             PhoneAlbumButton(label: title, icon: "filter", active: filtered || quickFilters) {
                 categorySearching = false
@@ -3238,8 +3631,8 @@ struct Library: View {
             Toggle("Compact rows", isOn: Binding(get: { display.density == .compact },
                 set: { model.setPageCompact(page, compact: $0) }))
         }
-        if source.account == nil && source.filterable && source.playlistRules.valid {
-            Button("Save as smart playlist") { smartInitial = source.playlistRules; smart = true }
+        if let draft = source.devicePlaylist {
+            Button("Save as smart playlist") { smartInitial = draft; smart = true }
         }
     }
 
@@ -3294,9 +3687,9 @@ struct Library: View {
         }
         if let page = searchPage {
             let sort = source.librarySort
-            Menu("Sort · " + sort.title) {
+            Menu(language[.sortMenu] + " · " + sort.title(language)) {
                 ForEach(source.sortChoices(serverPlaysAvailable == true), id: \.self) { field in
-                    Button(field == sort.field ? sort.title : field.rawValue) {
+                    Button(field == sort.field ? sort.title(language) : language[field.heading]) {
                         restored = nil
                         source = source.withSort(field == sort.field ? sort.reversed : LibrarySort(field))
                         refresh(reset: true)
@@ -3305,7 +3698,7 @@ struct Library: View {
             }
             if page == .artists {
                 Picker("Artists", selection: Binding(get: { source.artistScope }, set: { filterArtists($0) })) {
-                    ForEach(ArtistScope.allCases, id: \.self) { option in Text(option.title).tag(option) }
+                    ForEach(ArtistScope.allCases, id: \.self) { option in Text(option.label(language)).tag(option) }
                 }.pickerStyle(.menu)
             }
             if source.filterable && source.account == nil {
@@ -3323,14 +3716,14 @@ struct Library: View {
                 Button("Clear filter") { filterArtists(source.artistScope, clearGroup: true) }
             }
             if canSaveFilter && !source.filterable { Button("Save filters as section") { sectionDraft = FilteredSection(fromSource: source) } }
-            if source.accountPlaylist != nil {
+            if canSaveAccountPlaylist {
                 Button("Save as smart playlist") { smart = true }
-            } else if source.account == nil && source.filterable && source.playlistRules.valid {
-                Button("Save as smart playlist") { smartInitial = source.playlistRules; smart = true }
+            } else if let draft = source.devicePlaylist {
+                Button("Save as smart playlist") { smartInitial = draft; smart = true }
             }
             Divider()
         }
-        if tab == .playlists { Button("New playlist") { playlistTool = .create } }
+        if tab == .playlists { Button("New playlist") { creatingPlaylist = true } }
         if !tracks.isEmpty { Toggle("Song actions", isOn: $searchSongActions) }
     }
 
@@ -3367,19 +3760,19 @@ struct Library: View {
     }
 
     private var playlistBackLabel: String {
-        if history.last?.fromSmart == true { return "Back to smart playlists" }
-        if fromSearch { return "Back to Search" }
-        if tab == .home { return "Back to Home" }
-        if tab == .playlists { return "Back to playlists" }
-        if tab == .discover && detail?.kind == .mix { return "Back to Discover" }
-        return "Back"
+        if history.last?.fromSmart == true { return language[.pinBackSmart] }
+        if fromSearch { return language[.pinBackSearch] }
+        if tab == .home { return language[.pinBackHome] }
+        if tab == .playlists { return language[.pinBackPlaylists] }
+        if tab == .discover && detail?.kind == .mix { return language[.pinBackDiscover] }
+        return language[.back]
     }
 
     @ViewBuilder private var playlistOptions: some View {
         if model.canEdit && model.library.pages[.playlists].grid {
             gridColumnPicker(.playlists)
         }
-        Button("Mix Builder") { builder = true }
+        Button("Mix Builder") { builder = .library }
         if player.downloads != nil {
             Button("Search downloads") { openFiles(search) }
             Button("Downloads") { go(.downloads) }
@@ -3394,14 +3787,21 @@ struct Library: View {
         let display = phoneSearch ? PhonePlaylistDisplay() : playlistDisplay
         return PhonePlaylistGrid(session: session, model: model, picks: picks, display: display,
                           remember: player.downloads != nil, open: { pick, rows in
-            openCollection(pick, shelf: "item:rows:" + pick.shelf, neighbors: rows)
+            openCollection(pick, shelf: "item:rows:Playlists", neighbors: rows)
         }, editSmart: editSmartPlaylist, player: player, expired: forget, page: phoneSearch ? searchResultDisplay : model.library.pages[.playlists])
     }
 
-    @ViewBuilder private func playlistActions(_ pin: Pin, shown: [Track], open: Binding<Bool>) -> some View {
+    private func smartEditor(_ pin: Pin, close: @escaping () -> Void) -> SmartPlaylists {
+        SmartPlaylists(session: session, model: model, player: player, initial: nil,
+                       expired: forget, select: { _ in }, open: { _ in }, target: pin,
+                       changed: smartChanged, close: close)
+    }
+
+    @ViewBuilder private func playlistActions(_ pin: Pin, shown: [Track], open: Binding<Bool>,
+                                               editingSmart: Binding<Bool>) -> some View {
         if model.canPin {
             Button { model.toggle(pin) } label: {
-                Label(model.layout.contains(pin) ? "Unpin from Home" : "Pin to Home", systemImage: "pin")
+                Label(language[model.layout.contains(pin) ? .unpinHome : .pinHome], systemImage: "pin")
             }
         }
         if let doc = currentPlaylist, doc.canEdit, !doc.entries.isEmpty {
@@ -3410,12 +3810,22 @@ struct Library: View {
                 editingPlaylist = true
             } label: { Label("Edit tracks", systemImage: "list.bullet.indent") }
         } else if pin.kind == .smart || pin.kind == .localSmart {
-            Button { open.wrappedValue = false; editSmartPlaylist(pin) } label: {
+            Button { editingSmart.wrappedValue = true } label: {
                 Label("Edit smart playlist", systemImage: "pencil")
             }
         }
         WebDetail(url: session.webPage(pin), label: "Open playlist in web app") { open.wrappedValue = false }
         PlaylistCoverButton(session: session, pin: pin, tracks: tracks, expired: forget, changed: applyCover)
+        if currentPlaylist?.canShare == true {
+            Button { open.wrappedValue = false; playlistTool = .sharing(pin, leave: false) } label: {
+                Label(language[.sharePlaylist], systemImage: "person.2")
+            }
+        }
+        if pin.kind == .playlist, !session.offlineOnly, player.downloads?.online != false {
+            Button { open.wrappedValue = false; playlistTool = .export(pin) } label: {
+                Label(language[.exportPlaylist], systemImage: "square.and.arrow.down")
+            }
+        }
         if account.remembered, let owner = model.storageKey {
             PlaylistActionButton(owner: owner, pin: pin)
         }
@@ -3448,6 +3858,12 @@ struct Library: View {
                 deleteSmartPlaylist(pin, deletion)
             }
         }
+        if currentPlaylist?.canLeave == true {
+            Divider()
+            Button { open.wrappedValue = false; playlistTool = .sharing(pin, leave: true) } label: {
+                Label(language[.leavePlaylist], systemImage: "rectangle.portrait.and.arrow.right")
+            }
+        }
         if let doc = currentPlaylist, doc.canDelete {
             Divider()
             DeletePlaylistButton(name: doc.pin.title) {
@@ -3477,7 +3893,8 @@ struct Library: View {
             shuffling = nil
             player.play(songs, at: index, session: session, next: natural ? more : nil)
         }, more: { track in shuffling = nil; actions = track },
-           actions: { playlistActions(pin, shown: $0, open: $1) },
+           actions: { playlistActions(pin, shown: $0, open: $1, editingSmart: $2) },
+           smartEditor: { open in smartEditor(pin) { open.wrappedValue = false } },
            shuffle: playlistShuffle).id(pin.id)
     }
 
@@ -3539,7 +3956,7 @@ struct Library: View {
             #if os(iOS)
             if detail?.kind == .mix, daily != nil { phoneTransport(tracks, actionsLabel: "Mix actions") }
             else if tab == .downloads && detail == nil { phoneTransport(tracks, actionsLabel: "More for \(tracks.count) tracks") }
-            else if !phoneCategory { songTransport(tracks) }
+            else if !phoneCategory && detail?.kind != .radio { songTransport(tracks) }
             #else
             songTransport(tracks)
             #endif
@@ -3559,7 +3976,7 @@ struct Library: View {
             }
         } else {
             #if os(iOS)
-            if phoneSearch && tab == .all {
+            if detail?.kind == .radio || (phoneSearch && tab == .all) {
                 phoneLibraryTracks(tracks, page: .tracks)
             } else if let page = phoneLibraryPage ?? searchPage, page == .tracks || page == .favorites {
                 phoneLibraryTracks(tracks, page: page)
@@ -3715,7 +4132,7 @@ struct Library: View {
     }
 
     private func heading(_ title: String) -> some View {
-        Text(title).font(.headline).foregroundStyle(.tint).frame(maxWidth: .infinity, alignment: .leading)
+        Text(title).font(.headline).foregroundStyle(uiColors.heading).frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func musicRow(_ title: String, _ subtitle: String, active: Bool = false,
@@ -3751,13 +4168,27 @@ struct Library: View {
             go(.playlists, target, replaceCopy: true)
         }
         .background { widgetActionTarget }
+        .task(id: phase == .active && model.storageKey != nil && !session.offlineOnly &&
+              pendingSong == nil && !libraryOnly && actions == nil && !catalog) {
+            guard phase == .active, model.storageKey != nil, !session.offlineOnly,
+                  !libraryOnly, pendingSong == nil, actions == nil, !catalog,
+                  WidgetActions.shared.sink != nil, let link = SharedSongInbox.pending() else { return }
+            // Reuse the normal confirmation. The extension never makes a DN request.
+            quickQueue = false
+            expanded = false
+            go(.all)
+            search = link
+            pendingSong = link
+        }
     }
     #endif
 
     private func editSmartPlaylist(_ pin: Pin) {
         guard pin.kind == .smart || pin.kind == .localSmart else { return }
         smartTarget = pin
+        #if os(tvOS)
         smart = true
+        #endif
     }
 
     #if os(tvOS)
@@ -3888,11 +4319,15 @@ struct Library: View {
     }
 
     private func smartChanged(_ pin: Pin, _ deleted: Bool) {
+        #if os(iOS)
+        invalidatePlaylist(pin)
+        #else
         visits = visits.filter { $0.value.source.destination != .playlists }
         for i in history.indices {
             let parent = history[i].source
             if parent.destination == .playlists || parent.isHome { history[i].reload = true }
         }
+        #endif
         if smartTarget?.id == pin.id && deleted { closeSmart() }
         if detail?.id == pin.id {
             if deleted { backToList() }
@@ -3900,7 +4335,7 @@ struct Library: View {
                 source = BrowseSource(tab, detail: pin, query: source.query, artistScope: source.artistScope)
                 refresh(reset: true)
             }
-        } else if detail == nil && (tab == .playlists || home) { refresh(reset: true) }
+        } else if detail == nil && (tab == .playlists || home || tab == .all) { refresh(reset: true) }
     }
 
     private func reconcilePlaylist(_ pin: Pin, _ deleted: Bool) {
@@ -3981,13 +4416,23 @@ struct Library: View {
                 PageAction(label: language[.playQueue], icon: "list_music") { quickQueue = true }
                 PageAction(label: language[.settings], icon: "menu") { settings = true }
             }
+        } else if let shelf = source.historyShelf, !requests, fileSearch == nil {
+            HStack(spacing: 6) {
+                PhoneAlbumButton(label: language[.back], icon: "chevron_left", raised: false, action: leaveSection)
+                Text(model.layout.title(shelf, language)).font(.title2.bold()).foregroundStyle(uiColors.accent)
+                    .lineLimit(2).accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                PageAction(label: language[.settings], icon: "menu") { settings = true }
+            }
         } else if let page = phoneLibraryPage, page != .playlists, !requests, fileSearch == nil {
             categoryHeader(page)
         } else if phonePlaylists && !requests && fileSearch == nil {
             HStack(spacing: 6) {
-                PhoneAlbumButton(label: "Back", icon: "chevron_left", raised: false) { go(.collection) }
+                PhoneAlbumButton(label: language[.back], icon: "chevron_left", raised: false) {
+                    if source.returnHome { leaveSection() } else { go(.collection) }
+                }
                 AppGlyph(name: "list_music").frame(width: 22, height: 22)
-                Text("Playlists").font(.title.bold()).foregroundStyle(uiColors.accent)
+                Text(language[.navPlaylists]).font(.title.bold()).foregroundStyle(uiColors.accent)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
                 PageAction(label: language[.playQueue], icon: "list_music") { quickQueue = true }
@@ -4043,7 +4488,7 @@ struct Library: View {
                              selection = draft
                              #endif
                          }, year: { recap = 0 },
-                         mixes: { builder = true },
+                         mixes: { builder = $0 },
                          queues: savedQueues == nil ? nil : { savedFilter = $0 ? .downloaded : .all },
                          jamLibrary: JamLibrary(layout: model.layout, saved: savedQueues),
                          expired: forget, listen: lookupListen).id(ObjectIdentifier(activeBoard))
@@ -4083,7 +4528,8 @@ struct Library: View {
                 #if os(iOS)
                 .modifier(PhoneSelectionScope(session: session, player: player, layout: model.layout,
                                               route: selectionRoute, expired: forget, add: { playlistTool = .add($0) },
-                                              model: phoneSelection, removal: playlistRemoval))
+                                              model: phoneSelection, removal: playlistRemoval,
+                                              manageDownloads: tab == .downloads && detail == nil && fileSearch == nil))
                 #endif
                 if split {
                     GeometryReader { panel in
@@ -4120,18 +4566,18 @@ struct Library: View {
             }
             PhoneNavigation(tab: requests ? nil : (fromSearch || fileSearch != nil ? .all : tab), offline: session.offlineOnly || savedHome == true,
                             downloads: player.downloads != nil, corners: CGFloat(theme.style?.corners ?? 12),
-                            requests: { recap = nil; requests = true }, settings: { settings = true }, go: selectRoot)
+                            requests: openRequestsTab, settings: { settings = true }, go: selectRoot)
         }
         .preserveEdgeBackExclusion()
     }
     #endif
 
     private func back() {
-        if playlistDiscovery { playlistDiscovery = false }
+        if playlistDiscovery { closePlaylistDiscovery() }
         else if savedFilter != nil { savedFilter = nil }
         else if timerOpen { timerOpen = false }
         else if editing { closeHomeEditor() }
-        else if settings { settings = false }
+        else if settings { closeSettings() }
         else if ratingTrack != nil { ratingTrack = nil }
         else if showQueueSuggestions { showQueueSuggestions = false }
         else if radioTrack != nil { radioTrack = nil }
@@ -4227,9 +4673,13 @@ struct Library: View {
         editingPlaylist = false
         if onBoard, let run = parent.run { board.focus = run.current.id }
         next = parent.next
+        queueExtent = parent.queueExtent
         tracks = parent.tracks
         serverPlays = parent.serverPlays
+        recentPlays = parent.recentPlays
         libraryPicks = parent.picks
+        byEar = parent.byEar
+        byEar?.returnControl = .browse
         guide = parent.guide
         releasePages = parent.releasePages
         owned = parent.owned
@@ -4246,11 +4696,11 @@ struct Library: View {
     private func leaveExplore() {
         if television, detail == nil, let genre = guide?.genre, picks.contains(where: { $0.pin.id == genre.id }) {
             let shelf = discover ? DiscoverBlock.genres.displayKey : HomeShelf.genres.title
-            restored = ReturnPage(source: source, tracks: tracks, serverPlays: serverPlays, picks: libraryPicks, next: next,
+            restored = ReturnPage(source: source, tracks: tracks, serverPlays: serverPlays, picks: libraryPicks, next: next, queueExtent: queueExtent,
                                   shelf: "rows:" + shelf, pinID: genre.id, guide: nil, releasePages: [], owned: nil)
         }
         if television, let station = guide?.station, let shelf = picks.first(where: { $0.pin.id == station.id })?.shelf {
-            restored = ReturnPage(source: source, tracks: tracks, serverPlays: serverPlays, picks: libraryPicks, next: next,
+            restored = ReturnPage(source: source, tracks: tracks, serverPlays: serverPlays, picks: libraryPicks, next: next, queueExtent: queueExtent,
                                   shelf: "rows:" + (discover ? DiscoverBlock.stations.displayKey : shelf), pinID: station.id, guide: nil, releasePages: [], owned: nil)
         }
         let affected = requested.filter { $0.explore != nil }
@@ -4263,6 +4713,11 @@ struct Library: View {
     }
 
     private func leaveCatalog() {
+        if television, home, let pin = initialArtist?.homePin, model.layout.contains(pin) {
+            restored = ReturnPage(source: source, tracks: tracks, serverPlays: serverPlays, picks: libraryPicks,
+                                  next: next, queueExtent: queueExtent, shelf: "pins", pinID: pin.id,
+                                  guide: guide, releasePages: releasePages, owned: owned)
+        }
         initialArtist = nil
         lookup = nil
         catalog = false
@@ -4274,7 +4729,7 @@ struct Library: View {
 
     private func browseList(_ route: BrowseSource, anchor: String) {
         guard !session.offlineOnly else { return }
-        let parent = ReturnPage(source: source, tracks: tracks, serverPlays: serverPlays, picks: libraryPicks, next: next,
+        let parent = ReturnPage(source: source, tracks: tracks, serverPlays: serverPlays, picks: libraryPicks, next: next, queueExtent: queueExtent,
                                 shelf: anchor, pinID: anchor, guide: guide, releasePages: releasePages,
                                 owned: owned, reload: loading || failed)
         go(route.destination)
@@ -4298,6 +4753,7 @@ struct Library: View {
     private func go(_ section: Destination, _ pin: Pin? = nil, shelf: String? = nil, replaceCopy: Bool = false,
                     neighbors: [Pin] = [], returnKey: String? = nil, fromSmart: Bool = false,
                     fromDock: Bool = false) {
+        if catalog { leaveCatalog() }
         playerOrigin = nil
         requests = false
         recap = nil
@@ -4353,13 +4809,15 @@ struct Library: View {
         if !replaceCopy, let pin, tab == section, fromSmart || (!loading && !failed) || !neighbors.isEmpty {
             if history.count == 8 { history.removeFirst() }
             history.append(ReturnPage(source: source, tracks: tracks, serverPlays: serverPlays, picks: libraryPicks,
-                                      next: next, shelf: shelf, pinID: returnKey ?? pin.id, guide: guide, releasePages: releasePages, owned: owned,
+                                      next: next, queueExtent: queueExtent, shelf: shelf, pinID: returnKey ?? pin.id, guide: guide, releasePages: releasePages, owned: owned,
                                       reload: (loading || failed) && next == nil, run: DetailSequence(pin, pins: neighbors, source: source, picks: libraryPicks, cursor: next),
                                       guides: guides, progress: progress, soundSeed: soundSeed, daily: daily, playlistOrder: playlistOrder,
                                       playlistDocument: playlistDocument, fromSmart: fromSmart,
-                                      playlistsIncomplete: playlistsIncomplete))
+                                      playlistsIncomplete: playlistsIncomplete, recentPlays: recentPlays, byEar: byEar))
         } else if !replaceCopy { history = [] }
         restored = nil
+        byEar = nil
+        exploring = false
         guide = nil
         releasePages = []
         if section != .discover || pin == nil { guides = []; progress = nil }
@@ -4379,13 +4837,13 @@ struct Library: View {
     // Keep the current rows and focus until the listener requests a complete new snapshot.
     @ViewBuilder private func smartRefresh(_ pin: Pin) -> some View {
         if !phonePlaylistDetail {
-            Button(loading ? "Refreshing…" : "Refresh matches", action: refreshBoard).disabled(loading)
+            Button(language[loading ? .discoverRefresh : .homeRefreshMatches], action: refreshBoard).disabled(loading)
         }
         if !loading {
-            if let refreshNotice { Text(refreshNotice).foregroundStyle(.secondary) }
+            if let refreshNotice { Text(language[refreshNotice]).foregroundStyle(.secondary) }
             else if smartRead != player.historyRevision &&
                 (pin.kind == .smart || model.layout.smart.first(where: { $0.pin.id == pin.id })?.rules.usesPlayHistory == true) {
-                Text("Listening history changed. Refresh to check for new matches.").foregroundStyle(.secondary)
+                Text(language[.homeHistoryChange]).foregroundStyle(.secondary)
             }
         }
     }
@@ -4394,7 +4852,9 @@ struct Library: View {
         // DN expires the history filter clock after 24 hours. Replace these rows only
         // when a fresh first page succeeds, leaving the playback queue independent.
         let restart = failed && next != nil && source.account?.usesClock == true
-        guard !loading, !loadingShelves, home || discover || source.isSmartPlaylist || restart else { return }
+        guard !loading, !loadingShelves, home || discover || source.isSmartPlaylist || detail?.kind == .radio || restart else { return }
+        // Both the tvOS remote and iOS pull gesture refresh the account theme.
+        if home || discover { themeRefresh &+= 1 }
         restored = nil
         shuffling = nil
         shuffleError = nil
@@ -4408,6 +4868,36 @@ struct Library: View {
         if discover && !rebuildAccepted { rebuildRequest = revision }
     }
 
+    @MainActor private func libraryChanged() {
+        visits.removeAll()
+        for i in history.indices { history[i].reload = true }
+        if access?.views.contains(source.albumView) != true { source.albumView = .mine }
+        restored = nil
+        membershipRevision += 1
+        if !session.offlineOnly && tab != .downloads && !editing { refresh(reset: true) }
+    }
+
+    @MainActor private func reconcileLibrary(_ refresh: Bool) async {
+        do {
+            let latest = try await session.refreshAccess()
+            guard !Task.isCancelled else { return }
+            let different = access != latest
+            access = latest
+            if different || refresh { libraryChanged() }
+        } catch DNError.signedOut { forget() }
+        catch { /* Keep the last online account while reconnecting. */ }
+    }
+
+    @MainActor private func observeLibrary() async {
+        guard phase == .active, !session.offlineOnly else { return }
+        await reconcileLibrary(membershipRevision > 0)
+        while access != nil && !Task.isCancelled && !session.offlineOnly {
+            try? await session.readJamEvents(library: true) { await reconcileLibrary(true) }
+            do { try await Task.sleep(nanoseconds: 60_000_000_000) } catch { return }
+            await reconcileLibrary(false)
+        }
+    }
+
     private func refresh(reset: Bool = false) {
         pinPlayback = nil
         refreshNotice = nil
@@ -4418,6 +4908,7 @@ struct Library: View {
         if reset || next == nil || editing {
             if tab == .discover && detail == nil { guides = []; progress = nil }
             next = nil
+            queueExtent = nil
             owned = nil
             tracks = []
             serverPlays = [:]
@@ -4426,6 +4917,7 @@ struct Library: View {
             playlistDocument = nil
             editingPlaylist = false
             playlistsIncomplete = false
+            recentPlays = nil
             libraryPicks = []
         }
         failed = false
@@ -4498,11 +4990,11 @@ struct Library: View {
                         smartPreview = (origin, count, sample)
                     }
                 } else { preview = nil }
-                let excluded = detail?.kind == .radio ? radioExclude : []
+                let excluded = reloadingBoard && detail?.kind == .radio ? tracks.map(\.id) : []
                 result = try await source.load(session, layout: model.layout, cursor: reloadingBoard ? nil : next, owned: owned,
                                                includeDeck: model.discover.sections.contains(.deck), visibleTracks: tracks,
-                                               includeSmartPlaylists: true, smartPreview: preview, radioExclude: excluded)
-                if detail?.kind == .radio { radioExclude = [] }
+                                               includeSmartPlaylists: true, smartPreview: preview, radioExclude: excluded,
+                                               includeLounge: model.discover.sections.contains(.lounge))
             }
             try Task.checkCancellation()
             playlistsIncomplete = result.playlistsIncomplete
@@ -4522,11 +5014,12 @@ struct Library: View {
             if reloadingBoard {
                 // Swap the first page only after a successful read, including an empty result.
                 next = nil
+                queueExtent = nil
                 libraryPicks = []
                 tracks = []
             }
             if rebuildAccepted {
-                if result.progress?.refreshing != true { refreshNotice = "Refresh requested. New recommendations may take a moment." }
+                if result.progress?.refreshing != true { refreshNotice = .discoverRequested }
                 rebuildAccepted = false
             }
             daily = result.mix
@@ -4543,10 +5036,11 @@ struct Library: View {
                 }
             }
             if discover { soundSeed = result.soundSeed; guides = result.guides; progress = result.progress }
+            recentPlays = result.recentPlays
             if next == nil { serverPlays = result.serverPlays }
             else { serverPlays.merge(result.serverPlays) { old, _ in old } }
             owned = result.owned
-            if owned != nil {
+            if owned != nil || source.albumView != .mine {
                 var seen = Set(libraryPicks.map { $0.pin.id })
                 libraryPicks += result.picks.filter { seen.insert($0.pin.id).inserted }
             } else { libraryPicks += result.picks }
@@ -4557,12 +5051,13 @@ struct Library: View {
                 var seen = Set(tracks.map { $0.id })
                 tracks += result.tracks.filter { seen.insert($0.id).inserted }
             } else { tracks += result.tracks }
+            queueExtent = next == nil ? result.extent : queueExtent?.appending(result.extent)
             next = result.next
         } catch {
             guard !Task.isCancelled else { return }
             if case DNError.signedOut = error { forget() }
             else if reloadingBoard {
-                refreshNotice = "Couldn’t refresh. Showing previous results."
+                refreshNotice = .homeRefreshPrevious
                 if next != nil, source.account?.usesClock == true { failed = true }
             }
             else { smartLimit = error is SmartLimit; failed = true }

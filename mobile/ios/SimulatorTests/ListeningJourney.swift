@@ -104,7 +104,25 @@ final class ListeningJourney: XCTestCase {
         throw JourneyError.missing
     }
 
+    // An accessible but empty button passed the old check. Look for contrast inside
+    // the menu button, excluding the round background edge and surrounding content.
+    private func requireMenuGlyph() throws {
+        let image = try XCTUnwrap(button("Settings").screenshot().image.cgImage)
+        let center = try XCTUnwrap(image.cropping(to: CGRect(x: CGFloat(image.width) / 4,
+            y: CGFloat(image.height) / 4, width: CGFloat(image.width) / 2, height: CGFloat(image.height) / 2)))
+        var values = [UInt8](repeating: 0, count: 32 * 32)
+        try values.withUnsafeMutableBytes { buffer in
+            let context = try XCTUnwrap(CGContext(data: buffer.baseAddress, width: 32, height: 32,
+                bitsPerComponent: 8, bytesPerRow: 32, space: CGColorSpaceCreateDeviceGray(),
+                bitmapInfo: CGImageAlphaInfo.none.rawValue))
+            context.draw(center, in: CGRect(x: 0, y: 0, width: 32, height: 32))
+        }
+        values.sort()
+        XCTAssertGreaterThan(Int(values[990]) - Int(values[32]), 50, "Missing menu icon")
+    }
+
     private func checkIconColors() throws {
+        try tap("Appearance")
         try tap("Themes")
         try tap("Custom")
         for color in ["Original", "Snow", "Ocean", "Honey", "Coral", "Iris", "Mint", "Rose"] {
@@ -118,8 +136,8 @@ final class ListeningJourney: XCTestCase {
             let selected = expectation(for: NSPredicate(format: "selected == true"), evaluatedWith: button(color))
             wait(for: [selected], timeout: 5)
             // Leave from the edge and re-open. Read the platform selection in a fresh view.
-            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.55))
-            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.55))
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: color == "Ocean" ? 0.01 : 0.22, dy: 0.55))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.63))
             start.press(forDuration: 0.05, thenDragTo: end)
             try requireVisible(button("Home layout"), "edge back to Settings")
             try tap("Themes")
@@ -132,6 +150,7 @@ final class ListeningJourney: XCTestCase {
 
     private func checkPhoneSettings() throws {
         try tap("Settings")
+        try tap("Appearance")
         try tap("Home layout")
         try requireVisible(button("Save layout"), "Home layout actions")
         let picker = button("Category")
@@ -181,11 +200,35 @@ final class ListeningJourney: XCTestCase {
         try tap("Undo")
         XCTAssertEqual(title.frame.midY, titleY, accuracy: 1)
         XCTAssertEqual(artist.frame.midY, artistY, accuracy: 1)
+        try tap("Edit item")
+        try tap("Apply item")
+        try requireVisible(button("Add item"), "edited item returns to layout")
+        try tap("Add item")
+        try tap("Category")
+        try tap("Artwork & widgets")
+        try tap("Clock")
+        try tap("Apply item")
+        try requireVisible(button("Undo"), "added item returns to layout")
+        try tap("Apply layout")
+        try tap("Now Playing layout")
+        try requireVisible(button("Clock"), "clock persisted on reopening the layout")
         try tap("Exit")
+        try tap("Audio")
         try tap("Streaming quality")
+        let cellularBuffer = app.switches["Buffer full songs on cellular"].firstMatch
+        try requireVisible(cellularBuffer, "cellular buffering preference")
+        XCTAssertEqual(cellularBuffer.value as? String, "1")
+        cellularBuffer.tap()
+        XCTAssertEqual(cellularBuffer.value as? String, "0")
+        try tap("Settings")
+        try tap("Streaming quality")
+        XCTAssertEqual(cellularBuffer.value as? String, "0")
+        cellularBuffer.tap()
+        XCTAssertEqual(cellularBuffer.value as? String, "1")
         try tap("Check conversion again")
         try requireVisible(app.staticTexts["DN can convert streams for both profiles."], "conversion recheck")
         try tap("Settings")
+        try tap("General")
         try tap("Troubleshooting")
         try requireVisible(button("Review report"), "diagnostics consent")
         XCTAssertFalse(button("Save file").exists)
@@ -238,6 +281,46 @@ final class ListeningJourney: XCTestCase {
         #else
         try tap("Settings")
         #endif
+        try tap("Back")
+    }
+
+    private func checkPlayerAudio(_ more: XCUIElement) throws {
+        let favorite = app.buttons["song-favorite"].firstMatch
+        let stars = (1...5).map { button($0 == 1 ? "Rate 1 star" : "Rate \($0) stars") }
+        let controls = [favorite] + stars
+        for item in controls { try requireVisible(item, "favorite and rating controls") }
+        for (index, item) in controls.enumerated() {
+            XCTAssertGreaterThanOrEqual(item.frame.width, 44)
+            XCTAssertGreaterThanOrEqual(item.frame.height, 44)
+            for previous in controls.prefix(index) {
+                XCTAssertTrue(item.frame.intersection(previous.frame).isEmpty, "Feedback targets overlap")
+            }
+        }
+        try tap("Audio")
+        try tap("Signal path")
+        try tap("Streaming quality")
+        try requireVisible(app.switches["Buffer full songs on cellular"], "quality shortcut opens the detail")
+        try tap("Settings")
+        XCTAssertTrue(button("Audio").isSelected)
+        try tap("Back")
+        try requireVisible(more, "return from audio settings to the paused player")
+        XCTAssertFalse(button("Mix & DJ").exists, "the dismissed player menu must stay closed")
+    }
+
+    private func checkOfflineSwitch() throws {
+        try tap("Settings")
+        try tap("Storage")
+        let mode = app.switches["Offline mode"].firstMatch
+        try requireVisible(mode, "offline switch in Storage")
+        XCTAssertEqual(mode.value as? String, "0")
+        for value in ["1", "0"] {
+            mode.tap()
+            let updated = expectation(for: NSPredicate { _, _ in
+                mode.exists && mode.isHittable && mode.value as? String == value
+            }, evaluatedWith: mode)
+            wait(for: [updated], timeout: 8)
+            XCTAssertTrue(button("Storage").isSelected)
+        }
         try tap("Back")
     }
 
@@ -353,6 +436,52 @@ final class ListeningJourney: XCTestCase {
         wait(for: [restored], timeout: 8)
     }
 
+    @MainActor private func checkPlaylistCreationSheet() throws {
+        try tap("Library")
+        try tap("Playlists")
+        try requireVisible(button("A smart mix"), "DN smart playlist in main list")
+        try requireVisible(button("Z studio set"), "regular playlist in main list")
+        XCTAssertFalse(app.staticTexts["DN smart playlists"].exists)
+        try tap("More for A smart mix")
+        try tap("Edit smart playlist")
+        let existing = app.textFields["Playlist name"].firstMatch
+        try requireVisible(existing, "direct edit of the selected DN smart playlist")
+        XCTAssertEqual(existing.value as? String, "A smart mix")
+        try requireVisible(button("Save to DN"), "legacy DN rating editor")
+        XCTAssertFalse(button("Save on device").exists)
+        try tap("Cancel")
+        try requireVisible(button("New playlist"), "cancel returns directly to Playlists")
+        try tap("A smart mix")
+        try tap("Playlist actions")
+        try tap("Edit smart playlist")
+        try requireVisible(existing, "edit within the playlist action sheet")
+        XCTAssertEqual(existing.value as? String, "A smart mix")
+        // Saving unchanged legacy rules rechecks the original without a write.
+        try tap("Save to DN")
+        try requireVisible(button("More for First signal"), "save returns directly to the playlist tracks")
+        try tap("Back")
+        try requireVisible(button("New playlist"), "return to the playlist browser")
+        try tap("New playlist")
+        let regular = app.segmentedControls.buttons["Regular"]
+        try requireVisible(regular, "regular playlist default")
+        XCTAssertTrue(regular.isSelected)
+        XCTAssertFalse(button("Create playlist").isEnabled)
+        let smart = app.segmentedControls.buttons["Smart"]
+        try requireVisible(smart, "smart playlist option")
+        smart.tap()
+        let name = app.textFields["Playlist name"].firstMatch
+        try requireVisible(name, "new playlist name")
+        name.tap()
+        name.typeText("Mixed test")
+        try tap("Set rules")
+        try requireVisible(button("Favorites, audio and sort"), "rules within the sheet")
+        XCTAssertEqual(name.value as? String, "Mixed test")
+        try tap("Cancel")
+        try requireVisible(button("New playlist"), "same Playlists screen after cancellation")
+        try tap("Back")
+        try tap("Home")
+    }
+
     private func tap(_ label: String) throws {
         let item = button(label)
         try requireVisible(item, label)
@@ -401,10 +530,10 @@ final class ListeningJourney: XCTestCase {
     }
 
     private func checkWeeklySamples() throws {
-        let list = "View all · This week"
-        let owned = "Preview First Light · Band"
+        let list = "Show all · This week"
         let external = "Preview Outside · Band"
         #if os(tvOS)
+        let owned = "Preview First Light · Band"
         try select(list)
         try select(external)
         #else
@@ -415,6 +544,37 @@ final class ListeningJourney: XCTestCase {
         let ready = expectation(for: NSPredicate { _, _ in shelf.isHittable }, evaluatedWith: shelf)
         wait(for: [ready], timeout: 8)
         shelf.tap()
+        try requireVisible(button(external), "preview is the primary action on an unowned pick")
+        try requireVisible(button("Save for later · Outside · Band"), "bookmark on an eligible pick")
+        try tap("More actions · Outside · Band")
+        try requireVisible(button("Know it already"), "feedback directly available in the pick menu")
+        try tap("Artist")
+        try tap("Pin to Home")
+        try tap("Unpin from Home")
+        try requireVisible(button("Pin to Home"), "catalog pin toggled without leaving the artist")
+        try tap("Artist view")
+        try tap("Top songs")
+        let hit = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "First signal")).firstMatch
+        try requireVisible(hit, "playable chart entry after a preview")
+        XCTAssertFalse(button("Follow on DN").exists)
+        try tap("Reload follow status")
+        try tap("Following on DN")
+        let pending = app.alerts.firstMatch
+        try requireVisible(pending.staticTexts["Unfollowing also cancels the pending request for automatic downloads on DN."],
+                           "pending automatic download request")
+        pending.buttons["Cancel"].tap()
+        try requireVisible(hit, "follow retry kept the selected artist chart")
+        hit.press(forDuration: 0.7)
+        let count = app.staticTexts["1 selected"]
+        try requireVisible(count, "long press in artist chart")
+        try tap("Select loaded")
+        try requireVisible(count, "preview excluded from selection")
+        XCTAssertFalse(app.staticTexts["2 selected"].exists)
+        try tap("Back")
+        try requireVisible(hit, "Back cancels without closing artist")
+        XCTAssertFalse(button("Cancel selection").exists)
+        XCTAssertFalse(app.buttons["mini-player-track"].exists)
+        try tap("Back")
         try tap(external)
         #endif
         try requireVisible(app.staticTexts["No sample available for this selection."], "unavailable catalog preview")
@@ -423,7 +583,9 @@ final class ListeningJourney: XCTestCase {
         try select(owned, toward: [.down])
         #else
         try tap("Close")
-        try tap(owned)
+        try requireVisible(button("Play album First Light · Band"), "owned album's primary action")
+        try tap("More actions · First Light · Band")
+        try tap("Preview")
         #endif
         try requireVisible(app.staticTexts["Northbound"], "library sample from this album")
         try requireVisible(button("Pause"), "library preview starts without a second tap")
@@ -442,6 +604,49 @@ final class ListeningJourney: XCTestCase {
         #endif
         try requireVisible(button(list), "return to the weekly shelf")
         XCTAssertFalse(app.buttons["mini-player-track"].exists)
+        // Opt in with TEST_RUNNER_OTOHARI_WEEKLY_REFRESH_TEST=1 on xcodebuild.
+        if ProcessInfo.processInfo.environment["OTOHARI_WEEKLY_REFRESH_TEST"] == "1" {
+            try checkPreparingWeek(list, external)
+        }
+    }
+
+    private func checkPreparingWeek(_ list: String, _ external: String) throws {
+        #if os(tvOS)
+        try select(list)
+        #else
+        try tap(list)
+        #endif
+        try requireVisible(button(external), "current picks before a manual refresh")
+        try setFixture("prepare-week", body: "prepare")
+        #if os(tvOS)
+        try select("Refresh")
+        #else
+        try tap("Refresh")
+        #endif
+        let previous = button("Preview Previous choice · Band")
+        try requireVisible(previous, "prior set while new picks are being prepared")
+        #if os(iOS)
+        try requireVisible(button("Save for later · Previous choice · Band"), "bookmark before refresh")
+        #endif
+        XCTAssertTrue(button("Show new picks").waitForExistence(timeout: 25))
+        XCTAssertTrue(previous.exists)
+        #if os(iOS)
+        XCTAssertFalse(button("Save for later · Previous choice · Band").exists)
+        #endif
+        XCTAssertFalse(button(external).exists)
+        #if os(tvOS)
+        try select("Show new picks")
+        #else
+        try tap("Show new picks")
+        #endif
+        try requireVisible(button(external), "listener switched to the fresh set")
+        XCTAssertFalse(previous.exists)
+        #if os(tvOS)
+        XCUIRemote.shared.press(.menu)
+        #else
+        try tap("Back")
+        #endif
+        try requireVisible(button(list), "weekly shelf after checking for new picks")
     }
 
     private func checkByEar() throws {
@@ -453,6 +658,12 @@ final class ListeningJourney: XCTestCase {
         XCUIRemote.shared.press(.menu)
         try requireVisible(button("Sunrise"), "Menu returns to matches")
         XCTAssertTrue(button("Change song").hasFocus)
+        try select("Browse radio")
+        try requireVisible(button("Start station"), "preview the selected match radio")
+        XCUIRemote.shared.press(.menu)
+        try requireVisible(button("Browse radio"), "return to the selected match")
+        let focus = expectation(for: NSPredicate(format: "hasFocus == true"), evaluatedWith: button("Browse radio"))
+        wait(for: [focus], timeout: 5)
         XCUIRemote.shared.press(.menu)
         #else
         try tap("By ear")
@@ -476,10 +687,14 @@ final class ListeningJourney: XCTestCase {
 
     private func rotateDisplayedMix() throws {
         try requireVisible(button("Morning"), "original Daily Mix")
-        let url = try XCTUnwrap(URL(string: "https://127.0.0.1:37230/dn/fixture/rotate-mix"))
+        try setFixture("rotate-mix", body: "rotate")
+    }
+
+    private func setFixture(_ route: String, body: String) throws {
+        let url = try XCTUnwrap(URL(string: "https://127.0.0.1:37230/dn/fixture/" + route))
         var request = URLRequest(url: url, timeoutInterval: 5)
         request.httpMethod = "POST"
-        request.httpBody = Data("rotate".utf8)
+        request.httpBody = Data(body.utf8)
         let rotated = expectation(description: "Change the next Discover response")
         URLSession.shared.dataTask(with: request) { _, response, error in
             XCTAssertNil(error)
@@ -545,14 +760,23 @@ final class ListeningJourney: XCTestCase {
             XCTAssertEqual(tab.frame.midY, button("Home").frame.midY, accuracy: 2, label)
         }
         try requireVisible(button("Settings"), "settings icon")
+        try requireMenuGlyph()
         try tap("Settings")
         try checkIconColors()
         try tap("Back")
         try checkHomeResume()
+        try checkPlaylistCreationSheet()
         try tap("Discover")
         try requireVisible(button("Settings"), "Discover settings")
         XCTAssertFalse(button("Play queue").exists, "The Discover header omits the queue action")
         try checkWeeklySamples()
+        try requireVisible(button("By ear"), "first shortcuts stay available")
+        XCTAssertFalse(button("Weekly settings").exists)
+        try tap("Show all · Shortcuts")
+        try requireVisible(button("Weekly settings"), "last shortcut after expansion")
+        try tap("Show less · Shortcuts")
+        try requireVisible(button("Show all · Shortcuts"), "shortcuts collapsed")
+        XCTAssertFalse(button("Weekly settings").exists)
         try checkByEar()
         try rotateDisplayedMix()
         try tap("Morning")
@@ -652,6 +876,47 @@ final class ListeningJourney: XCTestCase {
         XCTAssertFalse(button("Pause").exists)
         #else
         try checkPlayerSwipes(mini, paused: paused)
+        try tap("Discover")
+        try tap("By ear")
+        try tap("Sunset")
+        try tap("Compare sound")
+        try requireVisible(button("Hide comparison"), "expanded comparison")
+        try tap("Browse radio")
+        try requireVisible(button("Start station"), "preview sound radio")
+        try requireVisible(button("Play this mix once"), "one-time playback")
+        try tap("New radio mix")
+        try requireVisible(app.staticTexts["Couldn’t refresh. Showing previous results."], "failed mix refresh")
+        try requireVisible(button("More for First signal"), "keep previous mix")
+        try tap("New radio mix")
+        try requireVisible(button("More for Fresh signal"), "replace mix on retry")
+        XCTAssertFalse(button("More for First signal").exists)
+        XCTAssertEqual(mini.value as? String, paused)
+        try tap("Back")
+        try requireVisible(button("Hide comparison"), "comparison after browsing radio")
+        try requireVisible(app.staticTexts["Warm synths"], "same radio seed")
+        XCTAssertEqual(mini.value as? String, paused)
+        mini.tap()
+        try tap("Back to music")
+        try requireVisible(button("Hide comparison"), "comparison after closing Now Playing")
+        try requireVisible(app.staticTexts["Warm synths"], "same selected match")
+        XCTAssertEqual(mini.value as? String, paused)
+        try tap("Back")
+        let station = button("Sundown")
+        for _ in 0..<8 {
+            if station.waitForExistence(timeout: 1), station.isHittable { break }
+            app.swipeUp()
+        }
+        try requireVisible(station, "Discover station")
+        station.tap()
+        try requireVisible(button("Start station"), "station preview")
+        try requireVisible(mini, "station mini-player")
+        XCTAssertTrue(button("Discover").isSelected)
+        mini.tap()
+        try tap("Back to music")
+        try requireVisible(button("View station queue"), "return to station preview")
+        XCTAssertEqual(mini.value as? String, paused)
+        XCTAssertTrue(mini.label.contains("Second signal"))
+        XCTAssertFalse(button("Pause").exists)
         // Home omits the header queue action. Exercise the Library route.
         try tap("Library")
         try tap("Play queue")
@@ -660,6 +925,17 @@ final class ListeningJourney: XCTestCase {
         let queueSecond = app.buttons["queue-play-1"]
         try requireVisible(queueFirst, "first queue song")
         try requireVisible(queueSecond, "current queue song")
+        XCTAssertEqual(queueFirst.value as? String, "Position 1")
+        XCTAssertEqual(queueSecond.value as? String, "Now Playing · Position 2")
+        XCTAssertTrue(queueSecond.isSelected)
+        try tap("Move track 2 · Second signal")
+        try requireVisible(app.textFields["move-position"], "position editor")
+        try tap("First")
+        try requireVisible(button("Move to 1"), "preview the first slot before committing")
+        try tap("Cancel")
+        try requireVisible(queueSecond, "queue after canceling move")
+        XCTAssertTrue(queueSecond.isSelected)
+        XCTAssertEqual(queueSecond.value as? String, "Now Playing · Position 2")
         queueFirst.press(forDuration: 0.7, thenDragTo: queueSecond)
         try requireVisible(app.staticTexts["2 selected"], "queue selection without starting the songs")
         try tap("Cancel selection")
@@ -674,6 +950,7 @@ final class ListeningJourney: XCTestCase {
         search.typeText("Fresh")
         let result = app.buttons["queue-result-1"]
         try requireVisible(result, "first song by title")
+        XCTAssertEqual(result.value as? String, "Position 1")
         result.tap()
         try tap("Back")
         try requireVisible(mini, "queue after finding a different song")
@@ -690,6 +967,10 @@ final class ListeningJourney: XCTestCase {
         #if os(tvOS)
         // Inspect the split controls after the last mini-player assertion.
         try select("Queue")
+        let queueSong = app.buttons["queue-play-1"]
+        try requireVisible(queueSong, "TV queue current occurrence")
+        XCTAssertTrue(queueSong.isSelected)
+        XCTAssertEqual(queueSong.value as? String, "Now Playing · Position 2")
         let keys = ["expand", "lyrics", "rate", "shuffle", "repeatMode", "more"]
         var previous: CGRect?
         for key in keys {
@@ -719,6 +1000,9 @@ final class ListeningJourney: XCTestCase {
         let more = app.buttons["player-more-actions"]
         try requireVisible(more, "Now Playing actions")
         more.tap()
+        try checkPlayerAudio(more)
+        more.tap()
+        try tap("Mix & DJ")
         try tap("Track radio")
         try requireVisible(button("Start radio queue"), "radio preview available")
         try requireVisible(button("Radio mode"), "radio pattern picker")
@@ -726,6 +1010,7 @@ final class ListeningJourney: XCTestCase {
         try tap("Back")
         try requireVisible(more, "back to the paused song")
         more.tap()
+        try tap("Mix & DJ")
         try tap("Find similar tracks")
         let empty = app.staticTexts["No new library matches for this queue."]
         try requireVisible(empty, "both recommendations already in the queue")
@@ -734,6 +1019,76 @@ final class ListeningJourney: XCTestCase {
         try tap("Back")
         try requireVisible(more, "return after checking suggestions")
         XCTAssertFalse(button("Pause").exists)
+        #endif
+        // Only replace the queue after all assertions about the restored paused song.
+        #if os(tvOS)
+        try select("Discover")
+        try select("By ear", toward: [.down])
+        try select("Sunset")
+        try select("Play")
+        try requireVisible(button("Back to music"), "now playing the selected sound match")
+        try requireVisible(button("Pause"), "playing the selected match")
+        XCUIRemote.shared.press(.menu)
+        let restoredPlay = expectation(for: NSPredicate { [self] _, _ in
+            button("Play").hasFocus && !button("Back to music").exists
+        }, evaluatedWith: app)
+        wait(for: [restoredPlay], timeout: 5)
+        #else
+        try tap("Back to music")
+        try tap("Discover")
+        try tap("By ear")
+        try tap("Sunset")
+        let matchPlay = app.buttons["by-ear-play"].firstMatch
+        try requireVisible(matchPlay, "selected match Play button")
+        matchPlay.tap()
+        try requireVisible(button("Pause"), "playing the selected match")
+        try tap("Back to music")
+        try requireVisible(mini, "mini-player after playing a match")
+        XCTAssertTrue(mini.label.contains("Sunset"))
+        #endif
+        try requireVisible(app.staticTexts["Warm synths"], "selected match retained after playing")
+        #if os(tvOS)
+        XCUIRemote.shared.press(.menu)
+        try select("Sundown", toward: [.down])
+        try select("Start station")
+        try requireVisible(button("Back to music"), "station opens Now Playing")
+        XCUIRemote.shared.press(.menu)
+        let stationReturn = expectation(for: NSPredicate(format: "hasFocus == true"),
+                                        evaluatedWith: button("Start station"))
+        wait(for: [stationReturn], timeout: 5)
+        #else
+        try tap("Back")
+        for _ in 0..<8 {
+            if station.waitForExistence(timeout: 1), station.isHittable { break }
+            app.swipeUp()
+        }
+        try tap("Sundown")
+        try tap("Start station")
+        try tap("Back to music")
+        try requireVisible(button("View station queue"), "back to the playing station")
+        XCTAssertTrue(button("Discover").isSelected)
+        try requireVisible(mini, "station remains in the mini-player")
+        try tap("Back")
+        try tap("Search")
+        let linkField = app.textFields["Search"]
+        try requireVisible(linkField, "song link field")
+        linkField.tap()
+        linkField.typeText("https://music.apple.com/jp/song/407\n")
+        try tap("Look up")
+        let songPlay = app.buttons["catalog-play-0"]
+        try requireVisible(songPlay, "play a matched song")
+        songPlay.tap()
+        try tap("Back to music")
+        try requireVisible(app.staticTexts["Song matches"], "approved results after playback")
+        try requireVisible(songPlay, "same playable song after returning")
+        try requireVisible(mini, "mini-player on the catalog page")
+        mini.tap()
+        try tap("Back to music")
+        try requireVisible(songPlay, "return to the same results from the mini-player")
+        try tap("Back")
+        try requireVisible(linkField, "search after closing song results")
+        try tap("Home")
+        try checkOfflineSwitch()
         #endif
         XCTAssertEqual(app.state, .runningForeground)
         #else

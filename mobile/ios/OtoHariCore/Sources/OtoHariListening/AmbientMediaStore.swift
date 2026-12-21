@@ -308,7 +308,7 @@ private final class AmbientStreamTransfer: NSObject, URLSessionDataDelegate, @un
         if allowRedirect,
            [302, 303, 307, 308].contains(response.statusCode),
            let location = response.value(forHTTPHeaderField: "Location"),
-           let target = AmbientScene.allowedRedirect(location) {
+           let target = scene.allowedRedirect(location) {
             lock.lock()
             redirectTarget = target
             lock.unlock()
@@ -351,7 +351,7 @@ private final class AmbientStreamTransfer: NSObject, URLSessionDataDelegate, @un
                 } else if allowRedirect,
                    [302, 303, 307, 308].contains(http.statusCode),
                    let location = http.value(forHTTPHeaderField: "Location"),
-                   let target = AmbientScene.allowedRedirect(location) {
+                   let target = scene.allowedRedirect(location) {
                     redirectTarget = target
                 } else {
                     failed = AmbientTransferError.invalidResponse

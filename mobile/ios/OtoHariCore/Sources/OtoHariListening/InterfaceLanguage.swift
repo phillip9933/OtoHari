@@ -12,4 +12,9 @@ extension EnvironmentValues {
         set { self[LanguageKey.self] = newValue }
     }
 }
+extension AppLanguage {
+    func trackCount(_ count: Int) -> String {
+        count == 1 ? self[.queueOneTrack] : self[.queueManyTracks].replacingOccurrences(of: "{n}", with: String(count))
+    }
+}
 #endif

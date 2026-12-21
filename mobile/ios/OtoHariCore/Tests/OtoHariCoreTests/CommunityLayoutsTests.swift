@@ -139,9 +139,8 @@ final class CommunityLayoutsTests: XCTestCase {
     }
 
     func testVerifiedSourceTargetAppearanceSurvivesSavingCopyingAndEditingButIsNotShared() throws {
-        var dial = PlayerTile(.volume, 0, 0, 6, 6)
-        dial.rotary = true
-        let base = try XCTUnwrap(PlayerGrid.deck(wide: true, disc: false).putting(dial))
+        let base = PlayerGrid.deck(wide: true, disc: false)
+        XCTAssertEqual(base.item(.volume)?.rotary, true)
         let bytes = try base.encode()
         let wide = asset(bytes, "phone-landscape", "cassette")
         let settings: Row = ["deckColor":"#228984", "tapeColor":"#B53D64", "knobOnly":true]
@@ -204,11 +203,16 @@ final class CommunityLayoutsTests: XCTestCase {
         XCTAssertTrue(try design(["phone-portrait":color]).isEmpty)
         let valid = try XCTUnwrap(design(["tv":color]).first?.verified(cd) { _ in digest })
         XCTAssertEqual(valid.grid.item(.artwork)?.artwork.deckColor, "#FFccAA")
-        let unsupported: [Row] = [["tapeColor":"#112233"], ["knobOnly":true]]
-        for row in unsupported {
-            let item = try XCTUnwrap(design(["tv":row]).first)
-            XCTAssertNil(item.verified(cd) { _ in digest })
-        }
+        let tape = try XCTUnwrap(design(["tv":["tapeColor":"#112233"]]).first)
+        XCTAssertNil(tape.verified(cd) { _ in digest })
+        let knob = ["tv":["knobOnly":true]]
+        let dial = try XCTUnwrap(design(knob).first?.verified(cd) { _ in digest })
+        XCTAssertEqual(dial.grid.item(.volume)?.knobOnly, true)
+        let noDial = try XCTUnwrap(PlayerGrid.deck(wide: true, disc: true).removing(.volume)).encode()
+        var version = revision(1, asset(noDial, "tv", "cd"))
+        version["appearance"] = knob
+        let incompatible = try XCTUnwrap(read(version).first)
+        XCTAssertNil(incompatible.verified(noDial) { _ in digest })
     }
 
     func testInvalidAndAmbiguousAssetsCannotReplaceADesign() throws {

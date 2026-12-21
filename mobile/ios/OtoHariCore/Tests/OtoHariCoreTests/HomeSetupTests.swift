@@ -34,6 +34,30 @@ final class HomeSetupTests: XCTestCase {
         XCTAssertEqual(initial.preview(all.code)?.code, all.code)
     }
 
+    func testExplicitEmptyHomeRestoresPinsOnlyAndKeepsTheMixRecipe() throws {
+        let id = "ab000000-0000-0000-0000-000000000001"
+        let raw = """
+        {"pins":[{"kind":"mix","id":"\(id)","title":"Road"}],
+         "mixes":[{"id":"\(id)","title":"Road","mode":"artists",
+         "seeds":[{"id":"\(id)","title":"Band","artist":"Band","artistMbid":"\(id)"}]}]}
+        """
+        let before = HomeLayout(shelves: [.added])
+        let pinned = try EarlierPins(raw: raw, draft: before).adding(to: before)
+        let current = HomeSetup(order: HomeArrangement(pinned), displays: initial.displays, titles: [.added: "New"])
+        let board = #"{"layouts":{"home":[]},"filters":[],"initialHidden":{"home":[]}}"#
+        let setup = try XCTUnwrap(SavedHome(board, current: current)).setup
+        let next = setup.order.applying(to: pinned, titles: setup.titles)
+        XCTAssertEqual(setup.summary, "Pins only")
+        XCTAssertFalse(next.recent)
+        XCTAssertTrue(next.shelves.isEmpty)
+        XCTAssertEqual(next.mixes.map { $0.id.uuidString.lowercased() }, [id])
+        XCTAssertEqual(next.pins, next.mixes.map(\.pin))
+        XCTAssertEqual(current.displays, setup.displays)
+        XCTAssertEqual(current.titles, setup.titles)
+        XCTAssertNil(SavedHome(#"{"layouts":{},"filters":[]}"#, current: current))
+        XCTAssertNil(SavedHome(#"{"layouts":{"home":[{"id":"future"}]},"filters":[]}"#, current: current))
+    }
+
     func testEarlierDefaultHeadingReplacesOnlyTheVisibleHeading() throws {
         let before = HomeSetup(order: initial.order, displays: initial.displays, titles: [.added: "New", .listens: "History"])
         let raw = """

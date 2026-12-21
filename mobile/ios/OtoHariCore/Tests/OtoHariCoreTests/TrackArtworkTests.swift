@@ -8,6 +8,72 @@ final class TrackArtworkTests: ClientFixture {
         return try XCTUnwrap(playlistTracks(["tracks": [row]]).first)
     }
 
+    func testOlderDNAlbumRouteIsLearnedPerSessionForGridPlayerAndTiles() async throws {
+        let client = try DroppedNeedle(address: server, clientID: "otohari", fetch: { request, limit in
+            self.calls.append(request)
+            XCTAssertEqual(limit, 4_194_304)
+            XCTAssertEqual(request.url?.query, "size=500")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer test")
+            if self.calls.count == 1 {
+                return Reply(status: 404, data: Data(#"{"error":{"code":"NOT_FOUND","message":"Not found"}}"#.utf8))
+            }
+            return Reply(status: 200, data: Data("cover".utf8))
+        }, now: { 0 }, wait: { _ in })
+        let api = DroppedNeedle.LibrarySession(client: client, token: "test", device: "iPad")
+        let grid = try await api.cover(albumId: "a")
+        let player = try await api.cover(playlist("/api/v3/library/albums/b/artwork"))
+        let tile = try await api.artwork("album:c")
+        let other = DroppedNeedle.LibrarySession(client: client, token: "test", device: "iPhone")
+        let modern = try await other.cover(albumId: "d")
+        for data in [grid, player, tile, modern] { XCTAssertEqual(data, Data("cover".utf8)) }
+        XCTAssertEqual(calls.compactMap { $0.url?.path }, [
+            "/dn/api/v3/covers/album/a", "/dn/api/v3/library/albums/a/artwork",
+            "/dn/api/v3/library/albums/b/artwork", "/dn/api/v3/library/albums/c/artwork", "/dn/api/v3/covers/album/d"
+        ])
+    }
+
+    func testGridAndPlayerRecoverGroupArtworkAfterPlainAndProxyMisses() async throws {
+        let group = "383c844b-b9f4-4e32-9a30-3f3c47d0e23a"
+        let client = try DroppedNeedle(address: server, clientID: "otohari", fetch: { request, limit in
+            self.calls.append(request)
+            XCTAssertEqual(request.url?.query, "size=500")
+            XCTAssertEqual(limit, 4_194_304)
+            if request.url?.path == "/dn/api/v3/covers/release-group/" + group {
+                return Reply(status: 200, data: Data("art".utf8))
+            }
+            return Reply(status: 404, data: Data("<html>missing</html>".utf8))
+        }, now: { 0 }, wait: { _ in })
+        let api = DroppedNeedle.LibrarySession(client: client, token: "test", device: "Phone")
+        var song = try playlist("", album: "a")
+        song.seed = RadioSeed(["release_group_mbid": group])
+        let grid = try await api.cover(albumId: "a", cache: true, group: group)
+        let player = try await api.cover(song)
+        let invalid = try await api.cover(albumId: "b", cache: true, group: "../escape")
+        XCTAssertEqual(grid, Data("art".utf8))
+        XCTAssertEqual(player, grid)
+        XCTAssertNil(invalid)
+        XCTAssertEqual(calls.count, 8)
+        XCTAssertTrue(calls.allSatisfy { $0.url?.host == "music.example" })
+    }
+
+    func testAlbumGridRetriesWarmingOnceButNotMissingOrDenied() async throws {
+        var replies = [404, 404, 403, 202, 200]
+        let client = try DroppedNeedle(address: server, clientID: "otohari", fetch: { request, _ in
+            XCTAssertEqual(request.url?.path, replies.count == 4 ? "/dn/api/v3/library/albums/a/artwork" : "/dn/api/v3/covers/album/a")
+            guard !replies.isEmpty else { throw DNError.invalidResponse }
+            let status = replies.removeFirst()
+            return Reply(status: status, data: status == 200 ? Data("ok".utf8) : Data())
+        }, now: { 0 }, wait: { _ in })
+        let api = DroppedNeedle.LibrarySession(client: client, token: "test", device: "iPad")
+        for _ in 0..<2 {
+            let missing = try await api.cover(albumId: "a")
+            XCTAssertNil(missing)
+        }
+        let loaded = try await api.cover(albumId: "a")
+        XCTAssertEqual(loaded, Data("ok".utf8))
+        XCTAssertTrue(replies.isEmpty)
+    }
+
     func testCanonicalPlaylistCoverSurvivesQueueAndPlaylistAddWithoutInventingAnAlbum() async throws {
         let cases = [("covers/album/alb", "covers/album/alb"), ("library/albums/alb/artwork", "covers/album/alb"),
                      ("covers/release-group/rg", "covers/release-group/rg"), ("covers/release/r", "covers/release/r")]
@@ -63,12 +129,13 @@ final class TrackArtworkTests: ClientFixture {
     func testStalePlaylistCoverTriesAlbumThenLooksUpExactTrackWithoutStaleAlbumFilter() async throws {
         let song = try playlist("/api/v3/covers/release/r", album: "old")
         let page = #"{"items":[{"id":"file","album_id":"new"}]}"#
-        let api = DroppedNeedle.LibrarySession(client: try fixture("missing", "missing", page, "new-art"), token: "test", device: "Phone")
+        let api = DroppedNeedle.LibrarySession(client: try fixture("missing", "missing", "missing", page, "new-art"), token: "test", device: "Phone")
         let data = try await api.cover(song)
         XCTAssertEqual(data, Data("new-art".utf8))
         XCTAssertEqual(calls.compactMap { $0.url?.path }, ["/dn/api/v3/covers/release/r", "/dn/api/v3/covers/album/old",
+                                                        "/dn/api/v3/library/albums/old/artwork",
                                                         "/dn/api/v3/library/tracks", "/dn/api/v3/covers/album/new"])
-        XCTAssertFalse(calls.dropFirst(2).first?.url?.query?.contains("album_id") == true)
+        XCTAssertFalse(calls.dropFirst(3).first?.url?.query?.contains("album_id") == true)
         XCTAssertEqual(song.albumId, "old")
     }
 

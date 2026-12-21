@@ -9,7 +9,8 @@ private struct Entry: TimelineEntry {
 private struct Provider: TimelineProvider {
     func placeholder(in context: Context) -> Entry {
         Entry(date: Date(), record: PlayerWidgetSnapshot(scope: "", occurrence: "", access: UUID(),
-              title: "Track Title", artist: "Artist Name", playing: false, canNext: true, artwork: nil))
+              title: String(localized: "Track Title"), artist: String(localized: "Artist Name"),
+              playing: false, canNext: true, artwork: nil))
     }
     func getSnapshot(in context: Context, completion: @escaping (Entry) -> Void) {
         completion(context.isPreview ? placeholder(in: context) : Entry(date: Date(), record: PlayerWidgetSnapshot.read()))

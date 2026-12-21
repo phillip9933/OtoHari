@@ -60,11 +60,12 @@ public struct DownloadSearch: Sendable, Identifiable {
         }
     }
 
-    public init(_ files: DownloadedLibrary) async throws {
+    public init(_ files: DownloadedLibrary, lists: [DeviceList] = [], matches: [UUID: [String]] = [:]) async throws {
         var entries = [LibraryBlock: [(Pick, String)]]()
         for block in Self.categories {
             try Task.checkCancellation()
-            for (i, pick) in files.contents(block).picks.enumerated() {
+            let page = block == .playlists ? files.playlists(lists, matches: matches) : files.contents(block)
+            for (i, pick) in page.picks.enumerated() {
                 if i % 64 == 0 { try Task.checkCancellation() }
                 let pin = pick.pin
                 let text: String

@@ -7,6 +7,7 @@ import UIKit
 #endif
 
 struct PairDevice: View {
+    @Environment(\.appLanguage) private var language
     @Environment(\.listeningColors) private var colors
     let clientID: String
     let pendingPages: [URL]
@@ -28,14 +29,17 @@ struct PairDevice: View {
         step == .idle && address == "https://" && pendingPages.isEmpty && !advanced && scene == .active
     }
     #endif
-    private var base: DroppedNeedle? { try? DroppedNeedle(address: address, clientID: clientID) }
+    @State private var allowHTTP = false
+    private var http: Bool { address.lowercased().hasPrefix("http://") }
+    private var base: DroppedNeedle? {
+        guard allowHTTP == http else { return nil }
+        return try? DroppedNeedle(address: ServerAddress.resolved(address), clientID: clientID, allowLocalHTTP: allowHTTP)
+    }
     private var client: DroppedNeedle? { proxy ?? base }
     #if OTOHARI_LOOPBACK_TEST && targetEnvironment(simulator)
     @State private var address = "https://127.0.0.1:37230/dn"
-    #elseif os(iOS)
-    @State private var address = ""
     #else
-    @State private var address = "https://"
+    @State private var address = ServerAddress.initial
     #endif
     #if os(iOS)
     @State private var upgrade = EarlierSignIn.hasLegacyContainer(Bundle.main.bundleIdentifier)
@@ -80,13 +84,14 @@ struct PairDevice: View {
                 ScrollView { content.frame(maxWidth: 540) }
                     .scrollDismissesKeyboard(.interactively)
                     .sheet(isPresented: $scanServer) {
-                        ServerScanner(title: "Scan server QR code") { text in
+                        ServerScanner(title: language[.scanServer]) { text in
                             guard let server = ServerQR.address(text) else {
                                 problem = "Scan just the HTTPS address of your DroppedNeedle server."
                                 return
                             }
                             proxy = nil
                             advanced = false
+                            allowHTTP = false
                             address = server
                             problem = nil
                         }
@@ -119,9 +124,9 @@ struct PairDevice: View {
                 AppGlyph(name: "symbol").frame(width: 54, height: 34).foregroundStyle(colors.accent)
                     .accessibilityLabel("OtoHari")
                 if step == .idle {
-                    Text("Connect your server").font(.largeTitle.bold()).foregroundStyle(colors.accent)
+                    Text(language[.connectServer]).font(.largeTitle.bold()).foregroundStyle(colors.accent)
                         .padding(.top, 46)
-                    Text("OtoHari is an unofficial music player for DroppedNeedle.").foregroundStyle(.secondary)
+                    Text(language[.connectInfo]).foregroundStyle(.secondary)
                 }
                 #else
                 Text("OtoHari").font(.largeTitle.bold()).foregroundStyle(colors.accent)
@@ -136,40 +141,46 @@ struct PairDevice: View {
                         Text("Sign in with Plex").font(.title2)
                         Text(method?.address ?? "").foregroundStyle(colors.accent)
                         Text("Only approve sign-in if you recognize this server.").font(.callout).foregroundStyle(.secondary)
-                        PairAction("Continue with Plex", icon: "arrow.right", primary: true) { step = .waiting }
+                        PairAction(language[.continuePlex], icon: "arrow.right", primary: true) { step = .waiting }
                             .focused($remoteFocus, equals: .plex)
                         #endif
                     } else if step == .browser {
-                        ProgressView("Waiting for browser sign-in…")
+                        ProgressView(language[.waitingBrowser])
                     } else if let approval {
                         if method?.usesPlex == true {
                             Text(television ? "Scan with your phone to approve DroppedNeedle at app.plex.tv."
-                                           : "Approve DroppedNeedle at app.plex.tv, then return here.")
+                                           : language[.plexApproval])
                             Text(approval.address).font(.callout).foregroundStyle(.secondary)
-                            Text("Waiting for Plex approval…").foregroundStyle(colors.accent)
+                            Text(language[.waitingPlex]).foregroundStyle(colors.accent)
                         } else {
-                            Text(television ? "On your phone, open OtoHari → Settings → Devices & services → Scan TV QR code. Or enter the code at" : "Confirm this code in your browser")
+                            Text(television ? "On your phone, open OtoHari → Settings → Devices & services → Scan TV QR code. Or enter the code at" : language[.confirmBrowser])
                             Text(approval.address).font(.callout).foregroundStyle(.secondary)
                             Text(approval.code).font(.largeTitle.monospaced().bold()).foregroundStyle(colors.accent)
                             #if os(iOS)
-                            Text("After approval, return here and wait a moment.").font(.callout).foregroundStyle(.secondary)
+                            Text(language[.afterApproval]).font(.callout).foregroundStyle(.secondary)
                             #endif
                         }
                     #if os(iOS)
-                        if let url = URL(string: approval.qr) { Link("Open browser", destination: url).listeningSecondary() }
+                        if let url = URL(string: approval.qr) { Link(language[.openBrowser], destination: url).listeningSecondary() }
                     #endif
-                    } else { ProgressView("Contacting your server…") }
+                    } else { ProgressView(language[.contactingServer]) }
                     if !television && step == .confirmMethod {
-                        Button("Change server", action: cancel)
+                        Button(language[.changeServer], action: cancel)
                     } else {
-                        PairAction("Cancel", icon: "xmark", action: cancel).focused($remoteFocus, equals: .cancel)
+                        PairAction(language[.cancel], icon: "xmark", action: cancel).focused($remoteFocus, equals: .cancel)
                     }
                 } else {
                     #if os(iOS)
-                    Text("Server address").font(.headline)
+                    Text(language[.serverAddress]).font(.headline)
                     #endif
-                    TextField("Server address", text: Binding(get: { address }, set: {
-                        if address != $0 { address = $0; proxy = nil; problem = nil }
+                    TextField(language[.serverAddress], text: Binding(get: { address }, set: {
+                        let value = ServerAddress.edited($0)
+                        if address != value {
+                            address = value
+                            if !value.lowercased().hasPrefix("http://") { allowHTTP = false }
+                            proxy = nil
+                            problem = nil
+                        }
                     }), prompt: television ? nil : Text("https://music.example.com").foregroundColor(colors.muted))
                         #if os(iOS)
                         .keyboardType(.URL)
@@ -181,7 +192,7 @@ struct PairDevice: View {
                             RoundedRectangle(cornerRadius: 12)
                                 .stroke(remoteFocus == .address ? colors.accent : colors.line)
                         }
-                        .accessibilityLabel("Server address")
+                        .accessibilityLabel(language[.serverAddress])
                         #endif
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -191,22 +202,27 @@ struct PairDevice: View {
                             else { withServer { _ in step = .checking } }
                         }
                     if let problem { Text(problem).foregroundStyle(.orange) }
+                    #if os(iOS)
+                    localConnection
+                    #endif
                     if television { Text("This TV stays signed in until you sign out.").foregroundStyle(.secondary) }
-                    PairAction("Continue", icon: "arrow.right", primary: true) {
+                    PairAction(language[.serverContinue], icon: "arrow.right", primary: true) {
                         withServer { _ in step = .checking }
                     }.focused($remoteFocus, equals: .proceed)
                     #if os(iOS)
-                    PairAction("Scan server QR code", icon: "qrcode.viewfinder") { scanServer = true }
+                    PairAction(language[.scanServer], icon: "qrcode.viewfinder") { scanServer = true }
                     #endif
                     if television || client != nil {
-                        let title = advanced ? "Hide advanced settings" : (proxy == nil ? "Advanced settings" : "Advanced settings · Proxy on")
+                        let title = advanced ? language[.hideAdvanced] : (proxy == nil ? language[.advancedSettings] : language[.advancedProxy])
                         Button(title) { advanced.toggle() }
                         if advanced {
-                            PairAction(proxy == nil ? "Proxy authentication" : "Proxy authentication · On", icon: "lock.shield") {
-                                withServer { _ in editProxy = true }
+                            if !allowHTTP {
+                                PairAction(proxy == nil ? language[.proxyAuth] : language[.proxyOn], icon: "lock.shield") {
+                                    withServer { _ in editProxy = true }
+                                }
                             }
-                            if client != nil {
-                                PairAction("Check code sign-in", icon: "qrcode") { showCheck = true }
+                            if !allowHTTP && client != nil {
+                                PairAction(language[.checkCodeSignIn], icon: "qrcode") { showCheck = true }
                             }
                             #if os(iOS)
                             if problem != nil {
@@ -290,14 +306,14 @@ struct PairDevice: View {
             ended = true
         }
         .alert("Connect to this server?", isPresented: $confirmServer, presenting: offer) { incoming in
-            Button("Continue") {
+            Button(language[.serverContinue]) {
                 guard offer === incoming else { return }
                 address = incoming.address
                 proxy = nil
                 problem = nil
                 step = .checking
             }
-            Button("Cancel", role: .cancel) { incoming.cancel(); offer = nil; attempt += 1 }
+            Button(language[.cancel], role: .cancel) { incoming.cancel(); offer = nil; attempt += 1 }
         } message: { incoming in
             Text(incoming.address + "\n\nContinue only if you sent this address from your phone.")
         }
@@ -397,7 +413,9 @@ struct PairDevice: View {
 
     private func withServer(_ proceed: (DroppedNeedle) -> Void) {
         guard let client else {
-            problem = DNError.invalidServer.errorDescription
+            if allowHTTP { problem = language[.httpLocal] }
+            else if http && !television { problem = language[.httpConsent] }
+            else { problem = language[.httpsRequired] }
             remoteFocus = .address
             return
         }
@@ -418,19 +436,36 @@ struct PairDevice: View {
     }
 
     #if os(iOS)
+    private var httpWarning: some View {
+        Text(language[.httpWarning])
+            .font(.callout).foregroundStyle(.orange)
+    }
+
+    @ViewBuilder private var localConnection: some View {
+        Toggle(language[.allowHttp], isOn: Binding(get: { allowHTTP }, set: { enabled in
+            address = ServerAddress.switching(address, allowHTTP: enabled)
+            allowHTTP = enabled
+            proxy = nil
+            problem = nil
+        })).toggleStyle(PhoneSwitchStyle())
+        if allowHTTP { httpWarning }
+        else if http && problem == nil { Text(language[.httpPrompt]).foregroundStyle(.orange) }
+    }
+
     private var tokenButton: some View {
-        PairAction("Use a device token", icon: "iphone") {
+        PairAction(language[.useDeviceToken], icon: "iphone") {
             withServer { credentials = CredentialForm(id: .token, client: $0) }
         }
     }
 
     @ViewBuilder private func phoneSignIn(_ choice: DroppedNeedle.Pairing) -> some View {
-        Text("Sign in to DroppedNeedle").font(.title2)
+        Text(language[.signInDN]).font(.title2)
         Text(choice.address).foregroundStyle(colors.accent)
+        if allowHTTP { httpWarning }
         if let problem { Text(problem).foregroundStyle(.orange) }
         if let primary = choice.phoneMethods.first {
             action(primary, for: choice, primary: true)
-            Button(more ? "Hide other sign-in methods" : "Other sign-in methods") { more.toggle() }
+            Button(more ? language[.hideOtherSignIn] : language[.otherSignIn]) { more.toggle() }
             if more {
                 ForEach(Array(choice.phoneMethods.dropFirst()), id: \.self) { option in
                     action(option, for: choice, primary: false)
@@ -438,7 +473,7 @@ struct PairDevice: View {
                 tokenButton
             }
         } else {
-            Text("No sign-in methods are enabled. You can still use a device token.").foregroundStyle(.secondary)
+            Text(language[.noSignInMethods]).foregroundStyle(.secondary)
             tokenButton
         }
     }
@@ -448,20 +483,20 @@ struct PairDevice: View {
         switch option {
         case .code:
             Text(choice.codeSupportsSSO
-                 ? "You can use SSO in your browser, then approve this device."
-                 : "Sign in through your browser and approve this device.")
+                 ? language[.browserSso]
+                 : language[.browserHint])
                 .foregroundStyle(.secondary)
-            PairAction("Sign in with a code", icon: "qrcode", primary: primary) { problem = nil; step = .waiting }
+            PairAction(language[.codeSignIn], icon: "qrcode", primary: primary) { problem = nil; step = .waiting }
         case .browser:
-            PairAction("Continue in browser", icon: "safari", primary: primary) { step = .browser }
+            PairAction(language[.continueBrowser], icon: "safari", primary: primary) { step = .browser }
         case .plex:
-            PairAction("Continue with Plex", icon: "arrow.right", primary: primary) {
+            PairAction(language[.continuePlex], icon: "arrow.right", primary: primary) {
                 guard let plex = try? choice.explicitPlex() else { return }
                 method = plex
                 step = .waiting
             }
         case .password:
-            let label = choice.passwords?.choices == [.jellyfin] ? "Sign in with Jellyfin" : "Use a password"
+            let label = choice.passwords?.choices == [.jellyfin] ? language[.jellyfinSignIn] : language[.usePassword]
             PairAction(label, icon: "key", primary: primary) {
                 withServer { credentials = CredentialForm(id: .password, client: $0) }
             }
@@ -507,6 +542,7 @@ struct PairAction: View {
 }
 
 private struct CheckCodeSignIn: View {
+    @Environment(\.appLanguage) private var language
     @Environment(\.listeningColors) private var colors
     let client: DroppedNeedle
     let close: () -> Void
@@ -518,7 +554,7 @@ private struct CheckCodeSignIn: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: television ? 28 : 16) {
-                Text("Code sign-in").font(.title.bold()).foregroundStyle(colors.accent)
+                Text(language[.codeStatus]).font(.title.bold()).foregroundStyle(colors.accent)
                 Text(client.serverAddress).foregroundStyle(.secondary)
                 if let result {
                     Text(result.phoneStatus)
@@ -526,11 +562,11 @@ private struct CheckCodeSignIn: View {
                     Text(result.guidance(television: television)).foregroundStyle(.secondary)
                 } else if let problem {
                     Text(problem).foregroundStyle(.orange)
-                } else { ProgressView("Checking sign-in options…") }
+                } else { ProgressView(language[.checkingMethods]) }
                 HStack(spacing: television ? 40 : 12) {
-                    PairAction("Back", icon: "chevron.left", action: close).focused($backFocused)
+                    PairAction(language[.back], icon: "chevron.left", action: close).focused($backFocused)
                     if result != nil || problem != nil {
-                        PairAction("Check again", icon: "arrow.clockwise") {
+                        PairAction(language[.checkAgain], icon: "arrow.clockwise") {
                             backFocused = true
                             result = nil
                             problem = nil
@@ -551,7 +587,7 @@ private struct CheckCodeSignIn: View {
                 if !Task.isCancelled { result = check }
             } catch {
                 if !Task.isCancelled {
-                    problem = (error as? DNError)?.errorDescription ?? "Couldn’t check sign-in options. Check the server address and connection."
+                    problem = (error as? DNError)?.errorDescription ?? language[.checkMethodsFailed]
                 }
             }
         }

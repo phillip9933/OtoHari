@@ -147,7 +147,6 @@ struct TasteView: View {
         .onDisappear { pending?.cancel() }
         #if os(tvOS)
         .onExitCommand(perform: back)
-        #endif
         .modalDialog(selected?.name ?? "Tune artist", isPresented: Binding(
             get: { selected != nil }, set: { if !$0 { selected = nil } }
         ), presenting: selected) { artist in
@@ -156,10 +155,6 @@ struct TasteView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: { _ in Text("Change this artist’s influence on your DroppedNeedle recommendations.") }
-        .modalDialog("Exclude ListenBrainz?", isPresented: $exclude) {
-            Button("Exclude") { refresh { try await session.excludeListenBrainz() } }
-            Button("Cancel", role: .cancel) {}
-        } message: { Text("Future DN recommendations will ignore this source. Your listening history stays intact.") }
         .modalDialog("Tune " + (groupChoice?.name ?? "") + " group", isPresented: Binding(
             get: { groupChoice != nil }, set: { if !$0 { groupChoice = nil } }
         ), presenting: groupChoice) { group in
@@ -173,6 +168,30 @@ struct TasteView: View {
         } message: { group in
             Text("Applies to \(group.eligible(rows ?? []).count) artists on your DN account. Individual choices stay in place.")
         }
+        #else
+        .sheet(isPresented: Binding(
+            get: { selected != nil || groupChoice != nil },
+            set: { if !$0 { selected = nil; groupChoice = nil } }
+        )) {
+            if let artist = selected {
+                PhoneTastePrompt(name: artist.name, members: nil, cancel: { selected = nil }) { choice in
+                    selected = nil
+                    refresh { try await session.tune(artist, influence: choice) }
+                }
+            } else if let group = groupChoice, let snapshot = rows {
+                let ids = group.eligible(snapshot)
+                let members = group.artists.filter { ids.contains($0.id) }.map(\.name)
+                PhoneTastePrompt(name: group.name, members: members, cancel: { groupChoice = nil }) { choice in
+                    groupChoice = nil
+                    refresh { try await session.tune(group, influence: choice, before: snapshot) }
+                }
+            }
+        }
+        #endif
+        .modalDialog("Exclude ListenBrainz?", isPresented: $exclude) {
+            Button("Exclude") { refresh { try await session.excludeListenBrainz() } }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("Future DN recommendations will ignore this source. Your listening history stays intact.") }
         .modalDialog("Undo this preference?", isPresented: Binding(
             get: { undo != nil }, set: { if !$0 { undo = nil } }
         ), presenting: undo) { row in
@@ -303,4 +322,69 @@ struct TasteView: View {
         }
     }
 }
+
+#if os(iOS)
+private struct PhoneTastePrompt: View {
+    let name: String
+    let members: [String]?
+    let cancel: () -> Void
+    let save: (Influence) -> Void
+    @Environment(\.appLanguage) private var language
+    @Environment(\.listeningColors) private var colors
+    @State private var draft: Influence?
+
+    private func detail(_ choice: Influence) -> String {
+        switch choice {
+        case .more: return "Use this music more often to find picks."
+        case .less: return "Use this music less often to find picks."
+        case .phase: return "Ignore plays and imported listens for picks. Your history stays intact."
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Button(language[.cancel], action: cancel).buttonStyle(.plain)
+                Spacer()
+                Button(language[.pinSave]) { if let draft { save(draft) } }
+                    .listeningPrimary().disabled(draft == nil || members?.isEmpty == true)
+            }.padding(.horizontal, 20).padding(.top, 14)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(members == nil ? "Tune artist" : "Tune group")
+                        .font(.title.bold()).accessibilityAddTraits(.isHeader)
+                    Text(name).font(.headline)
+                    if let members {
+                        Text(members.count == 1 ? "1 artist" : "\(members.count) artists").foregroundStyle(colors.accent)
+                        Text(members.joined(separator: ", "))
+                        Text("Individual choices stay in place.").foregroundStyle(colors.muted)
+                    }
+                    Text("This affects future Discover picks on your DroppedNeedle account.").foregroundStyle(colors.muted)
+                    Divider()
+                    ForEach(Influence.allCases, id: \.self) { choice in
+                        let active = choice == draft
+                        Button { draft = choice } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: active ? "largecircle.fill.circle" : "circle")
+                                    .foregroundStyle(active ? colors.accent : colors.muted).accessibilityHidden(true)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(choice.label).font(.headline).foregroundStyle(active ? colors.accent : colors.text)
+                                    Text(detail(choice)).font(.subheadline).foregroundStyle(colors.muted)
+                                }
+                            }
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .padding(.vertical, 8).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(active ? .isSelected : [])
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
+            }
+        }
+        .foregroundStyle(colors.text).background(colors.canvas.ignoresSafeArea())
+        .presentationDragIndicator(.visible)
+    }
+}
+#endif
 #endif

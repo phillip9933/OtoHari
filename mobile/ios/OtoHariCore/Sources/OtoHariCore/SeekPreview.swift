@@ -3,6 +3,13 @@ import Foundation
 /// Keep the finger, preview label and released target on one time scale,
 /// even if AVFoundation refines a duration estimate during the drag.
 package struct RailScrub {
+    // The largest thumb is the 12-point fader. Canvas and touch
+    // coordinates must use the same travel at both ends.
+    package static let inset: Double = 6
+    package init?(touch: Double, railWidth: Double, length: Double) {
+        self.init(x: touch - Self.inset, width: railWidth - 2 * Self.inset, length: length)
+    }
+
     package let length: Double
     package let fraction: Double
     package var seconds: Double { min(length - 0.001, fraction * length) }

@@ -1,7 +1,7 @@
 import Foundation
 
 public enum ArtistSection: String, CaseIterable, Sendable {
-    case songs = "Songs", albums = "Albums", appearances = "Appears on", favorites = "Favorites", rated = "Rated", related = "Similar artists"
+    case songs = "Songs", popularity = "By popularity", albums = "Albums", appearances = "Appears on", favorites = "Favorites", rated = "Rated", related = "Similar artists"
 
     public var collections: Bool { self == .albums || self == .appearances || self == .related }
     public var personal: Bool { self == .favorites || self == .rated }
@@ -23,6 +23,44 @@ public struct ArtistProfile: Sendable {
 }
 
 extension DroppedNeedle.LibrarySession {
+    // Match the library's recording IDs, retaining unranked songs and different
+    // files of the same recording. An incomplete fetch falls back to normal paging.
+    func popularArtistSongs(_ pin: Pin) async throws -> TrackPage {
+        let first = try await tracks(favorites: false, source: pin, limit: 100)
+        guard !first.items.isEmpty else { return first }
+        do {
+            var id = pin.radioID
+            if id == nil { id = RadioSeed(try await artistSummary(pin))?.artist }
+            guard let id, let artist = UUID(uuidString: id)?.uuidString.lowercased() else { return first }
+            let chart = try await read("artists/" + artist + "/top-songs", query: [
+                .init(name: "source", value: "listenbrainz"), .init(name: "count", value: "50")])
+            guard chart.text("source") == "listenbrainz", let rows = chart["songs"] as? [Row] else { return first }
+            var scores = [String: Int]()
+            for row in rows.prefix(50) {
+                guard let key = UUID(uuidString: row.text("recording_mbid"))?.uuidString.lowercased(),
+                      let count = row["listen_count"] as? Int, count >= 0 else { continue }
+                scores[key] = max(scores[key] ?? 0, count)
+            }
+            guard !scores.isEmpty else { return first }
+            var songs = first.items
+            var plays = first.serverPlays
+            var seen = Set<String>()
+            var next = first.next
+            while let cursor = next {
+                guard seen.count < 19, seen.insert(cursor).inserted else { return first }
+                let page = try await tracks(favorites: false, cursor: cursor, source: pin, limit: 100)
+                songs += page.items
+                plays.merge(page.serverPlays) { _, new in new }
+                next = page.next
+            }
+            func score(_ track: Track) -> Int { scores[track.seed?.recording ?? ""] ?? -1 }
+            var result = TrackPage(items: songs.sorted { score($0) > score($1) }, next: nil)
+            result.serverPlays = plays
+            return result
+        } catch DNError.signedOut { throw DNError.signedOut }
+        catch { try Task.checkCancellation(); return first }
+    }
+
     private func artistSummary(_ pin: Pin) async throws -> Row {
         guard pin.kind == .artist, validID(pin.key) else { throw DNError.invalidResponse }
         let local = try await read("library/artists/" + pin.key)

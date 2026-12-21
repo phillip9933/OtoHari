@@ -42,12 +42,21 @@ struct WeeklyPicks: View {
         _single = State(initialValue: selected)
     }
 
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.isEnabled) private var enabled
+    @State private var previewOpen = false
+    @State private var weekRefresh: WeeklyRefresh?
+    @State private var newPicksReady = false
+    @State private var refreshFailed = false
     @State private var page: WeeklyPage?
     @State private var pending: Task<Void, Never>?
     @State private var writing = false
     @State private var notice: String?
     @State private var adding: (origin: UUID, album: WeeklyAlbum)?
     @State private var options: WeeklyAlbum?
+    #if os(iOS)
+    @State private var previewingPick = false
+    #endif
     @State private var answers: [DiscoverAnswer]?
     @State private var undo: DiscoverAnswer?
     @State private var singleDetails: (item: CatalogItem, album: WeeklyAlbum)?
@@ -205,9 +214,14 @@ struct WeeklyPicks: View {
         Group {
             #if os(iOS)
             if let focused = single, !television {
-                phoneSingleAlbum(page?.albums.first ?? focused)
+                if let album = focused.confirmed(in: page) {
+                    phoneSingleAlbum(album)
+                } else {
+                    phonePickRecovery(focused)
+                }
             } else {
-                listContent
+                // The host must outlive a menu selection or a recycled list row.
+                listContent.modifier(SamplePopup(showing: $previewingPick, player: player, expired: expired))
             }
             #else
             listContent
@@ -231,19 +245,40 @@ struct WeeklyPicks: View {
             get: { options != nil }, set: { if !$0 { options = nil } }
         ), presenting: options) { album in
             ForEach(album.actions(tab), id: \.self) { choice in
-                Button(language[choice.title]) {
-                    run("Couldn’t confirm this change. Check DroppedNeedle before trying again.", write: true) {
-                        let text = try await session.decide(album, tab: tab, action: choice)
-                        if let group = album.group { receipts[group] = text }
-                        notice = text
-                    }
-                }
+                Button(language[choice.title]) { answer(album, choice) }
             }
             Button(language[.cancel], role: .cancel) {}
         } message: { album in Text(album.title + " · " + album.artist) }
     }
 
     #if os(iOS)
+    private func phonePickRecovery(_ focused: WeeklyAlbum) -> some View {
+        let note = page?.note ?? ""
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 4) {
+                PhoneAlbumButton(label: language[.back], icon: "arrow_left", raised: false, action: back)
+                Text(focused.title).font(.title2.bold()).foregroundStyle(uiColors.text).lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                if pending == nil {
+                    PhoneAlbumButton(label: language[.refresh], icon: "refresh_cw", raised: false) { load(tab, pick: focused) }
+                }
+            }
+            if pending != nil || (page == nil && notice == nil) {
+                ProgressView().frame(maxWidth: .infinity)
+                Spacer()
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text(notice ?? (note.isEmpty ? language[.noWeeklyAlbums] : note))
+                            .foregroundStyle(uiColors.muted)
+                        Button(language[.fullList]) { load(tab) }.listeningSecondary()
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+    }
+
     private func phoneSingleAlbum(_ album: WeeklyAlbum) -> some View {
         let group = album.group
         let status = group.flatMap { receipts[$0] } ?? album.status(language)
@@ -281,7 +316,11 @@ struct WeeklyPicks: View {
                                     Button(language[.queueAlbum]) { if pending == nil { adding = (player.queueID, album) } }
                                 }
                                 if let group, receipts[group] == nil && !pickActions.isEmpty {
-                                    Button(language[.morePick]) { if pending == nil { options = album } }
+                                    Button(language[.morePick]) {
+                    // Keep the remote's focus in place without opening a stale feedback dialog.
+                    if weekReadOnly { notice = language[newPicksReady ? .showNewPicks : .homeRefreshPrevious] }
+                    else if pending == nil { options = album }
+                }
                                 }
                                 if let group {
                                     WebDetail(url: session.webAlbum(group), label: "Open album in web app")
@@ -327,7 +366,7 @@ struct WeeklyPicks: View {
                                     guard !list.items.isEmpty else { throw DNError.invalidResponse }
                                     try Task.checkCancellation()
                                     guard player.acceptPlay(request) else { return }
-                                    player.play(list.items, at: 0, session: session, next: BrowseSource(.discover, detail: local).continuation(list.next))
+                                    player.play(list.items, at: 0, session: session, next: BrowseSource(.discover, detail: local).continuation(list.next, extent: list.extent))
                                     played()
                                 }
                             } label: {
@@ -390,11 +429,11 @@ struct WeeklyPicks: View {
                         .phoneSurface(uiColors.surface, in: RoundedRectangle(cornerRadius: 12))
                         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(uiColors.line))
                     }
-                    if album.playable {
+                    if album.canOpen {
                         discoverDetailRow(icon: "library_big", title: language[.viewAlbum],
-                                          subtitle: "Open tracks, ratings, and offline downloads") {
+                                          subtitle: album.playable ? "Open tracks, ratings, and offline downloads" : "Check album access and requests") {
                             run("Couldn’t find this album in your library. Refresh your picks and try again.") {
-                                let pin = try await session.weeklyPin(album)
+                                let pin = try await session.weeklyPin(album, forPlayback: false)
                                 try Task.checkCancellation()
                                 close()
                                 open(pin)
@@ -441,13 +480,53 @@ struct WeeklyPicks: View {
     }
     #endif
 
+    // Keep one read budget per load. SwiftUI cancels the check while the list
+    // is covered, or while an action could race with its response.
+    private var activeRefresh: WeeklyRefresh? {
+        guard phase == .active, enabled, tab == .week, single == nil, page?.updating == true,
+              !newPicksReady, !previewOpen, pending == nil, artistPage == nil, !addingArtist,
+              taste == nil, !editing, answers == nil, adding == nil, options == nil,
+              singleDetails == nil, undo == nil else { return nil }
+        #if os(iOS)
+        if previewingPick { return nil }
+        #endif
+        return weekRefresh
+    }
+
+    @MainActor private func pollWeek(_ monitor: WeeklyRefresh) async {
+        do {
+            let ready = try await monitor.settled(session, language: language)
+            try Task.checkCancellation()
+            guard activeRefresh === monitor, let current = page else { return }
+            weekRefresh = nil
+            guard let ready else { notice = language[.discoverStillUpdating]; return }
+            // Never change a focused card or a menu target. On confirmation
+            // load the current set again, including any intervening answers.
+            if current.albums.isEmpty { page = ready }
+            else { newPicksReady = true }
+        } catch DNError.signedOut {
+            if !Task.isCancelled, activeRefresh === monitor {
+                weekRefresh = nil
+                expired()
+            }
+        } catch { /* A paused list resumes with the same remaining budget. */ }
+    }
+
     private var listContent: some View {
-        VStack(alignment: .leading, spacing: television ? 22 : 10) {
+        let monitor = activeRefresh
+        return VStack(alignment: .leading, spacing: television ? 22 : 10) {
             #if os(iOS)
             if !television {
                 HStack(spacing: 4) {
                     PhoneAlbumButton(label: language[.back], icon: "arrow_left", raised: false, action: back)
-                    Text(language[.discover]).font(.title2.bold()).foregroundStyle(uiColors.accent).lineLimit(1)
+                    Picker(language[.discover], selection: Binding(get: { tab }, set: { load($0) })) {
+                        ForEach(WeeklyTab.allCases.filter { $0 != .kept }, id: \.self) { section in
+                            Text(language[section.title]).tag(section)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .accessibilityIdentifier("weekly-section")
+                    .font(.title2.bold()).tint(uiColors.accent).lineLimit(1)
                     Spacer()
                     PhoneAlbumButton(label: language[.refresh], icon: "refresh_cw", raised: false) { load(tab, pick: single) }
                 }
@@ -466,7 +545,7 @@ struct WeeklyPicks: View {
                 if single == nil { Text(language[.discover]).font(.headline).foregroundStyle(.tint) }
                 Spacer()
                 if single != nil { Button(language[.fullList]) { load(tab) } }
-                Button(language[.refresh]) { load(tab, pick: single) }
+                Button(language[newPicksReady ? .showNewPicks : .refresh]) { load(tab, pick: single) }
             }
             #endif
             #if os(tvOS)
@@ -476,19 +555,25 @@ struct WeeklyPicks: View {
                         .tint(tab == section ? uiColors.accent : .gray)
                 }
             }
-            #else
-            Picker(language[.discover], selection: Binding(get: { tab }, set: { load($0) })) {
-                ForEach(WeeklyTab.allCases.filter { $0 != .kept }, id: \.self) { section in
-                    Text(language[section.title]).tag(section)
-                }
-            }
-            .pickerStyle(.menu)
-            .accessibilityIdentifier("weekly-section")
             #endif
             HStack(spacing: 8) {
+                #if os(iOS)
+                if tab == .week {
+                    if newPicksReady {
+                        Button(language[.showNewPicks]) { load(.week) }
+                            .buttonStyle(.plain).fontWeight(.semibold).foregroundStyle(uiColors.accent)
+                            .frame(minHeight: 44)
+                    } else if let page {
+                        Text(page.summary(language, receipts: Set(receipts.keys)))
+                            .font(.caption).foregroundStyle(uiColors.muted)
+                    }
+                    Spacer(minLength: 0)
+                }
+                #endif
                 Button(language[.answers], action: review).focused($answersButton)
                     #if os(iOS)
-                    .listeningSecondary()
+                    .buttonStyle(.plain).fontWeight(.semibold).foregroundStyle(uiColors.accent)
+                    .frame(minHeight: 44)
                     #endif
                 if tab == .past && single == nil {
                     Button(language[.pickFilter]) {
@@ -505,13 +590,13 @@ struct WeeklyPicks: View {
             if let page {
                 let week = single == nil && tab == .week
                 let summary = week ? page.summary(language, receipts: Set(receipts.keys)) : page.note
-                if !summary.isEmpty { Text(summary).font(.caption).foregroundStyle(.secondary) }
+                if !newPicksReady && !summary.isEmpty && (television || !week) { Text(summary).font(.caption).foregroundStyle(.secondary) }
                 if page.albums.isEmpty && single == nil && tab == .past {
                     Text(applied == PastFilter() ? language[.noPastWeeks] : language[.noMatchingPicks]).foregroundStyle(.secondary)
-                } else if page.albums.isEmpty && page.note.isEmpty { Text(language[.noWeeklyAlbums]).foregroundStyle(.secondary) }
+                } else if page.albums.isEmpty && !page.updating && page.note.isEmpty { Text(language[.noWeeklyAlbums]).foregroundStyle(.secondary) }
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: television ? 30 : 12) {
-                        if week && page.albums.isEmpty {
+                        if week && page.albums.isEmpty && !page.updating {
                             Button(language[.addDiscoverArtist]) { addingArtist = true }
                                 .disabled(pending != nil).focused($addArtistFocus)
                                 #if os(iOS)
@@ -539,6 +624,8 @@ struct WeeklyPicks: View {
             }
             Spacer(minLength: 0)
         }
+        .onReceive(player.preview.$item) { previewOpen = $0 != nil }
+        .task(id: monitor) { if let monitor { await pollWeek(monitor) } }
     }
 
     private func enqueue(_ album: WeeklyAlbum, _ origin: UUID, _ placement: QueuePlacement) {
@@ -637,33 +724,21 @@ struct WeeklyPicks: View {
     @ViewBuilder private func card(_ album: WeeklyAlbum, index: Int) -> some View {
         let reason = album.group.flatMap { explanations[$0]?.text } ?? album.reason
         #if os(iOS)
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
-                if let local = album.local {
-                    AlbumThumbnail(session: session, id: local.key, side: 64)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
-                } else if let group = album.group {
-                    AlbumThumbnail(session: session, id: "", side: 64, tile: "group:" + group)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(album.title).font(.headline).foregroundStyle(uiColors.text).lineLimit(2)
-                    Text([album.artist, album.group.flatMap { receipts[$0] } ?? album.status(language)]
-                        .filter { !$0.isEmpty }.joined(separator: " · "))
-                        .font(.subheadline).foregroundStyle(uiColors.accent).lineLimit(2)
-                }
-                Spacer(minLength: 0)
+        let expanded = album.group.flatMap { explanations[$0] } != nil
+        let status = album.group.flatMap { receipts[$0] } ?? album.status(language)
+        VStack(alignment: .leading, spacing: 12) {
+            pickHeading(album, status: status, reason: expanded ? "" : reason)
+                .discoverPick(album)
+            if expanded && !reason.isEmpty {
+                Text(reason).font(.subheadline).foregroundStyle(uiColors.muted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .discoverPick(album)
-            if !reason.isEmpty { Text(reason).font(.caption).foregroundStyle(uiColors.muted) }
-            PickActions(spacing: 8) {
-                actions(album, index: index)
-            }.font(.subheadline)
+            pickCommands(album, index: index)
         }
-        .padding(14)
+        .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .phoneSurface(uiColors.surface, in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(uiColors.line))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(uiColors.line).allowsHitTesting(false))
         #else
         HStack(spacing: 14) {
             if let local = album.local { AlbumThumbnail(session: session, id: local.key) }
@@ -683,50 +758,222 @@ struct WeeklyPicks: View {
         #endif
     }
 
+    private func playAlbum(_ album: WeeklyAlbum) {
+        guard pending == nil else { return }
+        let request = player.requestPlay()
+        run("Couldn’t start this album.") {
+            let local = try await session.weeklyPin(album)
+            let list = try await session.open(local)
+            guard !list.items.isEmpty else { throw DNError.invalidResponse }
+            try Task.checkCancellation()
+            guard player.acceptPlay(request) else { return }
+            player.play(list.items, at: 0, session: session, next: BrowseSource(.discover, detail: local).continuation(list.next, extent: list.extent))
+            played()
+        }
+    }
+
+    private func viewAlbum(_ album: WeeklyAlbum) {
+        run("Couldn’t find this album in your library. Refresh your picks and try again.") {
+            let pin = try await session.weeklyPin(album, forPlayback: false)
+            try Task.checkCancellation()
+            close()
+            open(pin)
+        }
+    }
+
+    private func toggleReason(_ album: WeeklyAlbum, _ group: String) {
+        if explanations[group] != nil { explanations[group] = nil }
+        else {
+            run("Couldn’t load more details.") {
+                let text = try await session.pickReason(album)
+                explanations[group] = text
+            }
+        }
+    }
+
+    private var weekReadOnly: Bool { newPicksReady || refreshFailed }
+
+    private func answer(_ album: WeeklyAlbum, _ choice: PickAction) {
+        guard !weekReadOnly else { notice = language[newPicksReady ? .showNewPicks : .homeRefreshPrevious]; return }
+        run("Couldn’t confirm this change. Check DroppedNeedle before trying again.", write: true) {
+            let text = try await session.decide(album, tab: tab, action: choice)
+            if let group = album.group { receipts[group] = text }
+            notice = text
+        }
+    }
+
+    private func toggleLater(_ album: WeeklyAlbum, _ group: String) {
+        guard !weekReadOnly else { notice = language[newPicksReady ? .showNewPicks : .homeRefreshPrevious]; return }
+        run("Couldn’t confirm this change. Refresh Later to check.", write: true) {
+            try await session.setLater(album, saved: !album.saved)
+            page = page?.afterLater(tab, group: group, saved: !album.saved)
+            notice = album.saved ? language[.removedLater] : language[.savedLater]
+        }
+    }
+
+    #if os(iOS)
+    private func showEditions(_ album: WeeklyAlbum, _ item: CatalogItem) {
+        guard pending == nil else { return }
+        singleDetails = (item, album)
+        Task { await session.reportOpened(album) }
+    }
+
+    @ViewBuilder private func pickHeading(_ album: WeeklyAlbum, status: String, reason: String) -> some View {
+        let canNavigate = album.canOpen || album.detailsItem != nil
+        let header = HStack(alignment: .center, spacing: 12) {
+            Group {
+                if let local = album.local {
+                    AlbumThumbnail(session: session, id: local.key, side: 88)
+                } else if let group = album.group {
+                    AlbumThumbnail(session: session, id: "", side: 88, tile: "group:" + group)
+                } else {
+                    AppGlyph(name: "disc_3").frame(width: 32, height: 32).foregroundStyle(uiColors.muted)
+                }
+            }
+            .frame(width: 88, height: 88)
+            .background(uiColors.raised).clipShape(RoundedRectangle(cornerRadius: 10)).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(album.title).font(.headline).foregroundStyle(uiColors.text).lineLimit(2)
+                if !album.artist.isEmpty {
+                    Text(album.artist).font(.subheadline.weight(.medium)).foregroundStyle(uiColors.accent).lineLimit(2)
+                }
+                if !status.isEmpty { Text(status).font(.caption.weight(.medium)).foregroundStyle(uiColors.text) }
+                if !reason.isEmpty { Text(reason).font(.caption).foregroundStyle(uiColors.muted).lineLimit(2) }
+            }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if canNavigate {
+                AppGlyph(name: "chevron_right").frame(width: 16, height: 16)
+                    .foregroundStyle(uiColors.muted).accessibilityHidden(true)
+            }
+        }.contentShape(Rectangle())
+        if canNavigate {
+            Button {
+                if album.canOpen { viewAlbum(album) }
+                else if let item = album.detailsItem { showEditions(album, item) }
+            } label: { header }
+            .buttonStyle(.plain).disabled(pending != nil)
+            .accessibilityHint(Text(language[album.canOpen ? .viewAlbum : .details]))
+        } else { header }
+    }
+
+    private func preview(_ album: WeeklyAlbum, _ sample: CatalogItem) {
+        guard pending == nil, player.downloads?.online != false,
+              player.preview.open(sample, session: session, player: player, weekly: album) else { return }
+        previewingPick = true
+    }
+
+    private func pickCommands(_ album: WeeklyAlbum, index: Int) -> some View {
+        let sample = !session.offlineOnly && player.listeningAlong == nil && player.downloads?.online != false
+            ? album.expandedSample : nil
+        let context = [album.title, album.artist].filter { !$0.isEmpty }.joined(separator: " · ")
+        return HStack(spacing: 10) {
+            if album.playable || sample != nil {
+                let title = language[album.playable ? .playAlbum : .previewMusic]
+                let icon = album.playable ? "play" : "headphones"
+                Button {
+                    if album.playable { playAlbum(album) }
+                    else if let sample { preview(album, sample) }
+                } label: {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 7) {
+                            AppGlyph(name: icon).frame(width: 18, height: 18)
+                            Text(title).font(.subheadline.bold())
+                        }.fixedSize(horizontal: true, vertical: false)
+                        AppGlyph(name: icon).frame(width: 20, height: 20)
+                    }
+                    .padding(.horizontal, 16).frame(minHeight: 44)
+                    .foregroundStyle(uiColors.onAction)
+                    .phoneSurface(uiColors.action, in: Capsule(), role: .action)
+                }.buttonStyle(.plain).accessibilityLabel(Text(title + " " + context))
+            }
+            Spacer(minLength: 0)
+            if !weekReadOnly, let group = album.group, tab != .past, receipts[group] == nil, album.canSave || album.saved {
+                Button { toggleLater(album, group) } label: {
+                    Image(systemName: album.saved ? "bookmark.fill" : "bookmark")
+                        .font(.system(size: 19, weight: .medium))
+                        .foregroundStyle(album.saved ? uiColors.accent : uiColors.text)
+                        .frame(width: 44, height: 44).phoneSurface(uiColors.raised, in: Circle(), role: .control)
+                }.buttonStyle(.plain)
+                    .accessibilityLabel(Text(language[album.saved ? .removeLater : .saveLater] + " · " + context))
+                    .accessibilityAddTraits(album.saved ? .isSelected : [])
+            }
+            if album.canOpen || album.group != nil || album.catalogArtist != nil {
+                pickMenu(album, index: index, sample: sample, context: context)
+            }
+        }.disabled(pending != nil)
+    }
+
+    private func feedbackIcon(_ choice: PickAction) -> String {
+        switch choice {
+        case .request: return "plus"
+        case .known: return "checkmark"
+        case .notNow: return "clock"
+        case .artist: return "person.crop.circle.badge.minus"
+        case .pass: return "forward.end"
+        }
+    }
+
+    private func pickMenu(_ album: WeeklyAlbum, index: Int, sample: CatalogItem?, context: String) -> some View {
+        Menu {
+            Section(context) {
+                if album.playable, let sample {
+                    Button { preview(album, sample) } label: { Label(language[.previewMusic], systemImage: "headphones") }
+                }
+                if album.canOpen {
+                    Button { viewAlbum(album) } label: { Label(language[.viewAlbum], systemImage: "rectangle.stack") }
+                }
+                if let item = album.detailsItem {
+                    Button { showEditions(album, item) } label: {
+                        Label(language[album.playable ? .editions : .details], systemImage: "opticaldisc")
+                    }
+                }
+                if let artist = album.catalogArtist {
+                    Button { artistPage = (index, artist) } label: { Label(language[.miniArtist], systemImage: "person") }
+                }
+                if album.playable && !player.queue.isEmpty && player.stationStatus == nil {
+                    Button { adding = (player.queueID, album) } label: { Label(language[.queueAlbum], systemImage: "text.badge.plus") }
+                }
+                if let group = album.group {
+                    Button { toggleReason(album, group) } label: {
+                        Label(language[explanations[group] == nil ? .whyAlbum : .lessPick], systemImage: "info.circle")
+                    }
+                    if let seeds = explanations[group]?.seeds, !seeds.isEmpty {
+                        Button { taste = seeds } label: { Label(language[.tuneArtists], systemImage: "slider.horizontal.3") }
+                    }
+                }
+            }
+            if !weekReadOnly, let group = album.group, receipts[group] == nil, !album.actions(tab).isEmpty {
+                Section(language[.answersAccount]) {
+                    ForEach(album.actions(tab), id: \.self) { choice in
+                        Button { answer(album, choice) } label: {
+                            Label(language[choice.title], systemImage: feedbackIcon(choice))
+                        }
+                    }
+                }
+            }
+        } label: {
+            AppGlyph(name: "ellipsis_vertical").frame(width: 20, height: 20)
+                .foregroundStyle(uiColors.text).frame(width: 44, height: 44)
+                .phoneSurface(uiColors.raised, in: Circle(), role: .control)
+        }.accessibilityLabel(Text(language[.more] + " · " + context))
+    }
+    #else
     @ViewBuilder private func actions(_ album: WeeklyAlbum, index: Int) -> some View {
         if album.playable {
-            Button(language[.playAlbum]) {
-                guard pending == nil else { return }
-                let request = player.requestPlay()
-                run("Couldn’t start this album.") {
-                    let local = try await session.weeklyPin(album)
-                    let list = try await session.open(local)
-                    guard !list.items.isEmpty else { throw DNError.invalidResponse }
-                    try Task.checkCancellation()
-                    guard player.acceptPlay(request) else { return }
-                    player.play(list.items, at: 0, session: session, next: BrowseSource(.discover, detail: local).continuation(list.next))
-                    played()
-                }
-            }
-            #if os(iOS)
-            .listeningPrimary()
-            #endif
-            Button(language[.viewAlbum]) {
-                run("Couldn’t find this album in your library. Refresh your picks and try again.") {
-                    let pin = try await session.weeklyPin(album)
-                    try Task.checkCancellation()
-                    close()
-                    open(pin)
-                }
-            }
+            Button(language[.playAlbum]) { playAlbum(album) }
+        }
+        if album.canOpen {
+            Button(language[.viewAlbum]) { viewAlbum(album) }
             .disabled(pending != nil)
             .accessibilityLabel(language[.viewAlbum] + " · " + album.title + " · " + album.artist)
-            #if os(iOS)
-            .listeningSecondary()
-            #endif
-            if !player.queue.isEmpty && player.stationStatus == nil {
+            if album.playable && !player.queue.isEmpty && player.stationStatus == nil {
                 Button(language[.queueAlbum]) { if pending == nil { adding = (player.queueID, album) } }
-                    #if os(iOS)
-                    .listeningSecondary()
-                    #endif
             }
         }
         if let item = album.detailsItem {
             CatalogDetails(session: session, player: player, item: item, expired: expired, weekly: album,
                            label: album.playable ? language[.editions] : language[.details])
-                #if os(iOS)
-                .listeningSecondary()
-                #endif
         }
         if let item = album.expandedSample {
             MixSampleButton(session: session, player: player, sample: item, expired: expired, weekly: album)
@@ -737,23 +984,9 @@ struct WeeklyPicks: View {
                 .disabled(pending != nil)
                 .accessibilityLabel(language[.miniArtist] + " · " + artist.name + " · " + album.title)
                 .focused($artistFocus, equals: index)
-                #if os(iOS)
-                .listeningSecondary()
-                #endif
         }
         if let group = album.group {
-            Button(explanations[group] == nil ? language[.whyPick] : language[.lessPick]) {
-                if explanations[group] != nil { explanations[group] = nil }
-                else {
-                    run("Couldn’t load more details.") {
-                        let text = try await session.pickReason(album)
-                        explanations[group] = text
-                    }
-                }
-            }
-            #if os(iOS)
-            .listeningSecondary()
-            #endif
+            Button(explanations[group] == nil ? language[.whyPick] : language[.lessPick]) { toggleReason(album, group) }
             if let seeds = explanations[group]?.seeds, !seeds.isEmpty {
                 Button(language[.tuneArtists]) { if pending == nil { taste = seeds } }
             }
@@ -761,16 +994,11 @@ struct WeeklyPicks: View {
                 Button(language[.morePick]) { if pending == nil { options = album } }
             }
             if tab != .past && receipts[group] == nil && (album.canSave || album.saved) {
-                Button(album.saved ? language[.removeLater] : language[.saveLater]) {
-                    run("Couldn’t confirm this change. Refresh Later to check.", write: true) {
-                        try await session.setLater(album, saved: !album.saved)
-                        page = page?.afterLater(tab, group: group, saved: !album.saved)
-                        notice = album.saved ? language[.removedLater] : language[.savedLater]
-                    }
-                }
+                Button(album.saved ? language[.removeLater] : language[.saveLater]) { toggleLater(album, group) }
             }
         }
     }
+    #endif
 
     private func back() {
         guard !writing else { return }
@@ -796,14 +1024,36 @@ struct WeeklyPicks: View {
     }
 
     private func load(_ section: WeeklyTab, cursor: String? = nil, pick: WeeklyAlbum? = nil, filter: PastFilter? = nil) {
-        run(language[.picksFailed]) {
+        let fullWeek = section == .week && cursor == nil && pick == nil
+        let keepWeek = fullWeek && tab == .week && single == nil && page != nil
+        run(language[keepWeek ? .homeRefreshPrevious : .picksFailed]) {
+            weekRefresh = nil
+            refreshFailed = false
             tab = section
             editing = false
             if let filter { applied = filter }
             single = pick
-            if cursor == nil { page = nil; explanations = [:]; receipts = [:] }
-            let result = try await session.weekly(section, cursor: cursor, filter: applied, language: language)
+            if cursor == nil && !keepWeek {
+                page = nil
+                explanations = [:]
+                receipts = [:]
+                newPicksReady = false
+            }
+            let result: WeeklyPage
+            do {
+                result = try await session.weekly(section, cursor: cursor, filter: applied, language: language)
+            } catch {
+                if keepWeek && !Task.isCancelled { refreshFailed = true }
+                throw error
+            }
+            try Task.checkCancellation()
+            if keepWeek {
+                explanations = [:]
+                receipts = [:]
+                newPicksReady = false
+            }
             page = pick.map { result.selected($0) } ?? (cursor == nil ? result : page?.appending(result))
+            if fullWeek && result.updating { weekRefresh = WeeklyRefresh() }
         }
     }
 

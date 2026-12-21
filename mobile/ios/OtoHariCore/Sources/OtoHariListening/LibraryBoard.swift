@@ -9,6 +9,7 @@ import OtoHariCore
 final class BoardState: ObservableObject {
     let shuffleSeed = UInt64.random(in: 0 ... .max)
     @Published var saved: Bool?
+    @Published var savedArtists: ArtistScope = .albums
     var returnToQueues = false
     @Published var online = [LibraryBlock: LibraryContents]()
     @Published var block: LibraryBlock?
@@ -19,7 +20,7 @@ final class BoardState: ObservableObject {
 
     @Published private(set) var revision = 0
     func invalidate(_ block: LibraryBlock) { online[block] = nil; revision += 1 }
-    func reset() { filtered = nil; block = nil; selected = nil; from = nil; focus = nil }
+    func reset() { savedArtists = .albums; filtered = nil; block = nil; selected = nil; from = nil; focus = nil }
     @Published private(set) var deviceQuery: String?
     @Published private(set) var category: LibraryBlock?
     func search(_ term: String, _ scope: LibraryBlock?) {
@@ -30,23 +31,38 @@ final class BoardState: ObservableObject {
         category = scope
     }
     func back() {
-        if selected == nil || deviceQuery != nil { block = nil }
+        if selected == nil || deviceQuery != nil {
+            savedArtists = .albums
+            block = nil
+        }
         selected = nil
     }
 }
 
-private struct FileSnapshot: Equatable {
+struct FileSnapshot: Equatable {
     let songs: [SavedTrack]
     let played: [String]
     let index: DownloadIndex?
     let generation: Int
     let sections: [FilteredSection]
+    let lists: [DeviceList]
+    let matchRevision: Int
+
+    @MainActor func cached(_ store: SavedMusic) async -> [UUID: [String]] {
+        var matches = [UUID: [String]]()
+        for list in lists {
+            if Task.isCancelled { break }
+            matches[list.id] = await store.matches(list)
+        }
+        return matches
+    }
 }
 
 private struct DeviceSearchLoader: View {
     @ObservedObject var store: SavedMusic
     @ObservedObject var state: BoardState
     @Binding var matches: [LibraryBlock: LibraryContents]?
+    let lists: [DeviceList]
     @State private var index: DownloadSearch?
 
     private struct Request: Equatable {
@@ -56,12 +72,13 @@ private struct DeviceSearchLoader: View {
     }
 
     var body: some View {
-        let files = FileSnapshot(songs: store.songs, played: [], index: store.index, generation: 0, sections: [])
+        let files = FileSnapshot(songs: store.songs, played: [], index: store.index, generation: store.feedback.generation,
+                                 sections: [], lists: lists, matchRevision: store.matchRevision)
         let request = Request(id: index?.id, query: state.deviceQuery ?? "", scope: state.category)
         Color.clear.task(id: files) {
             index = nil
             matches = nil
-            let next = try? await build(files)
+            let next = try? await build(files, store.feedback, await files.cached(store))
             if !Task.isCancelled { index = next }
         }.task(id: request) {
             matches = nil
@@ -75,8 +92,57 @@ private struct DeviceSearchLoader: View {
         }
     }
 
-    private nonisolated func build(_ files: FileSnapshot) async throws -> DownloadSearch {
-        try await DownloadSearch(DownloadedLibrary(files.songs.map(\.track), index: files.index, feedback: FeedbackLedger()))
+    private nonisolated func build(_ files: FileSnapshot, _ marks: FeedbackLedger,
+                                   _ cached: [UUID: [String]]) async throws -> DownloadSearch {
+        try Task.checkCancellation()
+        let library = DownloadedLibrary(files.songs.map(\.track), index: files.index, feedback: marks)
+        return try await DownloadSearch(library, lists: files.lists, matches: cached)
+    }
+}
+
+struct ArtistScopeChoices: View {
+    @Environment(\.appLanguage) private var language
+    let scope: ArtistScope
+    let choose: (ArtistScope) -> Void
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: television ? 24 : 12) {
+                ForEach(ArtistScope.allCases, id: \.self) { option in
+                    Button(option.label(language)) { choose(option) }
+                        .frame(minHeight: 44)
+                        .overlay(alignment: .bottom) {
+                            if scope == option { Capsule().fill(.tint).frame(height: 3) }
+                        }
+                        .accessibilityAddTraits(scope == option ? .isSelected : [])
+                }
+            }.padding(television ? 20 : 4)
+        }.preserveHorizontalScroll()
+    }
+}
+
+// Group the selected credit view off the main actor without rebuilding the other shelves.
+private struct SavedArtistLoader: View {
+    @ObservedObject var store: SavedMusic
+    let scope: ArtistScope
+    @Binding var result: (ArtistScope, LibraryContents)?
+
+    private struct Request: Equatable {
+        let songs: [SavedTrack]
+        let scope: ArtistScope
+    }
+
+    var body: some View {
+        let request = Request(songs: store.songs, scope: scope)
+        Color.clear.task(id: request) {
+            let page = await build(request)
+            if !Task.isCancelled { result = (request.scope, page) }
+        }
+    }
+
+    private nonisolated func build(_ request: Request) async -> LibraryContents {
+        let files = DownloadedLibrary(request.songs.map(\.track), index: nil, feedback: FeedbackLedger())
+        return files.artistPage(request.scope)
     }
 }
 
@@ -85,30 +151,29 @@ private struct SavedLibraryLoader: View {
     @Binding var local: [LibraryBlock: LibraryContents]
     @Binding var shelves: [String: FilteredDownloads]
     let sections: [FilteredSection]
+    let lists: [DeviceList]
 
     var body: some View {
         let snapshot = FileSnapshot(songs: store.songs, played: store.played ?? [], index: store.index,
-                                    generation: store.feedback.generation, sections: sections)
+                                    generation: store.feedback.generation, sections: sections,
+                                    lists: lists, matchRevision: store.matchRevision)
         Color.clear.task(id: snapshot) {
-            let next = await build(snapshot, store.feedback)
+            let next = await build(snapshot, store.feedback, await snapshot.cached(store))
             if !Task.isCancelled { local = next.0; shelves = next.1 }
         }
     }
 
-    private nonisolated func build(_ snapshot: FileSnapshot, _ marks: FeedbackLedger) async
+    private nonisolated func build(_ snapshot: FileSnapshot, _ marks: FeedbackLedger,
+                                   _ cached: [UUID: [String]]) async
         -> ([LibraryBlock: LibraryContents], [String: FilteredDownloads]) {
         let collection = DownloadedLibrary(snapshot.songs.map(\.track), index: snapshot.index,
                                            feedback: marks, played: snapshot.played)
         var result = [LibraryBlock: LibraryContents]()
         for section in LibraryBlock.allCases {
             if Task.isCancelled { break }
-            result[section] = collection.contents(section)
+            result[section] = section == .playlists ? collection.playlists(snapshot.lists, matches: cached) : collection.contents(section)
         }
-        var files = [String: FilteredDownloads]()
-        for section in snapshot.sections where section.library != nil {
-            if Task.isCancelled { break }
-            files[section.key] = collection.filtered(section)
-        }
+        let files = collection.filteredSections(snapshot.sections.filter { $0.library != nil })
         return (result, files)
     }
 }
@@ -116,10 +181,12 @@ private struct SavedLibraryLoader: View {
 private struct SavedHomeSnapshot: Equatable {
     let files: FileSnapshot
     let layout: HomeLayout
+    let language: AppLanguage
     let displays: [String: ShelfDisplay]
 }
 
 private struct SavedHomeLoader: View {
+    @Environment(\.appLanguage) private var language
     @ObservedObject var store: SavedMusic
     @ObservedObject var model: HomeModel
     @Binding var rows: [DownloadedHomeRow]?
@@ -127,16 +194,15 @@ private struct SavedHomeLoader: View {
 
     var body: some View {
         let files = FileSnapshot(songs: store.songs, played: store.played ?? [], index: store.index, generation: store.feedback.generation,
-                                 sections: model.filters.filter { $0.home != nil })
-        let snapshot = SavedHomeSnapshot(files: files, layout: model.layout, displays: model.displays)
+                                 sections: model.filters.filter { $0.home != nil },
+                                 lists: model.layout.smart.filter { model.layout.shelves.contains(.smart) || model.layout.contains($0.pin) },
+                                 matchRevision: store.matchRevision)
+        let snapshot = SavedHomeSnapshot(files: files, layout: model.layout, language: language, displays: model.displays)
         if store.ready {
             Color.clear.task(id: snapshot) {
                 let feedback = store.feedback
-                var matches = [UUID: [String]]()
-                for list in snapshot.layout.smart where snapshot.layout.shelves.contains(.smart) || snapshot.layout.contains(list.pin) {
-                    if Task.isCancelled { return }
-                    matches[list.id] = await store.matches(list)
-                }
+                let matches = await files.cached(store)
+                if Task.isCancelled { return }
                 let result = await build(snapshot, feedback, matches, seed)
                 if !Task.isCancelled { rows = result }
             }
@@ -147,7 +213,8 @@ private struct SavedHomeLoader: View {
                                    _ matches: [UUID: [String]], _ seed: UInt64) async -> [DownloadedHomeRow] {
         let files = snapshot.files
         let library = DownloadedLibrary(files.songs.map(\.track), index: files.index, feedback: marks, played: files.played)
-        return library.home(snapshot.layout, displays: snapshot.displays, filters: files.sections, matches: matches, shuffleSeed: seed)
+        return library.home(snapshot.layout, displays: snapshot.displays, filters: files.sections, matches: matches,
+                            shuffleSeed: seed, language: snapshot.language, tv: television)
     }
 }
 
@@ -170,18 +237,20 @@ struct LibraryBoard: View {
     let more: (Track) -> Void
     let chooseTracks: (TrackSelection) -> Void
     let year: () -> Void
-    let mixes: () -> Void
+    let mixes: (MixSource) -> Void
     let queues: ((Bool) -> Void)?
     let jamLibrary: JamLibrary
     @State private var jams = false
     private var canOpenJams: Bool { !television && !saved && !session.offlineOnly && player.downloads?.online != false }
     @Environment(\.appLanguage) private var language
+    @Environment(\.listeningColors) private var uiColors
     @FocusState private var queuesFocused: Bool
     let expired: () -> Void
     let listen: ListenSelection
     @State private var homeRows: [DownloadedHomeRow]?
     @State private var playedPin: String?
     @State private var local = [LibraryBlock: LibraryContents]()
+    @State private var alternateArtists: (ArtistScope, LibraryContents)?
     @State private var shelves = [String: FilteredDownloads]()
     @State private var failed = Set<LibraryBlock>()
     @State private var previous = [LibraryBlock: LibraryContents]()
@@ -190,7 +259,7 @@ struct LibraryBoard: View {
 
     private var saved: Bool {
         guard let store = player.downloads else { return false }
-        return showAllHome != nil || session.offlineOnly || (state.saved ?? !store.online)
+        return showAllHome != nil || state.deviceQuery != nil || session.offlineOnly || (state.saved ?? !store.online)
     }
     private var contents: [LibraryBlock: LibraryContents] { state.deviceQuery != nil ? (matches ?? [:]) : saved ? local : state.online }
 
@@ -199,7 +268,7 @@ struct LibraryBoard: View {
             if let block = state.block { expanded(block) }
             else if state.deviceQuery != nil { searchResults }
             else if let showAllHome { downloadedHome(showAllHome) }
-            else if !television && model.library.usesDefaultSections && model.filters.onBoard(false).isEmpty { directory }
+            else if !television && model.library.directory && model.filters.onBoard(false).isEmpty { directory }
             else { overview }
         }
         #if os(iOS)
@@ -210,7 +279,7 @@ struct LibraryBoard: View {
         #endif
         .background {
             if state.deviceQuery != nil, let store = player.downloads {
-                if store.ready { DeviceSearchLoader(store: store, state: state, matches: $matches) }
+                if store.ready { DeviceSearchLoader(store: store, state: state, matches: $matches, lists: model.layout.smart) }
             } else if showAllHome != nil, let store = player.downloads {
                 SavedHomeLoader(store: store, model: model, rows: $homeRows, seed: state.shuffleSeed)
             } else if saved, let store = player.downloads {
@@ -219,7 +288,10 @@ struct LibraryBoard: View {
                     section.library != nil && (section.library?.display?.preview != false ||
                         state.block == .tracks && state.filtered == section.key)
                 }
-                SavedLibraryLoader(store: store, local: $local, shelves: $shelves, sections: sections)
+                SavedLibraryLoader(store: store, local: $local, shelves: $shelves, sections: sections, lists: model.layout.smart)
+                if state.block == .artists, state.savedArtists != .albums {
+                    SavedArtistLoader(store: store, scope: state.savedArtists, result: $alternateArtists)
+                }
             }
         }
     }
@@ -229,24 +301,24 @@ struct LibraryBoard: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     #if os(iOS)
-                    Text(language[.home]).font(.largeTitle.bold()).foregroundStyle(.tint)
+                    Text(language[.home]).font(.largeTitle.bold()).foregroundStyle(uiColors.heading)
                     if !session.offlineOnly { savedNotice(showAll) }
                     #else
-                    Text("Home · Downloaded only").font(.headline).foregroundStyle(.tint)
+                    Text(language[.savedHome]).font(.headline).foregroundStyle(.tint)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 132), spacing: 10)]) {
-                        if !session.offlineOnly { Button("Show all music", action: showAll) }
-                        Button("Downloads") { browse(.downloads) }
-                        Button("Search downloads", action: searchDownloads)
-                        if model.canEdit { Button("Edit Home", action: edit) }
+                        if !session.offlineOnly { Button(language[.savedShowAll], action: showAll) }
+                        Button(language[.downloads]) { browse(.downloads) }
+                        Button(language[.searchDownloads], action: searchDownloads)
+                        if model.canEdit { Button(language[.savedEditHome], action: edit) }
                     }
                     #endif
                     if let homeRows {
                         if homeRows.isEmpty {
                             #if os(iOS)
-                            Text("No offline music in these sections.").font(.body).foregroundStyle(.secondary)
-                            DirectoryLink(label: "Offline music", icon: "download") { browse(.downloads) }
+                            Text(language[.savedEmptyHome]).font(.body).foregroundStyle(.secondary)
+                            DirectoryLink(label: language[.savedOffline], icon: "download") { browse(.downloads) }
                             #else
-                            Text("No downloaded music in these sections. Open Downloads to see all saved songs.").foregroundStyle(.secondary)
+                            Text(language[.savedEmptyTV]).foregroundStyle(.secondary)
                             #endif
                         }
                         ForEach(homeRows) { row in
@@ -289,7 +361,7 @@ struct LibraryBoard: View {
                                 }
                             }.id(row.id)
                         }
-                    } else { ProgressView("Checking downloads…") }
+                    } else { ProgressView(language[.savedChecking]) }
                 }.padding(4)
             }.task(id: homeRows != nil) {
                 if let key = state.filtered { proxy.scrollTo(key, anchor: .center) }
@@ -317,11 +389,11 @@ struct LibraryBoard: View {
         #if os(iOS)
         if canFilterOffline {
             Menu {
-                Toggle("Show offline music", isOn: Binding(get: { saved }, set: showOffline))
+                Toggle(language[.savedShowOffline], isOn: Binding(get: { saved }, set: showOffline))
             } label: {
                 AppGlyph(name: "filter").frame(width: 20, height: 20).frame(width: 44, height: 44)
                     .foregroundStyle(saved ? Color.accentColor : Color.primary).contentShape(Rectangle())
-            }.accessibilityLabel("Library filters").accessibilityAddTraits(saved ? .isSelected : [])
+            }.accessibilityLabel(language[.savedLibraryFilters]).accessibilityAddTraits(saved ? .isSelected : [])
         }
         #endif
     }
@@ -335,10 +407,10 @@ struct LibraryBoard: View {
     #if os(iOS)
     private func savedNotice(_ clear: @escaping () -> Void) -> some View {
         HStack {
-            Text("Offline music only").foregroundStyle(.secondary)
+            Text(language[.savedOfflineOnly]).foregroundStyle(.secondary)
             Spacer()
             Button(action: clear) {
-                Label("Show all music", systemImage: "xmark").frame(minHeight: 44)
+                Label(language[.savedShowAll], systemImage: "xmark").frame(minHeight: 44)
             }.buttonStyle(.plain).foregroundStyle(.tint)
         }.font(.subheadline).padding(.vertical, 4)
     }
@@ -348,31 +420,33 @@ struct LibraryBoard: View {
         ScrollView {
             VStack(spacing: 0) {
                 HStack {
-                    Text(language[.library]).font(.largeTitle.bold()).foregroundStyle(.tint)
+                    Text(language[.library]).font(.largeTitle.bold()).foregroundStyle(uiColors.heading)
                     Spacer()
                     libraryFilters
-                    if saved { PageAction(label: "Search downloads", icon: "search", action: searchDownloads) }
-                    if model.canEdit { PageAction(label: "Edit Library", icon: "pencil", action: edit) }
+                    if saved { PageAction(label: language[.searchDownloads], icon: "search", action: searchDownloads) }
+                    if model.canEdit { PageAction(label: language[.savedEditLibrary], icon: "pencil", action: edit) }
                 }.padding(.vertical, 12)
                 offlineNotice
-                ForEach([LibraryBlock.playlists, .artists, .albums, .tracks, .genres], id: \.self) { block in
-                    DirectoryLink(label: block.title, icon: block.directoryGlyph, category: true) { enter(block) }
+                ForEach(model.library.visible.prefix(model.library.toolsIndex), id: \.self) { block in
+                    DirectoryLink(label: model.library.label(block, language), icon: block.directoryGlyph, category: block.category) { enter(block) }
                 }
                 Spacer().frame(height: 20)
-                if !saved { DirectoryLink(label: "Mix Builder", icon: "audio_lines", action: mixes) }
+                DirectoryLink(label: language[.savedMixBuilder], icon: "audio_lines") {
+                    mixes(saved ? .downloads : .library)
+                }
                 DirectoryLink(label: language[.playQueue], icon: "list_music",
                               subtitle: saved ? nil : language[.queueServices]) { browse(.queue) }
-                if canOpenJams { DirectoryLink(label: "Jams", icon: "users_round") { jams = true } }
+                if canOpenJams { DirectoryLink(label: language[.savedJams], icon: "users_round") { jams = true } }
                 if let queues { DirectoryLink(label: language[.savedQueues], icon: "list_video") { queues(saved) } }
                 if player.downloads != nil {
-                    DirectoryLink(label: "Offline music", icon: "download") { browse(.downloads) }
+                    DirectoryLink(label: language[.savedOffline], icon: "download") { browse(.downloads) }
                 }
-                if !saved { DirectoryLink(label: "Your Year", icon: "calendar_days", action: year) }
-                ForEach([LibraryBlock.added, .played, .favorites], id: \.self) { block in
-                    DirectoryLink(label: block.title, icon: block.directoryGlyph) { enter(block) }
+                if !saved { DirectoryLink(label: language[.discoverYear], icon: "calendar_days", action: year) }
+                ForEach(model.library.visible.dropFirst(model.library.toolsIndex), id: \.self) { block in
+                    DirectoryLink(label: model.library.label(block, language), icon: block.directoryGlyph) { enter(block) }
                 }
                 if !saved && model.canEdit {
-                    if !model.filters.isEmpty { DirectoryLink(label: "Saved filters", icon: "sliders_horizontal", action: manage) }
+                    if !model.filters.isEmpty { DirectoryLink(label: language[.savedFilters], icon: "sliders_horizontal", action: manage) }
                 }
             }.padding(.bottom, 16)
             #if os(iOS)
@@ -386,19 +460,19 @@ struct LibraryBoard: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: television ? 28 : 14) {
                     HStack {
-                        if television { Text("Library").font(.headline).foregroundStyle(.tint) }
-                        else { Text(language[.library]).font(.largeTitle.bold()).foregroundStyle(.tint) }
+                        if television { Text(language[.library]).font(.headline).foregroundStyle(.tint) }
+                        else { Text(language[.library]).font(.largeTitle.bold()).foregroundStyle(uiColors.heading) }
                         Spacer()
                         libraryFilters
                         if !saved {
-                            PageAction(label: "Refresh", icon: "refresh_cw") {
+                            PageAction(label: language[.refresh], icon: "refresh_cw") {
                                 if previousRevision != state.revision { previous = [:] }
                                 previousRevision = state.revision
                                 previous.merge(state.online) { _, current in current }
                                 state.online = [:]; failed = []; revision += 1
                             }
                         }
-                        if model.canEdit { PageAction(label: television ? "Edit" : "Edit Library", icon: "pencil", action: edit).accessibilityLabel("Edit Library") }
+                        if model.canEdit { PageAction(label: television ? language[.editCommand] : language[.savedEditLibrary], icon: "pencil", action: edit).accessibilityLabel(language[.savedEditLibrary]) }
                     }
                     offlineNotice
                     shortcuts
@@ -450,7 +524,7 @@ struct LibraryBoard: View {
             }
             if let display = item.library?.style(item.kind, tv: television), display.preview {
                 if let files = shelves[item.key] {
-                    if !files.note.isEmpty { Text(files.note).foregroundStyle(.secondary) }
+                    if let note = files.note { Text(language[note]).foregroundStyle(.secondary) }
                     if files.count > 0 {
                         ShelfPreview(session: session, model: model, display: display, picks: files.preview(display.capacity),
                                      restoreID: state.filtered == item.key ? state.focus : nil,
@@ -469,24 +543,29 @@ struct LibraryBoard: View {
         return LazyVGrid(columns: [GridItem(.adaptive(minimum: television ? 320 : 132), spacing: gap)], spacing: gap) {
             if player.downloads != nil {
                 if television && !session.offlineOnly {
-                    LibraryShortcut(label: saved ? "Show all music" : "Downloaded only", icon: saved ? "library_big" : "download") {
+                    LibraryShortcut(label: saved ? language[.savedShowAll] : language[.savedOnly], icon: saved ? "library_big" : "download") {
                         state.reset(); state.saved = !saved
                     }
                 }
-                LibraryShortcut(label: television ? "Downloads" : "Offline music", icon: "download") { browse(.downloads) }
-                if saved { LibraryShortcut(label: "Search downloads", icon: "search", action: searchDownloads) }
+                LibraryShortcut(label: television ? language[.downloads] : language[.savedOffline], icon: "download") { browse(.downloads) }
+                if saved { LibraryShortcut(label: language[.searchDownloads], icon: "search", action: searchDownloads) }
             }
             if !saved {
-                if television { Button("Search") { browse(.all) } }
-                LibraryShortcut(label: "Favorites", icon: "heart") { browse(.favorites) }
-                LibraryShortcut(label: "Playlists", icon: "list_music") { browse(.playlists) }
-                if model.canEdit && (television || !model.filters.isEmpty) { LibraryShortcut(label: "Saved filters", icon: "sliders_horizontal", action: manage) }
-                LibraryShortcut(label: "Mix Builder", icon: "audio_lines", action: mixes)
-                LibraryShortcut(label: "Your Year", icon: "calendar_days", action: year)
-            } else if !canFilterOffline { Text("Downloaded music").foregroundStyle(.tint) }
+                if television { Button(language[.search]) { browse(.all) } }
+                if !model.library.linksByDefault {
+                    LibraryShortcut(label: language[.savedFavorites], icon: "heart") { browse(.favorites) }
+                    LibraryShortcut(label: language[.navPlaylists], icon: "list_music") { browse(.playlists) }
+                }
+                if model.canEdit && (television || !model.filters.isEmpty) { LibraryShortcut(label: language[.savedFilters], icon: "sliders_horizontal", action: manage) }
+                LibraryShortcut(label: language[.savedMixBuilder], icon: "audio_lines") { mixes(.library) }
+                LibraryShortcut(label: language[.discoverYear], icon: "calendar_days", action: year)
+            } else if !canFilterOffline { Text(language[.savedMusicTitle]).foregroundStyle(.tint) }
             if !television {
+                if saved {
+                    LibraryShortcut(label: language[.savedMixBuilder], icon: "audio_lines") { mixes(.downloads) }
+                }
                 LibraryShortcut(label: language[.playQueue], icon: "list_music") { browse(.queue) }
-                if canOpenJams { LibraryShortcut(label: "Jams", icon: "users_round") { jams = true } }
+                if canOpenJams { LibraryShortcut(label: language[.savedJams], icon: "users_round") { jams = true } }
             }
             if let queues {
                 LibraryShortcut(label: language[.savedQueues], icon: "list_end") {
@@ -511,7 +590,7 @@ struct LibraryBoard: View {
     private func load(_ block: LibraryBlock) async {
         guard !saved, state.online[block] == nil, !failed.contains(block) else { return }
         do {
-            let page = try await session.librarySection(block)
+            let page = try await session.librarySection(block, layout: model.layout)
             try Task.checkCancellation()
             state.online[block] = page
             previous[block] = nil
@@ -521,7 +600,15 @@ struct LibraryBoard: View {
     }
 
     private func retry(_ block: LibraryBlock) -> some View {
-        Button("Retry " + block.title) { failed.remove(block); revision += 1 }
+        Button(language[.retry] + " " + model.library.label(block, language)) {
+            if let page = state.online.removeValue(forKey: block) {
+                if previousRevision != state.revision { previous = [:] }
+                previousRevision = state.revision
+                previous[block] = page
+            }
+            failed.remove(block)
+            revision += 1
+        }
     }
 
     private func section(_ block: LibraryBlock) -> some View {
@@ -531,13 +618,15 @@ struct LibraryBoard: View {
             Button {
                 enter(block)
             } label: {
-                LibrarySectionLabel(block: block)
+                LibrarySectionLabel(title: model.library.label(block, language), block: block)
             }
             if display.preview {
-                if !saved && failed.contains(block) { retry(block) }
-                else if fallback != nil { Text("Refreshing…").foregroundStyle(.secondary) }
+                if !saved && (failed.contains(block) || state.online[block]?.playlistsIncomplete == true) { retry(block) }
+                else if fallback != nil { Text(language[.discoverRefresh]).foregroundStyle(.secondary) }
                 if let page = contents[block] ?? fallback {
-                    if page.count == 0 { Text(page.note.isEmpty ? "No music here yet." : page.note).foregroundStyle(.secondary) }
+                    if page.count == 0 {
+                        if !page.playlistsIncomplete { Text(language[page.note ?? .savedNoMusic]).foregroundStyle(.secondary) }
+                    }
                     else {
                         ShelfPreview(session: session, model: model, display: display, picks: page.picks,
                                      restoreID: state.from == block ? state.focus : nil,
@@ -555,19 +644,19 @@ struct LibraryBoard: View {
     @ViewBuilder private var searchResults: some View {
         let query = state.deviceQuery ?? ""
         HStack {
-            Button("Back", action: closeSearch)
-            TextField("Search downloads", text: Binding(get: { state.deviceQuery ?? "" },
+            Button(language[.back], action: closeSearch)
+            TextField(language[.searchDownloads], text: Binding(get: { state.deviceQuery ?? "" },
                 set: { state.search($0, state.category) }))
                 .onSubmit { model.rememberSearch(query, state.category?.destination ?? .all) }
                 .listeningInput()
-            if !query.isEmpty { Button("Clear") { state.search("", state.category) } }
+            if !query.isEmpty { Button(language[.clear]) { state.search("", state.category) } }
         }
         ScrollView(.horizontal, showsIndicators: false) {
             HStack {
-                Button("All") { state.search(query, nil) }
+                Button(language[.savedAll]) { state.search(query, nil) }
                     .underline(state.category == nil)
                 ForEach(DownloadSearch.categories, id: \.self) { category in
-                    Button(category.title) { state.search(query, category) }
+                    Button(language[category.heading]) { state.search(query, category) }
                         .underline(state.category == category)
                 }
             }.frame(minHeight: 44)
@@ -575,9 +664,9 @@ struct LibraryBoard: View {
         let recent = model.searches.rows.filter { $0.destination == .all || $0.downloadCategory != nil }
         if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !recent.isEmpty {
             HStack {
-                Text("Recent searches").font(.headline)
+                Text(language[.savedRecentSearches]).font(.headline)
                 Spacer()
-                Button("Clear history", action: model.clearSearches)
+                Button(language[.savedClearHistory], action: model.clearSearches)
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack {
@@ -585,7 +674,7 @@ struct LibraryBoard: View {
                         Button { state.search(hint.term, hint.downloadCategory) } label: {
                             VStack(alignment: .leading) {
                                 Text(hint.term).lineLimit(1)
-                                Text(hint.downloadCategory?.title ?? "All").font(.caption)
+                                Text(hint.downloadCategory.map { language[$0.heading] } ?? language[.savedAll]).font(.caption)
                             }.frame(maxWidth: 240, minHeight: 44)
                         }
                     }
@@ -593,7 +682,7 @@ struct LibraryBoard: View {
             }.fixedSize(horizontal: false, vertical: true)
         }
         if let matches {
-            if matches.isEmpty { Text("No matches in downloaded music.").foregroundStyle(.secondary) }
+            if matches.isEmpty { Text(language[.savedNoResults]).foregroundStyle(.secondary) }
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
@@ -605,16 +694,16 @@ struct LibraryBoard: View {
                     if let focus = state.focus { proxy.scrollTo(focus, anchor: .center) }
                 }
             }
-        } else { ProgressView("Checking downloads…"); Spacer() }
+        } else { ProgressView(language[.savedChecking]); Spacer() }
     }
 
     @ViewBuilder private func resultSection(_ block: LibraryBlock, _ page: LibraryContents) -> some View {
         let count = state.category == nil ? min(4, page.count) : page.count
         HStack {
-            Text("\(block.title) · \(page.count)").font(.headline)
+            Text("\(language[block.heading]) · \(page.count)").font(.headline)
             Spacer()
             if count < page.count {
-                Button("See all") { state.search(state.deviceQuery ?? "", block) }
+                Button(language[.savedSeeAll]) { state.search(state.deviceQuery ?? "", block) }
             }
         }
         ForEach(0..<count, id: \.self) { i in
@@ -639,7 +728,7 @@ struct LibraryBoard: View {
                     }
                 }
                 #endif
-                if let song { Button("More") { more(song) } }
+                if let song { Button(language[.morePick]) { more(song) } }
             }.id(pick.pin.id)
         }
     }
@@ -678,23 +767,48 @@ struct LibraryBoard: View {
         let key = saved && block == .tracks ? state.filtered : nil
         let row = homeRows?.first { $0.id == key }
         let shelf = showAllHome != nil ? row?.files : key.flatMap { shelves[$0] }
-        let page = showAllHome != nil ? row?.page : (key == nil ? contents[block] : shelf?.grouped)
+        let scopeArtists = saved && block == .artists && showAllHome == nil && state.deviceQuery == nil
+        let page: LibraryContents?
+        if scopeArtists && state.savedArtists != .albums {
+            page = alternateArtists?.0 == state.savedArtists ? alternateArtists?.1 : nil
+        } else {
+            page = showAllHome != nil ? row?.page : (key == nil ? contents[block] : shelf?.grouped)
+        }
         let selected = page?.picks.first { $0.pin.id == state.selected }
         let songs = state.selected == nil ? page?.songs ?? [] : selected?.tracks ?? []
         let run = selected.flatMap { DetailSequence($0.pin, pins: page?.picks.map(\.pin) ?? []) }
         return VStack {
             HStack {
-                Button("Back", action: state.back)
-                Text(selected?.pin.title ?? row?.title ?? shelf?.name ?? block.title).lineLimit(2).foregroundStyle(.tint)
+                #if os(iOS)
+                Button(action: state.back) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.left").accessibilityHidden(true)
+                        Text(language[.back])
+                    }.frame(minHeight: 44)
+                }.buttonStyle(.plain).foregroundStyle(.tint)
+                #else
+                Button(language[.back], action: state.back)
+                #endif
+                Text(selected?.pin.title ?? row?.title ?? shelf?.name ?? model.library.label(block, language))
+                    .font(.title3.bold()).lineLimit(2).foregroundStyle(.tint)
                 Spacer()
             }
             offlineNotice
+            if scopeArtists && state.selected == nil {
+                ArtistScopeChoices(scope: state.savedArtists) { option in
+                    if state.savedArtists != option {
+                        state.focus = nil
+                        alternateArtists = nil
+                        state.savedArtists = option
+                    }
+                }
+            }
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: television ? 28 : 12) {
-                        if let shelf, !shelf.note.isEmpty { Text(shelf.note).foregroundStyle(.secondary) }
+                        if let note = shelf?.note { Text(language[note]).foregroundStyle(.secondary) }
                         if showAllHome != nil && homeRows != nil && row == nil {
-                            Text("No downloaded music in this section.")
+                            Text(language[.savedEmpty])
                         } else if let shelf, page == nil, state.selected == nil {
                             if shelf.count > 0 { songRows(shelf.songs()) }
                         } else if let shelf, page == nil {
@@ -703,13 +817,13 @@ struct LibraryBoard: View {
                             Text("This download is no longer available.")
                         } else if !saved && failed.contains(block) { retry(block) }
                         else if let page {
-                            if page.count == 0 { Text(page.note.isEmpty ? "No music here yet." : page.note) }
+                            if page.count == 0 { Text(language[page.note ?? .savedNoMusic]) }
                             else if !songs.isEmpty {
                                 if showAllHome != nil, selected?.pin.kind == .radio {
-                                    Text("Downloaded songs only. Reopen the station online for live radio.").foregroundStyle(.secondary)
+                                    Text(language[.savedRadioInfo]).foregroundStyle(.secondary)
                                 }
                                 if showAllHome != nil, selected?.pin.kind == .mix {
-                                    Text("Downloaded songs from the last mix opened on this device.").foregroundStyle(.secondary)
+                                    Text(language[.savedMixInfo]).foregroundStyle(.secondary)
                                 }
                                 if saved, let store = player.downloads, let artist = selected?.savedArtist {
                                     ArtistPicture(session: session, name: artist.title, side: 88, link: nil, artist: artist,
@@ -771,7 +885,7 @@ struct LibraryBoard: View {
                 Button { activate(block, page, i, filter: key) } label: {
                     if page.listens.isEmpty {
                         let pick = page.picks[i]
-                        let detail = pick.pin.kind == .track ? pick.pin.detail : "\(pick.tracks.count) saved"
+                        let detail = pick.pin.kind == .track ? pick.pin.detail : language.trackCount(pick.tracks.count)
                         label(pick.pin.title, detail, pick.tracks.first?.albumId,
                               parts: pick.pin.isCollection ? pick.art.parts : [], artist: saved ? pick.savedArtist : nil, playlist: pick.pin.isCollection ? pick.pin : nil)
                     } else {
@@ -788,9 +902,9 @@ struct LibraryBoard: View {
 
     private func songActions(_ songs: [Track]) -> some View {
         HStack {
-            Button("Play") { playRows(songs) }
-            Button("Shuffle") { playRows(songs, shuffle: true) }
-            Button("Select") { chooseTracks(TrackSelection(songs)) }
+            Button(language[.play]) { playRows(songs) }
+            Button(language[.shuffle]) { playRows(songs, shuffle: true) }
+            Button(language[.savedSelect]) { chooseTracks(TrackSelection(songs)) }
         }
     }
 
@@ -814,7 +928,7 @@ struct LibraryBoard: View {
                     Button("Select tracks") { chooseTracks(TrackSelection(songs, start: i)) }
                 }
                 #endif
-                Button("More") { more(song) }
+                Button(language[.morePick]) { more(song) }
             }
         }
     }

@@ -114,7 +114,7 @@ public struct SmartRules: Codable, Equatable, Sendable {
         return scope == nil ? 1 : 2
     }
     var orderedMerge: Bool {
-        extended || !groups.isEmpty || any && filter.sort != .standard ||
+        extended || !groups.isEmpty || any && count > 0 && filter.sort != .standard ||
             filter.encoding != .any && (extras[.formats] != nil || extras[.without] != nil)
     }
     /// Preserve existing conditions when adjusting a quick filter. Reject an oversized group.
@@ -166,7 +166,10 @@ public struct SmartRules: Codable, Equatable, Sendable {
     }
     public var valid: Bool { size(0) <= 256 }
     private func size(_ depth: Int) -> Int {
-        guard depth <= 7, (1...255).contains(count), (1...10000).contains(limit ?? 1),
+        // A 1.8 list with just a sort and limit means the whole library.
+        // Never give an empty nested group or an unbounded draft that meaning.
+        if count == 0 && (depth != 0 || limit == nil || scope != nil) { return 257 }
+        guard depth <= 7, count <= 255, (1...10000).contains(limit ?? 1),
               depth == 0 || (scope == nil && limit == nil && filter.sort == .standard), validFields else { return 257 }
         var result = 1 + count - groups.count
         for group in groups {
@@ -211,7 +214,7 @@ public struct SmartRules: Codable, Equatable, Sendable {
             }
         }
         let required = split ? [:] : (scope?.params ?? [:])
-        if !any && !split {
+        if (!any || count == 0) && !split {
             var combined = params.merging(required) { _, new in new }
             for part in parts { combined.merge(part) { _, new in new } }
             return [SmartPlan(combined, local)]

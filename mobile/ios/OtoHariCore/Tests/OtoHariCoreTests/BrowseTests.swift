@@ -18,8 +18,8 @@ final class BrowseTests: XCTestCase {
         let rows = discoverRows(try json("""
         {"sections":[
           {"content":{"shape":"mixes","mixes":[{"id":"slot","name":"Mix","tracks":[
-            {"title":"One","local_track_id":"a","album":{"local_id":"album"}},
-            {"title":"Remote","local_track_id":null},{"title":"Two","local_track_id":"b"}]}]}},
+            {"title":"One","local_track_id":"a","album":{"local_id":"album","musicbrainz_id":"22222222-2222-4222-8222-222222222222"}},
+            {"title":"Remote","local_track_id":null},{"title":"Two","local_track_id":"b","album":{"musicbrainz_id":"22222222-2222-4222-8222-222222222222"}}]}]}},
           {"content":{"shape":"shelf","shelf":{"title":"Try","items":[
             {"kind":"album","title":"Remote","musicbrainz_id":"not-local"},
             {"kind":"album","local_id":"album","title":"An album"},
@@ -32,7 +32,24 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(rows.map { $0.pin.key }, ["slot", "album", "artist", "Rock", "rare"])
         let first = try XCTUnwrap(rows.first)
         XCTAssertEqual(first.tracks.map(\.id), ["a", "b"])
+        XCTAssertEqual(first.tracks.map { $0.artworkKey }, ["album:album", "group:22222222-2222-4222-8222-222222222222"])
         XCTAssertFalse(String(decoding: try JSONEncoder().encode(first.pin), as: UTF8.self).contains("One"))
+    }
+
+    func testWaitingForApprovalPreservesSlotsAndSkipsLocalFiles() throws {
+        let page = playlistPage(try json("""
+        {"is_redacted":false,"is_owner":true,"tracks":[
+            {"id":"one","place":"waiting","source_type":"local","track_source_id":"blocked","track_name":"Pending","artist_name":"Artist"},
+            {"id":"two","place":"on_server","available_sources":["local"],"library_file_id":"shared","local_album_id":"live","album_id":"old"},
+            {"id":"three","place":"waiting","source_type":"","album_id":"held"},
+            {"id":"four","source_type":"local","track_source_id":"legacy","album_id":"legacyAlbum"}]}
+        """))
+        XCTAssertEqual(page.items.map(\.id), ["shared", "legacy"])
+        XCTAssertEqual(page.items.map(\.albumId), ["live", "legacyAlbum"])
+        let slots = try XCTUnwrap(page.playlistOrder)
+        guard slots.count == 4, case .missing(let first) = slots[0], case .playable(0) = slots[1],
+              case .missing(let second) = slots[2], case .playable(1) = slots[3] else { return XCTFail("Wrong order") }
+        XCTAssertTrue([first, second].allSatisfy { $0.waiting && !$0.mayReview && $0.sample == nil })
     }
 
     func testMissingPlaylistRowsKeepSourcePositionsButNeverBecomeQueueOrDownloadItems() throws {

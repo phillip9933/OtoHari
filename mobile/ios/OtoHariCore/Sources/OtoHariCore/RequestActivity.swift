@@ -17,14 +17,110 @@ public enum RequestHistoryOrder: String, CaseIterable, Sendable {
     case newest = "Newest first", oldest = "Oldest first", status = "By status"
 }
 
+public enum HistoryOwner: String, Sendable, CaseIterable {
+    case all = "Everyone", mine = "My requests", others = "Other listeners"
+}
 public struct RequestHistoryFilter: Hashable, Sendable {
+    public var owner: HistoryOwner = .all
     public var status: RequestHistoryStatus = .any
     public var order: RequestHistoryOrder = .newest
     public init() {}
 }
 
+// Terminal and approval rows can still carry details from an earlier task.
+package enum RequestStatus: String, Sendable {
+    case pending
+    case queued
+    case downloading
+    case awaitingReview = "awaiting_review"
+    case awaitingApproval = "awaiting_approval"
+    case importing
+    case searching
+    case cancelling
+    case cancelled
+    case failed
+    case imported
+    case incomplete
+    case rejected
+    case noDownloadSource = "no_download_source"
+    case requestQuotaFull = "request_quota_full"
+    case storageFull = "storage_full"
+    case waitingToStart = "waiting_to_start"
+    case completed
+    case fulfilled
+    case partial
+    case processing
+    case heldForReview = "held_for_review"
+    case watching
+    case retrying
+    case stopped
+    case unknown
+
+    static func resolve(_ state: String, task: String, waiting: String) -> Self {
+        let row = Self(rawValue: state) ?? .unknown
+        guard row == .pending || row == .queued || row == .downloading else { return row }
+        if let live = Self(rawValue: task) {
+            switch live {
+            case .awaitingReview, .importing, .searching, .downloading, .queued,
+                 .processing, .heldForReview, .watching, .retrying: return live
+            default: break
+            }
+        }
+        if let reason = Self(rawValue: waiting) {
+            switch reason {
+            case .noDownloadSource, .requestQuotaFull, .storageFull, .waitingToStart: return reason
+            default: break
+            }
+        }
+        return row
+    }
+
+    var label: String {
+        switch self {
+        case .pending: return "Pending"
+        case .queued: return "Queued"
+        case .downloading: return "Downloading"
+        case .awaitingReview: return "Waiting for release selection"
+        case .awaitingApproval: return "Awaiting approval"
+        case .importing: return "Importing"
+        case .searching: return "Searching"
+        case .cancelling: return "Cancelling"
+        case .cancelled: return "Cancelled"
+        case .failed: return "Failed"
+        case .imported: return "Imported"
+        case .incomplete: return "Incomplete"
+        case .rejected: return "Declined"
+        case .noDownloadSource: return "Waiting for a download source"
+        case .requestQuotaFull: return "Waiting for request quota"
+        case .storageFull: return "Waiting for storage space"
+        case .waitingToStart: return "Waiting to start"
+        case .completed: return "Completed"
+        case .fulfilled: return "Fulfilled"
+        case .partial: return "Partial"
+        case .processing: return "Processing"
+        case .heldForReview: return "Held for review"
+        case .watching: return "Watching"
+        case .retrying: return "Retrying"
+        case .stopped: return "Stopped"
+        case .unknown: return "Status unavailable"
+        }
+    }
+
+    package var tone: StatusTone? {
+        switch self {
+        case .downloading, .importing, .processing, .watching: return .info
+        case .imported, .completed, .fulfilled: return .success
+        case .awaitingReview, .awaitingApproval, .incomplete, .noDownloadSource, .requestQuotaFull, .storageFull, .partial, .heldForReview, .retrying: return .warning
+        case .failed, .rejected: return .error
+        case .pending, .queued, .searching, .cancelling, .cancelled, .waitingToStart, .stopped, .unknown: return nil
+        }
+    }
+}
+
 public struct RequestEntry: Sendable {
-    public let title, detail, status: String
+    public let title, detail: String
+    package let state: RequestStatus
+    public var status: String { state.label }
     public let progress: Int?
 
     public let request: RequestHandle?
@@ -59,24 +155,10 @@ public struct RequestEntry: Sendable {
         title = !track.isEmpty ? track : album.isEmpty ? "Untitled" : album
         detail = [text("artist_name"), track.isEmpty ? "" : album, text("quality")]
             .filter { !$0.isEmpty }.joined(separator: " · ")
-        let state = text("status")
-        let task = text("task_state")
-        switch state {
-        case "pending", "queued", "downloading":
-            let tasks = ["awaiting_review": "Waiting for release selection", "importing": "Importing",
-                         "searching": "Searching", "downloading": "Downloading", "queued": "Queued"]
-            let waiting = ["no_download_source": "Waiting for a download source",
-                           "request_quota_full": "Waiting for request quota",
-                           "storage_full": "Waiting for storage space", "waiting_to_start": "Waiting to start"]
-            status = tasks[task] ?? waiting[text("waiting_reason")] ?? state.capitalized
-        case "awaiting_review": status = "Waiting for release selection"
-        case "awaiting_approval": status = "Awaiting approval"
-        case "rejected": status = "Declined"
-        case "cancelling", "cancelled", "failed", "imported", "incomplete": status = state.capitalized
-        default: status = "Status unavailable"
-        }
-        if status == "Downloading", let value = row["progress"] as? Double, (0...100).contains(value) {
-            progress = Int(value)
+        state = .resolve(text("status"), task: text("task_state"), waiting: text("waiting_reason"))
+        if state == .downloading, let value = row["progress"] as? NSNumber,
+           CFGetTypeID(value) != CFBooleanGetTypeID(), (0...100).contains(value.doubleValue) {
+            progress = value.intValue
         } else { progress = nil }
     }
 }
@@ -191,6 +273,10 @@ extension DroppedNeedle.LibrarySession {
             var query = [
                 URLQueryItem(name: "page", value: String(page)), URLQueryItem(name: "page_size", value: "30")
             ]
+            if filter.owner != .all {
+                guard viewer?.admin == true, libraryAccess?.admin == true else { throw DNError.denied }
+                query.append(.init(name: "requester", value: filter.owner == .mine ? "mine" : "others"))
+            }
             if filter.status != .any { query.append(.init(name: "status", value: filter.status.key)) }
             if filter.order != .newest { query.append(.init(name: "sort", value: filter.order == .oldest ? "oldest" : "status")) }
             data = try await read("requests/history", query: query)

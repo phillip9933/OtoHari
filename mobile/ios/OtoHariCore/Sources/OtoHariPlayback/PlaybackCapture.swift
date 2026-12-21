@@ -32,6 +32,13 @@ final class CapturedAudio: Sendable {
     private static let folder = AudioStorage.Staging(
         FileManager.default.temporaryDirectory.appendingPathComponent("otohari-playback-capture", isDirectory: true))
 
+    /// Transfer ownership only after ConvertedTrack has validated and closed its private file.
+    /// A scan may outlive the player item, so the last reader handles removal.
+    init(completedConversion: URL, bytes: Int64) {
+        url = completedConversion
+        self.bytes = bytes
+    }
+
     init(bytes: Int64, link: URL? = nil) throws {
         guard (1...OfflineLibrary.limit).contains(bytes) else { throw DownloadLimit() }
         let folder = try Self.folder.ready()

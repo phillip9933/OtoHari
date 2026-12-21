@@ -9,7 +9,20 @@ import OtoHariPlayback
 struct PhonePlayerActions: View {
     enum Destination {
         case dismiss, close, edit, suggestions, playlist, mix
+        case visual(Visualizer)
         case browse(Pin), follow(TrackLink)
+    }
+
+    private enum Tab: CaseIterable {
+        case song, mix, audio
+
+        func label(_ language: AppLanguage) -> String {
+            switch self {
+            case .song: return language[.menuTabSong]
+            case .mix: return language[.menuTabMix]
+            case .audio: return language[.menuTabAudio]
+            }
+        }
     }
 
     @Environment(\.appLanguage) private var language
@@ -21,44 +34,74 @@ struct PhonePlayerActions: View {
     let track: Track
     let expired: () -> Void
     let changed: () -> Void
+    let hasArtwork: Bool
     let select: (Destination) -> Void
+    @State private var tab: Tab = .song
     @State private var report = false
     @State private var signal = false
-    @State private var library = false
-    @State private var playback = false
-    @State private var detent = PresentationDetent.height(506)
+    @State private var detent = PresentationDetent.height(560)
 
     private var current: Bool { player.current?.id == track.id }
-    private var line: some View { Rectangle().fill(colors.line).frame(height: 1) }
+    private var subtitle: String {
+        [track.artistName, track.albumTitle].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text(language[.more]).font(.headline).accessibilityAddTraits(.isHeader)
-                Spacer()
-                PhoneAlbumButton(label: language[.close], icon: "x") { select(.dismiss) }
-            }.padding(.top, 20)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(track.title).font(.headline).lineLimit(2)
-                        Text(track.artistName).foregroundStyle(colors.muted).lineLimit(2)
-                    }.padding(12).accessibilityElement(children: .combine)
-                    primaryActions
-                    line
-                    disclosure("Library actions", icon: "library_big", open: $library)
-                    if library { libraryActions }
-                    line
-                    disclosure("Playback options", icon: "sliders_horizontal", open: $playback)
-                    if playback { playbackOptions }
-                    line
-                    Text(language[.nowPlaying]).font(.subheadline.bold()).foregroundStyle(colors.muted)
-                        .padding(.horizontal, 12).padding(.vertical, 10).accessibilityAddTraits(.isHeader)
-                    if player.preferences.hasListener {
-                        row("Edit player layout", icon: "pencil") { select(.edit) }
+        VStack(spacing: 12) {
+            // Compact track header
+            HStack(spacing: 12) {
+                AlbumThumbnail(session: session, id: track.albumId, side: 48, preferredCache: player.downloads)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(track.title).font(.headline).lineLimit(2)
+                    if !subtitle.isEmpty {
+                        Text(subtitle).font(.caption).foregroundStyle(colors.muted).lineLimit(1)
                     }
-                    row(language[.closePlayer], icon: "chevron_down") { select(.close) }
-                }.padding(.bottom, 12)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
+                PhoneAlbumButton(label: language[.close], icon: "x") { select(.dismiss) }
+            }
+            .padding(.top, 20)
+
+            // Segmented 3-tab switcher
+            HStack(spacing: 4) {
+                ForEach(Tab.allCases, id: \.self) { item in
+                    let active = tab == item
+                    Button { tab = item } label: {
+                        Text(item.label(language))
+                            .font(.subheadline.weight(active ? .bold : .semibold))
+                            .lineLimit(1).minimumScaleFactor(0.85)
+                            .foregroundStyle(active ? colors.onAction : colors.muted)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(active ? colors.action : Color.clear, in: RoundedRectangle(cornerRadius: 10))
+                            .contentShape(RoundedRectangle(cornerRadius: 10))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(active ? .isSelected : [])
+                }
+            }
+            .padding(4)
+            .phoneSurface(colors.raised, in: RoundedRectangle(cornerRadius: 14), role: .control)
+
+            // Scrollable tab content
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    // Offline sync messages and stacked rating controls can be
+                    // taller than the available space in a landscape sheet.
+                    VStack(spacing: 8) {
+                        Feedback(session: session, track: track, store: player.downloads, changed: changed, compact: true)
+                    }
+                    .padding(.horizontal, 10).padding(.vertical, 4)
+                    .frame(maxWidth: .infinity)
+                    .phoneSurface(colors.raised, in: RoundedRectangle(cornerRadius: 12))
+                    switch tab {
+                    case .song: songTab
+                    case .mix: mixTab
+                    case .audio: audioTab
+                    }
+                }
+                .padding(.bottom, 16)
             }
         }
         .padding(.horizontal, 20)
@@ -66,7 +109,7 @@ struct PhonePlayerActions: View {
         .tint(colors.accent)
         .background(colors.surface.ignoresSafeArea())
         .presentationDragIndicator(.visible)
-        .presentationDetents([.height(506), .large], selection: $detent)
+        .presentationDetents([.height(560), .large], selection: $detent)
         .onAppear { if textSize.isAccessibilitySize { detent = .large } }
         .onChange(of: player.occurrence) { _ in signal = false }
         .sheet(isPresented: $signal) {
@@ -77,12 +120,16 @@ struct PhonePlayerActions: View {
         }
     }
 
-    private func row(_ name: String, icon: String,
+    private func row(_ name: String, icon: String, detail: String? = nil,
                      action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 14) {
-                AppGlyph(name: icon).frame(width: 20, height: 20)
-                Text(name).multilineTextAlignment(.leading)
+                AppGlyph(name: icon).frame(width: 20, height: 20).foregroundStyle(colors.accent)
+                Text(name).multilineTextAlignment(.leading).foregroundStyle(colors.text)
+                Spacer(minLength: 8)
+                if let detail, !detail.isEmpty {
+                    Text(detail).font(.caption).foregroundStyle(colors.muted).lineLimit(1)
+                }
             }
             .padding(.horizontal, 12)
             .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
@@ -90,31 +137,30 @@ struct PhonePlayerActions: View {
         }.buttonStyle(.plain)
     }
 
-    private func disclosure(_ name: String, icon: String, open: Binding<Bool>) -> some View {
-        Button {
-            open.wrappedValue.toggle()
-            if open.wrappedValue { detent = .large }
-        } label: {
-            HStack(spacing: 14) {
-                AppGlyph(name: icon).frame(width: 20, height: 20)
-                Text(name).font(.headline)
-                Spacer(minLength: 0)
-                AppGlyph(name: "chevron_down").frame(width: 16, height: 16)
-                    .rotationEffect(.degrees(open.wrappedValue ? 180 : 0))
-            }.padding(.horizontal, 12).frame(minHeight: 48).contentShape(Rectangle())
+    private func queuePill(_ title: String, icon: String, accessibility: String,
+                           placement: QueuePlacement) -> some View {
+        Button { enqueue(placement) } label: {
+            HStack(spacing: 6) {
+                AppGlyph(name: icon).frame(width: 16, height: 16).foregroundStyle(colors.accent)
+                Text(title).font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .foregroundStyle(colors.text)
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .phoneSurface(colors.raised, in: RoundedRectangle(cornerRadius: 12), role: .control)
+            .contentShape(RoundedRectangle(cornerRadius: 12))
         }
         .buttonStyle(.plain)
-        .accessibilityValue(open.wrappedValue ? "Expanded" : "Collapsed")
+        .accessibilityLabel(accessibility)
     }
 
-    @ViewBuilder private var primaryActions: some View {
-        row("Track details", icon: "info") { report = true }
-        if !session.offlineOnly {
-            row("Track radio", icon: "radio") { select(.mix) }
-            if current && player.allowsSuggestions {
-                row(language[.findSimilarTracks], icon: "list_plus") { select(.suggestions) }
-            }
+    private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            content()
         }
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .phoneSurface(colors.raised, in: RoundedRectangle(cornerRadius: 14), role: .panel)
     }
 
     private func enqueue(_ placement: QueuePlacement) {
@@ -122,31 +168,62 @@ struct PhonePlayerActions: View {
         select(.dismiss)
     }
 
-    private var libraryActions: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            row(TrackLink.artist.rawValue, icon: "user_round") { select(.follow(.artist)) }
-            row(TrackLink.album.rawValue, icon: "disc_3") { select(.follow(.album)) }
+    @ViewBuilder private var songTab: some View {
+        HStack(spacing: 8) {
+            queuePill("Play next", icon: "list_start", accessibility: "Play next", placement: .next)
+            queuePill("Up Next", icon: "list_music", accessibility: "Add to Up Next", placement: .upNext)
+            queuePill("Queue", icon: "list_end", accessibility: "Add to queue", placement: .end)
+        }
+        card {
             if !session.offlineOnly { row("Add to playlist", icon: "plus") { select(.playlist) } }
-            VStack(alignment: .leading, spacing: 10) {
-                if let store = player.downloads { DownloadControl(store: store, tracks: [track], single: true) }
-                if !session.offlineOnly { JamButton(session: session, player: player, expired: expired, song: track) }
-                PinButton(track.pin, model: model, suffix: " song")
-                if let album = track.albumPin { PinButton(album, model: model, suffix: " album") }
-                Feedback(session: session, track: track, store: player.downloads, changed: changed)
-                    .frame(maxWidth: .infinity)
-            }.padding(.horizontal, 12).padding(.bottom, 16)
+            if let store = player.downloads {
+                DownloadControl(store: store, tracks: [track], single: true, browseAction: true)
+                    .padding(.horizontal, 12)
+            }
+            row(TrackLink.artist.rawValue, icon: "user_round", detail: track.artistName) { select(.follow(.artist)) }
+            row(TrackLink.album.rawValue, icon: "disc_3", detail: track.albumTitle) { select(.follow(.album)) }
+            if model.canPin {
+                pinRow(track.pin)
+                if let album = track.albumPin { pinRow(album) }
+            }
+            if !session.offlineOnly {
+                JamButton(session: session, player: player, expired: expired, song: track)
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+            }
+            row(language[.signalTrackDetails], icon: "info") { report = true }
+        }
+        card {
+            if player.preferences.hasListener {
+                row(language[.signalEditPlayer], icon: "pencil") { select(.edit) }
+            }
+            row(language[.closePlayer], icon: "chevron_down") { select(.close) }
         }
     }
 
-    private var playbackOptions: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if current {
-                row("Signal path", icon: "audio_lines") { signal = true }
+    private func pinRow(_ pin: Pin) -> some View {
+        let pinned = model.layout.contains(pin)
+        let labelKey: InterfaceLabel = pin.kind == .album
+            ? (pinned ? .unpinAlbumShort : .pinAlbumShort)
+            : (pinned ? .unpinSongShort : .pinSongShort)
+        return row(language[labelKey], icon: "pin") { model.toggle(pin) }
+            .accessibilityAddTraits(pinned ? .isSelected : [])
+    }
+
+    @ViewBuilder private var mixTab: some View {
+        if session.offlineOnly {
+            card {
+                Text("Connect to DroppedNeedle to start a radio or sonic mix.")
+                    .font(.subheadline).foregroundStyle(colors.muted)
+                    .padding(14)
             }
-            row("Play next", icon: "list_start") { enqueue(.next) }
-            row("Add to Up Next", icon: "list_music") { enqueue(.upNext) }
-            row("Add to queue", icon: "list_end") { enqueue(.end) }
-            if !session.offlineOnly {
+        } else {
+            card {
+                row("Track radio", icon: "radio", detail: "Sonic & Mood DJ") { select(.mix) }
+                if current && player.allowsSuggestions {
+                    row(language[.findSimilarTracks], icon: "list_plus") { select(.suggestions) }
+                }
+            }
+            card {
                 if let station = track.pin.libraryRadio {
                     row("Library radio", icon: "radio") { select(.browse(station)) }
                 }
@@ -155,20 +232,37 @@ struct PhonePlayerActions: View {
                     row("Radio by sound", icon: "audio_lines") { select(.browse(station)) }
                 }
             }
-            VStack(alignment: .leading, spacing: 14) {
-                if current {
-                    HStack {
-                        Button { player.seek(by: -10) } label: { Label("Back ten seconds", systemImage: "gobackward.10") }
-                        Button { player.seek(by: 10) } label: { Label("Forward ten seconds", systemImage: "goforward.10") }
-                    }.labelStyle(.iconOnly).listeningSecondary().controlSize(.large).disabled(!player.canSeek)
-                    PlaybackSpeed(player: player)
-                    VisualChoices(open: { select(.dismiss) })
+        }
+    }
+
+    @ViewBuilder private var audioTab: some View {
+        card {
+            if current {
+                row(language[.signalPath], icon: "audio_lines") { signal = true }
+            } else {
+                SignalPath(session: session, player: player, prefs: player.preferences, track: track)
+                    .padding(12)
+            }
+            if current {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 10) {
+                        HStack(spacing: 8) {
+                            Button { player.seek(by: -10) } label: { Label("Back ten seconds", systemImage: "gobackward.10") }
+                            Button { player.seek(by: 10) } label: { Label("Forward ten seconds", systemImage: "goforward.10") }
+                        }
+                        .labelStyle(.iconOnly).listeningSecondary().controlSize(.regular).disabled(!player.canSeek)
+                        Spacer(minLength: 4)
+                        PlaybackSpeed(player: player)
+                    }
+                    VisualChoices(open: { select(.dismiss) }, fullVisual: hasArtwork ? nil : { select(.visual($0)) })
                     ScreenSetting()
-                } else {
-                    SignalPath(session: session, player: player, prefs: player.preferences, track: track)
                 }
-                FadeControls(player: player, prefs: player.preferences, id: track.id)
-            }.padding(12)
+                .padding(.horizontal, 12).padding(.vertical, 8)
+            }
+        }
+        card {
+            FadeControls(player: player, prefs: player.preferences, id: track.id)
+                .padding(12)
         }
     }
 }

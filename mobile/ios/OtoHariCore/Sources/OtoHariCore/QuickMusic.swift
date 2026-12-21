@@ -21,7 +21,7 @@ public struct QuickSelection: Sendable {
                                             shuffle: true, filter: next.filter ?? TrackFilter())
         guard !page.items.isEmpty else { throw DNError.invalidResponse }
         let more = page.next.map { QueueContinuation(cursor: $0, favorites: next.favorites, recent: false,
-                                                      source: next.source, term: next.term, shuffle: true, filter: next.filter) }
+                                                      source: next.source, term: next.term, shuffle: true, filter: next.filter, extent: page.extent) }
         return QuickSelection(tracks: page.items, index: 0, next: more, station: nil, downloaded: false)
     }
 
@@ -472,6 +472,14 @@ public struct QuickMusic: Sendable {
                 return QuickRow(pin.title, detail, selection: QuickSelection(tracks: [song], index: 0,
                     next: nil, station: nil, downloaded: downloaded), offerExplore: true)
             }
+            if pin.catalogOnly, !downloaded {
+                guard includeSamples else { return nil }
+                if let album = pin.catalogAlbum {
+                    return QuickRow(pin.title, detail, homePin: pin, sample: album)
+                }
+                guard let artist = pin.catalogArtist else { return nil }
+                return QuickRow(pin.title, detail, folder: Self.artistMenu(artist), homePin: pin)
+            }
             if includeSamples, !downloaded, let mix = pick.mix {
                 let rows = mixRows(mix)
                 guard !rows.isEmpty else { return nil }
@@ -618,7 +626,7 @@ public struct QuickMusic: Sendable {
         precondition((2...100).contains(limit))
         guard offset < pins.count else { return [] }
         let end = pins.count - offset > limit ? offset + limit - 1 : pins.count
-        let items = Self.pins.collections(pins[offset..<end].map { Pick($0, Self.pins.title) })
+        let items = Self.pins.collections(pins[offset..<end].map { Pick($0, Self.pins.title) }, includeSamples: true)
         if end == pins.count { return items }
         return items + [QuickRow("More", folder: Self(Self.pins.title, .pinWindow(end)))]
     }
@@ -677,7 +685,8 @@ public struct QuickMusic: Sendable {
                      downloads: DownloadedLibrary? = nil, limit: Int = 41,
                      discover: DiscoverLayout = DiscoverLayout(), filters: [FilteredSection] = [],
                      displays: [String: ShelfDisplay] = [:], playing: Track? = nil,
-                     libraryLayout: LibraryLayout? = nil, includeSamples: Bool = false) async throws -> QuickRead {
+                     libraryLayout: LibraryLayout? = nil, includeSamples: Bool = false,
+                     language: AppLanguage = .en) async throws -> QuickRead {
         var picks: [Pick] = []
         var opened: Pin?
         var contents: DailyMix?
@@ -697,7 +706,7 @@ public struct QuickMusic: Sendable {
             // An appearance cursor is for releases. Never substitute unrelated songs
             // from a compilation when the selected artist has no matching files.
             let appearances = source.detail?.kind == .artist && source.artistSection == .appearances
-            let continuation = source.continuation(page.next)
+            let continuation = source.continuation(page.next, extent: page.extent)
             var rows = page.tracks.isEmpty && !appearances ? collections(page.picks) :
                 songs(page.tracks, next: continuation, station: radio)
             if let continuation, radio == nil {
@@ -740,7 +749,8 @@ public struct QuickMusic: Sendable {
             var unavailable = false
             if order.sections.contains(where: { $0.preview == nil }) {
                 do {
-                    page = try await BrowseSource(.discover).load(session, layout: layout, includeDeck: order.sections.contains(.deck))
+                    page = try await BrowseSource(.discover).load(session, layout: layout, includeDeck: order.sections.contains(.deck),
+                                                                  includeLounge: order.sections.contains(.lounge))
                 } catch DNError.signedOut { throw DNError.signedOut }
                 catch is CancellationError { throw CancellationError() }
                 catch {
@@ -832,7 +842,7 @@ public struct QuickMusic: Sendable {
             let matches = try await session.soundMatches(seed.id)
             let tracks = matches.map(\.track)
             rows = matches.enumerated().map { index, match in
-                let parts = [match.track.artistName, match.closeness] + match.tags.prefix(2)
+                let parts = [match.track.artistName, match.closeness(in: language)] + match.tags.prefix(2)
                 let detail = parts.filter { !$0.isEmpty }.joined(separator: " · ")
                 let selection = QuickSelection(tracks: tracks, index: index, next: nil, station: nil, downloaded: false)
                 let untitled = match.track.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -954,7 +964,7 @@ public struct QuickMusic: Sendable {
         case .files(let block):
             guard let downloads else { throw DNError.invalidResponse }
             if let block {
-                let page = downloads.contents(block)
+                let page = block == .playlists ? downloads.playlists(layout.smart) : downloads.contents(block)
                 if block == .tracks || block == .favorites || block == .played {
                     rows = songs(page.picks.compactMap(\.pin.directTrack), downloaded: true)
                 } else { rows = collections(page.picks, downloaded: true) }

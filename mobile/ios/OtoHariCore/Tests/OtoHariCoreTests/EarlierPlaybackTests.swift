@@ -119,6 +119,42 @@ final class EarlierPlaybackTests: XCTestCase {
         XCTAssertEqual(prefs.integer(forKey: "playback.fadeOut"), 4000)
     }
 
+    func testSongTimeModesPersistIndependentlyOfAccountAndSmartFadeEligibility() throws {
+        let owner = "pins.v1." + digest(try scope())
+        let store = SongFadeStore(prefs, owner: owner, scope: nil, digest: digest)
+        let defaults = TrackFades(500, 2000)
+        store.save(SongTransition.off.rule(defaults), for: "no")
+        store.save(SongTransition.custom.rule(TrackFades()), for: "silent")
+        store.save(TrackFades(4000, 8000), for: "chosen")
+        let reopen = SongFadeStore(prefs, owner: owner, scope: nil, digest: digest)
+        XCTAssertEqual(SongTransition(reopen.rule("no")), .off)
+        XCTAssertEqual(SongTransition(reopen.rule("silent")), .custom)
+        XCTAssertEqual(reopen.rule("silent")?.enabled, false)
+        XCTAssertTrue(SongFadeStore(prefs, owner: "other", scope: nil, digest: digest).rules.isEmpty)
+        var profile = FadeProfile()
+        profile.defaults = defaults
+        var a = Track(id: "regular", title: "Song", artistName: "Artist", albumId: "one", albumTitle: "One")
+        a.durationSeconds = 60
+        for id in ["no", "silent", "chosen"] {
+            var b = Track(id: id, title: "Song", artistName: "Artist", albumId: "two", albumTitle: "Two")
+            b.durationSeconds = 60
+            let saved = profile.forTransition(a.id, b.id, earlier: reopen)
+            XCTAssertFalse(SmartFade.eligible(a, b, shuffled: false, profile: saved))
+            XCTAssertFalse(SmartFade.eligible(b, a, shuffled: false, profile: saved))
+            let fade = FadeWindow(saved.resolve(id), duration: 60)
+            XCTAssertEqual(fade.enabled, id == "chosen")
+            if id == "chosen" {
+                XCTAssertEqual(fade.introEnd, 4_000_000)
+                XCTAssertEqual(fade.tailStart, 52_000_000)
+            }
+            reopen.save(SongTransition.inherit.rule(saved.resolve(id)), for: id)
+            let reset = profile.forTransition(a.id, b.id, earlier: reopen)
+            XCTAssertTrue(SmartFade.eligible(a, b, shuffled: false, profile: reset))
+            XCTAssertEqual(reset.resolve(id), defaults)
+        }
+        XCTAssertTrue(SongFadeStore(prefs, owner: owner, scope: nil, digest: digest).rules.isEmpty)
+    }
+
     func testEarlierRuleOnIncomingSongPreventsSmartFadeUntilReset() throws {
         let scope = try scope()
         let owner = "pins.v1." + digest(scope)

@@ -3,6 +3,7 @@ import Foundation
 /// The DN stream carries every kind of event. Retain only the name, never the data.
 /// A complete event requests a fresh session-scoped read, never a playback action.
 struct JamEventReader {
+    var library = false
     private var relevant = false
     private var prefix = [UInt8]()
     private var length = 0
@@ -23,7 +24,7 @@ struct JamEventReader {
         if prefix.starts(with: "event:".utf8) {
             let name = String(decoding: prefix.dropFirst(6), as: UTF8.self)
                 .trimmingCharacters(in: .whitespaces)
-            relevant = length <= 64 && ["stream.hello", "jam_changed", "jam_notice"].contains(name)
+            relevant = length <= 64 && (library ? name == "library_changed" : ["stream.hello", "jam_changed", "jam_notice"].contains(name))
         }
         return false
     }
@@ -31,7 +32,7 @@ struct JamEventReader {
 
 #if !canImport(FoundationNetworking)
 public extension DroppedNeedle.LibrarySession {
-    func readJamEvents(_ wake: @Sendable () -> Void) async throws {
+    func readJamEvents(library: Bool = false, _ wake: @Sendable () async -> Void) async throws {
         guard client.liveEvents, !offlineOnly else { return }
         var call = request("events/stream")
         call.setValue("text/event-stream", forHTTPHeaderField: "Accept")
@@ -46,10 +47,11 @@ public extension DroppedNeedle.LibrarySession {
         guard let http = response as? HTTPURLResponse, http.statusCode == 200,
               http.mimeType == "text/event-stream" else { return }
         var reader = JamEventReader()
+        reader.library = library
         for try await byte in bytes {
             if try reader.accept(byte) {
                 guard !Task.isCancelled, !offlineOnly else { return }
-                wake()
+                await wake()
             }
         }
     }

@@ -4,20 +4,23 @@ import CoreFoundation
 public enum SoundUnavailable: String, Error {
     case noData = "DN has no sound analysis for this track yet."
     case disabled = "Sound analysis is off in DroppedNeedle."
+    public var label: InterfaceLabel { self == .disabled ? .earOff : .earNoData }
 }
 
 public struct SoundMatch: Sendable {
     public let track: Track
-    public let closeness: String
+    private let similarity: InterfaceLabel?
+    public var closeness: String { closeness(in: .en) }
+    public func closeness(in language: AppLanguage) -> String { similarity.map { language[$0] } ?? "" }
     public let tags: [String]
 
     init(track: Track, row: Row) {
         self.track = track
         switch row.text("closeness") {
-        case "very_close": closeness = "Very close"
-        case "close": closeness = "Close"
-        case "further": closeness = "A little alike"
-        default: closeness = ""
+        case "very_close": similarity = .earVeryClose
+        case "close": similarity = .earClose
+        case "further": similarity = .earFurther
+        default: similarity = nil
         }
         var seen = Set<String>()
         tags = Array((row["shared_tags"] as? [String] ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -30,7 +33,7 @@ func benchTrack(_ row: Row) -> Track? {
     return Track(id: id, title: row.text("title"), artistName: row.text("artist_name"),
                  albumId: row.local("album_id") ?? "", albumTitle: row.text("album_title"),
                  loudness: Loudness(row, library: true), seed: RadioSeed(row), durationSeconds: row.trackLength,
-                 year: row.releaseYear, format: row.sourceFormat)
+                 year: row.releaseYear, format: row.sourceFormat, sourceAudio: SourceAudio(row))
 }
 
 func soundSeed(_ document: Row) -> Track? {

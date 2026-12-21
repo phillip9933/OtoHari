@@ -176,7 +176,7 @@ struct ArtworkDisplay: View {
                     .focused($control, equals: .timer)
                 PlaybackSpeed(player: player)
                 SignalShortcut(session: session, player: player, track: song, badge: false)
-                if let album = song.albumPin { PinButton(album, model: model, suffix: " album") }
+                if let album = song.albumPin { PinButton(album, model: model, specifyKind: true) }
             }.font(.caption).padding(22)
         }
     }
@@ -245,7 +245,7 @@ struct ArtworkDisplay: View {
             HStack {
                 Text(timeline.stamp(position: player.position, length: player.duration))
                 Spacer()
-                Text("\(player.windowStart + player.index + 1) / \(player.windowStart + player.queue.count)")
+                Text("\(player.windowStart + player.index + 1) / \(player.queueCount.label)")
             }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             Text(caption).foregroundStyle(.tint)
             let up = language[lyrics ? .hideLyrics : .lyrics]

@@ -70,6 +70,48 @@ struct StreamRecovery {
     private var frozenBuffer: Double?
     private var playbackStalled = false
 
+    // Some stalled players stay in .playing or immediately drop back to
+    // .paused on every play(). Require both the clock and buffer to be
+    // stationary, even when the whole song is reported as loaded.
+    private var lastProgress: (position: Double, buffer: Double, since: ContinuousClock.Instant)?
+    mutating func clockStalled(monitor: Bool, position: Double, buffered: Double,
+                               now: ContinuousClock.Instant = .now) -> Bool {
+        guard monitor, position.isFinite, buffered.isFinite else {
+            lastProgress = nil
+            return false
+        }
+        guard let last = lastProgress, abs(last.position - position) < 0.05,
+              buffered <= last.buffer + 0.05 else {
+            lastProgress = (position, buffered, now)
+            return false
+        }
+        return now >= last.since.advanced(by: .seconds(8))
+    }
+
+    mutating func resetProgress() {
+        lastProgress = nil
+        seekWait = nil
+        frozenBuffer = nil
+        stalledSince = nil
+        frozenSince = nil
+        playbackStalled = false
+    }
+
+    // A seek on a ready stream pauses AVPlayer until its completion handler.
+    // While it is outstanding, neither a waiting state nor a stall notification
+    // is guaranteed. Count only time without new media, separately per target.
+    private var seekWait: (id: UUID, buffer: Double, since: ContinuousClock.Instant)?
+
+    mutating func seekStalled(_ request: UUID?, buffered: Double,
+                              now: ContinuousClock.Instant = .now) -> Bool {
+        guard let request, buffered.isFinite else { seekWait = nil; return false }
+        guard let wait = seekWait, request == wait.id, buffered <= wait.buffer + 0.05 else {
+            seekWait = (request, buffered, now)
+            return false
+        }
+        return now >= wait.since.advanced(by: .seconds(8))
+    }
+
     mutating func observed(position: Double, rendering: Bool) {
         if rendering {
             stalledSince = nil
@@ -134,10 +176,7 @@ struct StreamRecovery {
         self.next = nil
         attempts += 1
         resumedAt = position
-        stalledSince = nil
-        frozenSince = nil
-        frozenBuffer = nil
-        playbackStalled = false
+        resetProgress()
         return .reopen
     }
 }

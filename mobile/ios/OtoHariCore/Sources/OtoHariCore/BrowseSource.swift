@@ -12,6 +12,23 @@ public enum LibraryField: String, Sendable {
     case favorited = "Date favorited"
     case albumCount = "Album count", trackCount = "Track count", plays = "Server plays"
 
+    public var heading: InterfaceLabel {
+        switch self {
+        case .artist: return .miniArtist
+        case .album: return .miniAlbum
+        case .albumTitle: return .sortAlbumTitle
+        case .artistName: return .sortArtistName
+        case .genre: return .sortGenre
+        case .trackTitle: return .sortTrackTitle
+        case .added: return .sortAdded
+        case .year: return .sortYear
+        case .albumCount: return .sortAlbumCount
+        case .trackCount: return .sortTrackCount
+        case .favorited: return .sortFavorited
+        case .plays: return .sortPlays
+        }
+    }
+
     var key: String {
         switch self {
         case .albumTitle, .artistName, .genre: return "name"
@@ -32,7 +49,9 @@ public struct LibrarySort: Equatable, Sendable {
     public let field: LibraryField
     public let descending: Bool
     public var reversed: Self { Self(field, descending: !descending) }
-    public var title: String { field.rawValue + (descending ? " ↓" : " ↑") }
+    private var arrow: String { descending ? " ↓" : " ↑" }
+    public var title: String { field.rawValue + arrow }
+    public func title(_ language: AppLanguage) -> String { language[field.heading] + arrow }
     var order: String { descending ? "desc" : "asc" }
 
     public init(_ field: LibraryField, descending: Bool? = nil) {
@@ -53,11 +72,13 @@ extension DroppedNeedle.LibrarySession {
 
 public enum ArtistScope: String, CaseIterable, Codable, Sendable {
     case albums = "album_artists", contributors, all
-    public var title: String {
+    public var title: String { label(.en) }
+
+    public func label(_ language: AppLanguage) -> String {
         switch self {
-        case .albums: return "Album artists"
-        case .contributors: return "Contributors"
-        case .all: return "All"
+        case .albums: return language[.scopeAlbumArtists]
+        case .contributors: return language[.scopeContributors]
+        case .all: return language[.savedAll]
         }
     }
 }
@@ -68,6 +89,7 @@ public enum Destination: String, CaseIterable, Sendable {
 }
 
 public struct BrowsePage: Sendable {
+    public let extent: QueueExtent?
     public let tracks: [Track]
     public let serverPlays: [String: Int]
     public let next: String?
@@ -79,10 +101,12 @@ public struct BrowsePage: Sendable {
     public let mix: DailyMix?
     public let playlistOrder: [PlaylistSlot]?
     public let playlistDocument: PlaylistDocument?
+    public let recentPlays: LibraryContents?
     public let progress: DiscoverProgress?
     public let playlistsIncomplete: Bool
 
-    init(_ page: TrackPage? = nil, playlistDocument: PlaylistDocument? = nil, picks: [Pick] = [], next: String? = nil, soundSeed: Track? = nil, guides: [DiscoverGuide] = [], owned: OwnedReleases? = nil, playlistsIncomplete: Bool = false, progress: DiscoverProgress? = nil) {
+    init(_ page: TrackPage? = nil, playlistDocument: PlaylistDocument? = nil, picks: [Pick] = [], next: String? = nil, soundSeed: Track? = nil, guides: [DiscoverGuide] = [], owned: OwnedReleases? = nil, playlistsIncomplete: Bool = false, progress: DiscoverProgress? = nil, recentPlays: LibraryContents? = nil) {
+        self.recentPlays = recentPlays
         self.progress = progress
         self.playlistsIncomplete = playlistsIncomplete
         self.owned = owned
@@ -92,6 +116,7 @@ public struct BrowsePage: Sendable {
         self.playlistDocument = playlistDocument
         self.guides = guides
         self.soundSeed = soundSeed
+        extent = page?.extent
         tracks = page?.items ?? []
         serverPlays = page?.serverPlays ?? [:]
         self.next = page?.next ?? next
@@ -103,6 +128,7 @@ public struct BrowseSource: Sendable {
     public let account: AccountRules?
     public let serverOrder: ServerOrder?
     public let collectionSort: LibrarySort?
+    public var albumView: AlbumView = .mine
 
     public var hasLibraryFilters: Bool { rules.count > 0 }
     public var initialAccountRules: AccountRules {
@@ -179,17 +205,25 @@ public struct BrowseSource: Sendable {
         return BrowseSource(destination, query: query, artistScope: artistScope, filter: options,
                             artistSection: artistSection, release: release, matchAny: rules.any,
                             conditions: rules.extras, groups: rules.groups, returnHome: returnHome,
-                            account: group, serverOrder: order, collectionSort: collection)
+                            account: group, serverOrder: order, collectionSort: collection, albumView: albumView)
     }
 
     public let section: FilteredSection?
     public let returnHome: Bool
+    public let historyShelf: HomeShelf?
     public let destination: Destination
     public let detail: Pin?
     public let query: String
     public let rules: SmartRules
     public var filter: TrackFilter { rules.filter }
     public var playlistRules: SmartRules { rules.within(favorites: destination == .favorites, query: term) }
+    // Device playlists and saved sections cannot encode a server collection or a DN rule group.
+    public var canSaveSection: Bool { supportsAccountFilter && account == nil && albumView == .mine }
+    public var devicePlaylist: SmartRules? {
+        guard filterable, account == nil, albumView == .mine else { return nil }
+        let draft = playlistRules
+        return draft.valid ? draft : nil
+    }
     private var resolved: Bool { filterable && rules.advanced }
     public var supportsServerOrder: Bool {
         detail == nil && section == nil && !resolved && (filterable || destination == .artists || destination == .albums)
@@ -206,25 +240,23 @@ public struct BrowseSource: Sendable {
         return result
     }
     public let artistScope: ArtistScope
-    public var isHome: Bool { destination == .home && detail == nil }
+    public var isHome: Bool { destination == .home && detail == nil && historyShelf == nil }
     public var isSmartPlaylist: Bool { detail?.kind == .smart || detail?.kind == .localSmart }
     public var usesPlayHistory: Bool {
-        filterable && (rules.usesPlayHistory || account?.rules.contains { $0.field == .plays || $0.field == .last } == true)
+        historyShelf != nil || filterable && (rules.usesPlayHistory || account?.allRules.contains { $0.field == .plays || $0.field == .last } == true)
     }
+    public var supportsCollection: Bool {
+        detail == nil && section == nil && [.albums, .artists, .tracks].contains(destination)
+    }
+    private var trackView: AlbumView { destination == .tracks && supportsCollection ? albumView : .mine }
     public var supportsAccountFilter: Bool {
         section == nil && detail == nil && (filterable || destination == .albums || destination == .artists)
     }
 
-    // Favorites is an outer AND. DN saved lists have one flat group and no search term.
+    // Favorites is an outer AND. Only wrap an ANY filter when doing so preserves the one-level limit.
     public var accountPlaylist: AccountRules? {
-        guard filterable, term.isEmpty, var group = account, group.valid else { return nil }
-        if destination == .tracks { return group }
-        guard !group.any || group.rules.count == 1 else { return nil }
-        let favorite = RuleField.favorite.rule()
-        if group.rules.contains(favorite) { return group }
-        group.any = false
-        group.rules.append(favorite)
-        return group.valid ? group : nil
+        guard albumView == .mine, filterable, term.isEmpty, let group = account, group.valid else { return nil }
+        return destination == .tracks ? group : group.withFavorites()
     }
     public var isQueue: Bool { destination == .queue && detail == nil }
     public var searchable: Bool { detail == nil && (Destination.library.contains(destination) || destination == .downloads) }
@@ -233,7 +265,9 @@ public struct BrowseSource: Sendable {
     public init(_ destination: Destination, detail: Pin? = nil, query: String = "", artistScope: ArtistScope = .albums, filter: TrackFilter = TrackFilter(), artistSection: ArtistSection = .songs, release: LibraryRelease = .all,
                 matchAny: Bool = false, conditions: [SmartCondition: String] = [:], groups: [SmartRules] = [],
                 section: FilteredSection? = nil, returnHome: Bool = false, account: AccountRules? = nil,
-                serverOrder: ServerOrder? = nil, collectionSort: LibrarySort? = nil) {
+                serverOrder: ServerOrder? = nil, collectionSort: LibrarySort? = nil, historyShelf: HomeShelf? = nil, albumView: AlbumView = .mine) {
+        self.historyShelf = historyShelf
+        self.albumView = albumView
         self.collectionSort = collectionSort
         self.serverOrder = serverOrder
         self.account = account
@@ -248,20 +282,20 @@ public struct BrowseSource: Sendable {
         self.artistScope = artistScope
     }
 
-    public func continuation(_ cursor: String?) -> QueueContinuation? {
-        guard !resolved, !artistCollections, detail != nil || isHome || destination == .tracks || destination == .favorites else { return nil }
+    public func continuation(_ cursor: String?, extent: QueueExtent? = nil) -> QueueContinuation? {
+        guard !resolved, !artistCollections, detail?.catalogOnly != true, detail != nil || isHome || destination == .tracks || destination == .favorites else { return nil }
         return cursor.map { QueueContinuation(cursor: $0, favorites: destination == .favorites && detail == nil,
                                               recent: isHome, source: detail, term: term, filter: trackFilter.active ? trackFilter : nil,
-                                              account: account, serverOrder: serverOrder) }
+                                              account: account, serverOrder: serverOrder, view: trackView, extent: extent) }
     }
 
     public func shuffled(_ session: DroppedNeedle.LibrarySession) async throws -> ([Track], QueueContinuation?) {
         guard !resolved, !artistCollections else { throw DNError.invalidResponse }
         let favorites = destination == .favorites && detail == nil
-        let page = try await session.tracks(favorites: favorites, source: detail, term: term, shuffle: true, filter: trackFilter, account: account)
+        let page = try await session.tracks(favorites: favorites, source: detail, term: term, shuffle: true, filter: trackFilter, account: account, view: trackView)
         guard !page.items.isEmpty else { throw DNError.invalidResponse }
         let more = page.next.map { QueueContinuation(cursor: $0, favorites: favorites, recent: false,
-                                                     source: detail, term: term, shuffle: true, filter: trackFilter.active ? trackFilter : nil, account: account) }
+                                                     source: detail, term: term, shuffle: true, filter: trackFilter.active ? trackFilter : nil, account: account, view: trackView, extent: page.extent) }
         return (page.items, more)
     }
 
@@ -296,7 +330,12 @@ public struct BrowseSource: Sendable {
     public func load(_ session: DroppedNeedle.LibrarySession, layout: HomeLayout, cursor: String? = nil, owned: OwnedReleases? = nil,
                      includeDeck: Bool = false, visibleTracks: [Track]? = nil, includeSmartPlaylists: Bool = false,
                      smartPreview: (@MainActor @Sendable (Int, [Track]) -> Void)? = nil,
-                     radioExclude: [String] = []) async throws -> BrowsePage {
+                     radioExclude: [String] = [], includeLounge: Bool = false) async throws -> BrowsePage {
+        guard detail?.catalogOnly != true else { throw DNError.invalidResponse }
+        if let historyShelf {
+            guard historyShelf.isHistory, destination == .home, detail == nil, cursor == nil else { throw DNError.invalidResponse }
+            return BrowsePage(recentPlays: try await session.readHistory(albums: historyShelf == .played))
+        }
         if serverOrder != nil {
             guard supportsServerOrder else { throw DNError.invalidResponse }
         }
@@ -312,17 +351,19 @@ public struct BrowseSource: Sendable {
         }
         if resolved {
             guard cursor == nil, rules.extras[.query] == nil, rules.valid else { throw DNError.invalidResponse }
-            return BrowsePage(TrackPage(items: try await session.resolveSmart(rules: playlistRules), next: nil))
+            let page = try await session.smartResults(rules: playlistRules, view: trackView)
+            return BrowsePage(page, picks: page.approvalAlbums)
         }
         // Only a library track cursor can refill a queue. Leave release paging and
         // complete lists (including repeated playlist entries) with their own loaders.
-        if let visibleTracks, !isHome || layout.recent, let continuation = continuation(cursor) {
+        if trackView == .mine, let visibleTracks, !isHome || layout.recent, let continuation = continuation(cursor) {
             return BrowsePage(try await continuation.loadShelfPage(session, visible: visibleTracks))
         }
         if let detail, detail.kind == .artist {
             if artistSection == .albums && release != .all {
                 return try await session.filteredAlbums(detail, type: release, cursor: cursor, previous: owned)
             }
+            if artistSection == .popularity, cursor == nil { return BrowsePage(try await session.popularArtistSongs(detail)) }
             if artistSection.collections { return try await session.artistCollections(detail, section: artistSection, cursor: cursor) }
             return BrowsePage(try await session.tracks(favorites: false, cursor: cursor, source: detail, filter: trackFilter))
         }
@@ -352,13 +393,23 @@ public struct BrowseSource: Sendable {
         case .all: return try await session.librarySearch(term)
         case .discover:
             let document = try await session.read("discover")
-            return try await session.discoverPage(document, includeDeck: includeDeck)
+            return try await session.discoverPage(document, includeDeck: includeDeck, includeLounge: includeLounge)
         case .playlists:
             return try await playlists(session, layout: layout, includeSmart: includeSmartPlaylists)
         case .tracks, .favorites:
-            return BrowsePage(try await session.tracks(favorites: destination == .favorites, cursor: cursor, term: term, filter: trackFilter, account: account, serverOrder: serverOrder))
+            let songs = try await session.tracks(favorites: destination == .favorites, cursor: cursor, term: term,
+                                                 filter: trackFilter, account: account, serverOrder: serverOrder, view: trackView)
+            if let visibleTracks {
+                let fresh = songs.additions(to: visibleTracks)
+                return BrowsePage(TrackPage(items: fresh, next: songs.next, serverPlays: songs.serverPlays, extent: songs.extent), picks: songs.approvalAlbums)
+            }
+            return BrowsePage(songs, picks: songs.approvalAlbums)
         case .albums, .added, .artists, .genres:
             var params = [URLQueryItem]()
+            if supportsCollection && albumView != .mine {
+                guard session.libraryAccess?.views.contains(albumView) == true else { throw DNError.denied }
+                params.append(.init(name: "view", value: albumView.rawValue))
+            }
             if destination != .genres {
                 params.append(.init(name: "limit", value: "40"))
                 if !term.isEmpty { params.append(.init(name: "q", value: term)) }
@@ -405,7 +456,7 @@ public struct BrowseSource: Sendable {
                 pin = Pin(.genre, name, name, amount)
             } else {
                 guard let id = row.local("id") else { throw DNError.invalidResponse }
-                pin = destination == .albums || destination == .added ? Pin(.album, id, row.text("title"), row.text("artist_name"), radioID: RadioSeed(row)?.album)
+                pin = destination == .albums || destination == .added ? Pin(.album, id, row.text("title"), row.libraryDetail(row.text("artist_name")), radioID: RadioSeed(row)?.album)
                     : Pin(.artist, id, row.text("name"), amount, radioID: RadioSeed(row)?.artist)
             }
             var pick = Pick(pin, destination.rawValue.capitalized)

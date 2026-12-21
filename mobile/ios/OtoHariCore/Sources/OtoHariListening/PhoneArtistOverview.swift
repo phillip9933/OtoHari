@@ -157,7 +157,7 @@ struct PhoneArtistOverview<Shuffle: View>: View {
         return HStack(spacing: 5) {
             Button {
                 let source = BrowseSource(.artists, detail: artist, artistSection: personal)
-                playTrack(page.tracks, index, source.continuation(page.next))
+                playTrack(page.tracks, index, source.continuation(page.next, extent: page.extent))
             } label: {
                 HStack(spacing: 8) {
                     Text(String(index + 1)).font(.caption).frame(minWidth: 22)

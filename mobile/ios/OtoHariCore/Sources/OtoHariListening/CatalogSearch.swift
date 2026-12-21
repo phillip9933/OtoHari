@@ -18,6 +18,13 @@ struct CatalogSearch: View {
     let close: () -> Void
     @State private var matches: CatalogMatches?
     @Environment(\.listeningColors) private var uiColors
+    @Environment(\.isEnabled) private var enabled
+    #if os(iOS)
+    @Environment(\.choosingMusic) private var choosing
+    #endif
+    private enum ResultFocus: Hashable { case play(Int), artist(String) }
+    @FocusState private var resultFocus: ResultFocus?
+    @State private var returnFocus: ResultFocus?
     private enum PagingFocus: Hashable { case previous, next }
     @FocusState private var pagingFocus: PagingFocus?
     @State private var requested: CatalogPage?
@@ -37,6 +44,16 @@ struct CatalogSearch: View {
                 }
             }
         }
+        #if os(iOS)
+        .edgeBackSwipe(action: enabled && !choosing && confirm == nil ? back : nil)
+        #else
+        .onChange(of: enabled && selected == nil) { visible in
+            if visible, let target = returnFocus {
+                resultFocus = target
+                returnFocus = nil
+            }
+        }
+        #endif
         .modalDialog("Request song?", isPresented: Binding(get: { confirm != nil },
             set: { if !$0 { confirm = nil } }), presenting: confirm) { song in
             Button("Request") { request(song) }
@@ -224,9 +241,11 @@ struct CatalogSearch: View {
                         }
                         Spacer()
                         Button("Play") {
+                            if television { returnFocus = .play(index) }
                             if results.page == nil { play([song], 0) }
                             else { play(results.local, index) }
-                        }.listeningPrimary()
+                        }.listeningPrimary().focused($resultFocus, equals: .play(index))
+                            .accessibilityIdentifier("catalog-play-\(index)")
                     }
                     #if os(iOS)
                     .padding(12)
@@ -244,7 +263,10 @@ struct CatalogSearch: View {
                             if artist.local != nil { Text("In library").font(.caption.weight(.semibold)).foregroundStyle(.tint) }
                         }
                         Spacer()
-                        Button("View") { selected = artist }.listeningSecondary()
+                        Button("View") {
+                            if television { returnFocus = .artist(artist.id) }
+                            selected = artist
+                        }.listeningSecondary().focused($resultFocus, equals: .artist(artist.id))
                     }
                     #if os(iOS)
                     .padding(12)
@@ -332,7 +354,7 @@ private extension EnvironmentValues {
     }
 }
 
-private struct SamplePopup: ViewModifier {
+struct SamplePopup: ViewModifier {
     @Binding var showing: Bool
     let player: LibraryPlayer
     let expired: () -> Void

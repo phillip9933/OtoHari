@@ -25,6 +25,9 @@ struct EditStatus: View {
                 }
                 if blocked > 0 { Text("Song changes declined by DroppedNeedle · \(blocked)").foregroundStyle(.orange) }
                 Button("Retry sync") { store.syncFeedback(manual: true, only: id) }
+                    #if os(iOS)
+                    .listeningSecondary()
+                    #endif
             }
         }
     }
@@ -90,14 +93,16 @@ private struct SongChoices: View {
             if compact {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 12) { heart(selection); ratingKeys(rating) }
+                        .fixedSize(horizontal: true, vertical: false)
                     VStack(alignment: .leading) { heart(selection); ratingKeys(rating) }
                 }
                 if store != nil && rating == nil {
                     Text("Rating unknown").foregroundStyle(.secondary)
                     Button("Clear rating") { save(.rating, 0) }
+                        .listeningSecondary()
                 }
             } else {
-                standardChoices(selection, rating: rating)
+                phoneChoices(selection, rating: rating)
             }
             #else
             standardChoices(selection, rating: rating)
@@ -143,7 +148,7 @@ private struct SongChoices: View {
                     AppGlyph(name: "chevron_down").frame(width: 12, height: 12)
                 }.frame(width: 44, height: 44).foregroundStyle(colors.muted)
                     .background(colors.raised, in: Circle()).contentShape(Circle())
-            }.accessibilityLabel("Favorite options")
+            }.accessibilityLabel("Favorite options").accessibilityIdentifier("song-favorite")
         }
     }
 
@@ -155,6 +160,7 @@ private struct SongChoices: View {
                 .overlay { Circle().stroke(colors.line) }.contentShape(Circle())
         }.buttonStyle(.plain)
         .accessibilityLabel(selected ? "Remove favorite" : "Add to favorites")
+        .accessibilityIdentifier("song-favorite")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
@@ -173,6 +179,95 @@ private struct SongChoices: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder private func phoneChoices(_ selection: Bool?, rating: Int?) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Your DroppedNeedle account")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(colors.muted)
+            if let selection {
+                Button { save(.favorite, selection ? 0 : 1) } label: {
+                    HStack(spacing: 8) {
+                        AppGlyph(name: selection ? "heart_filled" : "heart")
+                            .frame(width: 17, height: 17)
+                        Text(selection ? "Remove favorite" : "Add to favorites")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .foregroundStyle(selection ? colors.accent : colors.text)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(selection ? colors.accent.opacity(0.16) : colors.surface, in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(selection ? colors.accent.opacity(0.45) : colors.line, lineWidth: 1))
+                    .contentShape(RoundedRectangle(cornerRadius: 10))
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selection ? .isSelected : [])
+            } else if checking && store == nil {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("Checking favorite…").font(.caption).foregroundStyle(colors.muted)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(checking ? "Checking favorite…" : "Favorite status unavailable")
+                        .font(.caption).foregroundStyle(colors.muted)
+                    HStack(spacing: 8) {
+                        Button("Add to favorites") { save(.favorite, 1) }
+                            .listeningSecondary()
+                            .frame(maxWidth: .infinity)
+                        Button("Remove favorite") { save(.favorite, 0) }
+                            .listeningSecondary()
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+            }
+            if rating != nil || store != nil {
+                Rectangle().fill(colors.line).frame(height: 1)
+                HStack {
+                    Group {
+                        if let rating {
+                            Text(rating == 0 ? "Unrated" : "\(rating) of 5")
+                                .foregroundStyle(rating > 0 ? colors.accent : colors.muted)
+                        } else {
+                            Text("Rating unknown").foregroundStyle(colors.muted)
+                        }
+                    }
+                    .font(.caption.weight(.semibold))
+                    Spacer(minLength: 8)
+                    if rating != 0 {
+                        Button { save(.rating, 0) } label: {
+                            HStack(spacing: 4) {
+                                AppGlyph(name: "x").frame(width: 12, height: 12)
+                                Text("Clear rating").font(.caption.weight(.semibold))
+                            }
+                            .foregroundStyle(colors.text)
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                            .background(colors.surface, in: Capsule())
+                            .overlay(Capsule().stroke(colors.line, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                HStack(spacing: 0) {
+                    ForEach(1...5, id: \.self) { value in
+                        let filled = value <= (rating ?? 0)
+                        Button { save(.rating, value == rating ? 0 : value) } label: {
+                            AppGlyph(name: filled ? "star_filled" : "star")
+                                .frame(width: 22, height: 22)
+                                .foregroundStyle(filled ? colors.accent : colors.muted)
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Text(value == rating ? "Clear rating" : value == 1 ? "Rate 1 star" : "Rate \(value) stars"))
+                        .accessibilityAddTraits(value == rating ? .isSelected : [])
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .phoneSurface(colors.raised, in: RoundedRectangle(cornerRadius: 14), role: .panel)
     }
 
     #endif

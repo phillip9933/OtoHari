@@ -66,6 +66,30 @@ const board = {
 }
 const storageFor = (value) => new Map([[boardKey(scope), JSON.stringify(value)]])
 
+test('Library uses only this listener’s built-in display fields and honors an empty newer layout', () => {
+  const storage = new Map([[boardKey([scope[0], 'other']), JSON.stringify(board)]])
+  const localStorage = { getItem(key) {
+    assert.ok([boardKey(scope), oldKey('library')].includes(key), 'unexpected account or key')
+    return storage.get(key) ?? null
+  }}
+  const load = () => runInNewContext(script, { localStorage, ...options, homeLayout: false, prefixes: ['library'] })
+  assert.equal(load().length, 0)
+  storage.set(oldKey('library'), JSON.stringify([artists]))
+  assert.deepEqual(JSON.parse(load()[0]).sections, [artists])
+  const custom = { ...artists, title: 'My bands', display: { layout: 'list', rows: 4, url: 'PRIVATE' } }
+  storage.set(boardKey(scope), JSON.stringify({ ...board, layouts: { home, library: [custom, ...library] } }))
+  const raw = load()[0]
+  assert.ok(!raw.includes('PRIVATE'))
+  assert.deepEqual(JSON.parse(raw), { modern: false, hidden: [hidden], sections: [
+    { ...artists, title: 'My bands', display: { layout: 'list', rows: 4 } },
+    {id: 'library-tracks'}, {id}, {id: hidden}
+  ] })
+  storage.set(boardKey(scope), JSON.stringify({layouts: {library: []}, filters: []}))
+  assert.deepEqual(JSON.parse(load()[0]).sections, [])
+  storage.set(boardKey(scope), JSON.stringify({layouts: {library: Array(193).fill(artists)}}))
+  assert.equal(load(), null)
+})
+
 test('Home stays within the listener and server, falling back per page', () => {
   const storage = new Map()
   storage.set(boardKey([scope[0], 'other']), JSON.stringify(board))
@@ -223,6 +247,16 @@ test('automatic recovery reads only this profile’s pinned playlist definitions
   assert.deepEqual(data.mixes, [])
   assert.deepEqual(data.smartLists.map(list => list.id), [id])
   assert.ok(!JSON.stringify(data).includes('private'))
+  // 1.8 allowed saving a sorted slice of the library before adding any rule.
+  for (const match of ['all', 'any']) {
+    const rules = {match, rules: []}
+    const newest = {id, name: 'Newest', sort: 'date_added', order: 'desc', limit: 2, rules}
+    storage.set(smart, JSON.stringify({...newest, kind: 'songs', query: '', favorites: false,
+      rating: 0, ratingMode: 'at_least', formats: [], formatMode: 'with'}))
+    assert.deepEqual(JSON.parse(read()[0]).smartLists, [newest])
+    storage.set(smart, JSON.stringify({...newest, futureCondition: 'unknown'}))
+    assert.deepEqual(JSON.parse(read()[0]).smartLists, [null])
+  }
   const artist = {field: 'artist', op: 'is', value: 'Satie'}
   const album = {field: 'album', op: 'isNot', value: 'Live'}
   const year = {field: 'year', op: 'atLeast', value: '1999'}

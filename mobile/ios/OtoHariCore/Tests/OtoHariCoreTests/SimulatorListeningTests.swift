@@ -4,7 +4,7 @@ import Foundation
 import CryptoKit
 #endif
 import XCTest
-import OtoHariCore
+@testable import OtoHariCore
 import OtoHariHome
 @testable import OtoHariPlayback
 
@@ -15,11 +15,14 @@ final class SimulatorListeningTests: XCTestCase {
         let events: [String]
         let streams: [String]
         let refused: Int
+        let tailWaiting: Bool
+        let cityWrites: Int
     }
 
     @MainActor private func checkQueueSearch(_ player: LibraryPlayer, label: QueueName, song: Track,
                                              session: DroppedNeedle.LibrarySession) async throws {
-        let next = QueueContinuation(cursor: "finder-page", favorites: false, recent: false, source: nil)
+        let next = QueueContinuation(cursor: "finder-page", favorites: false, recent: false, source: nil,
+                                     extent: QueueExtent(consumed: 2, total: 3))
         let state = QueueSnapshot(tracks: [song, song], index: 1, offsetMs: 2400, repeatMode: 0, next: next)
         let before = try await evidence()
         let previous = try XCTUnwrap(player.manualQueueID)
@@ -27,6 +30,9 @@ final class SimulatorListeningTests: XCTestCase {
         let original = player.occurrence
         XCTAssertFalse(player.enqueueQuick(origin: previous, song: song, placement: .next))
         XCTAssertEqual(player.queue.count, 2)
+        XCTAssertTrue(player.upcomingPositions.isEmpty)
+        XCTAssertTrue(player.canPageForward)
+        XCTAssertEqual(player.queueCount.position(index: player.index, language: .en), "2 of 3 · 2 loaded")
         let early = try await searchQueue(player.queue, query: "#3")
         XCTAssertTrue(early.isEmpty)
         player.loadMoreSongs(origin: player.queueID)
@@ -34,6 +40,8 @@ final class SimulatorListeningTests: XCTestCase {
             try await Task.sleep(nanoseconds: 50_000_000)
         }
         XCTAssertEqual(player.queueRefill, .retry)
+        XCTAssertEqual(player.queueCount.label, "3")
+        XCTAssertFalse(player.playing)
         player.retryRefill()
         for _ in 0..<100 where player.queue.count != 3 {
             try await Task.sleep(nanoseconds: 50_000_000)
@@ -43,9 +51,11 @@ final class SimulatorListeningTests: XCTestCase {
         XCTAssertEqual(player.queue.last?.id, "1")
         XCTAssertEqual(player.occurrence, original)
         XCTAssertFalse(player.hasMoreSongs)
+        XCTAssertEqual(player.queueCount.position(index: player.index, language: .en), "2 of 3")
         let queue = try XCTUnwrap(player.manualQueueID)
         XCTAssertTrue(player.enqueueQuick(origin: queue, song: song, placement: .upNext))
         XCTAssertEqual(player.queue.map(\.id), [song.id, song.id, song.id, "1"])
+        XCTAssertEqual(player.queueCount.label, "4")
         XCTAssertEqual(player.occurrence, original)
         XCTAssertFalse(player.playing)
         XCTAssertEqual(player.index, 1)
@@ -121,6 +131,53 @@ final class SimulatorListeningTests: XCTestCase {
     }
     #endif
 
+    @MainActor private func checkAccountTheme(_ session: DroppedNeedle.LibrarySession) async throws {
+        let key = "fixture.theme." + UUID().uuidString
+        defer {
+            for suffix in [".theme", ".accountTheme", ".followTheme"] {
+                UserDefaults.standard.removeObject(forKey: key + suffix)
+            }
+        }
+        let prefs = PlaybackPreferences()
+        prefs.connect(key)
+        prefs.setTheme(.preset(.ocean))
+        prefs.followTheme(true)
+        let selected = try await session.followedTheme(dark: true)
+        XCTAssertEqual(selected, .preset(.midnight))
+        prefs.applyAccountTheme(selected)
+        let restored = PlaybackPreferences()
+        restored.connect(key)
+        XCTAssertTrue(restored.followsTheme)
+        XCTAssertEqual(restored.theme, .preset(.midnight))
+        restored.applyAccountTheme(nil)
+        XCTAssertEqual(restored.theme, .preset(.ocean))
+        restored.selectTheme(.preset(.light))
+        restored.applyAccountTheme(selected)
+        XCTAssertFalse(restored.followsTheme)
+        XCTAssertEqual(restored.theme, .preset(.light))
+    }
+
+    private func checkConcertCityRetry(_ session: DroppedNeedle.LibrarySession) async throws {
+        let initial = try await session.concertCities()
+        var draft = try XCTUnwrap(initial)
+        XCTAssertEqual(draft.items.count, 49)
+        let results = try await session.searchCities(" Osaka ")
+        let match = try XCTUnwrap(results.first)
+        XCTAssertEqual(match.label, "Osaka, Japan")
+        draft.add(match.city)
+        draft.resize(match.city, km: 80)
+        XCTAssertTrue(draft.full)
+        do {
+            try await session.saveConcertCities(draft)
+            XCTFail("Missing save confirmation")
+        } catch DNError.invalidResponse {}
+        try await session.saveConcertCities(draft)
+        let saved = try await session.concertCities()
+        XCTAssertEqual(saved?.items, draft.items)
+        let writes = try await evidence()
+        XCTAssertEqual(writes.cityWrites, 1)
+    }
+
     @MainActor func testPairedDailyMixPlaybackAndRecovery() async throws {
         #if os(tvOS)
         let clientID = "otohari-tv"
@@ -144,6 +201,7 @@ final class SimulatorListeningTests: XCTestCase {
         let unknown = try await session.reviewDevice(root + "/connect/device#code=XYZ-987")
         XCTAssertNil(unknown)
         #endif
+        try await checkAccountTheme(session)
         let preferences = try await session.listeningPreferences()
         XCTAssertNil(preferences?.source)
         XCTAssertEqual(preferences?.flags[.lastFM], false)
@@ -341,6 +399,7 @@ final class SimulatorListeningTests: XCTestCase {
         XCTAssertEqual(songSample.title, "A & B")
         let clips = try await session.previews(songSample)
         XCTAssertTrue(clips.isEmpty)
+        try await checkConcertCityRetry(session)
         let afterChart = try await evidence()
         XCTAssertEqual(afterChart.events, afterPreview.events)
         XCTAssertEqual(afterChart.streams, afterPreview.streams)
@@ -365,6 +424,10 @@ final class SimulatorListeningTests: XCTestCase {
         XCTAssertEqual(hits.first?.sample?.title, "Preview only")
         XCTAssertNil(hits.first?.selection)
         XCTAssertEqual(hits.last?.selection?.tracks.map(\.id), ["1"])
+        let chartSong = try XCTUnwrap(hits.last?.selection?.tracks.first)
+        XCTAssertEqual(chartSong.artworkKey, "group:33333333-3333-4333-8333-333333333333")
+        XCTAssertEqual(chartSong.trackNumber, 1)
+        XCTAssertEqual(chartSong.discNumber, 1)
         XCTAssertEqual(restored.current?.id, "2")
         XCTAssertEqual(restored.queue.map(\.id), ["1", "2"])
         XCTAssertEqual(restored.position, Double(saved.offsetMs) / 1000, accuracy: 0.3)
@@ -469,6 +532,202 @@ final class SimulatorListeningTests: XCTestCase {
 
         try await checkPlayerDiscovery(restored, tracks: tracks, names: names, session: session, mixSample: firstSample)
         try await checkPausedAutoplayRetry(restored, song: tracks[1], names: names, session: session)
+        try await checkUnbufferedSeek(restored, song: tracks[1], session: session)
+        try await checkSmartTransition(restored, session: session)
+        try await checkGenreStation(restored, session: session)
+    }
+
+    @MainActor private func checkGenreStation(_ player: LibraryPlayer,
+                                              session: DroppedNeedle.LibrarySession) async throws {
+        let guide = try XCTUnwrap(genreGuide("Jazz"))
+        let radio = try XCTUnwrap(guide.playbackStation)
+        let previous = player.queueID
+        let tracks = try await session.open(radio).items
+        XCTAssertEqual(tracks.map(\.id), ["2", "1"])
+        XCTAssertEqual(player.queueID, previous)
+        XCTAssertFalse(player.playing)
+        player.startStation(Station(radio: radio), tracks: tracks, session: session)
+        defer {
+            player.finishStation()
+            player.pause()
+        }
+        try await waitForPlayback(player, id: "2", past: 0.25)
+        // The fixture returns the same songs again. Stop refilling and
+        // keep the original order instead of duplicating either song.
+        for _ in 0..<100 where player.stationStatus?.phase == .loading {
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertEqual(player.stationStatus?.phase, .exhausted)
+        XCTAssertEqual(player.queue.map(\.id), ["2", "1"])
+    }
+
+    @MainActor private func checkSmartTransition(_ player: LibraryPlayer,
+                                                session: DroppedNeedle.LibrarySession) async throws {
+        let maximum = player.preferences.smartFade
+        let meter = player.observeVisuals()
+        defer {
+            player.pause()
+            player.stopVisuals(meter)
+            player.setSmartFade(maximum)
+        }
+        // Simulate playlist entries without durations. The first file is
+        // 20 s with 3 s of trailing zeros. The other has a distinct RMS level.
+        let tail = Track(id: "fade-tail", title: "Tail", artistName: "", albumId: "", albumTitle: "")
+        let head = Track(id: "fade-head", title: "Head", artistName: "", albumId: "", albumTitle: "")
+        player.setSmartFade(2000)
+        player.play([tail, head], at: 0, session: session, start: 9)
+        try await waitForPlayback(player, id: tail.id, past: 9.25)
+        var prepared = false
+        var mixed = false
+        var matched = 0
+        for _ in 0..<320 {
+            if player.failed { break }
+            if player.smartFadeStatus == .fadePrepared { prepared = true }
+            if player.fixtureMixing && player.current?.id == head.id {
+                mixed = true
+                let level = player.visualSample(bands: false)?.first ?? 0
+                matched = (0.003...0.008).contains(level) ? matched + 1 : 0
+                if matched >= 3 { break }
+            } else if player.current?.id == head.id { break }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertTrue(prepared, "Signal path never reported a prepared handoff. " + player.fixtureTransport)
+        XCTAssertTrue(mixed, "Fell back to end-of-file advance. " + player.fixtureTransport)
+        XCTAssertEqual(matched, 3, "Incoming PCM missing during overlap. " + player.fixtureTransport)
+        try await waitForPlayback(player, id: head.id, past: 2.25)
+        XCTAssertFalse(player.fixtureMixing)
+        XCTAssertEqual(player.index, 1)
+
+        // Both tails fill the six-second scan, one with digital silence
+        // and one with low-level residual PCM plus a ReplayGain tag.
+        let silent = Track(id: "fade-long", title: "Silent ending", artistName: "", albumId: "", albumTitle: "")
+        var residual = Track(id: "fade-residual", title: "Tagged ending", artistName: "", albumId: "", albumTitle: "")
+        residual.loudness = Loudness(trackGain: -6)
+        // Stronger test tones on both sides force a short splice, with a
+        // single residual peak before the three-second silent remainder.
+        let decay = Track(id: "fade-decay", title: "Soft ending", artistName: "", albumId: "", albumTitle: "")
+        let floor = Track(id: "fade-floor", title: "Quiet ending", artistName: "", albumId: "", albumTitle: "")
+        let ringing = Track(id: "fade-ring", title: "Short residual", artistName: "", albumId: "", albumTitle: "")
+        let clean = Track(id: "fade-ring-head", title: "Clean intro", artistName: "", albumId: "", albumTitle: "")
+        // An incoming seek must use the buffered range at 2 s, not the
+        // original range at zero. Normal queue advance would play both gaps.
+        let short = Track(id: "fade-short", title: "Short tail", artistName: "", albumId: "", albumTitle: "")
+        let intro = Track(id: "fade-intro", title: "Silent intro", artistName: "", albumId: "", albumTitle: "")
+        let retry = Track(id: "fade-retry", title: "Busy source", artistName: "", albumId: "", albumTitle: "")
+        // Seek both before the ordinary pre-roll deadline and into the
+        // measured silent ending. Neither should require a second scan.
+        let cases: [(Track, Track, Double, Double?)] = [
+            (silent, head, 20, 21.5), (silent, head, 20, 27),
+            // A seek into the six-second tail forces late preparation.
+            // The standby must also skip two seconds of silent intro.
+            (silent, intro, 20, 27),
+            // 880 ms before the original cue. The whole quiet tail has
+            // residual audio, so a late cut cannot rescue a missed handoff.
+            (floor, clean, 20, 28.1),
+            (ringing, clean, 20, 28.5), (decay, clean, 20, 28.5),
+            (residual, head, 20, nil), (short, intro, 13, nil), (short, intro, 13, 14.5),
+            (silent, retry, 12, nil)
+        ]
+        for (blank, incoming, offset, seek) in cases {
+            let before = player.fixtureHandoffs
+            player.play([blank, incoming], at: 0, session: session, start: offset)
+            try await waitForPlayback(player, id: blank.id, past: offset + 0.25)
+            if incoming.id == retry.id {
+                // Wait until the queued decoder failed and the player scheduled
+                // its one additional attempt. A request-level retry cannot pass.
+                for _ in 0..<180 {
+                    if player.fixtureWaitingForNextRetry || player.failed || player.current?.id != blank.id { break }
+                    try await Task.sleep(nanoseconds: 50_000_000)
+                }
+                XCTAssertTrue(player.fixtureWaitingForNextRetry, player.fixtureTransport)
+                XCTAssertEqual(player.current?.id, blank.id)
+                XCTAssertFalse(player.failed)
+                var request = URLRequest(url: try XCTUnwrap(URL(string: root + "/fixture/fade-retry")))
+                request.httpMethod = "POST"
+                request.httpBody = Data("release".utf8)
+                let (_, response) = try await URLSession.shared.data(for: request)
+                XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+            }
+            if let seek {
+                for _ in 0..<60 {
+                    if player.smartFadeStatus == .fadePrepared || player.failed { break }
+                    try await Task.sleep(nanoseconds: 50_000_000)
+                }
+                XCTAssertEqual(player.smartFadeStatus, .fadePrepared, player.fixtureTransport)
+                player.seek(to: seek)
+            }
+            let scans = player.fixtureScans
+            var lastTailTime = player.position
+            var lastTailState = player.fixtureTransport
+            for _ in 0..<360 {
+                if player.failed || player.current?.id != blank.id { break }
+                lastTailTime = max(lastTailTime, player.position)
+                lastTailState = player.fixtureTransport
+                try await Task.sleep(nanoseconds: 50_000_000)
+            }
+            XCTAssertEqual(player.current?.id, incoming.id, player.fixtureTransport)
+            // A normal queue advance can also change the title and start
+            // audio. Require the mixing controller to make exactly one swap.
+            XCTAssertEqual(player.fixtureHandoffs, before + 1, lastTailState)
+            if seek != nil { XCTAssertEqual(player.fixtureScans, scans, "Re-read both edges after a seek") }
+            let expected: ClosedRange<Double>
+            // The soft tone must play until 29 s. Allow one position tick of tolerance.
+            if incoming.id == intro.id {
+                let incomingTime = try XCTUnwrap(player.fixtureSettledPosition, player.fixtureTransport)
+                XCTAssertTrue((1.99...2.5).contains(incomingTime), "Incorrect intro cue. " + player.fixtureTransport)
+            }
+            if blank.id == short.id { expected = 18.25...19.4 }
+            else if blank.id == floor.id { expected = 28.65...29.15 }
+            else if blank.id == decay.id { expected = 28.75...30.9 }
+            else if let seek, seek >= 26 { expected = seek...30.9 }
+            else { expected = 25...27 }
+            XCTAssertTrue(expected.contains(lastTailTime), "Skipped music or waited for EOF: " + String(lastTailTime))
+            try await waitForPlayback(player, id: incoming.id, past: incoming.id == intro.id ? 2.5 : 0.5)
+            XCTAssertGreaterThan(player.visualSample(bands: false)?.first ?? 0, 0.003, player.fixtureTransport)
+        }
+    }
+
+    @MainActor private func checkUnbufferedSeek(_ player: LibraryPlayer, song: Track,
+                                                session: DroppedNeedle.LibrarySession) async throws {
+        func gate(_ command: String) async throws {
+            var request = URLRequest(url: try XCTUnwrap(URL(string: root + "/fixture/audio-tail")))
+            request.httpMethod = "POST"
+            request.httpBody = Data(command.utf8)
+            let (_, response) = try await URLSession.shared.data(for: request)
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        }
+
+        let meter = player.observeVisuals()
+        defer { player.stopVisuals(meter) }
+        try await gate("hold")
+        do {
+            player.setSpeed(1)
+            player.play([song], at: 0, session: session)
+            try await waitForPlayback(player, id: song.id, past: 0.5)
+            XCTAssertTrue(player.canSeek)
+            XCTAssertLessThan(player.bufferedProgress, 26.0 / 32.0)
+            player.seek(to: 26, for: player.occurrence)
+            try await Task.sleep(nanoseconds: 1_200_000_000)
+            let blocked = try await evidence()
+            XCTAssertTrue(blocked.tailWaiting)
+            XCTAssertTrue(player.buffering, player.fixtureTransport)
+            XCTAssertEqual(player.position, 26, accuracy: 0.15)
+        } catch {
+            try? await gate("release")
+            throw error
+        }
+        try await gate("release")
+        try await waitForPlayback(player, id: song.id, past: 26.5)
+        var matched = 0
+        for _ in 0..<30 {
+            let level = player.visualSample(bands: false)?.first ?? 0
+            matched = (0.003...0.008).contains(level) ? matched + 1 : 0
+            if matched >= 3 { break }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertEqual(matched, 3, player.fixtureTransport)
+        XCTAssertFalse(player.buffering)
+        player.pause()
     }
 
     @MainActor private func checkPausedAutoplayRetry(_ player: LibraryPlayer, song: Track, names: SavedQueues,
@@ -549,6 +808,12 @@ final class SimulatorListeningTests: XCTestCase {
         XCTAssertNil(restored.stationStatus?.station.patternFor("1"))
         restored.finishStation()
         XCTAssertNil(restored.stationStatus)
+        let queue = restored.queueID
+        let home = try await session.homePicks([.stations])
+        let station = try XCTUnwrap(home.stations.first)
+        let stationPage = try await session.guidePage(station)
+        XCTAssertEqual(stationPage.items.map(\.title), ["Dusk", "Dawn", "Dawn", "Miles", "Cool jazz"])
+        XCTAssertEqual(restored.queueID, queue)
         XCTAssertTrue(restored.playing)
         XCTAssertEqual(restored.queue.map(\.id), ["2", "1"])
         restored.pause()

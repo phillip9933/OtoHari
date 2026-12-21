@@ -39,6 +39,7 @@ struct ListenOptions: View {
 }
 
 struct ListenShelf: View {
+    @Environment(\.appLanguage) private var language
     let session: DroppedNeedle.LibrarySession
     let model: HomeModel
     let data: LibraryContents
@@ -53,7 +54,7 @@ struct ListenShelf: View {
         let style = display ?? LibraryLayout().display(.played, tv: television)
         if expanded || style.preview {
             if data.listens.isEmpty {
-                Text(data.note.isEmpty ? "No listening history yet." : data.note).foregroundStyle(.secondary)
+                Text(language[data.note ?? .historyEmpty]).foregroundStyle(.secondary)
             } else if expanded {
                 ForEach(data.listens.indices, id: \.self) { i in
                     let event = data.listens[i]

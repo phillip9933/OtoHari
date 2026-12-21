@@ -8,6 +8,7 @@ import OtoHariPlayback
 struct PhoneTrackActions: View {
     enum Action {
         case close, playlist, player, editLayout, suggestions
+        case visual(Visualizer)
         case browse(Pin), follow(TrackLink)
     }
 
@@ -19,6 +20,7 @@ struct PhoneTrackActions: View {
     let track: Track
     let expired: () -> Void
     let changed: () -> Void
+    let hasArtwork: Bool
     let select: (Action) -> Void
     @State private var expanded = false
     @State private var report = false
@@ -51,7 +53,10 @@ struct PhoneTrackActions: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityValue(expanded ? "Expanded" : "Collapsed")
-                        if expanded { secondary }
+                        if expanded {
+                            CopyActions(session: session, track: track, expired: expired, changed: changed).id(track.id)
+                            secondary
+                        }
                     }
                     .background {
                         GeometryReader { proxy in
@@ -100,7 +105,7 @@ struct PhoneTrackActions: View {
 
     @ViewBuilder private var primary: some View {
         if model.canPin {
-            row(model.layout.contains(track.pin) ? "Unpin from Home" : "Pin to Home", icon: "pin") {
+            row(language[model.layout.contains(track.pin) ? .unpinHome : .pinHome], icon: "pin") {
                 model.toggle(track.pin)
             }
         }
@@ -141,7 +146,7 @@ struct PhoneTrackActions: View {
                     row(language[.queueSuggestions], icon: "list_music") { select(.suggestions) }
                 }
                 PlaybackSpeed(player: player)
-                VisualChoices(open: { select(.player) })
+                VisualChoices(open: { select(.player) }, fullVisual: hasArtwork ? nil : { select(.visual($0)) })
                 ScreenSetting()
                 if player.preferences.hasListener {
                     row("Edit player layout", icon: "pencil") { select(.editLayout) }

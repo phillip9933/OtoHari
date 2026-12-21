@@ -35,8 +35,7 @@ struct EmbeddedQueue: View {
                             Text(language[.playQueue]).lineLimit(1).minimumScaleFactor(0.7)
                             Spacer(minLength: 2)
                             if !live && area.size.width >= (television ? 440 : 220) {
-                                Text("\(player.windowStart + player.index + 1) / \(player.windowStart + player.queue.count)" +
-                                     (player.hasMoreSongs ? "+" : "")).font(.caption.monospacedDigit())
+                                Text("\(player.windowStart + player.index + 1) / \(player.queueCount.label)").font(.caption.monospacedDigit())
                             }
                         }
                     }.frame(maxWidth: .infinity, minHeight: television ? 50 : 44).contentShape(Rectangle())
@@ -85,6 +84,7 @@ struct EmbeddedQueue: View {
 
     private func row(_ song: Track, at index: Int, start: Int, active: Bool, generation: UUID, showCovers: Bool) -> some View {
         let destination = QueueHit(index, song, windowStart: start)
+        let spoken = QueueAccessibility(song, index: index, start: start, language: language, marker: active ? .nowPlaying : nil)
         return Button {
             guard player.listeningAlong == nil, generation == player.queueID,
                   destination.matches(player.queue, windowStart: player.windowStart) else { return }
@@ -107,6 +107,8 @@ struct EmbeddedQueue: View {
         #if os(iOS)
         .buttonStyle(.plain)
         #endif
+        .accessibilityLabel(Text(spoken.label))
+        .accessibilityValue(Text(spoken.value))
         .accessibilityAddTraits(active ? .isSelected : [])
         .overlay(alignment: .leading) {
             if active { Capsule().fill(.tint).frame(width: 3).allowsHitTesting(false) }
@@ -118,11 +120,16 @@ struct QueueRefill: View {
     @Environment(\.appLanguage) private var language
     let player: LibraryPlayer
     let status: LibraryPlayer.Refill
+    var beforeRetry: () -> Void = {}
 
     var body: some View {
         switch status {
         case .loading: Text(language[.loadingSongs]).font(.caption).foregroundStyle(.secondary)
-        case .retry: Button(language[.retryLoadingSongs], action: player.retryRefill).font(.caption)
+        case .retry:
+            Button(language[.retryLoadingSongs]) {
+                beforeRetry()
+                player.retryRefill()
+            }.font(.caption)
         }
     }
 }
@@ -192,28 +199,31 @@ struct QueueView: View {
 
     var body: some View {
         queueHeader
-        .alert("Keep downloaded tracks?", isPresented: $confirming, presenting: offline) { review in
-            Button("Keep downloads") {
+        .alert(language[.queueKeepLocal], isPresented: $confirming, presenting: offline) { review in
+            Button(language[.queueKeepConfirm]) {
                 if player.keepDownloads(review) { restored += 1 } else { changed = true }
                 offline = nil
             }
-            Button("Cancel", role: .cancel) { offline = nil }
+            Button(language[.cancel], role: .cancel) { offline = nil }
         } message: { review in
             let result = review.result
             let time = String(format: "%lld:%02lld", result.offsetMs / 60000, result.offsetMs / 1000 % 60)
-            Text("Keep \(result.tracks.count) of \(review.total) tracks and pause on \(result.tracks[result.index].title) · \(time). You can restore the full queue from Options. This replaces the previous undo.")
+            let count = language[.queueKeepCount].replacingOccurrences(of: "{n}", with: String(result.tracks.count))
+                .replacingOccurrences(of: "{total}", with: String(review.total))
+            let pause = language[.queuePauseOn].replacingOccurrences(of: "{song}", with: result.tracks[result.index].title)
+            Text(count + "\n" + pause + " · " + time + "\n\n" + language[.queueUndoHint])
         }
-        .alert("Queue or downloads changed", isPresented: $changed) {
-            Button("Close", role: .cancel) {}
-        } message: { Text("Open Options again to review the latest tracks.") }
+        .alert(language[.queueChanged], isPresented: $changed) {
+            Button(language[.close], role: .cancel) {}
+        } message: { Text(language[.queueCheckAgain]) }
         #if os(tvOS)
         if !prefs.offlineOnly {
             HStack {
                 JamButton(session: session, player: player, expired: expired)
                 if player.listeningAlong != nil {
-                    Button(player.listeningAlong?.jam?.host == true ? "Stop hosting" : "Stop listening") { player.stopListeningAlong() }
+                    Button(player.listeningAlong?.jam?.host == true ? language[.queueStopHosting] : language[.queueStopListening]) { player.stopListeningAlong() }
                 } else {
-                    AccountQueueButton(session: session, player: player, expired: expired, loaded: {}, label: "Shared play queue")
+                    AccountQueueButton(session: session, player: player, expired: expired, loaded: {}, label: language[.queueServices])
                 }
             }
         }
@@ -225,18 +235,18 @@ struct QueueView: View {
                     Button { showingJam = true } label: {
                         HStack(spacing: 6) {
                             AppGlyph(name: "users_round").frame(width: 18, height: 18)
-                            Text("Jams")
+                            Text(language[.savedJams])
                         }
                     }.listeningSecondary()
                 }
-                Button(jam.host ? "Stop hosting" : "Stop listening") { player.stopListeningAlong() }.listeningSecondary()
+                Button(jam.host ? language[.queueStopHosting] : language[.queueStopListening]) { player.stopListeningAlong() }.listeningSecondary()
             }
             PhoneJamTransport(player: player, host: jam.host)
             Text(jam.localStatus(paused: player.jamPaused)).font(.subheadline).foregroundStyle(colors.muted)
             #else
             if jam.host { JamHostKeys(player: player) } else {
-                Button(player.jamPaused ? "Rejoin live" : "Pause here") { player.pauseJam(!player.jamPaused) }
-                Text(player.jamPaused ? "Paused here" : (jam.playing ? "Listening along" : "Host paused"))
+                Button(player.jamPaused ? language[.queueRejoin] : language[.queuePauseHere]) { player.pauseJam(!player.jamPaused) }
+                Text(player.jamPaused ? language[.queuePausedHere] : (jam.playing ? language[.queueListening] : language[.queueHostPaused]))
                     .foregroundStyle(.secondary)
             }
             #endif
@@ -248,7 +258,7 @@ struct QueueView: View {
                            song.id != current.id, song.track != nil {
                             Button { player.playJamSong(jam.id, from: current.id, song: song.id) } label: { label }
                                 #if os(iOS)
-                                .buttonStyle(.plain).accessibilityHint("Play now for everyone")
+                                .buttonStyle(.plain).accessibilityHint(language[.queuePlayEveryone])
                                 #endif
                         } else {
                             label
@@ -307,7 +317,7 @@ struct QueueView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     if player.listeningAlong == nil && !player.queue.isEmpty {
                         if canSave { option(language[.savedQueues], icon: "list_video", action: .saved) }
-                        option("Select tracks", icon: "list_checks", action: .select)
+                        option(language[.queueSelectTracks], icon: "list_checks", action: .select)
                         let order = player.upcomingOrder
                         if order.canToggle(player.index) {
                             option(language[order.shuffled ? .restoreOrder : .shuffleUpcoming], icon: "shuffle", action: .shuffle)
@@ -319,12 +329,12 @@ struct QueueView: View {
                             if player.hasMoreSongs && player.queueRefill == nil {
                                 option(language[.loadMoreSongs], icon: "list_end", action: .loadMore)
                             }
-                            option(player.partialQueue ? "Add loaded songs to playlist" : "Add to playlist",
+                            option(player.partialQueue ? language[.queueLoadedPlaylist] : language[.queueToPlaylist],
                                    icon: "list_music", action: .playlist)
                         }
-                        if offline != nil { option("Keep downloaded tracks", icon: "download", action: .downloaded) }
+                        if offline != nil { option(language[.queueKeepLocal], icon: "download", action: .downloaded) }
                         if let title = player.previousTitle {
-                            option("Restore previous queue · " + title, icon: "clock_arrow_left", action: .restore)
+                            option(language[.restoreQueue] + " · " + title, icon: "clock_arrow_left", action: .restore)
                         }
                         if !prefs.offlineOnly { Divider().padding(.vertical, 6) }
                     }
@@ -334,7 +344,7 @@ struct QueueView: View {
                             .buttonStyle(QueueOptionStyle(icon: "users_round"))
                         if player.listeningAlong == nil {
                             AccountQueueButton(session: session, player: player, expired: expired,
-                                               loaded: { options = false }, label: "Shared play queue")
+                                               loaded: { options = false }, label: language[.queueServices])
                                 .buttonStyle(QueueOptionStyle(icon: "list_video"))
                         }
                     }
@@ -372,7 +382,7 @@ struct QueueView: View {
                     PhoneAlbumButton(label: language[.savedQueues], icon: "list_video", action: showSaved)
                 }
                 if canEdit && !queueSelection.isSelecting {
-                    PhoneAlbumButton(label: editingRows ? "Finish editing queue" : "Edit queue",
+                    PhoneAlbumButton(label: editingRows ? language[.queueEditDone] : language[.queueEdit],
                                      icon: editingRows ? "check" : "pencil", active: editingRows) {
                         editingRows.toggle()
                         invalidateMoves()
@@ -395,16 +405,16 @@ struct QueueView: View {
                                     player.loadMoreSongs(origin: origin)
                                 }
                             }
-                            Button(player.partialQueue ? "Add loaded songs to playlist" : "Add to playlist") { savePlaylist(player.queue) }
+                            Button(player.partialQueue ? language[.queueLoadedPlaylist] : language[.queueToPlaylist]) { savePlaylist(player.queue) }
                         }
-                        if offline != nil { Button("Keep downloaded tracks") { confirming = true } }
+                        if offline != nil { Button(language[.queueKeepLocal]) { confirming = true } }
                         if let title = player.previousTitle {
-                            Button("Restore previous queue · " + title) {
+                            Button(language[.restoreQueue] + " · " + title) {
                                 player.restorePrevious()
                                 restored += 1
                             }
                         }
-                        Button("Close", role: .cancel) {}
+                        Button(language[.close], role: .cancel) {}
                     }
             }
             if canSave && player.listeningAlong == nil { Button(language[.savedQueues], action: showSaved).font(.caption) }
@@ -454,10 +464,10 @@ struct QueueView: View {
         if let status = player.queueRefill { QueueRefill(player: player, status: status) }
         if player.stationStatus != nil, player.queue.count > QueueSnapshot.stationLimit {
             Text(player.queue.count - player.index > QueueSnapshot.stationLimit
-                 ? "Stations with over 5,000 tracks left won’t resume automatically."
-                 : "Earlier station history will be trimmed on restart.").font(.caption).foregroundStyle(.secondary)
+                 ? language[.queueLongStation]
+                 : language[.queueStationHistory]).font(.caption).foregroundStyle(.secondary)
         } else if player.queue.count > QueueSnapshot.restoreLimit {
-            Text("Queues over 10,000 tracks won’t resume automatically.").font(.caption).foregroundStyle(.secondary)
+            Text(language[.queueLong]).font(.caption).foregroundStyle(.secondary)
         }
         if player.stationStatus != nil { StationControls(player: player) } else {
             #if os(iOS)
@@ -491,10 +501,7 @@ struct QueueView: View {
         } else {
             ScrollViewReader { proxy in
                 VStack {
-                    let position = language[player.hasMoreSongs ? .queuePositionLoaded : .queuePosition]
-                        .replacingOccurrences(of: "{n}", with: String(player.windowStart + player.index + 1))
-                        .replacingOccurrences(of: "{total}", with: String(player.windowStart + player.queue.count)) +
-                        (player.windowStart > 0 ? " · " + language[.queueFrom] + String(player.windowStart + 1) : "")
+                    let position = player.queueCount.position(index: player.index, language: language)
                     #if os(iOS)
                     if player.partialQueue {
                         Text(position).font(.caption).foregroundStyle(colors.muted)
@@ -522,6 +529,14 @@ struct QueueView: View {
                                     }.id(index)
                                 }
                             }
+                            #if os(iOS)
+                            if !queueSelection.isSelecting && !editingRows && !prefs.offlineOnly &&
+                                player.hasMoreSongs && player.queueRefill == nil {
+                                Button(language[.loadMoreSongs]) { [origin = player.queueID] in
+                                    player.loadMoreSongs(origin: origin)
+                                }.listeningSecondary().controlSize(.large).padding(.vertical, 12)
+                            }
+                            #endif
                         }.padding(television ? 28 : 0)
                     }
                     #if os(iOS)
@@ -531,9 +546,9 @@ struct QueueView: View {
                     .onChange(of: player.occurrence) { _ in invalidateMoves() }
                     .onChange(of: player.upcomingOrder) { _ in invalidateMoves() }
                     .onChange(of: player.queueRevision) { _ in invalidateMoves() }
-                    .fullScreenCover(isPresented: Binding(get: { exact != nil }, set: { if !$0 { exact = nil } })) {
+                    .sheet(isPresented: Binding(get: { exact != nil }, set: { if !$0 { exact = nil } })) {
                         if let edit = exact {
-                            MoveDialog(title: edit.song.title, scope: "Loaded queue", range: edit.moves, entry: edit.entry,
+                            MoveDialog(title: edit.song.title, scope: language[.queueLoadedTitle], range: edit.moves, entry: edit.entry,
                                        cancel: { exact = nil }) { to in
                                 exact = nil
                                 if move(edit, to) { jumpTo(to, proxy) }
@@ -627,8 +642,10 @@ struct QueueView: View {
 
     @ViewBuilder private func row(_ songs: [Track], index: Int, revision: UUID) -> some View {
         let track = songs[index]
-        #if os(iOS)
         let active = player.index == index
+        let spoken = QueueAccessibility(track, index: index, start: player.windowStart, language: language,
+                                        marker: active ? .nowPlaying : nil)
+        #if os(iOS)
         HStack(spacing: 0) {
             Button { if player.queueRevision == revision { player.jump(to: index) } } label: {
                 HStack(spacing: 6) {
@@ -644,22 +661,27 @@ struct QueueView: View {
                 }.padding(.vertical, 8).frame(minHeight: 60).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(Text(spoken.label))
+            .accessibilityValue(Text(spoken.value))
             .accessibilityAddTraits(active ? .isSelected : [])
             .accessibilityIdentifier("queue-play-\(index)")
-            .accessibilityAction(named: Text(language[.more])) { more(track) }
+            .accessibilityAction(named: Text(language[.more])) {
+                if player.queueRevision == revision { more(track) }
+            }
             .selectSong(songs, at: index)
             if !queueSelection.isSelecting && editingRows, let target = player.editTarget(index, wholeQueue: wholeQueue) {
                 Button(role: .destructive) {
-                    player.editQueue(target, to: nil)
+                    if isValidEdit(target, revision: revision) { _ = player.editQueue(target, to: nil) }
                 } label: {
                     Image(systemName: "minus").foregroundStyle(.red).frame(width: 44, height: 44).contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityLabel(Text("Remove from queue · " + track.title))
+                }.buttonStyle(.plain).accessibilityLabel(Text(language[.queueRemove] + " · " + track.title))
+                    .accessibilityValue(Text(spoken.value))
             }
             if !queueSelection.isSelecting {
                 if let target = player.editTarget(index, wholeQueue: wholeQueue) {
                     QueueRowActionMenu(
                         revision: revision,
-                        accessibilityLabel: "More actions for " + track.title,
+                        accessibilityLabel: language[.queueMoreFor].replacingOccurrences(of: "{song}", with: track.title),
                         playNext: target.playNext,
                         afterPicks: target.afterPicks,
                         up: target.up,
@@ -670,14 +692,14 @@ struct QueueView: View {
                         tint: colors.text,
                         onMove: { to, priority in applyQueueEdit(target, to: to, priority: priority, revision: revision) },
                         onReposition: { if isValidEdit(target, revision: revision) { exact = target } },
-                        onDetails: { more(target.song) },
+                        onDetails: { if player.queueRevision == revision { more(target.song) } },
                         onRemove: { if isValidEdit(target, revision: revision) { _ = player.editQueue(target, to: nil) } }
-                    ).equatable()
+                    ).equatable().accessibilityValue(Text(spoken.value))
                 } else {
-                    PhoneAlbumButton(label: "More actions for " + track.title, icon: "ellipsis_vertical", raised: false) {
+                    PhoneAlbumButton(label: language[.queueMoreFor].replacingOccurrences(of: "{song}", with: track.title), icon: "ellipsis_vertical", raised: false) {
                         guard player.queueRevision == revision else { return }
                         more(track)
-                    }
+                    }.accessibilityValue(Text(spoken.value))
                 }
             }
         }
@@ -696,7 +718,11 @@ struct QueueView: View {
                         Text(track.artistName).font(.caption).lineLimit(1)
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }
-            }.focused($focused, equals: index)
+            }.accessibilityLabel(Text(spoken.label))
+                .accessibilityValue(Text(spoken.value))
+                .accessibilityAddTraits(active ? .isSelected : [])
+                .accessibilityIdentifier("queue-play-\(index)")
+                .focused($focused, equals: index)
                 .task(id: pendingFocus?.position == index) {
                     // Wait until SwiftUI has created the destination in the lazy queue.
                     guard let target = pendingFocus, target.position == index else { return }
@@ -706,9 +732,14 @@ struct QueueView: View {
                     pendingFocus = nil
                 }
             if wholeQueue || index > player.index {
-                Button("Edit") { if player.queueRevision == revision { editing = player.editTarget(index, wholeQueue: wholeQueue) } }
+                Button(language[.editCommand]) {
+                    if player.queueRevision == revision { editing = player.editTarget(index, wholeQueue: wholeQueue) }
+                }.accessibilityValue(Text(spoken.actionValue))
+            } else {
+                Button(language[.morePick]) {
+                    if player.queueRevision == revision { more(track) }
+                }.accessibilityValue(Text(spoken.actionValue))
             }
-            else { Button("More") { more(track) } }
         }
         #endif
     }
@@ -739,6 +770,7 @@ extension LibraryPlayer {
 
 @MainActor
 struct QueueEditMenu: ViewModifier {
+    @Environment(\.appLanguage) private var language
     @ObservedObject var player: LibraryPlayer
     @Binding var editing: UpcomingEdit?
     let more: ((Track) -> Void)?
@@ -760,36 +792,37 @@ struct QueueEditMenu: ViewModifier {
             .onChange(of: player.occurrence) { _ in editing = nil; reposition = nil }
             .onChange(of: player.upcomingOrder) { _ in editing = nil; reposition = nil }
             .onChange(of: player.windowStart) { _ in editing = nil; reposition = nil }
+            .onChange(of: player.queueRevision) { _ in editing = nil; reposition = nil }
             .fullScreenCover(isPresented: Binding(
                 get: { reposition != nil }, set: { if !$0 { reposition = nil } }
             )) {
                 if let edit = reposition {
-                    MoveDialog(title: edit.song.title, scope: "Loaded queue", range: edit.moves, entry: edit.entry,
+                    MoveDialog(title: edit.song.title, scope: language[.queueLoadedTitle], range: edit.moves, entry: edit.entry,
                                cancel: { reposition = nil }) { destination in
                         reposition = nil
                         move(edit, destination)
                     }
                 }
             }
-            .confirmationDialog(editing?.song.title ?? "Edit queue", isPresented: Binding(
+            .confirmationDialog(editing?.song.title ?? language[.queueEdit], isPresented: Binding(
                 get: { editing != nil }, set: { if !$0 { editing = nil } }
             ), titleVisibility: .visible, presenting: editing) { edit in
                 if current(edit) {
-                    if let target = edit.playNext { Button("Play next") { move(edit, target, priority: true) } }
-                    if let target = edit.afterPicks { Button("Add to Up Next") { move(edit, target, priority: true) } }
-                    if let target = edit.up { Button("Move up") { move(edit, target) } }
-                    if let target = edit.down { Button("Move down") { move(edit, target) } }
+                    if let target = edit.playNext { Button(language[.albumNext]) { move(edit, target, priority: true) } }
+                    if let target = edit.afterPicks { Button(language[.addToUpNext]) { move(edit, target, priority: true) } }
+                    if let target = edit.up { Button(language[.moveUp]) { move(edit, target) } }
+                    if let target = edit.down { Button(language[.moveDown]) { move(edit, target) } }
                     if edit.moves.first < edit.moves.last {
-                        Button("Move to position…") { reposition = edit }
+                        Button(language[.queueMoveTo]) { if current(edit) { reposition = edit } }
                     }
-                    if let more { Button("Song details") { more(edit.song) } }
-                    Button("Remove from queue", role: .destructive) {
+                    if let more { Button(language[.queueDetails]) { if current(edit) { more(edit.song) } } }
+                    Button(language[.queueRemove], role: .destructive) {
                         if current(edit), player.editQueue(edit, to: nil), !player.queue.isEmpty {
                             moved(min(edit.position, player.queue.count - 1))
                         }
                     }
                 }
-                Button("Cancel", role: .cancel) {}
+                Button(language[.cancel], role: .cancel) {}
             }
     }
 }
@@ -797,6 +830,7 @@ struct QueueEditMenu: ViewModifier {
 #if os(iOS)
 /// Equatable per-row queue menu so 0.5s playback ticks do not redraw and flash an open UIKit menu.
 struct QueueRowActionMenu: View, Equatable {
+    @Environment(\.appLanguage) private var language
     let revision: UUID
     let accessibilityLabel: String
     let playNext: Int?
@@ -827,13 +861,13 @@ struct QueueRowActionMenu: View, Equatable {
 
     var body: some View {
         Menu {
-            if let to = playNext { Button("Play next") { onMove(to, true) } }
-            if let to = afterPicks { Button("Add to Up Next") { onMove(to, true) } }
-            if let to = up { Button("Move up") { onMove(to, false) } }
-            if let to = down { Button("Move down") { onMove(to, false) } }
-            if canReposition { Button("Move to position…", action: onReposition) }
-            if showDetails { Button("Song details", action: onDetails) }
-            Button("Remove from queue", role: .destructive, action: onRemove)
+            if let to = playNext { Button(language[.albumNext]) { onMove(to, true) } }
+            if let to = afterPicks { Button(language[.addToUpNext]) { onMove(to, true) } }
+            if let to = up { Button(language[.moveUp]) { onMove(to, false) } }
+            if let to = down { Button(language[.moveDown]) { onMove(to, false) } }
+            if canReposition { Button(language[.queueMoveTo], action: onReposition) }
+            if showDetails { Button(language[.queueDetails], action: onDetails) }
+            Button(language[.queueRemove], role: .destructive, action: onRemove)
         } label: {
             if useAppGlyph {
                 AppGlyph(name: "ellipsis_vertical")

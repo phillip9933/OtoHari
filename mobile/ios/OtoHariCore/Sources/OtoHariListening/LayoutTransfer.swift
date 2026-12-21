@@ -192,12 +192,12 @@ struct LayoutTransfer: View {
         }
         if !error.isEmpty { Text(error).font(television ? .body : .caption).foregroundStyle(.orange) }
         if let parsed {
-            Text(parsed.tiles.map { $0.field.title }.joined(separator: " · "))
+            Text(parsed.tiles.map { $0.editorTitle }.joined(separator: " · "))
                 .font(television ? .body : .subheadline)
             if parsed.item(.timeline)?.timeline.style == .waveform {
                 Text("Song waveform can use extra data for streamed tracks.").font(television ? .body : .caption).foregroundStyle(.secondary)
             }
-            if let text = parsed.item(.text) { Text(text.template).font(television ? .body : .caption).foregroundStyle(.secondary) }
+            ForEach(parsed.tiles.filter { $0.field == .text }) { text in Text(text.template).font(television ? .body : .caption).foregroundStyle(.secondary) }
             #if os(iOS)
             Button("Load into draft") { load(parsed) }.listeningPrimary()
             #else

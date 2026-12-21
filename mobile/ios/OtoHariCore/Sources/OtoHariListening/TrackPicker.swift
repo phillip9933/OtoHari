@@ -11,17 +11,32 @@ struct TrackPicker: View {
     var cancel: (() -> Void)? = nil
     let close: () -> Void
     @Environment(\.listeningColors) private var colors
+    #if os(tvOS)
     @State private var actions = false
+    #endif
 
     var body: some View {
         VStack(spacing: television ? 20 : 12) {
             #if os(iOS)
             HStack(spacing: 10) {
-                PhoneAlbumButton(label: actions || cancel != nil ? "Back" : "Cancel", icon: "arrow_left", raised: false, action: back)
-                Text(actions ? "Actions" : "Select songs").font(.title3.weight(.semibold)).foregroundStyle(colors.text).lineLimit(1)
+                PhoneAlbumButton(label: cancel == nil ? "Cancel" : "Back", icon: "arrow_left", raised: false, action: cancel ?? close)
+                Text("Select tracks").font(.title3.weight(.semibold)).foregroundStyle(colors.text).lineLimit(1)
                 Spacer()
-                Text("\(draft.count) of \(draft.rows.count) loaded")
-                    .font(.caption.weight(.medium)).foregroundStyle(colors.accent)
+            }
+            selection
+            PhoneSelectionBar(count: draft.count, busy: false, notice: "", cancel: nil,
+                all: { draft.all() }, clear: { draft.clear() },
+                play: { submit { player.play($0, at: 0, session: session) } },
+                shuffle: { submit { player.playShuffled($0, session: session) } },
+                next: { submit { player.enqueue($0, placement: .next, session: session) } },
+                upNext: { submit { player.enqueue($0, placement: .upNext, session: session) } },
+                queue: { submit { player.enqueue($0, placement: .end, session: session) } }) {
+                if !session.offlineOnly {
+                    Button { add(draft.selected()) } label: { Label("Add to playlist", systemImage: "music.note.list") }
+                }
+                if let store = player.downloads {
+                    DownloadControl(store: store, tracks: draft.selected())
+                }
             }
             #else
             HStack {
@@ -29,16 +44,12 @@ struct TrackPicker: View {
                 Spacer()
                 Text("\(draft.count) of \(draft.rows.count) loaded").foregroundStyle(.tint)
             }
-            #endif
             if actions {
                 options(draft.selected())
             } else {
-                CheckRows(entries: draft.rows, count: draft.count, contains: { draft.contains($0) },
-                          toggle: { draft.toggle($0) }, title: { $0.title },
-                          subtitle: { [$0.artistName, $0.albumTitle].filter { !$0.isEmpty }.joined(separator: " · ") },
-                          all: { draft.all() }, clear: { draft.clear() },
-                          action: "Actions", next: { actions = true })
+                selection
             }
+            #endif
         }
         #if os(tvOS)
         .font(.caption)
@@ -46,40 +57,42 @@ struct TrackPicker: View {
         #endif
     }
 
+    private var selection: some View {
+        CheckRows(entries: draft.rows, count: draft.count, contains: { draft.contains($0) },
+                  toggle: { draft.toggle($0) }, title: { $0.title },
+                  subtitle: { [$0.artistName, $0.albumTitle].filter { !$0.isEmpty }.joined(separator: " · ") },
+                  all: { draft.all() }, clear: { draft.clear() },
+                  action: "Actions", next: {
+                      #if os(tvOS)
+                      actions = true
+                      #endif
+                  }, inlineBar: true)
+    }
+
+    #if os(iOS)
+    private func submit(_ action: ([Track]) -> Void) {
+        let tracks = draft.selected()
+        guard !tracks.isEmpty else { return }
+        action(tracks)
+        close()
+    }
+    #else
     private func back() {
         if actions { actions = false } else { (cancel ?? close)() }
     }
 
     private func options(_ tracks: [Track]) -> some View {
         ScrollView {
-            VStack(spacing: television ? 28 : 10) {
-                #if os(iOS)
-                Button("Play") { player.play(tracks, at: 0, session: session); close() }
-                    .listeningPrimary()
-                Button("Shuffle") { player.playShuffled(tracks, session: session); close() }
-                    .listeningSecondary()
-                Button("Play next") { player.enqueue(tracks, placement: .next, session: session); close() }
-                    .listeningSecondary()
-                Button("Add to Up Next") { player.enqueue(tracks, placement: .upNext, session: session); close() }
-                    .listeningSecondary()
-                Button("Add to queue") { player.enqueue(tracks, placement: .end, session: session); close() }
-                    .listeningSecondary()
-                if !session.offlineOnly {
-                    Button("Add to playlist") { add(tracks) }.listeningSecondary()
-                }
-                if let store = player.downloads {
-                    DownloadControl(store: store, tracks: tracks).listeningSecondary()
-                }
-                #else
+            VStack(spacing: 28) {
                 Button("Play") { player.play(tracks, at: 0, session: session); close() }
                 Button("Shuffle") { player.playShuffled(tracks, session: session); close() }
                 TelevisionQueueActions(player: player, tracks: tracks, close: close)
                 if !session.offlineOnly { Button("Add to playlist") { add(tracks) } }
                 if let store = player.downloads { DownloadControl(store: store, tracks: tracks) }
-                #endif
-            }.padding(television ? 30 : 4)
+            }.padding(30)
         }
     }
+    #endif
 }
 
 private struct CheckRows<Item>: View {
@@ -91,6 +104,7 @@ private struct CheckRows<Item>: View {
     let all, clear: () -> Void
     let action: String
     let next: () -> Void
+    var inlineBar = false
     @Environment(\.listeningColors) private var colors
     @FocusState private var focus: Int?
 
@@ -103,23 +117,25 @@ private struct CheckRows<Item>: View {
         #else
         VStack(spacing: 10) {
             rows
-            Divider().overlay(colors.line)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    Button("Select all", action: all).listeningSecondary()
-                    Button("Clear", action: clear).listeningSecondary()
-                    Spacer(minLength: 4)
-                    Button(action, action: next).listeningPrimary().disabled(count == 0)
-                }
-                VStack(spacing: 8) {
+            if !inlineBar {
+                Divider().overlay(colors.line)
+                ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) {
                         Button("Select all", action: all).listeningSecondary()
                         Button("Clear", action: clear).listeningSecondary()
+                        Spacer(minLength: 4)
+                        Button(action, action: next).listeningPrimary().disabled(count == 0)
                     }
-                    Button(action, action: next).listeningPrimary().disabled(count == 0)
+                    VStack(spacing: 8) {
+                        HStack(spacing: 8) {
+                            Button("Select all", action: all).listeningSecondary()
+                            Button("Clear", action: clear).listeningSecondary()
+                        }
+                        Button(action, action: next).listeningPrimary().disabled(count == 0)
+                    }
                 }
+                .padding(.top, 2)
             }
-            .padding(.top, 2)
         }
         #endif
     }
@@ -207,7 +223,7 @@ struct CollectionPicker: View {
     @State private var message: String?
 
     var body: some View {
-        if let tracks = Binding($review) {
+        if let tracks = $review.whilePresented() {
             TrackPicker(session: session, player: player, draft: tracks, add: add, cancel: { review = nil }, close: close)
         } else {
             VStack(alignment: .leading, spacing: television ? 20 : 12) {

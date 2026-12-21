@@ -16,6 +16,8 @@ public struct DiscoverGuide: Sendable {
     var localOnly = false
     var deckID: String? = nil
     public internal(set) var genre: Pin? = nil
+    // Keep a genre in the browse list, even when it can also seed a station.
+    public var playbackStation: Pin? { station ?? genre?.libraryRadio }
     public var canRefreshDeck: Bool { block == .deck && deckID?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false }
 }
 
@@ -133,6 +135,48 @@ func discoverGuides(_ document: Row, includeLocal: Bool = false) -> [DiscoverGui
 }
 
 extension DroppedNeedle.LibrarySession {
+    // As in 1.8, keep similar listeners first and reserve the first three picks for the headline.
+    func withLounge(_ document: Row, _ guides: [DiscoverGuide]) async throws -> [DiscoverGuide] {
+        let sections = document.rows("sections")
+        let matches = sections.filter { $0.field("key") == DiscoverBlock.topPicks.rawValue }
+        guard matches.count == 1, DiscoverProgress.flag(document) != true else { return guides }
+        let content = matches[0].row("content"), picks = content.row("picks").rows("items")
+        guard content.field("shape") == "picks", picks.count > 3 else { return guides }
+        let key = DiscoverBlock.lounge.rawValue
+        let index = guides.firstIndex { $0.block == .lounge }
+        var merged = [ExploreItem](), groups = Set<String>(), ids = Set<String>()
+        func add(_ item: ExploreItem) {
+            guard let album = item.album, album.group != nil || album.albumID != nil else { return }
+            if let group = album.group, groups.contains(group) { return }
+            if let id = album.albumID, ids.contains(id) { return }
+            if let group = album.group { groups.insert(group) }
+            if let id = album.albumID { ids.insert(id) }
+            merged.append(item)
+        }
+        if let index {
+            let prior = guides[index]
+            guard prior.station == nil, prior.notice.isEmpty, prior.items.allSatisfy({ $0.album != nil }) else { return guides }
+            prior.items.prefix(15).forEach(add)
+        } else {
+            // A failed/unsupported section is not an invitation to replace it.
+            guard !sections.contains(where: { $0.field("key") == key }),
+                  !document.rows("section_states").contains(where: { $0.field("key") == key && $0.field("state") != "ready" })
+            else { return guides }
+        }
+        for pick in picks.dropFirst(3) {
+            if merged.count == 15 { break }
+            if let item = pick.suggestedAlbum() { add(item) }
+        }
+        guard !merged.isEmpty else { return guides }
+        var rows = guides
+        if let index { rows[index].items = merged }
+        else {
+            guard try await boardDefaults()?.loungeEligible == true else { return guides }
+            rows.append(DiscoverGuide(title: HomeShelf.lounge.title, items: merged, block: .lounge))
+        }
+        return rows
+    }
+
     // Older DN has a separate album deck. Keep other sections usable if this read fails.
     func boardGuides(_ document: Row, includeDeck: Bool) async throws -> [DiscoverGuide] {
         let rows = discoverGuides(document)
@@ -170,14 +214,34 @@ extension DroppedNeedle.LibrarySession {
     }
 }
 
+/// Retain only the preceding page's identities so Back restores the right prefix.
+public struct GuideCursor: Hashable, Sendable {
+    public let value: String
+    fileprivate let previous: Set<String>
+
+    public init(_ value: String) { self.init(value, previous: []) }
+
+    fileprivate init(_ value: String, previous: Set<String>) {
+        self.value = value
+        self.previous = previous
+    }
+}
+
 public struct ReleaseList: Sendable {
     public let items: [ExploreItem]
-    public let cursor: String?
+    public let nextPage: GuideCursor?
+    public var cursor: String? { nextPage?.value }
     public let total: Int
 }
 
 public extension DroppedNeedle.LibrarySession {
     func artistReleases(after: String? = nil) async throws -> ReleaseList {
+        guard after != "" else { throw DNError.invalidResponse }
+        return try await artistReleases(pages: after.map { [GuideCursor($0)] } ?? [])
+    }
+
+    func artistReleases(pages: [GuideCursor]) async throws -> ReleaseList {
+        let after = pages.last.flatMap { $0.value.isEmpty ? nil : $0.value }
         var query = [URLQueryItem(name: "limit", value: "50")]
         if let after {
             guard (1...8192).contains(after.utf8.count) else { throw DNError.invalidResponse }
@@ -188,16 +252,25 @@ public extension DroppedNeedle.LibrarySession {
               let total = page["total"] as? Int, total >= rows.count else { throw DNError.invalidResponse }
         let next = page["next_cursor"] as? String
         if let next {
-            guard (1...8192).contains(next.utf8.count), next != after, !rows.isEmpty else { throw DNError.invalidResponse }
+            guard (1...8192).contains(next.utf8.count), !pages.contains(where: { $0.value == next }), !rows.isEmpty else { throw DNError.invalidResponse }
         } else if let raw = page["next_cursor"], !(raw is NSNull) { throw DNError.invalidResponse }
-        return ReleaseList(items: rows.compactMap { $0.suggestedAlbum() }, cursor: next, total: total)
+        let earlier = pages.reduce(into: Set<String>()) { $0.formUnion($1.previous) }
+        var current = Set<String>()
+        let items = rows.compactMap { $0.suggestedAlbum() }.filter { item in
+            guard let key = item.album?.group.map({ "group:" + $0 })
+                ?? item.album?.albumID.map({ "album:" + $0 }) else { return true }
+            return !earlier.contains(key) && current.insert(key).inserted
+        }
+        return ReleaseList(items: items, nextPage: next.map { GuideCursor($0, previous: current) }, total: total)
     }
 }
 
 /// Resolve only on demand and bound the number of reads for unusually large guides.
 public struct GuideBatch: Sendable {
     private let items: [ExploreItem]
-    public let title: String
+    private let range: String
+    public var title: String { label(.en) }
+    public func label(_ language: AppLanguage) -> String { language[.guideFind] + range }
     public var count: Int { items.count }
 
     public static func choices(_ rows: [ExploreItem]) -> [GuideBatch] {
@@ -205,8 +278,11 @@ public struct GuideBatch: Sendable {
         guard songs.count > 1 else { return [] }
         return stride(from: 0, to: songs.count, by: 25).map { start in
             let end = min(start + 25, songs.count)
-            let range = songs.count > 25 ? " · \(start + 1)–\(end)" : ""
-            return GuideBatch(items: Array(songs[start..<end]), title: "Find library songs" + range)
+            let range: String
+            if songs.count <= 25 { range = "" }
+            else if end == start + 1 { range = " · \(end)" }
+            else { range = " · \(start + 1)–\(end)" }
+            return GuideBatch(items: Array(songs[start..<end]), range: range)
         }
     }
 

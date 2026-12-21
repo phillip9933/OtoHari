@@ -238,6 +238,10 @@ struct AlbumVersions: View {
             HStack {
                 Button("Back") { back(scroll) }
                 Text(pin?.title ?? item?.title ?? "").foregroundStyle(.tint).lineLimit(2)
+                if let item {
+                    Spacer()
+                    CatalogPinAction(pin: item.homePin)
+                }
             }
             #endif
             if !receipt.isEmpty {
@@ -301,6 +305,7 @@ struct AlbumVersions: View {
                         HStack {
                             PhoneAlbumButton(label: "Back", icon: "arrow_left", action: close)
                             Spacer()
+                            CatalogPinAction(pin: item.homePin)
                             Menu {
                                 if canRequest {
                                     Button(selected != nil ? "Request this edition" : "Request album") { confirm = true }

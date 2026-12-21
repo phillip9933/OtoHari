@@ -50,7 +50,7 @@ public struct Station: Equatable, Sendable {
 
     public func next(_ session: DroppedNeedle.LibrarySession, queue: [Track]) async throws -> [Track] {
         if let pattern, let seed {
-            let anchor = pattern == .trail ? queue.last ?? seed : seed
+            let anchor = pattern.followsLastTrack ? queue.last ?? seed : seed
             return try await neighbours(pattern, seed: anchor, queue: queue) { id in
                 try await session.similar(id, limit: 50, allowMissing: id != anchor.id)
             }

@@ -3,6 +3,34 @@ import Foundation
 @testable import OtoHariCore
 
 final class AccountRulesTests: ClientFixture {
+    func testDN35NestedRulesValidateAndRoundTripWithPlaylistOrder() throws {
+        let window = AccountRule(.added, "not_in_last", "30")
+        let match = RuleGroup(rules: [window, AccountRule(.albumArtist, "is_not", "band")], any: true)
+        let duration = AccountRule(.duration, "between", "0", "86400")
+        var spec = AccountRules(rules: [duration, RuleField.lossless.rule("no")], groups: [match])
+        XCTAssertTrue(spec.usesClock)
+        XCTAssertThrowsError(try spec.browseQuery(.albums))
+        XCTAssertFalse(AccountRule(.duration, "at_least", "0").valid)
+        XCTAssertFalse(AccountRule(.duration, "at_most", "86401").valid)
+        XCTAssertFalse(AccountRule(.added, "never").valid)
+        XCTAssertFalse(AccountRules(rules: [.init(.lossless, "no")], groups: [.init(rules: [], any: true)]).valid)
+        for order in PlaylistOrder.allCases {
+            spec.playlistOrder = order
+            let row: Row = ["sort": spec.sortKey, "order": spec.order, "rule_group": try spec.group()]
+            XCTAssertEqual(try AccountRules(row: row), spec)
+            XCTAssertEqual(try JSONDecoder().decode(AccountRules.self, from: JSONEncoder().encode(spec)), spec)
+        }
+        spec.rules = Array(repeating: duration, count: 14)
+        XCTAssertTrue(spec.valid)
+        spec.rules.append(duration)
+        XCTAssertFalse(spec.valid)
+        spec.rules = []
+        XCTAssertTrue(spec.valid)
+        XCTAssertNil(spec.removingGroup(at: 0))
+        let old = Data(#"{"rules":[{"field":"favorite","op":"yes","value":"","end":""}],"any":false,"sort":"title","descending":false}"#.utf8)
+        XCTAssertEqual(try JSONDecoder().decode(AccountRules.self, from: old), AccountRules(rules: [RuleField.favorite.rule()]))
+    }
+
     func testOnlyRelativeLastPlayedRulesPinThePageClock() {
         let absolute = [RuleField.plays.rule(), RuleField.last.rule("never")]
         XCTAssertFalse(AccountRules(rules: absolute).usesClock)
@@ -222,8 +250,11 @@ final class AccountRulesTests: ClientFixture {
         XCTAssertEqual(source.accountPlaylist, expected)
         XCTAssertEqual(BrowseSource(.favorites, account: expected).accountPlaylist, expected)
         XCTAssertNil(BrowseSource(.favorites, query: "rock", account: group).accountPlaylist)
-        XCTAssertNil(BrowseSource(.favorites, account: AccountRules(rules: [never, RuleField.rating.rule()], any: true)).accountPlaylist)
-        XCTAssertNil(BrowseSource(.favorites, account: AccountRules(rules: Array(repeating: never, count: 8))).accountPlaylist)
+        let alternatives = [never, RuleField.rating.rule()]
+        let wrapped = BrowseSource(.favorites, account: AccountRules(rules: alternatives, any: true)).accountPlaylist
+        XCTAssertEqual(wrapped?.rules, [RuleField.favorite.rule()])
+        XCTAssertEqual(wrapped?.groups, [RuleGroup(rules: alternatives, any: true)])
+        XCTAssertNil(BrowseSource(.favorites, account: AccountRules(rules: Array(repeating: never, count: 16))).accountPlaylist)
     }
 
     func testDNRulesSurviveBrowseQueueRestoreAndShuffle() async throws {
@@ -333,6 +364,41 @@ final class AccountRulesTests: ClientFixture {
         for i in 6...8 { XCTAssertEqual(query(i, "expected_revision"), "4294967297") }
     }
 
+    func testDirectSmartEditResolvesOnlyTheRequestedSourceAndPreservesRules() async throws {
+        let local = DeviceList(title: "On device", rules: SmartRules(extras: [.query: "Band"]))
+        let layout = HomeLayout(smart: [local])
+        let rows = #"[{"id":"\#(local.pin.key)","name":"Legacy","min_rating":4},\#(grouped),{"id":"future","name":"Read only","min_rating":3,"other_rule":true}]"#
+        let api = try await fixture(providers, challenge, token, rows, rows, rows, rows).link(name: "Phone") { _ in }
+        func target(_ pin: Pin, writable: Bool = true, online: Bool = true) async throws -> SmartEditTarget {
+            try await api.smartEditTarget(pin, layout: layout, canSaveSmart: writable, online: online)
+        }
+        let legacy = Pin(.smart, local.pin.key, "Old title")
+        let saved = try await target(local.pin, online: false)
+        let blocked = try await target(local.pin, writable: false)
+        let offline = try await target(legacy, online: false)
+        let unrelated = try await target(Pin(.playlist, local.pin.key, "Regular"))
+        XCTAssertEqual(saved, .device(local))
+        XCTAssertEqual(blocked, .readOnly)
+        XCTAssertEqual(offline, .offline)
+        XCTAssertEqual(unrelated, .missing)
+        XCTAssertEqual(calls.count, 3)
+        guard case .account(let old) = try await target(legacy),
+              case .account(let modern) = try await target(Pin(.smart, "s", "Old title")) else {
+            return XCTFail("Expected both DN editors")
+        }
+        XCTAssertEqual(old.title, "Legacy")
+        XCTAssertEqual(old.minimum, 4)
+        XCTAssertNil(old.definition)
+        XCTAssertEqual(modern.revision, 4294967297)
+        XCTAssertEqual(modern.artistNames["a"], "Band")
+        XCTAssertEqual(modern.definition?.limit, 9)
+        let future = try await target(Pin(.smart, "future", "Read only"))
+        let missing = try await target(Pin(.smart, "missing", "Legacy"))
+        XCTAssertEqual(future, .readOnly)
+        XCTAssertEqual(missing, .missing)
+        XCTAssertTrue(calls.dropFirst(3).allSatisfy { $0.httpMethod == "GET" && $0.url?.path.hasSuffix("/smart-playlists") == true })
+    }
+
     func testFutureRulesAreReadOnly() async throws {
         for (find, replacement) in [("never","future"),("4294967297","0"),("false","1"),("1990","2010"),("90}","90,\"extra\":1}")] {
             calls = []
@@ -358,6 +424,33 @@ final class AccountRulesTests: ClientFixture {
         XCTAssertTrue(modern)
         let legacy = try await session.accountLists()
         XCTAssertFalse(try XCTUnwrap(legacy?.first).usesRuleGroup)
+    }
+
+    func testDN35DeviceCopiesKeepEncodingGroupsAndOuterFavorites() throws {
+        var options = SmartRules(any: true, extras: [.year: "1998"])
+        options.filter.encoding = .lossy
+        var source = SmartRules(groups: [options], limit: 20)
+        source.filter.encoding = .lossless
+        source.filter.sort = .added
+        source.filter.descending = true
+        XCTAssertNil(source.accountRules)
+        let copy = try XCTUnwrap(source.accountRules(extended: true))
+        XCTAssertEqual(copy.rules, [RuleField.lossless.rule()])
+        XCTAssertEqual(copy.groups, [RuleGroup(rules: [RuleField.lossless.rule("no"), AccountRule(.year, "is", "1998")], any: true)])
+        XCTAssertEqual(copy.sort, .added)
+        XCTAssertTrue(copy.descending)
+        XCTAssertEqual(copy.limit, 20)
+        let scoped = options.within(favorites: true, query: "")
+        let favorites = try XCTUnwrap(scoped.accountRules(extended: true))
+        XCTAssertFalse(favorites.any)
+        XCTAssertEqual(favorites.rules, [RuleField.favorite.rule()])
+        XCTAssertEqual(favorites.groups, copy.groups)
+        XCTAssertNil(options.within(favorites: true, query: "rock").accountRules(extended: true))
+        XCTAssertNil(SmartRules(groups: [SmartRules(extras: [.query: "rock"])]).accountRules(extended: true))
+        XCTAssertNil(SmartRules(groups: [SmartRules(groups: [options])]).accountRules(extended: true))
+        let sixteen = SmartRules(groups: Array(repeating: options, count: 8))
+        XCTAssertEqual(sixteen.accountRules(extended: true)?.allRules.count, 16)
+        XCTAssertNil(sixteen.within(favorites: true, query: "").accountRules(extended: true))
     }
 
     func testOnlyEquivalentFiltersCanBeCopied() async throws {

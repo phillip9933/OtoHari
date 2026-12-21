@@ -41,6 +41,10 @@ final class PausedTimelineTests: XCTestCase {
         let old = try await searchQueue(live.tracks, query: "#1", windowStart: live.windowStart)
         XCTAssertTrue(old.isEmpty)
         let moves = MoveRange(number: 3, first: 2, last: 4).shifted(13000)
+        XCTAssertTrue(moves.startsAfterCurrent)
+        let all = MoveRange(number: 3, first: 1, last: 4).shifted(13000)
+        XCTAssertFalse(all.startsAfterCurrent)
+        XCTAssertEqual(all.index("13001"), 0)
         XCTAssertEqual(moves.index("13002"), 1)
         XCTAssertEqual(moves.displayedPosition(1), 13002)
         XCTAssertEqual(moves.step("13002", by: 2), "13004")
@@ -48,6 +52,11 @@ final class PausedTimelineTests: XCTestCase {
     }
 
     func testScrubUsesLocalRailAndPreservesPreviewTime() throws {
+        for x in [0.0, 6, 83, 160, 237, 314, 320] {
+            let value = try XCTUnwrap(RailScrub(touch: x, railWidth: 320, length: 216))
+            XCTAssertEqual(value.fraction, min(1, max(0, (x - 6) / 308)), accuracy: 0.0001)
+        }
+        XCTAssertNil(RailScrub(touch: 5, railWidth: 12, length: 216))
         let middle = try XCTUnwrap(RailScrub(x: 160, width: 320, length: 216))
         XCTAssertEqual(middle.seconds, 108)
         XCTAssertEqual(middle.fraction, 0.5)

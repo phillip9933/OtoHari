@@ -123,7 +123,8 @@ struct TelevisionShelf: View {
                             VStack(alignment: .leading, spacing: 10) {
                                 artwork(pick).accessibilityHidden(true)
                                 Text(pin.title).font(.headline)
-                                Text(pick.mix?.summary(language) ?? (pick.tracks.isEmpty ? pick.subtitle : (pick.tracks.count == 1 ? "1 track" : "\(pick.tracks.count) tracks")))
+                                let caption = pick.serverPlays == nil ? pin.caption(language) : pick.subtitle
+                                Text(pick.mix?.summary(language) ?? (pick.tracks.isEmpty ? caption : language.trackCount(pick.tracks.count)))
                                     .font(.caption).opacity(0.8)
                             }.frame(width: 260, alignment: .leading).lineLimit(1)
                         }.focused($focused, equals: index)
@@ -159,7 +160,9 @@ struct TelevisionShelf: View {
         let pin = pick.pin
         let id = pin.kind == .album ? pin.key : pin.directTrack?.albumId ?? pick.tracks.first(where: { !$0.albumId.isEmpty })?.albumId
         let parts = pick.art.parts.isEmpty ? model.gallery.art(pin.id).parts : pick.art.parts
-        if pin.isCollection && (!parts.isEmpty || pin.hasCoverEditor || id?.isEmpty != false) {
+        if let tile = pin.catalogTile {
+            AlbumThumbnail(session: session, id: "", side: 260, tile: tile)
+        } else if pin.isCollection && (!parts.isEmpty || pin.hasCoverEditor || id?.isEmpty != false) {
             CollectionCover(session: session, parts: parts, side: 260, pin: pin)
         } else if pin.kind == .artist {
             AlbumThumbnail(session: session, id: pin.key, side: 260, artist: pin)
@@ -171,7 +174,7 @@ struct TelevisionShelf: View {
             ZStack {
                 LinearGradient(colors: [color.opacity(0.76), uiColors.canvas], startPoint: .topLeading, endPoint: .bottomTrailing)
                 Text(String(pin.title.prefix(1)).uppercased()).font(.system(size: 108, weight: .black)).foregroundStyle(uiColors.text)
-                Text(pin.label.uppercased()).font(.caption).foregroundStyle(.tint)
+                Text(pin.label(language).uppercased()).font(.caption).foregroundStyle(.tint)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading).padding(18)
             }.frame(width: 260, height: 260).clipShape(RoundedRectangle(cornerRadius: 12))
         }

@@ -47,11 +47,13 @@ public struct ListeningPreferences: Equatable, Decodable, Sendable {
     public var visibility: PlayVisibility?
     public var flags: [ListeningOption: Bool]
     public let approval: String?
+    public let customScrobbling: Bool?
 
     public init(from decoder: Decoder) throws {
         let row = try decoder.container(keyedBy: Key.self)
         source = try? row.decode(DiscoverySource.self, forKey: Key(sourceKey))
         visibility = try? row.decode(PlayVisibility.self, forKey: Key(visibilityKey))
+        customScrobbling = try? row.decode(Bool.self, forKey: Key("scrobble_to_servers"))
         flags = [:]
         for option in ListeningOption.allCases {
             flags[option] = try? row.decode(Bool.self, forKey: Key(option.rawValue))
@@ -81,7 +83,7 @@ public struct ListeningPreferences: Equatable, Decodable, Sendable {
     fileprivate static func read(_ reply: Reply) throws -> Self? {
         guard reply.status == 200 else { throw DNError.invalidResponse }
         let value = try JSONDecoder().decode(Self.self, from: reply.data)
-        return value.source == nil && value.visibility == nil && value.flags.isEmpty ? nil : value
+        return value.customScrobbling == nil && value.source == nil && value.visibility == nil && value.flags.isEmpty ? nil : value
     }
 }
 
@@ -98,7 +100,9 @@ public extension DroppedNeedle.LibrarySession {
         call.httpMethod = "PUT"
         call.setValue("application/json", forHTTPHeaderField: "Content-Type")
         call.httpBody = try original.patch(draft)
-        guard try await listeningPreferences() == original else { throw AnswerChanged() }
+        guard let current = try await listeningPreferences(), current.source == original.source,
+              current.flags == original.flags, current.visibility == original.visibility,
+              current.approval == original.approval else { throw AnswerChanged() }
         try Task.checkCancellation()
         let reply = try await client.fetch(call, 65536)
         if [409, 412].contains(reply.status) { throw AnswerChanged() }

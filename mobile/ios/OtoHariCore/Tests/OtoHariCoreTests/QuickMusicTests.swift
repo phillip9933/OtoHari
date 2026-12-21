@@ -2,6 +2,19 @@ import XCTest
 @testable import OtoHariCore
 
 final class QuickMusicClientTests: ClientFixture {
+    func testDiscoverUsesTheSameLocalizedShelfNamesAsHome() {
+        var named = DiscoverLayout()
+        named.rename(.topPicks, "Picks for me")
+        for block in DiscoverBlock.allCases {
+            XCTAssertNotEqual(block.label(.en), block.label(.ja), block.rawValue)
+            guard let shelf = block.preview ?? block.recommendation else { continue }
+            for language in AppLanguage.allCases {
+                XCTAssertEqual(shelf.label(language), block.label(language), block.rawValue)
+            }
+        }
+        XCTAssertEqual(named.label(.topPicks, .ja), "Picks for me")
+    }
+
     func testWeeklyReviewIsAnInteractivePanelOnly() async throws {
         let session = try await fixture(providers, challenge, token).link(name: "TV") { _ in }
         let home = HomeLayout()
@@ -470,6 +483,94 @@ final class QuickMusicClientTests: ClientFixture {
         XCTAssertTrue(calls.suffix(2).allSatisfy { $0.url?.path.hasSuffix("/api/v3/library/genres") == true })
     }
 
+    func testHomeLinksSurviveEmptyFailedAndPendingPreviewsWithoutInventingContent() async throws {
+        let sections: [HomeShelf] = [.genres, .top, .played, .byEar]
+        let links = sections.filter { $0 != .top }
+        let api = try await fixture(providers, challenge, token, #"{"sections":[]}"#, #"{"pages":{"home":[]}}"#, "invalid",
+                                    #"{"sections":[],"refreshing":true}"#).link(name: "TV") { _ in }
+        XCTAssertEqual(HomePicks().sections(sections), links)
+        let empty = try await api.homeBoard(sections)
+        XCTAssertEqual(empty.sections(sections), links)
+        XCTAssertTrue(empty.emptyPreview(.genres))
+        XCTAssertTrue(empty.emptyPreview(.played))
+        XCTAssertFalse(empty.emptyPreview(.byEar))
+        let failed = try await api.homeBoard(sections)
+        XCTAssertEqual(failed.sections(sections), links)
+        XCTAssertTrue(failed.unavailable.contains(.genres))
+        XCTAssertFalse(failed.emptyPreview(.genres))
+        let pending = try await api.homeBoard(sections)
+        XCTAssertEqual(pending.sections(sections), links)
+        XCTAssertFalse(pending.emptyPreview(.genres))
+        XCTAssertFalse(pending.emptyPreview(.played))
+        XCTAssertEqual(calls.count, 7)
+    }
+
+    func testHistoryHeadingsKeepRepeatedPlaysAndResolveAlbumsOnlyOnDemand() async throws {
+        let doc = #"{"sections":[{"key":"recently_played","content":{"shape":"shelf","shelf":{"type":"tracks","source":"local","items":[{"kind":"track","title":"Rivers","artist_name":"Unit","album_name":"Signals","local_album_id":"record01"},{"kind":"track","title":"Rivers","artist_name":"Unit","album_name":"Signals","local_album_id":"record01"},{"kind":"track","title":"You and I","album_name":"Night","release_group_mbid":"514914c2-19cb-4909-930b-c271b6d672af"}]}}}]}"#
+        let api = try await fixture(providers, challenge, token, doc, doc, doc).link(name: "TV") { _ in }
+        let shelves: [HomeShelf] = [.listens, .played, .week]
+        let board = try await api.homeBoard(shelves, headings: Set(shelves))
+        XCTAssertEqual(board.visible, shelves)
+        XCTAssertEqual(calls.count, 3)
+        let layout = HomeLayout(shelves: shelves)
+        for shelf in [HomeShelf.listens, .played] {
+            XCTAssertNil(shelf.headingSource(.albums, preview: true))
+            let source = try XCTUnwrap(shelf.headingSource(.albums, preview: false))
+            XCTAssertTrue(source.returnHome && source.usesPlayHistory && !source.isHome)
+            let page = try await source.load(api, layout: layout)
+            let data = try XCTUnwrap(page.recentPlays)
+            if shelf == .listens {
+                XCTAssertEqual(data.listens.map(\.title), ["Rivers", "Rivers", "You and I"])
+                XCTAssertTrue(data.albumNeighbors.isEmpty)
+            } else {
+                XCTAssertEqual(data.listens.map(\.title), ["Signals", "Night"])
+                XCTAssertEqual(data.albumNeighbors.map(\.key), ["record01"])
+            }
+        }
+        let mixed = try await api.homeBoard(shelves, headings: [.listens, .week])
+        XCTAssertNil(mixed.history)
+        XCTAssertEqual(mixed.albumHistory?.count, 2)
+        XCTAssertEqual(mixed.visible, shelves)
+        XCTAssertEqual(calls.count, 6)
+        XCTAssertTrue(calls.suffix(3).allSatisfy { $0.url?.path.hasSuffix("/api/v3/home") == true })
+    }
+
+    func testSongHeadingsOpenTheRightLibraryQueryOnlyOnDemand() async throws {
+        let first = #"{"items":[{"id":"first","title":"One","artist_name":"Band","album_id":"a","album_title":"Record"}],"next":"more"}"#
+        let second = #"{"items":[{"id":"second","title":"Two","artist_name":"Band","album_id":"a","album_title":"Record"}]}"#
+        let session = try await fixture(providers, challenge, token, first, second, first, second, first, second)
+            .link(name: "TV") { _ in }
+        let shelves = [HomeShelf.tracks, .favorites, .rated]
+        let layout = HomeLayout(shelves: shelves)
+        let board = try await session.homeBoard(shelves, headings: Set(shelves))
+        XCTAssertEqual(board.visible, shelves)
+        XCTAssertTrue(board.picks.isEmpty && board.unavailable.isEmpty)
+        XCTAssertEqual(calls.count, 3)
+        var style = ShelfDisplay(suggested: HomeShelf.tracks.rawValue)
+        style.preview = false
+        let roots = QuickMusic.shortcuts(layout, displays: Dictionary(uniqueKeysWithValues: shelves.map { ($0.rawValue, style) }))
+        for (i, shelf) in shelves.enumerated() {
+            XCTAssertNil(shelf.librarySource(preview: true))
+            XCTAssertTrue(try XCTUnwrap(shelf.librarySource()).returnHome)
+            let rows = try await XCTUnwrap(roots[i].folder).load(session, layout: layout)
+            XCTAssertEqual(rows.first?.selection?.song.id, "first")
+            let more = try await XCTUnwrap(rows.last?.folder).load(session, layout: layout)
+            XCTAssertTrue(more.contains { $0.selection?.song.id == "second" })
+            XCTAssertTrue(calls.last?.url?.query?.contains("after=more") == true)
+            for call in calls.suffix(2) {
+                let url = try XCTUnwrap(call.url)
+                XCTAssertTrue(url.path.hasSuffix("/api/v3/library/tracks"))
+                let query = url.query ?? ""
+                XCTAssertEqual(query.contains("favorites=true"), shelf == .favorites)
+                if shelf == .tracks { XCTAssertTrue(query.contains("sort=title")) }
+                if shelf == .rated {
+                    XCTAssertTrue(query.contains("rating=4") && query.contains("rating_mode=at_least"))
+                    XCTAssertTrue(query.contains("sort=date_added") && query.contains("order=desc"))
+                }
+            }
+        }
+    }
+
     func testHeadingOnlyHomeListsUseLibraryPagingWithoutPrefetchingPreviews() async throws {
         let first = #"{"items":[{"id":"album","title":"Record","artist_name":"Band"}],"next":"more"}"#
         let session = try await fixture(providers, challenge, token, first, #"{"items":[]}"#, #"{"items":[]}"#)
@@ -891,14 +992,15 @@ final class QuickMusicClientTests: ClientFixture {
         let artist = other.replacingOccurrences(of: "Studio Lab", with: "Other")
         let album = hit.replacingOccurrences(of: "Night Drive", with: "Remixes")
         let title = other.replacingOccurrences(of: "River 01", with: "River 02")
-        let api = try await fixture(providers, challenge, token, #"{"sections":[]}"#, doc,
+        let api = try await fixture(providers, challenge, token, #"{"sections":[]}"#, #"{"pages":{"home":[]}}"#, doc,
                                     first, #"{"items":[\#(other)]}"#, first, #"{"items":[\#(artist)]}"#,
                                     #"{"items":[\#(album),\#(title)]}"#).link(name: "TV") { _ in }
         let empty = try await api.librarySection(.played)
-        XCTAssertEqual(empty.note, "No recent plays to show.")
+        XCTAssertEqual(empty.note, .historyNoRecent)
+        XCTAssertEqual(empty.note?.text(.ja), "最近再生した曲はありません。")
         let rows = try await XCTUnwrap(QuickMusic.shortcuts(home).first?.folder).load(api, layout: home)
         XCTAssertEqual(rows.map(\.title), ["River 01"])
-        XCTAssertEqual(calls.count, 5)
+        XCTAssertEqual(calls.count, 6)
         let replay = try XCTUnwrap(rows.first?.folder)
         let ambiguous = try await replay.load(api, layout: home)
         XCTAssertTrue(ambiguous.isEmpty)
@@ -906,7 +1008,7 @@ final class QuickMusicClientTests: ClientFixture {
         XCTAssertEqual(found.first?.selection?.song.id, "a")
         let unrelated = try await replay.load(api, layout: home)
         XCTAssertTrue(unrelated.isEmpty)
-        XCTAssertEqual(calls.count, 10)
+        XCTAssertEqual(calls.count, 11)
     }
 
     func testHistoryResolvesOnDemandAndNeverChoosesAnAmbiguousFile() async throws {

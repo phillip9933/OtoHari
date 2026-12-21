@@ -3,6 +3,7 @@ import SwiftUI
 import OtoHariCore
 
 struct TokenSignIn: View {
+    @Environment(\.appLanguage) private var language
     let client: DroppedNeedle
     let name: String
     let linked: (DroppedNeedle.LibrarySession) -> Void
@@ -15,17 +16,17 @@ struct TokenSignIn: View {
         NavigationStack {
             Form {
                 Text(client.serverAddress).foregroundStyle(.tint)
-                Text("Only use a token issued by this server for this phone. Signing out revokes it.")
-                SecureField("Device token", text: $token)
+                Text(language[.tokenHint])
+                SecureField(language[.deviceToken], text: $token)
                     .autocorrectionDisabled().textInputAutocapitalization(.never).disabled(busy)
                 if let problem { Text(problem).foregroundStyle(.red) }
                 Section {
-                    Button(busy ? "Verifying…" : "Sign in") { problem = nil; busy = true }
+                    Button(busy ? language[.verifyingToken] : language[.signIn]) { problem = nil; busy = true }
                         .disabled(busy || token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
-            .navigationTitle("Use a device token")
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .navigationTitle(language[.useDeviceToken])
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(language[.cancel]) { dismiss() } } }
         }
         .task(id: busy) {
             guard busy else { return }

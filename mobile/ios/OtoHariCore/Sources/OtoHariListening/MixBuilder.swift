@@ -4,13 +4,18 @@ import OtoHariCore
 import OtoHariHome
 import OtoHariPlayback
 
+enum MixSource { case library, downloads }
+
 struct MixBuilder: View {
+    @Environment(\.appLanguage) private var language
     @Environment(\.listeningColors) private var uiColors
     let session: DroppedNeedle.LibrarySession
     @ObservedObject var player: LibraryPlayer
     @ObservedObject var model: HomeModel
     let expired: () -> Void
     let open: (Pin) -> Void
+    let source: MixSource
+    private var downloadedOnly: Bool { session.offlineOnly || source == .downloads }
     let close: () -> Void
     @State private var editing: UUID?
     @State private var name = ""
@@ -69,7 +74,7 @@ struct MixBuilder: View {
             else if !model.canSaveMixes { Text("Couldn’t read saved mixes. They’re still on this device.").font(.caption) }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 30) {
-                    Text("Mix Builder").font(.title2.bold()).foregroundStyle(.tint)
+                    Text(language[.savedMixBuilder]).font(.title2.bold()).foregroundStyle(.tint)
                     Text("Pick up to eight artists or albums. DroppedNeedle builds a fresh mix from songs in your library.")
                         .foregroundStyle(.secondary)
                     if editing == nil { saved } else { editor }
@@ -85,10 +90,16 @@ struct MixBuilder: View {
     @State private var attempts = 0
     @State private var searching = false
     private var detail: LibraryMix? { model.layout.mixes.first { $0.id == selected } }
-    private var named: Bool { (1...120).contains(title.utf16.count) }
+    @State private var naming = false
+    @State private var saveName = ""
+    @FocusState private var finding: Bool
+    private var saveTitle: String { saveName.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var canSaveDraft: Bool {
+        (1...120).contains(saveTitle.utf16.count) && model.canSaveMixes && !seeds.isEmpty && pending == nil
+    }
 
     private var lookup: Lookup? {
-        guard detail == nil, !session.offlineOnly, seeds.count < 8 else { return nil }
+        guard detail == nil, !downloadedOnly, seeds.count < 8 else { return nil }
         return Lookup(query: query, mode: mode, cursor: cursor, attempts: attempts)
     }
 
@@ -96,7 +107,7 @@ struct MixBuilder: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 PhoneAlbumButton(label: "Back", icon: "chevron_left", raised: false, action: leave)
-                Text("Mix Builder").font(.headline).accessibilityAddTraits(.isHeader)
+                Text(language[.savedMixBuilder]).font(.headline).accessibilityAddTraits(.isHeader)
                 if pending != nil { ProgressView() }
             }.frame(minHeight: 54)
             if let message { Text(message).foregroundStyle(uiColors.muted) }
@@ -106,11 +117,14 @@ struct MixBuilder: View {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     if let detail { phoneDetail(detail) }
                     else { phoneEditor }
-                    Button("Close") { pending?.cancel(); close() }
-                        .font(.body.weight(.semibold)).foregroundStyle(uiColors.accent).frame(minHeight: 44)
                 }.padding(.vertical, 6)
             }.id([selected, editing]).scrollDismissesKeyboard(.interactively)
         }.buttonStyle(.plain)
+        .modalDialog("Save mix", isPresented: $naming) {
+            TextField("Mix name", text: $saveName)
+            Button("Save", action: saveDraft).disabled(!canSaveDraft)
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("Saved on this device. Use up to 120 characters.") }
         .task(id: lookup) {
             if let lookup { await lookupSeeds(lookup) }
         }
@@ -140,7 +154,8 @@ struct MixBuilder: View {
 
     @ViewBuilder private func phoneDetail(_ mix: LibraryMix) -> some View {
         HStack(spacing: 10) {
-            CollectionCover(session: session, parts: model.gallery.art(mix.pin.id).parts, side: 56)
+            CollectionCover(session: session, parts: model.gallery.art(mix.pin.id).parts, side: 56,
+                            cacheOnly: downloadedOnly ? player.downloads : nil)
             VStack(alignment: .leading) {
                 Text(mix.title).font(.headline)
                 Text(mix.seeds.map(\.title).joined(separator: " · ")).foregroundStyle(uiColors.muted)
@@ -151,8 +166,8 @@ struct MixBuilder: View {
                 HStack { detailPlay(mix) }.fixedSize(horizontal: true, vertical: false)
                 VStack(alignment: .leading) { detailPlay(mix) }
             }
-            mixAction("View songs", icon: "list_music") { open(mix.pin) }
-            if let store = player.downloads {
+            if !downloadedOnly { mixAction("View songs", icon: "list_music") { open(mix.pin) } }
+            if !downloadedOnly, let store = player.downloads {
                 OfflineMixButton(store: store, mix: mix) { player.play($0, at: 0, session: session); close() }
                     .foregroundStyle(uiColors.accent)
             }
@@ -165,9 +180,16 @@ struct MixBuilder: View {
     }
 
     @ViewBuilder private func detailPlay(_ mix: LibraryMix) -> some View {
-        if !session.offlineOnly { mixAction("Play mix", icon: "play", primary: true) { play(mix) } }
+        if downloadedOnly, let store = player.downloads {
+            OfflineMixButton(store: store, mix: mix, primary: true) {
+                player.play($0, at: 0, session: session)
+                close()
+            }
+        } else if !downloadedOnly {
+            mixAction("Play mix", icon: "play", primary: true) { play(mix) }
+        }
         if model.canPin {
-            mixAction(model.layout.contains(mix.pin) ? "Unpin" : "Pin", icon: "pin") { model.toggle(mix.pin) }
+            mixAction(language[model.layout.contains(mix.pin) ? .unpinShort : .pinShort], icon: "pin") { model.toggle(mix.pin) }
         }
     }
 
@@ -190,38 +212,18 @@ struct MixBuilder: View {
 
     @ViewBuilder private var phoneEditor: some View {
         Group {
-            if editing == nil {
-                Text("Choose artists or albums to make a fresh mix of songs from your DN library.")
-                    .foregroundStyle(uiColors.muted).padding(.bottom, 6)
-                if !model.layout.mixes.isEmpty {
-                    Text("Saved mixes").font(.headline)
-                    ForEach(model.layout.mixes) { mix in
-                        Button {
-                            message = nil
-                            selected = mix.id
-                        } label: {
-                            HStack(spacing: 10) {
-                                AppGlyph(name: "list_music").frame(width: 18, height: 18).foregroundStyle(uiColors.accent)
-                                Text(mix.title).multilineTextAlignment(.leading)
-                            }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
-                        }
-                    }
+            if editing != nil { Text("Edit " + name).font(.headline).accessibilityAddTraits(.isHeader) }
+            if seeds.isEmpty && !downloadedOnly {
+                Text("Choose up to eight artists or albums from your library.").foregroundStyle(uiColors.muted)
+                Picker("Build from", selection: $mode) {
+                    ForEach(MixMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.segmented).frame(minHeight: 44).onChange(of: mode) { _ in
+                    query = ""
+                    cursor = nil
+                    results = nil
+                    message = nil
                 }
-            }
-            Text(editing == nil ? "New mix" : "Edit mix").font(.headline).accessibilityAddTraits(.isHeader)
-            phoneField("Mix name", text: $name)
-            if title.utf16.count > 120 { Text("Use up to 120 characters.").font(.caption) }
-            if seeds.isEmpty {
-                PhoneSettingsChoice(label: "Build from", options: MixMode.allCases,
-                    selection: Binding(get: { mode }, set: { next in
-                        guard next != mode else { return }
-                        mode = next
-                        query = ""
-                        cursor = nil
-                        results = nil
-                        message = nil
-                    }), name: { $0.rawValue }).frame(width: 112)
-            } else { Text("\(mode.rawValue) · \(seeds.count)/8").foregroundStyle(uiColors.muted) }
+            } else if !seeds.isEmpty { Text("\(mode.rawValue) · \(seeds.count)/8").foregroundStyle(uiColors.muted) }
             ForEach(seeds) { seed in
                 HStack {
                     Text(label(seed))
@@ -231,12 +233,28 @@ struct MixBuilder: View {
                     }
                 }
             }
-            if session.offlineOnly { Text("Connect to DroppedNeedle to find more music.").foregroundStyle(uiColors.muted) }
+            if !seeds.isEmpty {
+                ViewThatFits(in: .horizontal) {
+                    HStack { draftActions }.fixedSize(horizontal: true, vertical: false)
+                    VStack(alignment: .leading) { draftActions }
+                }
+            }
+            if downloadedOnly { Text("Connect to DroppedNeedle to find more music.").foregroundStyle(uiColors.muted) }
             else if seeds.count < 8 { phoneSearch }
-            ViewThatFits(in: .horizontal) {
-                HStack { draftActions }.fixedSize(horizontal: true, vertical: false)
-                VStack(alignment: .leading) { draftActions }
-            }.padding(.top, 4)
+            if editing == nil, query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !model.layout.mixes.isEmpty {
+                Text(language[.homeMixes]).font(.headline)
+                ForEach(model.layout.mixes) { mix in
+                    Button {
+                        message = nil
+                        selected = mix.id
+                    } label: {
+                        HStack(spacing: 10) {
+                            AppGlyph(name: "list_music").frame(width: 18, height: 18).foregroundStyle(uiColors.accent)
+                            Text(mix.title).multilineTextAlignment(.leading)
+                        }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+                    }
+                }
+            }
         }.disabled(pending != nil)
     }
 
@@ -251,22 +269,39 @@ struct MixBuilder: View {
     }
 
     @ViewBuilder private var draftActions: some View {
-        mixAction("Save mix", primary: true, enabled: named && model.canSaveMixes && !seeds.isEmpty) {
-            let mix = draft()
-            model.saveMix(mix)
-            guard model.canSaveMixes, model.layout.mixes.contains(where: { $0.id == mix.id }) else {
-                message = "Couldn’t save this mix."
-                return
-            }
-            selected = mix.id
-            message = nil
-            resetPhoneEditor()
+        if !downloadedOnly {
+            Button {
+                play(LibraryMix(id: editing ?? UUID(), title: name.isEmpty ? "My mix" : name, mode: mode, seeds: seeds))
+            } label: {
+                HStack(spacing: 6) {
+                    AppGlyph(name: "play").frame(width: 18, height: 18)
+                    Text("Play mix")
+                }
+            }.listeningPrimary()
         }
-        mixAction("Play mix", icon: "play", enabled: !session.offlineOnly && !seeds.isEmpty) { play(draft()) }
+        if model.canSaveMixes {
+            let save = Button("Save mix") {
+                saveName = name
+                naming = true
+            }
+            if downloadedOnly { save.listeningPrimary() }
+            else { save.listeningSecondary() }
+        }
     }
 
-    private func draft() -> LibraryMix {
-        LibraryMix(id: editing ?? UUID(), title: named ? title : "My mix", mode: mode, seeds: seeds)
+    private func saveDraft() {
+        guard canSaveDraft else { return }
+        let mix = LibraryMix(id: editing ?? UUID(), title: saveTitle, mode: mode, seeds: seeds)
+        model.saveMix(mix)
+        guard model.canSaveMixes, model.layout.mixes.contains(where: {
+            $0.id == mix.id && $0.title == mix.title && $0.mode == mix.mode && $0.seeds == mix.seeds
+        }) else {
+            message = "Couldn’t save this mix."
+            return
+        }
+        selected = mix.id
+        message = nil
+        resetPhoneEditor()
     }
 
     private struct Lookup: Equatable {
@@ -282,13 +317,19 @@ struct MixBuilder: View {
             cursor = nil
             results = nil
             message = nil
-        })).submitLabel(.search).onSubmit {
+        })).focused($finding).submitLabel(.search).onSubmit {
             if results == nil && !searching { message = nil; attempts += 1 }
         }
         if let results {
             ForEach(results.seeds) { seed in
                 let added = seeds.contains { $0.id == seed.id }
-                Button { seeds.append(seed) } label: {
+                Button {
+                    finding = false
+                    seeds.append(seed)
+                    query = ""
+                    cursor = nil
+                    self.results = nil
+                } label: {
                     HStack(spacing: 10) {
                         AppGlyph(name: added ? "check" : "plus").frame(width: 18, height: 18).foregroundStyle(uiColors.accent)
                         Text(label(seed)).multilineTextAlignment(.leading).foregroundStyle(added ? uiColors.muted : uiColors.text)
@@ -463,6 +504,7 @@ struct MixBuilder: View {
 }
 
 struct OfflineBatchButton: View {
+    @Environment(\.appLanguage) private var language
     @ObservedObject var store: SavedMusic
     @ObservedObject var model: HomeModel
     let detail: Pin
@@ -480,7 +522,7 @@ struct OfflineBatchButton: View {
                     let available = store.downloaded(ids: ids)
                     if !available.isEmpty { play(available) }
                 } label: {
-                    Label("Play downloaded (\(saved.count))", systemImage: "play.fill")
+                    Label(language[.mixPlayDownloaded].replacingOccurrences(of: "{n}", with: String(saved.count)), systemImage: "play.fill")
                         .frame(minHeight: 32)
                 }.listeningPrimary()
             }
@@ -489,12 +531,21 @@ struct OfflineBatchButton: View {
 }
 
 struct OfflineMixButton: View {
+    @Environment(\.appLanguage) private var language
     @ObservedObject var store: SavedMusic
     let mix: LibraryMix
+    var primary = false
     let play: ([Track]) -> Void
     var body: some View {
         let tracks = store.downloaded(mix)
-        if !tracks.isEmpty { Button("Play downloaded (\(tracks.count))") { play(tracks) } }
+        if !tracks.isEmpty {
+            let label = language[.mixPlayDownloaded].replacingOccurrences(of: "{n}", with: String(tracks.count))
+            if primary {
+                Button { play(tracks) } label: { Label(label, systemImage: "play.fill") }.listeningPrimary()
+            } else { Button(label) { play(tracks) } }
+        } else if primary {
+            Text(language[.savedNoMatches]).foregroundStyle(.secondary)
+        }
     }
 }
 #endif

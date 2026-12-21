@@ -1,6 +1,7 @@
 #if os(iOS) || os(tvOS)
 import SwiftUI
 import OtoHariCore
+import OtoHariPlayback
 #if os(iOS)
 import SafariServices
 
@@ -47,6 +48,7 @@ struct AccountPanel<Content: View>: View {
 
 struct AccountAccess: View {
     let session: DroppedNeedle.LibrarySession
+    let handoff: PlayerHandoff
     let expired: () -> Void
     @Environment(\.dismiss) private var dismiss
     #if os(iOS)
@@ -173,6 +175,7 @@ struct AccountAccess: View {
         if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: television ? 32 : 18) {
+                if !services { PlayerHandoffPanel(link: handoff) }
                 #if os(iOS)
                 if !services, let approval, let manual = DeviceApprovalLink(session: session, page: approval) {
                     AccountPanel {

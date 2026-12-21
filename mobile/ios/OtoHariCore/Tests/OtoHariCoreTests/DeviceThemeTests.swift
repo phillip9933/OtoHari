@@ -2,6 +2,14 @@ import XCTest
 @testable import OtoHariCore
 
 final class DeviceThemeTests: XCTestCase {
+    func testAccountThemeFollowPreservesDeviceChoiceOffline() {
+        let local = DeviceTheme.preset(.ocean)
+        let remote = DeviceTheme.preset(.light)
+        XCTAssertEqual(DeviceTheme.selected(local: local.key, account: remote.key, follow: true), remote)
+        XCTAssertEqual(DeviceTheme.selected(local: local.key, account: nil, follow: true), local)
+        XCTAssertEqual(DeviceTheme.selected(local: local.key, account: remote.key, follow: false), local)
+    }
+
     func testPhoneColorsFollowSystemAndKeepImportedThemesIntact() throws {
         let light = DeviceTheme.preset(.light).phonePalette(dark: true)
         XCTAssertEqual(light, DeviceTheme.preset(.system).phonePalette(dark: false))
@@ -19,6 +27,21 @@ final class DeviceThemeTests: XCTestCase {
         let custom = try XCTUnwrap(ThemeDraft(.preset(.light), dark: false, phone: true).applied())
         XCTAssertEqual(light.canvas, custom.resolve(dark: false).canvas)
         XCTAssertEqual(custom.resolve(dark: false), custom.phonePalette(dark: false))
+    }
+
+    func testAccountColorsRespectSitePolicyAndOnlyClearOnExplicitReset() throws {
+        var row: Row = ["theme": "dark", "site": ["allow_user_css": true],
+                        "custom_css": ["enabled": true, "text": ":root{--color-primary:#ace}"]]
+        XCTAssertEqual(try DeviceTheme.followed(row, dark: true)?.resolve(dark: true).accent, 0xaaccee)
+        row["site"] = ["allow_user_css": false]
+        XCTAssertEqual(DeviceTheme.importProfile(row, dark: true), .preset(.dark))
+        XCTAssertEqual(try DeviceTheme.followed(row, dark: true), .preset(.dark))
+        row["theme"] = NSNull()
+        XCTAssertNil(try DeviceTheme.followed(row, dark: true))
+        XCTAssertNil(try DeviceTheme.followed(["theme": NSNull(), "stored": false], dark: true))
+        XCTAssertThrowsError(try DeviceTheme.followed([:], dark: false))
+        XCTAssertThrowsError(try DeviceTheme.followed(["theme": "missing"], dark: false))
+        XCTAssertThrowsError(try DeviceTheme.followed(["theme": NSNull(), "site": [String: Bool]()], dark: false))
     }
 
     private func copy(_ css: String) -> DeviceTheme? {

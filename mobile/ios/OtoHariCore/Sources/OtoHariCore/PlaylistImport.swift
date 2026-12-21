@@ -17,6 +17,13 @@ public struct PlaylistImportFile: Sendable {
     public static func read(_ url: URL) async throws -> Self {
         let ext = url.pathExtension.lowercased()
         guard url.isFileURL, ["m3u", "m3u8", "csv"].contains(ext) else { throw Failure.unsupported }
+        let content = try await readText(url, limit: limit)
+        let name = url.deletingPathExtension().lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
+        return Self(filename: url.lastPathComponent, suggestedName: name.isEmpty ? "Imported playlist" : name,
+                    format: ext == "csv" ? "csv" : "m3u8", content: content)
+    }
+
+    static func readText(_ url: URL, limit: Int) async throws -> String {
         #if os(iOS)
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
@@ -38,9 +45,7 @@ public struct PlaylistImportFile: Sendable {
         if bytes.starts(with: [0xef, 0xbb, 0xbf]) { bytes.removeFirst(3) }
         guard !bytes.contains(0), let content = String(data: bytes, encoding: .utf8),
               content.contains(where: { !$0.isWhitespace }) else { throw Failure.invalidText }
-        let name = url.deletingPathExtension().lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
-        return Self(filename: url.lastPathComponent, suggestedName: name.isEmpty ? "Imported playlist" : name,
-                    format: ext == "csv" ? "csv" : "m3u8", content: content)
+        return content
     }
 }
 

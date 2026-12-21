@@ -5,12 +5,13 @@ import OtoHariCore
 struct PlaylistDiscovery: View {
     let session: DroppedNeedle.LibrarySession
     let last: String?
+    @Binding var choices: [PlaylistSeed]?
     let expired: () -> Void
     let select: (String, DiscoverGuide) -> Void
     let close: () -> Void
     @Environment(\.listeningColors) private var colors
     @State private var retry = 0
-    @State private var choices: [PlaylistSeed]?
+    @State private var refreshing = false
     @State private var pending: PlaylistSeed?
     @State private var error = ""
     @FocusState private var focused: String?
@@ -22,9 +23,9 @@ struct PlaylistDiscovery: View {
                 PhoneAlbumButton(label: "Back", icon: "arrow_left", raised: false, action: close)
                 Text("For a playlist").font(.title3.weight(.semibold)).foregroundStyle(colors.text).lineLimit(1)
                 Spacer()
-                if pending == nil && (choices != nil || !error.isEmpty) {
+                if pending == nil && !refreshing && (choices != nil || !error.isEmpty) {
                     PhoneAlbumButton(label: "Refresh", icon: "refresh_cw", raised: false) {
-                        choices = nil; error = ""; retry += 1
+                        error = ""; retry += 1
                     }
                 }
             }
@@ -33,8 +34,8 @@ struct PlaylistDiscovery: View {
                 Button("Back", action: close)
                 Text("For a playlist").font(.headline)
                 Spacer()
-                if pending == nil && (choices != nil || !error.isEmpty) {
-                    Button("Refresh") { choices = nil; error = ""; retry += 1 }
+                if pending == nil && !refreshing && (choices != nil || !error.isEmpty) {
+                    Button("Refresh") { error = ""; retry += 1 }
                 }
             }
             #endif
@@ -42,7 +43,7 @@ struct PlaylistDiscovery: View {
                 .font(television ? .body : .subheadline)
                 .foregroundStyle(.secondary)
             if !error.isEmpty { Text(error) }
-            if pending != nil || choices == nil && error.isEmpty { ProgressView() }
+            if pending != nil || refreshing { ProgressView() }
             if let choices {
                 if choices.isEmpty { Text("No playlists of your own yet.").foregroundStyle(.secondary) }
                 ScrollViewReader { proxy in
@@ -50,7 +51,7 @@ struct PlaylistDiscovery: View {
                         LazyVStack(spacing: television ? 24 : 10) {
                             ForEach(choices) { seed in
                                 Button {
-                                    guard pending == nil else { return }
+                                    guard !refreshing, pending == nil else { return }
                                     error = ""
                                     pending = seed
                                 } label: {
@@ -84,16 +85,19 @@ struct PlaylistDiscovery: View {
                         }.padding(television ? 36 : 4)
                     }
                     .task {
-                        guard television, let target = choices.first(where: { $0.id == last }) ?? choices.first else { return }
+                        guard let target = choices.first(where: { $0.id == last }) ?? (television ? choices.first : nil) else { return }
                         proxy.scrollTo(target.id, anchor: .center)
                         await Task.yield()
-                        if !Task.isCancelled { focused = target.id }
+                        if television && !Task.isCancelled { focused = target.id }
                     }
                 }
             }
             Spacer(minLength: 0)
         }
         .task(id: retry) {
+            guard retry > 0 || choices == nil else { return }
+            refreshing = true
+            defer { if !Task.isCancelled { refreshing = false } }
             do {
                 let result = try await session.playlistSeeds()
                 if !Task.isCancelled { choices = result }

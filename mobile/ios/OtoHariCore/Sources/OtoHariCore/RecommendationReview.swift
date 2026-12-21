@@ -32,7 +32,7 @@ public extension DroppedNeedle.LibrarySession {
     // A cached deck can still contain a pick dismissed from another client.
     func guidePage(_ guide: DiscoverGuide) async throws -> ExplorePage {
         guard guide.items.contains(where: { $0.recommendation != nil }) else {
-            return ExplorePage(items: guide.items, next: nil, notice: guide.notice)
+            return ExplorePage(preview: guide)
         }
         do {
             let answers = try await feedbackLedger(allowLegacy: true).items

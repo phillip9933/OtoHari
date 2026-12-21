@@ -6,6 +6,24 @@ private let group = "bbbbbbbb-1111-2222-3333-444455556666"
 private let band = CatalogArtist(id: "aabbaabb-1111-2222-3333-444455556666", name: "Same", detail: "Band", local: nil)!
 
 final class ArtistCatalogClientTests: ClientFixture {
+    func testPopularityRanksOwnedRecordingsAcrossPagesAndKeepsUnmatchedSongs() async throws {
+        let pin = Pin(.artist, "a", "Band", radioID: band.id)
+        let source = BrowseSource(.home, detail: pin, artistSection: .popularity)
+        let start = #"{"items":[{"id":"one","artist_name":"Band","album_id":"a","album_title":"Album","title":"Extra"},{"id":"two","artist_name":"Band","album_id":"a","album_title":"Album","title":"Early","recording_mbid":"\#(band.id)"}],"next":"p"}"#
+        let chart = #"{"source":"listenbrainz","songs":[{"recording_mbid":"\#(band.id)","listen_count":10},{"recording_mbid":"\#(group.uppercased())","listen_count":23}]}"#
+        let end = #"{"items":[{"id":"three","artist_name":"Band","album_id":"a","album_title":"Album","title":"Later","recording_mbid":"\#(group)"},{"id":"four","artist_name":"Band","album_id":"a","album_title":"Album","title":"Copy","recording_mbid":"\#(band.id)"}]}"#
+        let api = try fixture(providers, challenge, token, start, chart, end, start, "{}")
+        let session = try await api.link(name: "TV") { _ in }
+        let ranked = try await source.load(session, layout: HomeLayout())
+        XCTAssertEqual(ranked.tracks.map(\.id), ["three", "two", "four", "one"])
+        XCTAssertNil(ranked.next)
+        XCTAssertTrue(calls.dropLast().last!.url!.absoluteString.contains("source=listenbrainz"))
+        XCTAssertTrue(calls.last!.url!.absoluteString.contains("after=p"))
+        let fallback = try await source.load(session, layout: HomeLayout())
+        XCTAssertEqual(fallback.next, "p")
+        XCTAssertEqual(fallback.tracks.map(\.id), ["one", "two"])
+    }
+
     func testHighlightsKeepRankAndLibraryIdentityWithoutReplacingTheFullChart() async throws {
         let chart = """
             {"albums":[{"title":"First","musicbrainz_id":"\(group)","local_id":"foreign","in_library":false},
@@ -84,16 +102,43 @@ final class ArtistCatalogClientTests: ClientFixture {
             """, """
             {"items":[{"source":"remote","release_group_mbid":"\(group)","disc_number":2,"track_number":3,"track_source_id":"wrong"},
             {"source":"local","release_group_mbid":"\(band.id)","track_number":3,"track_source_id":"other"},
-            {"source":"local","release_group_mbid":"\(group)","track_number":3,"track_source_id":"file","duration":42.5}]}
-            """)
+            {"source":"local","release_group_mbid":"\(group)","track_number":3,"track_source_id":"file","duration":42.5,"format":"FLAC"}]}
+            """, "cover")
         let session = try await api.link(name: "TV") { _ in }
         let page = try await session.artistPage(band, section: .topSongs)
         XCTAssertEqual(page.entries.map { $0.song?.id }, ["file", nil, nil])
         XCTAssertEqual(page.entries.first?.song?.durationSeconds, 42.5)
+        let song = try XCTUnwrap(page.entries.first?.song)
+        let queue = QueueSnapshot(tracks: [song], index: 0, offsetMs: 2100, repeatMode: 0, next: nil)
+        let restored = try XCTUnwrap(QueueSnapshot.decode(try XCTUnwrap(queue.encoded()))?.tracks.first)
+        XCTAssertEqual(restored.format, "flac")
+        XCTAssertEqual(restored.discNumber, 1)
+        XCTAssertEqual(restored.trackNumber, 3)
+        XCTAssertEqual(restored.albumId, "")
+        XCTAssertEqual(restored.artworkKey, "group:\(group)")
+        XCTAssertEqual(CollectionArt([restored]).parts, ["group:\(group)"])
         XCTAssertEqual(calls.last?.httpMethod, "POST")
         let body = try JSONSerialization.jsonObject(with: XCTUnwrap(calls.last?.httpBody)) as? Row
         XCTAssertEqual(body?.rows("items").count, 2)
         XCTAssertEqual(body?.rows("items").first?["disc_number"] as? Int, 1)
+        let cover = try await session.cover(restored)
+        XCTAssertEqual(cover, Data("cover".utf8))
+        XCTAssertEqual(calls.last?.url?.path, "/dn/api/v3/covers/release-group/" + group)
+        XCTAssertEqual(calls.count, 6)
+    }
+
+    func testChartWithAmbiguousFilesLeavesTheSongForPreview() async throws {
+        let client = try fixture(providers, challenge, token, """
+            {"songs":[{"title":"Two matches","release_group_mbid":"\(group)","track_number":1}]}
+            """, """
+            {"items":[{"source":"local","release_group_mbid":"\(group)","track_number":1,"track_source_id":"a"},
+                      {"source":"local","release_group_mbid":"\(group)","track_number":1,"track_source_id":"b"}]}
+            """)
+        let session = try await client.link(name: "TV") { _ in }
+        let page = try await session.artistPage(band, section: .topSongs)
+        let entry = try XCTUnwrap(page.entries.first)
+        XCTAssertNil(entry.song)
+        XCTAssertEqual(entry.sample.title, "Two matches")
     }
 
     func testPartialChartsPreservePreviews() async throws {
@@ -122,13 +167,76 @@ final class ArtistCatalogClientTests: ClientFixture {
         XCTAssertEqual(calls.last?.url?.path, "/dn/api/v3/artists/" + band.id + "/follow")
         let body = try JSONSerialization.jsonObject(with: XCTUnwrap(calls.last?.httpBody)) as? Row
         XCTAssertEqual(body?["followed"] as? Bool, true)
+        XCTAssertEqual(body?.count, 2)
+        XCTAssertEqual(body?["artist_name"] as? String, band.name)
         do { _ = try await session.followStatus(band); XCTFail("Wrong artist") } catch DNError.invalidResponse {}
+    }
+
+    func testFollowPreservesArtistNameAndChecksApprovalBeforeUnfollowing() async throws {
+        let target = try XCTUnwrap(CatalogArtist(id: band.id, name: "  七 & \"Blue\"  ", detail: "", local: nil))
+        let off = #"{"artist_mbid":"\#(band.id)","followed":false,"auto_download":false}"#
+        let pending = #"{"artist_mbid":"\#(band.id)","followed":true,"auto_download":true,"auto_download_state":"pending"}"#
+        let approved = pending.replacingOccurrences(of: "pending", with: "approved")
+        let client = try fixture(providers, challenge, token, off, off, pending, approved, approved, approved, off)
+        let session = try await client.link(name: "TV") { _ in }
+        let initial = try await session.followStatus(target)
+        let result = try await session.toggleFollow(target, previous: initial)
+        XCTAssertTrue(result.pendingDownload)
+        do { _ = try await session.toggleFollow(target, previous: result); XCTFail("Approval changed") }
+        catch DNError.invalidResponse {}
+        XCTAssertEqual(calls.dropFirst(3).compactMap(\.httpMethod), ["GET", "GET", "PUT", "GET"])
+        let payload = try JSONSerialization.jsonObject(with: XCTUnwrap(calls[5].httpBody)) as? Row
+        XCTAssertEqual(payload?["artist_name"] as? String, "七 & \"Blue\"")
+        let current = try await session.followStatus(target)
+        let removed = try await session.toggleFollow(target, previous: current)
+        XCTAssertFalse(removed.followed)
+        let removal = try JSONSerialization.jsonObject(with: XCTUnwrap(calls.last?.httpBody)) as? Row
+        XCTAssertEqual(removal?.count, 1)
+        XCTAssertEqual(removal?["followed"] as? Bool, false)
+    }
+
+    func testUnsupportedFollowIsDistinctFromMalformedStatus() async throws {
+        let client = try fixture(providers, challenge, token, "missing",
+                                 #"{"artist_mbid":"\#(band.id)","followed":1,"auto_download":false}"#)
+        let session = try await client.link(name: "TV") { _ in }
+        let missing = try await session.availableFollowStatus(band)
+        XCTAssertNil(missing)
+        do { _ = try await session.availableFollowStatus(band); XCTFail("Numeric follow flag") }
+        catch DNError.invalidResponse {}
+        XCTAssertEqual(calls.dropFirst(3).compactMap(\.httpMethod), ["GET", "GET"])
+    }
+
+    func testChartRetryRejectsMismatchedFinalPageAndKeepsTheRequestedPeriod() async throws {
+        let api = try fixture(providers, challenge, token,
+            #"{"items":[],"offset":0,"limit":24,"has_more":true}"#,
+            #"{"items":[],"offset":0,"has_more":false}"#,
+            #"{"items":[],"offset":24,"range_key":"this_month"}"#,
+            #"{"items":[],"offset":24,"has_more":1}"#,
+            #"{"items":[],"offset":24,"has_more":true,"limit":true}"#,
+            #"{"items":[{"title":"Next"}],"range_key":"this_week","offset":24,"has_more":false}"#)
+        let session = try await api.link(name: "Phone") { _ in }
+        let first = try await session.explore(.popular, period: .week)
+        let next = try XCTUnwrap(first.next)
+        for _ in 0..<4 {
+            do {
+                _ = try await session.explore(.popular, period: .week, offset: next)
+                XCTFail("Accepted a page with mismatched metadata")
+            } catch DNError.invalidResponse {}
+        }
+        let last = try await session.explore(.popular, period: .week, offset: next)
+        XCTAssertEqual(last.items.first?.title, "Next")
+        XCTAssertNil(last.next)
+        let offsets = calls.suffix(6).compactMap { request in
+            request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?
+                .queryItems?.first { $0.name == "offset" }?.value
+        }
+        XCTAssertEqual(offsets, ["0", "24", "24", "24", "24", "24"])
     }
 
     func testExploreScopesChartsAndUsesOnlyVerifiedLocalIDs() async throws {
         let api = try fixture(providers, challenge, token, """
             {"offset":24,"limit":24,"has_more":true,"items":[
-            {"title":"Owned","artist_name":"Band","local_id":"a","in_library":true,"listen_count":3},
+            {"title":"Owned","artist_name":"In library","local_id":"a","in_library":true,"listen_count":3},
             {"title":"Remote","artist_name":"Band","local_id":"bad","in_library":false}]}
             """, #"{"items":[{"name":"Local","local_id":"b","in_library":true},{"name":"Other","musicbrainz_id":"\#(band.id)"}]}"#,
             #"{"offset":0,"limit":0,"has_more":true,"items":[]}"#)
@@ -137,6 +245,8 @@ final class ArtistCatalogClientTests: ClientFixture {
         XCTAssertTrue(try XCTUnwrap(calls.last?.url?.absoluteString).contains("range=this_year"))
         XCTAssertEqual(calls.last?.url?.path, "/dn/api/v3/home/your-top/albums")
         XCTAssertEqual(top.next, 48)
+        XCTAssertEqual(top.items.first?.subtitle, "In library · 3 plays · In library")
+        XCTAssertEqual(top.items.first?.caption(.ja), "In library · 3回再生 · ライブラリ内")
         let album = try await session.libraryAlbum(XCTUnwrap(top.items.first?.album))
         XCTAssertEqual(album.key, "a")
         XCTAssertFalse(try XCTUnwrap(top.items.last?.album).owned)

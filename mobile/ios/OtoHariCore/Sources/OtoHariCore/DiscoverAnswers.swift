@@ -177,7 +177,7 @@ public extension DroppedNeedle.LibrarySession {
     }
 
     private func submitAlbum(_ group: String, _ body: [String: String]) async throws -> String {
-        struct Intake: Decodable { let success: Bool; let musicbrainzId, status: String }
+        struct Intake: Decodable { let success: Bool; let musicbrainzId, status: String; let place: String? }
         var call = request("requests/albums")
         call.httpMethod = "POST"
         call.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -189,7 +189,7 @@ public extension DroppedNeedle.LibrarySession {
         guard result.success, UUID(uuidString: result.musicbrainzId) == UUID(uuidString: group) else { throw DNError.invalidResponse }
         switch result.status {
         case "awaiting_approval": return "Awaiting approval"
-        case "imported": return "Imported"
+        case "imported": return AlbumPlace(rawValue: result.place ?? "")?.receipt("Imported") ?? "Imported"
         case "queued", "pending", "downloading": return "Requested"
         default: throw DNError.invalidResponse
         }

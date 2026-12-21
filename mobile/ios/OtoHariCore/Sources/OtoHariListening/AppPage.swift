@@ -9,6 +9,14 @@ enum AppPage: String, Identifiable, CaseIterable {
     case web = "Open in DN web app"
 
     var id: String { rawValue }
+    func label(_ language: AppLanguage) -> String {
+        switch self {
+        case .statistics: return language[.appStats]
+        case .diagnostics: return language[.appTrouble]
+        case .about: return language[.appAbout]
+        case .web: return language[.appWeb]
+        }
+    }
     var icon: String {
         switch self {
         case .statistics: return "chart_no_axes_combined"
@@ -35,47 +43,63 @@ struct AppPageSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var retry = 0
     @State private var version: String?
+    @State private var versionFailed = false
+    @Environment(\.appLanguage) private var language
+    @State private var notes: String?
+    @State private var showNotes = false
 
     var body: some View {
         NavigationStack {
             List {
                 if page == .about {
                     Section {
-                        Text("OtoHari is an unofficial music player for DroppedNeedle.")
+                        Text(language[.connectInfo])
                         let info = Bundle.main.infoDictionary
-                        let app = info?["CFBundleShortVersionString"] as? String ?? "Unknown"
-                        let build = info?["CFBundleVersion"] as? String ?? "Unknown"
-                        LabeledContent("OtoHari version", value: "\(app) (\(build))")
+                        let app = info?["CFBundleShortVersionString"] as? String ?? language[.appUnknown]
+                        let build = info?["CFBundleVersion"] as? String ?? language[.appUnknown]
+                        LabeledContent(language[.appVersion], value: "\(app) (\(build))")
+                        DisclosureGroup(language[.whatsNew], isExpanded: $showNotes) {
+                            Text(InstalledNotes.version).font(.headline)
+                            Text(verbatim: notes ?? language[.betaNotes]).textSelection(.enabled)
+                        }.task(id: showNotes) {
+                            guard showNotes else { return }
+                            let result = await InstalledNotes.load(online: !offline)
+                            if !Task.isCancelled { notes = result }
+                        }
                         if EarlierSignIn.canReadEarlierWebStorage {
-                            Text("WebKit is used only to import local data from OtoHari 1.8.")
+                            Text(language[.appImportOnly])
                                 .font(.footnote).foregroundStyle(.secondary)
                         }
-                        LabeledContent("Connected server", value: session.connectedAddress)
-                        LabeledContent("DN version", value: offline ? "Offline" : version ?? "Checking…")
-                        if version == "Unavailable" && !offline { Button("Retry") { retry += 1 } }
+                        LabeledContent(language[.appServer], value: session.connectedAddress)
+                        LabeledContent(language[.appDNVersion], value: offline ? language[.appOffline] : (versionFailed ? language[.appUnavailable] : (version ?? language[.appChecking])))
+                        if versionFailed && !offline { Button(language[.retry]) { retry += 1 } }
                     }
                 } else if offline {
-                    Text("Go online to connect to DN.")
+                    Text(language[.appOnline])
                 } else if page == .statistics {
                     LibraryTotals(session: session)
                 } else {
                     WebTools(groups: session.webToolGroups(admin: admin))
                 }
             }
-            .navigationTitle(page.rawValue)
+            .navigationTitle(page.label(language))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Close") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(language[.close]) { dismiss() } } }
             .task(id: retry) {
                 guard page == .about, !offline else { return }
                 version = nil
-                do { version = try await session.serverVersion() }
-                catch { if !Task.isCancelled { version = "Unavailable" } }
+                versionFailed = false
+                do {
+                    let value = try await session.serverVersion()
+                    if !Task.isCancelled { version = value }
+                } catch { if !Task.isCancelled { versionFailed = true } }
             }
         }
     }
 }
 
 private struct WebTools: View {
+    @Environment(\.appLanguage) private var language
     let groups: [WebToolGroup]
     @State private var query = ""
     @State private var expanded: Set<String> = ["Your account"]
@@ -87,8 +111,8 @@ private struct WebTools: View {
     }
 
     var body: some View {
-        Section("Your browser may ask you to sign in.") {
-            TextField("Find a web tool", text: $query).autocorrectionDisabled()
+        Section(language[.appWebSign]) {
+            TextField(language[.appWebFind], text: $query).autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
                 .onChange(of: query) { _ in collapsed.removeAll() }
             ForEach(groups) { group in
@@ -100,7 +124,7 @@ private struct WebTools: View {
                 }
             }
             if !groups.contains(where: { group in group.links.contains { matches(group.title, $0.0) } }) {
-                Text("No matching tools.").foregroundStyle(.secondary)
+                Text(language[.appWebEmpty]).foregroundStyle(.secondary)
             }
         }
     }
@@ -116,6 +140,7 @@ private struct WebTools: View {
 }
 
 private struct LibraryTotals: View {
+    @Environment(\.appLanguage) private var language
     let session: DroppedNeedle.LibrarySession
     @State private var retry = 0
     @State private var totals: LibraryStatistics?
@@ -123,34 +148,34 @@ private struct LibraryTotals: View {
 
     var body: some View {
         if let row = totals {
-            Section("Music library") {
-                LabeledContent("Artists", value: row.totalArtists.formatted())
-                LabeledContent("Albums", value: row.totalAlbums.formatted())
-                LabeledContent("Playable tracks", value: row.totalTracks.formatted())
-                if let count = row.losslessTracks { LabeledContent("Lossless tracks", value: count.formatted()) }
-                LabeledContent("Audio files", value: ByteCountFormatter.string(fromByteCount: row.totalSizeBytes, countStyle: .binary))
+            Section(language[.appLibrary]) {
+                LabeledContent(language[.navArtists], value: row.totalArtists.formatted())
+                LabeledContent(language[.navAlbums], value: row.totalAlbums.formatted())
+                LabeledContent(language[.appPlayable], value: row.totalTracks.formatted())
+                if let count = row.losslessTracks { LabeledContent(language[.appLossless], value: count.formatted()) }
+                LabeledContent(language[.appFiles], value: ByteCountFormatter.string(fromByteCount: row.totalSizeBytes, countStyle: .binary))
             }
-            Section("Your activity") {
-                if let count = row.yourPlays { LabeledContent("Plays", value: count.formatted()) }
-                LabeledContent("Favorite artists", value: row.favoriteArtists.formatted())
-                LabeledContent("Favorite albums", value: row.favoriteAlbums.formatted())
-                LabeledContent("Favorite tracks", value: row.favoriteTracks.formatted())
+            Section(language[.appActivity]) {
+                if let count = row.yourPlays { LabeledContent(language[.appPlays], value: count.formatted()) }
+                LabeledContent(language[.appArtists], value: row.favoriteArtists.formatted())
+                LabeledContent(language[.appAlbums], value: row.favoriteAlbums.formatted())
+                LabeledContent(language[.appTracks], value: row.favoriteTracks.formatted())
             }
             if !row.formatBreakdown.isEmpty {
-                Section("Tracks by format") {
+                Section(language[.appFormats]) {
                     let formats = row.formatBreakdown.sorted {
                         $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value
                     }
                     ForEach(formats, id: \.key) { entry in
-                        LabeledContent(entry.key.isEmpty ? "Unknown" : entry.key, value: entry.value.formatted())
+                        LabeledContent(entry.key.isEmpty ? language[.appUnknown] : entry.key, value: entry.value.formatted())
                     }
                 }
             }
         } else if failed {
-            Text("Couldn’t load library statistics from DN.")
-            Button("Retry") { failed = false; retry += 1 }
+            Text(language[.appStatsFailed])
+            Button(language[.retry]) { failed = false; retry += 1 }
         } else {
-            ProgressView("Checking library…").task(id: retry) {
+            ProgressView(language[.appStatsLoading]).task(id: retry) {
                 do { totals = try await session.libraryStatistics() }
                 catch { if !Task.isCancelled { failed = true } }
             }

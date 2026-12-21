@@ -23,7 +23,7 @@ public struct PlaylistEntry: Decodable, Equatable, Sendable, Identifiable {
 public struct PlaylistDocument: Equatable, Sendable {
     public let pin: Pin
     public let entries: [PlaylistEntry]
-    public let canEdit, canRename, canDelete: Bool
+    public let canEdit, canRename, canDelete, canShare, canLeave: Bool
     private let updated: Int64?
     private let kind, origin: String?
 
@@ -44,6 +44,8 @@ public struct PlaylistDocument: Equatable, Sendable {
         canEdit = allowed && header.canEdit == true
         canRename = allowed && header.isOwner == true
         canDelete = allowed && header.canDelete == true
+        canShare = header.isOwner == true && header.isPublic != nil
+        canLeave = header.isOwner == false && header.isPublic == false && header.canDelete == false
     }
 }
 
@@ -51,7 +53,7 @@ private struct PlaylistHeader: Decodable {
     let id: String
     let name, ownerName, kind, sourceRef: String?
     let isRedacted: Bool
-    let canEdit, canDelete, isOwner: Bool?
+    let canEdit, canDelete, isOwner, isPublic: Bool?
     let updatedAt: Int64?
     private struct Rotation: Decodable {}
     private let rotation: Rotation?
@@ -283,7 +285,7 @@ extension DroppedNeedle.LibrarySession {
         // Older servers can still play rows without stable IDs. Never offer edits on a partial document.
         var document = editing ? try? PlaylistDocument(reply) : nil
         let unresolved = original.rows("tracks").contains {
-            $0.text("source_type").isEmpty && $0.text("library_file_id").isEmpty && !$0.text("album_id").isEmpty
+            $0.albumPlace != .waiting && $0.text("source_type").isEmpty && $0.text("library_file_id").isEmpty && !$0.text("album_id").isEmpty
         }
         if original["is_owner"] as? Bool == true, unresolved {
             do {
@@ -299,8 +301,9 @@ extension DroppedNeedle.LibrarySession {
                     let (fresh, refreshed) = try await load()
                     let after = try PlaylistDocument(refreshed)
                     let confirmed = fresh.rows("tracks").filter { linked.contains($0.text("id")) }
+                    let playable = confirmed.filter { $0.albumPlace != .waiting }
                     guard fresh["is_owner"] as? Bool == true, before.entries.map(\.id) == after.entries.map(\.id),
-                          playlistTracks(["tracks": confirmed]).count == linked.count else { throw PlaylistChanged() }
+                          confirmed.count == linked.count, playlistTracks(["tracks": playable]).count == playable.count else { throw PlaylistChanged() }
                     detail = fresh
                     if editing { document = after }
                 }

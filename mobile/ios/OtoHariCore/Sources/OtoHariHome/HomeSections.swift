@@ -16,7 +16,11 @@ public final class HomeModel: ObservableObject {
     public var canPin: Bool { storage?.canPin == true }
     public var canSaveMixes: Bool { storage?.canSaveMixes == true }
     public var canSaveSmart: Bool { storage?.canSaveSmart == true }
-    public init() {}
+    public init() {
+        #if os(iOS)
+        library.resolvePhone(savedLinks: nil, hasFilters: false)
+        #endif
+    }
 
     @Published public private(set) var searches = RecentSearches()
     public func rememberSearch(_ term: String, _ category: Destination, scope: ArtistScope = .all) {
@@ -35,7 +39,12 @@ public final class HomeModel: ObservableObject {
     public func saveFilters(_ next: [FilteredSection]) throws {
         guard next != filters else { return }
         guard let storage, filtersAvailable else { throw DNError.invalidResponse }
+        #if os(iOS)
+        let changedMode = filters.contains { $0.library != nil } != next.contains { $0.library != nil }
+        try storage.saveFilters(next, preserving: changedMode ? library : nil)
+        #else
         try storage.saveFilters(next)
+        #endif
         filters = next
     }
 
@@ -171,9 +180,13 @@ public final class HomeModel: ObservableObject {
         searches = store.searches
         displays = store.displays()
         discover = store.discover()
-        library = store.library()
         let saved = try? store.filters()
         filters = saved ?? []
+        #if os(iOS)
+        library = store.library(phone: true, hasFilters: filters.contains { $0.library != nil })
+        #else
+        library = store.library()
+        #endif
         filtersAvailable = saved != nil
         if let data = UserDefaults.standard.data(forKey: key + ".art") {
             gallery = (try? JSONDecoder().decode(CollectionGallery.self, from: data)) ?? CollectionGallery()
@@ -259,30 +272,6 @@ public final class HomeModel: ObservableObject {
         layout = draft
         displays = styles
         if restoreYear { dismissYear(0) }
-    }
-}
-
-public struct PinButton: View {
-    @ObservedObject private var model: HomeModel
-    private let pin: Pin
-    private let suffix: String
-    private let beforeToggle: () -> Void
-
-    public init(_ pin: Pin, model: HomeModel, suffix: String = "", beforeToggle: @escaping () -> Void = {}) {
-        self.beforeToggle = beforeToggle
-        self.pin = pin
-        self.model = model
-        self.suffix = suffix
-    }
-
-    public var body: some View {
-        if model.canPin {
-            Button((model.layout.contains(pin) ? "Unpin" : "Pin") + suffix) {
-                beforeToggle()
-                model.toggle(pin)
-            }
-                .font(.caption)
-        }
     }
 }
 #endif

@@ -46,14 +46,8 @@ struct PhonePlaylistDisplay {
     var searching = false
     var shelf: String?
 
-    func groups(_ picks: [Pick]) -> [(name: String, rows: [Pick])] {
-        let grouped = Dictionary(grouping: picks, by: \.shelf)
-        var seen = Set<String>()
-        return picks.map(\.shelf).compactMap { name in
-            guard seen.insert(name).inserted, shelf == nil || shelf == name, let items = grouped[name] else { return nil }
-            let order: ComparisonResult = ascending ? .orderedAscending : .orderedDescending
-            return (name, items.sorted { $0.pin.title.localizedStandardCompare($1.pin.title) == order })
-        }
+    func filterLabel(_ name: String) -> String {
+        name == "Playlists" ? "Regular playlists" : name
     }
 }
 
@@ -65,7 +59,6 @@ struct PhonePlaylistToolbar<Options: View>: View {
     let picks: [Pick]
     let importFile: (() -> Void)?
     let create: () -> Void
-    let smart: () -> Void
     let hasQuery: Bool
     let clear: () -> Void
     let options: Options
@@ -106,7 +99,6 @@ struct PhonePlaylistToolbar<Options: View>: View {
                 }
                 Menu {
                     Section("Playlists") {
-                        Button("Smart playlists", action: smart)
                         Button(action: toggleGrid) {
                             Label(grid ? "List view" : "Grid view", systemImage: grid ? "list.bullet" : "square.grid.2x2")
                         }
@@ -124,7 +116,7 @@ struct PhonePlaylistToolbar<Options: View>: View {
                     Picker("Filter playlists", selection: $display.shelf) {
                         Text("All playlists").tag(String?.none)
                         ForEach(Set(picks.map(\.shelf)).sorted(), id: \.self) { name in
-                            Text(name).tag(Optional(name))
+                            Text(display.filterLabel(name)).tag(Optional(name))
                         }
                     }
                 } label: { icon("filter", active: display.shelf != nil) }
@@ -137,7 +129,7 @@ struct PhonePlaylistToolbar<Options: View>: View {
                     .accessibilityLabel(searching ? "Close search" : "Search playlists")
             }
             if let shelf = display.shelf {
-                Button { display.shelf = nil } label: { Label(shelf, systemImage: "xmark.circle") }
+                Button { display.shelf = nil } label: { Label(display.filterLabel(shelf), systemImage: "xmark.circle") }
                     .foregroundStyle(colors.accent).frame(minHeight: 44)
             }
         }.buttonStyle(.plain)
@@ -145,6 +137,7 @@ struct PhonePlaylistToolbar<Options: View>: View {
 }
 
 struct PhonePlaylistGrid: View {
+    @Environment(\.appLanguage) private var language
     @Environment(\.listeningColors) private var colors
     let session: DroppedNeedle.LibrarySession
     @ObservedObject var model: HomeModel
@@ -190,7 +183,14 @@ struct PhonePlaylistGrid: View {
         let art = pick.art.parts.isEmpty ? model.gallery.art(pin.id).parts : pick.art.parts
         let candidate = remember ? pin.remembering(pick.tracks) : pin
         let pinned = model.layout.contains(candidate)
-        let subtitle = pick.playlistTrackCount.map { $0 == 1 ? "1 track" : "\($0) tracks" } ?? pick.subtitle
+        let subtitle: String
+        switch pin.kind {
+        case .smart: subtitle = language[.smartList] + " · DN"
+        case .localSmart: subtitle = language[.pinDeviceList]
+        default:
+            let detail = pick.playlistTrackCount.map { $0 == 1 ? "1 track" : "\($0) tracks" } ?? pick.subtitle
+            subtitle = pick.shelf == "Generated playlists" ? "Generated · " + detail : detail
+        }
         let caption = VStack(alignment: .leading, spacing: 2) {
             Text(pin.title).font(.body.weight(.medium)).foregroundStyle(colors.text).lineLimit(2)
             Text(subtitle).font(.subheadline).foregroundStyle(colors.muted).lineLimit(1)
@@ -210,7 +210,7 @@ struct PhonePlaylistGrid: View {
             if smart { Button { editSmart(pin) } label: { Label("Edit smart playlist", systemImage: "pencil") } }
             if model.canPin {
                 Button { model.toggle(candidate) } label: {
-                    Label(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin")
+                    Label(language[pinned ? .unpinShort : .pinShort], systemImage: pinned ? "pin.slash" : "pin")
                 }
             }
         } label: {
@@ -248,7 +248,7 @@ struct PhonePlaylistGrid: View {
                 if hasActions && grid && page.columns > 4 { actions }
             }
             if hasActions && !grid { actions }
-        }.id("item:rows:" + pick.shelf + ":" + pin.id)
+        }.id("item:rows:Playlists:" + pin.id)
     }
 
     var body: some View {
@@ -261,29 +261,116 @@ struct PhonePlaylistGrid: View {
     }
 
     @ViewBuilder private var sections: some View {
-        let groups = display.groups(picks)
-        let ordered = groups.flatMap { $0.rows }
-        let count = ordered.count
-        let indices = Dictionary(ordered.indices.map { (ordered[$0].pin.id, $0) }, uniquingKeysWith: { first, _ in first })
-        Text(count == 1 ? "1 item" : "\(count) items").font(.subheadline)
+        let rows = picks.orderedPlaylists(shelf: display.shelf, ascending: display.ascending)
+        Text(rows.count == 1 ? "1 item" : "\(rows.count) items").font(.subheadline)
             .foregroundStyle(colors.muted).frame(maxWidth: .infinity, alignment: .leading)
-        ForEach(groups, id: \.name) { group in
-            if groups.count > 1 || group.name != "Playlists" {
-                Text(group.name).font(.headline).frame(maxWidth: .infinity, alignment: .leading)
+        if rows.isEmpty {
+            Text("No playlists match this filter.").foregroundStyle(colors.muted)
+        }
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: compact ? 4 : 8, alignment: .top),
+                                 count: grid ? page.columns : 1), spacing: compact ? 5 : 14) {
+            ForEach(Array(rows.enumerated()), id: \.element.pin.id) { index, pick in
+                tile(pick, rows: rows).selectCollection(rows, at: index)
             }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: compact ? 4 : 8, alignment: .top),
-                                     count: grid ? page.columns : 1), spacing: compact ? 5 : 14) {
-                ForEach(group.rows, id: \.pin.id) { pick in
-                    if let index = indices[pick.pin.id] {
-                        tile(pick, rows: group.rows).selectCollection(ordered, at: index)
+        }
+    }
+}
+
+struct PhoneCreatePlaylist: View {
+    @Environment(\.listeningColors) private var colors
+    @Environment(\.appLanguage) private var language
+    @Environment(\.dismiss) private var dismiss
+    let session: DroppedNeedle.LibrarySession
+    @ObservedObject var model: HomeModel
+    @ObservedObject var player: LibraryPlayer
+    let expired: () -> Void
+    let created: () -> Void
+    @State private var smart = false
+    @State private var name = ""
+    @State private var editingRules = false
+    @State private var pending: Task<Void, Never>?
+    @State private var failed = false
+    @State private var detent = PresentationDetent.height(324)
+
+    private var title: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var valid: Bool {
+        !title.isEmpty && title.rangeOfCharacter(from: .controlCharacters) == nil && (!smart || title.utf8.count <= 200)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if editingRules {
+                SmartPlaylists(session: session, model: model, player: player, initial: SmartRules(), newTitle: title,
+                    expired: expired, select: { _ in }, open: { _ in }, target: nil,
+                    changed: { _, _ in created() }, close: { dismiss() })
+            } else {
+                HStack {
+                    Text("New playlist").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Button(language[.cancel]) { dismiss() }.foregroundStyle(colors.accent).frame(minHeight: 44)
+                }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Picker("Playlist type", selection: $smart) {
+                            Text("Regular").tag(false)
+                            Text("Smart").tag(true)
+                        }.pickerStyle(.segmented).frame(minHeight: 44)
+                        Text(smart ? "Choose rules to keep matching songs up to date." : "Add songs yourself. Saves to DroppedNeedle.")
+                            .font(.subheadline).foregroundStyle(colors.muted)
+                        TextField(language[.smartName], text: $name).listeningInput()
+                            .accessibilityLabel(language[.smartName]).submitLabel(.done)
+                        if smart && title.utf8.count > 200 {
+                            Text("Shorten the playlist name.").foregroundStyle(colors.muted)
+                        }
+                        if failed {
+                            Text("Couldn’t confirm creation. Check DroppedNeedle before trying again.").foregroundStyle(colors.muted)
+                        }
+                        Button(action: submit) {
+                            if pending != nil { ProgressView().accessibilityLabel(language[.savingPlaylist]) }
+                            else { Text(smart ? "Set rules" : "Create playlist").frame(maxWidth: .infinity) }
+                        }.listeningPrimary().disabled(!valid)
                     }
                 }
+            }
+        }
+        .padding(.horizontal, 16).padding(.top, 18).padding(.bottom, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .listeningSheetSurface()
+        .presentationDetents([.height(324), .large], selection: $detent)
+        .presentationDragIndicator(.visible)
+        .disabled(pending != nil)
+        .interactiveDismissDisabled(pending != nil || editingRules)
+        .onChange(of: smart) { _ in failed = false }
+        .onDisappear { pending?.cancel() }
+    }
+
+    private func submit() {
+        guard valid, pending == nil else { return }
+        if smart {
+            detent = .large
+            editingRules = true
+            return
+        }
+        // Start the write only on an explicit action, never on view re-appearance.
+        failed = false
+        pending = Task { @MainActor in
+            defer { pending = nil }
+            do {
+                _ = try await session.createPlaylist(title)
+                try Task.checkCancellation()
+                created()
+            } catch DNError.signedOut { if !Task.isCancelled { expired() } }
+            catch {
+                guard !Task.isCancelled else { return }
+                failed = true
+                detent = .large
             }
         }
     }
 }
 
 struct PhonePlaylistTitle: View {
+    @Environment(\.appLanguage) private var language
     @Environment(\.listeningColors) private var colors
     let session: DroppedNeedle.LibrarySession
     let pin: Pin
@@ -308,15 +395,18 @@ struct PhonePlaylistTitle: View {
                 }.frame(minHeight: 44).foregroundStyle(colors.accent)
             }.accessibilityLabel("Back")
             HStack(spacing: 12) {
-                CollectionCover(session: session, parts: parts, side: artworkTracks == nil ? 60 : 72, pin: pin, landscape: true)
+                CollectionCover(session: session, parts: parts, side: artworkTracks == nil ? 60 : 72, pin: pin, landscape: pin.kind != .radio)
                     .overlay(alignment: .bottomTrailing) {
                         if let artworkTracks {
                             PlaylistCoverButton(session: session, pin: pin, tracks: artworkTracks,
                                                 expired: expired, pencil: true, changed: changed).buttonStyle(.plain)
                         }
                     }
-                Text(pin.title).font(.largeTitle.bold()).foregroundStyle(colors.accent)
-                    .lineLimit(3).minimumScaleFactor(0.75).accessibilityAddTraits(.isHeader)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(pin.title).font(.largeTitle.bold()).foregroundStyle(colors.heading)
+                        .lineLimit(3).minimumScaleFactor(0.75).accessibilityAddTraits(.isHeader)
+                    if pin.kind == .radio { Text(pin.caption(language)).font(.subheadline).foregroundStyle(colors.muted) }
+                }
                 if let rename {
                     PhoneAlbumButton(label: "Rename playlist", icon: "pencil", raised: false) {
                         name = pin.title
@@ -333,7 +423,10 @@ struct PhonePlaylistTitle: View {
                 if let pinModel, pinModel.canPin {
                     Spacer(minLength: 0)
                     let pinned = pinModel.layout.contains(pin)
-                    PhoneAlbumButton(label: pinned ? "Unpin from Home" : "Pin to Home", icon: "pin", active: pinned) {
+                    let pinLabel: InterfaceLabel = pin.kind == .radio
+                        ? (pinned ? .unpinStation : .pinStation)
+                        : (pinned ? .unpinHome : .pinHome)
+                    PhoneAlbumButton(label: language[pinLabel], icon: "pin", active: pinned) {
                         pinModel.toggle(pin)
                     }
                 }
@@ -437,7 +530,7 @@ struct PhonePlaylistEditRows: View {
         } message: { row in
             Text("Remove track \(row.position + 1), “\(row.trackName)”, from “\(document.pin.title)”?")
         }
-        .fullScreenCover(item: $moving) { row in
+        .sheet(item: $moving) { row in
             if let choices = document.moves(row) {
                 MoveDialog(title: row.trackName, scope: document.pin.title, range: choices,
                            entry: { document.entries[$0].trackName + " · " + document.entries[$0].artistName },
@@ -476,6 +569,7 @@ struct PhonePlaylistEditRows: View {
 }
 
 struct PlaylistPlayButton: View {
+    @Environment(\.appLanguage) private var language
     @Environment(\.listeningColors) private var colors
     let action: () -> Void
 
@@ -483,7 +577,7 @@ struct PlaylistPlayButton: View {
         Button(action: action) {
             HStack(spacing: 5) {
                 AppGlyph(name: "play").frame(width: 18, height: 18)
-                Text("Play")
+                Text(language[.play])
             }.font(.body.bold()).padding(.horizontal, 12).frame(minHeight: 44)
                 .foregroundStyle(colors.onAction).phoneSurface(colors.action, in: Capsule(), role: .action)
         }.buttonStyle(.plain)
@@ -517,6 +611,7 @@ private struct PlaylistMenuButton: ButtonStyle {
 }
 
 struct PhonePlaylistSongs<Actions: View, Shuffle: View>: View {
+    @Environment(\.appLanguage) private var language
     let session: DroppedNeedle.LibrarySession
     let player: LibraryPlayer
     let order: [PlaylistSlot]?
@@ -532,7 +627,9 @@ struct PhonePlaylistSongs<Actions: View, Shuffle: View>: View {
     let refreshing: Bool
     let play: ([Track], Int, Bool) -> Void
     let more: (Track) -> Void
-    let actions: ([Track], Binding<Bool>) -> Actions
+    let actions: ([Track], Binding<Bool>, Binding<Bool>) -> Actions
+    let smartEditor: (Binding<Bool>) -> SmartPlaylists
+    @State private var editingSmart = false
     let shuffle: ([Track]) -> Shuffle
     @State private var expanded = false
     @State private var offline = Set<String>()
@@ -604,27 +701,32 @@ struct PhonePlaylistSongs<Actions: View, Shuffle: View>: View {
                     fallback
                 }
                 if let refresh {
-                    PageAction(label: refreshing ? "Refreshing…" : "Refresh matches", icon: "refresh_cw", action: refresh)
+                    PageAction(label: language[refreshing ? .discoverRefresh : .homeRefreshMatches], icon: "refresh_cw", action: refresh)
                         .disabled(refreshing)
                 }
                 Spacer(minLength: 0)
                 PageAction(label: "Playlist actions", icon: "ellipsis_vertical") { expanded = true }
             }
-            .sheet(isPresented: $expanded) {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("Playlist actions").font(.headline).foregroundStyle(colors.text)
-                        .accessibilityAddTraits(.isHeader).padding(.vertical, 14)
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 0) { actions(songs, $expanded) }
-                            .buttonStyle(PlaylistMenuButton()).frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    Divider()
-                    HStack {
-                        Spacer()
-                        Button("Close") { expanded = false }.listeningSecondary().frame(minHeight: 48)
-                    }.padding(.vertical, 6)
-                }.padding(.horizontal, 16).padding(.top, 12).background(colors.surface)
-                    .presentationDetents([.height(530), .large]).presentationDragIndicator(.visible)
+            .sheet(isPresented: $expanded, onDismiss: { editingSmart = false }) {
+                // Switch within the current sheet instead of competing with a dismissal.
+                if editingSmart {
+                    smartEditor($expanded).editorSheet()
+                } else {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("Playlist actions").font(.headline).foregroundStyle(colors.text)
+                            .accessibilityAddTraits(.isHeader).padding(.vertical, 14)
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 0) { actions(songs, $expanded, $editingSmart) }
+                                .buttonStyle(PlaylistMenuButton()).frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        Divider()
+                        HStack {
+                            Spacer()
+                            Button("Close") { expanded = false }.listeningSecondary().frame(minHeight: 48)
+                        }.padding(.vertical, 6)
+                    }.padding(.horizontal, 16).padding(.top, 12).background(colors.surface)
+                        .presentationDetents([.height(530), .large]).presentationDragIndicator(.visible)
+                }
             }
             if songs.isEmpty && !tracks.isEmpty { Text("No tracks match this filter.").foregroundStyle(colors.muted) }
         }

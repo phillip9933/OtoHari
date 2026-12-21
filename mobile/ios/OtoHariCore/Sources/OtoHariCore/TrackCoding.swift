@@ -4,6 +4,22 @@ import CoreFoundation
 // Older saves have only the five display fields. Malformed optional tags
 // must never prevent the rest of an album or queue from decoding.
 extension Track {
+    // Keep prefetch hits across codec padding, but invalidate on a changed
+    // source or a materially different decoder timeline under the same ID.
+    package func waveformKey(duration: Double) -> String {
+        func milliseconds(_ value: Double?) -> Int? {
+            guard let value, value > 0, value <= 604800 else { return nil }
+            return Int(value * 1000)
+        }
+        let measured = milliseconds(duration) ?? 0
+        let expected = milliseconds(durationSeconds) ?? measured
+        let normalized = abs(expected - measured) <= 250 ? expected : measured
+        let audio = sourceAudio
+        let timeline = "wave3/\(id)/\(expected)/\(normalized)/\(format ?? "")"
+        let source = "\(audio?.fileSizeBytes ?? 0)/\(audio?.sampleRate ?? 0)/\(audio?.bitDepth ?? 0)/\(audio?.channels ?? 0)"
+        return "\(timeline)/\(source)"
+    }
+
     /// Translate only the metadata written by OfflineFiles.Track. Never import stream or artwork URLs.
     public static func earlierDownload(_ row: [String: Any]) throws -> Track {
         guard let id = row["id"] as? String, validID(id), let title = row["title"] as? String else {
@@ -16,6 +32,9 @@ extension Track {
                     "recordingMbid", "releaseGroupMbid", "genre", "dateAdded", "year", "format"] {
             values[key] = row[key]
         }
+        values["sampleRate"] = row["sourceSampleRate"]
+        values["bitDepth"] = row["sourceBitDepth"]
+        values["bitRate"] = row["sourceBitrate"]
         values["durationSeconds"] = row["duration"]
         values["albumArtistName"] = row["albumArtist"]
         values["replaygainTrackGain"] = row["replayGainTrackDb"]
@@ -30,6 +49,7 @@ extension Track {
     private enum Keys: String, CodingKey {
         case id, title, artistName, albumId, albumTitle, loudness, seed, durationSeconds
         case artistId, dateAdded, albumArtistId, albumArtistName, year, format, coverTile, coverUrl
+        case sourceAudio, sampleRate, bitDepth, bitRate, channels, fileSizeBytes
         case artistMbid, releaseGroupMbid, recordingMbid, genre, trackNumber, discNumber
         case replaygainTrackGain, replaygainTrackPeak, replaygainAlbumGain, replaygainAlbumPeak
     }
@@ -41,6 +61,13 @@ extension Track {
             (try? values.decode(String.self, forKey: key)).flatMap { validID($0) ? $0 : nil }
         }
         let albumArtist = (try? values.decode(String.self, forKey: .albumArtistName))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Local queues nest the original metadata. DN sends the tags on each file row.
+        let audio = (try? values.nestedContainer(keyedBy: Keys.self, forKey: .sourceAudio)) ?? values
+        let source = SourceAudio(rate: try? audio.decode(Int.self, forKey: .sampleRate),
+                                 depth: try? audio.decode(Int.self, forKey: .bitDepth),
+                                 bitrate: try? audio.decode(Int.self, forKey: .bitRate),
+                                 channels: try? audio.decode(Int.self, forKey: .channels),
+                                 bytes: try? audio.decode(Int64.self, forKey: .fileSizeBytes))
         self.init(id: try values.decode(String.self, forKey: .id), title: try values.decode(String.self, forKey: .title),
                   artistName: try values.decode(String.self, forKey: .artistName),
                   albumId: try values.decode(String.self, forKey: .albumId),
@@ -61,7 +88,8 @@ extension Track {
                   year: (try? values.decode(Int.self, forKey: .year)).flatMap { (1...9999).contains($0) ? $0 : nil },
                   format: sourceFormatLabel(try? values.decode(String.self, forKey: .format)),
                   coverTile: (try? values.decode(String.self, forKey: .coverTile)).flatMap(CollectionArt.trackTile)
-                    ?? (try? values.decode(String.self, forKey: .coverUrl)).flatMap(CollectionArt.trackCover))
+                    ?? (try? values.decode(String.self, forKey: .coverUrl)).flatMap(CollectionArt.trackCover),
+                  sourceAudio: source)
     }
 }
 

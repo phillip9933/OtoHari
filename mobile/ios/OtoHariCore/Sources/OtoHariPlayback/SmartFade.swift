@@ -5,6 +5,71 @@ import OtoHariCore
 struct SmartFade {
     static let choices = [0, 2000, 4000, 6000, 8000, 10000, 12000]
 
+    // Overlap is not the scan length. A 2 s fade can follow 3 s of
+    // silence. Look far enough inward to find the body without exceeding
+    // the existing 12 s analysis budget or half of either song.
+    static func analysisWindow(_ limit: Int) -> Int {
+        guard choices.contains(limit), limit > 0 else { return 0 }
+        return min(12_000, max(6_000, limit + 2_000))
+    }
+
+    // Analysis assets can use a quick duration estimate. Locate the tail
+    // on the audible item's timeline, but reject incompatible assets. A
+    // complete set of decoded bins is still required before trimming.
+    static func scanDuration(estimate: Double, playback: Double?) -> Double? {
+        guard (0.8...3600).contains(estimate) else { return nil }
+        guard let playback else { return estimate }
+        let tolerance = min(0.5, max(0.1, playback * 0.01))
+        guard (0.8...3600).contains(playback), abs(estimate - playback) <= tolerance else { return nil }
+        return playback
+    }
+
+    // The intro always starts at zero. If the separate scan asset has
+    // no duration yet, the queued item can bound the excerpt instead.
+    // Never use a catalog estimate, relax the tail check or accept live
+    // audio. EdgeSamples still requires the full requested PCM window.
+    static func introDuration(estimate: Double, queued: Double?) -> Double? {
+        if (estimate.isNaN || estimate == 0), let queued {
+            return scanDuration(estimate: queued, playback: nil)
+        }
+        return scanDuration(estimate: estimate, playback: nil)
+    }
+
+    // Only retain the last pair of RMS and peak bins. A seek resets the
+    // decoder clocks, while measurements belong to the same two assets.
+    // Never retain the decks, audio data, gain settings or a scheduled cue.
+    struct Measurement<Deck: AnyObject> {
+        weak var active: Deck?
+        weak var next: Deck?
+        let limit: Int
+        let tail, head: Edge
+
+        func reuse(_ from: Deck, _ to: Deck, limit: Int, duration: Double) -> (Edge, Edge)? {
+            guard active === from, next === to, self.limit == limit,
+                  duration.isFinite, abs(duration - tail.duration) <= 0.001 else { return nil }
+            return (tail, head)
+        }
+    }
+
+    // Reuse the player tick. Only a failed read can schedule a second
+    // scan, never a complete analysis that found no usable transition.
+    struct ScanRetry {
+        private var earliest: TimeInterval?
+        private(set) var retried = false
+
+        mutating func readFailed(now: TimeInterval) {
+            if !retried { earliest = now + 2 }
+        }
+
+        mutating func startIfDue(now: TimeInterval, remaining: Double, speed: Float, limit: Int) -> Bool {
+            guard let earliest, now >= earliest, remaining.isFinite, speed.isFinite,
+                  remaining > max(8, Double(limit) / 1000 + 3) * max(1, Double(speed)) else { return false }
+            self.earliest = nil
+            retried = true
+            return true
+        }
+    }
+
     // The countdown is measured on the media timeline, while Task.sleep uses real time.
     static func countdownDelay(remainingMs: Int, speed: Float) -> UInt64 {
         let rate = speed.isFinite ? max(1, Double(speed)) : 1
@@ -23,6 +88,7 @@ struct SmartFade {
     struct Cue {
         let body: Double
         let silence, soft: Int
+        let silentWindow: Bool
     }
 
     struct Edge {
@@ -43,11 +109,24 @@ struct SmartFade {
                 body = (levels.max() ?? 0) * gain
             }
             let silence = min(0.0018, body * 0.01)
-            // Keep trims strictly below a quarter, even at an exact bin boundary.
-            let bins = levels.prefix((Int(duration * 1000) - 1) / 400).prefix { $0 * gain <= silence }.count
+            // Compression can leave tiny residuals across an otherwise silent
+            // window. Reserve one decoded bin for the splice only if even
+            // the peaks stay below the existing gain-adjusted cutoff.
+            let quiet = levels.prefix { $0 * gain <= silence }.count
+            // With no tag, an entire window of dither becomes its own loudness
+            // reference. Only accept two 16-bit steps, before AND after gain,
+            // across every bin. Never raise the cutoff for a partial window.
+            let floor = (2.0 / 32768) / max(1, gain)
+            let dither = reference.trackGainDB?.isFinite != true && levels.allSatisfy { $0 <= floor }
+                && peaks.allSatisfy { $0 <= floor }
+            let silentWindow = levels.count >= 4 && peaks.count == levels.count
+                && (dither || (quiet == levels.count && peaks.allSatisfy { $0 * gain <= silence }))
+            let available = silentWindow ? levels.count - 1 : quiet
+            let bins = min(available, (Int(duration * 1000) - 1) / 400)
             // Allow for rounding in the server's dB tags at the -14 dB boundary.
             let soft = min(0.126, max(0.0056, body * 0.201))
-            return Cue(body: body, silence: bins * 100, soft: run(after: bins, gain: gain, below: soft))
+            return Cue(body: body, silence: bins * 100, soft: run(after: bins, gain: gain, below: soft),
+                       silentWindow: silentWindow)
         }
 
         func run(after bins: Int, gain: Double, below threshold: Double) -> Int {
@@ -63,11 +142,61 @@ struct SmartFade {
     }
 
     static func eligible(_ from: Track, _ to: Track, shuffled: Bool, profile: FadeProfile) -> Bool {
-        guard from.id != to.id, !from.continuesAlbum(to, shuffled: shuffled) else { return false }
+        exclusion(from, to, shuffled: shuffled, profile: profile) == nil
+    }
+
+    static func exclusion(_ from: Track, _ to: Track, shuffled: Bool, profile: FadeProfile) -> InterfaceLabel? {
+        if from.continuesAlbum(to, shuffled: shuffled) { return .fadeOrdered }
+        if profile.songs[from.id] != nil || profile.songs[to.id] != nil { return .fadeOverride }
+        if from.id == to.id { return .fadeUnsupported }
         let minimum = Double(max(400, profile.defaults.input, profile.defaults.output)) * 0.002
-        return [from, to].allSatisfy {
-            profile.songs[$0.id] == nil && (minimum...3600).contains($0.durationSeconds ?? 0)
+        let valid = [from, to].allSatisfy { track in
+            // Some playlist rows omit duration. The two decoded durations
+            // are independently validated before scheduling the transition.
+            return track.durationSeconds.map { (minimum...3600).contains($0) } ?? true
         }
+        return valid ? nil : .fadeUnsupported
+    }
+
+    // The 1.8 pulse fallback is for two full-level edges only. Detect rises
+    // in playback order, then count 100 ms bins from the cut on each side.
+    private struct Pulses {
+        let offsets: [Int]
+        let period: Double
+
+        init?(_ edge: Edge, tail: Bool) {
+            let bins = edge.levels
+            var hits: [Int] = []
+            for i in bins.indices.dropFirst() {
+                let index = tail ? bins.count - 1 - i : i
+                let value = bins[index], prior = bins[index + (tail ? 1 : -1)]
+                if value >= 0.09, value - prior >= 0.035, value >= 1.45 * prior,
+                   hits.last.map({ i - $0 >= 3 }) ?? true { hits.append(i) }
+            }
+            guard hits.count >= 5, let first = hits.first, let last = hits.last else { return nil }
+            let interval = Double(last - first) / Double(hits.count - 1)
+            guard (3...10).contains(interval),
+                  zip(hits, hits.dropFirst()).allSatisfy({ abs(Double($0.1 - $0.0) - interval) <= 1 })
+            else { return nil }
+            offsets = tail ? hits.reversed().map { bins.count - $0 } : hits
+            guard Double(offsets[0]) <= interval + 1 else { return nil }
+            period = interval
+        }
+    }
+
+    private static func rhythmicOverlap(_ tail: Edge, _ head: Edge, limit: Int) -> Int {
+        guard limit >= 400, let a = Pulses(tail, tail: true), let b = Pulses(head, tail: false),
+              abs(a.period - b.period) <= 0.06 * min(a.period, b.period) else { return 0 }
+        // Never truncate to the cap or stretch audio. Shorten by a whole
+        // pulse until every pair of hits lands in the same measured bin.
+        for count in (2...4).reversed() {
+            let bins = a.offsets[count - 1] + b.offsets[0]
+            if bins >= 4, bins * 100 <= limit,
+               (1..<count).allSatisfy({ a.offsets[count - 1 - $0] + b.offsets[$0] == bins }) {
+                return bins * 100
+            }
+        }
+        return 0
     }
 
     private let tail, head: Edge
@@ -82,12 +211,22 @@ struct SmartFade {
         guard Self.choices.contains(maximum), maximum > 0, tail.valid, head.valid,
               [outgoing, incoming].allSatisfy({ $0.gain.isFinite && $0.gain > 0 }) else { return nil }
         let a = tail.cue(outgoing), b = head.cue(incoming)
+        guard !a.silentWindow || !b.silentWindow else { return nil }
         let limit = min(maximum, Int(min(tail.duration, head.duration) * 500),
                         tail.levels.count * 100 - a.silence, head.levels.count * 100 - b.silence)
         self.tail = tail
         self.head = head
         tailSilence = a.silence
         headStart = b.silence
+
+        if a.soft == 0, b.soft == 0, a.silence == 0, b.silence == 0 {
+            let aligned = Self.rhythmicOverlap(tail, head, limit: limit)
+            guard aligned > 0 else { return nil }
+            overlap = aligned
+            fadeIn = aligned
+            fadeOut = aligned
+            return
+        }
 
         // Don't treat soft music as disposable silence. Bring the incoming
         // track up promptly and let its natural intro play over the decay.
@@ -128,8 +267,205 @@ struct SmartFade {
         return UInt64(min(15, max(3, Double(ramp) / (4 * rate))))
     }
 
+    func fits(_ defaults: TrackFades) -> Bool {
+        let minimum = Double(max(400, defaults.input, defaults.output)) * 0.002
+        return tail.duration >= minimum && head.duration >= minimum
+    }
+
+    // The current item can briefly lose its timebase during a refill.
+    // Never extrapolate through the gap. Only a new, valid media reading
+    // can authorize the handoff, subject to the original cue deadline.
+    struct OutgoingClock {
+        enum Reading: Equatable { case wait, stop, remaining(Double) }
+        private var missingSince: TimeInterval?
+
+        mutating func read(duration: Double, position: Double, mixing: Bool, now: TimeInterval) -> Reading {
+            guard duration.isFinite, position.isFinite else {
+                if mixing { return .stop }
+                let start = missingSince ?? now
+                missingSince = start
+                return now - start < 0.24 ? .wait : .stop
+            }
+            missingSince = nil
+            guard (0.8...3600).contains(duration), position >= 0, position < duration else { return .stop }
+            return .remaining(duration - position)
+        }
+    }
+
+    // A paused decoder can be ready without loading the samples at the
+    // cue. Request data once per standby, before the cut or while waiting
+    // for a verified silent tail. Only handoff() may authorize playback.
+    struct Preroll {
+        private(set) var requested = false
+
+        mutating func startIfDue(untilCueMs: Int, speed: Float, rate: Float,
+                                 ready: Bool, buffer: @autoclosure () -> CueBuffer) -> Bool {
+            guard untilCueMs > 0, Double(untilCueMs) <= 5000 * Double(speed) else { return false }
+            return request(speed: speed, rate: rate, ready: ready, buffer: buffer())
+        }
+
+        enum BufferedCue { case prime, wait, arm }
+
+        // A late scan can leave a paused decoder waiting for a request
+        // before it loads the intro. A request alone never makes it safe
+        // to replace the queue. Require fresh coverage on a later tick.
+        mutating func bufferedCue(untilCueMs: Int, speed: Float, buffer: CueBuffer) -> BufferedCue {
+            if buffer == .primed { return .arm }
+            return startIfDue(untilCueMs: untilCueMs, speed: speed, rate: 0, ready: true,
+                              buffer: buffer) ? .prime : .wait
+        }
+
+        mutating func recover(_ plan: SmartFade, duration: Double, remaining: Double, manual: Int,
+                              speed: Float, gain: Double, rate: Float, ready: Bool, buffer: CueBuffer) -> Bool {
+            guard !requested, buffer.needsPreroll,
+                  plan.canWaitForSilence(duration: duration, remaining: remaining, manual: manual,
+                                         speed: speed, gain: gain) else { return false }
+            return request(speed: speed, rate: rate, ready: ready, buffer: buffer)
+        }
+
+        private mutating func request(speed: Float, rate: Float, ready: Bool,
+                                      buffer: @autoclosure () -> CueBuffer) -> Bool {
+            guard !requested, ready, rate == 0, speed.isFinite, speed > 0, buffer().needsPreroll else { return false }
+            requested = true
+            return true
+        }
+    }
+
+    // A successful AVPlayer seek can precede a readable item timebase.
+    // Keep the original queue untouched and poll only the paused standby.
+    // The caller checks the media deadline again before arming the mix.
+    private static let introTolerance = 0.01
+
+    @MainActor static func confirmIntro(_ cue: Double, read: () -> Double?) async -> Bool {
+        for attempt in 0...12 {
+            guard !Task.isCancelled, let position = read() else { return false }
+            if abs(position - cue) <= introTolerance { return true }
+            if attempt == 12 { break }
+            do { try await Task.sleep(nanoseconds: 20_000_000) } catch { return false }
+        }
+        return false
+    }
+
+    // Immediate start can stall without a notification when no data is
+    // available. Require the actual cue and a full second of playback in
+    // the same buffered range. A range before an intro seek is not enough.
+    func bufferedAtCue(start: Double, end: Double, speed: Float) -> Bool {
+        buffered(start: start, end: end, cue: Double(headStart) / 1000, speed: speed)
+    }
+
+    private func buffered(start: Double, end: Double, cue: Double, speed: Float) -> Bool {
+        guard start.isFinite, end.isFinite, speed.isFinite, speed > 0 else { return false }
+        return start <= cue && end >= cue + Double(speed)
+    }
+
+    func canStart(elapsed: Int, speed: Float) -> Bool {
+        // A 20 ms splice is easy to miss on a busy main thread. If we
+        // are already in measured dead air there is no outro left to cut.
+        elapsed >= 0 && elapsed <= Self.overshoot(speed: speed) && elapsed < startBeforeEnd
+    }
+
+    // Never restart a missed overlap. After a natural decay, wait another
+    // bin for timeline uncertainty before switching directly at full level.
+    // Leave a manual ramp and the last second of auto-advance alone.
+    func canRecoverSplice(elapsed: Int, speed: Float, duration: Double, gain: Double, manual: Int = 0) -> Bool {
+        guard overlap == 20 || (manual == 0 && elapsed >= overlap + 100),
+              elapsed >= overlap, speed.isFinite, speed > 0,
+              gain.isFinite, gain > 0, abs(duration - tail.duration) <= 0.1,
+              Double(startBeforeEnd - elapsed) > 1000 * max(1, Double(speed)) else { return false }
+        let floor = (2.0 / 32768) / max(1, gain)
+        // Bins run backwards from EOF. Check all remaining audio plus
+        // 100 ms of timeline tolerance. Codec ringing at the start of the
+        // quiet section cannot be cut once it has already played.
+        let remaining = startBeforeEnd - elapsed
+        let bins = min(tailSilence / 100, (remaining + 200) / 100)
+        return tail.peaks.prefix(bins).allSatisfy { $0 <= floor }
+    }
+
+    // A late analysis or seek can miss the normal pre-roll deadline. Leave
+    // the ordinary player untouched until *after* the measured splice, and
+    // allow the standby to wait only while a silent handoff is still possible.
+    func canWaitForSilence(duration: Double, remaining: Double, manual: Int, speed: Float, gain: Double) -> Bool {
+        guard manual == 0, (0...3601).contains(remaining), speed.isFinite, speed > 0 else { return false }
+        // The first quiet bin may still contain codec ringing. As the
+        // playhead advances the unplayed prefix can only shrink. Check if
+        // even the last safe tick is quiet before keeping a decoder alive.
+        // This is permission to wait only. Recheck the actual cue at commit.
+        let reserve = 1000 * max(1, Double(speed))
+        guard reserve < Double(tailSilence), Int(remaining * 1000) > Int(reserve) else { return false }
+        let latest = startBeforeEnd - Int(reserve) - 1
+        return canRecoverSplice(elapsed: latest, speed: speed, duration: duration, gain: gain)
+    }
+
+    // Missing range information is common for local assets. A decoder
+    // explicitly reporting an empty buffer must never replace the queue.
+    enum CueBuffer {
+        case empty, unconfirmed, partial, primed
+
+        // A paused player with just a short packet at the cue can stall
+        // there indefinitely. Never infer starvation from absent ranges.
+        var needsPreroll: Bool { self == .empty || self == .partial }
+    }
+
+    // A missing range list is normal for some local files. A nonempty list
+    // entirely before or after the intro seek is evidence of a real gap.
+    func cueBuffer<R: Sequence>(empty: Bool, ranges: R, speed: Float, position: Double) -> CueBuffer
+        where R.Element == (start: Double, end: Double) {
+        guard !empty else { return .empty }
+        let target = Double(headStart) / 1000
+        // The first playable sample can also be just past zero without a
+        // seek. Check the paused clock itself, never round across a gap.
+        // Only a fresh, untrimmed item can use zero before its clock exists.
+        let cue = headStart == 0 && position.isNaN ? 0 : position
+        guard cue.isFinite, cue >= 0, abs(cue - target) <= Self.introTolerance else { return .empty }
+        var reported = false, containsCue = false
+        for range in ranges {
+            reported = true
+            guard range.start.isFinite, range.end.isFinite, range.start <= cue, range.end > cue else { continue }
+            if buffered(start: range.start, end: range.end, cue: cue, speed: speed) { return .primed }
+            containsCue = true
+        }
+        if !reported { return .unconfirmed }
+        return containsCue ? .partial : .empty
+    }
+
+    enum Handoff { case start, wait, skip }
+
+    // Metadata or a change in audio processing can briefly rebuild a mix
+    // after arming. Keep the original queue playing through that tick.
+    // A delayed start still needs a buffered cue and measured silence.
+    func handoff(duration: Double, remaining: Double, elapsed: Int, speed: Float,
+                 gain: Double, manual: Int, armed: Bool, ready: Bool, buffer: CueBuffer) -> Handoff {
+        guard abs(duration - tail.duration) <= 0.1 else { return .skip }
+        if ready && buffer != .empty {
+            if armed && canStart(elapsed: elapsed, speed: speed) { return .start }
+            if buffer == .primed && canRecoverSplice(elapsed: elapsed, speed: speed, duration: duration,
+                                             gain: gain, manual: manual) { return .start }
+        }
+        // The first tick can coincide with a short refill or mix refresh.
+        // Retry inside the existing cue tolerance even for a subsecond gap.
+        // Once it expires only verified silence can permit a late switch.
+        if armed, manual == 0, speed.isFinite, speed > 0, remaining > 0,
+           canStart(elapsed: elapsed, speed: speed), elapsed < Self.overshoot(speed: speed) {
+            return .wait
+        }
+        return canWaitForSilence(duration: duration, remaining: remaining, manual: manual,
+                                 speed: speed, gain: gain) ? .wait : .skip
+    }
+
     func inTime(duration: Double, remaining: Double, manual: Int) -> Bool {
         abs(duration - tail.duration) <= 0.1 && remaining * 1000 > Double(max(manual, startBeforeEnd) + 1000)
+    }
+
+    // A seek or slow scan may leave less than the usual second of lead.
+    // If no manual ramps need replacing, a fully buffered deck can still
+    // make the original cue. Keep a quarter second of real setup time and
+    // a full second of quiet tail before the queue could advance on its own.
+    // This never authorizes a late cut into low-level music.
+    func canPrepareBufferedCue(duration: Double, remaining: Double, speed: Float, defaults: TrackFades) -> Bool {
+        guard !defaults.enabled, speed.isFinite, speed > 0, remaining.isFinite,
+              remaining <= duration, abs(duration - tail.duration) <= 0.1,
+              Double(tailSilence) > 1000 * max(1, Double(speed)) else { return false }
+        return remaining * 1000 - Double(startBeforeEnd) >= 250 * Double(speed)
     }
 
     enum Preparation { case wait, arm, skip }

@@ -10,9 +10,20 @@ public struct DiscoveryCard: Sendable {
 
     // Keep the same release selected after a refresh or a new library arrival.
     fileprivate var focusID: String? {
-        guard let weekly else { return preference }
-        let id = weekly.group.map { "group:" + $0 } ?? weekly.local.map { "album:" + $0.key }
-        return id.map { weekly.heading + ":" + $0 }
+        if let weekly {
+            let id = weekly.group.map { "group:" + $0 } ?? weekly.local.map { "album:" + $0.key }
+            return id.map { weekly.heading + ":" + $0 }
+        }
+        if let preference { return preference }
+        guard let items = guide?.items, items.count == 1, let item = items.first else { return nil }
+        // A chart song can link to an album shared by several cards.
+        // Use the recording itself, never the cover or the parent album.
+        if let recording = item.song?.recording { return "recording:" + recording }
+        if let group = item.album?.group { return "group:" + group }
+        if let album = item.album?.albumID { return "album:" + album }
+        if let artist = item.artist { return "artist:" + artist.id }
+        if let local = item.local, local.kind == .artist || local.kind == .genre { return local.id }
+        return nil
     }
 
     public func returnKey(_ index: Int) -> String {
@@ -55,8 +66,10 @@ public struct DiscoveryPreview: Sendable {
     public let cards: [DiscoveryCard]
     public let note: String
     private let weekAnswered: Int?
+    public let weeklyRefresh: WeeklyRefresh?
 
-    init(cards: [DiscoveryCard], note: String, weekAnswered: Int? = nil) {
+    init(cards: [DiscoveryCard], note: String, weekAnswered: Int? = nil, weeklyRefresh: WeeklyRefresh? = nil) {
+        self.weeklyRefresh = weeklyRefresh
         self.cards = cards
         self.note = note
         self.weekAnswered = weekAnswered
@@ -80,15 +93,16 @@ public extension DiscoverGuide {
 }
 
 /// The server chooses the first unanswered album. Never infer it from the set order.
-func nextDiscoverPick(_ home: Row) -> DiscoveryPreview {
+func nextDiscoverPick(_ home: Row, access: LibraryAccess? = nil) -> DiscoveryPreview {
     let preview = home.row("discover_preview")
     let row = preview.row("next")
-    guard let album = WeeklyAlbum(row, tab: .week) else {
+    guard let album = WeeklyAlbum(row, tab: .week, access: access) else {
         let date = weeklyDate(preview["next_set_at"])
         return DiscoveryPreview(cards: [], note: date.isEmpty ? "No new pick right now." : "Next set " + date)
     }
     let tile = album.local.map { "album:" + $0.key } ?? album.group.map { "group:" + $0 }
-    let card = DiscoveryCard(title: album.title, subtitle: album.artist, tile: tile, weekly: album, guide: nil)
+    let subtitle = [album.artist, album.membership].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    let card = DiscoveryCard(title: album.title, subtitle: subtitle, tile: tile, weekly: album, guide: nil)
     return DiscoveryPreview(cards: [card], note: row.text("reason"))
 }
 
@@ -113,12 +127,7 @@ extension DroppedNeedle.LibrarySession {
         }
         if let tab = shelf.weekly {
             let page = try await weekly(tab)
-            let cards = page.albums.map { album -> DiscoveryCard in
-                let detail = [album.artist, album.status, album.heading].filter { !$0.isEmpty }.joined(separator: " · ")
-                let tile = album.local.map { "album:" + $0.key } ?? album.group.map { "group:" + $0 }
-                return DiscoveryCard(title: album.title, subtitle: detail, tile: tile, weekly: album, guide: nil)
-            }
-            return DiscoveryPreview(cards: cards, note: page.note, weekAnswered: tab == .week ? page.answered([]) : nil)
+            return page.shelfPreview(tab)
         }
         guard let section = shelf.explore else { throw DNError.invalidResponse }
         let page = try await explore(section, period: period)
@@ -127,5 +136,17 @@ extension DroppedNeedle.LibrarySession {
                           guide: DiscoverGuide(title: shelf.titleFor(period), items: [$0]))
         }
         return DiscoveryPreview(cards: cards, note: page.notice)
+    }
+}
+
+extension WeeklyPage {
+    func shelfPreview(_ tab: WeeklyTab) -> DiscoveryPreview {
+        let cards = albums.map { album -> DiscoveryCard in
+            let detail = [album.artist, album.status, album.heading].filter { !$0.isEmpty }.joined(separator: " · ")
+            let tile = album.local.map { "album:" + $0.key } ?? album.group.map { "group:" + $0 }
+            return DiscoveryCard(title: album.title, subtitle: detail, tile: tile, weekly: album, guide: nil)
+        }
+        return DiscoveryPreview(cards: cards, note: note, weekAnswered: tab == .week ? answered([]) : nil,
+                                weeklyRefresh: updating ? WeeklyRefresh() : nil)
     }
 }

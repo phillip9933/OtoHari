@@ -56,11 +56,12 @@ final class AppleRuntimeTests: ClientFixture {
             defer { deck.close() }
             let live = try XCTUnwrap(deck.item.asset as? AVURLAsset)
             let scan = try XCTUnwrap(deck.independentAsset())
+            let retry = try XCTUnwrap(deck.independentAsset(for: .preciseTail))
             let waveform = try XCTUnwrap(deck.independentAsset())
             let standby = try XCTUnwrap(PlaybackItem(shadowing: deck))
             defer { standby.close() }
             let prepared = try XCTUnwrap(standby.item.asset as? AVURLAsset)
-            let assets = [live, scan, waveform, prepared]
+            let assets = [live, scan, retry, waveform, prepared]
             XCTAssertEqual(Set(assets.map { ObjectIdentifier($0) }).count, assets.count)
             if source.file != nil {
                 XCTAssertTrue(assets.allSatisfy { $0.url == file })

@@ -3,7 +3,7 @@ import Foundation
 import FoundationNetworking
 #endif
 
-/// Never use remote metadata as a playable Track or Pin.
+/// Remote metadata can identify a catalog page but cannot grant library playback.
 public enum CatalogKind: String, Sendable, CaseIterable { case album, track }
 
 public struct CatalogItem: Sendable {

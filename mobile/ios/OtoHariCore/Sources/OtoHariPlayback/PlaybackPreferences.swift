@@ -11,9 +11,10 @@ import OtoHariCore
 public final class PlaybackPreferences: ObservableObject {
     @Published public private(set) var wifi = StreamQuality()
     @Published public private(set) var cellular = StreamQuality()
+    @Published public private(set) var bufferOnCellular = false
     @Published public private(set) var equalizer = Equalization()
     private let curves = EqualizerStore(prefs: .standard)
-    var sound: SoundSettings { equalizer.effective }
+    package var sound: SoundSettings { equalizer.effective }
     @Published public private(set) var fades = FadeProfile()
 
     private var storedFades: SongFadeStore?
@@ -43,6 +44,7 @@ public final class PlaybackPreferences: ObservableObject {
     }
 
     func setFades(_ value: TrackFades?, for id: String?) {
+        if let id, storedFades == nil || id.isEmpty || id.count > 256 { return }
         fades.set(value, for: id)
         let prefs = UserDefaults.standard
         if id == nil {
@@ -124,6 +126,26 @@ public final class PlaybackPreferences: ObservableObject {
     }
 
     @Published public private(set) var theme = DeviceTheme.preset(.dark)
+    @Published public private(set) var followsTheme = false
+
+    public func followTheme(_ enabled: Bool) {
+        guard let owner, enabled != followsTheme else { return }
+        UserDefaults.standard.set(enabled, forKey: owner + ".followTheme")
+        followsTheme = enabled
+        theme = resolvedTheme(owner)
+    }
+
+    private func resolvedTheme(_ key: String) -> DeviceTheme {
+        .selected(local: UserDefaults.standard.string(forKey: key + ".theme"),
+                  account: UserDefaults.standard.string(forKey: key + ".accountTheme"), follow: followsTheme)
+    }
+
+    public func applyAccountTheme(_ value: DeviceTheme?) {
+        guard followsTheme, let owner else { return }
+        UserDefaults.standard.set(value?.key, forKey: owner + ".accountTheme")
+        theme = value ?? resolvedTheme(owner)
+    }
+
     @Published public private(set) var profileTheme: DeviceTheme?
     @Published public private(set) var customTheme: DeviceTheme?
     @Published public private(set) var artworkScope = ArtworkScope.off
@@ -149,6 +171,8 @@ public final class PlaybackPreferences: ObservableObject {
     // A downloaded revision and Undo leave the last local edit intact.
     public func selectTheme(_ value: DeviceTheme) {
         guard let owner, value.style?.issue == nil else { return }
+        followsTheme = false
+        UserDefaults.standard.set(false, forKey: owner + ".followTheme")
         UserDefaults.standard.set(value.key, forKey: owner + ".theme")
         theme = value
     }
@@ -164,6 +188,8 @@ public final class PlaybackPreferences: ObservableObject {
             UserDefaults.standard.set(value.key, forKey: owner + ".profileTheme")
             profileTheme = value
         }
+        followsTheme = false
+        UserDefaults.standard.set(false, forKey: owner + ".followTheme")
         UserDefaults.standard.set(value.key, forKey: owner + ".theme")
         theme = value
     }
@@ -303,7 +329,8 @@ public final class PlaybackPreferences: ObservableObject {
         owner = key
         earlierScope = scope
         artworkScope = ArtworkScope(rawValue: UserDefaults.standard.string(forKey: key + ".artworkColors") ?? "") ?? .off
-        theme = .restore(UserDefaults.standard.string(forKey: key + ".theme"))
+        followsTheme = UserDefaults.standard.bool(forKey: key + ".followTheme")
+        theme = resolvedTheme(key)
         let saved = DeviceTheme.restore(UserDefaults.standard.string(forKey: key + ".profileTheme"))
         if case .profile = saved { profileTheme = saved } else { profileTheme = nil }
         let custom = DeviceTheme.restore(UserDefaults.standard.string(forKey: key + ".customTheme"))
@@ -323,6 +350,9 @@ public final class PlaybackPreferences: ObservableObject {
         storedFades = store
         fades.songs = store.rules
         autoplay = UserDefaults.standard.bool(forKey: key + ".autoplay")
+        #if os(iOS)
+        bufferOnCellular = SongBuffer.cellularPreference(in: .standard, owner: key)
+        #endif
         wifi = StreamQuality(key: UserDefaults.standard.string(forKey: key + ".wifi"))
         cellular = StreamQuality(key: UserDefaults.standard.string(forKey: key + ".cellular"))
     }
@@ -330,6 +360,18 @@ public final class PlaybackPreferences: ObservableObject {
     public func set(_ quality: StreamQuality, cellular useCellular: Bool) {
         if useCellular { cellular = quality } else { wifi = quality }
         if let owner { UserDefaults.standard.set(quality.key, forKey: owner + (useCellular ? ".cellular" : ".wifi")) }
+    }
+
+    public func setBufferOnCellular(_ enabled: Bool) {
+        bufferOnCellular = enabled
+        if let owner { UserDefaults.standard.set(enabled, forKey: owner + ".bufferOnCellular") }
+    }
+
+    // Use a single path snapshot when the phone is switching networks.
+    var canBufferCurrentSong: Bool {
+        let path = monitor.currentPath
+        return !offlineOnly && SongBuffer.allowsReadAhead(route: Self.route(for: path),
+            constrained: path.isConstrained, expensive: path.isExpensive, cellular: bufferOnCellular)
     }
 
     var metered: Bool {

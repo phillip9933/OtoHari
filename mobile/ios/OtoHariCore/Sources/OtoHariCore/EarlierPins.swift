@@ -16,9 +16,13 @@ public struct EarlierPins: Sendable {
                           smart: draft.smart + smart.filter { lists.insert($0.id).inserted }, titles: draft.titles)
     }
 
-    // Startup imports only pinned playlists. All other earlier content remains opt-in.
-    public func addingPlaylists(to draft: HomeLayout) -> HomeLayout {
-        let additions = pins.filter { $0.kind == .playlist || $0.kind == .smart || $0.kind == .localSmart }
+    public var playlistPins: [Pin] {
+        pins.filter { $0.kind == .playlist || $0.kind == .smart || $0.kind == .localSmart }
+    }
+
+    // Manual recovery can select just one pin without resetting the startup migration.
+    public func addingPlaylists(to draft: HomeLayout, only: Pin? = nil) -> HomeLayout {
+        let additions = playlistPins.filter { only == nil || $0.id == only?.id }
         let local = Set(additions.filter { $0.kind == .localSmart }.map(\.id))
         var known = Set(draft.smart.map(\.id))
         let definitions = smart.filter { local.contains($0.pin.id) && known.insert($0.id).inserted }
@@ -88,6 +92,15 @@ public struct EarlierPins: Sendable {
             for pin in draft.pins where pin.kind == .track {
                 if let track = pin.track { index.add(track) }
             }
+            // Match only songs accepted by this review, even when the catalog pin
+            // precedes the song. Native edits and the first valid occurrence win.
+            var tracks = Set(draft.pins.map(\.id))
+            for value in rows {
+                guard let row = value as? Row, row["kind"] as? String == "track",
+                      let pin = Self.trackPin(row), tracks.insert(pin.id).inserted,
+                      let song = pin.track else { continue }
+                index.add(song)
+            }
             return index
         }()
         for value in rows {
@@ -127,6 +140,18 @@ public struct EarlierPins: Sendable {
         return mix.valid ? mix : nil
     }
 
+    private static func trackPin(_ row: Row) -> Pin? {
+        guard let id = field(row, "id"), validID(id), let title = field(row, "title"),
+              var track = (row["track"] ?? Row()) as? Row,
+              track["id"] == nil || field(track, "id") == id else { return nil }
+        track["id"] = id
+        track["title"] = title
+        for (key, target) in [("artist","artist"), ("album","album"), ("localId","albumId"), ("mbid","releaseGroupMbid")] {
+            if let text = field(row, key) { track[target] = text }
+        }
+        return try? Track.earlierDownload(track).pin
+    }
+
     private static func pin(_ row: Row, _ mixes: [UUID: LibraryMix], _ lists: [UUID: DeviceList], _ plans: Row,
                             _ library: () -> LibraryIDs) -> Pin? {
         guard let id = field(row, "id"), let title = field(row, "title"), let kind = field(row, "kind") else { return nil }
@@ -135,18 +160,14 @@ public struct EarlierPins: Sendable {
             let catalog = field(row, "mbid")
             let missing = row["localId"] == nil || row["localId"] is NSNull
             let local = missing ? library().resolve(kind, id, catalog) : field(row, "localId")
+            if missing, local == nil, let catalog, id.lowercased() == catalog.lowercased() {
+                return Pin.catalog(kind == "artist" ? .catalogArtist : .catalogAlbum, key: catalog,
+                                   title: title, detail: field(row, "artist") ?? "")
+            }
             guard let local, validID(local) else { return nil }
             return Pin(kind == "artist" ? .artist : .album, local, title, field(row, "artist") ?? "",
                        radioID: catalog)
-        case "track":
-            guard validID(id), var track = (row["track"] ?? Row()) as? Row,
-                  track["id"] == nil || field(track, "id") == id else { return nil }
-            track["id"] = id
-            track["title"] = title
-            for (key, target) in [("artist","artist"), ("album","album"), ("localId","albumId"), ("mbid","releaseGroupMbid")] {
-                if let text = field(row, key) { track[target] = text }
-            }
-            return try? Track.earlierDownload(track).pin
+        case "track": return trackPin(row)
         case "genre": return Pin(.genre, id, title)
         case "playlist", "dn-smart":
             guard validID(id) else { return nil }

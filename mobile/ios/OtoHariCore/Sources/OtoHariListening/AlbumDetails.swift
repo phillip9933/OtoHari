@@ -185,10 +185,7 @@ struct PhoneAlbumHeader<Shuffle: View>: View {
     private var metadata: String {
         let year = state.profile?.stats.components(separatedBy: " · ").first.flatMap { Int($0) }
             ?? tracks.lazy.compactMap(\.year).first
-        let formats = Set(tracks.map { $0.format?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() ?? "" })
-        let lossless: Set<String> = ["FLAC", "ALAC", "WAV", "PCM", "AIFF", "APE", "WAVPACK-LOSSLESS"]
-        let quality = !formats.isEmpty && formats.isSubset(of: lossless) ? "Lossless" :
-            (formats.count == 1 ? formats.first ?? "" : "")
+        let quality = albumQuality(tracks, language: language, paged: paged, total: state.profile?.trackCount) ?? ""
         return [year.map { String($0) } ?? "", quality].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
@@ -196,7 +193,7 @@ struct PhoneAlbumHeader<Shuffle: View>: View {
         Color.clear.aspectRatio(1.22, contentMode: .fit).frame(maxWidth: 520)
             .overlay {
                 GeometryReader { size in
-                    AlbumThumbnail(session: session, id: pin.key, side: size.size.width, turnCover: turnCover)
+                    AlbumThumbnail(session: session, id: pin.key, side: size.size.width, turnCover: turnCover, group: pin.artworkGroup)
                         .position(x: size.size.width / 2, y: size.size.height / 2)
                 }.clipped()
             }
@@ -278,9 +275,13 @@ struct PhoneAlbumHeader<Shuffle: View>: View {
 
     private func finish(_ route: Action) { menu = false; action(route) }
 
-    @ViewBuilder private func pinAction(_ item: Pin, kind: String) -> some View {
+    @ViewBuilder private func pinAction(_ item: Pin) -> some View {
         if model.canPin {
-            row(model.layout.contains(item) ? "Unpin \(kind) from Home" : "Pin \(kind) to Home", icon: "pin") {
+            let pinned = model.layout.contains(item)
+            let label: InterfaceLabel = item.kind == .radio
+                ? (pinned ? .unpinStation : .pinStation)
+                : (pinned ? .unpinAlbum : .pinAlbum)
+            row(language[label], icon: "pin") {
                 model.toggle(item)
             }
         }
@@ -294,10 +295,10 @@ struct PhoneAlbumHeader<Shuffle: View>: View {
                     if let stats = state.profile?.stats, !stats.isEmpty {
                         Text(stats).font(.subheadline).foregroundStyle(colors.muted)
                     }
-                    pinAction(pin, kind: "album")
+                    pinAction(pin)
                     if !session.offlineOnly, let radio = state.profile?.radio ?? pin.libraryRadio {
                         row("Play album radio", icon: "radio") { finish(.open(radio)) }
-                        pinAction(radio, kind: "station")
+                        pinAction(radio)
                     }
                     if !session.offlineOnly { row("Copies & editions", icon: "disc_3") { finish(.editions) } }
                     WebDetail(url: session.webPage(pin), label: "Open album in web app") { menu = false }
@@ -432,6 +433,9 @@ struct PhoneAlbumHeader<Shuffle: View>: View {
 #endif
 
 struct AlbumHeader: View {
+    @Environment(\.appLanguage) private var language
+    let tracks: [Track]
+    let paged: Bool
     let session: DroppedNeedle.LibrarySession
     let pin: Pin
     let state: AlbumDetails
@@ -443,11 +447,14 @@ struct AlbumHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: television ? 18 : 10) {
             HStack(spacing: television ? 32 : 16) {
-                AlbumThumbnail(session: session, id: pin.key, side: television ? 190 : 104)
+                AlbumThumbnail(session: session, id: pin.key, side: television ? 190 : 104, group: pin.artworkGroup)
                 VStack(alignment: .leading, spacing: television ? 18 : 8) {
                     if let artist = state.profile?.artist { Button(artist.title) { open(artist) }.lineLimit(2) }
                     else if !pin.detail.isEmpty { Text(pin.detail) }
                     if let stats = state.profile?.stats, !stats.isEmpty { Text(stats).foregroundStyle(.secondary) }
+                    if let quality = albumQuality(tracks, language: language, paged: paged, total: state.profile?.trackCount) {
+                        Text(quality).foregroundStyle(.secondary)
+                    }
                     if !session.offlineOnly, let radio = state.profile?.radio ?? pin.libraryRadio { Button("Album radio") { open(radio) } }
                     if !session.offlineOnly { Button("Copies & editions", action: versions) }
                     if !session.offlineOnly, let group = state.profile?.group {

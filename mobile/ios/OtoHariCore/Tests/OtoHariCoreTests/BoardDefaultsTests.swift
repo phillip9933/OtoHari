@@ -13,6 +13,20 @@ private let olderRegistry = """
 """
 
 final class BoardDefaultsClientTests: ClientFixture {
+    func testDiscoverUsesLiveLanguageAndPreservesListenerTitles() {
+        let original = DiscoverLayout()
+        XCTAssertEqual(original.label(.byEar, .fr), "À l’oreille")
+        XCTAssertEqual(original.label(.weekPreview, .fr, editor: true), "Cette semaine (aperçu)")
+        for block in DiscoverBlock.allCases where !block.section {
+            XCTAssertEqual(original.label(block, .en), block.title)
+            XCTAssertNotEqual(original.label(block, .ja), block.title)
+            var renamed = original
+            renamed.rename(block, "My title")
+            XCTAssertEqual(renamed.label(block, .ja, editor: true), "My title")
+            XCTAssertEqual(renamed.order, original.order)
+        }
+    }
+
     func testRegistryKeepsModernGenerationEvenWhenWeeklyIsDisabled() throws {
         let modern = try XCTUnwrap(BoardDefaults(data: Data(modernRegistry.utf8)))
         XCTAssertEqual(modern.home, [.added, .listens, .week])

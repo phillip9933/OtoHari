@@ -7,6 +7,68 @@ final class PlaybackWindowTests: XCTestCase {
     let a = Track(id: "a", title: "A", artistName: "", albumId: "", albumTitle: "")
     let b = Track(id: "b", title: "B", artistName: "", albumId: "", albumTitle: "")
 
+    func testCellularBufferDefaultsOnAndPreservesAnExplicitOptOutPerListener() throws {
+        let suite = "test.buffer." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertTrue(SongBuffer.cellularPreference(in: defaults, owner: "first"))
+        defaults.set(false, forKey: "first.bufferOnCellular")
+        XCTAssertFalse(SongBuffer.cellularPreference(in: defaults, owner: "first"))
+        XCTAssertTrue(SongBuffer.cellularPreference(in: defaults, owner: "second"))
+        defaults.set(true, forKey: "first.bufferOnCellular")
+        XCTAssertTrue(SongBuffer.cellularPreference(in: defaults, owner: "first"))
+    }
+
+    func testCellularReadAheadRespectsPreferenceAndLowDataMode() {
+        for enabled in [false, true] {
+            for expensive in [false, true] {
+                XCTAssertEqual(SongBuffer.allowsReadAhead(route: .cellular, constrained: false,
+                    expensive: expensive, cellular: enabled), enabled)
+                for route: StreamRecovery.Route? in [.wifi, .ethernet, .cellular, .other, nil] {
+                    XCTAssertFalse(SongBuffer.allowsReadAhead(route: route, constrained: true,
+                        expensive: expensive, cellular: enabled))
+                }
+                for route: StreamRecovery.Route in [.wifi, .ethernet] {
+                    XCTAssertEqual(SongBuffer.allowsReadAhead(route: route, constrained: false,
+                        expensive: expensive, cellular: enabled), !expensive)
+                }
+                for route: StreamRecovery.Route? in [.other, nil] {
+                    XCTAssertFalse(SongBuffer.allowsReadAhead(route: route, constrained: false,
+                        expensive: expensive, cellular: enabled))
+                }
+            }
+        }
+    }
+
+    func testSongBufferUsesDeliveredSizeAndLeavesConstrainedNetworksToTheSystem() {
+        let mib: Int64 = 1024 * 1024
+        XCTAssertEqual(SongBuffer.seconds(duration: 240, bytes: 30 * mib, enabled: true), 240)
+        XCTAssertEqual(SongBuffer.seconds(duration: 240, bytes: 96 * mib, enabled: true), 120)
+        XCTAssertEqual(SongBuffer.seconds(duration: 7200, bytes: 180 * mib, enabled: true), 300)
+        XCTAssertEqual(SongBuffer.seconds(duration: 240, bytes: 30 * mib, enabled: false), 0)
+        XCTAssertEqual(SongBuffer.seconds(duration: 240, bytes: nil, enabled: true), 0)
+        XCTAssertEqual(SongBuffer.seconds(duration: .nan, bytes: 10, enabled: true), 0)
+        XCTAssertEqual(SongBuffer.seconds(duration: 240, bytes: 0, enabled: true), 0)
+    }
+
+    func testPreloadRetriesOnlyOneConfirmedTransportFailureForTheSameSource() {
+        let song = PlaybackSource(index: 1, track: a, quality: StreamQuality())
+        let other = PlaybackSource(index: 1, track: b, quality: StreamQuality())
+        let first = NextPreparationFailure(song, transportFailure: true, now: 10)
+        XCTAssertEqual(first.status, .fadeWaiting)
+        XCTAssertTrue(first.blocks(song, now: 11.9))
+        XCTAssertFalse(first.blocks(song, now: 12))
+        XCTAssertFalse(first.blocks(other, now: 10))
+        let second = NextPreparationFailure(song, transportFailure: true, previous: first, now: 12)
+        XCTAssertTrue(second.blocks(song, now: 120))
+        XCTAssertEqual(second.status, .fadeNextFailed)
+        XCTAssertTrue(NextPreparationFailure(song, now: 10).blocks(song, now: 120))
+        let saved = SavedTrack(track: a, file: URL(fileURLWithPath: "/song"), bytes: 42, automatic: false)
+        let file = PlaybackSource(index: 1, track: a, saved: saved, quality: StreamQuality())
+        XCTAssertFalse(second.blocks(file, now: 12))
+        XCTAssertTrue(NextPreparationFailure(file, transportFailure: true, now: 10).blocks(file, now: 120))
+    }
+
     func testSavedAudioRemembersItsOriginEvenAfterPromotion() {
         let file = URL(fileURLWithPath: "/song")
         let quality = StreamQuality(codec: .mp3, kbps: 320)

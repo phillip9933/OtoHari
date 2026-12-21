@@ -16,7 +16,8 @@ let package = Package(name: "OtoHariCore",
             .target(name: "OtoHariMigration", condition: .when(platforms: [.iOS]))
         ]),
         .target(name: "OtoHariListening", dependencies: ["OtoHariCore", "OtoHariPlayback", "OtoHariHome"],
-                resources: [.process("Finishes"), .process("Navigation.xcassets"), .copy("oh_style_sample.webp"), .copy("Lucide-LICENSE.txt")]),
+                resources: [.process("Finishes"), .process("Navigation.xcassets"),
+                            .process("NavigationPNG"), .copy("oh_style_sample.webp"), .copy("Lucide-LICENSE.txt")]),
         .target(name: "OtoHariDSP", linkerSettings: [
             .linkedFramework("MediaToolbox", .when(platforms: [.iOS, .tvOS])),
             .linkedFramework("AVFoundation", .when(platforms: [.iOS, .tvOS]))

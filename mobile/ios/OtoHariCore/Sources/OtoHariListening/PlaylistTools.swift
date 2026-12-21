@@ -6,6 +6,8 @@ enum PlaylistTool {
     case create, add([Track]), recording(CatalogRecording), missing(Pin)
     #if os(tvOS)
     case manage(Pin)
+    #elseif os(iOS)
+    case export(Pin), sharing(Pin, leave: Bool)
     #endif
 }
 
@@ -23,6 +25,7 @@ struct PlaylistTools: View {
     @State private var creating = false
     @State private var name = ""
     @State private var active: PlaylistDocument?
+    @State private var warning: CopyWarning?
     @State private var confirm: PlaylistChange?
     @State private var moving: PlaylistEntry?
     @State private var movedID: String?
@@ -47,9 +50,20 @@ struct PlaylistTools: View {
     }
 
     var body: some View {
-        if case let .missing(pin) = tool {
+        switch tool {
+        case let .missing(pin):
             PlaylistRequests(session: session, pin: pin, expired: expired) { close(false) }
-        } else { editing }
+        #if os(iOS)
+        case let .export(pin):
+            PlaylistExport(session: session, pin: pin, owner: owner, expired: expired) { close(false) }
+        case let .sharing(pin, leave):
+            PlaylistAccess(session: session, pin: pin, leave: leave, expired: expired) { left in
+                if left { changed(pin, true) }
+                close(left)
+            }
+        #endif
+        default: editing
+        }
     }
 
     private var editing: some View {
@@ -235,14 +249,19 @@ struct PlaylistTools: View {
                         }
                         if adding {
                             if doc.canEdit {
-                                Button {
-                                    edit(doc, recording.map(PlaylistChange.addRecording) ?? .append(songs))
-                                } label: {
-                                    HStack(spacing: 6) {
-                                        AppGlyph(name: "plus").frame(width: 16, height: 16)
-                                        Text("Add to this playlist").font(.headline)
-                                    }.frame(maxWidth: .infinity)
-                                }.listeningPrimary()
+                                let request = recording.map(PlaylistChange.addRecording) ?? .append(songs)
+                                if let warning {
+                                    duplicateActions(doc, warning, request)
+                                } else {
+                                    Button {
+                                        edit(doc, request, check: true)
+                                    } label: {
+                                        HStack(spacing: 6) {
+                                            AppGlyph(name: "plus").frame(width: 16, height: 16)
+                                            Text("Add to this playlist").font(.headline)
+                                        }.frame(maxWidth: .infinity)
+                                    }.listeningPrimary()
+                                }
                             }
                             Button("Change playlist", action: back).frame(maxWidth: .infinity).listeningSecondary()
                         }
@@ -256,7 +275,12 @@ struct PlaylistTools: View {
                     if !doc.canEdit { Text("Track editing is unavailable for this playlist.") }
                     if adding {
                         if doc.canEdit {
-                            Button("Add to this playlist") { edit(doc, recording.map(PlaylistChange.addRecording) ?? .append(songs)) }
+                            let request = recording.map(PlaylistChange.addRecording) ?? .append(songs)
+                            if let warning {
+                                duplicateActions(doc, warning, request)
+                            } else {
+                                Button("Add to this playlist") { edit(doc, request, check: true) }
+                            }
                         }
                         Button("Change playlist", action: back)
                     }
@@ -358,11 +382,12 @@ struct PlaylistTools: View {
     private func back() {
         guard pending == nil else { return }
         if adding && receipt == nil && (active != nil || creating) {
-            active = nil; creating = false; name = ""; problem = nil
+            active = nil; creating = false; name = ""; problem = nil; warning = nil
         } else { close(dirty || active != nil) }
     }
 
     private func select(_ doc: PlaylistDocument) {
+        warning = nil
         active = doc
         name = doc.pin.title
         creating = false
@@ -374,6 +399,9 @@ struct PlaylistTools: View {
     private func load() {
         switch tool {
         case .missing: return
+        #if os(iOS)
+        case .export, .sharing: return
+        #endif
         case .create: creating = true
         #if os(tvOS)
         case let .manage(pin): run { select(try await session.playlistDetail(pin.key)) }
@@ -393,6 +421,16 @@ struct PlaylistTools: View {
         }
     }
 
+    @ViewBuilder
+    private func duplicateActions(_ doc: PlaylistDocument, _ warning: CopyWarning, _ request: PlaylistChange) -> some View {
+        Text("Songs already here, including other copies: \(warning.indexes.count)")
+        if !warning.albums.isEmpty { Text(warning.albums.prefix(3).joined(separator: " · ")) }
+        let fresh = songs.enumerated().compactMap { warning.indexes.contains($0.offset) ? nil : $0.element }
+        if !fresh.isEmpty { Button("Add only new songs") { edit(doc, .append(fresh)) } }
+        Button("Add anyway") { edit(doc, request) }
+        Button("Cancel") { self.warning = nil }
+    }
+
     private func create() {
         run(write: true) {
             let doc = try await session.createPlaylist(cleanName)
@@ -401,8 +439,13 @@ struct PlaylistTools: View {
         }
     }
 
-    private func edit(_ doc: PlaylistDocument, _ change: PlaylistChange) {
+    private func edit(_ doc: PlaylistDocument, _ change: PlaylistChange, check: Bool = false) {
         run(write: true) {
+            if check, let found = try await session.otherCopies(doc.pin.key, songs: songs, recording: recording) {
+                warning = found
+                return
+            }
+            warning = nil
             guard let result = try await session.changePlaylist(doc, change: change) else {
                 if let recentKey, recent == doc.pin.key { UserDefaults.standard.removeObject(forKey: recentKey) }
                 changed(doc.pin, true)
@@ -417,8 +460,8 @@ struct PlaylistTools: View {
             }
             if case let .addRecording(song) = change {
                 receipt = "Added “" + song.title + "” to " + result.pin.title
-            } else if case .append = change {
-                receipt = "Added \(songs.count)" + (songs.count == 1 ? " track to " : " tracks to ") + result.pin.title
+            } else if case let .append(added) = change {
+                receipt = "Added \(added.count)" + (added.count == 1 ? " track to " : " tracks to ") + result.pin.title
             } else {
                 select(result)
                 if case let .move(row, _) = change { movedID = row }

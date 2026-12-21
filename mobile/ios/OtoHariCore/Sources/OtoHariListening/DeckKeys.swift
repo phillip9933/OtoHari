@@ -176,20 +176,43 @@ struct DeckCaption: View {
         }
     }
     var body: some View {
+        Group {
+            if tile.appearance.textOrientation == "vertical" {
+                // Wrap to the tile's height before turning the text. Keep the
+                // face and the metadata button's focus rectangle in place.
+                GeometryReader { area in
+                    caption
+                        .frame(width: area.size.height, height: area.size.width)
+                        .rotationEffect(.degrees(90))
+                        .position(x: area.size.width / 2, y: area.size.height / 2)
+                }
+            } else {
+                caption
+            }
+        }
+        .clipped()
+        .background(focused ? colors.accent : background, in: RoundedRectangle(cornerRadius: 5))
+        .padding(2)
+    }
+
+    @ViewBuilder private var lines: some View {
+        if tile.maxLines == 0 { Text(text).lineLimit(nil) }
+        else { Text(text).lineLimit(tile.maxLines, reservesSpace: tile.appearance.reserveLines == true) }
+    }
+
+    private var caption: some View {
         let title = tile.field == .title
         let size: Font.TextStyle = tile.appearance.textSize == "small" ? (title ? .subheadline : .caption) :
             tile.appearance.textSize == "large" ? (title ? .title2 : .headline) : (title ? .headline : .subheadline)
         let vertical: VerticalAlignment = tile.appearance.vAlign == "start" ? .top : tile.appearance.vAlign == "end" ? .bottom : .center
-        Text(text)
+        return lines
             .font(.system(size, design: design, weight: title ? .bold : .regular))
             .tracking(style == .engraved ? 1 : 0)
             .foregroundStyle(focused ? colors.onAccent : ink)
-            .minimumScaleFactor(0.6).lineLimit(tile.maxLines)
+            .minimumScaleFactor(0.6)
             .multilineTextAlignment(tile.align == .start ? .leading : tile.align == .end ? .trailing : .center)
             .padding(.horizontal, style == .display || style == .label ? 8 : 0)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: Alignment(horizontal: tile.align.frameAlignment.horizontal, vertical: vertical))
-            .background(focused ? colors.accent : background, in: RoundedRectangle(cornerRadius: 5))
-            .padding(2)
     }
 }
 #endif

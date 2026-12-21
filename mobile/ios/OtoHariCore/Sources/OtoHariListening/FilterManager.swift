@@ -147,6 +147,7 @@ extension View {
 #endif
 
 private struct FilterForm: View {
+    @Environment(\.appLanguage) private var language
     let model: HomeModel
     @State var row: FilteredSection
     let cancel: () -> Void
@@ -204,8 +205,8 @@ private struct FilterForm: View {
                             #if os(iOS)
                             VStack(alignment: .leading, spacing: 10) {
                                 Text("Show on this device").font(.headline).foregroundStyle(colors.accent)
-                                FilterPosition(section: $row, home: true, titles: model.layout.shelves.map(\.title), label: "Home")
-                                FilterPosition(section: $row, home: false, titles: model.library.visible.map(\.title), label: "Library")
+                                FilterPosition(section: $row, home: true, titles: model.layout.shelves.map { model.layout.title($0, language) }, label: language[.home], language: language)
+                                FilterPosition(section: $row, home: false, titles: model.library.visible.map { model.library.label($0, language) }, label: language[.library], language: language)
                             }
                             .padding(14)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -213,8 +214,8 @@ private struct FilterForm: View {
                             .overlay(RoundedRectangle(cornerRadius: 14).stroke(colors.line))
                             #else
                             Text("Show on this device").font(.headline)
-                            FilterPosition(section: $row, home: true, titles: model.layout.shelves.map(\.title), label: "Home")
-                            FilterPosition(section: $row, home: false, titles: model.library.visible.map(\.title), label: "Library")
+                            FilterPosition(section: $row, home: true, titles: model.layout.shelves.map { model.layout.title($0, language) }, label: language[.home], language: language)
+                            FilterPosition(section: $row, home: false, titles: model.library.visible.map { model.library.label($0, language) }, label: language[.library], language: language)
                             #endif
                         }
                         if !row.valid {
@@ -260,6 +261,7 @@ private struct FilterForm: View {
 }
 
 private struct CollectionFilters: View {
+    @Environment(\.appLanguage) private var language
     @Binding var row: FilteredSection
     @Environment(\.listeningColors) private var colors
     private var formats: String { row.rules.extras.values.first ?? "" }
@@ -277,7 +279,7 @@ private struct CollectionFilters: View {
             #if os(iOS)
             VStack(alignment: .leading, spacing: 12) {
                 if row.kind == .artists {
-                    choices(ArtistScope.allCases, row.scope, label: { $0.title }) { row.scope = $0 }
+                    choices(ArtistScope.allCases, row.scope, label: { $0.label(language) }) { row.scope = $0 }
                 }
                 Toggle("Only favorites", isOn: $row.rules.filter.favorites)
                     .toggleStyle(DraftCheckStyle())
@@ -320,7 +322,7 @@ private struct CollectionFilters: View {
             .overlay(RoundedRectangle(cornerRadius: 14).stroke(colors.line))
             #else
             if row.kind == .artists {
-                choices(ArtistScope.allCases, row.scope, label: { $0.title }) { row.scope = $0 }
+                choices(ArtistScope.allCases, row.scope, label: { $0.label(language) }) { row.scope = $0 }
             }
             Toggle("Only favorites", isOn: $row.rules.filter.favorites)
             Text("Your rating").font(.headline)

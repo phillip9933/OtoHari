@@ -3,6 +3,28 @@ import SwiftUI
 import OtoHariCore
 import OtoHariPlayback
 
+#if os(iOS)
+import UIKit
+#endif
+
+struct PlayerControlColors: Equatable {
+    let face, indicator: Color
+}
+
+extension PlayerTile {
+    func controlColors(_ colors: ListeningColors) -> PlayerControlColors? {
+        let mode = appearance.controlColorMode
+        guard mode == "custom" || mode == "theme" else { return nil }
+        func resolve(_ hex: String?, _ fallback: Color) -> Color {
+            guard mode == "custom", let hex, hex.utf8.count == 7, hex.hasPrefix("#"),
+                  let value = Int(hex.dropFirst(), radix: 16) else { return fallback }
+            return ListeningColors.rgb(value)
+        }
+        return PlayerControlColors(face: resolve(appearance.controlFaceColor, colors.text),
+                                   indicator: resolve(appearance.controlIndicatorColor, colors.canvas))
+    }
+}
+
 struct DialFace: View {
     @Environment(\.listeningColors) private var colors
     let tile: PlayerTile
@@ -14,40 +36,46 @@ struct DialFace: View {
             let available = min(area.size.width, area.size.height)
             let d = tile.appearance.iconMode == "fill" ? available : min(CGFloat(tile.diameter), available)
             let lines = caption.components(separatedBy: " / ")
+            let controls = tile.controlColors(colors)
+            let indicator = controls?.indicator ?? colors.accent
             let ticks = tile.knobStyle == "listening-room"
             let level = min(1, max(0, fraction))
             let ring: CGFloat = ticks ? 0.85 : 0.93
             let stroke = StrokeStyle(lineWidth: d * 0.0325, lineCap: .round)
             ZStack {
-                Circle().fill(LinearGradient(colors: [colors.surface, colors.canvas, colors.surface],
-                                             startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .overlay { Circle().stroke(.white.opacity(0.16), lineWidth: 1) }
-                    .scaleEffect(ring - 0.09)
+                if let controls {
+                    Circle().fill(controls.face)
+                } else {
+                    Circle().fill(LinearGradient(colors: [colors.surface, colors.canvas, colors.surface],
+                                                 startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .overlay { Circle().stroke(.white.opacity(0.16), lineWidth: 1) }
+                        .scaleEffect(ring - 0.09)
+                }
                 Circle().trim(from: 0, to: 0.75)
-                    .stroke(colors.accent.opacity(0.23), style: stroke)
+                    .stroke(indicator.opacity(0.23), style: stroke)
                     .scaleEffect(ring).rotationEffect(.degrees(135))
                 Circle().trim(from: 0, to: CGFloat(level * 0.75))
-                    .stroke(colors.accent, style: stroke)
+                    .stroke(indicator, style: stroke)
                     .scaleEffect(ring).rotationEffect(.degrees(135))
                 if ticks {
                     ForEach(0...10, id: \.self) { index in
-                        Circle().fill(colors.accent.opacity(Double(index) <= level * 10 ? 1 : 0.35))
+                        Circle().fill(indicator.opacity(Double(index) <= level * 10 ? 1 : 0.35))
                             .frame(width: d * 0.028, height: d * 0.028).offset(y: -d * 0.485)
                             .rotationEffect(.degrees(-135 + 27 * Double(index)))
                     }
                 }
-                Capsule().fill(colors.accent).frame(width: d * 0.035, height: d * 0.09)
+                Capsule().fill(indicator).frame(width: d * 0.035, height: d * 0.09)
                     .offset(y: -(ring - 0.175) * d / 2).rotationEffect(.degrees(-135 + level * 270))
                 if !tile.knobOnly && d >= 32 {
                     VStack(spacing: 1) {
                         if d >= 80 && lines.count < 3 {
                             Text(tile.field == .volume ? "VOL" : "SEEK")
-                                .font(.system(size: 10, weight: .medium)).foregroundStyle(colors.muted)
+                                .font(.system(size: 10, weight: .medium)).foregroundStyle(controls?.indicator ?? colors.muted)
                         }
                         let size = min(21, max(8, d * (lines.count > 1 ? 0.135 : 0.18)))
                         ForEach(lines.indices, id: \.self) { index in
                             Text(lines[index]).font(.system(size: size, weight: .bold))
-                                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.6).foregroundStyle(colors.accent)
+                                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.6).foregroundStyle(indicator)
                         }
                     }.frame(width: d * 0.57)
                 }
@@ -58,17 +86,72 @@ struct DialFace: View {
 }
 
 #if os(iOS)
+// Keep the system slider's tracking, focus and accessibility. Both sides
+// of the volume rail use the face color, unlike elapsed progress on a seek bar.
+private struct ColoredGainSlider: UIViewRepresentable {
+    @Binding var value: Double
+    let colors: PlayerControlColors
+
+    @MainActor final class Coordinator: NSObject {
+        var value: Binding<Double>
+        var rendered: PlayerControlColors?
+
+        init(_ value: Binding<Double>) { self.value = value }
+
+        @objc func changed(_ sender: UISlider) {
+            value.wrappedValue = Double(sender.value.rounded())
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator($value) }
+
+    func makeUIView(context: Context) -> UISlider {
+        let slider = UISlider(frame: .zero)
+        slider.maximumValue = 100
+        slider.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        slider.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .valueChanged)
+        return slider
+    }
+
+    func updateUIView(_ slider: UISlider, context: Context) {
+        context.coordinator.value = $value
+        if !slider.isTracking { slider.value = Float(value) }
+        guard context.coordinator.rendered != colors else { return }
+        context.coordinator.rendered = colors
+        let face = UIColor(colors.face)
+        slider.minimumTrackTintColor = face
+        slider.maximumTrackTintColor = face
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 18, height: 18)).image { renderer in
+            let rect = CGRect(x: 0, y: 0, width: 18, height: 18)
+            renderer.cgContext.setFillColor(face.cgColor)
+            renderer.cgContext.fillEllipse(in: rect)
+            renderer.cgContext.setFillColor(UIColor(colors.indicator).cgColor)
+            renderer.cgContext.fillEllipse(in: rect.insetBy(dx: 2, dy: 2))
+        }
+        slider.setThumbImage(image, for: .normal)
+        slider.setThumbImage(image, for: .highlighted)
+    }
+}
+
 struct PlayerGainSlider: View {
     @ObservedObject var player: LibraryPlayer
+    var tile: PlayerTile? = nil
+    @Environment(\.listeningColors) private var colors
     @Environment(\.appLanguage) private var language
 
     var body: some View {
         let amount = String(player.volume) + "%"
+        let volume = Binding(get: { Double(player.volume) }, set: { player.setVolume(Int($0.rounded())) })
         HStack {
-            Slider(value: Binding(get: { Double(player.volume) },
-                                  set: { player.setVolume(Int($0.rounded())) }), in: 0...100, step: 1)
-                .accessibilityLabel(Text(language[.volume])).accessibilityValue(amount)
-                .preserveVerticalScroll()
+            Group {
+                if let controls = tile?.controlColors(colors) {
+                    ColoredGainSlider(value: volume, colors: controls).frame(height: 44)
+                } else {
+                    Slider(value: volume, in: 0...100, step: 1)
+                }
+            }
+            .accessibilityLabel(Text(language[.volume])).accessibilityValue(amount)
+            .preserveVerticalScroll()
             Text(amount).monospacedDigit().foregroundStyle(.tint).lineLimit(1)
         }
     }
@@ -92,12 +175,14 @@ struct PlayerVolume: View {
                 if let tile, tile.rotary == true {
                     DialFace(tile: tile, fraction: Double(player.volume) / 100, caption: amount)
                         .padding(6)
+                } else if let tile, tile.appearance.controlColorMode != nil {
+                    Rail(style: .standard, progress: Double(player.volume) / 100, buffered: 0, peaks: [], animate: false, tile: tile)
                 } else {
                     Text("Player volume  ·  " + amount).monospacedDigit()
                 }
             }
             .accessibilityLabel("Player volume").accessibilityValue(amount)
-            .fullScreenCover(isPresented: $open) { VolumePicker(player: player) }
+            .fullScreenCover(isPresented: $open) { VolumePicker(player: player, tile: tile) }
         }
         #else
         if player.volumePolicy.receiver {
@@ -116,7 +201,7 @@ struct PlayerVolume: View {
         } else if let tile, tile.rotary == true {
             TouchDial(player: player, tile: tile)
         } else {
-            PlayerGainSlider(player: player)
+            PlayerGainSlider(player: player, tile: tile)
         }
         #endif
     }
@@ -129,7 +214,7 @@ struct SeekDial: View {
     var body: some View {
         if player.canSeek && player.duration > 0 && player.duration <= 604800 {
             #if os(tvOS)
-            TelevisionSeek(player: player, style: .standard, peaks: [], rotary: tile)
+            TelevisionSeek(player: player, style: .standard, peaks: [], tile: tile)
             #else
             TouchDial(player: player, tile: tile).id(player.occurrence)
             #endif
@@ -171,7 +256,10 @@ private struct TouchDial: View {
                     .onChanged { event in
                         guard live || token == player.occurrence else { return }
                         var turn = dial ?? Dial(fraction)
+                        // A 270-degree sweep has eighteen 15-degree detents.
+                        let notch = (turn.value * 18).rounded()
                         turn.turn(x: Double(event.location.x - target / 2), y: Double(event.location.y - target / 2))
+                        if (turn.value * 18).rounded() != notch { playerPulse(tile) }
                         dial = turn
                         if live { player.setVolume(Int((turn.value * 100).rounded())) }
                     }
@@ -198,13 +286,14 @@ private struct TouchDial: View {
 #else
 private struct VolumePicker: View {
     @ObservedObject var player: LibraryPlayer
+    let tile: PlayerTile?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         VStack(spacing: 42) {
             Text("Player volume").font(.title).foregroundStyle(.tint)
             Text(String(player.volume) + "%").font(.largeTitle.monospacedDigit())
-            Rail(style: .standard, progress: Double(player.volume) / 100, buffered: 0, peaks: [], animate: false)
+            Rail(style: .standard, progress: Double(player.volume) / 100, buffered: 0, peaks: [], animate: false, tile: tile)
             Text("← / →  1%        ↓ / ↑  5%").foregroundStyle(.secondary)
             Button("Done") { dismiss() }
                 .onMoveCommand { direction in

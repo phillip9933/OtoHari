@@ -191,9 +191,8 @@ struct ShelfPreview: View {
         guard let pick else { return "" }
         if pick.pin.kind == .track { return pick.pin.detail }
         if let mix = pick.mix { return mix.summary(language) }
-        if pick.tracks.count == 1 { return "1 track" }
-        if !pick.tracks.isEmpty { return "\(pick.tracks.count) tracks" }
-        return pick.pin.detail.isEmpty ? pick.pin.label : pick.pin.detail
+        if !pick.tracks.isEmpty { return language.trackCount(pick.tracks.count) }
+        return pick.pin.caption(language)
     }
 
     @ViewBuilder private func artwork(_ pick: Pick?, _ guide: DiscoverGuide?, _ listen: RecentListen?, _ card: DiscoveryCard?, side: CGFloat) -> some View {
@@ -207,6 +206,8 @@ struct ShelfPreview: View {
         } else if let album = listen?.albumID {
             AlbumThumbnail(session: session, id: album, side: side)
         } else if let tile = listen?.tile ?? card?.tile ?? guide?.items.first(where: { $0.tile != nil })?.tile {
+            AlbumThumbnail(session: session, id: "", side: side, tile: tile)
+        } else if let tile = pin?.catalogTile {
             AlbumThumbnail(session: session, id: "", side: side, tile: tile)
         } else if let pin, pin.kind == .artist || pin.kind == .album {
             AlbumThumbnail(session: session, id: pin.key, side: side, artist: pin.kind == .artist ? pin : nil)

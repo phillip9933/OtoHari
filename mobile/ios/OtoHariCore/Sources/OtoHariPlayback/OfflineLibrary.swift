@@ -7,6 +7,21 @@ import OtoHariCore
 import ImageIO
 #endif
 
+// Paused requests are not evidence of a failed transfer. Only keep the most
+// recent manual batch's failures, and reconcile those IDs against the disk queue.
+struct ManualDownloadFailures {
+    private var ids = Set<String>()
+    mutating func begin() { ids.removeAll() }
+    mutating func record(_ track: Track) { ids.insert(track.id) }
+    mutating func remaining(_ unfinished: [Track]) -> [Track] {
+        guard !ids.isEmpty else { return [] }
+        var seen = Set<String>()
+        let retry = unfinished.filter { ids.contains($0.id) && seen.insert($0.id).inserted }
+        ids = seen
+        return retry
+    }
+}
+
 public struct SavedTrack: Sendable, Equatable {
     public let track: Track
     public let file: URL
@@ -17,6 +32,26 @@ public struct SavedTrack: Sendable, Equatable {
     public var playbackSource: String {
         if cached { return "Playback cache" }
         return automatic ? "Automatic download" : "Manual download"
+    }
+}
+
+/// A replacement file or change of ownership invalidates the confirmation, even for the same track ID.
+public struct SavedCopyBatch: Sendable, Equatable {
+    public let files: [SavedTrack]
+    public var canKeep: Bool { files.contains { $0.automatic || $0.cached } }
+
+    init?(_ tracks: [Track], local: [String: SavedTrack]) {
+        guard !tracks.isEmpty else { return nil }
+        var seen = Set<String>(), selected = [SavedTrack]()
+        for track in tracks where seen.insert(track.id).inserted {
+            guard let song = local[track.id], song.track == track else { return nil }
+            selected.append(song)
+        }
+        files = selected
+    }
+
+    func current(in local: [String: SavedTrack]) -> Bool {
+        files.allSatisfy { local[$0.track.id] == $0 }
     }
 }
 

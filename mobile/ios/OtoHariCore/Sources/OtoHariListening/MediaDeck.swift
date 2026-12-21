@@ -69,13 +69,25 @@ extension EnvironmentValues {
 private struct DeckPlate: Shape {
     let showKeys: Bool
     func path(in rect: CGRect) -> Path {
-        Path(CGRect(origin: rect.origin, size: CGSize(width: rect.width, height: rect.height * (showKeys ? 1 : 0.82))))
+        guard !showKeys else { return Path(rect) }
+        let visible = CGRect(origin: rect.origin, size: CGSize(width: rect.width, height: rect.height * 0.82))
+        return Path(roundedRect: visible, cornerRadius: rect.width * 0.055)
     }
 }
 
 struct EmbeddedTransport: PreferenceKey {
     static let defaultValue = false
     static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+
+private struct DeckArtworkKey: EnvironmentKey {
+    static let defaultValue: PlayerTile? = nil
+}
+extension EnvironmentValues {
+    var deckArtwork: PlayerTile? {
+        get { self[DeckArtworkKey.self] }
+        set { self[DeckArtworkKey.self] = newValue }
+    }
 }
 
 @MainActor
@@ -109,6 +121,7 @@ struct MediaDeck: ViewModifier {
                 DeckPaint(asset: "tape_shell", hex: hex, lightPrint: false)
             }
         }.clipShape(DeckPlate(showKeys: showKeys))
+            .shadow(color: .black.opacity(showKeys ? 0 : 0.32), radius: 6, y: 3)
     }
 
     func body(content: Content) -> some View {
@@ -214,6 +227,7 @@ struct MediaDeck: ViewModifier {
 
 @MainActor
 private struct DeckTransport: View {
+    @Environment(\.deckArtwork) private var artwork
     @Environment(\.appLanguage) private var language
     let player: LibraryPlayer?
     let vertical: Bool
@@ -265,7 +279,7 @@ private struct DeckTransport: View {
             .contentShape(Rectangle())
         return Group {
             if enabled {
-                Button(action: action) { icon }.buttonStyle(.plain)
+                Button { playerPulse(artwork, style: .deck); action() } label: { icon }.buttonStyle(.plain)
                     .focused($focused, equals: index)
                     .overlay {
                         if focused == index { RoundedRectangle(cornerRadius: 12).stroke(.yellow, lineWidth: 4) }

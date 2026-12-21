@@ -60,6 +60,20 @@ final class WaveformDiskCache: @unchecked Sendable {
     private let scopeKey: String
     private let maxEntries: Int
     private let lock = NSLock()
+    private static let io = DispatchQueue(label: "app.otohari.waveform-cache", qos: .utility)
+
+    // Serialize across short-lived cache handles. Never enumerate and evict
+    // thousands of files while the main actor waits to display a finished rail.
+    func lookup(_ id: String) async -> [Float]? {
+        await withCheckedContinuation { continuation in
+            Self.io.async { continuation.resume(returning: self.get(id)) }
+        }
+    }
+
+    func store(_ id: String, peaks: [Float]) {
+        Self.io.async { self.put(id, peaks: peaks) }
+    }
+
 
     init(directory: URL? = nil, scopeKey: String, maxEntries: Int = 2048) {
         self.directory = directory ?? Self.defaultDirectory()
@@ -98,31 +112,34 @@ final class WaveformDiskCache: @unchecked Sendable {
     }
 
     func put(_ trackID: String, peaks: [Float]) {
-        guard peaks.count == WaveformEnvelope.bins,
+        guard maxEntries > 0, peaks.count == WaveformEnvelope.bins,
               peaks.allSatisfy({ $0.isFinite && (0...1).contains($0) }) else { return }
         lock.lock(); defer { lock.unlock() }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let url = fileURL(for: trackID)
         let data = Data(peaks.map { UInt8(min(255, max(0, ($0 * 255).rounded()))) })
-        try? data.write(to: url, options: .atomic)
-        trimIfNeededLocked()
+        do { try data.write(to: url, options: .atomic) } catch { return }
+        trimIfNeededLocked(keeping: url.lastPathComponent)
     }
 
-    private func trimIfNeededLocked() {
-        guard let items = try? FileManager.default.contentsOfDirectory(
-            at: directory,
-            includingPropertiesForKeys: [.contentModificationDateKey],
-            options: [.skipsHiddenFiles]
-        ) else { return }
-        let entries = items.filter { $0.pathExtension == "w2" }
+    private func trimIfNeededLocked(keeping current: String) {
+        // Don't fetch metadata for the entire library on every write. At capacity
+        // remove a small batch so the next playback lookups won't queue behind a sort.
+        let fm = FileManager.default
+        guard let names = try? fm.contentsOfDirectory(atPath: directory.path) else { return }
+        let entries = names.filter { $0.hasSuffix(".w2") && !$0.hasPrefix(".") }
         guard entries.count > maxEntries else { return }
-        let sorted = entries.sorted { a, b in
-            let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-            let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-            return da < db
-        }
-        for url in sorted.prefix(entries.count - maxEntries) {
-            try? FileManager.default.removeItem(at: url)
+        let target = maxEntries - maxEntries / 32
+        let root = directory.path
+        let oldest = entries.compactMap { name -> (String, Date)? in
+            guard name != current else { return nil }
+            let path = root + "/" + name
+            guard let info = try? fm.attributesOfItem(atPath: path),
+                  info[.type] as? FileAttributeType == .typeRegular else { return nil }
+            return (path, info[.modificationDate] as? Date ?? .distantPast)
+        }.sorted { $0.1 < $1.1 }
+        for (path, _) in oldest.prefix(entries.count - target) {
+            try? fm.removeItem(atPath: path)
         }
     }
 }
@@ -152,31 +169,58 @@ struct TrackPeaks {
         guard offset.isFinite, abs(offset) <= 3601, (8000...192000).contains(rate),
               (1...8).contains(channels), pcm.count.isMultiple(of: channels), pcm.count <= 2097152 else { return false }
         let frames = pcm.count / channels
-        func frameAt(_ seconds: Double) -> Int {
-            let raw = ceil((seconds - offset) * rate)
+        // Work in frames. Timestamps exactly on an edge can round just below
+        // it (e.g. 61/112*112). A millionth of a frame covers Double roundoff
+        // at the one-hour limit. Use the same origin for both directions.
+        let length = duration * rate
+        let framesPerBin = length / Double(WaveformEnvelope.bins)
+        let origin = offset * rate + min(1e-6, framesPerBin * 1e-8)
+        func frameAt(_ bin: Int) -> Int {
+            let raw = ceil(Double(bin) * framesPerBin - origin)
             if raw <= 0 { return 0 }
             if raw >= Double(frames) { return frames }
             return Int(raw)
         }
         var frame = frameAt(0)
         while frame < frames {
-            let at = offset + Double(frame) / rate
-            if at >= duration { break }
-            let bin = min(WaveformEnvelope.bins - 1, Int(at / duration * Double(WaveformEnvelope.bins)))
+            let at = max(0, origin + Double(frame))
+            if at >= length { break }
+            let bin = min(WaveformEnvelope.bins - 1, Int(at / framesPerBin))
             if let report, bin >= published + 4 || (published == 0 && bin > 0) {
                 published = bin
                 report((0..<bin).map { WaveformEnvelope.shapeProvisional(binRms($0)) })
             }
-            let nextBoundary = Double(bin + 1) * duration / Double(WaveformEnvelope.bins)
-            let end = max(frame + 1, frameAt(nextBoundary))
+            let end = max(frame + 1, frameAt(bin + 1))
             let startSample = frame * channels
             let endSample = end * channels
-            var acc = 0.0
-            for idx in startSample..<endSample {
-                let s = Double(pcm[idx]) / 32768.0
-                acc += s * s
+            // At most 2^21 Int16 samples, each square <= 2^30 < Int32.max.
+            // Square 8 lanes at a time in SIMD8<Int32> and widen to SIMD4<Int64>
+            // so ARM64 compiles straight to NEON with bit-exact integer energy.
+            var energy: Int64 = 0
+            var idx = startSample
+            let vectorEnd = endSample - ((endSample - startSample) & 7)
+            if idx < vectorEnd {
+                var accLo = SIMD4<Int64>.zero
+                var accHi = SIMD4<Int64>.zero
+                while idx < vectorEnd {
+                    let v = SIMD8<Int32>(
+                        Int32(pcm[idx]), Int32(pcm[idx + 1]), Int32(pcm[idx + 2]), Int32(pcm[idx + 3]),
+                        Int32(pcm[idx + 4]), Int32(pcm[idx + 5]), Int32(pcm[idx + 6]), Int32(pcm[idx + 7])
+                    )
+                    let sq = v &* v
+                    accLo &+= SIMD4<Int64>(Int64(sq[0]), Int64(sq[1]), Int64(sq[2]), Int64(sq[3]))
+                    accHi &+= SIMD4<Int64>(Int64(sq[4]), Int64(sq[5]), Int64(sq[6]), Int64(sq[7]))
+                    idx += 8
+                }
+                let summed = accLo &+ accHi
+                energy &+= summed[0] &+ summed[1] &+ summed[2] &+ summed[3]
             }
-            sumSq[bin] += acc
+            while idx < endSample {
+                let sample = Int32(pcm[idx])
+                energy &+= Int64(sample &* sample)
+                idx += 1
+            }
+            sumSq[bin] += Double(energy) / (32768.0 * 32768.0)
             counts[bin] += endSample - startSample
             sampled = true
             frame = end

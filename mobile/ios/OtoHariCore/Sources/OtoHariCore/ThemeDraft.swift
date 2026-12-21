@@ -76,20 +76,41 @@ public struct ThemeDraft: Codable, Equatable, Sendable {
         (roles ?? [:]).allSatisfy { Self.roleKeys.contains($0.key) && Self.hex($0.value) != nil }
     }
 
+    private func contrasts(_ a: Int, _ b: Int) -> Bool {
+        let x = Palette.light(a) + 0.05, y = Palette.light(b) + 0.05
+        return max(x, y) >= 4.5 * min(x, y)
+    }
+
     public var palette: Palette? {
         guard valid else { return nil }
-        return Palette(color("bg")!, color("surface")!, color("text")!, color("muted")!, color("accent")!,
-                       raised: color("raised")!, onAccent: color("on-accent")!, line: color("line")!)
+        let bg = color("bg")!, surface = color("surface")!, accent = color("accent")!, ink = color("on-accent")!
+        func role(_ key: String) -> Int? { roles?[key].flatMap(Self.hex) }
+        // Keep the exact import for sharing. Repair low-contrast overrides only for display.
+        func foreground(_ fill: Int, _ requested: Int) -> Int {
+            if contrasts(fill, requested) { return requested }
+            return contrasts(fill, 0) ? 0 : 0xffffff
+        }
+        let fill = role("--dn-action") ?? accent
+        let heading = role("--dn-title").flatMap { contrasts(bg, $0) && contrasts(surface, $0) ? $0 : nil }
+        var statuses = [StatusTone: StatusColors]()
+        for tone in StatusTone.allCases {
+            let key = "--color-" + tone.rawValue
+            guard roles?[key] != nil || roles?[key + "-content"] != nil else { continue }
+            let back = role(key) ?? surface
+            let text = foreground(back, role(key + "-content") ?? color("text")!)
+            statuses[tone] = StatusColors(background: back, foreground: text)
+        }
+        return Palette(bg, surface, color("text")!, color("muted")!, accent,
+                       raised: color("raised")!, onAccent: ink, line: color("line")!,
+                       action: fill, onAction: foreground(fill, role("--dn-action-content") ?? ink),
+                       heading: heading, edge: role("--dn-edge"), focus: role("--dn-focus"),
+                       actionEdge: role("--dn-action-edge"), statuses: statuses)
     }
 
     public var issue: String? {
         if !named { return "Use a name of 1–40 characters." }
         if let key = Self.keys.first(where: { color($0) == nil }) { return "Enter six hex digits for \(Self.labels[key]!)." }
         guard let p = palette else { return "Check the theme settings." }
-        func contrasts(_ a: Int, _ b: Int) -> Bool {
-            let x = Palette.light(a) + 0.05, y = Palette.light(b) + 0.05
-            return max(x, y) >= 4.5 * min(x, y)
-        }
         for key in ["text", "muted", "accent"] {
             let value = color(key)!
             if !contrasts(value, p.canvas) || !contrasts(value, p.surface) {

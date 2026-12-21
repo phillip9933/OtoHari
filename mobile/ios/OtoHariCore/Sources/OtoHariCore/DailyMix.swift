@@ -48,7 +48,8 @@ public struct DailyMix: Sendable {
                 songs.append(Track(id: key, title: title, artistName: artist, albumId: held ?? "", albumTitle: record,
                                    loudness: Loudness(row, library: true), seed: RadioSeed(row, mixAlbum: album),
                                    durationSeconds: row.trackLength, year: row.releaseYear ?? album.releaseYear,
-                                   format: row.discoverFormat))
+                                   format: row.discoverFormat, coverTile: held == nil ? group.map { "group:" + $0 } : nil,
+                                   sourceAudio: SourceAudio(row)))
                 return position
             }
             let local = record.isEmpty ? nil : held.map { Pin(.album, $0, record, credit, radioID: group) }

@@ -250,7 +250,24 @@ final class DetailSequenceTests: XCTestCase {
         XCTAssertEqual(run.previous?.key, "115")
     }
 
+    func testSettingsSwipeKeepsVerticalScrollingAndLeadingEdgeSeparate() {
+        XCTAssertTrue(SwipeOrigin.leadingEdge(x: 20, width: 375, rtl: false))
+        XCTAssertFalse(SwipeOrigin.leadingEdge(x: 25, width: 375, rtl: false))
+        XCTAssertTrue(SwipeOrigin.leadingEdge(x: 370, width: 375, rtl: true))
+        XCTAssertFalse(SwipeOrigin.leadingEdge(x: -2, width: 375, rtl: false))
+        XCTAssertTrue(SwipeOrigin.settings.commits(-1, dx: 193, dy: 69, velocity: 0))
+        XCTAssertTrue(SwipeOrigin.browsing.commits(1, dx: -193, dy: -69, velocity: 0))
+        XCTAssertFalse(SwipeOrigin.settings.commits(-1, dx: 70, dy: 150, velocity: 650))
+    }
+
     func testSwipeDirectionDistanceAndVelocity() {
+        let track = SwipeOrigin.page(SwipePage(id: "track", label: "Track", previous: true, next: true))
+        let horizontal = SwipeOrigin.vector(x: -9, y: 0.8, vx: -500, vy: 40)
+        XCTAssertEqual(track.step(dx: horizontal.0, dy: horizontal.1), 1)
+        let vertical = SwipeOrigin.vector(x: 0.7, y: -10, vx: 42, vy: -580)
+        XCTAssertNil(track.step(dx: vertical.0, dy: vertical.1))
+        let fast = SwipeOrigin.vector(x: 0, y: 0, vx: 490, vy: 8)
+        XCTAssertEqual(track.step(dx: fast.0, dy: fast.1), -1)
         XCTAssertEqual(SwipePage.swipe(dx: -52, dy: 8, velocity: 0), 1)
         XCTAssertEqual(SwipePage.swipe(dx: 32, dy: 1, velocity: 450), -1)
         XCTAssertEqual(SwipePage.swipe(dx: 31, dy: 0, velocity: 1600), 0)

@@ -39,6 +39,9 @@ struct SoundMixPicker: View {
                 Button(pattern == nil ? "Sound mix" : "Close sound mix") {
                     select(pattern == nil ? initialMode : nil)
                 }
+                #if os(iOS)
+                .listeningSecondary()
+                #endif
             }
             if let pattern {
                 #if os(iOS)
@@ -61,10 +64,16 @@ struct SoundMixPicker: View {
                 Text(pattern.hint).foregroundStyle(.secondary)
                 if player.stationStatus?.station.pattern != nil {
                     Button("Stop adding songs", action: player.finishStation)
+                        #if os(iOS)
+                        .listeningSecondary()
+                        #endif
                 }
                 if failure != nil || results?.isEmpty == true {
                     Text(failure ?? "No matches found. Check that DN has analyzed your library.")
                     Button("Retry sound matches") { select(pattern) }
+                        #if os(iOS)
+                        .listeningSecondary()
+                        #endif
                 } else if let results {
                     preview(pattern, songs: results)
                 } else { ProgressView("Finding matches…") }
@@ -98,21 +107,35 @@ struct SoundMixPicker: View {
         #endif
         if let origin, player.stationStatus == nil, player.listeningAlong == nil {
             Button {
-                guard origin == player.manualQueueID else {
-                    notice = language[.queueUnavailable]
-                    return
-                }
-                let fresh = unqueuedMixTracks([track] + songs, queue: player.queue)
-                if fresh.isEmpty { notice = "These songs are already in the queue." }
-                else if player.enqueueQuick(origin: origin, tracks: fresh, placement: .next) { done(false) }
-                else { notice = language[.queueUnavailable] }
+                enqueueNext(origin: origin, tracks: [track] + songs)
             } label: {
                 Label("Add next", systemImage: "text.badge.plus")
             }
             #if os(iOS)
             .listeningSecondary()
             #endif
+            if songs.count > 3 {
+                Button {
+                    enqueueNext(origin: origin, tracks: songs, limit: 3)
+                } label: {
+                    Label("Add 3 next", systemImage: "text.insert")
+                }
+                #if os(iOS)
+                .listeningSecondary()
+                #endif
+            }
         }
+    }
+
+    private func enqueueNext(origin: UUID, tracks: [Track], limit: Int? = nil) {
+        guard origin == player.manualQueueID else {
+            notice = language[.queueUnavailable]
+            return
+        }
+        let fresh = unqueuedMixTracks(tracks, queue: player.queue, limit: limit)
+        if fresh.isEmpty { notice = "These songs are already in the queue." }
+        else if player.enqueueQuick(origin: origin, tracks: fresh, placement: .next) { done(false) }
+        else { notice = language[.queueUnavailable] }
     }
 
     @ViewBuilder private func preview(_ pattern: SoundPattern, songs: [Track]) -> some View {
@@ -160,9 +183,12 @@ private struct PhoneRadioMode: View {
         switch mode {
         case .close: return "audio_lines"
         case .trail: return "compass"
+        case .drift: return "radio"
         case .artists: return "users_round"
+        case .twofer: return "repeat"
         case .albums: return "disc_3"
         case .detour: return "shuffle"
+        case .deepCuts: return "search"
         case .contrast: return "blend"
         }
     }
@@ -193,20 +219,80 @@ struct StationControls: View {
     @ObservedObject var player: LibraryPlayer
     var byEarSong: Track? = nil
 
-    private func message(_ phase: StationPhase) -> String {
+    @Environment(\.listeningColors) private var colors
+
+    private func message(_ phase: StationPhase) -> String? {
         switch phase {
-        case .loading: return language[.loadingSongs] + " · "
-        case .failed: return language[.loadSongsFailed] + " · "
-        case .exhausted: return language[.noMoreMatches] + " · "
-        case .ready: return ""
+        case .loading: return language[.loadingSongs]
+        case .failed: return language[.loadSongsFailed]
+        case .exhausted: return language[.noMoreMatches]
+        case .ready: return nil
         }
     }
 
+    #if os(iOS)
+    private func phoneControls(_ status: StationStatus, label: String) -> some View {
+        let mix = status.station.pattern != nil
+        let end = language[byEarSong != nil ? .stopRadio : (mix ? .endMix : .endStation)]
+        let occurrence = player.occurrence
+        return HStack(spacing: 0) {
+            Image(systemName: mix ? "shuffle" : "dot.radiowaves.left.and.right")
+                .foregroundStyle(colors.accent).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label).font(.subheadline.weight(.semibold)).foregroundStyle(colors.text).lineLimit(2)
+                if let info = message(status.phase) {
+                    Text(info).font(.caption).foregroundStyle(colors.muted).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.horizontal, 10).frame(maxWidth: .infinity, alignment: .leading)
+            if status.phase == .failed || status.phase == .exhausted {
+                Button { player.steer() } label: {
+                    Image(systemName: "arrow.clockwise").foregroundStyle(colors.accent)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel(Text(language[.tryAgain]))
+            }
+            if mix {
+                Button(action: player.finishStation) {
+                    Image(systemName: "xmark").foregroundStyle(colors.text)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel(Text(end))
+            } else {
+                Menu {
+                    Button { if player.occurrence == occurrence { player.steer(.more) } } label: {
+                        Label(language[.moreLikeThis], systemImage: "hand.thumbsup")
+                    }
+                    Button { if player.occurrence == occurrence { player.steer(.less) } } label: {
+                        Label(language[.notThis], systemImage: "hand.thumbsdown")
+                    }
+                    Divider()
+                    Button {
+                        guard player.occurrence == occurrence else { return }
+                        player.finishStation()
+                        if byEarSong != nil { player.pause() }
+                    } label: { Label(end, systemImage: "xmark") }
+                } label: {
+                    Image(systemName: "ellipsis").foregroundStyle(colors.text)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel(Text(language[.more] + " · " + label))
+                .id(occurrence)
+            }
+        }
+        .padding(.leading, 12).padding(.trailing, 4).padding(.vertical, 4)
+        .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 12))
+    }
+    #endif
+
     var body: some View {
         if let status = player.stationStatus, byEarSong == nil || status.station.isSoundRadio {
-            let label = byEarSong.map { language[.onStation] + " · " + $0.title + " · " + $0.artistName } ?? status.station.label
+            let label = byEarSong.map { song in
+                [language[.onStation], song.title, song.artistName].filter { !$0.isEmpty }.joined(separator: " · ")
+            } ?? status.station.label
+            #if os(iOS)
+            phoneControls(status, label: label)
+            #else
             VStack(spacing: 8) {
-                Text(message(status.phase) + label).foregroundStyle(.tint).lineLimit(1)
+                Text((message(status.phase).map { $0 + " · " } ?? "") + label).foregroundStyle(.tint).lineLimit(1)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 14) {
                         if status.station.pattern == nil {
@@ -225,6 +311,7 @@ struct StationControls: View {
                     }.padding(16)
                 }
             }.font(.caption)
+            #endif
         }
     }
 }

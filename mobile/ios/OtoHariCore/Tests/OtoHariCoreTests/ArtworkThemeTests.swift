@@ -51,6 +51,14 @@ final class ArtworkThemeTests: XCTestCase {
         XCTAssertEqual(active(true, false), Array(ArtworkScope.allCases.dropFirst()))
     }
 
+    @MainActor func testPlaybackArtworkSharesTheCacheLimit() async {
+        let cover = PlaybackCover()
+        let accepted = await cover.data("large") { Data(count: 4_194_304) }
+        let rejected = await cover.data("oversize") { Data(count: 4_194_305) }
+        XCTAssertEqual(accepted?.count, 4_194_304)
+        XCTAssertNil(rejected)
+    }
+
     @MainActor func testSharedAlbumReadIsInvalidatedByChangedAlbumOrSignOut() async {
         let cover = PlaybackCover()
         var reads = 0

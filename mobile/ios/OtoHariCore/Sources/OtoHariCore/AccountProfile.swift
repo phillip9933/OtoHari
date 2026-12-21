@@ -41,6 +41,7 @@ public enum ProfileProblem: Error, LocalizedError {
 }
 
 public struct AccountProfile: Sendable {
+    public let libraryAccess: LibraryAccess?
     fileprivate let scope: UUID
     fileprivate let owner: String
     fileprivate let avatar: String?
@@ -82,6 +83,7 @@ public struct AccountProfile: Sendable {
             return string
         }
         self.scope = scope
+        self.libraryAccess = LibraryAccess(row)
         self.owner = owner
         self.name = name
         let display = try text("username_display") ?? ""

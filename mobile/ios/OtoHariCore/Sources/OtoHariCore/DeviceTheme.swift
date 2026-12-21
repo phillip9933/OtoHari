@@ -1,12 +1,24 @@
 import Foundation
+import CoreFoundation
+
+public enum StatusTone: String, CaseIterable, Sendable { case info, success, warning, error }
+
+public struct StatusColors: Equatable, Sendable {
+    public let background, foreground: Int
+}
 
 public struct Palette: Equatable, Sendable {
+    public let heading, edge: Int
+    public let focus, actionEdge: Int?
+    public let statuses: [StatusTone: StatusColors]
     public let canvas, surface, text, muted, accent, raised, onAccent, line, action, onAction: Int
     fileprivate var values: [Int] { [canvas, surface, text, muted, accent] }
     public var dark: Bool { Self.light(canvas) < Self.light(text) }
 
     init(_ canvas: Int, _ surface: Int, _ text: Int, _ muted: Int, _ accent: Int,
-         raised: Int? = nil, onAccent: Int? = nil, line: Int? = nil, action: Int? = nil, onAction: Int? = nil) {
+         raised: Int? = nil, onAccent: Int? = nil, line: Int? = nil, action: Int? = nil, onAction: Int? = nil,
+         heading: Int? = nil, edge: Int? = nil, focus: Int? = nil, actionEdge: Int? = nil,
+         statuses: [StatusTone: StatusColors] = [:]) {
         self.canvas = canvas
         self.surface = surface
         self.text = text
@@ -17,6 +29,11 @@ public struct Palette: Equatable, Sendable {
         self.line = line ?? muted
         self.action = action ?? accent
         self.onAction = onAction ?? self.onAccent
+        self.heading = heading ?? accent
+        self.edge = edge ?? self.line
+        self.focus = focus
+        self.actionEdge = actionEdge
+        self.statuses = statuses
     }
 
     var readable: Bool {
@@ -120,11 +137,30 @@ public enum DeviceTheme: Equatable, Sendable {
     }
 
     // Copy literal colors from flat root rules only. No CSS, URLs or account history are stored.
+    private static func flag(_ value: Any?) -> Bool? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+        return number.boolValue
+    }
+
+    private static func allowsProfileColors(_ row: Row) -> Bool {
+        row["site"] == nil || flag((row["site"] as? Row)?["allow_user_css"]) == true
+    }
+
+    // A malformed response must not erase the offline palette. Only an explicit
+    // reset without a usable personal sheet restores the listener's device choice.
+    static func followed(_ row: Row, dark: Bool) throws -> Self? {
+        if let theme = importProfile(row, dark: dark) { return theme }
+        if row["theme"] is NSNull, flag(row["stored"]) == false
+            || flag((row["site"] as? Row)?["allow_user_css"]) == false
+            || flag((row["custom_css"] as? Row)?["enabled"]) == false { return nil }
+        throw DNError.invalidResponse
+    }
+
     static func importProfile(_ row: Row, dark: Bool) -> Self? {
         let allowed: [ThemePreset] = [.dark, .light, .midnight, .system]
         let preset = allowed.first { $0.rawValue == row.text("theme") }
         let custom = row["custom_css"] as? Row
-        guard custom?["enabled"] as? Bool == true else { return preset.map(Self.preset) }
+        guard allowsProfileColors(row), flag(custom?["enabled"]) == true else { return preset.map(Self.preset) }
         guard let css = custom?["text"] as? String, css.utf16.count <= 65536 else { return nil }
         if css.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return preset.map(Self.preset) }
 
@@ -165,11 +201,7 @@ public enum DeviceTheme: Equatable, Sendable {
                 for part in body.split(separator: ";") {
                     let pair = part.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                     guard pair.count == 2, let slot = roles.firstIndex(of: pair[0]), rank >= ranks[slot],
-                          pair[1].first == "#" else { continue }
-                    let value = pair[1].dropFirst()
-                    guard [3, 6].contains(value.count), value.allSatisfy(\.isHexDigit) else { continue }
-                    let hex = value.count == 3 ? value.map { "\($0)\($0)" }.joined() : String(value)
-                    guard let number = Int(hex, radix: 16) else { continue }
+                          let number = ProfileColor.parse(pair[1]) else { continue }
                     values[slot] = number
                     ranks[slot] = rank
                 }
@@ -179,7 +211,17 @@ public enum DeviceTheme: Equatable, Sendable {
     }
 }
 
+public extension DeviceTheme {
+    static func selected(local: String?, account: String?, follow: Bool) -> Self {
+        restore(follow ? account ?? local : local)
+    }
+}
+
 public extension DroppedNeedle.LibrarySession {
+    func followedTheme(dark: Bool) async throws -> DeviceTheme? {
+        try DeviceTheme.followed(await read("me/appearance"), dark: dark)
+    }
+
     func profileTheme(dark: Bool) async throws -> DeviceTheme? {
         DeviceTheme.importProfile(try await read("me/appearance"), dark: dark)
     }

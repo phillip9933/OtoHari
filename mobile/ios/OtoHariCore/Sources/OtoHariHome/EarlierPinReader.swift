@@ -51,6 +51,10 @@ public final class EarlierPhoneStorage: NSObject, WKNavigationDelegate {
         return try await reader.read(identity, keys: []).first
     }
 
+    static func library(_ identity: Data) async throws -> String? {
+        try await EarlierPhoneStorage().read(identity, keys: ["library"]).first
+    }
+
     static func discover(_ identity: Data) async throws -> String? {
         let rows = try await EarlierPhoneStorage().read(identity, keys: [])
         return rows.first
@@ -202,20 +206,23 @@ public final class EarlierPhoneStorage: NSObject, WKNavigationDelegate {
                 const payload = JSON.stringify(result);
                 return payload.length <= 65536 ? [payload] : null;
             }
-            if (prefixes.length === 0) {
+            if (prefixes.length === 0 || prefixes[0] === 'library') {
                 const saved = localStorage.getItem('dn.mobile.boards.v2.' + JSON.stringify(scope));
                 if (saved && saved.length > 2097152) return null;
                 const boards = saved === null ? {} : JSON.parse(saved);
-                const modern = localStorage.getItem('otohari.discover.registry.' + scope[0]) === '3.2';
-                const hidden = (boards.initialHidden && boards.initialHidden.discover) || [];
+                const library = prefixes[0] === 'library';
+                const page = library ? 'library' : 'discover';
+                const modern = !library && localStorage.getItem('otohari.discover.registry.' + scope[0]) === '3.2';
+                const hidden = (boards.initialHidden && boards.initialHidden[page]) || [];
                 if (!Array.isArray(hidden) || hidden.length > 192 || hidden.some(id => typeof id !== 'string')) return null;
-                let sections = boards.layouts && boards.layouts.discover;
+                let sections = boards.layouts && boards.layouts[page];
                 if (sections === undefined) {
-                    const legacy = localStorage.getItem('dn.mobile.layout.v1.' + JSON.stringify(scope.concat('discover')));
+                    const legacy = localStorage.getItem('dn.mobile.layout.v1.' + JSON.stringify(scope.concat(page)));
                     if (legacy !== null) {
                         if (legacy.length > 65536) return null;
                         sections = JSON.parse(legacy);
                     } else {
+                        if (library) return [];
                         // Match 1.8's starter layout only when inherited visibility changed it.
                         const defaults = modern
                             ? ['weekly_set', 'new_from_your_artists', 'gaps_in_your_artists', 'from_your_shelves',
@@ -227,8 +234,17 @@ public final class EarlierPhoneStorage: NSObject, WKNavigationDelegate {
                     }
                 }
                 if (!Array.isArray(sections) || sections.length > 192) return null;
-                // Project only Discover fields. Never return filters, account keys or other boards.
-                const rows = sections.map(({id, title, hidden, preview, display}) => ({id, title, hidden, preview, display}));
+                // Read one board. Leave filter rules, links and unrelated settings in legacy storage.
+                const rows = sections.map(({id, title, hidden, preview, display}) => {
+                    if (typeof id !== 'string') throw new Error('Invalid section');
+                    if (!id.startsWith(page + '-') || id.startsWith('library-filter-')) return {id};
+                    let style;
+                    if (display) {
+                        const {layout, columns, listColumns, rows, density} = display;
+                        style = {layout, columns, listColumns, rows, density};
+                    }
+                    return {id, title: typeof title === 'string' ? title : undefined, hidden, preview, display: style};
+                });
                 const shallow = (value, depth) => value === null || typeof value !== 'object'
                     || (depth > 0 && Object.values(value).every(item => shallow(item, depth - 1)));
                 if (!shallow(rows, 3)) return null;

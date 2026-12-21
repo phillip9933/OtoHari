@@ -6,6 +6,17 @@ final class HomeLayoutTests: XCTestCase {
     let song = Track(id: "same", title: "Song", artistName: "Artist", albumId: "same", albumTitle: "Record")
     let mix = Pin(.mix, "slot", "Daily")
 
+    func testHomeCaptionsTranslateOnlyGeneratedDetails() {
+        let item = Pin(.customMix, "m", "Personal", "Mix · On this device")
+        XCTAssertEqual(item.caption(.en, includeKind: true), "Mix · On this device")
+        XCTAssertEqual(item.caption(.ja, includeKind: true), "ミックス · この端末")
+        XCTAssertEqual(mix.caption(.ja), "デイリーミックス")
+        XCTAssertEqual(Pin(.radio, "genre:jazz", "Jazz", "Library radio").caption(.ja, includeKind: true), "ライブラリラジオ")
+        let song = Pin(.track, "id", "Song", "Library radio")
+        XCTAssertEqual(song.caption(.ja), "Library radio")
+        XCTAssertEqual(song.caption(.ja, includeKind: true), "曲 · Library radio")
+    }
+
     func testRefreshedPlaylistTitlesRespectEditsAndPinTypes() throws {
         let list = Pin(.playlist, "same", "Late trains", "Owner")
         let smart = Pin(.smart, "same", "Stars", "DN")

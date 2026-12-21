@@ -9,6 +9,9 @@ public struct MoveRange: Sendable {
         Self(number: number + start, first: first + start, last: last + start, offset: start)
     }
 
+    /// A window offset alone does not restrict moves to upcoming tracks.
+    public var startsAfterCurrent: Bool { first > offset + 1 }
+
     public func displayedPosition(_ index: Int) -> Int { index + 1 + offset }
 
     /// Keep draft positions one-based, including played rows and unavailable entries.

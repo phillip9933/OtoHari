@@ -11,7 +11,7 @@ final class ConvertedTrack: NSObject, URLSessionDataDelegate, @unchecked Sendabl
         FileManager.default.temporaryDirectory.appendingPathComponent("otohari-converted-playback", isDirectory: true))
 
     private enum Mode { case waiting, downloading, ready, direct(URL), failed, closed }
-    private let worker = DispatchQueue(label: "app.otohari.converted-audio")
+    private let worker = DispatchQueue(label: "app.otohari.converted-audio", qos: .userInitiated)
     private let capture: PlaybackCapture?
     private let original: URL
     private let conversionRequest: URLRequest
@@ -20,7 +20,10 @@ final class ConvertedTrack: NSObject, URLSessionDataDelegate, @unchecked Sendabl
     private let onDirect: (URL, StreamSink) -> Void
     private var session: URLSession!
     private var mode = Mode.waiting
-    private var file: URL?
+    private var file: URL? // Worker-owned until the response is complete.
+    private let bufferLock = NSLock()
+    private var completed: CapturedAudio?
+    var bufferedAudio: CapturedAudio? { bufferLock.withLock { completed } }
     private var handle: FileHandle?
     private var size: Int64 = 0
     private var type = ""
@@ -74,6 +77,7 @@ final class ConvertedTrack: NSObject, URLSessionDataDelegate, @unchecked Sendabl
         }
     }
     private func removeFile() {
+        bufferLock.withLock { completed = nil }
         try? handle?.close()
         handle = nil
         if let file { try? FileManager.default.removeItem(at: file); self.file = nil }
@@ -120,7 +124,15 @@ final class ConvertedTrack: NSObject, URLSessionDataDelegate, @unchecked Sendabl
         }
         guard response.expectedContentLength <= Self.limit else { completionHandler(.cancel); tooLarge(); return }
         guard let dir = try? Self.directory.ready() else { completionHandler(.cancel); fail("Device storage is unavailable for converted audio."); return }
-        let output = dir.appendingPathComponent(UUID().uuidString)
+        // Only use known decoder hints. Never take a filename from the response.
+        let suffix: String
+        switch mime {
+        case "audio/mpeg", "audio/mp3": suffix = ".mp3"
+        case "audio/ogg", "application/ogg": suffix = ".ogg"
+        case "audio/flac", "application/flac": suffix = ".flac"
+        default: suffix = ""
+        }
+        let output = dir.appendingPathComponent(UUID().uuidString + suffix)
         guard FileManager.default.createFile(atPath: output.path, contents: nil,
                                              attributes: AudioStorage.attributes(directory: false)) else {
             completionHandler(.cancel); fail("Device storage is unavailable for converted audio."); return
@@ -153,6 +165,10 @@ final class ConvertedTrack: NSObject, URLSessionDataDelegate, @unchecked Sendabl
         }
         do { try handle?.close(); handle = nil }
         catch { fail("The converted track could not be read."); return }
+        // Publish the same file to independent readers. No copy or cache opt-in needed.
+        let audio = CapturedAudio(completedConversion: file, bytes: size)
+        self.file = nil
+        bufferLock.withLock { completed = audio }
         capture?.staged(file, bytes: size)
         mode = .ready
         let converted = http.value(forHTTPHeaderField: "Accept-Ranges")?.lowercased() == "none"
@@ -161,7 +177,7 @@ final class ConvertedTrack: NSObject, URLSessionDataDelegate, @unchecked Sendabl
         drain(serve)
     }
     private func serve(_ loading: StreamSink) {
-        guard let file, !loading.isCancelled else { return }
+        guard let file = bufferedAudio?.url, !loading.isCancelled else { return }
         loading.describe(mime: type, length: size, seekable: true)
         do {
             if let window = loading.window {
@@ -172,7 +188,7 @@ final class ConvertedTrack: NSObject, URLSessionDataDelegate, @unchecked Sendabl
                 defer { try? input.close() }
                 try input.seek(toOffset: UInt64(start))
                 while remaining > 0 && !loading.isCancelled {
-                    guard let bytes = try input.read(upToCount: Int(min(remaining, 64 * 1024))), !bytes.isEmpty else { throw URLError(.cannotDecodeContentData) }
+                    guard let bytes = try input.read(upToCount: Int(min(remaining, 512 * 1024))), !bytes.isEmpty else { throw URLError(.cannotDecodeContentData) }
                     loading.receive(bytes)
                     remaining -= Int64(bytes.count)
                 }

@@ -38,7 +38,7 @@ def album_cover(channel):
             chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
-def audio(seconds, hz, marker_start=None):
+def audio(seconds, hz, marker_start=None, *, silent_start=0, silent_end=0, residual=0, marker_level=256, ringing=False, soft_end=False):
     def tone(amplitude):
         return b"".join(struct.pack("<h", round(amplitude * math.sin(2 * math.pi * hz * i / 44100)))
                         for i in range(44100))
@@ -48,7 +48,26 @@ def audio(seconds, hz, marker_start=None):
     split = seconds if marker_start is None else marker_start
     pcm = tone(32) * split
     if split < seconds:
-        pcm += tone(256) * (seconds - split)
+        pcm += tone(marker_level) * (seconds - split)
+    if silent_start:
+        assert 0 < silent_start < seconds - silent_end
+        quiet_bytes = silent_start * 44100 * 2
+        pcm = bytes(quiet_bytes) + pcm[quiet_bytes:]
+    if silent_end:
+        assert 0 < silent_end < seconds
+        quiet_bytes = silent_end * 44100 * 2
+        # A lossy decoder can leave a small nonzero floor in padded audio.
+        suffix = tone(residual) * silent_end if residual else bytes(quiet_bytes)
+        if ringing:
+            # One peak in the first bin after the tone. RMS qualifies as
+            # quiet, but it cannot be skipped by the late-standby recovery.
+            suffix = struct.pack("<h", 48) + suffix[2:]
+        if soft_end:
+            # One second of audible music below the planner's soft threshold.
+            pcm = pcm[:-(quiet_bytes + 44100 * 2)] + tone(64)
+        else:
+            pcm = pcm[:-quiet_bytes]
+        pcm += suffix
     out = io.BytesIO()
     with wave.open(out, "wb") as sound:
         sound.setparams((1, 2, 44100, 0, "NONE", ""))
@@ -74,13 +93,40 @@ class Fixture(ThreadingHTTPServer):
         self.reviewed = False
         self.decision = None
         self.unavailable = False
+        self.tail_ready = threading.Event()
+        self.tail_ready.set()
+        self.tail_waiting = threading.Event()
         self.mix_rotated = False
+        self.prepare_week = False
         self.song_requested = False
         self.refused = 0
         self.station_requests = 0
+        self.sound_refreshes = 0
         self.autoplay_retries = 0
         self.finder_requests = 0
+        self.follow_checks = 0
+        self.city_writes = 0
+        self.cities = [dict(city_name=f"Test {i}", latitude=i, longitude=1, radius_km=20.75)
+                       for i in range(1, 50)]
         self.audio = {"1": audio(8, 220), "2": audio(32, 330, marker_start=23), "track-record01": audio(12, 262)}
+
+        self.audio["dawn"] = self.audio["1"]
+        self.audio["dusk"] = self.audio["2"]
+
+        # Synthetic tracks with separate IDs avoid reusing the seek test's cached bytes.
+        self.audio["fade-tail"] = audio(20, 330, silent_end=3)
+        self.audio["fade-ring"] = audio(32, 330, marker_start=0, marker_level=1024, silent_end=3, ringing=True)
+        self.audio["fade-decay"] = audio(32, 330, marker_start=0, marker_level=1024, silent_end=3, soft_end=True)
+        # Quiet enough to plan a splice, above the two-step late-cut floor.
+        self.audio["fade-floor"] = audio(32, 330, marker_start=0, marker_level=1024, silent_end=3, residual=4)
+        self.audio["fade-ring-head"] = audio(12, 440, marker_start=0, marker_level=1024)
+        self.audio["fade-short"] = audio(20, 330, marker_start=0, marker_level=1024, silent_end=1)
+        self.audio["fade-intro"] = audio(12, 440, marker_start=0, marker_level=1024, silent_start=2)
+        self.audio["fade-long"] = audio(32, 330, silent_end=6)
+        self.audio["fade-residual"] = audio(32, 330, marker_start=0, silent_end=6, residual=2)
+        self.audio["fade-head"] = audio(12, 440, marker_start=0)
+        self.audio["fade-retry"] = self.audio["fade-head"]
+        self.next_available = threading.Event()
 
     def enable_tls(self, directory):
         # A speculative AVFoundation connection can sit idle. Defer the handshake
@@ -110,6 +156,15 @@ class Handler(BaseHTTPRequestHandler):
         if track == "1" and self.server.unavailable:
             self.server.refused += 1
             return self.reply({}, 404)
+        if track == "fade-retry" and not self.server.next_available.is_set():
+            # Keep returning a transient refusal through all of StreamReader's
+            # internal retries, without interfering with the playing track.
+            self.send_response(503)
+            self.send_header("Retry-After", "1")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         data = self.server.audio[track]
         start, end = 0, len(data) - 1
         requested = self.headers.get("Range")
@@ -135,6 +190,18 @@ class Handler(BaseHTTPRequestHandler):
         transfer = [track, start, end, "pending"]
         self.server.transfers.append(transfer)
         try:
+            # Withhold the late audio across both sequential reads and new
+            # range requests. Leave small end-of-file metadata probes alone.
+            cut = 44 + 16 * 44100 * 2
+            if (track == "2" and not self.server.tail_ready.is_set() and
+                    end >= cut and start < len(data) - 32768):
+                if start < cut:
+                    self.wfile.write(data[start:cut])
+                    start = cut
+                self.server.tail_waiting.set()
+                if not self.server.tail_ready.wait(timeout=20):
+                    transfer[3] = "timed out"
+                    return
             self.wfile.write(data[start:end + 1])
             transfer[3] = "sent"
         except (BrokenPipeError, ConnectionResetError, ssl.SSLEOFError):
@@ -149,7 +216,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urlsplit(self.path)
         if url.path == "/dn/fixture/evidence":
-            return self.reply(dict(events=self.server.events, streams=self.server.streams, refused=self.server.refused))
+            return self.reply(dict(events=self.server.events, streams=self.server.streams, refused=self.server.refused,
+                                   cityWrites=self.server.city_writes, tailWaiting=self.server.tail_waiting.is_set()))
         if url.path == PREFIX + "auth/providers":
             registration = parse_qs(url.query).get("client_id")
             # The phone checks eligibility for the TV before displaying the scanner.
@@ -165,6 +233,16 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == PREFIX + "me":
             return self.reply(dict(id=self.server.listener, display_name="Fixture",
                                    role="admin" if self.server.client == "otohari" else "user"))
+        # Deliberately share a raw ID across two different playlist kinds.
+        if url.path == PREFIX + "playlists":
+            return self.reply(dict(playlists=[dict(id="mixed", name="Z studio set", track_count=2)]))
+        if url.path in (PREFIX + "smart-playlists", PREFIX + "smart-playlists/mixed"):
+            playlist = dict(id="mixed", name="A smart mix", min_rating=4)
+            return self.reply(playlist if url.path.endswith("/mixed") else [playlist])
+        if url.path == PREFIX + "smart-playlists/mixed/tracks":
+            song = dict(id="1", title="First signal", artist_name="Band", album_id="record",
+                        album_title="Signals", duration_seconds=8, file_format="wav")
+            return self.reply(dict(items=[song], total=1, next_cursor=None))
         if url.path == PREFIX + "auth/sessions":
             return self.reply(dict(sessions=[dict(id="this", kind="companion", current=True,
                                                   label="Fixture device", created_at=40,
@@ -199,7 +277,9 @@ class Handler(BaseHTTPRequestHandler):
                                    favorite_artists=9, favorite_albums=81, favorite_tracks=160,
                                    format_breakdown={"FLAC": 3215, "MP3": 1767}))
         if url.path == PREFIX + "me/appearance":
-            return self.reply(dict(track_popularity_flames="standouts"))
+            return self.reply(dict(track_popularity_flames="standouts", theme="midnight",
+                                   site=dict(allow_user_css=False),
+                                   custom_css=dict(enabled=True, text=":root{--color-primary:#ace}")))
         if url.path == PREFIX + "me/scrobble-preferences":
             return self.reply(dict(now_playing_visibility="full", scrobble_to_lastfm=False,
                                    scrobble_to_listenbrainz=True, navidrome_handles_external_scrobbles=True,
@@ -208,7 +288,8 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == PREFIX + "me/section-prefs":
             return self.reply(dict(pages={"discover": [{"key": "weekly_set", "enabled": True},
                                                        {"key": "sound_bench", "enabled": True},
-                                                       {"key": "daily_mixes", "enabled": True}]}))
+                                                       {"key": "daily_mixes", "enabled": True},
+                                                       {"key": "radio_sections", "enabled": True}]}))
         if url.path == PREFIX + "library/tracks/2/lyrics":
             return self.reply(dict(lines=[
                 dict(text="Intro", start_seconds=1),
@@ -233,6 +314,12 @@ class Handler(BaseHTTPRequestHandler):
             term = query.get("q", [""])[0].strip().casefold()
             albums = [(key, title) for key, (title, _) in ALBUMS.items() if term in title.casefold()]
             if url.path == PREFIX + "search":
+                if (term == "https://music.apple.com/jp/song/407" and query.get("scope") == ["all"]
+                        and query.get("buckets") == ["tracks"]):
+                    return self.reply(dict(link="read", tracks=[
+                        dict(kind="track", in_library=True, id="2", title="Second signal", artist="Band",
+                             track=dict(album_id="record", album_title="Signals", duration_seconds=32))
+                    ]))
                 if query.get("scope") != ["library"] or not term:
                     return self.reply({}, 400)
                 return self.reply(dict(artists=[], tracks=[], albums=[
@@ -246,13 +333,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({}, 400)
             return self.reply(dict(tracks=[dict(track_id="1", title="First signal", artist_name="Band",
                                                 duration_seconds=8, file_format="wav")]))
+        if url.path in (PREFIX + "library/tracks/seed/sound", PREFIX + "library/tracks/dusk/sound"):
+            shift = 1 if "/dusk/" in url.path else 0
+            return self.reply(dict(measures=[(i + shift) % 11 for i in range(200)]))
         if url.path in (PREFIX + "library/tracks/seed/similar", PREFIX + "library/tracks/river/similar"):
             if parse_qs(url.query) != {"limit": ["10"]}:
                 return self.reply({}, 400)
             if url.path.endswith("/river/similar"):
                 return self.reply(dict(tracks=[dict(track_id="bay", title="Quiet bay", artist_name="Band")]))
-            return self.reply(dict(tracks=[dict(track_id="dawn", title="Sunrise", artist_name="Band"),
-                                           dict(track_id="dusk", title="Sunset", artist_name="Band",
+            return self.reply(dict(tracks=[dict(track_id="dawn", title="Sunrise", artist_name="Band", duration_seconds=8, file_format="wav"),
+                                           dict(track_id="dusk", title="Sunset", artist_name="Band", duration_seconds=32, file_format="wav",
                                                 shared_tags=["Warm synths"])]))
         if url.path == PREFIX + "library/tracks":
             params = parse_qs(url.query)
@@ -319,6 +409,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(dict(items=[dict(week_start_at=1700000000000, picks=picks)],
                                    record=dict(picked=2, sampled=1, answers=dict(kept=1))))
         if url.path == PREFIX + "discover/week":
+            if self.server.prepare_week:
+                self.server.prepare_week = False
+                previous = dict(title="Previous choice", artist_name="Band", in_library=False,
+                                musicbrainz_id="33333333-3333-4333-8333-333333333333")
+                return self.reply(dict(status="kept_last_week", set=dict(picks=[dict(album=previous, state="open")])))
             album = dict(title="Outside", artist_name="Band", artist_id="11111111-1111-4111-8111-111111111111",
                          musicbrainz_id="22222222-2222-4222-8222-222222222222", in_library=False)
             owned = dict(title=ALBUMS["record01"][0], artist_name="Band", in_library=True, local_id="record01")
@@ -333,6 +428,19 @@ class Handler(BaseHTTPRequestHandler):
                            musicbrainz_id=f"22222222-2222-4222-8222-22222222222{i}", requested=False)
                       for i, name in enumerate(("Signals", "Return Trip", "Last Train", "Starboard"))]
             return self.reply(dict(albums=albums[:int(query["count"][0])]))
+        if url.path == PREFIX + "following/concerts/cities":
+            return self.reply(dict(items=self.server.cities))
+        if url.path == PREFIX + "following/concerts/city-search":
+            if parse_qs(url.query) != {"q": ["Osaka"]}:
+                return self.reply({}, 400)
+            return self.reply(dict(items=[dict(name=" Osaka ", country_code="JP", country="Japan",
+                                               latitude=34.7, longitude=135.5)]))
+        if url.path == PREFIX + "artists/11111111-1111-4111-8111-111111111111/follow-status":
+            self.server.follow_checks += 1
+            if self.server.follow_checks == 1:
+                return self.reply({})  # Missing status must not offer a write.
+            return self.reply(dict(artist_mbid="11111111-1111-4111-8111-111111111111", followed=True,
+                                   auto_download=True, auto_download_state="pending"))
         if url.path == PREFIX + "artists/11111111-1111-4111-8111-111111111111/top-songs":
             if parse_qs(url.query) != {"count": ["20"]}:
                 return self.reply({}, 400)
@@ -354,13 +462,43 @@ class Handler(BaseHTTPRequestHandler):
             seed = dict(track_id="seed", title="Daylight", artist_name="Band")
             return self.reply(dict(sections=[
                 dict(key="daily_mixes", content=dict(shape="mixes", mixes=[daily])),
-                dict(key="sound_bench", content=dict(shape="sound_bench", sound_bench=dict(seed=seed)))
+                dict(key="sound_bench", content=dict(shape="sound_bench", sound_bench=dict(seed=seed))),
+                dict(key="radio_sections", content=dict(shape="shelves", shelves=[
+                    dict(title="Radio: Sundown", radio_seed_type="genre", radio_seed_id="Jazz", items=[
+                        dict(kind="genre", name="Cool jazz"),
+                        dict(kind="track", title="Dawn", artist_name="June"),
+                        dict(kind="album", title="Dusk", in_library=True, local_id="copy"),
+                        dict(kind="album", title="Duplicate", in_library=True, local_id="copy"),
+                        dict(kind="artist", name="Miles", in_library=True, local_id="a"),
+                        dict(kind="track", title="Dawn", artist_name="Miles")
+                    ])
+                ]))
             ]))
         if url.path == PREFIX + "stream/local/track-record01" and self.headers.get("Range") != "bytes=0-2097151":
             return self.reply({}, 416)
         if url.path in [PREFIX + "stream/local/" + i for i in self.server.audio]:
             return self.stream(url.path.rsplit("/", 1)[1])
         self.reply({}, 404)
+
+    def do_PUT(self):
+        if not self.authorized():
+            return self.reply({}, 401)
+        if self.path != PREFIX + "following/concerts/cities":
+            return self.reply({}, 404)
+        size = int(self.headers.get("Content-Length", "0"))
+        if not 0 < size <= 65536:
+            return self.reply({}, 400)
+        self.server.city_writes += 1
+        last = dict(city_name="Osaka", country_code="JP", latitude=34.7, longitude=135.5, radius_km=80)
+        try:
+            body = json.loads(self.rfile.read(size))
+        except ValueError:
+            return self.reply({}, 400)
+        if self.server.city_writes != 1 or body != dict(items=self.server.cities + [last]):
+            return self.reply({}, 409)
+        self.server.cities = body["items"]
+        # Persisted, but the confirmation was incomplete.
+        self.reply({})
 
     def do_POST(self):
         size = int(self.headers.get("Content-Length", "0"))
@@ -409,8 +547,21 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(dict(disposition="coalesced"), 202)
             self.server.scan_started = True
             return self.reply(dict(disposition="started"), 202)
+        if path == "/dn/fixture/prepare-week" and raw == b"prepare":
+            self.server.prepare_week = True
+            return self.reply({})
         if path == "/dn/fixture/rotate-mix" and raw == b"rotate":
             self.server.mix_rotated = True
+            return self.reply({})
+        if path == "/dn/fixture/fade-retry" and raw == b"release":
+            self.server.next_available.set()
+            return self.reply({})
+        if path == "/dn/fixture/audio-tail" and raw in (b"hold", b"release"):
+            if raw == b"hold":
+                self.server.tail_waiting.clear()
+                self.server.tail_ready.clear()
+            else:
+                self.server.tail_ready.set()
             return self.reply({})
         if path == "/dn/fixture/first-song" and raw in (b"missing", b"ready"):
             self.server.unavailable = raw == b"missing"
@@ -457,6 +608,8 @@ class Handler(BaseHTTPRequestHandler):
                                        access_token=self.server.token))
         if not self.authorized():
             return self.reply({}, 401)
+        if path == PREFIX + "ratings/lookup" and json.loads(raw) == {"track_ids": ["2"]}:
+            return self.reply(dict(tracks={"2": 0}))
         if path == PREFIX + "library/resolve-tracks":
             position = dict(release_group_mbid="33333333-3333-4333-8333-333333333333", disc_number=1, track_number=1)
             if json.loads(raw) != {"items": [position]}:
@@ -465,15 +618,31 @@ class Handler(BaseHTTPRequestHandler):
         if path == PREFIX + "discover/radio/plan":
             plan = json.loads(raw)
             if plan.get("seed_type") == "genre" and plan.get("seed_id") == "Jazz":
-                if plan.get("mode") != "library" or plan.get("count") != 25:
+                # The genre station starts with 25 and requests 15 on refill.
+                # Autoplay also supplies history, but keeps the initial count.
+                history = [row.get("local_track_id") for row in plan.get("station_tracks", [])]
+                refill = plan.get("count") == 15 and history == ["2", "1"]
+                if plan.get("mode") != "library" or (plan.get("count") != 25 and not refill):
                     return self.reply({}, 400)
                 # Only the paused retry exercise uses this exact pair of occurrences.
-                if [row.get("local_track_id") for row in plan.get("station_tracks", [])] == ["2", "2"]:
+                if history == ["2", "2"]:
                     self.server.autoplay_retries += 1
                     if self.server.autoplay_retries == 1:
                         return self.reply({}, 503)
                 return self.reply(dict(tracks=[dict(in_library=True, local_file_id="2", track_name="Already queued"),
                                                dict(in_library=True, local_file_id="1", track_name="First signal",
+                                                    artist_name="Band", file_format="wav", duration_s=8)]))
+            if plan.get("seed_id") in ("dawn", "dusk"):
+                initial = dict(seed_type="track", seed_id=plan["seed_id"], sound_only=True, mode="library", count=25)
+                if plan == dict(initial, station_tracks=[dict(local_track_id="1")]):
+                    self.server.sound_refreshes += 1
+                    if self.server.sound_refreshes == 1:
+                        return self.reply({}, 503)
+                    return self.reply(dict(tracks=[dict(in_library=True, local_file_id="2", track_name="Fresh signal",
+                                                        artist_name="Band", file_format="wav", duration_s=8)]))
+                if plan != initial:
+                    return self.reply({}, 400)
+                return self.reply(dict(tracks=[dict(in_library=True, local_file_id="1", track_name="First signal",
                                                     artist_name="Band", file_format="wav", duration_s=8)]))
             if plan.get("seed_id") != "2" or plan.get("sound_only") is not True:
                 return self.reply({}, 400)

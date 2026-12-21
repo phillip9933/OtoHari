@@ -20,6 +20,57 @@ private let suggestedSongs = """
 """
 
 final class DiscoveryPreviewClientTests: ClientFixture {
+    func testWeeklyChecksKeepOtherShelvesAndIgnoreLateCompletions() async throws {
+        let pending = #"{"status":"being_set_out","set":null}"#
+        let api = try await fixture(providers, challenge, token, pending, "lost-network",
+                                    #"{"status":"ready"}"#, pending, previewWeek, pending).link(name: "TV") { _ in }
+        let board = try await api.homeBoard([.week, .later], headings: [.later])
+        let check = try XCTUnwrap(board.previews[.week]?.weeklyRefresh)
+        var waits = [UInt64]()
+        let result = try await check.settled(api) { waits.append($0) }
+        let page = try XCTUnwrap(result)
+        XCTAssertEqual(waits, [15, 15, 15, 15])
+        let fresh = board.replacingWeek(check, with: page)
+        XCTAssertNotNil(fresh.previews[.later])
+        XCTAssertNil(fresh.previews[.week]?.weeklyRefresh)
+        XCTAssertEqual(fresh.previews[.week]?.cards.map { $0.title }, ["New", "Owned"])
+        let refreshed = board.replacing(try await api.homePicks([.week]))
+        let stale = refreshed.replacingWeek(check, with: page)
+        XCTAssertTrue(stale.previews[.week]?.cards.isEmpty == true)
+        XCTAssertNotNil(stale.previews[.week]?.weeklyRefresh)
+        XCTAssertTrue(calls.dropFirst(3).allSatisfy { $0.httpMethod == "GET" && $0.url?.path == "/dn/api/v3/discover/week" })
+    }
+
+    func testWeeklyChecksRespectCancellationOfflineAndOneReadBudget() async throws {
+        let p = #"{"status":"reading_history"}"#
+        let api = try await fixture(providers, challenge, token, p, p, p, p, p, p, p, p, p, p, p, p).link(name: "TV") { _ in }
+        let check = WeeklyRefresh()
+        do {
+            _ = try await check.settled(api) { _ in throw CancellationError() }
+            XCTFail("A cancelled check must stop")
+        } catch is CancellationError {}
+        let offline = try await check.settled(api) { _ in api.policy.offlineOnly = true }
+        XCTAssertNil(offline)
+        XCTAssertEqual(calls.count, 3)
+        api.policy.offlineOnly = false
+        var waits = 0
+        let timeout = try await check.settled(api) { _ in waits += 1 }
+        let exhausted = try await check.settled(api) { _ in XCTFail("Exhausted checks should not restart") }
+        XCTAssertNil(timeout)
+        XCTAssertNil(exhausted)
+        XCTAssertEqual(waits, 12)
+        XCTAssertEqual(calls.count, 15)
+    }
+
+    func testWeeklyRefreshSurfacesExpiredSessionWithoutRetry() async throws {
+        let api = try await fixture(providers, challenge, token, "expired-session").link(name: "TV") { _ in }
+        do {
+            _ = try await WeeklyRefresh().settled(api) { _ in }
+            XCTFail("A revoked session must stop the refresh")
+        } catch DNError.signedOut {}
+        XCTAssertEqual(calls.count, 4)
+    }
+
     func testShelfSongUsesPlayablePositionAndPreservesUnseenTail() throws {
         let a = Track(id: "a", title: "Again", artistName: "Band", albumId: "album", albumTitle: "Album")
         let b = Track(id: "b", title: "Last", artistName: "Band", albumId: "album", albumTitle: "Album")
@@ -79,6 +130,45 @@ final class DiscoveryPreviewClientTests: ClientFixture {
         XCTAssertTrue(calls.last?.url?.query?.contains("range=this_year") == true)
     }
 
+    func testByEarRadioRetriesWithOnlyTheSelectedStationsLastMix() async throws {
+        let songs = #"{"tracks":[{"track_id":"dawn","title":"Sunrise"},{"track_id":"dusk","title":"Sunset"}]}"#
+        let first = #"{"tracks":[{"in_library":true,"local_file_id":"1","track_name":"North"}]}"#
+        let second = #"{"tracks":[{"in_library":true,"local_file_id":"2","track_name":"South"}]}"#
+        let session = try await fixture(providers, challenge, token, songs, first, "lost-network", second, first)
+            .link(name: "TV") { _ in }
+        let matches = try await session.soundMatches("seed")
+        let selected = try XCTUnwrap(matches.last?.track.soundRadio)
+        let other = try XCTUnwrap(matches.first?.track.soundRadio)
+        XCTAssertEqual(selected.caption(.ja), "サウンドラジオ")
+        var home = HomeLayout()
+        let station = BrowseSource(.discover, detail: selected)
+        let mix = try await station.load(session, layout: home)
+        home.toggle(selected)
+        home.rememberBatch(selected, songs: mix.tracks)
+        let previous = mix.tracks.map(\.id)
+        XCTAssertEqual(previous, ["1"])
+        do {
+            _ = try await station.load(session, layout: home, radioExclude: previous)
+            XCTFail("Lost connection must not replace the batch")
+        } catch {
+            XCTAssertEqual(home.savedBatch(selected), previous)
+        }
+        let next = try await station.load(session, layout: home, radioExclude: previous)
+        home.rememberBatch(selected, songs: next.tracks)
+        XCTAssertEqual(home.savedBatch(selected), ["2"])
+        XCTAssertTrue(home.savedBatch(other).isEmpty)
+        _ = try await BrowseSource(.discover, detail: other).load(session, layout: home)
+        let plans = try calls.suffix(4).map { try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap($0.httpBody)) as? Row) }
+        XCTAssertEqual(plans.compactMap { $0["seed_id"] as? String }, ["dusk", "dusk", "dusk", "dawn"])
+        XCTAssertTrue(plans.allSatisfy { $0["sound_only"] as? Bool == true })
+        XCTAssertNil(plans[0]["station_tracks"])
+        for plan in plans[1...2] {
+            let excluded = try XCTUnwrap(plan["station_tracks"] as? [Row])
+            XCTAssertEqual(excluded.compactMap { $0["local_track_id"] as? String }, previous)
+        }
+        XCTAssertNil(plans[3]["station_tracks"])
+    }
+
     func testByEarRadioUsesChosenMatchAndSessionVotes() async throws {
         let matches = #"{"tracks":[{"track_id":"match","title":"Sunrise","artist_name":"Band"},{"track_id":"other","title":"Sunset","artist_name":"Band"}]}"#
         let reply = #"{"tracks":[{"in_library":false,"local_file_id":"skip"},{"in_library":1,"local_file_id":"malformed"},{"in_library":true,"local_file_id":"one","track_name":"North","duration_s":12},{"in_library":true,"local_file_id":"one"}]}"#
@@ -118,7 +208,7 @@ final class DiscoveryPreviewClientTests: ClientFixture {
         """
         let favorites = #"{"items":[{"id":"fav","title":"Song","artist_name":"Band","album_title":"A","album_id":"a"}],"next":"n+1"}"#
         let finalPage = #"{"items":[{"id":"end","title":"Final song","artist_name":"Band","album_title":"A","album_id":"a"}]}"#
-        let session = try await fixture(providers, challenge, token, matches, favorites, finalPage, #"{"items":[]}"#)
+        let session = try await fixture(providers, challenge, token, matches, matches, favorites, finalPage, #"{"items":[]}"#)
             .link(name: "TV") { _ in }
         let home = HomeLayout(recent: false, shelves: [.byEar])
         let song = Track(id: "now", title: "Seed", artistName: "Singer", albumId: "", albumTitle: "")
@@ -129,6 +219,8 @@ final class DiscoveryPreviewClientTests: ClientFixture {
         XCTAssertTrue(calls.last?.url?.path.hasSuffix("/now/similar") == true)
         XCTAssertEqual(selected.completeTracks(rows).map(\.id), ["one", "two"])
         XCTAssertEqual(rows.first?.detail, "Band · Very close · Pop")
+        let translated = try await selected.read(session, layout: home, language: .ja)
+        XCTAssertEqual(translated.rows.first?.detail, "Band · とても近い · Pop")
         XCTAssertEqual(rows.first?.homePin?.directTrack?.id, "one")
         XCTAssertEqual(rows.last?.selection?.index, 1)
         XCTAssertEqual(rows.last?.title, "Untitled song")
@@ -233,6 +325,35 @@ final class DiscoveryPreviewClientTests: ClientFixture {
         XCTAssertFalse(DiscoverLayout().sections.contains { $0.preview != nil })
     }
 
+    func testChartReturnAfterFailedRefreshFollowsReleaseAcrossLibraryArrival() async throws {
+        let original = #"{"items":[{"title":"Same","musicbrainz_id":"\#(groupID)"},{"title":"Same","in_library":true,"local_id":"a"}]}"#
+        let fresh = #"{"items":[{"title":"Same","in_library":true,"local_id":"a"},{"title":"Renamed","musicbrainz_id":"\#(groupID)","in_library":true,"local_id":"b"}]}"#
+        let api = try await fixture(providers, challenge, token, original, "missing", fresh).link(name: "TV") { _ in }
+        let first = try await api.homePicks([.popularMonth])
+        let key = try XCTUnwrap(first.previews[.popularMonth]?.cards.first).returnKey(0)
+        let stale = try await first.replacing(api.homePicks([.popularMonth]), keepUnavailable: true)
+        XCTAssertEqual(stale.unavailable, [.popularMonth])
+        XCTAssertEqual(stale.previews[.popularMonth]?.cards.returnIndex(key, capacity: 2), 0)
+        let retry = try await stale.replacing(api.homePicks(stale.unavailable), keepUnavailable: true)
+        let cards = try XCTUnwrap(retry.previews[.popularMonth]?.cards)
+        XCTAssertTrue(retry.unavailable.isEmpty)
+        XCTAssertEqual(cards.returnIndex(key, capacity: 2), 1)
+        XCTAssertEqual(cards.returnIndex(key, capacity: 1), 0)
+        XCTAssertEqual(cards.returnIndex("card:0:", capacity: 2), 0)
+    }
+
+    func testChartReturnDistinguishesRecordingsWithTheSameCover() async throws {
+        let songs = suggestedSongs.replacingOccurrences(of: #""Sample""#, with: #""Song","album_name":"Album","local_album_id":"local""#)
+        let api = try await fixture(providers, challenge, token, seedLists, songs).link(name: "TV") { _ in }
+        let seeds = try await api.playlistSeeds()
+        let guide = try await api.suggestions(for: XCTUnwrap(seeds.first))
+        let cards = guide.preview(capacity: 2).cards
+        XCTAssertEqual(cards.first?.tile, "album:local")
+        XCTAssertEqual(cards.first?.tile, cards.last?.tile)
+        let key = try XCTUnwrap(cards.first).returnKey(0)
+        XCTAssertEqual(Array(cards.reversed()).returnIndex(key, capacity: 2), 1)
+    }
+
     func testWeeklyRemotePositionFollowsIdentityAndClampsToVisibleCards() async throws {
         let api = try await fixture(providers, challenge, token, previewWeek).link(name: "TV") { _ in }
         let cards = try await api.discoveryPreview(.week).cards
@@ -300,6 +421,74 @@ final class DiscoveryPreviewClientTests: ClientFixture {
         XCTAssertEqual(absent.previews[pick]?.cards.count, 0)
     }
 
+    func testWeeklyPagingReplacesPicksInPlaceOnlyWithinTheSameWeek() async throws {
+        let api = try await fixture(providers, challenge, token, """
+        {"items":[{"week_start_at":1700000000000,"picks":[
+        {"album":{"title":"Original","musicbrainz_id":"\(groupID)","local_id":"a","place":"yours"}},
+        {"album":{"title":"Local","local_id":"b","in_library":true}},
+        {"album":{"title":"Same","artist_name":"A"}},
+        {"album":{"title":"Same","artist_name":"B"}}]},
+        {"week_start_at":1699395200000,"picks":[{"album":{"title":"Repeat","musicbrainz_id":"\(groupID)"}}]}],
+        "next_cursor":"p2"}
+        """, """
+        {"items":[{"week_start_at":1700000000,"picks":[
+        {"album":{"title":"Extra"}},
+        {"state":"arrived","plays":3,"album":{"title":"Changed","musicbrainz_id":"\(groupID)","local_id":"c","place":"waiting"}},
+        {"album":{"title":"Renamed","local_id":"b","in_library":true}},
+        {"plays":4,"album":{"title":"Same","artist_name":"A"}}]}],
+        "record":{"picked":6,"sampled":1,"answers":{"kept":2}},"next_cursor":"p3"}
+        """).link(name: "TV") { _ in }
+        let first = try await api.weekly(.past)
+        XCTAssertTrue(first.albums.first?.playable == true)
+        let more = try await api.weekly(.past, cursor: first.next)
+        let page = first.appending(more)
+        XCTAssertEqual(page.albums.map(\.title), ["Changed", "Renamed", "Same", "Same", "Extra", "Repeat"])
+        XCTAssertEqual(page.albums.first?.local?.key, "c")
+        XCTAssertEqual(page.albums.first?.playable, false)
+        XCTAssertEqual(page.albums.first?.plays, 3)
+        XCTAssertEqual(page.albums.dropFirst(2).first?.plays, 4)
+        XCTAssertEqual(page.albums.dropFirst(3).first?.artist, "B")
+        XCTAssertEqual(page.next, "p3")
+        XCTAssertEqual(page.note, "All weeks · 6 picks · 1 sampled · 2 kept")
+        XCTAssertFalse(page.updating)
+    }
+
+    func testWeeklyUpdatingOnlyForPendingWeekAndSurvivesSaving() async throws {
+        let api = try await fixture(providers, challenge, token,
+            #"{"status":"being_set_out"}"#, #"{"status":"reading_history","set":null}"#,
+            previewWeek.replacingOccurrences(of: "ready", with: "kept_last_week"), previewWeek,
+            #"{"status":"nothing_yet"}"#, #"{"status":"reading_history","items":[]}"#).link(name: "TV") { _ in }
+        let preparing = try await api.weekly(.week)
+        let reading = try await api.weekly(.week)
+        let page = try await api.weekly(.week)
+        let ready = try await api.weekly(.week)
+        let empty = try await api.weekly(.week)
+        let more = try await api.weekly(.further)
+        XCTAssertTrue(preparing.updating)
+        XCTAssertTrue(reading.updating)
+        XCTAssertTrue(page.updating)
+        XCTAssertTrue(page.afterLater(.week, group: groupID, saved: true).updating)
+        XCTAssertFalse(ready.updating)
+        XCTAssertFalse(empty.updating)
+        XCTAssertFalse(more.updating)
+    }
+
+    func testWeeklyRejectsMalformedRefreshButAcceptsEmptyAndPartiallyValidSets() async throws {
+        let api = try await fixture(providers, challenge, token,
+            #"{"status":"ready"}"#, #"{"status":"ready","set":{}}"#,
+            #"{"status":"ready","set":{"picks":{}}}"#, #"{"status":"ready","set":{"picks":[null,{},{"album":{}}]}}"#,
+            #"{"status":"ready","set":{"picks":[]}}"#,
+            #"{"status":"ready","set":{"picks":[null,{"album":{"title":"One"}}]}}"#).link(name: "TV") { _ in }
+        for _ in 0..<4 {
+            do { _ = try await api.weekly(.week); XCTFail("Accepted a malformed weekly set") }
+            catch DNError.invalidResponse {}
+        }
+        let empty = try await api.weekly(.week)
+        let partial = try await api.weekly(.week)
+        XCTAssertTrue(empty.albums.isEmpty)
+        XCTAssertEqual(partial.albums.map(\.title), ["One"])
+    }
+
     func testWeeklyDatesUseMillisecondsForCurrentAndPastSets() async throws {
         let api = try await fixture(providers, challenge, token,
             #"{"status":"ready","set":{"next_set_at":1700000000000,"picks":[]}}"#,
@@ -311,6 +500,21 @@ final class DiscoveryPreviewClientTests: ClientFixture {
         XCTAssertEqual(week.note, "Next set " + day)
         XCTAssertEqual(past.albums.first?.heading, day)
         XCTAssertTrue(weeklyDate(Double.infinity).isEmpty)
+    }
+
+    func testFailedOrRemovedPickNeverRestoresOldShelfActions() async throws {
+        let api = try await fixture(providers, challenge, token, previewWeek, "lost-network",
+            previewWeek.replacingOccurrences(of: "open", with: "later")).link(name: "Phone") { _ in }
+        let page = try await api.weekly(.week)
+        let pick = try XCTUnwrap(page.albums.first)
+        XCTAssertTrue(pick.actions(.week).contains(.request))
+        let failed = try? await api.weekly(.week)
+        XCTAssertNil(pick.confirmed(in: failed))
+        let refreshed = try await api.weekly(.week).selected(pick)
+        let saved = try XCTUnwrap(pick.confirmed(in: refreshed))
+        XCTAssertTrue(saved.saved)
+        XCTAssertFalse(saved.canSave)
+        XCTAssertNil(pick.confirmed(in: refreshed.afterLater(.later, group: groupID, saved: false)))
     }
 
     func testChangedWeekNeverUsesOldPositionOrTitle() async throws {

@@ -4,9 +4,25 @@ import OtoHariCore
 
 struct AppGlyph: View {
     let name: String
+    @MainActor private static let templates: NSCache<NSString, UIImage> = {
+        let images = NSCache<NSString, UIImage>()
+        images.countLimit = 80
+        return images
+    }()
+
+    @MainActor private func image(_ key: String) -> UIImage? {
+        if let vector = UIImage(named: key, in: .module, compatibleWith: nil) { return vector }
+        // Bypass the catalog entirely for loose PNGs.
+        if let cached = Self.templates.object(forKey: key as NSString) { return cached }
+        guard let url = Bundle.module.url(forResource: key + "_template", withExtension: "png"),
+              let bitmap = UIImage(contentsOfFile: url.path) else { return nil }
+        Self.templates.setObject(bitmap, forKey: key as NSString)
+        return bitmap
+    }
+
     var body: some View {
-        Image("oh_" + name, bundle: .module)
-            .renderingMode(.template).resizable().scaledToFit().accessibilityHidden(true)
+        let icon = image("oh_" + name).map { Image(uiImage: $0) } ?? Image(systemName: "questionmark.square")
+        icon.renderingMode(.template).resizable().scaledToFit().accessibilityHidden(true)
     }
 }
 
@@ -54,6 +70,8 @@ struct DirectoryLink: View {
     let icon: String
     var category = false
     var subtitle: String? = nil
+    var value: String? = nil
+    var highlightValue = false
     let action: () -> Void
 
     var body: some View {
@@ -70,7 +88,14 @@ struct DirectoryLink: View {
                     Text(label).font(category ? .headline : .body.weight(.medium)).foregroundStyle(colors.text)
                     if let subtitle { Text(subtitle).font(.caption).foregroundStyle(colors.muted) }
                 }.padding(.vertical, subtitle == nil ? 0 : 8).multilineTextAlignment(.leading)
-                Spacer()
+                Spacer(minLength: 8)
+                if let value, !value.isEmpty {
+                    Text(value)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(highlightValue ? colors.accent : colors.muted)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
                 AppGlyph(name: "chevron_right").frame(width: 17, height: 17).foregroundStyle(colors.muted)
             }.padding(.horizontal, 3).frame(minHeight: category ? 66 : 48).contentShape(Rectangle())
         }
@@ -79,16 +104,17 @@ struct DirectoryLink: View {
 }
 
 struct LibrarySectionLabel: View {
+    let title: String
     let block: LibraryBlock
     @Environment(\.listeningColors) private var colors
     var body: some View {
         #if os(tvOS)
-        HStack { Text(block.title); Image(systemName: "chevron.right") }
+        HStack { Text(title); Image(systemName: "chevron.right") }
             .font(.headline).frame(minHeight: 44)
         #else
         HStack(spacing: 10) {
             AppGlyph(name: block.directoryGlyph).frame(width: 21, height: 21).foregroundStyle(colors.accent)
-            Text(block.title).font(.headline).foregroundStyle(colors.text)
+            Text(title).font(.headline).foregroundStyle(colors.text)
             Spacer()
             AppGlyph(name: "chevron_right").frame(width: 20, height: 20).foregroundStyle(colors.muted)
         }.frame(minHeight: 48).contentShape(Rectangle())

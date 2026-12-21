@@ -100,8 +100,10 @@ final class SongFadeStore {
     }
 
     private func pair(_ row: [Int]) -> TrackFades? {
+        // Match 1.8. The empty array remains a tombstone for a reset.
+        if row == [-1] { return TrackFades() }
         guard row.count == 2, row.allSatisfy(TrackFades.durations.contains) else { return nil }
-        return TrackFades(row[0], row[1])
+        return TrackFades(row[0], row[1], custom: true)
     }
 
     var rules: [String: TrackFades] { saved.compactMapValues(pair) }
@@ -113,7 +115,7 @@ final class SongFadeStore {
         guard let row = prefs.array(forKey: "dn.songFade." + digest(data)),
               (1...2).contains(row.count), row.allSatisfy({ EarlierPlayback.number($0) != nil }),
               let values = row as? [Int],
-              let rule = values == [-1] ? TrackFades() : pair(values) else {
+              let rule = pair(values) else {
             if misses.count >= 128 { misses.removeAll() }
             misses.insert(id)
             return nil
@@ -124,7 +126,7 @@ final class SongFadeStore {
     }
 
     func save(_ rule: TrackFades?, for id: String) {
-        if let rule { saved[id] = [rule.input, rule.output] }
+        if let rule { saved[id] = rule.custom ? [rule.input, rule.output] : [-1] }
         else if prefs.bool(forKey: key + ".earlier") { saved[id] = [] }
         else { saved.removeValue(forKey: id) }
         prefs.set(saved, forKey: key)

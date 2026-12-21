@@ -18,7 +18,7 @@ struct PhoneSearchHeader<Options: View>: View {
     let choose: (Destination) -> Void
     let downloads: (() -> Void)?
     let year: () -> Void
-    let smart: () -> Void
+    let playlists: () -> Void
     let mixes: () -> Void
     var category: Destination = .all
     @ViewBuilder let resultOptions: () -> Options
@@ -129,7 +129,7 @@ struct PhoneSearchHeader<Options: View>: View {
                 Button(language[.searchDownloads]) { editing = false; downloads() }
             }
             Button("Your Year") { editing = false; year() }
-            Button("Smart playlists") { editing = false; smart() }
+            Button(language[.navPlaylists]) { editing = false; playlists() }
             Button("Mix Builder") { editing = false; mixes() }
         } label: {
             AppGlyph(name: "sliders_horizontal").frame(width: 19, height: 19)

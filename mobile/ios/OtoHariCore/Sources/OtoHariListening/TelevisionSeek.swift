@@ -8,7 +8,7 @@ struct TelevisionSeek: View {
     let style: SeekStyle
     let peaks: [Float]
     var partial: Bool = false
-    var rotary: PlayerTile? = nil
+    var tile: PlayerTile? = nil
     @FocusState private var focused: Bool
     @State private var preview: SeekPreview?
 
@@ -16,7 +16,7 @@ struct TelevisionSeek: View {
         Button {
             preview = SeekPreview(id: player.occurrence, start: player.position, length: player.duration)
         } label: {
-            if let rotary {
+            if let rotary = tile, rotary.rotary == true {
                 DialFace(tile: rotary, fraction: player.progress,
                          caption: rotary.timeline.stamp(position: player.position, length: player.duration))
                     .padding(6)
@@ -24,7 +24,7 @@ struct TelevisionSeek: View {
                 HStack(spacing: 16) {
                     Text("Seek").font(.caption)
                     Rail(style: style, progress: player.progress, buffered: player.bufferedProgress, peaks: peaks,
-                         animate: player.playing && preview == nil, partial: partial, overrideTint: focused ? .black : nil)
+                         animate: player.playing && preview == nil, partial: partial, overrideTint: focused ? .black : nil, tile: tile)
                 }
             }
         }
@@ -33,7 +33,7 @@ struct TelevisionSeek: View {
         .focused($focused)
         .accessibilityValue(player.elapsed)
         .fullScreenCover(item: $preview) { value in
-            PositionPicker(player: player, preview: value, style: style, peaks: peaks)
+            PositionPicker(player: player, preview: value, style: style, peaks: peaks, tile: tile)
         }
     }
 }
@@ -41,12 +41,14 @@ struct TelevisionSeek: View {
 private struct PositionPicker: View {
     @ObservedObject var player: LibraryPlayer
     let preview: SeekPreview
+    let tile: PlayerTile?
     let style: SeekStyle
     let peaks: [Float]
     @State private var target: Double
     @Environment(\.dismiss) private var dismiss
 
-    init(player: LibraryPlayer, preview: SeekPreview, style: SeekStyle, peaks: [Float]) {
+    init(player: LibraryPlayer, preview: SeekPreview, style: SeekStyle, peaks: [Float], tile: PlayerTile?) {
+        self.tile = tile
         self.peaks = peaks
         self.style = style
         self.player = player
@@ -62,7 +64,7 @@ private struct PositionPicker: View {
         VStack(spacing: 42) {
             Text(player.current?.title ?? "Choose a position").font(.title).lineLimit(1).foregroundStyle(.tint)
             Text(clock(target) + " / " + clock(preview.length)).monospacedDigit()
-            Rail(style: style, progress: target / preview.length, buffered: player.bufferedProgress, peaks: peaks, animate: false)
+            Rail(style: style, progress: target / preview.length, buffered: player.bufferedProgress, peaks: peaks, animate: false, tile: tile)
             Text("← / →  5 seconds        ↓ / ↑  30 seconds").foregroundStyle(.secondary)
             Button("Select to seek") {
                 if let value = preview.commit(target, current: player.occurrence, length: player.duration) {

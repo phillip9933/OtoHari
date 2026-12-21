@@ -332,19 +332,21 @@ struct PhoneSelectionScope: ViewModifier {
     let add: ([Track]) -> Void
     @ObservedObject var model: PhoneSelection
     var removal: PlaylistRemoval? = nil
+    var manageDownloads = false
+    @State private var removingCopies: SavedCopyBatch?
     private struct PendingRemoval {
         let document: PlaylistDocument
         let entries: [String]
     }
     @State private var removing: PendingRemoval?
-    @Environment(\.listeningColors) private var colors
 
     func body(content: Content) -> some View {
         content.environment(\.musicSelection, model)
             .safeAreaInset(edge: .bottom, spacing: 4) {
                 if let rows = model.rows { bar(rows) }
             }
-            .onChange(of: route) { _ in model.close(); removing = nil }
+            .onChange(of: route) { _ in model.close(); removing = nil; removingCopies = nil }
+            .onChange(of: model.isSelecting) { active in if !active { removingCopies = nil } }
             .modalDialog("Remove from playlist?", isPresented: Binding(
                 get: { removing != nil }, set: { if !$0 { removing = nil } }
             ), presenting: removing) { request in
@@ -361,89 +363,70 @@ struct PhoneSelectionScope: ViewModifier {
                 let count = request.entries.count == 1 ? "1 track" : "\(request.entries.count) tracks"
                 Text("Remove \(count) from “\(request.document.pin.title)”? Your music will stay in the library.")
             }
+            .modalDialog("Remove offline music?", isPresented: Binding(
+                get: { removingCopies != nil }, set: { if !$0 { removingCopies = nil } }
+            ), presenting: removingCopies) { batch in
+                Button("Remove", role: .destructive) { editCopies(batch, keep: false) }
+                Button("Keep music", role: .cancel) {}
+            } message: { batch in
+                let count = batch.files.count == 1 ? "1 offline copy" : "\(batch.files.count) offline copies"
+                Text("Remove \(count) from this device? Your library won’t change. These songs will be excluded from automatic downloads until you save them again.")
+            }
             .onDisappear { model.close() }
+    }
+
+    private func selectedCopies(_ rows: MusicRows) -> SavedCopyBatch? {
+        guard manageDownloads, rows.local, rows.picks.isEmpty, !model.range.order.isEmpty,
+              model.range.order.allSatisfy({ rows.songs.indices.contains($0) }) else { return nil }
+        return player.downloads?.selectedCopies(model.range.order.map { rows.songs[$0] }, for: session)
+    }
+
+    private func editCopies(_ batch: SavedCopyBatch, keep: Bool) {
+        guard !model.busy, let rows = model.rows, selectedCopies(rows) == batch,
+              player.downloads?.editCopies(batch, keep: keep) == true else {
+            model.notice = "Downloads changed or are busy. Check the selection and try again."
+            return
+        }
+        model.close()
     }
 
     private enum Action { case play, shuffle, next, upNext, queue, playlist, save }
 
     private func bar(_ rows: MusicRows) -> some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                PhoneAlbumButton(label: "Cancel selection", icon: "x", active: true, raised: false) {
-                    model.close()
+        PhoneSelectionBar(count: model.range.order.count, busy: model.busy, notice: model.notice,
+            cancel: { model.close() },
+            all: {
+                model.notice = ""
+                model.range.selectLoaded(rows.count)
+            }, clear: {
+                model.range = HoldSelection()
+                if !rows.picks.isEmpty { model.range.useCollections(rows.picks) }
+                model.notice = ""
+            }, play: { perform(.play, rows) }, shuffle: { perform(.shuffle, rows) },
+            next: { perform(.next, rows) }, upNext: { perform(.upNext, rows) }, queue: { perform(.queue, rows) }) {
+            if let copies = selectedCopies(rows) {
+                if copies.canKeep {
+                    Button { editCopies(copies, keep: true) } label: { Label("Keep downloads", systemImage: "arrow.down.circle") }
                 }
-                Text("\(model.range.order.count) selected").font(.subheadline.bold())
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Button {
-                    model.notice = ""
-                    model.range.selectLoaded(rows.count)
-                } label: {
-                    ViewThatFits(in: .horizontal) {
-                        Text("Select loaded").fixedSize()
-                        AppGlyph(name: "list_checks").frame(width: 20, height: 20)
-                    }.frame(minWidth: 44, minHeight: 44)
-                }.accessibilityLabel("Select loaded").disabled(model.busy)
-                Button("Clear") {
-                    model.range = HoldSelection()
-                    if !rows.picks.isEmpty { model.range.useCollections(rows.picks) }
-                    model.notice = ""
-                }.frame(minWidth: 44, minHeight: 44).disabled(model.busy || model.range.order.isEmpty)
-            }.padding(.trailing, 10).foregroundStyle(colors.accent)
-            if model.busy {
-                ProgressView("Preparing selected music…").frame(minHeight: 44)
-            } else {
-                commands(rows).disabled(model.range.order.isEmpty)
-                    .opacity(model.range.order.isEmpty ? 0.45 : 1)
+                Button(role: .destructive) { removingCopies = copies } label: { Label("Remove selected", systemImage: "trash") }
             }
-            if !model.notice.isEmpty { Text(model.notice).padding(.top, 6) }
-        }.font(.footnote.weight(.medium)).buttonStyle(.plain)
-            .foregroundStyle(colors.text).padding(.bottom, 8)
-            .phoneSurface(colors.raised, in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(colors.line))
-    }
-
-    private func commands(_ rows: MusicRows) -> some View {
-        HStack(spacing: 8) {
-            Button { perform(.play, rows) } label: {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 6) {
-                        AppGlyph(name: "play_filled").frame(width: 18, height: 18)
-                        Text("Play")
-                    }.fixedSize()
-                    AppGlyph(name: "play_filled").frame(width: 18, height: 18)
-                }.frame(minWidth: 44, maxWidth: .infinity, minHeight: 44)
-                    .foregroundStyle(colors.onAction)
-                    .phoneSurface(colors.action, in: Capsule(), role: .action)
-                    .contentShape(Capsule())
-            }.accessibilityLabel("Play")
-            PhoneAlbumButton(label: "Shuffle", icon: "shuffle", raised: false) { perform(.shuffle, rows) }
-            PhoneAlbumButton(label: "Play next", icon: "list_start", raised: false) { perform(.next, rows) }
-            Menu {
-                Section("\(model.range.order.count) selected") {
-                    Button { perform(.upNext, rows) } label: { Label("Add to Up Next", systemImage: "text.line.first.and.arrowtriangle.forward") }
-                    Button { perform(.queue, rows) } label: { Label("Add to queue", systemImage: "text.append") }
-                    if !session.offlineOnly && !rows.local {
-                        Button { perform(.playlist, rows) } label: { Label("Add to playlist", systemImage: "music.note.list") }
-                        if player.downloads != nil {
-                            Button { perform(.save, rows) } label: { Label("Save offline", systemImage: "arrow.down.circle") }
-                        }
-                        if let removal, rows.picks.isEmpty {
-                            Button(role: .destructive) {
-                                guard let entries = removal.document.visibleEntries(order: removal.order, tracks: removal.tracks, visible: rows.songs),
-                                      model.range.order.allSatisfy({ entries.indices.contains($0) }) else {
-                                    model.notice = "Playlist changed. Reload before removing tracks."
-                                    return
-                                }
-                                removing = PendingRemoval(document: removal.document, entries: model.range.order.map { entries[$0] })
-                            } label: { Label("Remove from playlist", systemImage: "minus.circle") }
-                        }
-                    }
+            if !session.offlineOnly && !rows.local {
+                Button { perform(.playlist, rows) } label: { Label("Add to playlist", systemImage: "music.note.list") }
+                if player.downloads != nil {
+                    Button { perform(.save, rows) } label: { Label("Save offline", systemImage: "arrow.down.circle") }
                 }
-            } label: {
-                AppGlyph(name: "ellipsis_vertical").frame(width: 20, height: 20)
-                    .foregroundStyle(colors.accent).frame(width: 44, height: 44).contentShape(Rectangle())
-            }.accessibilityLabel("More selection actions")
-        }.padding(.horizontal, 8)
+                if let removal, rows.picks.isEmpty {
+                    Button(role: .destructive) {
+                        guard let entries = removal.document.visibleEntries(order: removal.order, tracks: removal.tracks, visible: rows.songs),
+                              model.range.order.allSatisfy({ entries.indices.contains($0) }) else {
+                            model.notice = "Playlist changed. Reload before removing tracks."
+                            return
+                        }
+                        removing = PendingRemoval(document: removal.document, entries: model.range.order.map { entries[$0] })
+                    } label: { Label("Remove from playlist", systemImage: "minus.circle") }
+                }
+            }
+        }
     }
 
     private func perform(_ type: Action, _ rows: MusicRows) {
@@ -489,6 +472,75 @@ struct PhoneSelectionScope: ViewModifier {
                 }
             }
         }
+    }
+}
+
+/// Library and Discover share command order and presentation. Each source owns its selection.
+struct PhoneSelectionBar<Tools: View>: View {
+    let count: Int
+    let busy: Bool
+    let notice: String
+    let cancel: (() -> Void)?
+    let all, clear, play, shuffle, next, upNext, queue: () -> Void
+    @ViewBuilder let tools: () -> Tools
+    @Environment(\.listeningColors) private var colors
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                if let cancel {
+                    PhoneAlbumButton(label: "Cancel selection", icon: "x", active: true, raised: false, action: cancel)
+                }
+                Text("\(count) selected").font(.subheadline.bold())
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button(action: all) {
+                    ViewThatFits(in: .horizontal) {
+                        Text("Select loaded").fixedSize()
+                        AppGlyph(name: "list_checks").frame(width: 20, height: 20)
+                    }.frame(minWidth: 44, minHeight: 44)
+                }.accessibilityLabel("Select loaded").disabled(busy)
+                Button("Clear", action: clear).frame(minWidth: 44, minHeight: 44).disabled(busy || count == 0)
+            }.padding(.leading, cancel == nil ? 12 : 0).padding(.trailing, 10).foregroundStyle(colors.accent)
+            if busy {
+                ProgressView("Preparing selected music…").frame(minHeight: 44)
+            } else {
+                commands.disabled(count == 0)
+                    .opacity(count == 0 ? 0.45 : 1)
+            }
+            if !notice.isEmpty { Text(notice).padding(.top, 6) }
+        }.font(.footnote.weight(.medium)).buttonStyle(.plain)
+            .foregroundStyle(colors.text).padding(.bottom, 8)
+            .phoneSurface(colors.raised, in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(colors.line))
+    }
+
+    private var commands: some View {
+        HStack(spacing: 8) {
+            Button { play() } label: {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) {
+                        AppGlyph(name: "play_filled").frame(width: 18, height: 18)
+                        Text("Play")
+                    }.fixedSize()
+                    AppGlyph(name: "play_filled").frame(width: 18, height: 18)
+                }.frame(minWidth: 44, maxWidth: .infinity, minHeight: 44)
+                    .foregroundStyle(colors.onAction)
+                    .phoneSurface(colors.action, in: Capsule(), role: .action)
+                    .contentShape(Capsule())
+            }.accessibilityLabel("Play")
+            PhoneAlbumButton(label: "Shuffle", icon: "shuffle", raised: false) { shuffle() }
+            PhoneAlbumButton(label: "Play next", icon: "list_start", raised: false) { next() }
+            Menu {
+                Section("\(count) selected") {
+                    Button { upNext() } label: { Label("Add to Up Next", systemImage: "text.line.first.and.arrowtriangle.forward") }
+                    Button { queue() } label: { Label("Add to queue", systemImage: "text.append") }
+                    tools()
+                }
+            } label: {
+                AppGlyph(name: "ellipsis_vertical").frame(width: 20, height: 20)
+                    .foregroundStyle(colors.accent).frame(width: 44, height: 44).contentShape(Rectangle())
+            }.accessibilityLabel("More selection actions")
+        }.padding(.horizontal, 8)
     }
 }
 #endif

@@ -139,7 +139,8 @@ struct AlbumAppearance: ViewModifier {
             .foregroundStyle(colors.text, colors.muted)
             .tint(colors.accent)
             #if os(iOS)
-            .layoutColors(fill: colors.action, ink: colors.onAction, raised: colors.phoneRaised, text: colors.text, muted: colors.muted)
+            .layoutColors(fill: colors.action, ink: colors.onAction, raised: colors.phoneRaised, text: colors.text,
+                      muted: colors.muted, edge: colors.controlEdge, actionEdge: colors.actionEdge, focus: colors.focus)
             #endif
             .transformEnvironment(\.colorScheme) { if art != nil || finish.palette != nil { $0 = colors.dark ? .dark : .light } }
             .background {

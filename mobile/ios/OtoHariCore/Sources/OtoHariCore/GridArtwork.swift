@@ -12,7 +12,7 @@ public struct GridArtwork: Equatable, Sendable {
         }
     }
     public var cassette, cd, orientation, mediaLabel, recordCoverage: String?
-    public var deckDesign, finish: String?
+    public var deckDesign, armDesign, finish: String?
     public var spin, behind: Bool?
     public var rpm: Double?
 
@@ -28,7 +28,8 @@ public struct GridArtwork: Equatable, Sendable {
         (orientation == nil || orientation == "vertical" || orientation == "horizontal") &&
         (mediaLabel == nil || mediaLabel == "artwork" || mediaLabel == "track") &&
         (recordCoverage == nil || recordCoverage == "label" || recordCoverage == "full") &&
-        (deckDesign == nil || deckDesign == "classic" || deckDesign == "halo") &&
+        (deckDesign == nil || deckDesign == "classic" || deckDesign == "halo" || deckDesign == "listening-room") &&
+        (armDesign == nil || armDesign == "classic" || armDesign == "listening-room") &&
         (rpm.map { (5...45).contains($0) || $0 == 180 } ?? true)
     }
 
@@ -84,6 +85,7 @@ public struct GridArtwork: Equatable, Sendable {
     func encode(into row: inout [String: Any]) {
         row["artworkFinish"] = finish
         row["artworkBehind"] = behind
+        row["armDesign"] = armDesign
         row["deckDesign"] = deckDesign
         row["artworkStyle"] = style
         row["cdDesign"] = cd
@@ -96,7 +98,7 @@ public struct GridArtwork: Equatable, Sendable {
         else { row["recordSpeed"] = rpm }
     }
 
-    static let keys: Set<String> = ["artworkFinish", "artworkBehind", "deckDesign", "artworkStyle", "cdDesign", "cassetteDesign", "mediaOrientation", "spinArtwork", "recordSpeed", "mediaLabel", "recordCoverage"]
+    static let keys: Set<String> = ["artworkFinish", "artworkBehind", "deckDesign", "armDesign", "artworkStyle", "cdDesign", "cassetteDesign", "mediaOrientation", "spinArtwork", "recordSpeed", "mediaLabel", "recordCoverage"]
 
     init?(_ row: [String: Any]) {
         self.init()
@@ -121,6 +123,7 @@ public struct GridArtwork: Equatable, Sendable {
                 guard let text = row[key] as? String else { return nil }
                 switch key {
                 case "artworkFinish": finish = text
+                case "armDesign": armDesign = text
                 case "deckDesign": deckDesign = text
                 case "artworkStyle": style = text == "record" ? "turntable" : text
                 case "cdDesign": cd = text

@@ -74,6 +74,28 @@ final class CollectionSelectionTests: XCTestCase {
         XCTAssertEqual(draft.count, 2)
     }
 
+    func testShuffledAllKeepsEveryAlbumIntactInTrackOrder() async throws {
+        let albums = (1...6).map { Pin(.album, "alb-\($0)", "Album \($0)") }
+        let base = try XCTUnwrap(CollectionSelection(albums.map { Pick($0, "") }))
+        let shuffled = base.shuffledAll()
+        XCTAssertEqual(shuffled.count, 6)
+        XCTAssertEqual(Set(shuffled.rows.map(\.id)), Set(albums.map(\.id)))
+        let review = try await shuffled.review { pin, _ in
+            TrackPage(items: [
+                Track(id: "\(pin.key)-1", title: "\(pin.title) · 1", artistName: "", albumId: pin.key, albumTitle: pin.title),
+                Track(id: "\(pin.key)-2", title: "\(pin.title) · 2", artistName: "", albumId: pin.key, albumTitle: pin.title)
+            ], next: nil)
+        }
+        let tracks = review.selected()
+        XCTAssertEqual(tracks.count, 12)
+        for i in 0..<6 {
+            let first = tracks[i * 2].id
+            let second = tracks[i * 2 + 1].id
+            XCTAssertEqual(first.dropLast(2), second.dropLast(2))
+            XCTAssertTrue(first.hasSuffix("-1") && second.hasSuffix("-2"))
+        }
+    }
+
     func testNoPartialResultOnFailureEmptyCycleCancellationOrLimit() async throws {
         let draft = try selection()
         do {

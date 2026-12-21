@@ -72,12 +72,12 @@ struct PhonePlaylistImport: View {
                 AppGlyph(name: "upload").frame(width: 18, height: 18)
                 Text(draft?.filename ?? "Choose playlist file").lineLimit(2)
             }.frame(minHeight: 44)
-        }
+        }.listeningSecondary()
         Text("Choose an M3U, M3U8 or CSV file up to 2 MiB. Creating the playlist sends its contents to your DN server.")
             .font(.subheadline).foregroundStyle(colors.muted)
         if draft != nil {
             TextField("Playlist name", text: $name)
-                .textFieldStyle(.roundedBorder)
+                .listeningInput()
                 .accessibilityLabel("Playlist name")
             if name.utf8.count > 200 && !PlaylistImportFile.validName(name) {
                 Text("Use a shorter playlist name (up to 200 UTF-8 bytes).").font(.caption)

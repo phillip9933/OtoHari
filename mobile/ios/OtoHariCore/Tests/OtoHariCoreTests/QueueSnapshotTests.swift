@@ -84,6 +84,8 @@ final class QueueSnapshotTests: XCTestCase {
         }
         let source = queue(1)
         XCTAssertNil(OfflineQueueReview(queue(1, next), queueID: generation, token: token, ids: [song.id]))
+        let trimmed = QueueSnapshot(tracks: source.tracks, index: 1, offsetMs: 1000, repeatMode: 2, next: nil, windowStart: 1948)
+        XCTAssertNil(OfflineQueueReview(trimmed, queueID: generation, token: token, ids: [song.id]))
         XCTAssertNil(OfflineQueueReview(source, queueID: generation, token: token, ids: []))
         XCTAssertNil(OfflineQueueReview(source, queueID: generation, token: token, ids: [song.id, other.id]))
         let edit = try XCTUnwrap(OfflineQueueReview(source, queueID: generation, token: token, ids: [song.id]))
@@ -92,6 +94,22 @@ final class QueueSnapshotTests: XCTestCase {
         XCTAssertNil(edit.confirm(queue(2), queueID: generation, token: token, ids: [song.id]))
         XCTAssertNil(edit.confirm(source, queueID: generation, token: token, ids: []))
         XCTAssertNil(edit.confirm(source, queueID: generation, token: token, ids: [song.id, other.id]))
+    }
+
+    func testSavedQueueWithMissingTailKeepsTheLastAvailableOccurrence() throws {
+        let other = Track(id: "other", title: "", artistName: "", albumId: "", albumTitle: "")
+        let order = try UpcomingOrder(earlier: 5, original: [0, 2, 4, 1, 3], priority: [], current: 3)
+        let queue = QueueSnapshot(tracks: [song, other, song, other, other], index: 3, offsetMs: 42700,
+                                  repeatMode: 2, next: nil, order: order)
+        let restored = try XCTUnwrap(queue.downloaded([song.id], restoringSavedQueue: true))
+        XCTAssertEqual(restored.index, 1)
+        XCTAssertEqual(restored.offsetMs, 0)
+        XCTAssertEqual(restored.tracks, [song, song])
+        XCTAssertEqual(restored.repeatMode, 2)
+        XCTAssertEqual(restored.order?.shuffled, true)
+        XCTAssertEqual(queue.downloaded([song.id])?.index, 0)
+        XCTAssertEqual(queue.index, 3)
+        XCTAssertEqual(queue.offsetMs, 42700)
     }
 
     func testDownloadedOnlyResumesOccurrenceOrSkipsMissingRows() throws {
@@ -181,6 +199,24 @@ final class QueueSnapshotTests: XCTestCase {
             XCTAssertEqual(restored.tracks, [song])
             XCTAssertEqual(restored.offsetMs, 300)
         }
+    }
+
+    func testOptionalAudioCannotDisplaceStationHistory() throws {
+        let station = StationResume(Station(radio: try XCTUnwrap(song.soundRadio)), exhausted: false)
+        func queue(_ track: Track) -> QueueSnapshot {
+            QueueSnapshot(tracks: Array(repeating: track, count: 1000), index: 800, offsetMs: 1500,
+                          repeatMode: 0, next: nil, station: station)
+        }
+        let baseline = try XCTUnwrap(queue(song).encoded())
+        let padding = (2 * 1024 * 1024 - baseline.count) / 1000 - 5
+        var track = Track(id: song.id, title: song.title + String(repeating: "x", count: padding),
+                          artistName: song.artistName, albumId: "", albumTitle: "")
+        let original = queue(track)
+        track.sourceAudio = SourceAudio(rate: 96000, depth: 24, bitrate: 2200, channels: 2, bytes: 3456789012)
+        let recovered = try XCTUnwrap(QueueSnapshot.decode(try XCTUnwrap(queue(track).recoveryData())))
+        XCTAssertEqual(recovered.tracks.count, 1000)
+        XCTAssertEqual(recovered.index, 800)
+        XCTAssertTrue(recovered == original)
     }
 
     func testLargeQueueRestoresAllOccurrencesOrderCreditsOffsetAndCursor() throws {

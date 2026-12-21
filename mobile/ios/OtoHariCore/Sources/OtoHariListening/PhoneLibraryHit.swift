@@ -5,6 +5,7 @@ import OtoHariHome
 
 /// Only for search results verified to be in the listener's library.
 struct PhoneLibraryHit: View {
+    @Environment(\.appLanguage) private var language
     @Environment(\.choosingMusic) private var choosing
     let session: DroppedNeedle.LibrarySession
     @ObservedObject var model: HomeModel
@@ -25,7 +26,7 @@ struct PhoneLibraryHit: View {
                 AppGlyph(name: "pin").frame(width: 18, height: 18)
                     .foregroundStyle(pinned ? colors.accent : colors.muted).frame(width: 44, height: 44)
                     .phoneSurface(colors.raised, in: Circle(), role: .control, visible: display.grid)
-            }.buttonStyle(.plain).opacity(choosing ? 0 : 1).accessibilityLabel((pinned ? "Unpin " : "Pin ") + pin.title)
+            }.buttonStyle(.plain).opacity(choosing ? 0 : 1).accessibilityLabel(language[pinned ? .unpinNamed : .pinNamed].replacingOccurrences(of: "{title}", with: pin.title))
         }
     }
 

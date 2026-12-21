@@ -274,8 +274,7 @@ private final class PhonePanMarker: UIView, UIGestureRecognizerDelegate {
     private func isLeadingEdge(_ globalPoint: CGPoint) -> Bool {
         guard let window else { return false }
         let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
-        let edgeDistance = rtl ? (window.bounds.width - globalPoint.x) : globalPoint.x
-        return edgeDistance <= 24
+        return SwipeOrigin.leadingEdge(x: Double(globalPoint.x), width: Double(window.bounds.width), rtl: rtl)
     }
 
     private var yieldsToEdgeBack: Bool {
@@ -289,16 +288,29 @@ private final class PhonePanMarker: UIView, UIGestureRecognizerDelegate {
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard enabled, let pan = gestureRecognizer as? UIPanGestureRecognizer,
               let host = hostView, window != nil else { return false }
-        let localStart = pan.location(in: self)
+        let point = pan.location(in: self)
+        let displacement = pan.translation(in: self)
+        let localStart = CGPoint(x: point.x - displacement.x, y: point.y - displacement.y)
         guard bounds.contains(localStart) else { return false }
         let globalStart = convert(localStart, to: nil)
         if yieldsToEdgeBack && isLeadingEdge(globalStart) { return false }
+        // A settings pan can coexist with a vertical SwiftUI scroll. Never
+        // take a horizontal gesture away from an embedded picker or slider.
+        if source == .settings || source == .browsing {
+            var view = window?.hitTest(globalStart, with: nil)
+            while let child = view {
+                if child is UISlider || child is UITextField || child is UITextView { return false }
+                if let scroll = child as? UIScrollView,
+                   scroll.alwaysBounceHorizontal || scroll.contentSize.width > scroll.bounds.width + 1 { return false }
+                view = child.superview
+            }
+        }
         let reserved = source.vertical ? verticalScroll : excluded
         if reserved.contains(where: { $0.contains(globalStart) }) { return false }
         let vel = pan.velocity(in: host)
         let trans = pan.translation(in: host)
-        let dx = abs(trans.x) > 1 ? Double(trans.x) : Double(vel.x)
-        let dy = abs(trans.y) > 1 ? Double(trans.y) : Double(vel.y)
+        let (dx, dy) = SwipeOrigin.vector(x: Double(trans.x), y: Double(trans.y),
+                                         vx: Double(vel.x), vy: Double(vel.y))
         guard let step = source.step(dx: dx, dy: dy), scroll.allows(step) else { return false }
         return true
     }
@@ -307,7 +319,11 @@ private final class PhonePanMarker: UIView, UIGestureRecognizerDelegate {
         _ gestureRecognizer: UIGestureRecognizer,
         shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
     ) -> Bool {
-        false
+        // A vertical UIScrollView can begin even on a sideways drag.
+        // The page recognizer has already locked to the horizontal axis.
+        guard !source.vertical, let scrollView = otherGestureRecognizer.view as? UIScrollView,
+              otherGestureRecognizer === scrollView.panGestureRecognizer else { return false }
+        return !scrollView.alwaysBounceHorizontal && scrollView.contentSize.width <= scrollView.bounds.width + 1
     }
 
     @objc private func handlePan(_ pan: UIPanGestureRecognizer) {
@@ -322,8 +338,8 @@ private final class PhonePanMarker: UIView, UIGestureRecognizerDelegate {
             }
             owner = UUID()
             origin = source
-            let dx = abs(trans.x) > 1 ? Double(trans.x) : Double(vel.x)
-            let dy = abs(trans.y) > 1 ? Double(trans.y) : Double(vel.y)
+            let (dx, dy) = SwipeOrigin.vector(x: Double(trans.x), y: Double(trans.y),
+                                             vx: Double(vel.x), vy: Double(vel.y))
             guard enabled, let step = source.step(dx: dx, dy: dy), scroll.allows(step) else {
                 direction = nil
                 return
@@ -405,6 +421,7 @@ private struct PhoneDrag: ViewModifier {
     let move: (Int) -> Void
     @Environment(\.routeSlide) private var routeSlide
     @Environment(\.pageSlide) private var pageSlide
+    @Environment(\.isEnabled) private var interactive
     @Environment(\.edgeBackAvailable) private var edgeBackAvailable
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.phoneAppearance) private var appearance
@@ -425,7 +442,7 @@ private struct PhoneDrag: ViewModifier {
             .background(
                 PhonePanOverlay(
                     source: source,
-                    enabled: enabled,
+                    enabled: enabled && interactive,
                     scroll: scroll,
                     excluded: excluded,
                     verticalScroll: verticalScroll,
@@ -549,15 +566,17 @@ private final class EdgeBackMarker: UIView, UIGestureRecognizerDelegate {
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard action != nil, let pan = gestureRecognizer as? UIPanGestureRecognizer,
               let host = hostView, bounds.width > 0 else { return false }
-        let localStart = pan.location(in: self)
-        guard bounds.contains(localStart) else { return false }
-        let edgeDistance = isRTL ? (bounds.width - localStart.x) : localStart.x
-        guard edgeDistance <= 24 else { return false }
+        let point = pan.location(in: self)
+        let translation = pan.translation(in: self)
+        let localStart = CGPoint(x: point.x - translation.x, y: point.y - translation.y)
+        guard bounds.contains(localStart), SwipeOrigin.leadingEdge(x: Double(localStart.x),
+            width: Double(bounds.width), rtl: isRTL) else { return false }
         let globalStart = convert(localStart, to: nil)
         if excluded.contains(where: { $0.contains(globalStart) }) { return false }
         let vel = pan.velocity(in: host)
-        let directedVx = isRTL ? -vel.x : vel.x
-        return directedVx > 0 && abs(vel.x) >= abs(vel.y) * 1.4
+        let (dx, dy) = SwipeOrigin.vector(x: Double(translation.x), y: Double(translation.y),
+                                         vx: Double(vel.x), vy: Double(vel.y))
+        return (isRTL ? -dx : dx) > 0 && abs(dx) >= abs(dy) * 1.4
     }
 
     func gestureRecognizer(

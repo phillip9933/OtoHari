@@ -44,6 +44,39 @@ public struct SectionSlot: Equatable, Codable, Sendable {
 
 // Tied placements can have independent order on each board. Existing unranked rows keep their order.
 public extension Array where Element == FilteredSection {
+    /// Include filters sharing a position in their saved order.
+    func sectionKeys(_ builtins: [String], home: Bool) -> [String] {
+        var keys = builtins
+        for row in onBoard(home).reversed() {
+            if let slot = row.slot(home) {
+                keys.insert(row.key, at: Swift.min(slot.after, builtins.count))
+            }
+        }
+        return keys
+    }
+
+    /// Encode the edited list back into slots. Never reorder the shared
+    /// definitions or change a placement or display on the other board.
+    func inBoardOrder(_ keys: [String], home: Bool) -> [FilteredSection] {
+        let active = onBoard(home)
+        guard !active.isEmpty else { return self }
+        var slots = [String: SectionSlot]()
+        for row in active { slots[row.key] = row.slot(home) }
+        var positions = [String: SectionSlot]()
+        var after = 0
+        for (index, key) in keys.enumerated() {
+            guard var slot = slots[key] else { after += 1; continue }
+            slot.after = after
+            slot.boardIndex = index
+            positions[key] = slot
+        }
+        return map { row in
+            var result = row
+            result.place(home, positions[row.key])
+            return result
+        }
+    }
+
     func onBoard(_ home: Bool) -> [FilteredSection] {
         filter { $0.slot(home) != nil }.sorted { first, second in
             guard let a = first.slot(home), let b = second.slot(home) else { return false }
@@ -68,7 +101,7 @@ public struct FilteredSection: Identifiable, Equatable, Codable, Sendable {
     init(id: UUID) { self.id = id }
     public init?(fromSource source: BrowseSource) {
         self.init()
-        guard source.detail == nil, source.section == nil else { return nil }
+        guard source.canSaveSection else { return nil }
         switch source.destination {
         case .artists: kind = .artists
         case .albums: kind = .albums
@@ -161,7 +194,7 @@ public struct FilterSample: Sendable {
         let id = page.tracks[index].id
         let full = truncated ? try await session.resolveSmart(rules: source.playlistRules) : page.tracks
         guard let start = full.firstIndex(where: { $0.id == id }) else { throw PlaylistChanged() }
-        return (full, start, source.continuation(page.next))
+        return (full, start, source.continuation(page.next, extent: page.extent))
     }
 }
 

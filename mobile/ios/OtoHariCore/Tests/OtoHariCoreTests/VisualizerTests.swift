@@ -2,6 +2,24 @@ import XCTest
 @testable import OtoHariCore
 
 final class VisualizerTests: XCTestCase {
+    func testLiveStylesHaveDistinctLabelsInEveryLanguage() {
+        let modes = Visualizer.allCases.filter { $0.audioReactive }
+        for language in AppLanguage.allCases {
+            XCTAssertEqual(Set(modes.map { $0.label(language) }).count, modes.count)
+            for mode in modes { XCTAssertEqual(language == .en, mode.title == mode.label(language)) }
+        }
+    }
+
+    func testLayoutButtonRestoresArtworkAndCyclesOnlyLiveStyles() {
+        XCTAssertEqual(Visualizer.none.signal(last: .portableCD), .spectrum)
+        XCTAssertEqual(Visualizer.deck.toggled(last: .radial, artwork: .none), .radial)
+        XCTAssertEqual(Visualizer.stereo.toggled(last: .history, artwork: .portableCD), .portableCD)
+        XCTAssertEqual(Visualizer.aurora.toggled(last: .mirror, artwork: .prism), .none)
+        XCTAssertEqual(Visualizer.history.signal(last: .mirror), .history)
+        let signals = Visualizer.allCases.filter(\.audioReactive)
+        XCTAssertEqual(signals.map(\.nextSignal), Array(signals.dropFirst()) + [.stereo])
+    }
+
     func testSpoolsConserveTapeAndDiscKeepsItsOwnPeriod() {
         for step in 0...100 {
             let tape = TapeWind(Double(step) / 100)

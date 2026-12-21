@@ -8,7 +8,7 @@ public struct OfflineQueueReview: Sendable {
     public var total: Int { source.tracks.count }
 
     public init?(_ source: QueueSnapshot, queueID: UUID, token: UUID, ids: Set<String>) {
-        guard source.station == nil, source.next == nil, source.tracks.indices.contains(source.index),
+        guard source.station == nil, source.next == nil, source.windowStart == 0, source.tracks.indices.contains(source.index),
               source.tracks.count <= QueueSnapshot.restoreLimit,
               let subset = source.downloaded(ids), subset.tracks.count < source.tracks.count else { return nil }
         self.source = source
@@ -91,11 +91,13 @@ public struct QueueSnapshot: Codable, Equatable, Sendable {
         windowStart = try values.decodeIfPresent(Int.self, forKey: .windowStart) ?? 0
     }
 
-    /// Keep the exact occurrence and offset. Otherwise advance to the next download or wrap.
-    public func downloaded(_ ids: Set<String>) -> Self? {
+    /// Keep the exact occurrence and offset or advance to the next download.
+    /// At the end, 1.8 saved queues resume at the last available occurrence.
+    /// Filtering a live queue instead wraps to the first remaining song.
+    public func downloaded(_ ids: Set<String>, restoringSavedQueue: Bool = false) -> Self? {
         let kept = tracks.indices.filter { ids.contains(tracks[$0].id) }
         guard !kept.isEmpty else { return nil }
-        let resume = kept.firstIndex { $0 >= index } ?? 0
+        let resume = kept.firstIndex { $0 >= index } ?? (restoringSavedQueue ? kept.count - 1 : 0)
         var subset = order?.kept(kept)
         subset?.consume(through: resume)
         return Self(tracks: kept.map { tracks[$0] }, index: resume, offsetMs: kept[resume] == index ? offsetMs : 0,
@@ -120,9 +122,10 @@ public struct QueueSnapshot: Codable, Equatable, Sendable {
             && (station == nil || next == nil && repeatMode == 0 && order == nil)
             && tracks.count <= (station == nil ? Self.restoreLimit : Self.stationLimit) && tracks.indices.contains(index)
             && (0...604800000).contains(offsetMs) && (0...2).contains(repeatMode)
-            && (next.map { (1...8192).contains($0.cursor.count) && (0...5).contains($0.filter?.rating ?? 0)
+            && (next.map { $0.source?.catalogOnly != true && (1...8192).contains($0.cursor.count) && (0...5).contains($0.filter?.rating ?? 0)
+                && ($0.view == nil || (!$0.favorites && !$0.recent && $0.source == nil))
                 && ($0.serverOrder == nil || (!$0.shuffle && !$0.recent && $0.source == nil))
-                && ($0.account == nil || ($0.account?.valid == true && $0.account?.limit == nil)) } ?? true)
+                && ($0.account == nil || ($0.account?.valid == true && $0.account?.limit == nil && $0.account?.playlistOrder == nil)) } ?? true)
             && tracks.allSatisfy { validID($0.id) && ($0.albumId.isEmpty || validID($0.albumId)) }
     }
 
@@ -145,8 +148,16 @@ public struct QueueSnapshot: Codable, Equatable, Sendable {
     public func encoded() -> Data? { encoded(named: false) }
 
     func encoded(named: Bool) -> Data? {
-        guard valid(named: named), let data = try? JSONEncoder().encode(self),
-              data.count <= byteLimit else { return nil }
+        guard valid(named: named) else { return nil }
+        if let data = try? JSONEncoder().encode(self), data.count <= byteLimit { return data }
+        // File measurements are optional. Preserve the entire queue, including
+        // played station history, when the extra tags alone exceed the limit.
+        guard tracks.contains(where: { $0.sourceAudio != nil }) else { return nil }
+        var original = tracks
+        for index in original.indices { original[index].sourceAudio = nil }
+        let compact = Self(tracks: original, index: index, offsetMs: offsetMs, repeatMode: repeatMode,
+                           next: next, order: order, station: station, savedID: savedID, windowStart: windowStart)
+        guard let data = try? JSONEncoder().encode(compact), data.count <= byteLimit else { return nil }
         return data
     }
 

@@ -31,7 +31,18 @@ final class SmartTransition {
     private weak var promoted: PlaybackItem?
 
     var mixing: Bool { tail != nil }
+    private(set) var status: InterfaceLabel?
     private var armed = false
+    private var bufferedOnly = false
+    private var clock = SmartFade.OutgoingClock()
+    private var preroll = SmartFade.Preroll()
+    private var scanRetry = SmartFade.ScanRetry()
+    private var measurement: SmartFade.Measurement<PlaybackItem>?
+    #if OTOHARI_LOOPBACK_TEST && targetEnvironment(simulator)
+    private(set) var fixtureScans = 0
+    private(set) var fixtureHandoffs = 0
+    var fixturePreroll: Bool { preroll.requested }
+    #endif
 
     func protects(_ next: PlaybackItem?) -> Bool {
         armed && candidate === next
@@ -46,7 +57,13 @@ final class SmartTransition {
         timer = nil
         reader.stop()
         candidate = nil
+        status = nil
+        scanRetry = SmartFade.ScanRetry()
         armed = false
+        bufferedOnly = false
+        clock = SmartFade.OutgoingClock()
+        if preroll.requested { standby?.cancelPendingPrerolls() }
+        preroll = SmartFade.Preroll()
         standby?.pause()
         standby?.removeAllItems()
         standby = nil
@@ -66,24 +83,55 @@ final class SmartTransition {
                  profile: FadeProfile, shuffled: Bool,
                  changed: @escaping @MainActor () -> Void,
                  promote: @escaping @MainActor (AVQueuePlayer, PlaybackItem) -> Void) {
-        guard !mixing, candidate !== next, limit > 0, player.timeControlStatus == .playing,
+        guard !mixing, limit > 0, player.timeControlStatus == .playing,
               active.source.index + 1 == next.source.index,
               SmartFade.eligible(active.source.track, next.source.track, shuffled: shuffled, profile: profile)
         else { return }
         let remaining = active.item.duration.seconds - active.item.playbackSeconds
         guard remaining.isFinite, remaining <= 48, remaining > 1.4 else { return }
-        cancel()
-        candidate = next
-        guard let tailScan = active.independentAsset(), let headScan = next.independentAsset() else { return }
-        reader.overlap(tailScan, headScan, limit: limit) { [weak self, weak active, weak next, weak player] edges in
-            guard let self, let (a, b) = edges, let active, let next, let player, candidate === next,
-                  let plan = SmartFade(tail: a, head: b, maximum: limit,
+        if candidate === next {
+            guard scanRetry.startIfDue(now: ProcessInfo.processInfo.systemUptime, remaining: remaining,
+                                       speed: player.rate, limit: max(limit, profile.defaults.output)) else { return }
+        } else {
+            cancel()
+            candidate = next
+        }
+        status = .fadeChecking
+        let finish: @MainActor ((SmartFade.Edge, SmartFade.Edge)?) -> Void = {
+            [weak self, weak active, weak next, weak player] edges in
+            guard let self, let active, let next, let player, candidate === next,
+                  player.currentItem === active.item else { return }
+            guard let (a, b) = edges else {
+                status = .fadeReadFailed
+                if active.retryable != false && next.retryable != false {
+                    scanRetry.readFailed(now: ProcessInfo.processInfo.systemUptime)
+                }
+                return
+            }
+            measurement = SmartFade.Measurement(active: active, next: next, limit: limit, tail: a, head: b)
+            guard let plan = SmartFade(tail: a, head: b, maximum: limit,
                                        outgoing: active.sound.fadeReference, incoming: next.sound.fadeReference),
-                  player.currentItem === active.item, player.timeControlStatus == .playing,
-                  plan.inTime(duration: active.item.duration.seconds,
-                              remaining: active.item.duration.seconds - active.item.playbackSeconds,
-                              manual: profile.defaults.output) else { return }
-            guard let copy = PlaybackItem(shadowing: next) else { return }
+                  plan.fits(profile.defaults) else {
+                status = .fadeNoMatch
+                return
+            }
+            // A buffering item's clock may not yet be available. The timer
+            // checks the real deadline again before arming either deck.
+            let duration = active.item.duration.seconds
+            let remaining = duration - active.item.playbackSeconds
+            if player.timeControlStatus == .playing, remaining.isFinite,
+               !plan.inTime(duration: duration, remaining: remaining, manual: profile.defaults.output),
+               !plan.canPrepareBufferedCue(duration: duration, remaining: remaining, speed: player.rate,
+                                           defaults: profile.defaults),
+               !plan.canWaitForSilence(duration: duration, remaining: remaining, manual: profile.defaults.output,
+                                       speed: player.rate, gain: active.sound.gain) {
+                status = .fadeMissed
+                return
+            }
+            guard let copy = PlaybackItem(shadowing: next) else {
+                status = .fadeReadFailed
+                return
+            }
             copy.albumIntro = true
             let second = AVQueuePlayer(items: [copy.item])
             second.defaultRate = player.defaultRate
@@ -109,8 +157,13 @@ final class SmartTransition {
                         if fade.headStart > 0 {
                             let start = CMTime(value: Int64(fade.headStart), timescale: 1000)
                             let ok = await second.seek(to: start, toleranceBefore: .zero, toleranceAfter: .zero)
+                            let confirmed = ok ? await SmartFade.confirmIntro(start.seconds) {
+                                guard self.incoming === copy, second.currentItem === copy.item,
+                                      copy.item.status != .failed else { return nil }
+                                return copy.item.playbackSeconds
+                            } : false
                             guard !Task.isCancelled, self.incoming === copy else { return }
-                            guard ok, abs(copy.item.playbackSeconds - start.seconds) <= 0.01 else {
+                            guard confirmed else {
                                 self.abandon(next, changed: changed)
                                 return
                             }
@@ -118,7 +171,7 @@ final class SmartTransition {
                         positioned = true
                     }
                     let wait = self.step(player, active, next, plan: &fade, positioned: positioned,
-                                         manual: profile.defaults.output, changed: changed, promote: promote)
+                                         defaults: profile.defaults, changed: changed, promote: promote)
                     if wait == 0 {
                         self.abandon(next, changed: changed)
                         return
@@ -127,6 +180,27 @@ final class SmartTransition {
                 }
             }
         }
+        let duration = active.item.duration.seconds
+        if let cached = measurement?.reuse(active, next, limit: limit, duration: duration) {
+            finish(cached)
+            return
+        }
+        measurement = nil
+        // Retrying the same quick VBR estimate can miss exactly the same bins.
+        // Only the tail needs an accurate end position. Keep the next track's
+        // head read cheap and leave both playback cursors untouched.
+        let timing: AudioAssetUse = scanRetry.retried ? .preciseTail : .analysis
+        guard let tailScan = active.independentAsset(for: timing), let headScan = next.independentAsset() else {
+            status = .fadeReadFailed
+            return
+        }
+        #if OTOHARI_LOOPBACK_TEST && targetEnvironment(simulator)
+        fixtureScans += 1
+        #endif
+        let queuedDuration = next.item.status == .readyToPlay ? next.item.duration.seconds : nil
+        reader.overlap(tailScan, headScan, duration: duration, queuedDuration: queuedDuration,
+                       limit: limit, bufferedTail: active.bufferedAudio, bufferedHead: next.bufferedAudio,
+                       timing: timing, complete: finish)
     }
 
     private func abandon(_ next: PlaybackItem, changed: () -> Void) {
@@ -134,17 +208,44 @@ final class SmartTransition {
         cancel()
         // Re-reading the assets cannot improve a missed deadline. A new item
         // or explicit seek/cancellation allows a retry.
-        if missed { candidate = next }
+        if missed {
+            candidate = next
+            status = .fadeMissed
+        }
         changed()
+    }
+
+    // The buffer flag alone can describe samples left behind by an intro
+    // seek. Use the actual cut for both preroll and the final handoff.
+    private static func standbyBuffer(_ incoming: PlaybackItem, plan: SmartFade, rate: Float) -> SmartFade.CueBuffer {
+        guard !incoming.item.isPlaybackBufferEmpty else { return .empty }
+        let ranges = incoming.item.loadedTimeRanges.lazy.map { value in
+            let range = value.timeRangeValue
+            return (start: range.start.seconds, end: range.end.seconds)
+        }
+        return plan.cueBuffer(empty: false, ranges: ranges, speed: rate,
+                              position: incoming.item.playbackSeconds)
     }
 
     /// All deadlines follow the outgoing media clock, even at non-default speed.
     private func step(_ player: AVQueuePlayer, _ active: PlaybackItem, _ next: PlaybackItem,
-                      plan: inout SmartFade, positioned: Bool, manual: Int, changed: () -> Void,
+                      plan: inout SmartFade, positioned: Bool, defaults: TrackFades, changed: () -> Void,
                       promote: (AVQueuePlayer, PlaybackItem) -> Void) -> UInt64 {
-        let remaining = active.item.duration.seconds - active.item.playbackSeconds
-        guard remaining.isFinite, remaining > 0, remaining < 3601, player.currentItem === active.item,
-              player.timeControlStatus == .playing else { return 0 }
+        guard player.currentItem === active.item, active.item.status != .failed else { return 0 }
+        // Rebuffering while the scanner finishes must not permanently veto
+        // this pair. Pause, skip, stop, and a new seek explicitly cancel us.
+        if player.timeControlStatus != .playing { return mixing ? 0 : 100 }
+        let duration = active.item.duration.seconds
+        let remaining: Double
+        switch clock.read(duration: duration, position: active.item.playbackSeconds,
+                          mixing: mixing, now: ProcessInfo.processInfo.systemUptime) {
+        case .stop: return 0
+        case .wait:
+            status = .fadeChecking
+            return 20
+        case .remaining(let value): remaining = value
+        }
+        let manual = defaults.output
         let elapsed = plan.startBeforeEnd - Int(remaining * 1000)
         if !mixing {
             guard let standby, let incoming, candidate === next,
@@ -152,22 +253,85 @@ final class SmartTransition {
             // Preserve both ordinary ramps while the second decoder and its mix
             // are loading. Never lift the current song out of a fade already underway.
             if !armed {
-                switch plan.preparation(duration: active.item.duration.seconds, remaining: remaining, manual: manual,
+                switch plan.preparation(duration: duration, remaining: remaining, manual: manual,
                                         decoderReady: positioned && incoming.item.status == .readyToPlay,
                                         mixReady: active.sound.ready && incoming.sound.ready) {
                 case .wait: return 50
-                case .skip: return 0
+                case .skip:
+                    // Inside the usual setup margin, keep checking until the
+                    // last safe preparation tick. Do not seek either deck here.
+                    if plan.canPrepareBufferedCue(duration: duration, remaining: remaining,
+                                                  speed: player.rate, defaults: defaults) {
+                        guard positioned, standby.status == .readyToPlay, standby.rate == 0,
+                              incoming.item.status == .readyToPlay, active.sound.ready, incoming.sound.ready,
+                              standby.currentItem === incoming.item, player.items().last === next.item
+                        else { return 20 }
+                        let speed = player.rate
+                        let buffer = Self.standbyBuffer(incoming, plan: plan, rate: speed)
+                        switch preroll.bufferedCue(untilCueMs: -elapsed, speed: speed, buffer: buffer) {
+                        case .prime:
+                            status = .buffering
+                            standby.preroll(atRate: speed, completionHandler: nil)
+                            return 20
+                        case .wait: return 20
+                        case .arm:
+                            bufferedOnly = true
+                            armed = true
+                        }
+                        break
+                    }
+                    // Once the cue is missed only verified silence may be skipped.
+                    guard plan.canWaitForSilence(duration: duration, remaining: remaining,
+                                                 manual: manual, speed: player.rate, gain: active.sound.gain)
+                    else { return 0 }
+                    guard elapsed >= plan.overlap, positioned, incoming.item.status == .readyToPlay,
+                          active.sound.ready, incoming.sound.ready else { return 50 }
                 case .arm:
                     armed = true
+                    status = .fadePrepared
                     changed()
                 }
             }
-            if elapsed < 0 { return SmartFade.countdownDelay(remainingMs: -elapsed, speed: player.rate) }
-            guard elapsed <= SmartFade.overshoot(speed: player.rate), elapsed < plan.overlap,
-                  incoming.item.status == .readyToPlay, active.sound.ready, incoming.sound.ready,
-                  standby.currentItem === incoming.item, player.items().last === next.item else { return 0 }
+            if elapsed < 0 {
+                // Prime only the paused copy, after any intro seek. AVPlayer
+                // requires the player itself to be ready as well as its item.
+                let speed = player.rate
+                if armed, !preroll.requested, standby.currentItem === incoming.item, player.items().last === next.item,
+                   preroll.startIfDue(untilCueMs: -elapsed, speed: speed, rate: standby.rate,
+                                      ready: standby.status == .readyToPlay && incoming.item.status == .readyToPlay,
+                                      buffer: Self.standbyBuffer(incoming, plan: plan, rate: speed)) {
+                    standby.preroll(atRate: speed, completionHandler: nil)
+                }
+                if armed { status = .fadePrepared }
+                return SmartFade.countdownDelay(remainingMs: -elapsed, speed: player.rate)
+            }
+            let rate = player.rate
+            let buffer = Self.standbyBuffer(incoming, plan: plan, rate: rate)
+            guard standby.currentItem === incoming.item, player.items().last === next.item else { return 0 }
+            let ready = incoming.item.status == .readyToPlay && active.sound.ready && incoming.sound.ready
+            switch plan.handoff(duration: duration, remaining: remaining, elapsed: elapsed,
+                                speed: rate, gain: active.sound.gain, manual: manual, armed: armed,
+                                ready: ready && (!bufferedOnly || (standby.status == .readyToPlay && buffer == .primed)),
+                                buffer: buffer) {
+            case .skip: return 0
+            case .wait:
+                // Signal path should no longer claim a transition is ready
+                // while the standby is starved or rebuilding its mix.
+                status = buffer == .primed ? .fadeChecking : .buffering
+                // A late scan or intro seek can miss the entire preroll
+                // window. A paused player may not refill by itself. Leave
+                // the original queue intact and recheck on the next tick.
+                if preroll.recover(plan, duration: duration, remaining: remaining, manual: manual,
+                                   speed: rate, gain: active.sound.gain, rate: standby.rate,
+                                   ready: ready && standby.status == .readyToPlay, buffer: buffer) {
+                    standby.preroll(atRate: rate, completionHandler: nil)
+                }
+                return elapsed < SmartFade.overshoot(speed: rate) ? 10 : 50
+            case .start: break
+            }
             // Commit only with a ready replacement. The same metadata and loader
             // transfer to the promoted item. The old queue can no longer auto-advance.
+            if preroll.requested { standby.cancelPendingPrerolls() }
             player.remove(next.item)
             incoming.takeStream(from: next)
             next.close()
@@ -175,11 +339,22 @@ final class SmartTransition {
             previous = active
             tail = player
             primary = standby
-            applyMix(.outgoing)
+            // A missed transition can land inside an already silent tail.
+            // In that case start at normal level, even on the first tick.
+            applyMix(elapsed < plan.overlap ? .outgoing : .incoming)
             armed = false
             self.incoming = nil
             self.standby = nil
-            standby.play()
+            // Like 1.8, start a primed decoder on the media deadline.
+            // Keep AVPlayer's normal stall recovery for uncertain buffers.
+            if buffer == .primed {
+                standby.playImmediately(atRate: rate)
+            } else {
+                standby.play()
+            }
+            #if OTOHARI_LOOPBACK_TEST && targetEnvironment(simulator)
+            fixtureHandoffs += 1
+            #endif
             promote(standby, incoming)
         }
         guard let primary, let promoted, primary.currentItem === promoted.item,

@@ -185,7 +185,11 @@ final class AutomaticDownloadsClientTests: ClientFixture {
         XCTAssertTrue(urls[4].contains("favorites=true"))
         XCTAssertTrue(urls[5].contains("genre=Pop"))
         XCTAssertTrue(urls[6].contains("/smart-playlists/smart/tracks"))
-        XCTAssertTrue(plan.index.editing(DownloadPolicy()).members.isEmpty)
+        let device = try XCTUnwrap(DownloadCollection(list.pin))
+        XCTAssertEqual(plan.index.deviceRules?[device.id], list.rules)
+        let cleared = plan.index.editing(DownloadPolicy())
+        XCTAssertTrue(cleared.members.isEmpty)
+        XCTAssertNil(cleared.deviceRules?[device.id])
     }
 
     func testManualAlbumChecksEveryPageBeforeSaving() async throws {
@@ -204,6 +208,23 @@ final class AutomaticDownloadsClientTests: ClientFixture {
         }
         XCTAssertEqual(calls.count, 11)
         XCTAssertTrue(calls.dropFirst(3).allSatisfy { $0.httpMethod == "GET" })
+    }
+
+    func testRemovedDeviceListDoesNotBlockOtherSourcesOrAuthorizePruning() async throws {
+        let api = try fixture(providers, challenge, token, one)
+        let session = try await api.link(name: "Phone") { _ in }
+        let list = DeviceList(title: "Gone", rules: SmartRules(extras: [.genre:"Pop"]))
+        let device = try XCTUnwrap(DownloadCollection(list.pin))
+        var index = DownloadIndex()
+        index.policy.sources = [device, .recent]
+        index.members[device.id] = ["old"]
+        let plan = try await session.downloadPlan(index, lists: [])
+        XCTAssertTrue(plan.incomplete)
+        XCTAssertEqual(plan.index.members[device.id], ["old"])
+        XCTAssertEqual(plan.wanted.map(\.id), ["song"])
+        let song = Track(id: "old", title: "Song", artistName: "Band", albumId: "a", albumTitle: "Album")
+        let saved = SavedTrack(track: song, file: FileManager.default.temporaryDirectory, bytes: 200, automatic: true)
+        XCTAssertTrue(DownloadBatch(plan, saved: [saved], queued: []).obsolete.isEmpty)
     }
 
     func testIncompleteAndChangingSourcesCannotAuthorizePruning() async throws {

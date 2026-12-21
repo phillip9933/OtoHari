@@ -3,6 +3,173 @@ import XCTest
 @testable import OtoHariPlayback
 
 final class SmartFadeTests: XCTestCase {
+    func testPrerollOnlyWarmsAnEmptyPausedStandbyOnceBeforeItsCue() {
+        var request = SmartFade.Preroll()
+        func start(_ ms: Int, speed: Float = 1, rate: Float = 0, ready: Bool = true, empty: Bool = true) -> Bool {
+            request.startIfDue(untilCueMs: ms, speed: speed, rate: rate, ready: ready, buffer: empty ? .empty : .primed)
+        }
+        XCTAssertFalse(start(5001))
+        XCTAssertFalse(start(0))
+        XCTAssertFalse(start(-20))
+        XCTAssertFalse(start(3000, speed: 0.5))
+        XCTAssertFalse(start(3000, speed: .nan))
+        XCTAssertFalse(start(3000, speed: 0))
+        XCTAssertFalse(start(3000, rate: 1))
+        XCTAssertFalse(start(3000, ready: false))
+        XCTAssertFalse(start(3000, empty: false))
+        XCTAssertFalse(request.requested)
+        XCTAssertTrue(start(2500, speed: 0.5))
+        XCTAssertTrue(request.requested)
+        XCTAssertFalse(start(1000))
+        request = SmartFade.Preroll()
+        XCTAssertTrue(start(7500, speed: 1.5))
+    }
+
+    func testOutgoingClockRequiresFreshTimeAndKeepsTheOriginalDeadline() throws {
+        var clock = SmartFade.OutgoingClock()
+        XCTAssertEqual(clock.read(duration: 32, position: .nan, mixing: false, now: 1), .wait)
+        XCTAssertEqual(clock.read(duration: .nan, position: 20, mixing: false, now: 1.12), .wait)
+        XCTAssertEqual(clock.read(duration: 32, position: 21, mixing: false, now: 1.2), .remaining(11))
+        XCTAssertEqual(clock.read(duration: 32, position: .nan, mixing: false, now: 5), .wait)
+        XCTAssertEqual(clock.read(duration: 32, position: .nan, mixing: false, now: 5.25), .stop)
+        XCTAssertEqual(clock.read(duration: 32, position: 32, mixing: false, now: 6), .stop)
+        XCTAssertEqual(clock.read(duration: 32, position: -1, mixing: false, now: 6), .stop)
+        XCTAssertEqual(clock.read(duration: 32, position: .nan, mixing: true, now: 6), .stop)
+
+        // The outage allowance is longer than the 80 ms splice tolerance.
+        // Recovering the clock does not extend that tolerance.
+        let plan = try XCTUnwrap(SmartFade(tail: edge(0, silent: 6), head: edge(0), maximum: 2000))
+        func recover(after delay: Double) -> SmartFade.Handoff {
+            var clock = SmartFade.OutgoingClock()
+            XCTAssertEqual(clock.read(duration: 90, position: .nan, mixing: false, now: 1), .wait)
+            let position = 90 - Double(plan.startBeforeEnd) / 1000 + delay
+            guard case .remaining(let left) = clock.read(duration: 90, position: position, mixing: false, now: 1 + delay)
+            else { XCTFail("Clock should be readable"); return .skip }
+            return plan.handoff(duration: 90, remaining: left, elapsed: plan.startBeforeEnd - Int(left * 1000),
+                                speed: 1, gain: 1, manual: 0, armed: true, ready: true, buffer: .primed)
+        }
+        XCTAssertEqual(recover(after: 0.04), .start)
+        XCTAssertEqual(recover(after: 0.12), .skip)
+    }
+
+    @MainActor func testIntroSeekWaitsForTheStandbyClockButNeverAcceptsAnUnconfirmedCue() async {
+        var readings: [Double] = [.nan, 0, 1.98, 2.0]
+        let landed = await SmartFade.confirmIntro(2) { readings.removeFirst() }
+        XCTAssertTrue(landed)
+        XCTAssertTrue(readings.isEmpty)
+        var attempts = 0
+        let stuck = await SmartFade.confirmIntro(2) { attempts += 1; return 0 }
+        XCTAssertFalse(stuck)
+        XCTAssertEqual(attempts, 13)
+        let removed = await SmartFade.confirmIntro(2) { nil }
+        XCTAssertFalse(removed)
+        let cancelled = Task { @MainActor in
+            await SmartFade.confirmIntro(2) { 2 }
+        }
+        cancelled.cancel()
+        let completed = await cancelled.value
+        XCTAssertFalse(completed)
+    }
+
+    func testRhythmicBoundaryMatches18WithoutFadingUnrelatedTracks() throws {
+        func pulses(_ period: Int, _ phase: Int, length: Int = 60, reversed: Bool = false) -> SmartFade.Edge {
+            var levels = (0..<length).map { $0 % period == phase ? 0.4 : 0.12 }
+            if reversed { levels.reverse() }
+            return SmartFade.Edge(levels: levels, peaks: levels, duration: 12)
+        }
+        // 1.8 used a 60-bin fixture, with the outgoing bins stored from EOF.
+        let tail = pulses(5, 1, reversed: true)
+        let head = pulses(5, 2)
+        let plan = try XCTUnwrap(SmartFade(tail: tail, head: head, maximum: 4000))
+        XCTAssertEqual(plan.overlap, 2100)
+        XCTAssertEqual(plan.headStart, 0)
+        let middle = plan.envelope(played: 1050, anchor: 0)
+        XCTAssertEqual(middle.tail, 0.7071, accuracy: 0.001)
+        XCTAssertEqual(middle.head, 0.7071, accuracy: 0.001)
+        XCTAssertEqual(SmartFade(tail: tail, head: head, maximum: 2000)?.overlap, 1600)
+        XCTAssertNil(SmartFade(tail: tail, head: pulses(7, 2), maximum: 4000))
+        XCTAssertNil(SmartFade(tail: tail, head: pulses(5, 2, length: 20), maximum: 4000))
+        // A measured gap takes precedence even if the rest of both edges pulses regularly.
+        var gap = head.levels
+        gap[0...2] = [0, 0, 0]
+        let padded = SmartFade.Edge(levels: gap, peaks: gap, duration: 12)
+        let splice = try XCTUnwrap(SmartFade(tail: tail, head: padded, maximum: 4000))
+        XCTAssertEqual(splice.headStart, 300)
+        XCTAssertEqual(splice.overlap, 20)
+        var irregular = head.levels
+        irregular[12] = 0.12
+        XCTAssertNil(SmartFade(tail: tail, head: .init(levels: irregular, peaks: irregular, duration: 12), maximum: 4000))
+        XCTAssertNil(SmartFade(tail: tail, head: edge(0), maximum: 4000))
+    }
+
+    func testScanUsesPlayerTimelineWithinBoundedEstimateError() {
+        XCTAssertEqual(SmartFade.scanDuration(estimate: 177.3, playback: 177), 177)
+        XCTAssertEqual(SmartFade.scanDuration(estimate: 176.7, playback: 177), 177)
+        XCTAssertEqual(SmartFade.scanDuration(estimate: 177.3, playback: nil), 177.3)
+        XCTAssertNil(SmartFade.scanDuration(estimate: 177.6, playback: 177))
+        XCTAssertNil(SmartFade.scanDuration(estimate: 10.2, playback: 10))
+        XCTAssertNil(SmartFade.scanDuration(estimate: .nan, playback: 177))
+        XCTAssertNil(SmartFade.scanDuration(estimate: 177, playback: .infinity))
+    }
+
+    func testIntroCanUseReadyQueuedDurationWithoutGuessingTheTail() {
+        XCTAssertEqual(SmartFade.introDuration(estimate: .nan, queued: 32), 32)
+        XCTAssertEqual(SmartFade.introDuration(estimate: 0, queued: 32), 32)
+        XCTAssertEqual(SmartFade.introDuration(estimate: 31.8, queued: 32), 31.8)
+        XCTAssertNil(SmartFade.introDuration(estimate: .nan, queued: nil))
+        for invalid in [Double.nan, .infinity, -1, 0.5, 3601] {
+            XCTAssertNil(SmartFade.introDuration(estimate: .nan, queued: invalid))
+        }
+        for invalid in [Double.infinity, -1, 0.5, 3601] {
+            XCTAssertNil(SmartFade.introDuration(estimate: invalid, queued: 32))
+        }
+        XCTAssertNil(SmartFade.scanDuration(estimate: .nan, playback: 32))
+    }
+
+    func testSeekingReusesOnlyTheSameMeasuredPairAndTimeline() throws {
+        let active = NSObject()
+        let incoming = NSObject()
+        let measured = SmartFade.Measurement<NSObject>(active: active, next: incoming, limit: 2000,
+                                                      tail: edge(0, silent: 30), head: edge(0))
+        let next = incoming
+        let (a, b) = try XCTUnwrap(measured.reuse(active, next, limit: 2000, duration: 90))
+        let plan = try XCTUnwrap(SmartFade(tail: a, head: b, maximum: 2000))
+        XCTAssertEqual(plan.tailSilence, 3000)
+        XCTAssertTrue(plan.inTime(duration: 90, remaining: 8, manual: 0))
+        XCTAssertFalse(plan.inTime(duration: 90, remaining: 3, manual: 0))
+        XCTAssertNil(measured.reuse(NSObject(), next, limit: 2000, duration: 90))
+        XCTAssertNil(measured.reuse(active, NSObject(), limit: 2000, duration: 90))
+        XCTAssertNil(measured.reuse(active, next, limit: 4000, duration: 90))
+        XCTAssertNil(measured.reuse(active, next, limit: 2000, duration: 89.95))
+        XCTAssertNil(measured.reuse(active, next, limit: 2000, duration: .nan))
+    }
+
+    func testMeasurementsDoNotKeepPlaybackItemsAlive() {
+        var outgoing: NSObject? = NSObject()
+        var incoming: NSObject? = NSObject()
+        let measured = SmartFade.Measurement<NSObject>(active: outgoing, next: incoming, limit: 2000,
+                                                      tail: edge(0), head: edge(0))
+        outgoing = nil
+        incoming = nil
+        XCTAssertNil(measured.active)
+        XCTAssertNil(measured.next)
+    }
+
+    func testRetryOnlyOnceAfterFailedReadWithPreparationTime() {
+        var retry = SmartFade.ScanRetry()
+        XCTAssertFalse(retry.startIfDue(now: 0, remaining: 45, speed: 1, limit: 2000))
+        XCTAssertFalse(retry.retried)
+        retry.readFailed(now: 1)
+        XCTAssertFalse(retry.retried)
+        XCTAssertFalse(retry.startIfDue(now: 2, remaining: 43, speed: 1, limit: 2000))
+        XCTAssertFalse(retry.startIfDue(now: 3, remaining: 7, speed: 1, limit: 2000))
+        XCTAssertFalse(retry.startIfDue(now: 3, remaining: 20, speed: 2, limit: 12000))
+        XCTAssertTrue(retry.startIfDue(now: 3, remaining: 42, speed: 1, limit: 2000))
+        XCTAssertTrue(retry.retried)
+        retry.readFailed(now: 4)
+        XCTAssertFalse(retry.startIfDue(now: 6, remaining: 39, speed: 1, limit: 2000))
+    }
+
     func testCountdownLeavesHeadroomAtFastPlayback() {
         for (speed, expected) in [(Float(0.5), UInt64(300)), (1, 300), (1.5, 200), (2, 150)] {
             XCTAssertEqual(SmartFade.countdownDelay(remainingMs: 600, speed: speed), expected)
@@ -16,6 +183,384 @@ final class SmartFadeTests: XCTestCase {
         let intro = Array(repeating: silence, count: silent) + Array(repeating: level, count: soft)
         let levels = intro + Array(repeating: body, count: max(0, 80 - intro.count))
         return SmartFade.Edge(levels: levels, peaks: Array(repeating: peak, count: levels.count), duration: seconds)
+    }
+
+    func testLoopbackTonesMixBeforeThreeSecondsOfTrailingSilence() throws {
+        // Mirror the simulator fixture through the PCM accumulator, including
+        // decoder packets that straddle the 100 ms analysis bins.
+        let rate = 44100
+        func scan(_ tail: Bool) throws -> SmartFade.Edge {
+            let bins = SmartFade.analysisWindow(2000) / 100
+            var samples = EdgeSamples(bins: bins)
+            let frames = rate * bins / 10
+            let pitch = (tail ? 330.0 : 440.0) * 2 * Double.pi / Double(rate)
+            for start in stride(from: 0, to: frames, by: 1024) {
+                var pcm = [Int16]()
+                for frame in start..<min(start + 1024, frames) {
+                    let amplitude = tail ? (frame >= frames - 3 * rate ? 0.0 : 32.0) : 256.0
+                    pcm.append(Int16((amplitude * sin(pitch * Double(frame))).rounded()))
+                }
+                XCTAssertTrue(samples.add(pcm, rate: Double(rate), channels: 1,
+                                          offset: Double(start) / Double(rate)))
+            }
+            return try XCTUnwrap(samples.finish(tail: tail, duration: tail ? 20 : 12))
+        }
+
+        let outgoing = try scan(true)
+        let incoming = try scan(false)
+        var fade = try XCTUnwrap(SmartFade(tail: outgoing, head: incoming, maximum: 2000))
+        XCTAssertEqual(fade.tailSilence, 3000)
+        XCTAssertEqual(fade.startBeforeEnd, 5000)
+        XCTAssertEqual(fade.headStart, 0)
+        for tick in stride(from: 0, through: 2000, by: 10) {
+            let mix = fade.blend(elapsed: tick, headElapsed: tick, uptimeMs: tick,
+                                 available: true, playing: true, outgoingGain: 1, incomingGain: 1)
+            let tailRMS = outgoing.levels[(fade.startBeforeEnd - tick) / 100] * Double(mix.tail)
+            let headRMS = incoming.levels[tick / 100] * Double(mix.head)
+            XCTAssertGreaterThan(max(tailRMS, headRMS) * Double(mix.ceiling), 0.0005)
+            if tick >= 200 { XCTAssertGreaterThan(headRMS, 0.003) }
+        }
+    }
+
+    func testWholeSilentWindowLeavesRoomForSpliceWithinMeasuredAudio() throws {
+        let zeros = Array(repeating: 0.0, count: 60)
+        let blank = SmartFade.Edge(levels: zeros, peaks: zeros, duration: 180)
+        let tail = try XCTUnwrap(SmartFade(tail: blank, head: edge(0), maximum: 2000))
+        XCTAssertEqual(tail.startBeforeEnd, 5920)
+        XCTAssertEqual(tail.overlap, 20)
+        let head = try XCTUnwrap(SmartFade(tail: edge(0), head: blank, maximum: 2000))
+        XCTAssertEqual(head.headStart, 5900)
+        XCTAssertEqual(head.overlap, 20)
+        XCTAssertNil(SmartFade(tail: blank, head: blank, maximum: 2000))
+        let missing = SmartFade.Edge(levels: [], peaks: [], duration: 180)
+        XCTAssertNil(SmartFade(tail: missing, head: edge(0), maximum: 2000))
+    }
+
+    func testUntaggedDitherNeedsEveryPeakBelowTheFloorBeforeAndAfterGain() throws {
+        let levels = Array(repeating: 1.0 / 32768, count: 60)
+        var peaks = Array(repeating: 2.0 / 32768, count: 60)
+        func window() -> SmartFade.Edge { .init(levels: levels, peaks: peaks, duration: 28) }
+        let splice = try XCTUnwrap(SmartFade(tail: window(), head: edge(0), maximum: 2000))
+        XCTAssertEqual(splice.startBeforeEnd, 5920)
+        XCTAssertEqual(splice.overlap, 20)
+        XCTAssertEqual(SmartFade(tail: edge(0), head: window(), maximum: 2000)?.headStart, 5900)
+        XCTAssertNil(SmartFade(tail: window(), head: window(), maximum: 2000))
+        XCTAssertEqual(window().cue(.init(gain: 2)).silence, 0)
+        peaks[10] = 3.0 / 32768
+        XCTAssertEqual(window().cue(.init()).silence, 0)
+        XCTAssertEqual(window().cue(.init(gain: 0.5)).silence, 0)
+    }
+
+    func testCompressedSilenceDoesNotConsumeSpliceWhenReplayGainIsPresent() throws {
+        // Residue measured after decoding a 44.1 kHz tone padded with silence.
+        let tag = SmartFade.Reference(trackGainDB: -6)
+        let levels = Array(repeating: 0.00032, count: 60)
+        var peaks = Array(repeating: 48.0 / 32768, count: 60)
+        func window() -> SmartFade.Edge { .init(levels: levels, peaks: peaks, duration: 28) }
+        let tail = try XCTUnwrap(SmartFade(tail: window(), head: edge(0), maximum: 2000, outgoing: tag))
+        XCTAssertEqual(tail.startBeforeEnd, 5920)
+        XCTAssertEqual(tail.overlap, 20)
+        let head = try XCTUnwrap(SmartFade(tail: edge(0), head: window(), maximum: 2000, incoming: tag))
+        XCTAssertEqual(head.headStart, 5900)
+        XCTAssertNil(SmartFade(tail: window(), head: window(), maximum: 2000, outgoing: tag, incoming: tag))
+        XCTAssertNil(SmartFade(tail: window(), head: edge(0), maximum: 2000,
+                               outgoing: .init(gain: 2, trackGainDB: -6)))
+        peaks[17] = 0.03
+        XCTAssertNil(SmartFade(tail: window(), head: edge(0), maximum: 2000, outgoing: tag))
+    }
+
+    func testSilentTailLongerThanOverlapStillFindsTheMusic() throws {
+        XCTAssertEqual(SmartFade.analysisWindow(0), 0)
+        XCTAssertEqual(SmartFade.analysisWindow(2000), 6000)
+        XCTAssertEqual(SmartFade.analysisWindow(12000), 12000)
+        let bins = SmartFade.analysisWindow(2000) / 100
+        let levels = [Double](repeating: 0, count: 30) + [Double](repeating: 0.2, count: bins - 30)
+        let a = SmartFade.Edge(levels: levels, peaks: levels, duration: 90)
+        let plan = try XCTUnwrap(SmartFade(tail: a, head: edge(0), maximum: 2000))
+        XCTAssertEqual(plan.tailSilence, 3000)
+        XCTAssertEqual(plan.overlap, 20)
+        XCTAssertTrue(plan.canStart(elapsed: 45, speed: 1))
+        XCTAssertFalse(plan.canStart(elapsed: 81, speed: 1))
+        XCTAssertFalse(plan.canStart(elapsed: -1, speed: 1))
+        let headOnly = try XCTUnwrap(SmartFade(tail: edge(0), head: a, maximum: 2000))
+        XCTAssertFalse(headOnly.canStart(elapsed: 45, speed: 1))
+        XCTAssertEqual(headOnly.headStart, 3000)
+    }
+
+    func testShortGapCanRecoverOnlyWithinOriginalCueTolerance() throws {
+        let plan = try XCTUnwrap(SmartFade(tail: edge(0, silent: 6), head: edge(0), maximum: 2000))
+        XCTAssertEqual(plan.startBeforeEnd, 620)
+        func tick(_ ms: Int, _ buffer: SmartFade.CueBuffer, ready: Bool = true,
+                  armed: Bool = true, speed: Float = 1) -> SmartFade.Handoff {
+            plan.handoff(duration: 90, remaining: Double(plan.startBeforeEnd - ms) / 1000,
+                         elapsed: ms, speed: speed, gain: 1, manual: 0, armed: armed, ready: ready, buffer: buffer)
+        }
+        XCTAssertEqual(tick(2, .empty), .wait)
+        XCTAssertEqual(tick(2, .primed, ready: false), .wait)
+        XCTAssertEqual(tick(45, .primed), .start)
+        XCTAssertEqual(tick(2, .empty, armed: false), .skip)
+        XCTAssertEqual(tick(81, .empty), .skip)
+        XCTAssertEqual(tick(81, .primed), .skip)
+        XCTAssertEqual(tick(81, .empty, speed: 2), .wait)
+        XCTAssertEqual(tick(101, .primed, speed: 2), .skip)
+    }
+
+    func testStandbyWarmsOnlyForAnActualGapAtTheIntroCut() throws {
+        let plan = try XCTUnwrap(SmartFade(tail: edge(0), head: edge(0, silent: 15), maximum: 2000))
+        var request = SmartFade.Preroll()
+        var reads = 0
+        func buffer(_ ranges: [(start: Double, end: Double)]) -> SmartFade.CueBuffer {
+            reads += 1
+            return plan.cueBuffer(empty: false, ranges: ranges, speed: 1, position: 1.5)
+        }
+        func prime(_ ms: Int, _ ranges: [(start: Double, end: Double)]) -> Bool {
+            request.startIfDue(untilCueMs: ms, speed: 1, rate: 0, ready: true, buffer: buffer(ranges))
+        }
+        XCTAssertFalse(prime(5100, [(0, 1)]))
+        XCTAssertEqual(reads, 0)
+        XCTAssertFalse(prime(4500, []))
+        XCTAssertFalse(prime(4000, [(1.5, 4)]))
+        XCTAssertTrue(prime(3000, [(0, 1), (2, 4)]))
+        XCTAssertFalse(prime(2000, [(0, 1)]))
+        XCTAssertEqual(reads, 3)
+        // Requesting samples is not evidence of a refill.
+        XCTAssertEqual(buffer([(0, 1)]), .empty)
+        XCTAssertEqual(buffer([(1.5, 4)]), .primed)
+    }
+
+    func testIncomingBufferDistinguishesUnknownFromMissingCue() throws {
+        let plan = try XCTUnwrap(SmartFade(tail: edge(0), head: edge(0, silent: 15), maximum: 2000))
+        func check(_ ranges: [(start: Double, end: Double)], empty: Bool = false) -> SmartFade.CueBuffer {
+            plan.cueBuffer(empty: empty, ranges: ranges, speed: 1, position: 1.5)
+        }
+        XCTAssertEqual(check([]), .unconfirmed)
+        XCTAssertEqual(check([(0, 1.5), (1.51, 4)]), .empty)
+        XCTAssertEqual(check([(1.5, 1.7)]), .partial)
+        XCTAssertEqual(check([(0, 1), (1.5, 2.5)]), .primed)
+        XCTAssertEqual(check([(0, 4)], empty: true), .empty)
+    }
+
+    func testUntrimmedIntroChecksTheFirstPlayableSampleWithoutBridgingGaps() throws {
+        let plan = try XCTUnwrap(SmartFade(tail: edge(0, silent: 30), head: edge(0), maximum: 2000))
+        XCTAssertEqual(plan.headStart, 0)
+        func check(_ position: Double, start: Double = 0.005, end: Double = 2) -> SmartFade.CueBuffer {
+            plan.cueBuffer(empty: false, ranges: [(start: start, end: end)], speed: 1, position: position)
+        }
+        XCTAssertEqual(check(0.005), .primed)
+        XCTAssertEqual(check(0.005, end: 1), .partial)
+        XCTAssertEqual(check(0.004), .empty)
+        XCTAssertEqual(check(0), .empty)
+        XCTAssertEqual(check(0.02), .empty)
+        XCTAssertEqual(check(.infinity), .empty)
+        XCTAssertEqual(check(.nan), .empty)
+        XCTAssertEqual(check(.nan, start: 0), .primed)
+    }
+
+    func testIntroSeekChecksBufferedAudioAtConfirmedPositionOnly() throws {
+        let plan = try XCTUnwrap(SmartFade(tail: edge(0), head: edge(0, silent: 15), maximum: 2000))
+        func check(_ position: Double, start: Double = 1.501, end: Double = 3) -> SmartFade.CueBuffer {
+            plan.cueBuffer(empty: false, ranges: [(start: start, end: end)], speed: 1, position: position)
+        }
+        XCTAssertEqual(check(1.501), .primed)
+        XCTAssertEqual(check(1.5), .empty)
+        XCTAssertEqual(check(1.499, start: 1.5), .empty)
+        XCTAssertEqual(check(1.501, end: 2.5), .partial)
+        XCTAssertEqual(check(1.502, start: 0, end: 1.501), .empty)
+        XCTAssertEqual(check(1.53), .empty)
+        XCTAssertEqual(check(.nan), .empty)
+        XCTAssertEqual(check(.infinity), .empty)
+    }
+
+    func testLateRefillNeedsRecoverableSilenceAndSharesTheScheduledPrerollBudget() throws {
+        let levels = Array(repeating: 0.0, count: 30) + Array(repeating: 0.2, count: 30)
+        let tail = SmartFade.Edge(levels: levels, peaks: levels, duration: 90)
+        let plan = try XCTUnwrap(SmartFade(tail: tail, head: edge(0), maximum: 2000))
+        var request = SmartFade.Preroll()
+        func recover(_ remaining: Double = 2, manual: Int = 0, ready: Bool = true, rate: Float = 0,
+                     buffer: SmartFade.CueBuffer = .empty) -> Bool {
+            request.recover(plan, duration: 90, remaining: remaining, manual: manual, speed: 1,
+                            gain: 1, rate: rate, ready: ready, buffer: buffer)
+        }
+        XCTAssertFalse(recover(1))
+        XCTAssertFalse(recover(manual: 500))
+        XCTAssertFalse(recover(ready: false))
+        XCTAssertFalse(recover(rate: 1))
+        XCTAssertFalse(recover(buffer: .unconfirmed))
+        XCTAssertFalse(recover(buffer: .primed))
+        XCTAssertTrue(recover(buffer: .partial))
+        XCTAssertFalse(recover())
+        request = SmartFade.Preroll()
+        XCTAssertTrue(recover())
+        XCTAssertFalse(recover())
+        request = SmartFade.Preroll()
+        XCTAssertTrue(request.startIfDue(untilCueMs: 300, speed: 1, rate: 0, ready: true, buffer: .empty))
+        XCTAssertFalse(recover())
+    }
+
+    func testMixRefreshAtCueCanOnlyRecoverIntoBufferedSilence() throws {
+        let levels = Array(repeating: 0.0, count: 30) + Array(repeating: 0.2, count: 30)
+        let tail = SmartFade.Edge(levels: levels, peaks: levels, duration: 90)
+        let plan = try XCTUnwrap(SmartFade(tail: tail, head: edge(0), maximum: 2000))
+        func decision(_ elapsed: Int, ready: Bool, buffer: SmartFade.CueBuffer = .primed, manual: Int = 0,
+                      duration: Double = 90) -> SmartFade.Handoff {
+            plan.handoff(duration: duration, remaining: Double(plan.startBeforeEnd - elapsed) / 1000,
+                         elapsed: elapsed, speed: 1, gain: 1, manual: manual, armed: true,
+                         ready: ready, buffer: buffer)
+        }
+        XCTAssertEqual(decision(2, ready: true), .start)
+        XCTAssertEqual(decision(2, ready: true, buffer: .unconfirmed), .start)
+        XCTAssertEqual(decision(2, ready: true, buffer: .empty), .wait)
+        XCTAssertEqual(decision(2, ready: true, buffer: .empty, manual: 1000), .skip)
+        XCTAssertEqual(decision(620, ready: true, buffer: .empty), .wait)
+        XCTAssertEqual(decision(2220, ready: true, buffer: .empty), .skip)
+        XCTAssertEqual(decision(2, ready: false), .wait)
+        XCTAssertEqual(decision(2, ready: false, manual: 1000), .skip)
+        XCTAssertEqual(decision(2, ready: true, duration: 89), .skip)
+        XCTAssertEqual(decision(620, ready: true, buffer: .unconfirmed), .wait)
+        XCTAssertEqual(decision(620, ready: true, buffer: .partial), .wait)
+        XCTAssertEqual(decision(620, ready: true), .start)
+        XCTAssertEqual(decision(2220, ready: true), .skip)
+    }
+
+    func testLateSpliceRequiresSilentPeaksAndTimeToHandOff() throws {
+        var levels = [Double](repeating: 1.0 / 32768, count: 30)
+        levels += [Double](repeating: 0.2, count: 30)
+        var peaks = levels
+        func splice() throws -> SmartFade {
+            let a = SmartFade.Edge(levels: levels, peaks: peaks, duration: 90)
+            return try XCTUnwrap(SmartFade(tail: a, head: edge(0), maximum: 2000))
+        }
+        let plan = try splice()
+        XCTAssertFalse(plan.canStart(elapsed: 260, speed: 1))
+        XCTAssertTrue(plan.canRecoverSplice(elapsed: 260, speed: 1, duration: 90, gain: 1))
+        XCTAssertFalse(plan.canRecoverSplice(elapsed: 260, speed: 1, duration: 91, gain: 1))
+        XCTAssertFalse(plan.canRecoverSplice(elapsed: 260, speed: 1, duration: 90, gain: 3))
+        XCTAssertFalse(plan.canRecoverSplice(elapsed: 19, speed: 1, duration: 90, gain: 1))
+        XCTAssertFalse(plan.canRecoverSplice(elapsed: 2020, speed: 1, duration: 90, gain: 1))
+        XCTAssertFalse(plan.canRecoverSplice(elapsed: 1020, speed: 2, duration: 90, gain: 1))
+        // Encoder ringing immediately after the music must play first.
+        // At exactly 2.8 s left the 100 ms timeline guard still covers it.
+        peaks[29] = 48.0 / 32768
+        XCTAssertFalse(try splice().canRecoverSplice(elapsed: 220, speed: 1, duration: 90, gain: 1))
+        XCTAssertTrue(try splice().canRecoverSplice(elapsed: 500, speed: 1, duration: 90, gain: 1))
+        peaks[26] = 0.001
+        XCTAssertFalse(try splice().canRecoverSplice(elapsed: 500, speed: 1, duration: 90, gain: 1))
+        peaks[26] = levels[26]
+        peaks[2] = 0.001
+        XCTAssertFalse(try splice().canRecoverSplice(elapsed: 260, speed: 1, duration: 90, gain: 1))
+        let decay = try XCTUnwrap(SmartFade(tail: edge(10, silent: 30), head: edge(0), maximum: 2000))
+        XCTAssertFalse(decay.canRecoverSplice(elapsed: 1500, speed: 1, duration: 90, gain: 1))
+    }
+
+    func testMissedNaturalDecayOnlyHandsOffAfterMusicAndTimelineGuard() throws {
+        // Reversed tail bins. One second of soft music leads into three seconds of silence.
+        let levels = [Double](repeating: 0, count: 30) + [Double](repeating: 0.01, count: 10)
+            + [Double](repeating: 0.2, count: 20)
+        let tail = SmartFade.Edge(levels: levels, peaks: levels, duration: 90)
+        var plan = try XCTUnwrap(SmartFade(tail: tail, head: edge(0), maximum: 2000))
+        XCTAssertEqual(plan.overlap, 1000)
+        XCTAssertTrue(plan.canWaitForSilence(duration: 90, remaining: 3.5, manual: 0, speed: 1, gain: 1))
+        XCTAssertFalse(plan.canRecoverSplice(elapsed: 900, speed: 1, duration: 90, gain: 1))
+        XCTAssertFalse(plan.canRecoverSplice(elapsed: 1099, speed: 1, duration: 90, gain: 1))
+        XCTAssertTrue(plan.canRecoverSplice(elapsed: 1100, speed: 1, duration: 90, gain: 1))
+        XCTAssertFalse(plan.canRecoverSplice(elapsed: 1500, speed: 1, duration: 90, gain: 1, manual: 500))
+        XCTAssertFalse(plan.canRecoverSplice(elapsed: 2000, speed: 2, duration: 90, gain: 1))
+        XCTAssertEqual(plan.blend(elapsed: 1500, headElapsed: 0, uptimeMs: 1200, available: true,
+                                  playing: true, outgoingGain: 1, incomingGain: 1), .incoming)
+    }
+
+    func testLateStandbyWaitsForCodecResidualToPlayBeforeCommitting() throws {
+        let levels = Array(repeating: 0.0, count: 30) + Array(repeating: 0.15, count: 30)
+        var peaks = levels
+        peaks[29] = 48.0 / 32768
+        func splice() throws -> SmartFade {
+            let tail = SmartFade.Edge(levels: levels, peaks: peaks, duration: 90)
+            return try XCTUnwrap(SmartFade(tail: tail, head: edge(0), maximum: 2000))
+        }
+        let plan = try splice()
+        func canWait(_ plan: SmartFade, _ speed: Float) -> Bool {
+            plan.canWaitForSilence(duration: 90, remaining: 3.3, manual: 0, speed: speed, gain: 1)
+        }
+        XCTAssertTrue(canWait(plan, 1))
+        XCTAssertTrue(canWait(plan, 2))
+        XCTAssertFalse(canWait(plan, .greatestFiniteMagnitude))
+        XCTAssertFalse(canWait(plan, .nan))
+        XCTAssertFalse(plan.canRecoverSplice(elapsed: 160, speed: 1, duration: 90, gain: 1))
+        XCTAssertTrue(plan.canRecoverSplice(elapsed: 520, speed: 1, duration: 90, gain: 1))
+        peaks[16] = 0.001
+        XCTAssertTrue(canWait(try splice(), 1))
+        XCTAssertFalse(canWait(try splice(), 2))
+        peaks[8] = 0.001
+        XCTAssertFalse(canWait(try splice(), 1))
+    }
+
+    func testShortSetupPrimesOnceAndWaitsForConfirmedIntroCoverage() {
+        for buffer in [SmartFade.CueBuffer.empty, .partial] {
+            var request = SmartFade.Preroll()
+            XCTAssertEqual(request.bufferedCue(untilCueMs: 880, speed: 2, buffer: .unconfirmed), .wait)
+            XCTAssertEqual(request.bufferedCue(untilCueMs: 860, speed: 2, buffer: buffer), .prime)
+            XCTAssertEqual(request.bufferedCue(untilCueMs: 800, speed: 2, buffer: .partial), .wait)
+            XCTAssertFalse(request.startIfDue(untilCueMs: 780, speed: 2, rate: 0, ready: true, buffer: .empty))
+            XCTAssertEqual(request.bufferedCue(untilCueMs: 650, speed: 2, buffer: .primed), .arm)
+        }
+    }
+
+    func testBufferedStandbyCanStillMakeTheOriginalCueButNeverSkipResidualAudio() throws {
+        let levels = Array(repeating: 0.00012, count: 30) + Array(repeating: 0.2, count: 30)
+        let tail = SmartFade.Edge(levels: levels, peaks: levels, duration: 90)
+        let plan = try XCTUnwrap(SmartFade(tail: tail, head: edge(0), maximum: 2000))
+        XCTAssertEqual(plan.startBeforeEnd, 3020)
+        func allowed(_ remaining: Double, speed: Float = 1, duration: Double = 90,
+                     defaults: TrackFades = TrackFades()) -> Bool {
+            plan.canPrepareBufferedCue(duration: duration, remaining: remaining, speed: speed, defaults: defaults)
+        }
+        XCTAssertFalse(plan.inTime(duration: 90, remaining: 3.72, manual: 0))
+        XCTAssertTrue(allowed(3.72))
+        XCTAssertTrue(allowed(3.72, speed: 2))
+        XCTAssertFalse(allowed(3.51, speed: 2))
+        XCTAssertFalse(allowed(3.26))
+        XCTAssertFalse(allowed(3.02))
+        XCTAssertFalse(allowed(2.5))
+        XCTAssertFalse(allowed(3.72, defaults: TrackFades(500, 0)))
+        XCTAssertFalse(allowed(3.72, defaults: TrackFades(0, 500)))
+        XCTAssertFalse(allowed(3.72, duration: 89))
+        XCTAssertFalse(allowed(3.72, speed: .nan))
+        XCTAssertFalse(allowed(.infinity))
+        XCTAssertFalse(plan.canWaitForSilence(duration: 90, remaining: 3.72, manual: 0, speed: 1, gain: 1))
+        XCTAssertFalse(plan.canRecoverSplice(elapsed: 300, speed: 1, duration: 90, gain: 1))
+        let brief = try XCTUnwrap(SmartFade(tail: edge(0, silent: 8), head: edge(0), maximum: 2000))
+        XCTAssertFalse(brief.canPrepareBufferedCue(duration: 90, remaining: 1.5, speed: 1, defaults: TrackFades()))
+    }
+
+    func testLateAnalysisCanWaitOnlyForProvenSilenceOutsideManualFades() throws {
+        let levels = Array(repeating: 0.0, count: 30) + Array(repeating: 0.15, count: 30)
+        let tail = SmartFade.Edge(levels: levels, peaks: levels, duration: 90)
+        let plan = try XCTUnwrap(SmartFade(tail: tail, head: edge(0), maximum: 2000))
+        func canWait(_ remaining: Double, manual: Int = 0, speed: Float = 1) -> Bool {
+            plan.canWaitForSilence(duration: 90, remaining: remaining, manual: manual, speed: speed, gain: 1)
+        }
+        XCTAssertFalse(plan.inTime(duration: 90, remaining: 3.5, manual: 0))
+        XCTAssertTrue(canWait(3.5))
+        XCTAssertTrue(canWait(2.7))
+        XCTAssertFalse(canWait(2.7, manual: 500))
+        XCTAssertFalse(canWait(2, speed: 2))
+        XCTAssertFalse(canWait(1))
+        XCTAssertFalse(canWait(.infinity))
+        XCTAssertFalse(canWait(.nan))
+        let intro = try XCTUnwrap(SmartFade(tail: edge(0), head: edge(0, silent: 30), maximum: 2000))
+        XCTAssertFalse(intro.canWaitForSilence(duration: 90, remaining: 3, manual: 0, speed: 1, gain: 1))
+    }
+
+    func testMissingPlaylistDurationsRelyOnMeasuredAudioAndRespectOverrides() throws {
+        let a = Track(id: "a", title: "A", artistName: "", albumId: "", albumTitle: "")
+        let b = Track(id: "b", title: "B", artistName: "", albumId: "", albumTitle: "")
+        var profile = FadeProfile()
+        XCTAssertTrue(SmartFade.eligible(a, b, shuffled: false, profile: profile))
+        let plan = try XCTUnwrap(SmartFade(tail: edge(6), head: edge(6, seconds: 4), maximum: 2000))
+        XCTAssertTrue(plan.fits(profile.defaults))
+        XCTAssertFalse(plan.fits(TrackFades(4000, 0)))
+        profile.set(TrackFades(), for: a.id)
+        XCTAssertFalse(SmartFade.eligible(a, b, shuffled: false, profile: profile))
     }
 
     func testOnlyRealQuietEdgesQualify() {
@@ -119,6 +664,19 @@ final class SmartFadeTests: XCTestCase {
         XCTAssertGreaterThan(first, 0.744)
         XCTAssertLessThan(first, 0.8)
         XCTAssertEqual(limiter.ceiling(peak: 0.2, uptimeMs: 495), 0.988, accuracy: 0.002)
+    }
+
+    func testImmediateStartRequiresContinuousAudioAtTheIncomingCue() throws {
+        let fade = try XCTUnwrap(SmartFade(tail: edge(10), head: edge(0, silent: 15), maximum: 2000))
+        XCTAssertEqual(fade.headStart, 1500)
+        XCTAssertTrue(fade.bufferedAtCue(start: 1.5, end: 2.5, speed: 1))
+        XCTAssertTrue(fade.bufferedAtCue(start: 0, end: 3.5, speed: 2))
+        XCTAssertFalse(fade.bufferedAtCue(start: 0, end: 1.5, speed: 1))
+        XCTAssertFalse(fade.bufferedAtCue(start: 1.51, end: 5, speed: 1))
+        XCTAssertFalse(fade.bufferedAtCue(start: 0, end: 3.49, speed: 2))
+        XCTAssertFalse(fade.bufferedAtCue(start: 0, end: .infinity, speed: 1))
+        XCTAssertFalse(fade.bufferedAtCue(start: 0, end: 4, speed: 0))
+        XCTAssertFalse(fade.bufferedAtCue(start: .nan, end: 4, speed: 1))
     }
 
     func testSpeedDeadlineAndNonPositiveAnchoredLength() throws {
@@ -277,13 +835,49 @@ final class SmartFadeTests: XCTestCase {
         b.durationSeconds = 60
         var profile = FadeProfile()
         XCTAssertFalse(SmartFade.eligible(a, b, shuffled: false, profile: profile))
+        XCTAssertEqual(SmartFade.exclusion(a, b, shuffled: false, profile: profile), .fadeOrdered)
+        XCTAssertNil(SmartFade.exclusion(a, b, shuffled: true, profile: profile))
         XCTAssertTrue(SmartFade.eligible(a, b, shuffled: true, profile: profile))
         profile.set(TrackFades(), for: b.id)
         XCTAssertFalse(SmartFade.eligible(a, b, shuffled: true, profile: profile))
+        XCTAssertEqual(SmartFade.exclusion(a, b, shuffled: true, profile: profile), .fadeOverride)
+        XCTAssertEqual(SmartFade.exclusion(a, a, shuffled: true, profile: profile), .fadeUnsupported)
     }
 }
 
 extension SmartFadeTests {
+    func testBorrowedEdgeMatchesScalarMeasurementsAcrossBufferBoundaries() throws {
+        for (rate, channels) in [(44100, 2), (48000, 1), (192000, 8)] {
+            var samples = EdgeSamples(bins: 3)
+            var squares = [Double](repeating: 0, count: 3)
+            var peaks = squares
+            var counts = [Int](repeating: 0, count: 3)
+            let hz = Double(rate)
+            let pcm = (0..<(4093 * channels)).map { Int16(truncatingIfNeeded: $0 * 113 - 32768) }
+            for start in stride(from: -157, to: rate * 3 / 10, by: 4093) {
+                let offset = Double(start) / hz
+                let accepted = pcm.withUnsafeBufferPointer {
+                    samples.add($0, rate: hz, channels: channels, offset: offset)
+                }
+                XCTAssertTrue(accepted)
+                for frame in 0..<4093 {
+                    let t = (offset + Double(frame) / hz) * 10
+                    guard t >= 0, t < 3 else { continue }
+                    let bin = Int(t)
+                    for channel in 0..<channels {
+                        let value = Double(pcm[frame * channels + channel]) / 32768
+                        squares[bin] += value * value
+                        peaks[bin] = max(peaks[bin], abs(value))
+                        counts[bin] += 1
+                    }
+                }
+            }
+            let result = try XCTUnwrap(samples.finish(tail: false, duration: 60))
+            XCTAssertEqual(result.levels, zip(squares, counts).map { sqrt($0.0 / Double($0.1)) })
+            XCTAssertEqual(result.peaks, peaks)
+        }
+    }
+
     func testStereoEdgeUsesTheCutAndRejectsIncompleteOrDuplicatedBuffers() throws {
         var samples = EdgeSamples(bins: 5)
         let tone = Array(repeating: [Int16(16384), Int16(-16384)], count: 2400).flatMap { $0 }

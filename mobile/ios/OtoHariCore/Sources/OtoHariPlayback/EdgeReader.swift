@@ -31,31 +31,50 @@ final class EdgeReader {
     private var active: Job?
 
     func stop() { active?.cancel(); active = nil }
-    func overlap(_ outgoing: AVAsset, _ incoming: AVAsset, limit: Int, complete: @escaping @MainActor ((SmartFade.Edge, SmartFade.Edge)?) -> Void) {
-        let maximum = Double(limit) / 1000
+    func overlap(_ outgoing: AVAsset, _ incoming: AVAsset, duration: Double, queuedDuration: Double?, limit: Int,
+                 bufferedTail: CapturedAudio?, bufferedHead: CapturedAudio?, timing: AudioAssetUse,
+                 complete: @escaping @MainActor ((SmartFade.Edge, SmartFade.Edge)?) -> Void) {
+        let maximum = Double(SmartFade.analysisWindow(limit)) / 1000
         stop()
         let job = Job(timeLimit: 30)
         active = job
         worker.async {
+            defer { withExtendedLifetime((bufferedTail, bufferedHead)) {} }
+            // A completed transfer has no need
+            // to enqueue reads on the playback loader. If a format requires a MIME
+            // hint, fall back only on that side, inside the original time budget.
+            func edge(_ asset: AVAsset, buffered: CapturedAudio?, tail: Bool) -> SmartFade.Edge? {
+                let playback = tail ? duration : queuedDuration
+                if let buffered, !job.cancelled,
+                   let value = try? self.rmsEdge((tail ? timing : .analysis).asset(at: buffered.url),
+                                                 tail: tail, playback: playback, maximum: maximum, job: job) {
+                    return value
+                }
+                return try? self.rmsEdge(asset, tail: tail, playback: playback, maximum: maximum, job: job)
+            }
             let result: (SmartFade.Edge, SmartFade.Edge)?
-            if let tail = try? self.rmsEdge(outgoing, tail: true, maximum: maximum, job: job),
-               let head = try? self.rmsEdge(incoming, tail: false, maximum: maximum, job: job) {
+            if let tail = edge(outgoing, buffered: bufferedTail, tail: true),
+               let head = edge(incoming, buffered: bufferedHead, tail: false) {
                 result = (tail, head)
             } else { result = nil }
             DispatchQueue.main.async { if self.active === job { self.active = nil; complete(job.cancelled ? nil : result) } }
         }
     }
 
-    private func rmsEdge(_ asset: AVAsset, tail: Bool, maximum: Double, job: Job) throws -> SmartFade.Edge? {
-        let duration = asset.duration.seconds
-        guard !job.cancelled, duration.isFinite, duration > 0, duration <= 3600, let track = asset.tracks(withMediaType: .audio).first else { return nil }
+    private func rmsEdge(_ asset: AVAsset, tail: Bool, playback: Double? = nil,
+                         maximum: Double, job: Job) throws -> SmartFade.Edge? {
+        guard !job.cancelled else { return nil }
+        let estimate = asset.duration.seconds
+        let length = tail ? SmartFade.scanDuration(estimate: estimate, playback: playback)
+                          : SmartFade.introDuration(estimate: estimate, queued: playback)
+        guard let duration = length, let track = asset.tracks(withMediaType: .audio).first else { return nil }
         let bins = Int(min(duration / 2, maximum) * 10)
         guard bins > 0 else { return nil }
         let span = Double(bins) / 10, start = tail ? max(0, duration - span) : 0
         var samples = EdgeSamples(bins: bins)
         let range = CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 48000),
                                 duration: CMTime(seconds: span, preferredTimescale: 48000))
-        let done = try scan(asset, track, job, range: range) { pcm, rate, channels, offset in
+        let done = try scanBuffer(asset, track, job, range: range) { pcm, rate, channels, offset in
             samples.add(pcm, rate: rate, channels: channels, offset: offset - start)
         }
         return done ? samples.finish(tail: tail, duration: duration) : nil
@@ -70,7 +89,9 @@ final class EdgeReader {
         defer { if active === job { active = nil } }
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
-                worker.async {
+                // Elevate visible foreground waveform decoding onto Apple Silicon
+                // performance cores while keeping background prefetch on utility E-cores.
+                let work = DispatchWorkItem(qos: .userInitiated, flags: .enforceQoS) {
                     guard !job.cancelled, var samples = TrackPeaks(duration: duration, report: onProgress),
                           let track = asset.tracks(withMediaType: .audio).first else {
                         continuation.resume(returning: [])
@@ -81,6 +102,7 @@ final class EdgeReader {
                     }
                     continuation.resume(returning: done == true && !job.cancelled ? samples.finish() : [])
                 }
+                worker.async(execute: work)
             }
         } onCancel: { job.cancel() }
     }
@@ -106,13 +128,6 @@ final class EdgeReader {
                 }
             }
         } onCancel: { job.cancel() }
-    }
-
-    private func scan(_ asset: AVAsset, _ track: AVAssetTrack, _ job: Job, range: CMTimeRange?,
-                      sampleBuffer: ([Int16], Double, Int, Double) -> Bool) throws -> Bool {
-        try scanBuffer(asset, track, job, range: range) { ptr, rate, channels, offset in
-            sampleBuffer(Array(ptr), rate, channels, offset)
-        }
     }
 
     private func scanBuffer(_ asset: AVAsset, _ track: AVAssetTrack, _ job: Job, range: CMTimeRange?,
@@ -152,6 +167,22 @@ final class EdgeReader {
                     remainingBytes -= size
                     remainingFrames -= size / (2 * channels)
                     guard remainingFrames >= 0 else { reader.cancelReading(); return false }
+                }
+                // Both scans can read aligned contiguous PCM directly. Borrow
+                // only while the owner is alive and keep the copy path for other blocks.
+                var bytes: UnsafeMutablePointer<Int8>?
+                var contiguous = 0
+                if CMBlockBufferGetDataPointer(block, atOffset: 0, lengthAtOffsetOut: &contiguous,
+                                               totalLengthOut: nil, dataPointerOut: &bytes) == noErr,
+                   contiguous >= size, let bytes,
+                   Int(bitPattern: bytes).isMultiple(of: MemoryLayout<Int16>.alignment) {
+                    let ok = withExtendedLifetime(block) {
+                        UnsafeRawBufferPointer(start: bytes, count: size).withMemoryRebound(to: Int16.self) {
+                            sampleBuffer($0, rate, channels, offset)
+                        }
+                    }
+                    if !ok { reader.cancelReading() }
+                    return ok
                 }
                 let sampleCount = size / 2
                 if scratch.count < sampleCount {

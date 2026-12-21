@@ -6,14 +6,14 @@ import FoundationNetworking
 public enum ImportStage: String, Decodable, Sendable {
     case pending, exporting, importing, current, failed, forgotten
     public var active: Bool { self == .pending || self == .exporting || self == .importing }
-    public var label: String {
+    public var title: InterfaceLabel {
         switch self {
-        case .pending: return "Waiting for ListenBrainz"
-        case .exporting: return "ListenBrainz is preparing the export"
-        case .importing: return "Importing listening history"
-        case .current: return "History imported"
-        case .failed: return "The last import failed"
-        case .forgotten: return "Imports paused until you start one again"
+        case .pending: return .historyWaiting
+        case .exporting: return .historyExporting
+        case .importing: return .historyImporting
+        case .current: return .historyCurrent
+        case .failed: return .historyFailed
+        case .forgotten: return .historyPaused
         }
     }
 }
@@ -34,6 +34,17 @@ public struct DiscoverHistory: Decodable, Equatable, Sendable {
               [history.lastSyncedAt, history.oldestListenedAt, history.newestListenedAt].allSatisfy({ ($0 ?? 0) >= 0 })
         else { throw DNError.invalidResponse }
         return history
+    }
+}
+
+/// Discover only needs an offer or a stage, never the linked account or play counts.
+public enum HistoryPrompt: Equatable, Sendable {
+    case offer
+    case progress(ImportStage)
+
+    public var active: Bool {
+        if case let .progress(stage) = self { return stage.active }
+        return false
     }
 }
 
@@ -81,9 +92,15 @@ public extension DroppedNeedle.LibrarySession {
         return try DiscoverHistory.read(reply)
     }
 
+    func discoverImportPrompt(following: Bool) async throws -> HistoryPrompt? {
+        guard try await supportsOptIn(), try await importEnabled(), let history = try await historySnapshot() else { return nil }
+        guard let stage = history.state else { return .offer }
+        guard stage != .forgotten, following || stage.active else { return nil }
+        return .progress(stage)
+    }
+
     func offerHistoryImport() async throws -> Bool {
-        guard try await supportsOptIn(), try await importEnabled(), let history = try await historySnapshot() else { return false }
-        return history.state == nil
+        try await discoverImportPrompt(following: false) == .offer
     }
 
     func discoverHistory(allowLegacy: Bool = false) async throws -> HistoryStatus? {

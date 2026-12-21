@@ -2,12 +2,13 @@ import Foundation
 import CoreFoundation
 
 public struct Pin: Codable, Identifiable, Equatable, Sendable {
-    public enum Kind: String, Codable, Sendable { case track, album, artist, genre, playlist, smart, localSmart, mix, customMix, similar, radio }
+    public enum Kind: String, Codable, Sendable { case track, album, artist, catalogAlbum, catalogArtist, genre, playlist, smart, localSmart, mix, customMix, similar, radio }
     public let kind: Kind
     public let key, detail: String
     public internal(set) var title: String
     let track: Track?
     let radioID: String?
+    package var artworkGroup: String? { kind == .album ? radioID : catalogAlbum?.group }
     // Optional so existing saved pins continue to decode. Only completed local files can resolve these IDs.
     var lastBatch: [String]?
 
@@ -25,7 +26,33 @@ public struct Pin: Codable, Identifiable, Equatable, Sendable {
 
     public func remembering(_ tracks: [Track]) -> Pin { withBatch(tracks.lazy.map(\.id)) }
     public var id: String { kind.rawValue + ":" + key }
-    public var label: String { kind == .smart || kind == .localSmart ? "Smart playlist" : kind == .mix ? "Daily mix" : kind == .customMix ? "Mix" : kind.rawValue.capitalized }
+    public var label: String { label(.en) }
+    public func label(_ language: AppLanguage) -> String {
+        switch kind {
+        case .smart, .localSmart: return language[.smartList]
+        case .mix: return language[.pinDaily]
+        case .customMix: return language[.pinCustom]
+        case .radio: return language[.pinRadio]
+        case .album, .catalogAlbum: return language[.miniAlbum]
+        case .artist, .catalogArtist: return language[.miniArtist]
+        case .playlist: return language[.pinPlaylist]
+        case .genre: return language[.pinGenre]
+        case .track: return language[.pinTrack]
+        case .similar: return language[.pinSimilar]
+        }
+    }
+
+    // Translate only known generated details. Saved titles and credits are listener data.
+    public func caption(_ language: AppLanguage, includeKind: Bool = false) -> String {
+        if kind == .customMix && detail == "Mix · On this device" { return language[.pinDeviceMix] }
+        if kind == .radio && detail == "Library radio" { return language[.pinLibraryRadio] }
+        if kind == .radio && detail == "Radio by sound" { return language[.pinSoundRadio] }
+        if kind == .localSmart && detail == "On this device" {
+            return language[includeKind ? .pinDeviceList : .pinDeviceOnly]
+        }
+        if detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return label(language) }
+        return includeKind ? label(language) + " · " + detail : detail
+    }
 
     static func station(type: String, seed: String, title: String) -> Pin? {
         guard ["artist", "album", "genre", "track", "playlist"].contains(type),
@@ -53,6 +80,50 @@ public struct Pin: Codable, Identifiable, Equatable, Sendable {
         self.detail = detail
         self.track = track
         self.radioID = radioID.flatMap { UUID(uuidString: $0)?.uuidString.lowercased() }
+    }
+}
+
+// A MusicBrainz ID identifies a catalog page, never a DN library record. Rebuild
+// preview metadata without carrying any request permissions or held file state.
+public extension Pin {
+    var catalogOnly: Bool { kind == .catalogAlbum || kind == .catalogArtist }
+
+    internal static func catalog(_ kind: Kind, key: String, title: String, detail: String) -> Pin? {
+        guard kind == .catalogAlbum || kind == .catalogArtist,
+              let id = UUID(uuidString: key)?.uuidString.lowercased(), id == key.lowercased(),
+              title.utf16.count <= 1024, detail.utf16.count <= 1024,
+              !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              title.rangeOfCharacter(from: .controlCharacters) == nil,
+              detail.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+        return Pin(kind, id, title, detail)
+    }
+
+    var catalogTile: String? {
+        guard catalogOnly, Self.catalog(kind, key: key, title: title, detail: detail) == self else { return nil }
+        return (kind == .catalogAlbum ? "group:" : "artist:") + key
+    }
+
+    var catalogAlbum: CatalogItem? {
+        guard kind == .catalogAlbum, catalogTile != nil else { return nil }
+        return CatalogItem(kind: .album, title: title, artist: detail, context: "", requested: false, group: key)
+    }
+
+    var catalogArtist: CatalogArtist? {
+        guard kind == .catalogArtist, catalogTile != nil else { return nil }
+        return CatalogArtist(id: key, name: title, detail: detail, local: nil)
+    }
+}
+
+public extension CatalogItem {
+    var homePin: Pin? {
+        guard kind == .album, let group else { return nil }
+        return Pin.catalog(.catalogAlbum, key: group, title: title, detail: artist)
+    }
+}
+
+public extension CatalogArtist {
+    var homePin: Pin? {
+        local ?? Pin.catalog(.catalogArtist, key: id, title: name, detail: detail)
     }
 }
 
@@ -152,9 +223,10 @@ public enum PlaylistSlot: Sendable {
 
 public struct MissingPlaylistTrack: Sendable {
     public let mayReview: Bool
+    public let waiting: Bool
     public let title, artist, album: String
     public var sample: CatalogItem? {
-        guard !title.isEmpty, !artist.isEmpty else { return nil }
+        guard !waiting, !title.isEmpty, !artist.isEmpty else { return nil }
         return CatalogItem(kind: .track, title: title, artist: artist, context: album, requested: false)
     }
 }
@@ -174,8 +246,9 @@ func playlistPage(_ json: Row) -> TrackPage {
         } else {
             if order == nil { order = songs.indices.map(PlaylistSlot.playable) }
             func name(_ key: String) -> String { row.text(key).trimmingCharacters(in: .whitespacesAndNewlines) }
-            let review = editable && row["source_type"] as? String == "" && row.local("id") != nil
-            order?.append(.missing(MissingPlaylistTrack(mayReview: review, title: name("track_name"),
+            let waiting = row.albumPlace == .waiting
+            let review = !waiting && editable && row["source_type"] as? String == "" && row.local("id") != nil
+            order?.append(.missing(MissingPlaylistTrack(mayReview: review, waiting: waiting, title: name("track_name"),
                                                       artist: name("artist_name"), album: name("album_name"))))
         }
     }
@@ -183,15 +256,17 @@ func playlistPage(_ json: Row) -> TrackPage {
 }
 
 private func playlistSong(_ entry: Row) -> Track? {
+    // A local file can still require approval. Shared on_server entries are playable.
+    guard entry.albumPlace != .waiting else { return nil }
     let direct = entry.text("source_type") == "local"
     let available = (entry["available_sources"] as? [String])?.contains("local") == true
     guard direct || available, let key = entry.local("library_file_id") ?? (direct ? entry.local("track_source_id") : nil)
     else { return nil }
     return Track(id: key, title: entry.text("track_name"), artistName: entry.text("artist_name"),
-                 albumId: entry.local("album_id") ?? "", albumTitle: entry.text("album_name"), loudness: Loudness(entry, library: true), seed: RadioSeed(entry), durationSeconds: entry.trackLength,
+                 albumId: entry.local("local_album_id") ?? entry.local("album_id") ?? "", albumTitle: entry.text("album_name"), loudness: Loudness(entry, library: true), seed: RadioSeed(entry), durationSeconds: entry.trackLength,
                  trackNumber: entry.positiveNumber("track_number"), discNumber: entry.positiveNumber("disc_number"),
                  year: entry.releaseYear, format: entry.sourceFormat,
-                 coverTile: CollectionArt.trackCover(entry.text("cover_url")))
+                 coverTile: CollectionArt.trackCover(entry.text("cover_url")), sourceAudio: SourceAudio(entry))
 }
 
 extension Dictionary where Key == String, Value == Any {
@@ -284,9 +359,12 @@ public extension DroppedNeedle.LibrarySession {
             guard let flag = row["in_library"] as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID(),
                   flag.boolValue, let id = row.local("local_file_id"),
                   seen.insert(id).inserted else { return nil }
+            let album = row.local("local_album_id")
+            let group = UUID(uuidString: row.text("release_group_mbid"))?.uuidString.lowercased()
             return Track(id: id, title: row.text("track_name"), artistName: row.text("artist_name"),
-                         albumId: row.local("local_album_id") ?? "", albumTitle: row.text("album_name"), loudness: Loudness(row, library: true), seed: RadioSeed(row), durationSeconds: row.trackLength,
-                         year: row.releaseYear, format: row.discoverFormat)
+                         albumId: album ?? "", albumTitle: row.text("album_name"), loudness: Loudness(row, library: true),
+                         seed: RadioSeed(row), durationSeconds: row.trackLength, year: row.releaseYear, format: row.discoverFormat,
+                         coverTile: album == nil ? group.map { "group:" + $0 } : nil, sourceAudio: SourceAudio(row))
         }
         return Array(songs.prefix(25))
     }
@@ -339,7 +417,7 @@ public extension DroppedNeedle.LibrarySession {
         case .similar:
             return TrackPage(items: try await similar(pin.key, limit: 30), next: nil)
         case .smart: return TrackPage(items: try await resolveSmart(id: pin.key), next: nil)
-        case .customMix, .localSmart: throw DNError.invalidResponse
+        case .customMix, .localSmart, .catalogAlbum, .catalogArtist: throw DNError.invalidResponse
         case .mix:
             let mix = try await discover().first { $0.pin.id == pin.id }
             return TrackPage(items: mix?.tracks ?? [], next: nil, dailyMix: mix?.pin, mix: mix?.mix)
@@ -353,8 +431,62 @@ public extension DroppedNeedle.LibrarySession {
     }
 }
 
+/// A paged source may supply its total before the end of the queue is loaded.
+public struct QueueCount: Sendable {
+    private let windowStart: Int
+    private let loaded: Int
+    public let total: Int
+    public let unknown: Bool
+    public var label: String { String(total) + (unknown ? "+" : "") }
+
+    public init(windowStart: Int, loaded: Int, next: QueueContinuation?) {
+        self.windowStart = windowStart
+        self.loaded = loaded
+        let remaining = next?.extent?.remaining
+        total = windowStart + loaded + (remaining ?? 0)
+        unknown = next != nil && remaining == nil
+    }
+
+    public func position(index: Int, language: AppLanguage) -> String {
+        let loadedOnly = unknown && windowStart == 0
+        let format: InterfaceLabel = loadedOnly ? .queuePositionLoaded : .queuePosition
+        let position = language[format]
+            .replacingOccurrences(of: "{n}", with: String(windowStart + index + 1))
+            .replacingOccurrences(of: "{total}", with: loadedOnly ? String(total) : label)
+        if loadedOnly || (windowStart == 0 && loaded == total) { return position }
+        let retained = language[.sortLoaded].replacingOccurrences(of: "{n}", with: String(loaded))
+        let start = windowStart > 0 ? " · " + language[.queueFrom] + String(windowStart + 1) : ""
+        return position + " · " + retained + start
+    }
+}
+
+/// DN's cursor consumes source rows, while a listener can edit the loaded queue
+/// and pages may overlap. Count only the rows still ahead of this cursor.
+public struct QueueExtent: Codable, Equatable, Sendable {
+    private let consumed: Int
+    private let total: Int
+
+    init?(consumed: Int, total: Int?) {
+        guard let total, (1...1_000_000_000).contains(total), (0..<total).contains(consumed) else { return nil }
+        self.consumed = consumed
+        self.total = total
+    }
+
+    // Synthesized decoding of a saved queue bypasses the initializer above.
+    public var remaining: Int? {
+        guard (1...1_000_000_000).contains(total), (0..<total).contains(consumed) else { return nil }
+        return total - consumed
+    }
+
+    public func appending(_ page: QueueExtent?) -> QueueExtent? {
+        guard let page, page.total == total, remaining != nil, page.remaining != nil else { return nil }
+        return QueueExtent(consumed: consumed + page.consumed, total: total)
+    }
+}
+
 /// The queue retains this snapshot when the listener browses another screen.
 public struct QueueContinuation: Codable, Equatable, Sendable {
+    public let extent: QueueExtent?
     let cursor: String
     let favorites, recent: Bool
     let source: Pin?
@@ -362,9 +494,12 @@ public struct QueueContinuation: Codable, Equatable, Sendable {
     let shuffle: Bool
     let account: AccountRules?
     let serverOrder: ServerOrder?
+    let view: AlbumView?
     let filter: TrackFilter?
 
-    public init(cursor: String, favorites: Bool, recent: Bool, source: Pin?, term: String = "", shuffle: Bool = false, filter: TrackFilter? = nil, account: AccountRules? = nil, serverOrder: ServerOrder? = nil) {
+    public init(cursor: String, favorites: Bool, recent: Bool, source: Pin?, term: String = "", shuffle: Bool = false, filter: TrackFilter? = nil, account: AccountRules? = nil, serverOrder: ServerOrder? = nil, view: AlbumView = .mine, extent: QueueExtent? = nil) {
+        self.extent = extent
+        self.view = view == .mine ? nil : view
         self.account = account
         self.serverOrder = serverOrder
         self.cursor = cursor
@@ -376,18 +511,37 @@ public struct QueueContinuation: Codable, Equatable, Sendable {
         self.filter = filter
     }
 
-    public func advanced(to cursor: String) -> Self {
-        Self(cursor: cursor, favorites: favorites, recent: recent, source: source, term: term, shuffle: shuffle, filter: filter, account: account, serverOrder: serverOrder)
+    public init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        // Only the optional count is expendable. A broken cursor or filter must
+        // still fail restoration rather than silently widening the query.
+        let saved = try? fields.decode(QueueExtent.self, forKey: .extent)
+        extent = saved?.remaining == nil ? nil : saved
+        cursor = try fields.decode(String.self, forKey: .cursor)
+        favorites = try fields.decode(Bool.self, forKey: .favorites)
+        recent = try fields.decode(Bool.self, forKey: .recent)
+        source = try fields.decodeIfPresent(Pin.self, forKey: .source)
+        term = try fields.decode(String.self, forKey: .term)
+        shuffle = try fields.decode(Bool.self, forKey: .shuffle)
+        filter = try fields.decodeIfPresent(TrackFilter.self, forKey: .filter)
+        account = try fields.decodeIfPresent(AccountRules.self, forKey: .account)
+        serverOrder = try fields.decodeIfPresent(ServerOrder.self, forKey: .serverOrder)
+        view = try fields.decodeIfPresent(AlbumView.self, forKey: .view)
+    }
+
+    public func advanced(to cursor: String, fetched: QueueExtent? = nil) -> Self {
+        Self(cursor: cursor, favorites: favorites, recent: recent, source: source, term: term, shuffle: shuffle, filter: filter, account: account, serverOrder: serverOrder, view: view ?? .mine, extent: extent?.appending(fetched))
     }
 
     public func load(_ session: DroppedNeedle.LibrarySession, limit: Int = 40) async throws -> TrackPage {
-        try await session.tracks(favorites: favorites, cursor: cursor, source: source, recent: recent, term: term, shuffle: shuffle, filter: filter ?? TrackFilter(), limit: limit, account: account, serverOrder: serverOrder)
+        try await session.tracks(favorites: favorites, cursor: cursor, source: source, recent: recent, term: term, shuffle: shuffle, filter: filter ?? TrackFilter(), limit: limit, account: account, serverOrder: serverOrder, view: view ?? .mine)
     }
 }
 
 public struct QueuePage: Sendable {
     public let additions: [Track]
     public let next: QueueContinuation?
+    var fetched: QueueExtent? = nil
 }
 
 public extension QueueContinuation {
@@ -397,21 +551,23 @@ public extension QueueContinuation {
                                  load: (QueueContinuation) async throws -> TrackPage) async throws -> QueuePage {
         var request = self
         var visited: Set<String> = [cursor]
-        for _ in 0..<4 {
+        var fetched: QueueExtent?
+        for attempt in 0..<4 {
             try Task.checkCancellation()
             let page = try await load(request)
             try Task.checkCancellation()
+            fetched = attempt == 0 ? page.extent : fetched?.appending(page.extent)
             let additions = try page.additions(to: current())
             let next = try page.next.map { cursor in
                 guard visited.insert(cursor).inserted else { throw DNError.invalidResponse }
-                return request.advanced(to: cursor)
+                return request.advanced(to: cursor, fetched: page.extent)
             }
             guard additions.isEmpty, let following = next else {
-                return QueuePage(additions: additions, next: next)
+                return QueuePage(additions: additions, next: next, fetched: fetched)
             }
             request = following
         }
-        return QueuePage(additions: [], next: request)
+        return QueuePage(additions: [], next: request, fetched: fetched)
     }
 }
 

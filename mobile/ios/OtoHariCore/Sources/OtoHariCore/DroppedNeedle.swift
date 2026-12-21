@@ -22,6 +22,7 @@ public struct Track: Identifiable, Codable, Equatable, Sendable {
     public internal(set) var format: String? = nil
     // Only the validated tile survives queue and download serialization.
     var coverTile: String? = nil
+    var sourceAudio: SourceAudio? = nil
     public var artworkKey: String {
         if let coverTile { return coverTile }
         return albumId.isEmpty ? "track:" + id : "album:" + albumId
@@ -31,12 +32,30 @@ public struct Track: Identifiable, Codable, Equatable, Sendable {
 public struct TrackPage: Decodable, Sendable {
     public let items: [Track]
     public let next: String?
+    var approvalAlbums: [Pick] = []
     var playStats: [String: SmartStat]? = nil
     public internal(set) var serverPlays = [String: Int]()
     var dailyMix: Pin? = nil
     var mix: DailyMix? = nil
     var playlistOrder: [PlaylistSlot]? = nil
-    private enum CodingKeys: String, CodingKey { case items, next }
+    public internal(set) var extent: QueueExtent? = nil
+    private enum CodingKeys: String, CodingKey { case items, next, total }
+}
+
+extension TrackPage {
+    public init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        items = try fields.decode([Track].self, forKey: .items)
+        next = try fields.decodeIfPresent(String.self, forKey: .next)
+        if next != nil {
+            extent = QueueExtent(consumed: items.count, total: try? fields.decode(Int.self, forKey: .total))
+        }
+    }
+}
+
+struct TrackPlaces: Decodable {
+    struct Item: Decodable { let place: String? }
+    let items: [Item]
 }
 
 private struct ServerTotals: Decodable {
@@ -79,6 +98,7 @@ struct Reply {
     let status: Int
     let data: Data
     var type: String = ""
+    var skippedTracks: Int? = nil
     func decode<T: Decodable>(_ type: T.Type) throws -> T {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
@@ -137,7 +157,9 @@ private enum Connection {
         let (data, response) = try await replies.fetch(request, in: session, limit: limit)
         guard let http = response as? HTTPURLResponse else { throw DNError.invalidResponse }
         if http.statusCode == 401, request.value(forHTTPHeaderField: "Authorization") != nil { throw DNError.signedOut }
-        return Reply(status: http.statusCode, data: data, type: http.mimeType ?? "")
+        let skipped = http.value(forHTTPHeaderField: "X-DroppedNeedle-Skipped-Tracks").flatMap(Int.init)
+        return Reply(status: http.statusCode, data: data, type: http.mimeType ?? "",
+                     skippedTracks: skipped.flatMap { $0 >= 0 ? $0 : nil })
     }
 }
 
@@ -199,17 +221,19 @@ public struct DroppedNeedle {
     private let now: () -> TimeInterval
     private let wait: (UInt64) async throws -> Void
 
-    public init(address: String, clientID: String) throws {
+    public init(address: String, clientID: String, allowLocalHTTP: Bool = false) throws {
         try self.init(address: address, clientID: clientID, fetch: Connection.fetch, now: { ProcessInfo.processInfo.systemUptime },
-                      wait: { try await Task.sleep(nanoseconds: $0 * 1_000_000_000) })
+                      wait: { try await Task.sleep(nanoseconds: $0 * 1_000_000_000) }, allowLocalHTTP: allowLocalHTTP)
         liveEvents = true
     }
 
     init(address: String, clientID: String, fetch: @escaping (URLRequest, Int) async throws -> Reply,
-         now: @escaping () -> TimeInterval, wait: @escaping (UInt64) async throws -> Void) throws {
+         now: @escaping () -> TimeInterval, wait: @escaping (UInt64) async throws -> Void,
+         allowLocalHTTP: Bool = false) throws {
         var input = address.trimmingCharacters(in: .whitespacesAndNewlines)
         while input.hasSuffix("/") { input.removeLast() }
-        guard let parts = URLComponents(string: input), parts.scheme?.lowercased() == "https",
+        guard let parts = URLComponents(string: input),
+              parts.scheme?.lowercased() == "https" || (allowLocalHTTP && clientID == "otohari" && ServerAddress.localHTTP(input)),
               parts.host?.isEmpty == false, parts.user == nil, parts.password == nil,
               parts.query == nil, parts.fragment == nil, !parts.percentEncodedPath.lowercased().contains("%2f"),
               parts.path.split(separator: "/").allSatisfy({ validID(String($0)) }),
@@ -252,7 +276,7 @@ public struct DroppedNeedle {
         case jellyfin = "Jellyfin"
     }
 
-    /// Use the same checked HTTPS origin and base path for discovery and sign-in.
+    /// Use the same checked server origin and base path for discovery and sign-in.
     public struct PasswordOptions {
         fileprivate let client: DroppedNeedle
         public let choices: [PasswordMethod]
@@ -340,7 +364,7 @@ public struct DroppedNeedle {
         public func start(name: String, canPoll: @MainActor () -> Bool = { true },
                           show: @MainActor (Approval) -> Void) async throws -> LibrarySession {
             try Task.checkCancellation()
-            guard usesPlex || !offersBrowser else { throw DNError.unsupported }
+            guard client.base.scheme?.lowercased() == "https", usesPlex || !offersBrowser else { throw DNError.unsupported }
             guard usesPlex else { return try await client.deviceLink(name: name, canPoll: canPoll, show: show) }
             let token = try await plexLogin(address: address, now: client.now, wait: client.wait, show: show) { claim in
                 let path = claim == nil ? "api/v3/auth/plex/start" : "api/v3/auth/plex/poll/login"
@@ -358,6 +382,7 @@ public struct DroppedNeedle {
 
     /// Public capability check only. Never issue a device code or start a browser session.
     public func codeSignInCheck() async throws -> CodeSignInCheck {
+        guard base.scheme?.lowercased() == "https" else { throw DNError.unsupported }
         func offered(_ id: String) async throws -> Bool? {
             try Task.checkCancellation()
             let reply = try await providers(registration: id)
@@ -375,9 +400,11 @@ public struct DroppedNeedle {
         try Task.checkCancellation()
         guard response.status == 200, let fields = try? response.decode(Providers.self) else { throw DNError.unsupported }
         let phone = allowBrowser && clientID == "otohari"
-        let code = fields.deviceAuthorization == true
-        let browser = phone && !code
-        guard code || fields.plex == true || browser else { throw DNError.unsupported }
+        let secure = base.scheme?.lowercased() == "https"
+        let code = secure && fields.deviceAuthorization == true
+        let browser = secure && phone && !code
+        let plex = secure && fields.plex == true
+        guard code || plex || phone else { throw DNError.unsupported }
         var methods = [PhoneMethod]()
         var passwords: PasswordOptions?
         if phone {
@@ -390,12 +417,12 @@ public struct DroppedNeedle {
                 passwords = PasswordOptions(client: self, choices: choices)
                 methods.append(.password)
             }
-            if fields.plex == true { methods.append(.plex) }
+            if plex { methods.append(.plex) }
             if browser && fields.oidc != true && (fields.deviceAuthorization == nil || fields.oidc == nil) {
                 methods.append(.browser)
             }
         }
-        return Pairing(client: self, usesPlex: !code && fields.plex == true, offersBrowser: browser,
+        return Pairing(client: self, usesPlex: !code && plex, offersBrowser: browser,
                        passwords: passwords, phoneMethods: methods,
                        codeSupportsSSO: methods.contains(.code) && fields.oidc == true)
     }
@@ -482,13 +509,15 @@ public struct DroppedNeedle {
     private struct Record: Codable {
         let address, clientID, device, token: String
         let proxy: AccessProxy.Record?
+        let localHTTPAddress: String?
     }
 
     public static func restore(_ data: Data, clientID: String) throws -> LibrarySession {
         let record = try JSONDecoder().decode(Record.self, from: data)
         guard record.clientID == clientID, (1...8192).contains(record.token.utf8.count),
               record.token.utf8.allSatisfy({ (33...126).contains($0) }) else { throw DNError.invalidResponse }
-        var client = try DroppedNeedle(address: record.address, clientID: clientID)
+        var client = try DroppedNeedle(address: record.address, clientID: clientID,
+                                       allowLocalHTTP: record.localHTTPAddress == record.address)
         if let proxy = record.proxy { client = try client.withProxy(id: proxy.id, secret: proxy.secret) }
         return LibrarySession(client: client, token: record.token, device: record.device)
     }
@@ -519,6 +548,11 @@ public struct DroppedNeedle {
             let notify = notifyHistory
             lock.unlock()
             notify?()
+        }
+        private var access: LibraryAccess?
+        var libraryAccess: LibraryAccess? {
+            get { lock.lock(); defer { lock.unlock() }; return access }
+            set { lock.lock(); access = newValue; lock.unlock() }
         }
         private var media: ViewedMedia?
         package var viewedMedia: ViewedMedia? {
@@ -575,6 +609,7 @@ public struct DroppedNeedle {
         fileprivate let token: String
         public let device: String
 
+        let albumRoute = AlbumArtworkRoute()
         let observations = PickObservations()
         package let sessionScope = UUID()
         var sessionsPage: URL? { profilePage("sessions") }
@@ -605,6 +640,7 @@ public struct DroppedNeedle {
         }
         /// Discover code sign-in only. DN decides approval rights at review time.
         public func deviceApprovalPage() async throws -> URL? {
+            guard client.base.scheme?.lowercased() == "https" else { return nil }
             for registration in ["otohari-tv", "otohari"] {
                 guard !offlineOnly else { return nil }
                 let reply = try await client.providers(registration: registration)
@@ -644,6 +680,15 @@ public struct DroppedNeedle {
 
         public var accountPage: URL? { profilePage("account") }
         public var servicesPage: URL? { profilePage("connected-services") }
+        public var scrobbleServersPage: URL? { offlineOnly ? nil : profilePage("my-scrobble-servers") }
+
+        public func downloadSourcesPage(_ page: TransferPage) -> URL? {
+            guard !offlineOnly, page.viewer.admin, page.sourceNotice != nil else { return nil }
+            var parts = URLComponents(url: client.base.appendingPathComponent("settings"), resolvingAgainstBaseURL: false)
+            parts?.queryItems = [URLQueryItem(name: "tab", value: "sources")]
+            return parts?.url
+        }
+
         public var historyUploadPage: URL? { profilePage("scrobbling") }
         private func profilePage(_ section: String) -> URL? {
             var parts = URLComponents(url: client.base.appendingPathComponent("profile"), resolvingAgainstBaseURL: false)
@@ -660,7 +705,9 @@ public struct DroppedNeedle {
         }
 
         public func saveToVault(_ store: (Data) throws -> Void) throws {
-            let record = Record(address: client.base.absoluteString, clientID: client.clientID, device: device, token: token, proxy: client.proxy?.record)
+            let record = Record(address: client.base.absoluteString, clientID: client.clientID, device: device, token: token,
+                                proxy: client.proxy?.record,
+                                localHTTPAddress: client.base.scheme?.lowercased() == "http" ? client.serverAddress : nil)
             try store(JSONEncoder().encode(record))
         }
 
@@ -708,6 +755,7 @@ public struct DroppedNeedle {
             let reply = try await client.fetch(request(path, query: query, component: component), 8_388_608)
             guard reply.status == 200, let json = try JSONSerialization.jsonObject(with: reply.data) as? Row
             else { throw DNError.invalidResponse }
+            if path == "me" { policy.libraryAccess = LibraryAccess(json) }
             return json
         }
 
@@ -733,16 +781,22 @@ public struct DroppedNeedle {
                            source: Pin? = nil, recent: Bool = false, term: String = "", shuffle: Bool = false,
                            filter: TrackFilter = TrackFilter(), contributor: String? = nil, limit: Int = 40,
                            includePlayStats: Bool = false, account: AccountRules? = nil,
-                           serverOrder: ServerOrder? = nil) async throws -> TrackPage {
+                           serverOrder: ServerOrder? = nil, view: AlbumView = .mine) async throws -> TrackPage {
             guard (1...100).contains(limit) else { throw DNError.invalidResponse }
             var query = [URLQueryItem(name: "limit", value: String(limit))]
+            if view != .mine {
+                guard source == nil, !favorites, !recent, libraryAccess?.views.contains(view) == true else { throw DNError.denied }
+                query.append(.init(name: "view", value: view.rawValue))
+            }
             if includePlayStats { query.append(.init(name: "include_play_stats", value: "true")) }
             if let source {
                 switch source.kind {
                 case .album:
                     query.append(.init(name: "album_id", value: source.key))
+                    if libraryAccess?.restricted == false { query.append(.init(name: "view", value: "server")) }
                 case .artist: query.append(.init(name: "artist_id", value: source.key))
                 case .genre: query.append(.init(name: "genre", value: source.key))
+                case .catalogAlbum, .catalogArtist: throw DNError.invalidResponse
                 default: break
                 }
             }
@@ -773,6 +827,22 @@ public struct DroppedNeedle {
             let reply = try await client.fetch(request("library/tracks", query: query), 1_048_576)
             guard reply.status == 200 else { throw DNError.invalidResponse }
             var page = try reply.decode(TrackPage.self)
+            if view != .mine {
+                guard let access = libraryAccess, access.views.contains(view), page.items.count <= limit else { throw DNError.denied }
+                let places = try reply.decode(TrackPlaces.self).items
+                var albums = [Pick]()
+                var playable = [Track]()
+                for (song, row) in zip(page.items, places) {
+                    guard validID(song.albumId), validID(song.id) else { throw DNError.invalidResponse }
+                    let place = row.place.flatMap(AlbumPlace.init(rawValue:))
+                    if access.direct(place) { playable.append(song) }
+                    else if !albums.contains(where: { $0.pin.key == song.albumId }) {
+                        let detail = song.artistName + " · " + (place?.label ?? "On the server")
+                        albums.append(Pick(Pin(.album, song.albumId, song.albumTitle, detail), "Albums"))
+                    }
+                }
+                page = TrackPage(items: playable, next: page.next, approvalAlbums: albums)
+            }
             if includePlayStats { page.playStats = try reply.decode(PageHistory.self).playStats }
             if serverOrder != nil {
                 let counts = try reply.decode(ServerTotals.self).serverPlays
@@ -868,10 +938,10 @@ public struct DroppedNeedle {
             try await cover(albumId: albumId, cache: true)
         }
 
-        public func cover(albumId: String, cache: Bool) async throws -> Data? {
+        public func cover(albumId: String, cache: Bool, group: String? = nil) async throws -> Data? {
             if albumId.isEmpty { return nil }
             guard validID(albumId) else { throw DNError.invalidResponse }
-            let reply = try await image("covers/album/" + albumId, cache: cache)
+            let reply = try await coverImage("covers/album/" + albumId, cache: cache, group: group)
             return reply.status == 200 ? reply.data : nil
         }
     }

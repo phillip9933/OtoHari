@@ -1,12 +1,14 @@
 #if os(iOS) || os(tvOS)
 import SwiftUI
+import Combine
 import OtoHariCore
 import OtoHariPlayback
 
 struct TimelineDetails: View {
     @Binding var options: TimelineOptions
+    var tile: PlayerTile? = nil
     var body: some View {
-        PlaybackBarPreview(options: options)
+        PlaybackBarPreview(options: options, tile: tile)
         if options.style == .waveform {
             Text("Uses saved audio first. Streaming can use extra data to read the song. A line appears if analysis is unavailable.")
                 .foregroundStyle(.secondary).font(.caption)
@@ -26,13 +28,14 @@ struct TimeSettings: View {
 
 struct PlaybackBarPreview: View {
     let options: TimelineOptions
+    var tile: PlayerTile? = nil
     private static let example: [Float] = (0..<112).map { index in
         let i = Double(index)
         return Float(abs(sin(i * 0.13) * cos(i * 0.39) * 0.71 + sin(i * 0.033) * 0.22))
     }
     var body: some View {
         HStack {
-            Rail(style: options.style, progress: 0.38, buffered: 0.72, peaks: Self.example, animate: true)
+            Rail(style: options.style, progress: 0.38, buffered: 0.72, peaks: Self.example, animate: true, tile: tile)
             TimeLabel(text: options.stamp(position: 84, length: 222))
         }
     }
@@ -75,6 +78,7 @@ extension View {
             if result.wrappedValue?.occurrence != request {
                 result.wrappedValue = PlaybackWaveform(occurrence: request, peaks: [], partial: true, status: "Analyzing waveform…")
             }
+            let hadLocalSource = player.hasLocalWaveformSource
             let peaks = await player.waveform(for: request) { prefix in
                 guard player.occurrence == request else { return }
                 let percent = Int((Double(prefix.count) / Double(WaveformEnvelope.bins) * 100).rounded())
@@ -92,6 +96,17 @@ extension View {
                 partial: false,
                 status: peaks.isEmpty ? "No waveform" : nil
             )
+            // A first scan may time out before a slow original finishes.
+            // Reuse playback ticks while visible and retry once, on disk only.
+            guard !hadLocalSource, peaks.isEmpty else { return }
+            for await _ in player.$position.values {
+                guard !Task.isCancelled, player.occurrence == request, !player.failed else { return }
+                guard player.hasLocalWaveformSource else { continue }
+                let local = await player.waveform(for: request, bufferOnly: true)
+                guard !Task.isCancelled, player.occurrence == request, !local.isEmpty else { return }
+                result.wrappedValue = PlaybackWaveform(occurrence: request, peaks: local)
+                return
+            }
         }
     }
 }
@@ -104,6 +119,7 @@ struct PlaybackBar: View {
     var partial = false
     var status: String? = nil
     var stacked = false
+    var tile: PlayerTile? = nil
     @State private var drag: RailScrub?
     private var position: Double { drag?.seconds ?? player.position }
     private var length: Double { drag?.length ?? player.duration }
@@ -148,54 +164,115 @@ struct PlaybackBar: View {
     @ViewBuilder private var rail: some View {
         if player.canSeek {
             #if os(iOS)
-            TouchRail(player: player, options: options, peaks: values, partial: partial, status: status, drag: $drag)
+            TouchRail(player: player, options: options, peaks: values, partial: partial, status: status, tile: tile, drag: $drag)
                 .id(player.occurrence)
             #else
-            TelevisionSeek(player: player, style: options.style, peaks: values, partial: partial)
+            TelevisionSeek(player: player, style: options.style, peaks: values, partial: partial, tile: tile)
             #endif
         } else { readOnly }
     }
 
     private var readOnly: some View {
         Rail(style: options.style, progress: player.progress, buffered: player.bufferedProgress,
-             peaks: values, animate: player.playing, partial: partial, status: status)
+             peaks: values, animate: player.rendering, partial: partial, status: status, tile: tile)
             .accessibilityElement().accessibilityLabel("Track position").accessibilityValue(player.elapsed)
     }
 }
 
 #if os(iOS)
+private func waveformDetents(_ peaks: [Float]) -> [Double] {
+    guard peaks.count >= 8 else { return (0...10).map { Double($0) / 10.0 } }
+    let low = peaks.min() ?? 0
+    let high = peaks.max() ?? 0
+    let span = high - low
+    var marks: [Double] = [0, 0.25, 0.5, 0.75, 1]
+    if span >= 0.08 {
+        let threshold = low + span * 0.62
+        let minGap = max(4, peaks.count / 16)
+        var lastPeak = -minGap
+        for i in 1..<(peaks.count - 1) {
+            let v = peaks[i]
+            if v >= threshold && v >= peaks[i - 1] && v > peaks[i + 1] && i - lastPeak >= minGap {
+                let frac = Double(i) / Double(peaks.count - 1)
+                if !marks.contains(where: { abs($0 - frac) < 0.045 }) {
+                    marks.append(frac)
+                    lastPeak = i
+                }
+            }
+        }
+    }
+    return marks.sorted()
+}
+
+private func detentIndex(_ fraction: Double, detents: [Double]) -> Int {
+    guard !detents.isEmpty else { return -1 }
+    var idx = 0
+    for (i, mark) in detents.enumerated() {
+        if fraction >= mark - 0.008 { idx = i } else { break }
+    }
+    return idx
+}
+
 private struct TouchRail: View {
+    @Environment(\.listeningColors) private var colors
     @ObservedObject var player: LibraryPlayer
     let options: TimelineOptions
     let peaks: [Float]
     let partial: Bool
     let status: String?
+    let tile: PlayerTile?
     @Binding var drag: RailScrub?
     @GestureState private var touching = false
     @State private var intent = SeekGesture.undecided
+    @State private var feedback = UISelectionFeedbackGenerator()
+    @State private var lastDetent = -1
+    @State private var lastDragX: Double?
+    @State private var scrubRate: Double = 1.0
 
     var body: some View {
         let token = player.occurrence
         let position = drag?.fraction ?? player.progress
+        let detents = options.style == .waveform ? waveformDetents(peaks) : []
         GeometryReader { area in
             Rail(style: options.style, progress: position, buffered: player.bufferedProgress,
-                 peaks: peaks, animate: player.playing && !touching, partial: partial, status: status)
+                 peaks: peaks, animate: player.rendering && !touching, partial: partial, status: status, tile: tile)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .top) {
+                    if touching && scrubRate < 1.0 {
+                        Text(scrubRate <= 0.25 ? "0.25× fine" : "0.5× fine")
+                            .font(.caption2.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(colors.accent)
+                            .padding(.horizontal, 8).padding(.vertical, 2)
+                            .background(colors.surface.opacity(0.92), in: Capsule())
+                            .overlay(Capsule().stroke(colors.accent.opacity(0.35), lineWidth: 1))
+                            .offset(y: -14)
+                            .allowsHitTesting(false)
+                    }
+                }
                 .contentShape(Rectangle())
                 .simultaneousGesture(DragGesture(minimumDistance: 0, coordinateSpace: .local)
                     .updating($touching) { _, state, _ in state = true }
                     .onChanged { value in
                         guard token == player.occurrence, player.canSeek,
                               let scrub = target(value, in: area, ended: false) else { return }
+                        if drag == nil { feedback.prepare() }
                         drag = scrub
+                        if !detents.isEmpty {
+                            let step = detentIndex(scrub.fraction, detents: detents)
+                            if lastDetent != -1 && step != lastDetent {
+                                feedback.selectionChanged()
+                                feedback.prepare()
+                            }
+                            lastDetent = step
+                        }
                     }
                     .onEnded { value in
-                        defer { drag = nil; intent = .undecided }
+                        defer { resetDrag() }
                         guard token == player.occurrence, player.canSeek,
                               let scrub = target(value, in: area, ended: true) else { return }
                         player.seek(to: scrub.seconds, for: token)
                     })
-                .onChange(of: touching) { if !$0 { drag = nil; intent = .undecided } }
+                .onChange(of: touching) { if !$0 { resetDrag() } }
         }
         .frame(height: 44)
         .accessibilityElement()
@@ -213,11 +290,39 @@ private struct TouchRail: View {
         }
     }
 
+    private func resetDrag() {
+        drag = nil
+        intent = .undecided
+        lastDetent = -1
+        lastDragX = nil
+        scrubRate = 1.0
+    }
+
     private func target(_ value: DragGesture.Value, in area: GeometryProxy, ended: Bool) -> RailScrub? {
-        guard intent.accepts(dx: Double(value.translation.width), dy: Double(value.translation.height), ended: ended)
-        else { return nil }
-        return RailScrub(x: Double(value.location.x), width: Double(area.size.width),
-                         length: drag?.length ?? player.duration)
+        let dx = Double(value.translation.width)
+        let dy = Double(value.translation.height)
+        guard intent.accepts(dx: dx, dy: dy, ended: ended) else { return nil }
+        let length = drag?.length ?? player.duration
+        let railWidth = Double(area.size.width)
+        let effectiveWidth = railWidth - 2 * RailScrub.inset
+        let x = Double(value.location.x)
+        let nextRate: Double
+        if abs(dy) >= 96 { nextRate = 0.25 }
+        else if abs(dy) >= 44 { nextRate = 0.5 }
+        else { nextRate = 1.0 }
+        if nextRate != scrubRate && drag != nil {
+            scrubRate = nextRate
+            feedback.selectionChanged()
+            feedback.prepare()
+        } else {
+            scrubRate = nextRate
+        }
+        defer { lastDragX = x }
+        if nextRate < 1.0, let previous = drag, let prevX = lastDragX, effectiveWidth > 0 {
+            let nextFraction = min(1, max(0, previous.fraction + (x - prevX) * nextRate / effectiveWidth))
+            return RailScrub(x: nextFraction * effectiveWidth, width: effectiveWidth, length: length)
+        }
+        return RailScrub(touch: x, railWidth: railWidth, length: length)
     }
 }
 #endif
@@ -231,6 +336,7 @@ struct Rail: View {
     var partial: Bool = false
     var status: String? = nil
     var overrideTint: Color? = nil
+    var tile: PlayerTile? = nil
     private var tint: Color { overrideTint ?? uiColors.accent }
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.scenePhase) private var phase
@@ -248,7 +354,11 @@ struct Rail: View {
             TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !moving)) { time in
                 let cycle = time.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.2) / 1.2
                 Canvas { context, size in
-                    draw(&context, size, phase: moving ? CGFloat(cycle) : 0)
+                    let volume = tile?.field == .volume && tile?.appearance.controlColorMode != nil
+                    let margin = (volume ? 9 : CGFloat(RailScrub.inset)) * (television ? 1.5 : 1)
+                    context.translateBy(x: margin, y: 0)
+                    draw(&context, CGSize(width: size.width - 2 * margin, height: size.height),
+                         phase: moving ? CGFloat(cycle) : 0)
                 }
             }
         }.frame(height: television ? 44 : 30)
@@ -260,12 +370,25 @@ struct Rail: View {
         let unit = min(television ? 1.5 : 1, mid / 12)
         let x = CGFloat(min(1, max(0, progress))) * width
         let end = CGFloat(min(1, max(0, buffered))) * width
+        let controls = tile?.controlColors(uiColors)
+        let tint = controls?.indicator ?? self.tint
+        let rail = controls?.face ?? tint.opacity(0.22)
         func paint(_ at: CGFloat) -> Color {
-            at <= x ? tint : tint.opacity(at <= end ? 0.55 : 0.22)
+            if at <= x { return tint }
+            if controls != nil { return rail }
+            return tint.opacity(at <= end ? 0.55 : 0.22)
         }
         func vertical(_ at: CGFloat, _ height: CGFloat, _ thickness: CGFloat, _ color: Color) {
             let rect = CGRect(x: at - thickness / 2, y: mid - height, width: thickness, height: height * 2)
             ctx.fill(Path(rect), with: .color(color))
+        }
+        func segment(_ at: CGFloat, _ height: CGFloat, _ thickness: CGFloat) {
+            // Follow-theme indicators may match the player backdrop.
+            if controls != nil && at <= x { vertical(at, height + unit, thickness, rail) }
+            vertical(at, height, thickness, paint(at))
+            if controls != nil && at > x && at <= end {
+                vertical(at, height, thickness, tint.opacity(0.45))
+            }
         }
         func line(_ start: CGFloat, _ finish: CGFloat, _ thickness: CGFloat, _ color: Color) {
             guard finish > start else { return }
@@ -273,18 +396,25 @@ struct Rail: View {
             let rect = CGRect(x: start, y: mid - h / 2, width: finish - start, height: h)
             ctx.fill(Path(roundedRect: rect, cornerRadius: h / 2), with: .color(color))
         }
+        if let controls, tile?.field == .volume {
+            line(0, width, 6, controls.face)
+            let rect = CGRect(x: x - 9 * unit, y: mid - 9 * unit, width: 18 * unit, height: 18 * unit)
+            ctx.fill(Path(ellipseIn: rect), with: .color(controls.face))
+            ctx.fill(Path(ellipseIn: rect.insetBy(dx: 2 * unit, dy: 2 * unit)), with: .color(tint))
+            return
+        }
         if style == .waveform && !peaks.isEmpty {
             let count = partial ? WaveformEnvelope.bins : peaks.count
             let stride = width / CGFloat(max(1, count))
             if partial {
                 let from = CGFloat(peaks.count) * stride
-                line(from, width, 3, tint.opacity(0.22))
+                line(from, width, 3, rail)
                 line(from, x, 3, tint)
             }
             for (i, peak) in peaks.enumerated() {
                 let at = (CGFloat(i) + 0.5) * stride
                 let h = (peak <= 0 ? 0.8 : 1.2 + 9.8 * CGFloat(peak)) * unit
-                vertical(at, h, max(1, stride * 0.68), paint(at))
+                segment(at, h, max(1, stride * 0.68))
             }
         } else if style == .meter || style == .lcd {
             let lcd = style == .lcd
@@ -297,11 +427,12 @@ struct Rail: View {
             for i in 0..<count {
                 let at = stride * (CGFloat(i) + 0.5)
                 let h: CGFloat = lcd ? 7 : (i.isMultiple(of: 5) ? 10 : 5)
-                vertical(at, h * unit, stride * (lcd ? 0.76 : 0.46), paint(at))
+                segment(at, h * unit, stride * (lcd ? 0.76 : 0.46))
             }
         } else {
-            line(x, width, 3, tint.opacity(0.22))
-            line(x, end, 3, tint.opacity(0.4))
+            if controls != nil && style != .animated { line(0, x, style == .fader ? 7 : 5, rail) }
+            line(x, width, 3, rail)
+            line(x, end, 3, tint.opacity(controls == nil ? 0.4 : 0.45))
             if style == .animated {
                 var path = Path()
                 var distance: CGFloat = 0
@@ -312,6 +443,9 @@ struct Rail: View {
                     let amplitude = 5 * unit * t * t * (3 - 2 * t)
                     let angle = 2 * CGFloat.pi * (distance / unit / 20 + phase)
                     path.addLine(to: CGPoint(x: x - distance, y: mid - amplitude * sin(angle)))
+                }
+                if controls != nil {
+                    ctx.stroke(path, with: .color(rail), style: StrokeStyle(lineWidth: 4.5 * unit, lineCap: .round))
                 }
                 ctx.stroke(path, with: .color(tint), style: StrokeStyle(lineWidth: 2.5 * unit, lineCap: .round))
             } else {
@@ -324,12 +458,19 @@ struct Rail: View {
         }
         if style == .fader {
             let rect = CGRect(x: x - 6 * unit, y: mid - 11 * unit, width: 12 * unit, height: 22 * unit)
+            if controls != nil {
+                ctx.fill(Path(roundedRect: rect.insetBy(dx: -unit, dy: -unit), cornerRadius: 3 * unit), with: .color(rail))
+            }
             ctx.fill(Path(roundedRect: rect, cornerRadius: 2 * unit), with: .color(tint))
-            vertical(x, 8 * unit, 2 * unit, overrideTint == nil ? uiColors.canvas : .white)
+            vertical(x, 8 * unit, 2 * unit, controls?.face ?? (overrideTint == nil ? uiColors.canvas : .white))
         } else if [.standard, .glow, .animated].contains(style) || (style == .waveform && peaks.isEmpty) {
             let rect = CGRect(x: x - 5 * unit, y: mid - 5 * unit, width: 10 * unit, height: 10 * unit)
+            if controls != nil {
+                ctx.fill(Path(ellipseIn: rect.insetBy(dx: -unit, dy: -unit)), with: .color(rail))
+            }
             ctx.fill(Path(ellipseIn: rect), with: .color(tint))
         } else {
+            if controls != nil { vertical(x, 12 * unit, 4 * unit, rail) }
             vertical(x, 12 * unit, 2 * unit, tint)
         }
     }

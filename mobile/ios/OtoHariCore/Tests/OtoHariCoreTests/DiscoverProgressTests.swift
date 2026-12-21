@@ -31,11 +31,24 @@ final class DiscoverProgressTests: ClientFixture {
         XCTAssertEqual(calls.count, 5)
     }
 
+    func testHomeLabelsPreserveCustomHeadingsAndStableGroupingKeys() {
+        for shelf in HomeShelf.allCases {
+            XCTAssertEqual(shelf.title, shelf.label(.en))
+            for language in AppLanguage.allCases { XCTAssertFalse(shelf.label(language).isEmpty) }
+        }
+        var layout = HomeLayout(shelves: [.favorites])
+        XCTAssertEqual(layout.title(.favorites, .ja), "お気に入りの曲")
+        layout.rename(.favorites, "Daily mixes")
+        XCTAssertEqual(layout.title(.favorites, .ja), "Daily mixes")
+        XCTAssertEqual(HomeShelf.popularMonth.titleFor(.week, language: .ja), "人気のアルバム · 今週")
+    }
+
     func testNoticesRespectVisibilityAndTitles() throws {
         var layout = DiscoverLayout()
         layout.rename(.mixes, "Today")
         let state = DiscoverProgress(try XCTUnwrap(JSONSerialization.jsonObject(with: Data(#"{"section_states":[{"key":"daily_mixes","state":"needs_taste"},{"key":"unknown","state":"kept"}],"sections":[]}"#.utf8)) as? Row))
         XCTAssertEqual(state.notice(layout, empty: true), "Play more music to help DN build Today.")
+        XCTAssertEqual(state.notice(layout, empty: true, language: .ja), "さらに音楽を聴くと、DN が「Today」を作成できます。")
         XCTAssertNil(state.notice(layout, empty: false))
         layout.toggle(.mixes)
         XCTAssertNil(state.notice(layout, empty: true))

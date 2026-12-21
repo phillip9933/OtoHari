@@ -2,6 +2,63 @@ import XCTest
 @testable import OtoHariCore
 
 final class GenreDiscoveryClientTests: ClientFixture {
+    func testGenreSearchOffersOnlySafeUnmatchedOnlineTerms() throws {
+        let source = BrowseSource(.genres, query: "  R&B / Soul  ")
+        let related = Pick(Pin(.genre, "R&B / Soul mix", "R&B / Soul mix"), "Genres")
+        let exact = Pick(Pin(.genre, "r&b / SOUL", "r&b / SOUL"), "Genres")
+        let target = try XCTUnwrap(source.genreSearchGuide([related], libraryOnly: false, offline: false))
+        XCTAssertEqual(target.genre?.key, "R&B / Soul")
+        XCTAssertEqual(AppLanguage.en[.genreSearchAction].replacingOccurrences(of: "{term}", with: target.title),
+                       "Browse “R&B / Soul” as a genre")
+        XCTAssertNil(source.genreSearchGuide([related, exact], libraryOnly: false, offline: false))
+        XCTAssertNil(source.genreSearchGuide([], libraryOnly: true, offline: false))
+        XCTAssertNil(source.genreSearchGuide([], libraryOnly: false, offline: true))
+        XCTAssertNil(BrowseSource(.playlists, query: "Jazz").genreSearchGuide([], libraryOnly: false, offline: false))
+        XCTAssertNil(BrowseSource(.genres, detail: exact.pin, query: "Jazz").genreSearchGuide([], libraryOnly: false, offline: false))
+        for term in ["  ", "../bad", "https://music.example/test", String(repeating: "猫", count: 67)] {
+            XCTAssertNil(BrowseSource(.genres, query: term).genreSearchGuide([], libraryOnly: false, offline: false))
+        }
+    }
+
+    func testGenreRadioPlaysLocalSongsAndKeepsItsOwnHomePin() async throws {
+        let plan = #"{"tracks":[{"in_library":true,"local_file_id":"1","track_name":"North","duration_s":12},{"in_library":false,"local_file_id":"external"},{"in_library":true,"local_file_id":"2","track_name":"South","duration_s":12}]}"#
+        let session = try await fixture(providers, challenge, token, plan).link(name: "TV") { _ in }
+        let guide = try XCTUnwrap(genreGuide(" R&B / Soul "))
+        let genre = try XCTUnwrap(guide.genre)
+        let station = try XCTUnwrap(guide.playbackStation)
+        XCTAssertNil(guide.station)
+        XCTAssertEqual(station.key, "genre:R&B / Soul")
+        var home = HomeLayout()
+        home.toggle(genre)
+        home.toggle(station)
+        XCTAssertEqual(calls.count, 3)
+        let page = try await session.open(station)
+        XCTAssertEqual(page.items.map(\.id), ["1", "2"])
+        let request = try XCTUnwrap(calls.last)
+        XCTAssertEqual(request.url?.path, "/dn/api/v3/discover/radio/plan")
+        let body = try XCTUnwrap(try JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        XCTAssertEqual(body["seed_type"] as? String, "genre")
+        XCTAssertEqual(body["seed_id"] as? String, "R&B / Soul")
+        XCTAssertEqual(body["mode"] as? String, "library")
+        home.rememberBatch(station, songs: page.items)
+        home.toggle(genre)
+        XCTAssertFalse(home.contains(genre))
+        XCTAssertTrue(home.contains(station))
+        XCTAssertEqual(home.savedBatch(station), ["1", "2"])
+    }
+
+    func testLocalizedChartAndGenreLabelsKeepCustomNames() {
+        for section in ExploreSection.allCases { XCTAssertEqual(section.label(.en), section.rawValue) }
+        for period in ChartPeriod.allCases { XCTAssertEqual(period.label(.en), period.rawValue) }
+        XCTAssertEqual(ChartPeriod.month.label(.ja), "今月")
+        let original = DiscoverLayout()
+        var custom = original
+        custom.rename(.mixes, "Daily mixes")
+        XCTAssertEqual(original.label(.mixes, .ja), "デイリーミックス")
+        XCTAssertEqual(custom.label(.mixes, .ja), "Daily mixes")
+        XCTAssertEqual(original.sections, custom.sections)
+    }
+
     func testGenreOwnershipAndPopularPaging() async throws {
         let response = """
         {"genre":"R&B / Soul","library":{"albums":[{"title":"Local","local_id":"L","in_library":true}],
@@ -17,6 +74,8 @@ final class GenreDiscoveryClientTests: ClientFixture {
         XCTAssertEqual(first.items.map(\.title), ["Local", "Band", "New", "Popular artist"])
         XCTAssertEqual(first.heading(at: 0), "In your library")
         XCTAssertEqual(first.heading(at: 2), "Popular")
+        XCTAssertEqual(first.heading(at: 0, language: .ja), "ライブラリ内")
+        XCTAssertEqual(first.heading(at: 2, language: .ja), "人気")
         XCTAssertNil(first.heading(at: 1))
         XCTAssertEqual(first.items[0].album?.albumID, "L")
         XCTAssertEqual(first.items[1].local?.key, "A")

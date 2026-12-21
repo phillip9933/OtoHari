@@ -1,7 +1,8 @@
 import Foundation
 
 public struct RadioSeed: Codable, Equatable, Sendable {
-    let artist, album, recording, genre: String?
+    let artist, recording, genre: String?
+    package let album: String?
 
     init?(_ row: Row, mixAlbum: Row? = nil) {
         func mbid(_ key: String, in source: Row? = nil) -> String? {

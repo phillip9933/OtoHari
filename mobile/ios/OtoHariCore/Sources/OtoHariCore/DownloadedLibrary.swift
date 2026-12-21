@@ -22,16 +22,44 @@ public struct DownloadedLibrary: Sendable {
     func ordered(_ a: Track, _ b: Track) -> Bool {
         if a.albumTitle != b.albumTitle { return a.albumTitle.localizedCaseInsensitiveCompare(b.albumTitle) == .orderedAscending }
         if a.albumId != b.albumId { return a.albumId < b.albumId }
+        return albumOrder(a, b)
+    }
+
+    func albumOrder(_ a: Track, _ b: Track) -> Bool {
         if (a.discNumber ?? 1) != (b.discNumber ?? 1) { return (a.discNumber ?? 1) < (b.discNumber ?? 1) }
         if a.trackNumber != b.trackNumber { return (a.trackNumber ?? Int.max) < (b.trackNumber ?? Int.max) }
         return a.title.localizedCaseInsensitiveCompare(b.title) == .orderedAscending
     }
 
     public func filtered(_ section: FilteredSection) -> FilteredDownloads? {
+        var parents = [ArtistScope?: [Pick]]()
+        return filtered(section, parents: &parents)
+    }
+
+    // Each board reuses the completed-file groups across its saved searches.
+    public func filteredSections(_ sections: [FilteredSection]) -> [String: FilteredDownloads] {
+        var parents = [ArtistScope?: [Pick]]()
+        var files = [String: FilteredDownloads]()
+        for section in sections {
+            if Task.isCancelled { break }
+            files[section.key] = filtered(section, parents: &parents)
+        }
+        return files
+    }
+
+    private func filtered(_ section: FilteredSection, parents: inout [ArtistScope?: [Pick]]) -> FilteredDownloads? {
         guard section.valid else { return nil }
-        let members: [String]? = DownloadCollection(section).flatMap { source in
-            guard let index, index.policy.sources.contains(where: { $0.id == source.id }) else { return nil }
-            return index.members[source.id]
+        let synced = DownloadCollection(section).flatMap { source in
+            index?.policy.sources.first(where: { $0.id == source.id })
+        }
+        let members = synced.flatMap { index?.members[$0.id] }
+        // Names and printed credits can be searched locally. Song feedback
+        // must never stand in for an album or artist rating or favorite.
+        if synced == nil, section.kind != .songs, section.rules.count == 0 {
+            let scope: ArtistScope? = section.kind == .albums ? nil : section.scope
+            let rows = parents[scope] ?? contents(scope == nil ? .albums : .artists, scope: scope ?? .albums).picks
+            parents[scope] = rows
+            return section.localParents(rows, files: byID)
         }
         if section.kind == .songs && section.rules.canEvaluateSaved {
             var missing = false
@@ -40,21 +68,21 @@ public struct DownloadedLibrary: Sendable {
                 missing = true
                 return confirmed.contains(id) && index?.excluded.contains(id) != true
             }
-            let note: String
-            if missing && members != nil { note = "Using the last DN sync for songs with missing details." }
-            else if missing { note = "Some songs lack details. Use Refresh song details or Keep offline while connected." }
-            else { note = ids.isEmpty ? "No matches in downloaded music." : "" }
+            let note: InterfaceLabel?
+            if missing && members != nil { note = .savedSyncDetails }
+            else if missing { note = .savedMissingDetails }
+            else { note = ids.isEmpty ? .savedNoMatches : nil }
             return FilteredDownloads(name: section.name, ids: ids, files: byID, note: note)
         }
         // Use DN's last confirmed membership for credits, play stats and other server-only rules.
-        guard let source = DownloadCollection(section), let index, let members else {
+        guard let source = synced, let index, let members else {
             return FilteredDownloads(name: section.name, ids: [], files: byID,
-                                     note: "Choose Keep offline while connected to save these matches.")
+                                     note: .savedKeepMatches)
         }
         var seen = Set<String>()
         let ids = members.filter { byID[$0] != nil && !index.excluded.contains($0) && seen.insert($0).inserted }
         var result = FilteredDownloads(name: section.name, ids: ids, files: byID,
-            note: ids.isEmpty ? "No downloaded tracks from the last sync." : "Downloaded tracks from the last DN sync.")
+            note: ids.isEmpty ? .savedSyncEmpty : .savedSyncTracks)
         if !ids.isEmpty, let groups = index.groups?[source.id] {
             result.grouped = grouped(section, members, Set(ids), groups)
         }
@@ -88,45 +116,100 @@ public struct DownloadedLibrary: Sendable {
         return covered == allowed ? LibraryContents(picks: picks) : nil
     }
 
+    /// Cached matches come from OfflineLibrary after verifying list identity and rules.
+    public func deviceSongs(_ list: DeviceList, cached: [String] = []) -> [Track] {
+        guard list.valid, !saved.isEmpty, !Task.isCancelled else { return [] }
+        let rules = list.rules
+        let excluded = index?.excluded ?? []
+        let ids: [String]
+        if let index, let key = DownloadCollection(list.pin)?.id,
+           index.policy.sources.contains(where: { $0.id == key }),
+           index.deviceRules?[key].map({ $0 == rules }) ?? true, let members = index.members[key] {
+            // Even an empty sync is authoritative. Older indexes have no rules snapshot.
+            ids = members
+        } else if rules.canEvaluateSaved {
+            lazy var confirmed = Set(cached)
+            ids = rules.savedIDs(saved, ledger: feedback, query: rules.scope?.query ?? "",
+                                 favoritesOnly: rules.scope?.favorites == true, device: true,
+                                 excluded: excluded) { confirmed.contains($0) }
+        } else {
+            // Play counts/history and their ordering cannot be inferred from local tags.
+            ids = cached
+        }
+        let files = byID
+        return Array(ids.lazy.filter { !excluded.contains($0) }.compactMap { files[$0] }.prefix(rules.limit ?? ids.count))
+    }
+
+    public func playlists(_ lists: [DeviceList], matches: [UUID: [String]] = [:]) -> LibraryContents {
+        let title = LibraryBlock.playlists.title
+        var rows = (index?.policy.sources ?? []).compactMap { collection -> Pick? in
+            guard collection.kind == .playlist || collection.kind == .smart else { return nil }
+            let kind: Pin.Kind = collection.kind == .playlist ? .playlist : .smart
+            let tracks = (index?.members[collection.id] ?? []).filter { index?.excluded.contains($0) != true }.compactMap { byID[$0] }
+            guard !tracks.isEmpty else { return nil }
+            return Pick(Pin(kind, collection.key, collection.name), title, tracks)
+        }
+        for list in lists {
+            if Task.isCancelled { break }
+            let tracks = deviceSongs(list, cached: matches[list.id] ?? [])
+            if !tracks.isEmpty { rows.append(Pick(list.pin, title, tracks)) }
+        }
+        return LibraryContents(picks: rows.orderedPlaylists(shelf: nil, ascending: true),
+                               note: rows.isEmpty ? .savedPlaylistHint : nil)
+    }
+
+    public func artistPage(_ scope: ArtistScope) -> LibraryContents {
+        contents(.artists, scope: scope)
+    }
+
     public func contents(_ block: LibraryBlock) -> LibraryContents {
+        contents(block, scope: .albums)
+    }
+
+    private func contents(_ block: LibraryBlock, scope: ArtistScope) -> LibraryContents {
         if block == .played {
             return LibraryContents(picks: recentPlays.map { Pick($0.pin, block.title) }, songs: recentPlays,
-                                   note: recentPlays.isEmpty ? "Save recent plays in Downloads while connected." : "")
+                                   note: recentPlays.isEmpty ? .savedHistoryHint : nil)
         }
         if block == .tracks || block == .favorites {
             let list = saved.filter { block == .tracks || feedback[$0.id, .favorite]?.value == 1 }
                 .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
             return LibraryContents(picks: list.map { Pick($0.pin, block.title) }, songs: list)
         }
-        if block == .playlists {
-            let lists = (index?.policy.sources ?? []).compactMap { collection -> Pick? in
-                let kind: Pin.Kind
-                switch collection.kind {
-                case .playlist: kind = .playlist
-                case .smart: kind = .smart
-                case .device: kind = .localSmart
-                default: return nil
-                }
-                let tracks = (index?.members[collection.id] ?? []).filter { index?.excluded.contains($0) != true }.compactMap { byID[$0] }
-                guard !tracks.isEmpty else { return nil }
-                return Pick(Pin(kind, collection.key, collection.name), block.title, tracks)
-            }.sorted { $0.pin.title.localizedCaseInsensitiveCompare($1.pin.title) == .orderedAscending }
-            return LibraryContents(picks: lists, note: lists.isEmpty ? "Use Keep offline on a playlist to see its saved songs here." : "")
-        }
+        if block == .playlists { return playlists([]) }
         let album = block == .albums || block == .added
-        let groups = Dictionary(grouping: saved) { track -> String in
-            let artist = track.albumArtistName ?? track.artistName
-            if album { return track.albumId.isEmpty ? "name:\(artist.utf8.count):\(artist)\(track.albumTitle)" : "id:" + track.albumId }
-            if block == .artists {
-                let id = track.albumArtistId ?? (artist == track.artistName ? track.artistId : nil)
-                return id.map { "id:" + $0 } ?? "name:" + artist
+        var groups = [String: [Track]]()
+        var credits = [String: String]()
+        for track in saved {
+            let artist = track.albumArtistName.flatMap { $0.isEmpty ? nil : $0 } ?? track.artistName
+            if album {
+                let key = track.albumId.isEmpty ? "name:\(artist.utf8.count):\(artist)\(track.albumTitle)" : "id:" + track.albumId
+                groups[key, default: []].append(track)
+            } else if block == .artists {
+                let albumID = track.albumArtistId ?? (artist == track.artistName ? track.artistId : nil)
+                let albumKey = albumID.map { "id:" + $0 } ?? "name:" + artist
+                if scope != .contributors {
+                    credits[albumKey] = artist
+                    groups[albumKey, default: []].append(track)
+                }
+                if scope != .albums, !track.artistName.isEmpty {
+                    let distinct: Bool
+                    if let artistID = track.artistId, let albumID { distinct = artistID != albumID }
+                    else { distinct = track.artistName.caseInsensitiveCompare(artist) != .orderedSame }
+                    if distinct {
+                        let key = track.artistId.map { "id:" + $0 } ?? "name:" + track.artistName
+                        if credits[key] == nil { credits[key] = track.artistName }
+                        groups[key, default: []].append(track)
+                    }
+                }
+            } else {
+                groups[track.seed?.genre?.lowercased() ?? "", default: []].append(track)
             }
-            return track.seed?.genre?.lowercased() ?? ""
         }
         var lists = [(pick: Pick, added: Double)]()
         for (id, tracks) in groups {
             guard let first = tracks.first else { continue }
-            let artist = first.albumArtistName ?? first.artistName
+            let artist = credits[id] ?? first.albumArtistName ?? first.artistName
             let name = artist.isEmpty ? "Unknown artist" : artist
             let pin: Pin
             if album { pin = Pin(.album, id, first.albumTitle.isEmpty ? "Unknown album" : first.albumTitle, name) }
@@ -142,6 +225,6 @@ public struct DownloadedLibrary: Sendable {
             return order == .orderedSame ? $0.pick.pin.id < $1.pick.pin.id : order == .orderedAscending
         }
         return LibraryContents(picks: lists.map(\.pick), note: block == .added && lists.isEmpty
-            ? "No saved albums have a known library addition date." : "")
+            ? .savedUnknownDate : nil)
     }
 }

@@ -10,6 +10,7 @@ struct AccountProfileScreen: View {
     let expired: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var profile: AccountProfile?
+    @State private var connected: ConnectedPlaylists?
     @State private var photo: Data?
     @State private var notice = ""
     @State private var work: Task<Void, Never>?
@@ -51,6 +52,7 @@ struct AccountProfileScreen: View {
                         .frame(maxWidth: 540, maxHeight: 540).accessibilityLabel("Edit DN profile")
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            connectedOptions.disabled(work != nil)
             #else
             if let profile {
                 ScrollView {
@@ -118,6 +120,11 @@ struct AccountProfileScreen: View {
             catch is CancellationError { throw CancellationError() }
             catch { notice = "Couldn’t load popular track flames. Refresh to try again." }
             #endif
+            connected = nil
+            do { connected = try await session.connectedPlaylists() }
+            catch DNError.signedOut { throw DNError.signedOut }
+            catch is CancellationError { throw CancellationError() }
+            catch { notice = "Couldn’t load connected app playlists. Refresh to try again." }
             if current.hasPhoto {
                 do {
                     if let data = try await session.profilePhoto(current) {
@@ -125,6 +132,25 @@ struct AccountProfileScreen: View {
                     }
                 } catch DNError.signedOut { throw DNError.signedOut }
                 catch { notice = "Couldn’t display your photo. Refresh to try again." }
+            }
+        }
+    }
+
+    @ViewBuilder private var connectedOptions: some View {
+        if let connected {
+            AccountPanel {
+                Text("Playlists in connected apps").font(.headline)
+                Text("Only affects OpenSubsonic and Jellyfin apps on your DN account.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                ForEach(ConnectedPlaylist.allCases, id: \.self) { option in
+                    if let enabled = connected[option] {
+                        Toggle(option.title, isOn: Binding(get: { enabled }, set: { value in
+                            runChange(write: true) {
+                                self.connected = try await session.setConnectedPlaylist(connected, option: option, enabled: value)
+                            }
+                        }))
+                    }
+                }
             }
         }
     }
@@ -180,6 +206,17 @@ struct AccountProfileScreen: View {
                 }
             }
         }
+        if let access = current.libraryAccess {
+            AccountPanel {
+                Text(access.own ? "Personal library" : "Whole library").font(.headline)
+                Text(access.restricted ? "An admin must approve albums you add from this server." :
+                        access.own ? "You can add albums from this server without approval." :
+                        "New albums appear automatically. Albums you remove stay on the server.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+        connectedOptions
+        RatingSharing(session: session, expired: expired)
         Text("Profile changes apply across your DroppedNeedle devices.").font(.footnote).foregroundStyle(.secondary)
         if let address = session.serverQRAddress {
             Button { showServer = true } label: { Label("Show server QR code", systemImage: "qrcode") }
@@ -194,8 +231,8 @@ struct AccountProfileScreen: View {
                         }
                         Text(address)
                         Text("Only the address is shared. Sign in on the other device.")
-                        Button("Close") { showServer = false }
-                    }.padding()
+                        Button("Close") { showServer = false }.listeningSecondary()
+                    }.padding().listeningSheetSurface()
                 }
         }
         if let mode = flames {
@@ -229,7 +266,7 @@ struct AccountProfileScreen: View {
         let next = item.normalized(draft)
         let shareName = item == .name && nameListed == false && next == current.name
         Text(item.label).font(.headline)
-        TextField(item.label, text: $draft).textFieldStyle(.roundedBorder)
+        TextField(item.label, text: $draft).listeningInput()
             .keyboardType(item == .email ? .emailAddress : .default)
             .textInputAutocapitalization(.never).autocorrectionDisabled()
             .onChange(of: draft) { _ in notice = "" }

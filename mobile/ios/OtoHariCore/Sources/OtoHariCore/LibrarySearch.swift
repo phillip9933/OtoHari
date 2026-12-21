@@ -27,17 +27,25 @@ extension DroppedNeedle.LibrarySession {
         let artists = try matches("artist", limit: 24).map {
             Pick(Pin(.artist, $0.text("id"), $0.text("title"), $0.text("disambiguation"), radioID: $0.text("musicbrainz_id")), "Artists")
         }
-        let albums = try matches("album", limit: 40).map {
-            Pick(Pin(.album, $0.text("id"), $0.text("title"), $0.text("artist"), radioID: $0.text("musicbrainz_id")), "Albums")
+        var albums = try matches("album", limit: 40).map {
+            Pick(Pin(.album, $0.local("local_album_id") ?? $0.text("id"), $0.text("title"), $0.libraryDetail($0.text("artist")), radioID: $0.text("musicbrainz_id")), "Albums")
         }
         let songs = try matches("track", limit: 24).compactMap { row -> Track? in
+            if row.albumPlace == .waiting || libraryAccess?.direct(row.albumPlace) == false {
+                if let id = row.local("local_album_id"), !albums.contains(where: { $0.pin.key == id }) {
+                    let name = row.row("track").text("album_title")
+                    let pin = Pin(.album, id, name.isEmpty ? row.text("title") : name, row.libraryDetail(row.text("artist")))
+                    albums.append(Pick(pin, "Albums"))
+                }
+                return nil
+            }
             guard row["remote_track"] == nil || row["remote_track"] is NSNull else { return nil }
             let info = row.row("track")
             guard let album = info.local("album_id") else { return nil }
             return Track(id: row.text("id"), title: row.text("title"), artistName: row.text("artist"),
                          albumId: album, albumTitle: info.text("album_title"), seed: RadioSeed(info), durationSeconds: info.trackLength,
                          trackNumber: info.positiveNumber("track_number"), discNumber: info.positiveNumber("disc_number"),
-                         artistId: info.local("artist_id"), year: row.releaseYear, format: info.sourceFormat)
+                         artistId: info.local("artist_id"), year: row.releaseYear, format: info.sourceFormat, sourceAudio: SourceAudio(info))
         }
         return BrowsePage(TrackPage(items: songs, next: nil), picks: artists + albums)
     }

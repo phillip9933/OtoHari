@@ -96,10 +96,19 @@ struct DownloadOptions: View {
                 Text("After merge: \(merged.sources.count) collections · \(merged.limitMiB) MiB · \(merged.unmetered ? "Unmetered only" : "Any network") · \(!merged.completeDownloads ? "Audio only" : merged.waveforms ? "Artwork, lyrics and waveforms" : "Artwork and lyrics")")
                 Text("New downloads · \(merged.quality.label). Background refresh stays as set.").foregroundStyle(.secondary)
                 Button("Apply to draft") { imported = review; draft = merged; self.review = nil }
+                    #if os(iOS)
+                    .listeningPrimary()
+                    #endif
             } else { Text("Remove collections below to fit the 32 collection limit.") }
             Button("Dismiss") { self.review = nil }
+                #if os(iOS)
+                .listeningSecondary()
+                #endif
         } else {
             Button("Review earlier settings") { checking = true; notice = nil }
+                #if os(iOS)
+                .listeningSecondary()
+                #endif
             if let notice { Text(notice).foregroundStyle(.secondary) }
         }
     }
@@ -236,6 +245,9 @@ struct DownloadOptions: View {
                 }
                 Spacer()
                 Button("Remove") { draft.sources.removeAll { $0.id == source.id } }
+                    #if os(iOS)
+                    .listeningSecondary()
+                    #endif
             }
         }
     }
@@ -251,7 +263,7 @@ struct DownloadOptions: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     PhoneSettingsHeader(title: language[.settings], back: close)
-                    Text(language.settingsLabels.downloads).font(.largeTitle.bold()).foregroundStyle(colors.accent)
+                    Text(language.settingsLabels.downloads).font(.largeTitle.bold()).foregroundStyle(colors.heading)
                     Text("Automatic downloads").font(.headline).foregroundStyle(colors.accent)
                     VStack(alignment: .leading, spacing: 9) {
                         PhoneDownloadSource(session: session, store: store, choice: $choice, sources: $draft.sources)
@@ -371,8 +383,10 @@ struct DownloadCollections: View {
         if let index = store.index {
             let automatic = store.songs.filter(\.automatic)
             if !store.busy {
-                Button("Download settings") { edit(index.policy) }
-                if !index.policy.sources.isEmpty || !automatic.isEmpty { Button("Update now") { store.update(lists, filters: filters) } }
+                DownloadTool("Download settings", icon: "slider.horizontal.3") { edit(index.policy) }
+                if (!index.policy.sources.isEmpty || !automatic.isEmpty) && (television || !store.offlineOnly) {
+                    DownloadTool("Update now", icon: "arrow.clockwise") { store.update(lists, filters: filters) }
+                }
             }
             if store.scheduleUnavailable {
                 Text("Background refresh unavailable. Collections still update while open.").foregroundStyle(.secondary)
@@ -392,7 +406,7 @@ struct DownloadCollections: View {
                         if !tracks.isEmpty { Button("Play") { play(tracks) } }
                     }
                 }
-                Text("All downloads").font(.headline).foregroundStyle(.tint)
+                if television { Text("All downloads").font(.headline).foregroundStyle(.tint) }
             }
         }
     }

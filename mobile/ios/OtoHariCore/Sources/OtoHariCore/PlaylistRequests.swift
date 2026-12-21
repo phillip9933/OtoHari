@@ -56,6 +56,7 @@ private struct PlaylistRequestState: Decodable {
 }
 
 private struct MissingAlbumReceipt: Decodable {
+    let added: Int?
     let requested, inLibrary, alreadyRequested, rejectedBefore, overQuota, overCap: Int
     let needsApproval: Bool
 }
@@ -111,16 +112,19 @@ public extension DroppedNeedle.LibrarySession {
         default: throw DNError.invalidResponse
         }
         if ask.song {
-            struct Song: Decodable { let status: String }
-            switch try reply.decode(Song.self).status {
+            struct Song: Decodable { let status: String; let place: String? }
+            let receipt = try reply.decode(Song.self)
+            switch receipt.status {
+            case "imported": return AlbumPlace(rawValue: receipt.place ?? "")?.receipt("Song requested") ?? "Song requested"
             case "awaiting_approval": return "Song awaiting approval"
-            case "queued", "pending", "downloading", "imported": return "Song requested"
+            case "queued", "pending", "downloading": return "Song requested"
             default: throw DNError.invalidResponse
             }
         }
         let result = try reply.decode(MissingAlbumReceipt.self)
         guard result.requested >= 0 else { throw DNError.invalidResponse }
         var messages = [result.requested == 1 ? "1 album requested" : "\(result.requested) albums requested"]
+        if let added = result.added, added > 0 { messages.append("\(added) added") }
         if result.requested > 0 && result.needsApproval { messages.append("Awaiting approval") }
         for (count, label) in [(result.inLibrary, "in library"), (result.alreadyRequested, "already requested"),
                                (result.rejectedBefore, "previously rejected"), (result.overQuota, "over quota"),

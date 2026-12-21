@@ -26,7 +26,9 @@ enum EarlierSmart {
 
     private static func group(_ row: Row, depth: Int) -> SmartRules? {
         guard depth <= 7, row.count == 2, let mode = row["match"] as? String, mode == "any" || mode == "all",
-              let children = row["rules"] as? [Row], (1...255).contains(children.count) else { return nil }
+              let children = row["rules"] as? [Row], children.count <= 255 else { return nil }
+        // The caller applies the validated sort and limit to the root.
+        if children.isEmpty { return depth == 0 ? SmartRules(any: mode == "any") : nil }
         var result = SmartRules(any: mode == "any")
         for child in children {
             if child["match"] != nil {

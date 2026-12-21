@@ -38,18 +38,32 @@ struct HomeStorage {
         return try FilteredSection.decode(data)
     }
 
-    func saveFilters(_ list: [FilteredSection]) throws {
-        defaults.set(try FilteredSection.encode(list), forKey: key + ".filters")
+    func saveFilters(_ list: [FilteredSection], preserving layout: LibraryLayout? = nil) throws {
+        let encoded = try FilteredSection.encode(list)
+        // A legacy layout can depend on whether any filter is in Library.
+        // Keep the same rows after saving the first or removing the last one.
+        if let layout, defaults.object(forKey: key + ".library.links") == nil,
+           layout.linksByDefault || layout.usesDefaultSections {
+            defaults.set(layout.order, forKey: key + ".library.order")
+            defaults.set(layout.linksByDefault, forKey: key + ".library.links")
+        }
+        defaults.set(encoded, forKey: key + ".filters")
     }
 
-    func library() -> LibraryLayout {
+    func library(phone: Bool = false, hasFilters: Bool = false) -> LibraryLayout {
         var layout = LibraryLayout(order: defaults.string(forKey: key + ".library.order")) {
             defaults.string(forKey: key + ".display." + $0.displayKey)
+        }
+        for block in LibraryBlock.allCases {
+            layout.rename(block, defaults.string(forKey: key + ".title." + block.displayKey))
         }
         for page in LibraryPages.categories {
             if let value = defaults.string(forKey: key + ".library.page." + page.rawValue), let display = ShelfDisplay(value) {
                 layout.pages[page] = display
             }
+        }
+        if phone {
+            layout.resolvePhone(savedLinks: defaults.object(forKey: key + ".library.links") as? Bool, hasFilters: hasFilters)
         }
         return layout
     }
@@ -57,8 +71,12 @@ struct HomeStorage {
     func saveLibrary(_ draft: LibraryLayout, replacing old: LibraryLayout) {
         guard !draft.visible.isEmpty else { return }
         defaults.set(draft.order, forKey: key + ".library.order")
+        defaults.set(draft.linksByDefault, forKey: key + ".library.links")
         for page in LibraryPages.categories where draft.pages[page] != old.pages[page] {
             defaults.set(draft.pages[page].encoded, forKey: key + ".library.page." + page.rawValue)
+        }
+        for block in LibraryBlock.allCases where draft.titles[block] != old.titles[block] {
+            defaults.set(draft.titles[block], forKey: key + ".title." + block.displayKey)
         }
         for block in LibraryBlock.allCases where draft.displays[block] != old.displays[block] {
             defaults.set(draft.displays[block]?.encoded, forKey: key + ".display." + block.displayKey)

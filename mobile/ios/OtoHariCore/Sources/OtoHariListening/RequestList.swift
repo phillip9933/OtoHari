@@ -10,6 +10,20 @@ struct RequestDecision {
 }
 
 #if os(iOS)
+// Keep the full artwork tappable while showing only a small headphone badge.
+private struct RequestPreviewStyle: ButtonStyle {
+    @Environment(\.listeningColors) private var colors
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .frame(width: 44, height: 44)
+            .background(Circle().fill(colors.raised).frame(width: 30, height: 30))
+            .frame(width: 56, height: 56, alignment: .bottomTrailing)
+            .contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.7 : 1)
+    }
+}
+
 struct RequestPhoneHeader: View {
     @Environment(\.appLanguage) private var language
     @Environment(\.listeningColors) private var colors
@@ -136,6 +150,40 @@ struct RequestList: View {
         }
     }
 
+    private func statusChip(_ entry: RequestEntry) -> some View {
+        let tone = entry.state.tone
+        let pair = uiColors.statusColors(tone)
+        let tint: Color
+        switch tone {
+        case .success: tint = uiColors.accent
+        case .warning: tint = .orange
+        case .error: tint = .red
+        case .info: tint = .blue
+        case nil: tint = uiColors.muted
+        }
+        let icon: String
+        switch entry.state {
+        case .completed, .fulfilled, .imported: icon = "checkmark.circle"
+        case .failed, .rejected, .awaitingReview, .awaitingApproval, .incomplete, .partial,
+             .heldForReview, .noDownloadSource, .requestQuotaFull, .storageFull: icon = "exclamationmark.circle"
+        case .processing, .downloading, .importing: icon = "arrow.down.to.line"
+        case .watching: icon = "eye"
+        case .searching: icon = "magnifyingglass"
+        case .retrying: icon = "arrow.clockwise"
+        case .cancelled, .cancelling, .stopped: icon = "minus"
+        case .pending, .queued, .waitingToStart, .unknown: icon = "clock"
+        }
+        return HStack(spacing: television ? 10 : 5) {
+            Image(systemName: icon).foregroundStyle(pair?.foreground ?? tint).accessibilityHidden(true)
+            Text(entry.status + (entry.progress.map { " · \($0)%" } ?? ""))
+                .foregroundStyle(pair?.foreground ?? uiColors.text)
+        }
+        .font((television ? Font.callout : .caption).weight(.semibold))
+        .padding(.horizontal, television ? 16 : 8).padding(.vertical, television ? 8 : 4)
+        .background(pair?.background ?? tint.opacity(0.14), in: RoundedRectangle(cornerRadius: television ? 20 : 12))
+        .accessibilityElement(children: .combine)
+    }
+
     #if os(iOS)
     private var list: some View {
         VStack(spacing: 14) {
@@ -148,7 +196,7 @@ struct RequestList: View {
                             link("My active", icon: "list_checks") { change(Query()) }
                         }
                         if query.lane == .approvals {
-                            link("Playlist approvals", icon: "list_music") { playlists = true; notice = nil }
+                            link("Playlist and library approvals", icon: "list_music") { playlists = true; notice = nil }
                         }
                         if let notice { Text(notice).font(.footnote).foregroundStyle(uiColors.muted) }
                         HStack {
@@ -250,12 +298,18 @@ struct RequestList: View {
             Picker("History status", selection: $historyQuery.filter.status) {
                 ForEach(statusOptions, id: \.self) { Text($0.rawValue).tag($0) }
             }.pickerStyle(.menu).frame(maxWidth: .infinity, alignment: .leading)
+            if session.libraryAccess?.admin == true {
+                Picker("Requested by", selection: $historyQuery.filter.owner) {
+                    ForEach(HistoryOwner.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+            }
             Picker("History order", selection: $historyQuery.filter.order) {
                 ForEach(RequestHistoryOrder.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }.pickerStyle(.menu).frame(maxWidth: .infinity, alignment: .leading)
             #endif
         } else if historyQuery.filter != RequestHistoryFilter() {
-            Text([historyQuery.filter.status == .any ? nil : historyQuery.filter.status.rawValue,
+            Text([historyQuery.filter.owner == .all ? nil : historyQuery.filter.owner.rawValue,
+                  historyQuery.filter.status == .any ? nil : historyQuery.filter.status.rawValue,
                   historyQuery.filter.order == .newest ? nil : historyQuery.filter.order.rawValue]
                 .compactMap { $0 }.joined(separator: " · ")).font(.footnote).foregroundStyle(uiColors.muted)
         }
@@ -308,14 +362,20 @@ struct RequestList: View {
 
     private func activityRow(_ entry: RequestEntry, historical: Bool) -> some View {
         HStack(alignment: .top, spacing: 10) {
-            if let group = entry.artworkGroup {
-                CollectionCover(session: session, parts: ["group:" + group], side: 44)
-                    .clipShape(RoundedRectangle(cornerRadius: 11)).padding(.top, 9)
-            } else {
-                AppGlyph(name: "disc_3").frame(width: 24, height: 24).foregroundStyle(uiColors.muted)
-                    .frame(width: 44, height: 44).phoneSurface(uiColors.raised, in: RoundedRectangle(cornerRadius: 11), role: .control)
-                    .padding(.top, 9)
-            }
+            ZStack {
+                if let group = entry.artworkGroup {
+                    CollectionCover(session: session, parts: ["group:" + group], side: 56)
+                        .clipShape(RoundedRectangle(cornerRadius: 12)).accessibilityHidden(true)
+                } else {
+                    AppGlyph(name: "disc_3").frame(width: 24, height: 24).foregroundStyle(uiColors.muted)
+                        .frame(width: 56, height: 56).phoneSurface(uiColors.surface, in: RoundedRectangle(cornerRadius: 12))
+                        .accessibilityHidden(true)
+                }
+                if let sample = entry.sample, !session.offlineOnly, player.downloads?.online != false, player.listeningAlong == nil {
+                    MixSampleButton(session: session, player: player, sample: sample, expired: expired, onCard: true)
+                        .buttonStyle(RequestPreviewStyle())
+                }
+            }.padding(.top, 4)
             VStack(alignment: .leading, spacing: 4) {
                 Text(entry.title).font(.callout.weight(.semibold)).foregroundStyle(uiColors.text)
                 let detail = [entry.detail, entry.kind.map { $0 == .track ? "Track" : "Album" } ?? ""]
@@ -333,11 +393,6 @@ struct RequestList: View {
                             .foregroundStyle(uiColors.onAction)
                             .phoneSurface(uiColors.action, in: RoundedRectangle(cornerRadius: 12), role: .action)
                     }.buttonStyle(.plain)
-                }
-                if let sample = entry.sample, !session.offlineOnly, player.downloads?.online != false, player.listeningAlong == nil {
-                    MixSampleButton(session: session, player: player, sample: sample, expired: expired, onCard: true)
-                        .buttonStyle(.plain).frame(width: 44, height: 44)
-                        .phoneSurface(uiColors.raised, in: Circle(), role: .control)
                 }
                 if historical, let date = entry.date {
                     Text((entry.completed ? "Finished " : "Requested ") + date.formatted(date: .abbreviated, time: .omitted))
@@ -359,19 +414,6 @@ struct RequestList: View {
         }
     }
 
-    private func statusChip(_ entry: RequestEntry) -> some View {
-        let imported = entry.status == "Imported"
-        let stopped = ["Declined", "Cancelled", "Failed", "Incomplete"].contains(entry.status)
-        let color = imported ? uiColors.accent : uiColors.text
-        return HStack(spacing: 5) {
-            Image(systemName: imported ? "checkmark.circle" : stopped ? "exclamationmark.circle" : "clock")
-                .accessibilityHidden(true)
-            Text(entry.status + (entry.progress.map { " · \($0)%" } ?? ""))
-        }
-        .font(.caption.weight(.semibold)).foregroundStyle(color)
-        .padding(.horizontal, 8).padding(.vertical, 4)
-        .background(imported ? color.opacity(0.14) : uiColors.raised, in: RoundedRectangle(cornerRadius: 12))
-    }
     #else
     private var list: some View {
         VStack(alignment: .leading, spacing: television ? 24 : 14) {
@@ -391,7 +433,7 @@ struct RequestList: View {
                 }.padding(22)
             }
             if query.lane == .approvals {
-                Button("Playlist approvals") { playlists = true; notice = nil }
+                Button("Playlist and library approvals") { playlists = true; notice = nil }
             }
             if let notice { Text(notice).font(.caption) }
             if failed {
@@ -425,7 +467,7 @@ struct RequestList: View {
             Text(entry.title).font(.headline)
             if !entry.detail.isEmpty { Text(entry.detail).foregroundStyle(.secondary) }
             if !entry.requester.isEmpty { Text("Requested by " + entry.requester).foregroundStyle(.secondary) }
-            Text(entry.status + (entry.progress.map { " · \($0)%" } ?? "")).foregroundStyle(.tint)
+            statusChip(entry)
             if let progress = entry.progress { ProgressView(value: Double(progress), total: 100) }
             if let handle = entry.request {
                 HStack(spacing: television ? 24 : 12) {

@@ -17,6 +17,17 @@ public enum ExploreSection: String, CaseIterable, Sendable {
         case .concerts: return "following/concerts"
         }
     }
+
+    public func label(_ language: AppLanguage) -> String {
+        switch self {
+        case .popular: return language[.explorePopular]
+        case .trending: return language[.exploreTrending]
+        case .top: return language[.exploreTop]
+        case .following: return language[.exploreFollowing]
+        case .releases: return language[.exploreReleases]
+        case .concerts: return language[.exploreConcerts]
+        }
+    }
 }
 
 public enum ChartPeriod: String, CaseIterable, Sendable {
@@ -29,10 +40,37 @@ public enum ChartPeriod: String, CaseIterable, Sendable {
         case .all: return "all_time"
         }
     }
+
+    public func label(_ language: AppLanguage) -> String {
+        switch self {
+        case .week: return language[.thisWeek]
+        case .month: return language[.exploreMonth]
+        case .year: return language[.exploreYear]
+        case .all: return language[.exploreAll]
+        }
+    }
 }
 
 public struct ExploreItem: Sendable {
-    public let title, subtitle: String
+    public let title: String
+    private let detail: String
+    private var listens: Int?
+    public var subtitle: String { caption(.en) }
+
+    // Only translate app-generated fields. A credit may literally read “In library”.
+    public func caption(_ language: AppLanguage) -> String {
+        if local?.kind == .genre { return language[.pinGenre] }
+        guard let listens else { return detail }
+        var parts = detail.isEmpty ? [] : [detail]
+        if listens > 0 {
+            parts.append(listens == 1 ? language[.singleListen] :
+                language[.listenCount].replacingOccurrences(of: "{count}", with: String(listens)))
+        }
+        if album?.owned == true || local?.kind == .artist { parts.append(album?.place?.label ?? language[.exploreOwnedBadge]) }
+        else if album?.sample.requested == true { parts.append(language[.pickRequested]) }
+        return parts.joined(separator: " · ")
+    }
+
     public let artist: CatalogArtist?
     public let album: ArtistEntry?
     public let local: Pin?
@@ -57,7 +95,7 @@ public struct ExploreItem: Sendable {
     init(title: String, subtitle: String, local: Pin?, trackPreview: CatalogItem? = nil, song: GuideSong? = nil) {
         self.song = song
         self.title = title
-        self.subtitle = subtitle
+        detail = subtitle
         self.local = local
         self.trackPreview = trackPreview
         artist = nil
@@ -82,9 +120,8 @@ public struct ExploreItem: Sendable {
         let concerts = section == .concerts
         let id = UUID(uuidString: row.text(section.chart ? "musicbrainz_id" : "artist_mbid"))?.uuidString.lowercased()
         let inLibrary = row["in_library"] as? Bool == true
-        let key = inLibrary ? row.local("local_id") : nil
-        let count = row["listen_count"] as? Int ?? 0
-        let plays = count > 0 ? String(count) + (count == 1 ? " play" : " plays") : ""
+        let key = row.local("local_album_id") ?? (inLibrary ? row.local("local_id") : nil)
+        if !concerts { listens = row["listen_count"] as? Int ?? 0 }
         if concerts || section == .trending || section == .following {
             let name = field(concerts ? "artist_name" : "name")
             guard !name.isEmpty else { return nil }
@@ -111,10 +148,10 @@ public struct ExploreItem: Sendable {
                     distance = (km.doubleValue < 1 ? "<1" : String(km.doubleValue)) + " km"
                     if city.caseInsensitiveCompare(matched) != .orderedSame { distance += " from " + matched }
                 }
-                subtitle = info(source, alert, name, field("local_date"), field("venue_name"),
+                detail = info(source, alert, name, field("local_date"), field("venue_name"),
                                 city.isEmpty && distance.isEmpty ? matched : city, field("region"), field("country_code"), distance)
             } else {
-                subtitle = info(plays, pin != nil ? "In library" : "")
+                detail = ""
             }
             return
         }
@@ -131,8 +168,8 @@ public struct ExploreItem: Sendable {
         let sample = CatalogItem(kind: .album, title: title, artist: credit, context: date,
                                  requested: row["requested"] as? Bool == true, group: group,
                                  requestable: row["in_library"] as? Bool == false && (section == .releases || row["requested"] as? Bool == false))
-        subtitle = info(credit, date, plays, owned ? "In library" : sample.requested ? "Requested" : "")
-        album = ArtistEntry(sample: sample, group: group, owned: owned, albumID: key, song: nil)
+        detail = info(credit, date)
+        album = ArtistEntry(sample: sample, group: group, owned: owned, albumID: key, song: nil, place: row.albumPlace)
         if let origin, let group, !credit.isEmpty {
             let artistID = UUID(uuidString: row.text("artist_id"))?.uuidString.lowercased()
             recommendation = Recommendation(origin: origin, group: group, artistID: artistID, title: title, artist: credit)
@@ -148,12 +185,54 @@ public struct ExplorePage: Sendable {
     public let notice: String
     public let seenSection: ExploreSection?
     let genreLibraryCount: Int?
+    private var stationHeadings: [Int: InterfaceLabel] = [:]
     public var hasJamBase: Bool { items.contains(where: \.fromJamBase) }
-    public func heading(at index: Int) -> String? {
-        guard let owned = genreLibraryCount, items.indices.contains(index) else { return nil }
-        if index == owned { return "Popular" }
-        return index == 0 ? "In your library" : nil
+    public func heading(at index: Int, language: AppLanguage = .en) -> String? {
+        guard items.indices.contains(index) else { return nil }
+        guard let owned = genreLibraryCount else { return stationHeadings[index].map { language[$0] } }
+        if index == owned { return language[.explorePopular] }
+        return index == 0 ? language[.exploreLibrary] : nil
     }
+    // Keep ranked charts and the playable queue in server order. Group only
+    // the station preview, retaining song occurrences even with equal titles.
+    init(preview guide: DiscoverGuide) {
+        guard guide.station != nil else {
+            self.init(items: guide.items, next: nil, notice: guide.notice)
+            return
+        }
+        var albums = [ExploreItem](), songs = [ExploreItem](), artists = [ExploreItem]()
+        var genres = [ExploreItem](), other = [ExploreItem]()
+        var seen = Set<String>()
+        for row in guide.items {
+            if let album = row.album {
+                let key = album.albumID.map { "album:" + $0 } ?? album.group.map { "group:" + $0 }
+                guard let key else { other.append(row); continue }
+                if seen.insert(key).inserted { albums.append(row) }
+            } else if row.local?.kind == .genre {
+                genres.append(row)
+            } else if let id = row.artist?.id {
+                if seen.insert("artist:" + id).inserted { artists.append(row) }
+            } else if let local = row.local, local.kind == .artist {
+                if seen.insert("local:" + local.key).inserted { artists.append(row) }
+            } else if row.song != nil || row.trackPreview != nil || row.local?.kind == .album {
+                songs.append(row)
+            } else { other.append(row) }
+        }
+        var ordered = [ExploreItem](), headings = [Int: InterfaceLabel]()
+        func section(_ label: InterfaceLabel, _ rows: [ExploreItem]) {
+            guard !rows.isEmpty else { return }
+            headings[ordered.count] = label
+            ordered.append(contentsOf: rows)
+        }
+        section(.navAlbums, albums)
+        section(.navTracks, songs)
+        section(.navArtists, artists)
+        section(.navGenres, genres)
+        section(.stationOther, other)
+        self.init(items: ordered, next: nil, notice: guide.notice)
+        stationHeadings = headings
+    }
+
     public init(items: [ExploreItem], next: Int?, notice: String, seenSection: ExploreSection? = nil,
                 genreLibraryCount: Int? = nil) {
         self.genreLibraryCount = genreLibraryCount
@@ -182,10 +261,27 @@ public extension DroppedNeedle.LibrarySession {
             notice = "Artists you follow · Last 90 days · Up to 100 releases"
         }
         var next: Int?
-        if section.chart && response["has_more"] as? Bool == true {
-            guard let limit = response["limit"] as? Int, limit > 0, limit <= Int.max - offset,
-                  response["offset"] as? Int == offset else { throw DNError.invalidResponse }
-            next = offset + limit
+        if section.chart {
+            // Older final pages may omit metadata. A supplied offset and
+            // period must identify the page the listener actually requested.
+            if let range = response["range_key"], range as? String != period.value { throw DNError.invalidResponse }
+            if let start = response["offset"] {
+                guard let number = start as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+                      start as? Int == offset else { throw DNError.invalidResponse }
+            }
+            if let more = response["has_more"] {
+                guard let flag = more as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID() else {
+                    throw DNError.invalidResponse
+                }
+                if flag.boolValue {
+                    guard response["offset"] != nil, let number = response["limit"] as? NSNumber,
+                          CFGetTypeID(number) != CFBooleanGetTypeID(),
+                          let limit = response["limit"] as? Int, limit > 0, limit <= Int.max - offset else {
+                        throw DNError.invalidResponse
+                    }
+                    next = offset + limit
+                }
+            }
         }
         let items = rows.compactMap { ExploreItem($0, section: section) }
         let eligible = section == .releases || (section == .concerts && response["configured"] as? Bool != false)

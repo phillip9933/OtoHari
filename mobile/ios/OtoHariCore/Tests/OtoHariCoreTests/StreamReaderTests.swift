@@ -8,6 +8,10 @@ import FoundationNetworking
 private final class RangeFixture: URLProtocol {
     private static let lock = NSLock()
     private static var rateLimitRemaining = 0
+    private static var stoppedFills = 0
+    static var stopCount: Int { lock.withLock { stoppedFills } }
+    private static var headerProbes = 0
+    static var probeCount: Int { lock.withLock { headerProbes } }
 
     static func setRateLimitOnce(_ count: Int) {
         lock.lock()
@@ -25,10 +29,17 @@ private final class RangeFixture: URLProtocol {
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    override func stopLoading() {}
+    override func stopLoading() {
+        if request.url?.lastPathComponent == "wave-header-stop", request.value(forHTTPHeaderField: "Range") == "bytes=2-" {
+            Self.lock.withLock { Self.stoppedFills += 1 }
+        }
+    }
 
     override func startLoading() {
         let url = request.url!
+        if url.lastPathComponent.hasPrefix("wave-header") {
+            Self.lock.withLock { Self.headerProbes += 1 }
+        }
         if url.lastPathComponent == "pending" { return } // Wait for cancellation.
         if url.lastPathComponent == "lost" {
             client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
@@ -60,7 +71,37 @@ private final class RangeFixture: URLProtocol {
             default: break
             }
         } else {
+            if url.lastPathComponent == "wave-header-weak" { headers["ETag"] = "W/\"song\"" }
+            if ["wave-header-stalled", "wave-header-stop"].contains(url.lastPathComponent), range == "bytes=2-" { return }
+            if url.lastPathComponent.hasPrefix("wave-header-dn") {
+                headers.removeValue(forKey: "ETag")
+                if range == "bytes=0-" && url.lastPathComponent == "wave-header-dn-capped" {
+                    headers["Content-Range"] = "bytes 0-4/10"
+                    headers["Content-Length"] = "5"
+                    let response = HTTPURLResponse(url: url, statusCode: 206, httpVersion: "HTTP/1.1", headerFields: headers)!
+                    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                    client?.urlProtocol(self, didLoad: Data("XXXXX".utf8))
+                    client?.urlProtocolDidFinishLoading(self)
+                    return
+                }
+            }
+            if url.lastPathComponent == "wave-header-song" {
+                let start = Int(range!.dropFirst(6).split(separator: "-").first!)!
+                let total = 786432
+                let end = range == "bytes=0-1" ? 2 : total
+                if start > 0 { XCTAssertEqual(tag, "\"song\"") }
+                headers["Content-Range"] = "bytes \(start)-\(end-1)/\(total)"
+                headers["Content-Length"] = String(end - start)
+                let response = HTTPURLResponse(url: url, statusCode: 206, httpVersion: "HTTP/1.1", headerFields: headers)!
+                client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: Data(repeating: 37, count: end - start))
+                client?.urlProtocolDidFinishLoading(self)
+                return
+            }
             switch range {
+            case "bytes=0-":
+                bytes = "0123456789"
+                headers["Content-Range"] = "bytes 0-9/10"
             case "bytes=0-1":
                 bytes = "01"
                 headers["Content-Range"] = "bytes 0-1/10"
@@ -76,7 +117,7 @@ private final class RangeFixture: URLProtocol {
                 if url.lastPathComponent == "swapped" { headers["ETag"] = "\"changed\"" }
                 if url.lastPathComponent == "resized" { headers["Content-Range"] = "bytes 5-9/15" }
             case "bytes=7-":
-                XCTAssertEqual(tag, "\"song\"")
+                if !url.lastPathComponent.hasPrefix("wave-header-dn") { XCTAssertEqual(tag, "\"song\"") }
                 bytes = "789"
                 headers["Content-Range"] = "bytes 7-9/10"
             default:
@@ -167,6 +208,319 @@ final class StreamReaderTests: XCTestCase {
         XCTAssertNil(sink.mime)
     }
 
+    @MainActor func testWaveformHeaderReusesValidatedBytesOnlyWithinTheSameStream() async {
+        let reader = StreamReader(capture: nil, configuration: configuration)
+        let before = RangeFixture.probeCount
+        let query = request("wave-header")
+        let head = StreamWindow(requested: 0, current: 0, length: 2, throughEnd: false)
+        let playback = RangeSink(head)
+        reader.start(playback, request: query)
+        await fulfillment(of: [playback.done], timeout: 3)
+        XCTAssertNil(playback.error)
+        let metadata = RangeSink(nil)
+        let waveform = RangeSink(head)
+        reader.start(metadata, request: query)
+        reader.start(waveform, request: query)
+        await fulfillment(of: [metadata.done, waveform.done], timeout: 3)
+        XCTAssertEqual(metadata.length, 10)
+        XCTAssertEqual(metadata.mime, "application/flac")
+        XCTAssertTrue(metadata.bytes.isEmpty)
+        XCTAssertEqual(waveform.bytes, Data("01".utf8))
+        XCTAssertEqual(RangeFixture.probeCount - before, 1)
+        let remaining = RangeSink(StreamWindow(requested: 2, current: 2, length: 0, throughEnd: true))
+        reader.start(remaining, request: query)
+        await fulfillment(of: [remaining.done], timeout: 3)
+        XCTAssertEqual(remaining.bytes, Data("23456789".utf8))
+        XCTAssertEqual(RangeFixture.probeCount - before, 3)
+        var changed = query
+        changed.setValue("different", forHTTPHeaderField: "X-Representation")
+        for request in [changed, request("wave-header-other")] {
+            let independent = RangeSink(head)
+            reader.start(independent, request: request)
+            await fulfillment(of: [independent.done], timeout: 3)
+            XCTAssertNil(independent.error)
+        }
+        XCTAssertEqual(RangeFixture.probeCount - before, 5)
+        reader.close()
+        let closed = RangeSink(head)
+        reader.start(closed, request: query)
+        await fulfillment(of: [closed.done], timeout: 3)
+        XCTAssertEqual((closed.error as? URLError)?.code, .cancelled)
+        XCTAssertTrue(closed.bytes.isEmpty)
+    }
+
+    @MainActor func testPlaybackRestartFromZeroExpandsWaveformHeaderWithoutAnotherRead() async {
+        let reader = StreamReader(capture: nil, configuration: configuration)
+        defer { reader.close() }
+        let before = RangeFixture.probeCount
+        let query = request("wave-header-overlap")
+        // The player probes two bytes, then starts an overlapping read at zero.
+        let head = RangeSink(StreamWindow(requested: 0, current: 0, length: 2, throughEnd: false))
+        reader.start(head, request: query)
+        await fulfillment(of: [head.done], timeout: 3)
+        XCTAssertEqual(head.bytes, Data("01".utf8))
+        let playback = RangeSink(StreamWindow(requested: 0, current: 0, length: 0, throughEnd: true))
+        reader.start(playback, request: query)
+        await fulfillment(of: [playback.done], timeout: 3)
+        XCTAssertEqual(playback.bytes, Data("0123456789".utf8))
+        let afterPlayback = RangeFixture.probeCount
+        XCTAssertEqual(afterPlayback - before, 2)
+        let scan = RangeSink(StreamWindow(requested: 7, current: 7, length: 0, throughEnd: true))
+        reader.start(scan, request: query)
+        await fulfillment(of: [scan.done], timeout: 3)
+        XCTAssertEqual(scan.bytes, Data("789".utf8))
+        XCTAssertEqual(RangeFixture.probeCount, afterPlayback)
+    }
+
+    @MainActor func testPlayingSongFillsOnlyOnRequestAndSharesDiskWithWaveformAndSeek() async {
+        let reader = StreamReader(capture: nil, configuration: configuration, stage: true)
+        let query = request("wave-header-song")
+        let before = RangeFixture.probeCount
+        let head = RangeSink(StreamWindow(requested: 0, current: 0, length: 2, throughEnd: false))
+        reader.start(head, request: query)
+        await fulfillment(of: [head.done], timeout: 3)
+        XCTAssertFalse(reader.stagedInFull)
+        XCTAssertTrue(reader.canFill)
+        XCTAssertEqual(RangeFixture.probeCount - before, 1)
+        reader.readAhead(true)
+        let waveform = RangeSink(StreamWindow(requested: 0, current: 0, length: 0, throughEnd: true))
+        reader.start(waveform, request: query)
+        await fulfillment(of: [waveform.done], timeout: 3)
+        XCTAssertNil(waveform.error)
+        XCTAssertEqual(waveform.bytes, Data(repeating: 37, count: 786432))
+        XCTAssertTrue(reader.stagedInFull)
+        XCTAssertFalse(reader.canFill)
+        reader.readAhead(false)
+        let seek = RangeSink(StreamWindow(requested: 540000, current: 540000, length: 183456, throughEnd: false))
+        reader.start(seek, request: query)
+        await fulfillment(of: [seek.done], timeout: 3)
+        XCTAssertNil(seek.error)
+        XCTAssertEqual(seek.bytes, Data(repeating: 37, count: 183456))
+        XCTAssertEqual(RangeFixture.probeCount - before, 2)
+        var other = query
+        other.setValue("other", forHTTPHeaderField: "X-Representation")
+        let different = RangeSink(seek.window)
+        reader.start(different, request: other)
+        await fulfillment(of: [different.done], timeout: 3)
+        XCTAssertEqual(RangeFixture.probeCount - before, 3)
+        reader.close()
+        let closed = RangeSink(seek.window)
+        reader.start(closed, request: query)
+        await fulfillment(of: [closed.done], timeout: 3)
+        XCTAssertEqual((closed.error as? URLError)?.code, .cancelled)
+        XCTAssertFalse(reader.stagedInFull)
+    }
+
+    @MainActor func testUnreadableStagedBlockResumesTheSeekOnceFromItsOriginalOffset() async throws {
+        let reader = StreamReader(capture: nil, configuration: configuration, stage: true)
+        defer { reader.close() }
+        let query = request("wave-header-song")
+        let head = RangeSink(StreamWindow(requested: 0, current: 0, length: 2, throughEnd: false))
+        reader.start(head, request: query)
+        await fulfillment(of: [head.done], timeout: 3)
+        reader.readAhead(true)
+        for _ in 0..<100 where !reader.stagedInFull { try await Task.sleep(nanoseconds: 5_000_000) }
+        let audio = try XCTUnwrap(reader.bufferedAudio)
+        let handle = try FileHandle(forWritingTo: audio.url)
+        try handle.truncate(atOffset: 0)
+        try handle.close()
+        let probes = RangeFixture.probeCount
+        // Beyond the header held in memory, the short disk read must fall back to HTTP.
+        let seek = RangeSink(StreamWindow(requested: 540000, current: 540000, length: 4096, throughEnd: false))
+        reader.start(seek, request: query)
+        await fulfillment(of: [seek.done], timeout: 3)
+        XCTAssertNil(seek.error)
+        XCTAssertEqual(seek.bytes, Data(repeating: 37, count: 4096))
+        XCTAssertEqual(RangeFixture.probeCount, probes + 1)
+        XCTAssertNil(reader.bufferedAudio)
+        XCTAssertFalse(reader.canFill)
+        XCTAssertNil(reader.failure.retryable)
+    }
+
+    @MainActor func testWaveformRetryCanHoldCompletedAudioAcrossReaderRetirement() async throws {
+        let reader = StreamReader(capture: nil, configuration: configuration, stage: true)
+        let query = request("wave-header-song")
+        let before = RangeFixture.probeCount
+        let first = RangeSink(StreamWindow(requested: 0, current: 0, length: 2, throughEnd: false))
+        reader.start(first, request: query)
+        await fulfillment(of: [first.done], timeout: 3)
+        XCTAssertNil(reader.bufferedAudio)
+        reader.readAhead(true)
+        for _ in 0..<100 where !reader.stagedInFull { try await Task.sleep(nanoseconds: 5000000) }
+        var held: CapturedAudio? = try XCTUnwrap(reader.bufferedAudio)
+        let url = try XCTUnwrap(held?.url)
+        reader.close()
+        reader.worker.sync {}
+        XCTAssertNil(reader.bufferedAudio)
+        XCTAssertEqual(try Data(contentsOf: url), Data(repeating: 37, count: 786432))
+        XCTAssertEqual(RangeFixture.probeCount - before, 2)
+        held = nil
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    @MainActor func testSpeculativeReadFailureLeavesPlaybackAndFailureStateAlone() async {
+        let reader = StreamReader(capture: nil, configuration: configuration, stage: true)
+        defer { reader.close() }
+        let query = request("swapped")
+        let head = RangeSink(StreamWindow(requested: 0, current: 0, length: 2, throughEnd: false))
+        reader.start(head, request: query)
+        await fulfillment(of: [head.done], timeout: 3)
+        reader.readAhead(true)
+        let early = RangeSink(StreamWindow(requested: 0, current: 0, length: 5, throughEnd: false))
+        reader.start(early, request: query)
+        await fulfillment(of: [early.done], timeout: 3)
+        XCTAssertEqual(early.bytes, Data("01234".utf8))
+        for _ in 0..<100 {
+            if !reader.canFill { break }
+            try? await Task.sleep(nanoseconds: 5000000)
+        }
+        XCTAssertFalse(reader.canFill)
+        XCTAssertFalse(reader.stagedInFull)
+        XCTAssertNil(reader.failure.retryable)
+    }
+
+    @MainActor func testDecoderDoesNotWaitForStalledReadAheadOnUnchangedNetwork() async {
+        let reader = StreamReader(capture: nil, configuration: configuration, stage: true)
+        defer { reader.close() }
+        let before = RangeFixture.probeCount
+        let query = request("wave-header-stalled")
+        let head = RangeSink(StreamWindow(requested: 0, current: 0, length: 2, throughEnd: false))
+        reader.start(head, request: query)
+        await fulfillment(of: [head.done], timeout: 3)
+        reader.readAhead(true)
+        for _ in 0..<100 {
+            if RangeFixture.probeCount - before == 2 { break }
+            try? await Task.sleep(nanoseconds: 5000000)
+        }
+        XCTAssertEqual(RangeFixture.probeCount - before, 2)
+        // No route change or UI tick. The player needs the next byte and
+        // the background connection stops responding after the probe.
+        let play = RangeSink(StreamWindow(requested: 0, current: 0, length: 9, throughEnd: false))
+        reader.start(play, request: query)
+        await fulfillment(of: [play.done], timeout: 3)
+        XCTAssertNil(play.error)
+        XCTAssertEqual(play.bytes, Data("012345678".utf8))
+        XCTAssertFalse(reader.canFill)
+        XCTAssertNil(reader.failure.retryable)
+        XCTAssertEqual(RangeFixture.probeCount - before, 4)
+    }
+
+    @MainActor func testCancelledDecoderDoesNotAbortReadAheadOrReopenItsRange() async {
+        let reader = StreamReader(capture: nil, configuration: configuration, stage: true)
+        defer { reader.close() }
+        let before = RangeFixture.probeCount
+        let query = request("wave-header-stalled")
+        let head = RangeSink(StreamWindow(requested: 0, current: 0, length: 2, throughEnd: false))
+        reader.start(head, request: query)
+        await fulfillment(of: [head.done], timeout: 3)
+        reader.readAhead(true)
+        let decoder = RangeSink(StreamWindow(requested: 2, current: 2, length: 7, throughEnd: false))
+        reader.start(decoder, request: query)
+        reader.cancel(decoder)
+        decoder.done.isInverted = true
+        await fulfillment(of: [decoder.done], timeout: 1.1)
+        XCTAssertTrue(reader.canFill)
+        XCTAssertEqual(RangeFixture.probeCount - before, 2)
+    }
+
+    @MainActor func testStopAfterFinalSeekCancelsFillWithNoWaitingDecoderAndAllowsResume() async throws {
+        let reader = StreamReader(capture: nil, configuration: configuration, stage: true)
+        defer { reader.close() }
+        let query = request("wave-header-stop")
+        let probes = RangeFixture.probeCount
+        let stops = RangeFixture.stopCount
+        let head = RangeSink(StreamWindow(requested: 0, current: 0, length: 2, throughEnd: false))
+        reader.start(head, request: query)
+        await fulfillment(of: [head.done], timeout: 3)
+        reader.readAhead(true)
+        for _ in 0..<100 where RangeFixture.probeCount < probes + 2 { try await Task.sleep(nanoseconds: 5_000_000) }
+        XCTAssertEqual(RangeFixture.probeCount, probes + 2)
+        let tail = RangeSink(StreamWindow(requested: 7, current: 7, length: 0, throughEnd: true))
+        reader.start(tail, request: query)
+        await fulfillment(of: [tail.done], timeout: 3)
+        XCTAssertEqual(tail.bytes, Data("789".utf8))
+        // No pending decoder request or watchdog remains to stop this transfer.
+        reader.readAhead(false)
+        reader.readAhead(false)
+        for _ in 0..<100 where RangeFixture.stopCount == stops { try await Task.sleep(nanoseconds: 5_000_000) }
+        XCTAssertEqual(RangeFixture.stopCount, stops + 1)
+        XCTAssertEqual(RangeFixture.probeCount, probes + 3)
+        XCTAssertFalse(reader.stagedInFull)
+        XCTAssertNil(reader.failure.retryable)
+        reader.readAhead(true)
+        for _ in 0..<100 where RangeFixture.probeCount < probes + 4 { try await Task.sleep(nanoseconds: 5_000_000) }
+        XCTAssertEqual(RangeFixture.probeCount, probes + 4)
+    }
+
+    @MainActor func testStoppingReadAheadUnblocksSeekAndKeepsTheNextRangeIndependent() async {
+        let reader = StreamReader(capture: nil, configuration: configuration, stage: true)
+        defer { reader.close() }
+        let before = RangeFixture.probeCount
+        let query = request("wave-header-stalled")
+        let head = RangeSink(StreamWindow(requested: 0, current: 0, length: 2, throughEnd: false))
+        reader.start(head, request: query)
+        await fulfillment(of: [head.done], timeout: 3)
+        reader.readAhead(true)
+        for _ in 0..<100 {
+            if RangeFixture.probeCount - before == 2 { break }
+            try? await Task.sleep(nanoseconds: 5000000)
+        }
+        XCTAssertEqual(RangeFixture.probeCount - before, 2)
+        // A follower has the head and needs the rest. Switch away from
+        // unmetered Wi-Fi and ensure only its explicit range continues.
+        let follower = RangeSink(StreamWindow(requested: 0, current: 0, length: 9, throughEnd: false))
+        reader.start(follower, request: query)
+        reader.readAhead(false)
+        await fulfillment(of: [follower.done], timeout: 3)
+        XCTAssertNil(follower.error)
+        XCTAssertEqual(follower.bytes, Data("012345678".utf8))
+        XCTAssertEqual(RangeFixture.probeCount - before, 4)
+        XCTAssertNil(reader.failure.retryable)
+    }
+
+    @MainActor func testUntaggedDNUsesOneWholeResponseAndNeverCombinesAProxyFragment() async {
+        for capped in [false, true] {
+            let reader = StreamReader(capture: nil, configuration: configuration, stage: true)
+            defer { reader.close() }
+            let before = RangeFixture.probeCount
+            let query = request(capped ? "wave-header-dn-capped" : "wave-header-dn")
+            let probe = RangeSink(StreamWindow(requested: 0, current: 0, length: 2, throughEnd: false))
+            reader.start(probe, request: query)
+            await fulfillment(of: [probe.done], timeout: 3)
+            XCTAssertEqual(probe.bytes, Data("01".utf8))
+            XCTAssertFalse(reader.stagedInFull)
+            // Reserve priority before the first observeListen tick can start queue downloads.
+            XCTAssertTrue(reader.canFill)
+            reader.readAhead(true)
+            for _ in 0..<100 {
+                if RangeFixture.probeCount - before >= 2 && !reader.canFill { break }
+                try? await Task.sleep(nanoseconds: 5000000)
+            }
+            XCTAssertEqual(reader.stagedInFull, !capped)
+            XCTAssertFalse(reader.canFill, "A capped response must release the queue as well")
+            XCTAssertEqual(RangeFixture.probeCount - before, 2)
+            let seek = RangeSink(StreamWindow(requested: 7, current: 7, length: 0, throughEnd: true))
+            reader.start(seek, request: query)
+            await fulfillment(of: [seek.done], timeout: 3)
+            XCTAssertEqual(seek.bytes, Data("789".utf8))
+            XCTAssertEqual(RangeFixture.probeCount - before, capped ? 3 : 2)
+            XCTAssertEqual(reader.stagedInFull, !capped)
+        }
+    }
+
+    @MainActor func testWeaklyTaggedHeaderIsNotReplayedToWaveform() async {
+        let reader = StreamReader(capture: nil, configuration: configuration)
+        defer { reader.close() }
+        let before = RangeFixture.probeCount
+        for _ in 0..<2 {
+            let head = RangeSink(StreamWindow(requested: 0, current: 0, length: 2, throughEnd: false))
+            reader.start(head, request: request("wave-header-weak"))
+            await fulfillment(of: [head.done], timeout: 3)
+            XCTAssertEqual(head.bytes, Data("01".utf8))
+        }
+        XCTAssertEqual(RangeFixture.probeCount - before, 2)
+    }
+
     @MainActor func testMetadataAndLaterSeekShareIdentity() async throws {
         let reader = StreamReader(capture: nil, configuration: configuration)
         defer { reader.close() }
@@ -177,6 +531,7 @@ final class StreamReaderTests: XCTestCase {
         XCTAssertTrue(info.bytes.isEmpty)
         XCTAssertEqual(info.mime, "application/flac")
         XCTAssertEqual(info.length, 10)
+        XCTAssertEqual(reader.validatedSize, 10)
         let tail = RangeSink(StreamWindow(requested: 7, current: 0, length: 0, throughEnd: true))
         reader.start(tail, request: request("song"))
         await fulfillment(of: [tail.done], timeout: 3)
@@ -254,6 +609,34 @@ final class StreamReaderTests: XCTestCase {
         XCTAssertTrue(sink.bytes.isEmpty)
     }
 
+    func testCompletedConversionSupportsIndependentScansAfterDeckClose() async throws {
+        let song = ConvertedTrack(original: request("original").url!, converted: request("converted"), capture: nil,
+                                  configuration: configuration, staged: { _ in },
+                                  direct: { _, _ in XCTFail("Unexpected fallback") })
+        defer { song.close() }
+        XCTAssertNil(song.bufferedAudio)
+        let info = RangeSink(nil)
+        song.request(info)
+        await fulfillment(of: [info.done], timeout: 3)
+        let path: URL
+        do {
+            let audio = try XCTUnwrap(song.bufferedAudio)
+            path = audio.url
+            XCTAssertEqual(path.pathExtension, "mp3")
+            XCTAssertEqual(audio.bytes, 10)
+            XCTAssertTrue(audio === song.bufferedAudio)
+            song.close()
+            // The request is serialized after close on the conversion worker.
+            let closed = RangeSink(nil)
+            song.request(closed)
+            await fulfillment(of: [closed.done], timeout: 3)
+            XCTAssertEqual((closed.error as? URLError)?.code, .cancelled)
+            XCTAssertNil(song.bufferedAudio)
+            XCTAssertEqual(try Data(contentsOf: audio.url), Data("0123456789".utf8))
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path.path))
+    }
+
     func testChunkedConversionSupportsConcurrentReadsAndBackwardSeek() async {
         let staged = expectation(description: "converted track")
         let song = ConvertedTrack(original: request("original").url!, converted: request("converted"), capture: nil,
@@ -299,6 +682,7 @@ final class StreamReaderTests: XCTestCase {
             await fulfillment(of: [sink.done], timeout: 3)
             XCTAssertNotNil(sink.error, scenario)
             XCTAssertTrue(sink.bytes.isEmpty)
+            XCTAssertNil(song.bufferedAudio)
             XCTAssertEqual(song.failure.retryable, scenario != "html", scenario)
         }
     }
@@ -318,6 +702,7 @@ final class StreamReaderTests: XCTestCase {
             song.request(sink)
             await fulfillment(of: [sink.done], timeout: 3)
             XCTAssertNil(sink.error)
+            XCTAssertNil(song.bufferedAudio)
         }
     }
 }

@@ -129,6 +129,8 @@ public struct DownloadIndex: Codable, Equatable, Sendable {
     public var excluded = Set<String>()
     public var members = [String: [String]]()
     var groups: [String: [DownloadGroup]]?
+    // A device list can be edited in place. Only replay membership for the synced rules.
+    var deviceRules: [String: SmartRules]?
     public var refreshed: TimeInterval = 0
     public init() {}
     public var valid: Bool {
@@ -159,6 +161,7 @@ public struct DownloadIndex: Codable, Equatable, Sendable {
         latest.policy = next
         latest.refreshed = 0
         let keys = Set(next.sources.map(\.id))
+        latest.deviceRules = deviceRules?.filter { keys.contains($0.key) }
         latest.groups = groups?.filter { keys.contains($0.key) }
         latest.members = members.filter { keys.contains($0.key) }
         return latest
@@ -200,8 +203,14 @@ public extension DroppedNeedle.LibrarySession {
                 songs = result.songs
                 groups[source.id] = result.groups.isEmpty ? nil : result.groups
             case .device:
-                guard let list = lists.first(where: { $0.id.uuidString == source.key }), list.valid else { throw DNError.invalidResponse }
+                guard let list = lists.first(where: { $0.id.uuidString == source.key }), list.valid else {
+                    // A missing definition cannot authorize pruning or block unrelated sources.
+                    incomplete = true
+                    continue
+                }
                 songs = try await resolveSmart(rules: list.rules, automatic: true)
+                if latest.deviceRules == nil { latest.deviceRules = [:] }
+                latest.deviceRules?[source.id] = list.rules
             default: songs = try await collectionTracks(source)
             }
             count += songs.count

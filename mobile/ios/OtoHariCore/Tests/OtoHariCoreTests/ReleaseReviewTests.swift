@@ -29,6 +29,26 @@ final class ReleaseReviewClientTests: ClientFixture {
         return try XCTUnwrap(page.items.first?.request)
     }
 
+    func testServerOutagesRespectViewerAndOlderServers() async throws {
+        let paused = """
+        {"items":[],"page_size":30,"sources_paused":true,"client_issues":[
+            {"client":"deemix","kind":"not_signed_in"},{"client":"private","kind":"not_set_up"}]}
+        """
+        let api = try fixture(providers, challenge, token, me, paused, admin, "{}", paused, admin, "{}", #"{"items":[],"page_size":30}"#)
+        let session = try await api.link(name: "TV") { _ in }
+        let listener = try await session.serverDownloads()
+        let manager = try await session.serverDownloads()
+        let legacy = try await session.serverDownloads()
+        XCTAssertEqual(listener.sourceNotice, "DN downloads are paused until a source is available.")
+        XCTAssertEqual(manager.sourceNotice, "DN downloads are paused until a source is available.\ndeemix needs sign-in.")
+        XCTAssertNil(legacy.sourceNotice)
+        XCTAssertNil(session.downloadSourcesPage(listener))
+        XCTAssertNil(session.downloadSourcesPage(legacy))
+        XCTAssertEqual(session.downloadSourcesPage(manager)?.path, "/dn/settings")
+        XCTAssertEqual(session.downloadSourcesPage(manager)?.query, "tab=sources")
+        XCTAssertEqual(session.scrobbleServersPage?.fragment, "my-scrobble-servers")
+    }
+
     func testFilteredHistoryRetryRechecksPageAndSortAndUsesTrackReleaseCover() async throws {
         let items = """
         {"page":2,"total":40,"total_pages":2,"items":[{"user_id":"listener","request_kind":"track",

@@ -96,10 +96,12 @@ public extension DroppedNeedle.LibrarySession {
         case 403: return "This account can’t request songs."
         case 404, 405, 501: return "This server doesn’t support song requests."
         case 202:
-            struct Receipt: Decodable { let status: String }
-            switch try reply.decode(Receipt.self).status {
+            struct Receipt: Decodable { let status: String; let place: String? }
+            let receipt = try reply.decode(Receipt.self)
+            switch receipt.status {
+            case "imported": return AlbumPlace(rawValue: receipt.place ?? "")?.receipt("Requested") ?? "Requested"
             case "awaiting_approval": return "Awaiting approval"
-            case "queued", "pending", "downloading", "imported": return "Requested"
+            case "queued", "pending", "downloading": return "Requested"
             default: throw DNError.invalidResponse
             }
         default: throw DNError.invalidResponse

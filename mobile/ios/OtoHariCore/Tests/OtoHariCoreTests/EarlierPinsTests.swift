@@ -3,7 +3,7 @@ import XCTest
 @testable import OtoHariHome
 
 final class EarlierPinsTests: XCTestCase {
-    func testCatalogPinsNeedOneExactLocalMatchAndKeepExplicitEditions() throws {
+    func testCatalogPinsPreferOneExactLocalMatchAndKeepExplicitEditions() throws {
         let raw = #"""
 {"mixes":[],"pins":[
 {"kind":"album","id":"ab000000-0000-0000-0000-000000000001","mbid":"AB000000-0000-0000-0000-000000000001","title":"Record"},
@@ -18,7 +18,13 @@ final class EarlierPinsTests: XCTestCase {
                                        "albumArtistId":"other", "releaseGroupMbid":id, "artistMbid":id])
         }
         let track = try song("album")
-        XCTAssertEqual(try EarlierPins(raw: raw, draft: HomeLayout()).skipped, 4)
+        let remote = try EarlierPins(raw: raw, draft: HomeLayout())
+        XCTAssertEqual(remote.skipped, 2)
+        XCTAssertEqual(remote.pins.map(\.kind), [.catalogAlbum, .catalogArtist, .album])
+        XCTAssertEqual(remote.pins.map(\.key), [id, id, "specific"])
+        XCTAssertEqual(remote.pins[0].catalogTile, "group:" + id)
+        XCTAssertEqual(remote.pins[1].catalogTile, "artist:" + id)
+        XCTAssertTrue(try EarlierPins(raw: raw, draft: remote.adding(to: HomeLayout())).pins.isEmpty)
         let one = try EarlierPins(raw: raw, draft: HomeLayout(), downloads: [track, track])
         XCTAssertEqual(one.pins.map(\.key), ["album", "artist", "specific"])
         XCTAssertEqual(one.skipped, 2)
@@ -28,7 +34,79 @@ final class EarlierPinsTests: XCTestCase {
         XCTAssertEqual(again.existing, 3)
         XCTAssertTrue(again.pins.isEmpty)
         let conflict = try EarlierPins(raw: raw, draft: draft, downloads: [song("other"), track])
-        XCTAssertEqual(conflict.pins.map(\.key), ["artist", "specific"])
+        XCTAssertEqual(conflict.pins.map(\.key), [id, "artist", "specific"])
+        XCTAssertEqual(conflict.pins.first?.kind, .catalogAlbum)
+    }
+
+    func testCatalogPinsOnlyPreserveDisplayDataAndCanonicalIdentity() throws {
+        let id = "ab000000-0000-0000-0000-000000000001"
+        let item = CatalogItem(kind: .album, title: "Record", artist: "Band", context: "Temporary",
+                               requested: true, group: id.uppercased(), requestable: true, heldID: 9)
+        let album = try XCTUnwrap(item.homePin)
+        let artist = try XCTUnwrap(CatalogArtist(id: id, name: "Band", detail: "Duo", local: nil)?.homePin)
+        let saved = try JSONEncoder().encode([album, artist])
+        let pins = try JSONDecoder().decode([Pin].self, from: saved)
+        XCTAssertEqual(pins, [album, artist])
+        XCTAssertNotEqual(album.id, artist.id)
+        XCTAssertEqual(album.artworkGroup, id)
+        XCTAssertEqual(artist.catalogArtist?.detail, "Duo")
+        XCTAssertNil(artist.catalogArtist?.local)
+        let restored = try XCTUnwrap(pins.first?.catalogAlbum)
+        XCTAssertEqual(restored.group, id)
+        XCTAssertEqual(restored.artist, "Band")
+        XCTAssertFalse(restored.requestable)
+        XCTAssertFalse(restored.requested)
+        XCTAssertNil(restored.heldID)
+        let local = Pin(.artist, "dn", "Band", radioID: id)
+        XCTAssertEqual(CatalogArtist(id: id, name: "Band", detail: "", local: local)?.homePin, local)
+        XCTAssertNil(CatalogItem(kind: .track, title: "Song", artist: "", context: "", requested: false, group: id).homePin)
+        let invalid = [Pin(.catalogAlbum, "../bad", "Record"), Pin(.catalogArtist, id, "Bad\nName"),
+                       Pin(.catalogAlbum, id, "Record", radioID: id)]
+        var layout = HomeLayout(pins: invalid + pins + pins)
+        invalid.forEach { layout.toggle($0) }
+        XCTAssertEqual(layout.pins, pins)
+    }
+
+    func testOnlyFilesWithMatchingCatalogIDsAppearOnOfflineHome() throws {
+        let id = "ab000000-0000-0000-0000-000000000001"
+        let other = "ab000000-0000-0000-0000-000000000002"
+        let layout = HomeLayout(pins: [Pin(.catalogAlbum, id, "Record"), Pin(.catalogArtist, id, "Band")])
+        func song(_ key: String, _ album: String, _ artist: String) throws -> Track {
+            try Track.earlierDownload(["id":key, "title":"Song", "albumId":id, "artistId":id,
+                                       "releaseGroupMbid":album, "artistMbid":artist])
+        }
+        let files = try [song("edition", id.uppercased(), other), song("credit", other, id), song("unrelated", other, other)]
+        let disk = DownloadedLibrary(files, index: nil, feedback: FeedbackLedger())
+        let row = try XCTUnwrap(disk.home(layout).first { $0.id == ShelfDisplay.pins })
+        XCTAssertEqual(row.playbackPin(at: 0)?.tracks.map(\.id), ["edition"])
+        XCTAssertEqual(row.playbackPin(at: 1)?.tracks.map(\.id), ["credit"])
+    }
+
+    func testCatalogPinsResolveFromLaterAcceptedTrackInSameReview() throws {
+        let raw = #"""
+{"mixes":[],"pins":[
+{"kind":"album","id":"ab000000-0000-0000-0000-000000000001","mbid":"ab000000-0000-0000-0000-000000000001","title":"Record"},
+{"kind":"artist","id":"ab000000-0000-0000-0000-000000000002","mbid":"ab000000-0000-0000-0000-000000000002","title":"Band"},
+{"kind":"track","id":"broken","title":"Invalid","localId":"wrong","mbid":"ab000000-0000-0000-0000-000000000001","track":{"id":"different"}},
+{"kind":"track","id":"file","title":"Song","localId":"album","mbid":"ab000000-0000-0000-0000-000000000001","track":{"id":"file","artistId":"artist","artistMbid":"ab000000-0000-0000-0000-000000000002"}},
+{"kind":"track","id":"file","title":"Duplicate","localId":"wrong","mbid":"ab000000-0000-0000-0000-000000000001"}]}
+"""#
+        let empty = HomeLayout()
+        let review = try EarlierPins(raw: raw, draft: empty)
+        XCTAssertEqual(review.pins.map(\.key), ["album", "artist", "file"])
+        XCTAssertEqual(review.skipped, 1)
+        XCTAssertEqual(review.existing, 1)
+        XCTAssertTrue(try EarlierPins(raw: raw, draft: review.adding(to: empty)).pins.isEmpty)
+        func song(_ id: String, _ album: String) throws -> Track {
+            try Track.earlierDownload(["id":id, "title":"Song", "albumId":album, "artistId":"artist",
+                                       "releaseGroupMbid":"ab000000-0000-0000-0000-000000000001",
+                                       "artistMbid":"ab000000-0000-0000-0000-000000000002"])
+        }
+        let conflict = try EarlierPins(raw: raw, draft: empty, downloads: [song("another", "other")])
+        XCTAssertEqual(conflict.pins.map(\.key), ["ab000000-0000-0000-0000-000000000001", "artist", "file"])
+        XCTAssertEqual(conflict.pins.first?.kind, .catalogAlbum)
+        let edited = HomeLayout(pins: [try song("file", "newer").pin])
+        XCTAssertEqual(try EarlierPins(raw: raw, draft: edited).pins.map(\.key), ["newer", "artist"])
     }
 
     private let source = #"""
@@ -219,6 +297,19 @@ final class EarlierPinsTests: XCTestCase {
         XCTAssertEqual(try other.load().pins.map(\.title), ["Old name", "Server list"])
     }
 
+    func testManualRecoveryOnlyTakesSelectedPlaylistAndItsDefinition() throws {
+        let empty = HomeLayout()
+        let raw = earlier.replacingOccurrences(of: #""pins":["#, with: #""pins":[{"kind":"playlist","id":"other","title":"Removed"},"#)
+        let review = try EarlierPins(raw: raw, draft: empty)
+        XCTAssertEqual(review.playlistPins.map(\.title), ["Removed", "Party"])
+        let local = review.addingPlaylists(to: empty, only: try XCTUnwrap(review.playlistPins.last))
+        XCTAssertEqual(local.smart.map(\.title), ["Party"])
+        XCTAssertEqual(local.pins, [try XCTUnwrap(local.smart.first).pin])
+        let server = review.addingPlaylists(to: empty, only: try XCTUnwrap(review.playlistPins.first))
+        XCTAssertTrue(server.smart.isEmpty)
+        XCTAssertEqual(server.pins.map(\.title), ["Removed"])
+    }
+
     func testPhoneMigrationKeepsExactRulesAndSkipsUnpinnedAndUnsupportedDefinitions() throws {
         let empty = HomeLayout()
         let migrated = try EarlierPins(raw: earlier, draft: empty).addingPlaylists(to: empty)
@@ -232,5 +323,30 @@ final class EarlierPinsTests: XCTestCase {
         XCTAssertEqual(merged.pins, [newer.pin])
         let invalid = earlier.replacingOccurrences(of: "atLeast", with: "future")
         XCTAssertEqual(try EarlierPins(raw: invalid, draft: empty).addingPlaylists(to: empty), empty)
+    }
+}
+
+final class CatalogPinClientTests: ClientFixture {
+    func testCatalogPinsAreInteractiveOnlyAndNeverOpenLibraryTracks() async throws {
+        let session = try await fixture(providers, challenge, token, "{}", "{}").link(name: "TV") { _ in }
+        let count = calls.count
+        let id = "ab000000-0000-0000-0000-000000000001"
+        let home = HomeLayout(pins: [Pin(.catalogAlbum, id, "Record"), Pin(.catalogArtist, id, "Band")])
+        let car = try await QuickMusic.pins.load(session, layout: home)
+        XCTAssertTrue(car.isEmpty)
+        let rows = try await QuickMusic.pins.load(session, layout: home, includeSamples: true)
+        XCTAssertEqual(rows.compactMap(\.homePin), home.pins)
+        XCTAssertEqual(rows.first?.sample?.group, id)
+        XCTAssertNotNil(rows.last?.folder)
+        for pin in home.pins {
+            XCTAssertNil(pin.libraryRadio)
+            XCTAssertNil(pin.directTrack)
+            XCTAssertNil(BrowseSource(.collection, detail: pin).continuation("page"))
+            do { _ = try await session.open(pin); XCTFail("Catalog IDs cannot open library items") }
+            catch DNError.invalidResponse {}
+            do { _ = try await session.tracks(favorites: false, source: pin); XCTFail("Catalog IDs cannot list tracks") }
+            catch DNError.invalidResponse {}
+        }
+        XCTAssertEqual(calls.count, count)
     }
 }

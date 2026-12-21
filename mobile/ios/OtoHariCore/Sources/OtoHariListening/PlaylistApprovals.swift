@@ -26,7 +26,7 @@ struct PlaylistApprovals: View {
             #if os(iOS)
             HStack(spacing: 10) {
                 PhoneAlbumButton(label: "Back", icon: "arrow_left", raised: false, action: back)
-                Text(selected?.title ?? "Playlist approvals")
+                Text(selected?.title ?? "Playlist and library approvals")
                     .font(.title3.weight(.semibold)).foregroundStyle(colors.text).lineLimit(2)
                 Spacer()
                 if selected == nil {
@@ -36,7 +36,7 @@ struct PlaylistApprovals: View {
             #else
             HStack {
                 Button("Back", action: back)
-                Text(selected?.title ?? "Playlist approvals").font(.headline).foregroundStyle(.tint).lineLimit(2)
+                Text(selected?.title ?? "Playlist and library approvals").font(.headline).foregroundStyle(.tint).lineLimit(2)
                 Spacer()
                 if selected == nil { Button("Refresh") { cards = nil; refresh += 1 } }
             }
@@ -51,10 +51,10 @@ struct PlaylistApprovals: View {
                 Text(notice).font(.caption)
                 #endif
             }
-            if failed { Text("Couldn’t load playlist approvals. Check your account or server version.").foregroundStyle(.secondary) }
+            if failed { Text("Couldn’t load approvals. Check your account or server version.").foregroundStyle(.secondary) }
             else if let selected { selection(selected) }
             else if let cards {
-                if cards.isEmpty { Text("No playlists awaiting approval.").foregroundStyle(.secondary) }
+                if cards.isEmpty { Text("No playlists or library additions awaiting approval.").foregroundStyle(.secondary) }
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: television ? 26 : 10) {
                         ForEach(cards) { card in

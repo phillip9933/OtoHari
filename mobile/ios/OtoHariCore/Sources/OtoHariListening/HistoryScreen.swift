@@ -2,13 +2,53 @@
 import SwiftUI
 import OtoHariCore
 
+struct HistoryBanner: View {
+    @Environment(\.appLanguage) private var language
+    let prompt: HistoryPrompt
+    let open: () -> Void
+    let dismiss: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            switch prompt {
+            case .offer:
+                Text(language[.historyBring]).font(.headline)
+                Text(language[.historyStartNote]).foregroundStyle(.secondary)
+                #if os(tvOS)
+                HStack {
+                    Button(language[.historyImport], action: open)
+                    Button(language[.pickNotNow], action: dismiss)
+                }
+                #else
+                ViewThatFits(in: .horizontal) {
+                    HStack { offerActions }.fixedSize(horizontal: true, vertical: false)
+                    VStack(alignment: .leading) { offerActions }
+                }
+                #endif
+            case .progress(let stage):
+                Text(language[stage.title]).font(.headline)
+                Button(language[.historyDetails], action: open)
+            }
+        }
+    }
+
+    #if os(iOS)
+    @ViewBuilder private var offerActions: some View {
+        Button(language[.historyImport], action: open).listeningSecondary()
+        Button(language[.pickNotNow], action: dismiss).frame(minHeight: 44)
+    }
+    #endif
+}
+
 struct HistoryScreen: View {
     let session: DroppedNeedle.LibrarySession
     let expired: () -> Void
+    let started: (ImportStage) -> Void
     let close: (Bool) -> Void
     private enum Action { case refresh, start, forget }
     @Environment(\.scenePhase) private var phase
     @Environment(\.listeningColors) private var colors
+    @Environment(\.appLanguage) private var language
     @State private var status: HistoryStatus?
     @State private var confirm: Action?
     @State private var busy: Action?
@@ -26,16 +66,16 @@ struct HistoryScreen: View {
         VStack(alignment: .leading, spacing: television ? 26 : 14) {
             #if os(iOS)
             HStack(spacing: 10) {
-                PhoneAlbumButton(label: "Back", icon: "arrow_left", raised: false, action: back)
+                PhoneAlbumButton(label: language[.back], icon: "arrow_left", raised: false, action: back)
                     .disabled(busy == .start || busy == .forget)
-                Text("Discover history").font(.title3.weight(.semibold)).foregroundStyle(colors.text).lineLimit(1)
+                Text(language[.discoverHistory]).font(.title3.weight(.semibold)).foregroundStyle(colors.text).lineLimit(1)
                 Spacer()
                 if busy != nil { ProgressView() }
             }
             #else
             HStack {
-                Button("Back", action: back).disabled(busy == .start || busy == .forget)
-                Text("Discover history").font(.title2.bold()).foregroundStyle(.tint)
+                Button(language[.back], action: back).disabled(busy == .start || busy == .forget)
+                Text(language[.discoverHistory]).font(.title2.bold()).foregroundStyle(.tint)
                 Spacer()
                 if busy != nil { ProgressView() }
             }
@@ -44,11 +84,11 @@ struct HistoryScreen: View {
                 HStack(spacing: 60) {
                     if let image = linkQR(url.absoluteString) {
                         Image(uiImage: image).interpolation(.none).resizable().scaledToFit()
-                            .frame(maxWidth: 540, maxHeight: 540).accessibilityLabel("DN profile")
+                            .frame(maxWidth: 540, maxHeight: 540).accessibilityLabel(language[.historyProfile])
                     }
                     VStack(alignment: .leading, spacing: 26) {
-                        Text("Upload listening history").font(.headline)
-                        Text("Scan or open this page on your phone. Sign in to your DN profile to upload the ListenBrainz ZIP.")
+                        Text(language[.historyUpload]).font(.headline)
+                        Text(language[.historyUploadHelp])
                         Text(url.absoluteString).font(.caption).lineLimit(4)
                     }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -75,7 +115,7 @@ struct HistoryScreen: View {
     private var historyControls: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: television ? 28 : 14) {
-                Text("Your DroppedNeedle account · all devices")
+                Text(language[.historyScope])
                     .font(television ? .body : .subheadline)
                     .foregroundStyle(.secondary)
                 if !message.isEmpty {
@@ -91,9 +131,9 @@ struct HistoryScreen: View {
                 if consent {
                     #if os(iOS)
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("This server may start a ListenBrainz import when you check history. ListenBrainz may email you about the export.")
+                        Text(language[.historyWarn])
                             .font(.subheadline).foregroundStyle(colors.muted)
-                        Button("Continue and check history") { legacy = true; run(.refresh) }
+                        Button(language[.historyCheck]) { legacy = true; run(.refresh) }
                             .listeningPrimary()
                     }
                     .padding(14)
@@ -101,17 +141,17 @@ struct HistoryScreen: View {
                     .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 14))
                     .overlay(RoundedRectangle(cornerRadius: 14).stroke(colors.line))
                     #else
-                    Text("This server may start a ListenBrainz import when you check history. ListenBrainz may email you about the export.")
-                    Button("Continue and check history") { legacy = true; run(.refresh) }
+                    Text(language[.historyWarn])
+                    Button(language[.historyCheck]) { legacy = true; run(.refresh) }
                     #endif
                 } else {
                     if let status { details(status) }
                     #if os(iOS)
-                    Button("Refresh status") { run(.refresh) }.listeningSecondary()
+                    Button(language[.historyRefresh]) { run(.refresh) }.listeningSecondary()
                     if status != nil {
                         upload
                         Button(role: .destructive) { confirm = .forget } label: {
-                            Label("Forget Discover history", systemImage: "trash")
+                            Label(language[.historyRemove], systemImage: "trash")
                                 .font(.subheadline.weight(.semibold))
                                 .frame(maxWidth: .infinity, minHeight: 46)
                                 .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 14))
@@ -119,26 +159,26 @@ struct HistoryScreen: View {
                         }
                     }
                     #else
-                    Button("Refresh status") { run(.refresh) }
+                    Button(language[.historyRefresh]) { run(.refresh) }
                     if status != nil {
                         upload
-                        Button("Forget Discover history", role: .destructive) { confirm = .forget }
+                        Button(language[.historyRemove], role: .destructive) { confirm = .forget }
                     }
                     #endif
                 }
             }.disabled(busy != nil)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(television ? 28 : 4)
         }
-        .modalDialog(confirm == .forget ? "Forget Discover history on all devices?" : "Import from ListenBrainz?",
+        .modalDialog(confirm == .forget ? language[.historyRemoveQuestion] : language[.historyStartQuestion],
                             isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }), presenting: confirm) { action in
             if action == .forget {
-                Button("Forget history", role: .destructive) { run(.forget) }
-            } else { Button("Start import") { run(.start) } }
-            Button("Cancel", role: .cancel) {}
+                Button(language[.historyForget], role: .destructive) { run(.forget) }
+            } else { Button(language[.historyStart]) { run(.start) } }
+            Button(language[.cancel], role: .cancel) {}
         } message: { action in
             Text(action == .forget ?
-                "DN will remove past recommendations, play endings and imported listens. Your music, play counts and explicit feedback stay. Imports pause until you start one again." :
-                "DN will request a copy of your listening history. ListenBrainz will email you when the export is ready.")
+                language[.historyRemoveNote] :
+                language[.historyStartNote])
         }
     }
 
@@ -146,20 +186,20 @@ struct HistoryScreen: View {
         let history = current.history
         #if os(iOS)
         VStack(alignment: .leading, spacing: 10) {
-            Text(history.state?.label ?? "No import yet").font(.headline).foregroundStyle(colors.text)
+            Text(language[history.state?.title ?? .historyNoImport]).font(.headline).foregroundStyle(colors.text)
             VStack(alignment: .leading, spacing: 4) {
-                Text("Plays in DroppedNeedle · \(history.plays)").font(.subheadline).foregroundStyle(colors.text)
-                Text("Imported listens · \(history.importedListens)").font(.subheadline).foregroundStyle(colors.text)
+                Text(language[.historyPlays] + " · \(history.plays)").font(.subheadline).foregroundStyle(colors.text)
+                Text(language[.historyListens] + " · \(history.importedListens)").font(.subheadline).foregroundStyle(colors.text)
                 if let account = history.account {
                     Text("ListenBrainz · " + account).font(.subheadline).foregroundStyle(colors.text)
                 }
                 if let time = history.lastSyncedAt, (1...253402300799).contains(time) {
-                    Text("Last checked · " + Date(timeIntervalSince1970: Double(time)).formatted())
+                    Text(language[.historyChecked] + " · " + Date(timeIntervalSince1970: Double(time)).formatted())
                         .font(.caption).foregroundStyle(colors.muted)
                 }
             }
             if current.canImport {
-                Button(history.state == nil ? "Import listening history" : "Import again") { confirm = .start }
+                Button(history.state == nil ? language[.historyImport] : language[.historyAgain]) { confirm = .start }
                     .listeningPrimary()
             }
         }
@@ -168,15 +208,15 @@ struct HistoryScreen: View {
         .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(colors.line))
         #else
-        Text(history.state?.label ?? "No import yet").font(.headline)
-        Text("Plays in DroppedNeedle · \(history.plays)")
-        Text("Imported listens · \(history.importedListens)")
+        Text(language[history.state?.title ?? .historyNoImport]).font(.headline)
+        Text(language[.historyPlays] + " · \(history.plays)")
+        Text(language[.historyListens] + " · \(history.importedListens)")
         if let account = history.account { Text("ListenBrainz · " + account) }
         if let time = history.lastSyncedAt, (1...253402300799).contains(time) {
-            Text("Last checked · " + Date(timeIntervalSince1970: Double(time)).formatted()).foregroundStyle(.secondary)
+            Text(language[.historyChecked] + " · " + Date(timeIntervalSince1970: Double(time)).formatted()).foregroundStyle(.secondary)
         }
         if current.canImport {
-            Button(history.state == nil ? "Import listening history" : "Import again") { confirm = .start }
+            Button(history.state == nil ? language[.historyImport] : language[.historyAgain]) { confirm = .start }
         }
         #endif
     }
@@ -184,13 +224,13 @@ struct HistoryScreen: View {
     @ViewBuilder private var upload: some View {
         #if os(tvOS)
         if session.historyUploadPage != nil {
-            Button("Upload a ListenBrainz ZIP from your phone") { showLink = true }
+            Button(language[.historyUploadTV]) { showLink = true }
         }
         #else
         if let url = session.historyUploadPage {
             Link(destination: url) {
                 HStack {
-                    Text("Upload a ListenBrainz ZIP on DN").font(.subheadline.weight(.semibold)).foregroundStyle(colors.text)
+                    Text(language[.historyUploadPhone]).font(.subheadline.weight(.semibold)).foregroundStyle(colors.text)
                     Spacer()
                     AppGlyph(name: "chevron_right").frame(width: 16, height: 16).foregroundStyle(colors.muted)
                 }
@@ -232,18 +272,19 @@ struct HistoryScreen: View {
                 }
                 try Task.checkCancellation()
                 status = next
+                if action == .start, let stage = next?.history.state { started(stage) }
                 if old?.history.state?.active == true && old?.history != next?.history { changed = true }
-                if next == nil { message = "This server doesn’t support Discover history controls." }
-                else if action == .forget { message = "Discover history forgotten." }
-                else if action == .start { message = "Import requested." }
+                if next == nil { message = language[.historyUnavailable] }
+                else if action == .forget { message = language[.historyRemoved] }
+                else if action == .start { message = language[.historyRequested] }
             } catch DNError.signedOut { if !Task.isCancelled { expired() } }
             catch is HistoryConsentRequired { status = nil; consent = true }
-            catch is AnswerChanged { status = nil; message = "History or import eligibility changed. Refresh to check." }
+            catch is AnswerChanged { status = nil; message = language[.historyChanged] }
             catch {
                 guard !Task.isCancelled else { return }
                 status = nil
-                message = action == .forget ? "Couldn’t verify removal. Some history may remain. Refresh before trying again." :
-                    "Couldn’t verify history. Refresh to check."
+                message = action == .forget ? language[.historyRemoveFailed] :
+                    language[.historyCheckFailed]
             }
         }
     }

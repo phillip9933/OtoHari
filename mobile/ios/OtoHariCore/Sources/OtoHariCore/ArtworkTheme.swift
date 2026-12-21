@@ -3,15 +3,16 @@ import Foundation
 public enum ArtworkScope: String, CaseIterable, Sendable {
     case off, player, app, frosted, frostedApp = "frosted-app"
     public var glass: Bool { self == .frosted || self == .frostedApp }
-    public var label: String {
+    public func label(_ language: AppLanguage) -> String {
         switch self {
-        case .off: return "Off"
-        case .player: return "Cover colors · Now Playing"
-        case .app: return "Cover colors · Entire app"
-        case .frosted: return "Frosted glass · Now Playing"
-        case .frostedApp: return "Frosted glass · Entire app"
+        case .off: return language[.artDisabled]
+        case .player: return language[.artPlayer]
+        case .app: return language[.artApp]
+        case .frosted: return language[.artFrosted]
+        case .frostedApp: return language[.artFrostedApp]
         }
     }
+    public var label: String { label(.en) }
     public func active(player: Bool, queue: Bool) -> Bool {
         switch self {
         case .off: return false

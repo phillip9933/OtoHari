@@ -32,12 +32,29 @@ struct PlaybackSeek {
 
     enum Result { case ignore, seekAgain, resume, stayPaused, failed }
 
+    // A successful seek callback tells us where the timebase landed. It
+    // doesn't guarantee that there is any playable audio at that location.
+    private(set) var awaitingMedia = false
+
+    mutating func checkMedia(stream: Bool, empty: Bool, likely: Bool, bufferedAhead: Double,
+                             availableLocally: Bool = false) {
+        guard awaitingMedia else { return }
+        // A keep-up forecast can outlive the data at the old seek position.
+        // Trust it alone only for complete files, which may report no ranges.
+        if !stream || !empty || bufferedAhead > 0.05 || (availableLocally && likely) {
+            awaitingMedia = false
+        }
+    }
+
     private var latest: Request?
     private var inFlight: UUID?
     var pending: Bool { latest != nil }
+    // A newer drag can be queued behind a hung seek. Recovery uses the newest target.
+    var waitingFor: UUID? { inFlight == nil ? nil : latest?.id }
 
     mutating func set(_ seconds: Double) {
         guard seconds.isFinite, seconds >= 0 else { return }
+        awaitingMedia = false
         latest = Request(seconds: seconds, correction: false)
     }
 
@@ -68,6 +85,7 @@ struct PlaybackSeek {
             latest = Request(seconds: target.seconds, correction: true)
             return .seekAgain
         }
+        awaitingMedia = true
         return playing ? .resume : .stayPaused
     }
 }
@@ -114,6 +132,30 @@ public struct StreamDelivery: Equatable {
         let codec: Codec = quality.codec == .opus && !opusSupported ? .mp3 : quality.codec
         requested = codec == .original ? "Original" : "\(codec.rawValue) · \(quality.kbps) kbps"
         response = result?.rawValue
+    }
+}
+
+/// AVPlayer takes a time preference, not a byte limit. Estimate from the
+/// actual HTTP representation. Zero leaves buffering under system control.
+enum SongBuffer {
+    static func cellularPreference(in defaults: UserDefaults, owner: String) -> Bool {
+        defaults.object(forKey: owner + ".bufferOnCellular") as? Bool ?? true
+    }
+
+    static func allowsReadAhead(route: StreamRecovery.Route?, constrained: Bool,
+                                expensive: Bool, cellular: Bool) -> Bool {
+        guard !constrained else { return false }
+        switch route {
+        case .cellular: return cellular
+        case .wifi, .ethernet: return !expensive
+        case .other, nil: return false
+        }
+    }
+
+    static func seconds(duration: Double, bytes: Int64?, enabled: Bool) -> Double {
+        guard enabled, duration.isFinite, duration > 0, duration <= 604800,
+              let bytes, bytes > 0 else { return 0 }
+        return min(300, duration, duration * (48 * 1024 * 1024) / Double(bytes))
     }
 }
 
@@ -209,6 +251,28 @@ struct PlaybackSource: Equatable {
     }
 }
 
+/// A connection loss while preloading must not disable the next handoff
+/// for the entire song. Use the player tick and the normal read-ahead gates.
+/// Never retry a rejected request, a decoder failure or a local file.
+struct NextPreparationFailure {
+    let source: PlaybackSource
+    private let retryAfter: TimeInterval?
+
+    init(_ source: PlaybackSource, transportFailure: Bool = false, previous: Self? = nil,
+         now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        self.source = source
+        retryAfter = transportFailure && source.file == nil && previous?.source != source ? now + 2 : nil
+    }
+
+    func blocks(_ next: PlaybackSource, now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
+        guard next == source else { return false }
+        guard let retryAfter else { return true }
+        return now < retryAfter
+    }
+
+    var status: InterfaceLabel { retryAfter == nil ? .fadeNextFailed : .fadeWaiting }
+}
+
 #if canImport(AVFoundation)
 import AVFoundation
 
@@ -268,6 +332,19 @@ final class PlaybackItem {
         source = original.source
         stream = original.stream
         original.stream = nil
+    }
+
+    var bufferedAudio: CapturedAudio? { stream?.bufferedAudio }
+    var availableLocally: Bool { source.file != nil || stream?.stagedInFull == true || stream?.bufferedInFull == true }
+
+    func deferUpcoming(remaining: Double) -> Bool {
+        remaining > 30 && stream?.canFill == true
+    }
+
+    func updateBuffer(duration: Double, enabled: Bool) {
+        stream?.readAhead(enabled)
+        let target = SongBuffer.seconds(duration: duration, bytes: stream?.validatedSize, enabled: enabled)
+        if item.preferredForwardBufferDuration != target { item.preferredForwardBufferDuration = target }
     }
 
     private var hasPlayed = false

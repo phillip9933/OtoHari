@@ -14,14 +14,26 @@ private struct LibraryHost: View {
     let account: ListeningAccount
     @ObservedObject var prefs: PlaybackPreferences
     @Binding var theme: DeviceTheme
-    #if os(iOS)
+    // Changing offline mode resets library queries. Keep the settings directory
+    // and selected tab in the account-scoped host so the switch stays reachable.
+    @State private var settings = false
+    @State private var settingsTab: SettingsTab = .audio
     @Environment(\.scenePhase) private var phase
+    #if os(iOS)
     @Environment(\.colorScheme) private var scheme
     #endif
     let signOut: () -> Void
 
+    private func updateHandoff() {
+        account.player.handoff.foreground(phase == .active && !prefs.offlineOnly && prefs.currentConnection != .offline)
+    }
+
     var body: some View {
-        Library(account: account, theme: $theme, signOut: signOut).id(prefs.offlineOnly)
+        Library(account: account, theme: $theme, settings: $settings, settingsTab: $settingsTab, signOut: signOut)
+            .id(prefs.offlineOnly)
+            .onAppear { updateHandoff() }
+            .onChange(of: prefs.currentConnection) { _ in updateHandoff() }
+            .onChange(of: prefs.offlineOnly) { _ in updateHandoff() }
             #if os(iOS)
             .onAppear { PhoneLauncher.shared.sync(prefs.theme.phonePalette(dark: scheme == .dark)) }
             .onChange(of: prefs.theme.phonePalette(dark: scheme == .dark)) { PhoneLauncher.shared.sync($0) }
@@ -95,7 +107,8 @@ public struct ListeningRoot: View {
         .foregroundStyle(colors.text, colors.muted)
         .tint(colors.accent)
         .toggleStyle(PhoneSwitchStyle())
-        .layoutColors(fill: colors.action, ink: colors.onAction, raised: colors.phoneRaised, text: colors.text, muted: colors.muted)
+        .layoutColors(fill: colors.action, ink: colors.onAction, raised: colors.phoneRaised, text: colors.text,
+                      muted: colors.muted, edge: colors.controlEdge, actionEdge: colors.actionEdge, focus: colors.focus)
         #endif
         .preferredColorScheme(theme == .preset(.system) ? nil : (colors.dark ? .dark : .light))
         .alert("Sign-in", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
@@ -105,6 +118,7 @@ public struct ListeningRoot: View {
         .onChange(of: phase) { phase in
             if phase == .active, runtime.restoreFailed { runtime.restore() }
             guard let player = runtime.account?.player else { return }
+            player.handoff.foreground(phase == .active)
             if phase != .active { player.preview.close() }
             #if os(tvOS)
             if phase == .background { player.leaveTelevision() }

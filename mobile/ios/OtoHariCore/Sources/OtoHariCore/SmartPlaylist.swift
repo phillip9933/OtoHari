@@ -18,7 +18,7 @@ public struct AccountList: Identifiable, Equatable, Sendable {
         let detail: String
         if !editable { detail = "View only" }
         else if let definition {
-            detail = definition.matchLabel + " · " + definition.rules.map { $0.label(names: artistNames) }.joined(separator: " · ")
+            detail = definition.matchLabel + " · " + (definition.rules.map { $0.label(names: artistNames) } + definition.groups.map { $0.label(names: artistNames) }).joined(separator: " · ")
         } else { detail = "\(minimum) ★ and up" }
         return Pin(.smart, id, title, "DN · " + detail)
     }
@@ -46,6 +46,29 @@ public struct AccountList: Identifiable, Equatable, Sendable {
     }
 }
 
+/// Resolve a shortcut against the current listener's definitions, never its
+/// cached title, row position or another source with the same key.
+package enum SmartEditTarget: Equatable, Sendable {
+    case device(DeviceList), account(AccountList)
+    case missing, readOnly, offline
+}
+
+extension DroppedNeedle.LibrarySession {
+    package func smartEditTarget(_ pin: Pin, layout: HomeLayout, canSaveSmart: Bool, online: Bool) async throws -> SmartEditTarget {
+        switch pin.kind {
+        case .localSmart:
+            guard canSaveSmart else { return .readOnly }
+            guard let list = layout.smart.first(where: { $0.pin.id == pin.id }), list.valid else { return .missing }
+            return .device(list)
+        case .smart:
+            guard online, !offlineOnly else { return .offline }
+            guard let lists = try await accountLists(), let list = lists.first(where: { $0.pin.id == pin.id }) else { return .missing }
+            return list.editable ? .account(list) : .readOnly
+        default: return .missing
+        }
+    }
+}
+
 public extension DroppedNeedle.LibrarySession {
     // An older DN silently ignores unknown query parameters. With no saved lists
     // require a specific validation response before offering the group editor.
@@ -63,9 +86,15 @@ public extension DroppedNeedle.LibrarySession {
 
     func previewAccount(_ rules: AccountRules) async throws -> [Track] {
         let count = min(10, rules.limit ?? 10)
+        let previewSort: String
+        switch rules.playlistOrder {
+        case nil: previewSort = rules.sort.rawValue
+        case .random: previewSort = PlaylistOrder.random.rawValue
+        default: previewSort = TrackSort.title.rawValue
+        }
         let call = request("library/tracks", query: [
             .init(name: "limit", value: String(count)), .init(name: "rule_group", value: try rules.query()),
-            .init(name: "sort", value: rules.sort.rawValue), .init(name: "order", value: rules.order)])
+            .init(name: "sort", value: previewSort), .init(name: "order", value: rules.order)])
         let reply = try await client.fetch(call, 8_388_608)
         guard reply.status == 200 else { throw DNError.invalidResponse }
         let items = try reply.decode(SmartPage.self).items
@@ -126,7 +155,7 @@ public extension DroppedNeedle.LibrarySession {
         guard !title.isEmpty, title.utf8.count <= 200, title.rangeOfCharacter(from: .controlCharacters) == nil
         else { throw DNError.invalidResponse }
         if let original, !original.editable || original.definition == nil || original.revision == nil { throw PlaylistChanged() }
-        var body: Row = ["name": title, "rule_group": try rules.group(), "sort": rules.sort.rawValue,
+        var body: Row = ["name": title, "rule_group": try rules.group(), "sort": rules.sortKey,
                          "order": rules.order, "limit": rules.limit as Any? ?? NSNull()]
         if original == nil { body["idempotency_key"] = createKey.uuidString }
         let result = try await writeDefinition(body, original)
@@ -170,18 +199,34 @@ public extension DroppedNeedle.LibrarySession {
     internal func resolveSmart(id: String? = nil, rules: SmartRules? = nil,
                                now: Double = Date().timeIntervalSince1970, automatic: Bool = false,
                                prefixCount: Int? = nil, preview: (@MainActor @Sendable (Int, [Track]) -> Void)? = nil) async throws -> [Track] {
+        try await smartResults(id: id, rules: rules, now: now, automatic: automatic, prefixCount: prefixCount, preview: preview).items
+    }
+
+    // Use one collection for all pages and side queries. Only rows matching
+    // the complete filter can become playable songs or album approval links.
+    internal func smartResults(id: String? = nil, rules: SmartRules? = nil,
+                              now: Double = Date().timeIntervalSince1970, automatic: Bool = false,
+                              prefixCount: Int? = nil, preview: (@MainActor @Sendable (Int, [Track]) -> Void)? = nil,
+                              view: AlbumView = .mine) async throws -> TrackPage {
         guard (id == nil) != (rules == nil), id.map(validID) ?? true else { throw DNError.invalidResponse }
+        let access = view == .mine ? nil : libraryAccess
+        if view != .mine {
+            guard access?.views.contains(view) == true, id == nil, !automatic, prefixCount == nil,
+                  preview == nil, rules?.limit == nil else { throw DNError.denied }
+        }
+        var albums = [Pick]()
+        var albumIDs = Set<String>()
         var merge: SmartMerge?
         if let rules, rules.orderedMerge { merge = try SmartMerge(rules) }
-        let others = merge?.others.map { ($0.0, SmartCursor(self, $0.1, automatic)) } ?? []
+        let others = merge?.others.map { ($0.0, SmartCursor(self, $0.1, automatic, view)) } ?? []
         let plans = try merge.map { [$0.main] } ?? rules?.plans() ?? [SmartPlan()]
         var songs = [Track]()
         var union = Set<String>()
         for plan in plans {
-            let stream = SmartCursor(self, plan, automatic, id)
+            let stream = SmartCursor(self, plan, automatic, view, id)
             var seen = Set<String>()
             while let page = try await stream.page() {
-                for track in page.items {
+                for (index, track) in page.items.enumerated() {
                     guard validID(track.id), validID(track.albumId), seen.insert(track.id).inserted else { throw PlaylistChanged() }
                     for (i, other) in others {
                         let matched = try await other.consume(track.id)
@@ -189,9 +234,19 @@ public extension DroppedNeedle.LibrarySession {
                     }
                     let stat = page.playStats?[track.id]
                     let matches = merge?.matches(track, stat, now) ?? plan.matches(track.year, stat, now)
-                    if matches && union.insert(track.id).inserted { songs.append(track) }
-                    if songs.count > 10_000 { throw SmartLimit() }
-                    if songs.count == rules?.limit || (id != nil && songs.count == prefixCount) { return songs }
+                    if matches {
+                        let place = page.places?[index].place.flatMap(AlbumPlace.init(rawValue:))
+                        if let access, !access.direct(place) {
+                            if albumIDs.insert(track.albumId).inserted {
+                                let detail = track.artistName + " · " + (place?.label ?? "On the server")
+                                albums.append(Pick(Pin(.album, track.albumId, track.albumTitle, detail), "Albums"))
+                            }
+                        } else if union.insert(track.id).inserted { songs.append(track) }
+                    }
+                    if songs.count + albums.count > 10_000 { throw SmartLimit() }
+                    if songs.count == rules?.limit || (id != nil && songs.count == prefixCount) {
+                        return TrackPage(items: songs, next: nil)
+                    }
                 }
                 if let preview, !stream.ended, !songs.isEmpty {
                     try Task.checkCancellation()
@@ -202,7 +257,8 @@ public extension DroppedNeedle.LibrarySession {
         for (_, other) in others {
             if try await other.peek() != nil { throw PlaylistChanged() }
         }
-        return songs
+        if let access, libraryAccess != access { throw PlaylistChanged() }
+        return TrackPage(items: songs, next: nil, approvalAlbums: albums)
     }
 }
 
@@ -212,6 +268,7 @@ private final class SmartCursor {
     let session: DroppedNeedle.LibrarySession
     let plan: SmartPlan
     let automatic: Bool
+    let view: AlbumView
     let id: String?
     private var cursors = Set<String>()
     private var total: Int?
@@ -220,7 +277,8 @@ private final class SmartCursor {
     private(set) var ended = false
     private var pending = ArraySlice<String>()
 
-    init(_ session: DroppedNeedle.LibrarySession, _ plan: SmartPlan, _ automatic: Bool, _ id: String? = nil) {
+    init(_ session: DroppedNeedle.LibrarySession, _ plan: SmartPlan, _ automatic: Bool, _ view: AlbumView, _ id: String? = nil) {
+        self.view = view
         self.session = session
         self.plan = plan
         self.automatic = automatic
@@ -232,13 +290,18 @@ private final class SmartCursor {
         if ended { return nil }
         let path = id.map { endpoint + "/" + $0 + "/tracks" } ?? "library/tracks"
         var params = plan.params
+        if view != .mine { params["view"] = view.rawValue }
         params["limit"] = "200"
         if let cursor { params[id == nil ? "after" : "cursor"] = cursor }
         let query = params.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
         let reply = try await session.client.fetch(session.request(path, query: query), 8_388_608)
         guard reply.status == 200 else { throw DNError.invalidResponse }
-        let page = try reply.decode(SmartPage.self)
+        var page = try reply.decode(SmartPage.self)
         guard page.items.count <= 200, !plan.history || page.playStats != nil else { throw DNError.invalidResponse }
+        if view != .mine {
+            page.places = try reply.decode(TrackPlaces.self).items
+            guard page.places?.count == page.items.count else { throw DNError.invalidResponse }
+        }
         cursor = id == nil ? page.next : page.nextCursor
         count += page.items.count
         if automatic {
@@ -269,6 +332,7 @@ private final class SmartCursor {
 }
 
 private struct SmartPage: Decodable {
+    var places: [TrackPlaces.Item]?
     let items: [Track]
     let playStats: [String: SmartStat]?
     let next, nextCursor: String?

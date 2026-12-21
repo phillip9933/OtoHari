@@ -2,6 +2,44 @@ import XCTest
 @testable import OtoHariCore
 
 final class TrackGuideClientTests: ClientFixture {
+    private let mixedStation = """
+    {"sections":[{"key":"radio_sections","content":{"shape":"shelves","shelves":[{
+            "title":"Radio: Sundown","radio_seed_type":"genre","radio_seed_id":"Jazz",
+            "items":[
+                {"kind":"genre","name":"Cool jazz"},
+                {"kind":"artist","name":"Miles","in_library":true,"local_id":"a"},
+                {"kind":"track","title":"Dawn","artist_name":"June"},
+                {"kind":"album","title":"Dusk","artist_name":"June","in_library":true,"local_id":"album1"},
+                {"kind":"album","title":"Another Dusk","artist_name":"Miles","in_library":true,"local_id":"album2"},
+                {"kind":"album","title":"Unlinked","artist_name":"June"},
+                {"kind":"album","title":"Duplicate","in_library":true,"local_id":"album1"},
+                {"kind":"artist","name":"Duplicate artist","in_library":true,"local_id":"a"},
+                {"kind":"track","title":"Dawn","artist_name":"Miles"}
+            ]}]}}]}
+    """
+
+    func testStationGroupsKeepTrackOccurrencesAndDoNotReorderCharts() async throws {
+        let api = try await fixture(providers, challenge, token, mixedStation).link(name: "TV") { _ in }
+        let home = try await api.homePicks([.stations])
+        let station = try XCTUnwrap(home.stations.first)
+        let page = try await api.guidePage(station)
+        XCTAssertEqual(page.items.map(\.title), ["Dusk", "Another Dusk", "Dawn", "Dawn", "Miles", "Cool jazz", "Unlinked"])
+        XCTAssertEqual(page.items.indices.map { page.heading(at: $0) },
+                       ["Albums", nil, "Tracks", nil, "Artists", "Genres", "Other recommendations"])
+        XCTAssertEqual(page.heading(at: 2, language: .ja), "曲")
+        XCTAssertNil(page.heading(at: -1))
+        XCTAssertNil(page.heading(at: page.items.count))
+        guard page.items.count == 7 else { return }
+        XCTAssertEqual(page.items[2].subtitle, "June")
+        XCTAssertEqual(page.items[3].subtitle, "Miles")
+        XCTAssertTrue(page.items[2].canLookUp)
+        let chart = try await api.guidePage(DiscoverGuide(title: "Chart", items: station.items))
+        XCTAssertEqual(chart.items.first?.title, "Cool jazz")
+        XCTAssertEqual(chart.items.count, 9)
+        XCTAssertNil(chart.heading(at: 0))
+        XCTAssertEqual(calls.count, 4)
+    }
+
     func testHomeGuidesUseOneDiscoverReadAndRefreshIndependently() async throws {
         let session = try await fixture(providers, challenge, token, guideDocument, #"{"sections":[]}"#).link(name: "TV") { _ in }
         let order: [HomeShelf] = [.highlights, .stations]
@@ -313,6 +351,13 @@ final class TrackGuideClientTests: ClientFixture {
         let batch = try XCTUnwrap(GuideBatch.choices([item, remote, other, item]).first)
         XCTAssertEqual(batch.count, 3)
         XCTAssertEqual(GuideBatch.choices(Array(repeating: item, count: 26)).map(\.count), [25, 1])
+        let pages = GuideBatch.choices(Array(repeating: item, count: 26))
+        XCTAssertEqual(pages.last?.label(.ja), "ライブラリで曲を探す · 26")
+        XCTAssertEqual(pages.first?.label(.fr), "Trouver des titres en bibliothèque · 1–25")
+        for state in [DeckRefresh.ready, .building, .disabled, .failed] {
+            XCTAssertEqual(state.label(.en), state.rawValue)
+            XCTAssertNotEqual(state.label(.en), state.label(.ja))
+        }
         XCTAssertEqual(calls.count, 4)
         let songs = try await batch.resolve(session)
         XCTAssertEqual(songs.map(\.id), ["file", "file"])
@@ -347,6 +392,23 @@ final class TrackGuideClientTests: ClientFixture {
         XCTAssertTrue(calls.last?.url?.query?.contains("after=2") == true)
         let absent = try await session.guideTrack(item)
         XCTAssertNil(absent)
+    }
+
+    func testReleasesKeepFirstIdentityAcrossPagesAndBack() async throws {
+        let row = #"{"album":{"kind":"album","title":"Release","in_library":true,"local_id":"a"}}"#
+        let page = #"{"items":[{"album":{"title":"Release","musicbrainz_id":"12345678-1234-1234-1234-123456789abc","in_library":true,"local_id":"saved"}},\#(row),\#(row)],"next_cursor":"B","total":7}"#
+        let session = try await fixture(providers, challenge, token, releases, page, releases, last, page).link(name: "TV") { _ in }
+        let start = [GuideCursor("")]
+        let first = try await session.artistReleases(pages: start)
+        let second = start + [try XCTUnwrap(first.nextPage)]
+        let middle = try await session.artistReleases(pages: second)
+        XCTAssertEqual(middle.items.compactMap { $0.album?.albumID }, ["a"])
+        let third = second + [try XCTUnwrap(middle.nextPage)]
+        do { _ = try await session.artistReleases(pages: third); XCTFail() } catch DNError.invalidResponse {}
+        let retry = try await session.artistReleases(pages: third)
+        XCTAssertTrue(retry.items.isEmpty)
+        let back = try await session.artistReleases(pages: second)
+        XCTAssertEqual(back.items.compactMap { $0.album?.albumID }, ["a"])
     }
 
     func testReleaseCursorWithBasePathAndStalePages() async throws {

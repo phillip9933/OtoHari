@@ -94,6 +94,18 @@ public extension Pin {
     var isCollection: Bool { [.playlist, .smart, .localSmart, .mix, .customMix, .radio].contains(kind) }
 }
 
+extension Array where Element == Pick {
+    /// Shelf is a source filter only. Use this order for opening, swiping and multi-selection.
+    package func orderedPlaylists(shelf: String?, ascending: Bool) -> [Pick] {
+        let rows = shelf.map { name in filter { $0.shelf == name } } ?? self
+        return rows.sorted {
+            let order = $0.pin.title.localizedStandardCompare($1.pin.title)
+            if order == .orderedSame { return $0.pin.id < $1.pin.id }
+            return order == (ascending ? .orderedAscending : .orderedDescending)
+        }
+    }
+}
+
 func playlistPicks(_ json: Row, ownedOnly: Bool = false) -> [Pick] {
     json.rows("playlists").compactMap { row in
         if ownedOnly {
@@ -118,7 +130,7 @@ public extension DroppedNeedle.LibrarySession {
         // Playlist edits compare live bytes because a new cover can reuse the same URL.
         let reply: Reply
         if key.hasPrefix("playlist:") { reply = try await client.fetch(request(path), PlaylistArtwork.maxBytes) }
-        else { reply = try await image(path) }
+        else { reply = try await coverImage(path) }
         return reply.status == 200 ? reply.data : nil
     }
 

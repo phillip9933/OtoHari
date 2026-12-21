@@ -114,24 +114,76 @@ public enum MediaPreset: String, CaseIterable, Sendable {
     case cassette = "Cassette deck", pocket = "Pocket cassette", portable = "Portable cassette"
     case recorder = "Cassette recorder", studio = "Studio CD deck", clear = "Clear lid CD deck", disc = "Portable CD player"
 
+    case turntable = "Record player (1.8)", halo = "Halo turntable (1.8)"
+
     public var design: GridArtwork {
         var art = GridArtwork()
         art.behind = true
         switch self {
         case .cassette, .pocket, .portable, .recorder:
             art.style = "cassette"
-            if self == .portable || self == .pocket { art.orientation = "vertical" }
+            if self != .cassette {
+                art.orientation = "vertical"
+                art.mediaLabel = "track"
+            }
             if self == .portable { art.cassette = "portable" }
             if self == .recorder { art.cassette = "deck" }
         case .studio, .clear, .disc:
             art.style = "cd"
-            art.cd = self == .disc ? "portable" : "clear"
+            if self == .disc { art.cd = "portable" }
+            if self == .studio { art.mediaLabel = "track" }
+        case .turntable, .halo:
+            art.style = "turntable"
+            if self == .halo { art.deckDesign = "halo" }
         }
-        if [.pocket, .recorder, .studio].contains(self) { art.mediaLabel = "track" }
+        switch self {
+        case .pocket: art.finish = "berry"
+        case .portable: art.finish = "cobalt"
+        case .recorder, .studio: art.finish = "silver"
+        case .clear: art.finish = "ivory"
+        case .turntable: art.finish = "walnut"
+        case .cassette, .disc, .halo: art.finish = "graphite"
+        }
         return art
     }
 
-    public var finish: PlayerFinish { [.portable, .recorder, .studio].contains(self) ? .silver : .graphite }
+    public var finish: PlayerFinish { self == .turntable ? .walnut : .graphite }
+
+    fileprivate func styleTransport(_ tile: inout PlayerTile, fitted: Bool) {
+        switch self {
+        case .cassette, .pocket, .portable, .recorder:
+            tile.buttonStyle = .piano
+            tile.buttonFinish = .pianoBlack
+        case .studio, .clear:
+            tile.buttonStyle = .keycap
+            tile.buttonFinish = .silver
+        case .disc, .halo:
+            tile.buttonStyle = self == .disc ? .recessed : .glass
+            tile.buttonFinish = .black
+        case .turntable:
+            tile.buttonStyle = .glassRound
+            tile.buttonFinish = .silver
+        }
+        if fitted {
+            let horizontal = self == .disc || self == .halo
+            tile.appearance.iconMode = "fill"
+            tile.appearance.buttonOrientation = horizontal ? "horizontal" : "vertical"
+            if !horizontal {
+                tile.appearance.showLabel = true
+                tile.appearance.labelName = tile.field == .toggle ? "PLAY / PAUSE" : tile.field == .previous ? "PREV" : "NEXT"
+            }
+        }
+        guard tile.field == .toggle else { return }
+        switch self {
+        case .cassette, .pocket: tile.appearance.buttonColor = "#247976"
+        case .portable: tile.appearance.buttonColor = "#c76722"
+        case .recorder: tile.appearance.buttonColor = "#a32d25"
+        case .studio: tile.appearance.buttonColor = "#335b70"
+        case .clear: tile.appearance.buttonColor = "#9a4c35"
+        case .disc, .turntable, .halo: break
+        }
+        if [.studio, .clear, .disc].contains(self) { tile.appearance.buttonIconColor = "#fff2d9" }
+    }
 }
 
 public enum DeckKeyStyle: String, Codable, CaseIterable, Sendable {
@@ -166,9 +218,48 @@ public enum Decorations: String, Codable, CaseIterable, Sendable {
 
 public enum TileAlign: String, CaseIterable, Sendable { case start, center, end }
 
+// The strings are part of the v3 layout format. Only the picker labels are localized.
+package enum PlayerCaptionField: String, CaseIterable, Sendable {
+    case title = "{title}", artist = "{artist}", album = "{album}"
+    case position = "{position}", count = "{count}"
+    case elapsed = "{elapsed}", duration = "{duration}", remaining = "{remaining}"
+
+    package static let limit = 512
+
+    package var label: InterfaceLabel {
+        switch self {
+        case .title: return .sortTrackTitle
+        case .artist: return .miniArtist
+        case .album: return .miniAlbum
+        case .position: return .captionPosition
+        case .count: return .sortTrackCount
+        case .elapsed: return .captionElapsed
+        case .duration: return .songLength
+        case .remaining: return .captionRemaining
+        }
+    }
+
+    // UIKit and 1.8 use UTF-16 offsets. Reject stale or partial character selections
+    // without deleting any text. A remote without a selection appends the token.
+    package func inserting(in template: String, replacing selection: NSRange? = nil) -> (text: String, caret: Int)? {
+        let length = template.utf16.count
+        let range = selection ?? NSRange(location: length, length: 0)
+        guard range.location >= 0, range.location <= length, range.length >= 0,
+              range.length <= length - range.location, length - range.length + rawValue.utf16.count <= Self.limit,
+              let bounds = Range(range, in: template) else { return nil }
+        return (template.replacingCharacters(in: bounds, with: rawValue), range.location + rawValue.utf16.count)
+    }
+}
+
 public struct PlayerTile: Equatable, Sendable, Identifiable {
     public private(set) var field: PlayerField
-    public var id: PlayerField { field }
+    // 1.8 preserves each caption's identity even if earlier captions are removed.
+    fileprivate var numberedTextID: String?
+    public var id: String { numberedTextID ?? field.rawValue }
+    public var editorTitle: String {
+        guard let numberedTextID else { return field.title }
+        return "Custom text " + numberedTextID.dropFirst("player-text-".count)
+    }
     public var x, y, w, h: Int
     // The 1.8 heading and the optional button label are independent v3 fields.
     public var sectionTitle = ""
@@ -266,7 +357,7 @@ public struct PlayerTile: Equatable, Sendable, Identifiable {
     public var knobSize: Int?
     public var diameter: Int { knobSize ?? iconSize ?? (field == .volume ? 48 : 38) }
     public var timeline = TimelineOptions()
-    public var template = "{artist} · {album}"
+    public var template = "{title} · {artist}"
 
     public init(_ field: PlayerField, _ x: Int, _ y: Int, _ w: Int, _ h: Int) {
         self.field = field
@@ -281,7 +372,7 @@ public struct PlayerTile: Equatable, Sendable, Identifiable {
               field == .fireplace || (decorations == nil && still == nil && crackle == nil),
               preview || field == .upNext else { return false }
         return (0..<30).contains(x) && (0..<40).contains(y) && (1...(30-x)).contains(w) && (1...(40-y)).contains(h)
-            && (0...32).contains(padding) && (1...8).contains(maxLines) && template.utf16.count <= 512 && sectionTitle.utf16.count <= 64
+            && (0...32).contains(padding) && (0...8).contains(maxLines) && template.utf16.count <= PlayerCaptionField.limit && sectionTitle.utf16.count <= 64
             && (field == .trackInfo ? h : w) >= field.children.count
             && appearance.valid(field) && (field.metadata || infoStyle == nil)
             && (field.button || (buttonStyle == nil && buttonFinish == nil))
@@ -330,24 +421,41 @@ public struct PlayerTile: Equatable, Sendable, Identifiable {
         return tile
     }
 
-    public func caption(title: String, artist: String, album: String, index: Int, count: Int) -> String {
+    public func caption(title: String, artist: String, album: String, index: Int, count: Int,
+                        position: Double = 0, duration: Double = 0, moreUnknown: Bool = false) -> String {
+        let countLabel = String(count) + (moreUnknown ? "+" : "")
         switch field {
         case .title: return title
         case .artist: return artist
         case .album: return album
-        case .heading: return "Now Playing  ·  " + String(index + 1) + " / " + String(count)
+        case .heading: return "Now Playing  ·  " + String(index + 1) + " / " + countLabel
         case .text:
-            // Only substitute placeholders present in the template, never rescan tags in a track title.
-            let values = ["{title}": title, "{artist}": artist, "{album}": album,
-                          "{position}": String(index + 1), "{count}": String(count)]
+            // Only evaluate fields in the template. Never rescan inserted music metadata.
             var rest = template[...]
             var result = ""
-            while !rest.isEmpty {
-                if let key = values.keys.first(where: { rest.hasPrefix($0) }) {
-                    result += values[key] ?? ""
-                    rest = rest.dropFirst(key.count)
-                } else { result.append(rest.removeFirst()) }
+            while let brace = rest.firstIndex(of: "{") {
+                result.append(contentsOf: rest[..<brace])
+                rest = rest[brace...]
+                guard let token = PlayerCaptionField.allCases.first(where: { rest.hasPrefix($0.rawValue) }) else {
+                    result.append(rest.removeFirst())
+                    continue
+                }
+                switch token {
+                case .title: result += title
+                case .artist: result += artist
+                case .album: result += album
+                case .position: result += String(index + 1)
+                case .count: result += countLabel
+                case .elapsed: result += TimelineOptions(showDuration: false).stamp(position: position, length: duration)
+                case .duration: result += TimelineOptions(showElapsed: false).stamp(position: position, length: duration)
+                case .remaining:
+                    let left = TimelineOptions(showElapsed: false, showDuration: false, showRemaining: true)
+                        .stamp(position: position, length: duration)
+                    result += left.hasPrefix("−") ? String(left.dropFirst()) : left
+                }
+                rest = rest.dropFirst(token.rawValue.count)
             }
+            result.append(contentsOf: rest)
             return result
         default: return field.title
         }
@@ -367,41 +475,79 @@ public struct PlayerGrid: Equatable, Sendable {
     }
     /// A full-bleed fireplace can intentionally have no controls at all.
     public var needsToggle: Bool { !immersive && !hasToggle && !splitTransport }
+
+    /// Visible housing inside a full-grid backdrop. Leave the tile and its edit handles intact.
+    public struct DeckWindow: Equatable, Sendable {
+        public let left, top, right, bottom: Int
+        public let vertical, cropped: Bool
+    }
+
+    public var deckWindow: DeckWindow? {
+        guard let art = item(.artwork), art.backdrop, art.w == 30, art.h == 40,
+              let toggle = item(.toggle) else { return nil }
+        let tape = art.artwork.style == "cassette", cd = art.artwork.style == "cd"
+        let halo = art.artwork.deckDesign == "halo" && art.artwork.style == "turntable"
+        guard tape || cd || halo else { return nil }
+        let vertical = tape && art.artwork.vertical
+        func region(_ left: Int, _ top: Int, _ right: Int, _ bottom: Int) -> DeckWindow {
+            DeckWindow(left: left, top: top, right: right, bottom: bottom, vertical: vertical, cropped: !halo)
+        }
+        if item(.queuePanel)?.x == 18 && toggle.y == 32 { return region(3, 1, 16, 21) }
+        if vertical && toggle.x == 23 && toggle.y == 5 { return region(1, 5, 22, 29) }
+        if tape && toggle.y == 31 { return region(0, 6, 30, 21) }
+        if cd && toggle.y == 23 { return region(0, 8, 30, 23) }
+        if cd && toggle.y == 31 { return region(0, 4, 30, 24) }
+        if halo && toggle.y == 35 { return region(0, 5, 30, 27) }
+        return nil
+    }
     public var usesWaveform: Bool { tiles.contains { $0.field.progress && $0.rotary != true && $0.timeline.style == .waveform } }
     public func item(_ field: PlayerField) -> PlayerTile? { tiles.first { $0.field == field } }
+    public func item(id: String) -> PlayerTile? { tiles.first { $0.id == id } }
     public func accepts(_ tile: PlayerTile) -> Bool {
         tile.valid && !tiles.contains {
-            $0.field != tile.field && (tile.field.children.contains($0.field) || $0.field.children.contains(tile.field) ||
+            $0.id != tile.id && (tile.field.children.contains($0.field) || $0.field.children.contains(tile.field) ||
                 (!$0.backdrop && !tile.backdrop && $0.overlaps(tile)))
         }
     }
 
     public func putting(_ tile: PlayerTile) -> Self? {
         guard accepts(tile) else { return nil }
-        return Self(item(tile.field) == nil ? tiles + [tile] : tiles.map { $0.field == tile.field ? tile : $0 })
+        return Self(item(id: tile.id) == nil ? tiles + [tile] : tiles.map { $0.id == tile.id ? tile : $0 })
     }
 
     /// Only the editor may exchange two equal rectangles. Imports stay strict.
     public func placing(_ tile: PlayerTile) -> Self? {
         if let result = putting(tile) { return result }
-        guard let old = item(tile.field), !old.backdrop, !tile.backdrop, old.w == tile.w, old.h == tile.h,
+        guard let old = item(id: tile.id), !old.backdrop, !tile.backdrop, old.w == tile.w, old.h == tile.h,
               var partner = tiles.first(where: {
-                $0.field != tile.field && !$0.backdrop && $0.x == tile.x && $0.y == tile.y && $0.w == tile.w && $0.h == tile.h
+                $0.id != tile.id && !$0.backdrop && $0.x == tile.x && $0.y == tile.y && $0.w == tile.w && $0.h == tile.h
               }) else { return nil }
         partner.x = old.x
         partner.y = old.y
-        guard let result = Self(tiles.map { $0.field == partner.field ? partner : $0 }).putting(tile),
+        guard let result = Self(tiles.map { $0.id == partner.id ? partner : $0 }).putting(tile),
               result.accepts(partner) else { return nil }
         return result
     }
 
-    public func removing(_ field: PlayerField) -> Self? {
-        guard tiles.count > 1, item(field) != nil else { return nil }
-        return Self(tiles.filter { $0.field != field })
+    public func removing(_ field: PlayerField) -> Self? { removing(id: field.rawValue) }
+
+    public func removing(id: String) -> Self? {
+        guard tiles.count > 1, item(id: id) != nil else { return nil }
+        return Self(tiles.filter { $0.id != id })
+    }
+
+    public func newTile(_ field: PlayerField) -> PlayerTile {
+        var tile = PlayerTile(field, 0, 0, 5, 3)
+        guard field == .text, item(id: field.rawValue) != nil else { return tile }
+        let used = Set(tiles.map(\.id))
+        var n = 2
+        while used.contains("player-text-\(n)") { n += 1 }
+        tile.numberedTextID = "player-text-\(n)"
+        return tile
     }
 
     public func canAdd(_ field: PlayerField) -> Bool {
-        item(field) == nil && !tiles.contains { $0.field.children.contains(field) || field.children.contains($0.field) }
+        field == .text || item(field) == nil && !tiles.contains { $0.field.children.contains(field) || field.children.contains($0.field) }
     }
 
     public func free(_ field: PlayerField, below: PlayerTile? = nil) -> PlayerTile? {
@@ -418,15 +564,16 @@ public struct PlayerGrid: Equatable, Sendable {
         case .timeline, .seek, .volume: size = (20, 4)
         default: size = field.metadata ? (14, 2) : (5, 4)
         }
+        var tile = newTile(field)
         if let below {
             guard below.valid else { return nil }
-            let tile = PlayerTile(field, below.x, below.y + below.h, below.w, size.1)
+            (tile.x, tile.y, tile.w, tile.h) = (below.x, below.y + below.h, below.w, size.1)
             return accepts(tile) ? tile : nil
         }
         for (w, h) in [size, (5, 3), (3, 2)] {
             for y in 0...(40-h) {
                 for x in 0...(30-w) {
-                    let tile = PlayerTile(field, x, y, w, h)
+                    (tile.x, tile.y, tile.w, tile.h) = (x, y, w, h)
                     if accepts(tile) { return tile }
                 }
             }
@@ -446,12 +593,13 @@ public struct PlayerGrid: Equatable, Sendable {
         default: height = field.metadata ? 3 : 5
         }
         let width = min(queue.w, field == .clock ? 8 : (field.button && field.children.isEmpty ? 5 : 15))
-        let tile = PlayerTile(field, queue.x, queue.y + queue.h - height, width, height)
+        var tile = newTile(field)
+        (tile.x, tile.y, tile.w, tile.h) = (queue.x, queue.y + queue.h - height, width, height)
         return width >= 3 && adding(tile) != nil ? tile : nil
     }
 
     public func adding(_ tile: PlayerTile) -> Self? {
-        guard canAdd(tile.field) else { return nil }
+        guard canAdd(tile.field), item(id: tile.id) == nil else { return nil }
         if let result = putting(tile) { return result }
         guard tile.valid, var queue = item(.queuePanel) else { return nil }
         let remaining = tile.y - queue.y
@@ -464,7 +612,7 @@ public struct PlayerGrid: Equatable, Sendable {
 
     public func encode() throws -> Data {
         let sections = tiles.map { tile -> [String: Any] in
-            var row: [String: Any] = ["id": tile.field.rawValue, "title": tile.sectionTitle, "preview": tile.preview,
+            var row: [String: Any] = ["id": tile.id, "title": tile.sectionTitle, "preview": tile.preview,
                 "grid": ["x": tile.x, "y": tile.y, "w": tile.w, "h": tile.h],
                 "padding": tile.padding, "align": tile.align.rawValue, "maxLines": tile.maxLines]
             row["clockFace"] = tile.clockFace?.rawValue
@@ -519,7 +667,7 @@ public struct PlayerGrid: Equatable, Sendable {
         guard let data, data.count <= 65536,
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               root.count == 3, let rows = root["sections"] as? [[String: Any]],
-              (1...PlayerField.allCases.count).contains(rows.count),
+              (1...(30 * 40 + 2)).contains(rows.count),
               let layout = try? JSONDecoder().decode(Layout.self, from: data),
               layout.format == format, [2, 3, 4].contains(layout.version) else { return nil }
         let keys: Set<String> = ["clockFace", "hands", "clockFormat", "seconds", "decorations", "still", "crackle", "infoStyle", "buttonStyle", "buttonFinish", "id", "title", "preview", "grid", "padding", "align", "maxLines", "template", "iconSize", "icon",
@@ -527,13 +675,21 @@ public struct PlayerGrid: Equatable, Sendable {
         var grid = Self([])
         let scale = layout.version == 2 ? 2 : 1
         for (row, fields) in zip(layout.sections, rows) {
+            let numbered = row.id.hasPrefix("player-text-")
+            if numbered {
+                let suffix = row.id.dropFirst("player-text-".count)
+                guard !suffix.isEmpty, suffix.first != "0", suffix != "1",
+                      suffix.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
+            }
             guard keys.union(GridArtwork.keys).union(TileAppearance.keys).isSuperset(of: fields.keys), let artwork = GridArtwork(fields), !fields.values.contains(where: { $0 is NSNull }),
-                  row.title.utf16.count <= 64, let field = PlayerField(rawValue: row.id), grid.item(field) == nil,
+                  row.title.utf16.count <= 64, let field = PlayerField(rawValue: numbered ? "player-text" : row.id),
+                  grid.item(id: row.id) == nil,
                   row.icon == nil || row.icon == "play",
                   row.template == nil || field == .text, let align = TileAlign(rawValue: row.align ?? "start"),
                   row.grid.count == 4, row.grid.values.allSatisfy({ (0...40).contains($0) }),
                   let x = row.grid["x"], let y = row.grid["y"], let w = row.grid["w"], let h = row.grid["h"] else { return nil }
             var tile = PlayerTile(field, x * scale, y * scale, w * scale, h * scale)
+            if numbered { tile.numberedTextID = row.id }
             tile.timeline = TimelineOptions(seekStyle: row.seekStyle, showElapsed: row.showElapsed,
                                             showDuration: row.showDuration, showRemaining: row.showRemaining)
             tile.playerFinish = row.playerFinish
@@ -563,7 +719,7 @@ public struct PlayerGrid: Equatable, Sendable {
             tile.playIcon = row.icon != nil
             tile.padding = row.padding ?? 0
             tile.align = align
-            tile.maxLines = row.maxLines ?? 1
+            tile.maxLines = row.maxLines ?? (layout.version == 3 && field.metadata ? 0 : 1)
             if let text = row.template { tile.template = text }
             guard let next = grid.putting(tile) else { return nil }
             grid = next
@@ -626,28 +782,160 @@ public struct PlayerGrid: Equatable, Sendable {
         return Self(tiles)
     }
 
-    // The faceplate carries the transport. Compact windows and visual overrides use the fallback row.
     public static func deck(wide: Bool, disc: Bool) -> Self {
         deck(wide: wide, preset: disc ? .disc : .portable)
     }
 
+    // 1.8 mediaPresets.ts and grid.ts place editable controls over the hardware.
+    // Keep the native starter and record layouts independent of these templates.
     public static func deck(wide: Bool, preset: MediaPreset) -> Self {
-        var art = PlayerTile(.artwork, 0, 0, wide ? 15 : 30, wide ? 40 : 24)
+        let fitted = !wide && preset != .cassette && preset != .turntable
+        let full = preset != .turntable
+        let design = preset.design
+        let tape = design.style == "cassette", cd = design.style == "cd"
+        var art = PlayerTile(.artwork, full || !wide ? 0 : 3, full || !wide ? 0 : 1,
+                             full || !wide ? 30 : 13, full ? 40 : (wide ? 21 : 22))
         art.playerFinish = preset.finish
-        art.artwork = preset.design
-        let tape = art.artwork.style == "cassette"
-        let lettering: InfoStyle = preset == .disc ? .sleeve : .label
-        let x = wide ? 16 : 1, w = wide ? 14 : 28, y = wide ? 0 : 24
-        var tiles = [art, PlayerTile(.title, x, y, w, 3), PlayerTile(.artist, x, y + 3, w, 3),
-                     PlayerTile(.timeline, x, y + 6, w, 4)]
-        tiles[1].infoStyle = tape ? .display : lettering
-        tiles[2].infoStyle = tape ? .engraved : lettering
-        tiles[3].timeline.seekStyle = preset == .disc ? .lcd : .meter
-        if wide { tiles.append(PlayerTile(.queuePanel, x, 10, w, 23)) }
-        let actions: [PlayerField] = [.lyrics, .rating, .repeatMode, wide ? .shuffle : .queue, .output, .more]
-        for (i, field) in actions.enumerated() {
-            let left = i * w / actions.count
-            tiles.append(PlayerTile(field, x + left, wide ? 33 : 34, (i + 1) * w / actions.count - left, wide ? 7 : 6))
+        art.artwork = design
+        var tiles = [art]
+        func put(_ field: PlayerField, _ x: Int, _ y: Int, _ w: Int, _ h: Int) {
+            var tile = PlayerTile(field, x, y, w, h)
+            switch field {
+            case .toggle, .previous, .next:
+                tile.playIcon = field == .toggle
+                tile.iconSize = tile.playIcon ? (wide ? 34 : 42) : (wide ? 26 : 28)
+                preset.styleTransport(&tile, fitted: fitted)
+            case .repeatMode, .shuffle: tile.iconSize = 22
+            case .rating: tile.iconSize = 24
+            case .volume: tile.rotary = !fitted
+            case .timeline:
+                if preset == .halo {
+                    tile.timeline.seekStyle = .fader
+                    tile.appearance.faderOpacity = 0
+                } else if preset == .turntable {
+                    tile.timeline.seekStyle = .glow
+                } else {
+                    tile.timeline.seekStyle = preset == .disc ? .lcd : .meter
+                    if fitted && cd {
+                        tile.timeline.showElapsed = preset == .disc
+                        tile.timeline.showDuration = preset == .disc
+                    }
+                }
+            case .title, .artist:
+                if preset == .turntable || preset == .disc { tile.infoStyle = .sleeve }
+                else { tile.infoStyle = cd ? .label : .engraved }
+                if preset == .turntable || (fitted && cd && field == .artist) { tile.appearance.textSize = "small" }
+                if fitted && cd && field == .title { tile.appearance.vAlign = "end" }
+                if fitted && preset == .halo { tile.align = .end }
+            case .elapsed: tile.infoStyle = .display
+            default: break
+            }
+            tiles.append(tile)
+        }
+
+        if wide {
+            put(.close, 1, 0, 2, 5)
+            if !tape {
+                put(.title, 1, 22, 13, 3)
+                put(.artist, 1, 25, 13, 3)
+            }
+            put(.favorite, 14, 22, 3, 5)
+            put(.timeline, 1, 28, 16, 4)
+            put(.repeatMode, 1, 32, 3, 4)
+            put(.previous, 4, 32, 3, 4)
+            put(.toggle, 7, 32, 4, 4)
+            put(.next, 11, 32, 3, 4)
+            put(.shuffle, 14, 32, 3, 4)
+            put(.lyrics, 1, 36, 4, 4)
+            put(.output, 5, 36, 4, 4)
+            put(.queue, 9, 36, 4, 4)
+            put(.more, 13, 36, 4, 4)
+            put(.queuePanel, 18, 1, 11, 38)
+            if full { put(.volume, 16, 7, 2, 5) } else { put(.volume, 12, 18, 4, 4) }
+            return Self(tiles)
+        }
+
+        switch preset {
+        case .cassette, .turntable:
+            if !tape {
+                put(.title, 2, 22, 19, 2)
+                put(.artist, 2, 24, 19, 2)
+            }
+            put(.favorite, 21, 22, 4, 3)
+            put(.more, 25, 22, 4, 3)
+            put(.timeline, 2, 26, 26, 3)
+            put(.rating, 6, 29, 18, 2)
+            put(.repeatMode, 0, 31, 6, 5)
+            put(.previous, 6, 31, 6, 5)
+            put(.toggle, 12, 31, 6, 5)
+            put(.next, 18, 31, 6, 5)
+            put(.shuffle, 24, 31, 6, 5)
+            put(.lyrics, 3, 36, 8, 4)
+            put(.output, 11, 36, 8, 4)
+            put(.queue, 19, 36, 8, 4)
+            if full { put(.volume, 24, 1, 5, 5) } else { put(.volume, 26, 18, 4, 4) }
+        case .pocket, .portable, .recorder:
+            put(.close, 1, 0, 4, 4)
+            put(.favorite, 26, 0, 4, 4)
+            put(.toggle, 23, 5, 6, 6)
+            put(.previous, 23, 12, 6, 5)
+            put(.next, 23, 18, 6, 5)
+            put(.queue, 23, 24, 6, 5)
+            put(.timeline, 2, 30, 26, 4)
+            put(.volume, 2, 35, 9, 4)
+            put(.repeatMode, 11, 35, 4, 4)
+            put(.shuffle, 15, 35, 4, 4)
+            put(.output, 19, 35, 4, 4)
+            put(.lyrics, 23, 35, 3, 4)
+            put(.more, 26, 35, 4, 4)
+        case .studio, .clear:
+            put(.close, 1, 0, 4, 4)
+            put(.volume, 8, 0, 13, 4)
+            put(.output, 25, 0, 4, 4)
+            put(.title, 3, 24, 18, 2)
+            put(.artist, 3, 26, 18, 2)
+            put(.elapsed, 22, 24, 6, 4)
+            put(.timeline, 3, 28, 24, 3)
+            put(.previous, 3, 31, 7, 6)
+            put(.toggle, 11, 31, 8, 6)
+            put(.next, 20, 31, 7, 6)
+            put(.repeatMode, 2, 37, 4, 3)
+            put(.shuffle, 6, 37, 4, 3)
+            put(.favorite, 10, 37, 4, 3)
+            put(.lyrics, 14, 37, 4, 3)
+            put(.queue, 18, 37, 4, 3)
+            put(.more, 22, 37, 5, 3)
+        case .disc:
+            put(.close, 1, 0, 4, 4)
+            put(.output, 25, 0, 4, 4)
+            put(.more, 25, 4, 4, 4)
+            put(.previous, 4, 23, 6, 5)
+            put(.toggle, 12, 23, 6, 5)
+            put(.next, 20, 23, 6, 5)
+            put(.title, 3, 28, 24, 2)
+            put(.artist, 3, 30, 24, 2)
+            put(.timeline, 3, 32, 24, 3)
+            put(.volume, 2, 35, 9, 4)
+            put(.repeatMode, 11, 35, 3, 4)
+            put(.shuffle, 14, 35, 3, 4)
+            put(.lyrics, 17, 35, 3, 4)
+            put(.queue, 20, 35, 3, 4)
+            put(.favorite, 23, 35, 4, 4)
+        case .halo:
+            put(.close, 1, 0, 4, 4)
+            put(.lyrics, 13, 0, 4, 4)
+            put(.queue, 17, 0, 4, 4)
+            put(.output, 21, 0, 4, 4)
+            put(.more, 25, 0, 4, 4)
+            put(.volume, 2, 28, 8, 4)
+            put(.title, 11, 28, 17, 2)
+            put(.artist, 11, 30, 17, 2)
+            put(.timeline, 2, 32, 26, 3)
+            put(.shuffle, 1, 35, 5, 5)
+            put(.previous, 7, 35, 5, 5)
+            put(.toggle, 13, 35, 6, 5)
+            put(.next, 20, 35, 5, 5)
+            put(.repeatMode, 25, 35, 5, 5)
         }
         return Self(tiles)
     }

@@ -22,6 +22,7 @@ extension LibraryPlayer {
 
 #if os(tvOS)
 struct QuickBrowser: View {
+    @Environment(\.appLanguage) private var language
     let session: DroppedNeedle.LibrarySession
     @ObservedObject var player: LibraryPlayer
     let song: Track
@@ -143,7 +144,7 @@ struct QuickBrowser: View {
             do {
                 let result = try await folder.read(session, layout: model.layout, discover: model.discover,
                                                  filters: model.filters, displays: model.displays, playing: song,
-                                                 libraryLayout: model.library, includeSamples: true)
+                                                 libraryLayout: model.library, includeSamples: true, language: language)
                 guard !Task.isCancelled, request == current else { return }
                 if page.query != nil, let hint = folder.searchHint {
                     model.rememberSearch(hint.term, hint.destination, scope: hint.scope)
@@ -160,7 +161,7 @@ struct QuickBrowser: View {
                 loading = nil
             } catch let error as SoundUnavailable {
                 guard !Task.isCancelled, request == current else { return }
-                history.open(folder, rows: [], empty: error.rawValue)
+                history.open(folder, rows: [], empty: language[error.label])
                 loading = nil
             } catch DNError.signedOut {
                 if !Task.isCancelled && request == current { expired() }
@@ -354,7 +355,7 @@ struct QuickBrowser: View {
                                         .accessibilityLabel(row.exploreLabel + " " + row.title + " · " + row.detail)
                                         .focused($focus, equals: .explore(index))
                                 } else if let pin = row.homePin {
-                                    PinButton(pin, model: model, suffix: pin.kind == .track ? " song" : "") {
+                                    PinButton(pin, model: model, specifyKind: pin.kind == .track) {
                                         if page.followsPins { history.remember(.row(index)) }
                                     }
                                     .accessibilityHint("On Home · " + row.title + " · " + row.detail)

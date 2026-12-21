@@ -90,6 +90,7 @@ public struct TransferPage: Sendable {
     let viewer: RequestViewer
     let group: String?
     let page: Int
+    public let sourceNotice: String?
     public var historyAction: String { group == nil ? "Hide history" : "Dismiss album notices" }
     public var historyScope: String { viewer.admin ? "for everyone on this server" : "for your account" }
     public var historyPrompt: String {
@@ -205,11 +206,34 @@ struct TransferWire: Decodable {
 private struct TransferEnvelope: Decodable {
     let page: Int?
     let pageSize: Int
+    var hasMore: Bool { items.count == pageSize }
     let items: [TransferWire]
+    let sourcesPaused: Bool?
+    let clientIssues: [Issue]?
+
+    struct Issue: Decodable {
+        let client: String?
+        let kind: String?
+    }
+
+    func sourceNotice(admin: Bool) -> String? {
+        var messages = sourcesPaused == true ? ["DN downloads are paused until a source is available."] : []
+        if admin {
+            let clients = ["slskd": "slskd", "sabnzbd": "SABnzbd", "nzbget": "NZBGet", "deemix": "deemix"]
+            let reasons = ["not_set_up": "needs setup", "not_signed_in": "needs sign-in",
+                           "unreachable": "is unreachable", "folder_unusable": "can’t use its download folder"]
+            for issue in clientIssues ?? [] {
+                guard let client = clients[issue.client ?? ""], let reason = reasons[issue.kind ?? ""] else { continue }
+                let message = "\(client) \(reason)."
+                if !messages.contains(message) { messages.append(message) }
+            }
+        }
+        return messages.isEmpty ? nil : messages.joined(separator: "\n")
+    }
 }
 
 extension DroppedNeedle.LibrarySession {
-    private func transferRows(page: Int, size: Int, filter: [URLQueryItem]) async throws -> ([TransferWire], Bool) {
+    private func transferRows(page: Int, size: Int, filter: [URLQueryItem]) async throws -> TransferEnvelope {
         try Task.checkCancellation()
         let call = request("downloads/tasks", query: [
             URLQueryItem(name: "page", value: String(page)), URLQueryItem(name: "page_size", value: String(size))
@@ -219,14 +243,15 @@ extension DroppedNeedle.LibrarySession {
         let data = try reply.decode(TransferEnvelope.self)
         guard (1...100).contains(data.pageSize), data.items.count <= data.pageSize,
               data.page == nil || data.page == page else { throw DNError.invalidResponse }
-        return (data.items, data.items.count == data.pageSize)
+        return data
     }
 
     public func serverDownloads(page: Int = 1, group: String? = nil) async throws -> TransferPage {
         guard page > 0, group.map({ UUID(uuidString: $0)?.uuidString.lowercased() == $0 }) ?? true,
               let viewer = try await requestViewer() else { throw RequestChanged() }
         let filter = group.map { [URLQueryItem(name: "release_group_mbid", value: $0)] } ?? []
-        let (recent, more) = try await transferRows(page: page, size: 30, filter: filter)
+        let response = try await transferRows(page: page, size: 30, filter: filter)
+        let (recent, more) = (response.items, response.hasMore)
         if let group, recent.contains(where: { $0.releaseGroupMbid?.lowercased() != group }) { throw RequestChanged() }
         var order = [String]()
         var tasks = [String: ServerDownload]()
@@ -240,7 +265,8 @@ extension DroppedNeedle.LibrarySession {
                 var seen = Set<String>()
                 var index = 1
                 while true {
-                    let (rows, next) = try await transferRows(page: index, size: 100, filter: [URLQueryItem(name: "status", value: status)])
+                    let batch = try await transferRows(page: index, size: 100, filter: [URLQueryItem(name: "status", value: status)])
+                    let (rows, next) = (batch.items, batch.hasMore)
                     let before = seen.count
                     for row in rows where row.status == status {
                         guard let task = row.display(viewer) else { continue }
@@ -254,7 +280,7 @@ extension DroppedNeedle.LibrarySession {
         }
         let sorted = order.compactMap { tasks[$0] }
         return TransferPage(items: TransferStage.allCases.flatMap { stage in sorted.filter { $0.stage == stage } }, hasMore: more, viewer: viewer,
-                            group: group, page: page)
+                            group: group, page: page, sourceNotice: response.sourceNotice(admin: viewer.admin))
     }
 
     // DN acts on every page within this scope. Check for a role change before submitting.
@@ -280,7 +306,8 @@ extension DroppedNeedle.LibrarySession {
         var page = 1
         var seen = Set<String>()
         while true {
-            let (rows, next) = try await transferRows(page: page, size: 100, filter: [URLQueryItem(name: "release_group_mbid", value: group)])
+            let batch = try await transferRows(page: page, size: 100, filter: [URLQueryItem(name: "release_group_mbid", value: group)])
+            let (rows, next) = (batch.items, batch.hasMore)
             let matches = rows.filter { $0.id == id }
             guard matches.count <= 1 else { throw RequestChanged() }
             if let match = matches.first { return match }

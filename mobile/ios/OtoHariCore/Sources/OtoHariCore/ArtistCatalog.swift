@@ -1,4 +1,5 @@
 import Foundation
+import CoreFoundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -34,6 +35,17 @@ public struct CatalogArtist: Sendable, Identifiable {
 
 public enum Discography: String, CaseIterable, Sendable {
     case all = "All releases", albums = "Albums", eps = "EPs", singles = "Singles", topAlbums = "Top albums", topSongs = "Top songs"
+
+    public var label: InterfaceLabel {
+        switch self {
+        case .all: return .artistAllReleases
+        case .albums: return .navAlbums
+        case .eps: return .artistEPs
+        case .singles: return .artistSingles
+        case .topAlbums: return .artistTopAlbums
+        case .topSongs: return .artistTopSongs
+        }
+    }
 }
 
 public struct ArtistEntry: Sendable {
@@ -42,27 +54,29 @@ public struct ArtistEntry: Sendable {
     public let owned: Bool
     public let albumID: String?
     public let song: Track?
+    public internal(set) var place: AlbumPlace? = nil
 
     fileprivate static func album(_ row: Row, artist: CatalogArtist, chart: Bool) -> ArtistEntry? {
         let title = row.label("title")
         guard !title.isEmpty else { return nil }
         let group = row.catalogID(chart ? "musicbrainz_id" : "id")
         let local = row["in_library"] as? Bool == true
-        let album = chart && local ? row.local("local_id") : nil
+        let album = row.local("local_album_id") ?? (chart && local ? row.local("local_id") : nil)
         let year = (row["year"] as? Int).flatMap { (1...9999).contains($0) ? String($0) : nil }
         let context = [row.label(chart ? "release_type" : "type"), year ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
         let credit = row.label("artist_name")
         let sample = CatalogItem(kind: .album, title: title, artist: credit.isEmpty ? artist.name : credit,
                                  context: context, requested: row["requested"] as? Bool == true, group: group,
                                  requestable: row["in_library"] as? Bool == false && row["requested"] as? Bool == false)
-        return ArtistEntry(sample: sample, group: group, owned: local && (group != nil || album != nil), albumID: album, song: nil)
+        return ArtistEntry(sample: sample, group: group, owned: local && (group != nil || album != nil), albumID: album, song: nil, place: row.albumPlace)
     }
 }
 
 public struct ArtistPage: Sendable {
     public let entries: [ArtistEntry]
     public let next: Int?
-    public let notice: String
+    public let message: InterfaceLabel?
+    public var notice: String { message.map { AppLanguage.en[$0] } ?? "" }
 }
 
 private struct Position: Hashable {
@@ -70,9 +84,9 @@ private struct Position: Hashable {
     let disc, track: Int
 
     init?(_ row: Row) {
-        guard let group = row.catalogID("release_group_mbid"), let track = row["track_number"] as? Int, track > 0 else { return nil }
+        guard let group = row.catalogID("release_group_mbid"), let track = row.positiveNumber("track_number") else { return nil }
         let missing = row["disc_number"] == nil || row["disc_number"] is NSNull
-        guard let disc = missing ? 1 : row["disc_number"] as? Int, disc > 0 else { return nil }
+        guard let disc = missing ? 1 : row.positiveNumber("disc_number") else { return nil }
         self.group = group
         self.disc = disc
         self.track = track
@@ -84,12 +98,22 @@ public struct FollowState: Equatable, Sendable {
     public let artist: String
     public let followed, autoDownload: Bool
 
+    // Include approval in equality to invalidate stale unfollow confirmations.
+    private let approval: String?
+    public var pendingDownload: Bool { autoDownload && approval == "pending" }
+
     fileprivate init(_ row: Row, for artist: CatalogArtist) throws {
-        guard row.catalogID("artist_mbid") == artist.id, let followed = row["followed"] as? Bool,
-              let automatic = row["auto_download"] as? Bool else { throw DNError.invalidResponse }
+        guard row.catalogID("artist_mbid") == artist.id,
+              let followed = row["followed"] as? NSNumber, CFGetTypeID(followed) == CFBooleanGetTypeID(),
+              let automatic = row["auto_download"] as? NSNumber, CFGetTypeID(automatic) == CFBooleanGetTypeID()
+        else { throw DNError.invalidResponse }
+        if let value = row["auto_download_state"], !(value is NSNull) {
+            guard let state = value as? String else { throw DNError.invalidResponse }
+            approval = state
+        } else { approval = nil }
         self.artist = artist.id
-        self.followed = followed
-        autoDownload = automatic
+        self.followed = followed.boolValue
+        autoDownload = automatic.boolValue
     }
 }
 
@@ -142,7 +166,7 @@ public extension DroppedNeedle.LibrarySession {
             }
             let warming = data["warming"] as? Bool == true
             guard let next, entries.isEmpty, page < 4, !warming else {
-                return ArtistPage(entries: entries, next: next, notice: warming ? "DN is building this catalog. Refresh in a moment." : "")
+                return ArtistPage(entries: entries, next: next, message: warming ? .artistWarming : nil)
             }
             start = next
         }
@@ -163,14 +187,14 @@ public extension DroppedNeedle.LibrarySession {
     private func artistChart(_ artist: CatalogArtist, songs: Bool, count: Int = 20) async throws -> ArtistPage {
         let key = songs ? "songs" : "albums"
         let data = try await read("artists/" + artist.id + "/top-" + key, query: [.init(name: "count", value: String(count))])
-        var notice = ""
-        if !(data["needs_account"] as? [Any] ?? []).isEmpty { notice = "Link a listening account in DN to see this chart." }
-        else if data["configured"] as? Bool == false { notice = "No listening service configured on this server." }
-        else if !(data["unavailable_sources"] as? [Any] ?? []).isEmpty { notice = "Some listening sources are unavailable." }
+        var notice: InterfaceLabel?
+        if !(data["needs_account"] as? [Any] ?? []).isEmpty { notice = .artistLinkAccount }
+        else if data["configured"] as? Bool == false { notice = .artistNoService }
+        else if !(data["unavailable_sources"] as? [Any] ?? []).isEmpty { notice = .artistSomeUnavailable }
         guard let records = data[key] as? [Row] else { throw DNError.invalidResponse }
         let rows = records.prefix(count)
         if !songs {
-            return ArtistPage(entries: rows.compactMap { ArtistEntry.album($0, artist: artist, chart: true) }, next: nil, notice: notice)
+            return ArtistPage(entries: rows.compactMap { ArtistEntry.album($0, artist: artist, chart: true) }, next: nil, message: notice)
         }
         var seen = Set<Position>()
         let positions = rows.compactMap(Position.init).filter { seen.insert($0).inserted }
@@ -181,7 +205,7 @@ public extension DroppedNeedle.LibrarySession {
                 guard let matches = result["items"] as? [Row] else { throw DNError.invalidResponse }
                 files = matches.filter { $0.label("source") == "local" }
             } catch DNError.signedOut { throw DNError.signedOut }
-            catch { try Task.checkCancellation(); notice = "Couldn’t check your library. Previews are still available." }
+            catch { try Task.checkCancellation(); notice = .artistPreviewOnly }
         }
         let entries = rows.compactMap { row -> ArtistEntry? in
             let title = row.label("title")
@@ -189,16 +213,19 @@ public extension DroppedNeedle.LibrarySession {
             let credit = row.label("artist_name")
             let name = credit.isEmpty ? artist.name : credit
             let album = row.label("release_name")
-            let file = Position(row).flatMap { position in files.first { Position($0) == position } }
-            var track: Track?
-            if let file, let id = file.local("track_source_id") {
-                track = Track(id: id, title: title, artistName: name, albumId: "", albumTitle: album,
-                              seed: RadioSeed(row), durationSeconds: file.trackLength)
+            let track = Position(row).flatMap { position -> Track? in
+                // DN resolves one local file per position. Ambiguous answers keep the preview.
+                let matches = files.filter { Position($0) == position }
+                guard matches.count == 1, let file = matches.first, let id = file.local("track_source_id") else { return nil }
+                return Track(id: id, title: title, artistName: name, albumId: "", albumTitle: album,
+                             seed: RadioSeed(row), durationSeconds: file.trackLength,
+                             trackNumber: position.track, discNumber: position.disc, format: file.sourceFormat,
+                             coverTile: "group:" + position.group)
             }
             let sample = CatalogItem(kind: .track, title: title, artist: name, context: album, requested: false)
             return ArtistEntry(sample: sample, group: row.catalogID("release_group_mbid"), owned: track != nil, albumID: nil, song: track)
         }
-        return ArtistPage(entries: entries, next: nil, notice: notice)
+        return ArtistPage(entries: entries, next: nil, message: notice)
     }
 
     private func sendCatalog(_ method: String, _ path: String, _ fields: Row) async throws -> Row {
@@ -212,13 +239,24 @@ public extension DroppedNeedle.LibrarySession {
         return row
     }
 
+    func availableFollowStatus(_ artist: CatalogArtist) async throws -> FollowState? {
+        let reply = try await client.fetch(request("artists/" + artist.id + "/follow-status"), 8_388_608)
+        if [403, 404, 405, 501].contains(reply.status) { return nil }
+        guard reply.status == 200, let row = try JSONSerialization.jsonObject(with: reply.data) as? Row
+        else { throw DNError.invalidResponse }
+        return try FollowState(row, for: artist)
+    }
+
     func followStatus(_ artist: CatalogArtist) async throws -> FollowState {
-        try await FollowState(read("artists/" + artist.id + "/follow-status"), for: artist)
+        guard let status = try await availableFollowStatus(artist) else { throw DNError.invalidResponse }
+        return status
     }
 
     func toggleFollow(_ artist: CatalogArtist, previous: FollowState) async throws -> FollowState {
         guard try await followStatus(artist) == previous else { throw DNError.invalidResponse }
-        let result = try await sendCatalog("PUT", "artists/" + artist.id + "/follow", ["followed": !previous.followed])
+        var body: Row = ["followed": !previous.followed]
+        if !previous.followed { body["artist_name"] = artist.name.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let result = try await sendCatalog("PUT", "artists/" + artist.id + "/follow", body)
         let updated = try FollowState(result, for: artist)
         guard updated.followed != previous.followed else { throw DNError.invalidResponse }
         return updated

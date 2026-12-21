@@ -130,6 +130,40 @@ final class OfflineLibraryClientTests: ClientFixture {
 }
 
 final class OfflineLibraryTests: XCTestCase {
+    func testRetryOnlyLastAttemptedFailuresStillInTheManualQueue() {
+        let paused = Track(id: "paused", title: "Pending", artistName: "Band", albumId: "a", albumTitle: "Album")
+        var failures = ManualDownloadFailures()
+        let pending = [paused, song]
+        XCTAssertTrue(failures.remaining(pending).isEmpty)
+        failures.record(song)
+        XCTAssertEqual(failures.remaining(pending + [song]), [song])
+        XCTAssertTrue(failures.remaining([paused]).isEmpty)
+        XCTAssertTrue(failures.remaining(pending).isEmpty)
+        failures.record(song)
+        failures.begin()
+        XCTAssertTrue(failures.remaining(pending).isEmpty)
+    }
+
+    func testSelectedCopiesBindToCurrentFileAndOrigin() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let manual = SavedTrack(track: song, file: file, bytes: 100, automatic: false)
+        let track = Track(id: "other", title: "Song", artistName: "Band", albumId: "a", albumTitle: "Album")
+        let automatic = SavedTrack(track: track, file: file.appendingPathComponent("other"), bytes: 100, automatic: true)
+        let local = [song.id: manual, track.id: automatic]
+        XCTAssertNil(SavedCopyBatch([], local: local))
+        XCTAssertNil(SavedCopyBatch([song, track], local: [song.id: manual]))
+        XCTAssertFalse(try XCTUnwrap(SavedCopyBatch([song], local: local)).canKeep)
+        let selected = try XCTUnwrap(SavedCopyBatch([track, song, track], local: local))
+        XCTAssertEqual(selected.files, [automatic, manual])
+        XCTAssertTrue(selected.canKeep)
+        XCTAssertTrue(selected.current(in: local))
+        XCTAssertFalse(selected.current(in: [song.id: manual]))
+        let promoted = SavedTrack(track: track, file: automatic.file, bytes: 100, automatic: false)
+        XCTAssertFalse(selected.current(in: [song.id: manual, track.id: promoted]))
+        let replacement = SavedTrack(track: song, file: file.appendingPathComponent("new"), bytes: 100, automatic: false)
+        XCTAssertFalse(selected.current(in: [song.id: replacement, track.id: automatic]))
+    }
+
     private let song = Track(id: "id:2", title: "A / B", artistName: "Band", albumId: "a", albumTitle: "Album")
 
     func testCachedSmartOrderRequiresSameSessionAndRules() async throws {

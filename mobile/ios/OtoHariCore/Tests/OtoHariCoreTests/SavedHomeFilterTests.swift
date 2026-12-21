@@ -19,6 +19,31 @@ private let oneFilter = #"{"layouts":{"home":[{"id":"library-filter-ccc00001-a31
 private let initialHome = HomeSetup(order: HomeArrangement(HomeLayout()), displays: [:])
 
 final class SavedHomeFilterClientTests: ClientFixture {
+    func testEditAdjacentFiltersAndBuiltinWithoutMovingTheOtherBoard() throws {
+        var first = FilteredSection()
+        first.name = "First"
+        first.home = SectionSlot()
+        first.home?.display = ShelfDisplay(suggested: "library.tracks")
+        var second = FilteredSection()
+        second.name = "Second"
+        second.home = SectionSlot()
+        let rows = [first, second]
+        let builtins = ["albums", "artists"]
+        let ordered = rows.sectionKeys(builtins, home: true)
+        XCTAssertEqual(ordered, [first.key, second.key, "albums", "artists"])
+        let swapped = rows.inBoardOrder([second.key, first.key, "albums", "artists"], home: true)
+        let moved = swapped.inBoardOrder([second.key, "albums", first.key, "artists"], home: true)
+        let restored = try FilteredSection.decode(FilteredSection.encode(moved))
+        XCTAssertEqual(restored.sectionKeys(builtins, home: true), [second.key, "albums", first.key, "artists"])
+        XCTAssertEqual(restored.first?.home?.display, first.home?.display)
+        XCTAssertEqual(restored.map(\.library), rows.map(\.library))
+        let removed = restored.inBoardOrder([second.key, first.key, "artists"], home: true)
+        XCTAssertEqual(removed.sectionKeys(["artists"], home: true), [second.key, first.key, "artists"])
+        let hidden = removed.inBoardOrder([first.key, "artists"], home: true)
+        XCTAssertNil(hidden.last?.home)
+        XCTAssertEqual(hidden.sectionKeys([], home: false), [first.key, second.key])
+    }
+
     func testSharedFiltersRetainSeparateOrderAfterReload() throws {
         let extra = #"{"id":"library-filter-ccc00003-a312-4fec-91c3-234560000000"},{"id":"library-filter-ccc00002-a312-4fec-91c3-234560000000"},"#
         let raw = savedBoard.replacingOccurrences(of: "\"library\":[", with: "\"library\":[" + extra)

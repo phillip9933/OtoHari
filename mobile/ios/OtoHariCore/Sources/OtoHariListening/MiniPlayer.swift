@@ -120,18 +120,18 @@ struct MiniPlayer: View {
     #if os(iOS)
     @ViewBuilder private func miniIcon(_ symbol: String) -> some View {
         switch symbol {
-        case "play.fill": glyph("oh_play")
-        case "pause.fill": glyph("oh_pause")
-        case "forward.end.fill": glyph("oh_skip_forward")
-        case "backward.end.fill": glyph("oh_skip_back")
-        case "music.note.list": glyph("oh_list_music")
-        case "arrow.clockwise": glyph("oh_refresh_cw")
+        case "play.fill": glyph("play")
+        case "pause.fill": glyph("pause")
+        case "forward.end.fill": glyph("skip_forward")
+        case "backward.end.fill": glyph("skip_back")
+        case "music.note.list": glyph("list_music")
+        case "arrow.clockwise": glyph("refresh_cw")
         default: Image(systemName: symbol)
         }
     }
 
     private func glyph(_ name: String) -> some View {
-        Image(name, bundle: .module).renderingMode(.template).resizable().scaledToFit()
+        AppGlyph(name: name)
             .frame(width: 24, height: 24)
     }
     #endif

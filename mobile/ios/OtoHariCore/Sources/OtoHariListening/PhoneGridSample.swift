@@ -55,7 +55,8 @@ struct PhoneGridSample: View {
             }.foregroundStyle(colors.accent).padding(CGFloat(part.padding))
         } else if part.field.metadata {
             DeckCaption(tile: part, text: caption(part)).padding(CGFloat(part.padding))
-        } else if part.field.progress && part.rotary != true && part.timeline.style == .standard && !part.showsFader {
+        } else if part.field.progress && part.rotary != true && part.timeline.style == .standard &&
+                    !part.showsFader && part.appearance.controlColorMode == nil {
             timeline(part.timeline).padding(CGFloat(part.padding))
         } else if let icon = glyph(part) {
             GeometryReader { area in
@@ -101,7 +102,7 @@ struct PhoneGridSample: View {
         case .elapsed: return "1:24"
         case .duration: return "3:42"
         case .remaining: return "−2:18"
-        default: return part.caption(title: "Track Title", artist: "Artist Name", album: "Album", index: 0, count: 12)
+        default: return part.caption(title: "Track Title", artist: "Artist Name", album: "Album", index: 0, count: 12, position: 84, duration: 222)
         }
     }
 

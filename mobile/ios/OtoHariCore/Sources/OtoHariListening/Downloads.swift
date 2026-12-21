@@ -41,8 +41,16 @@ struct DownloadControl: View {
         else if store.busy { TransferStatus(store: store) }
         else if single, let song = store.songs.first(where: { $0.track.id == tracks.first?.id }) {
             if song.cached { Text("Playback cache").foregroundStyle(.secondary) }
-            if song.automatic || song.cached { Button("Keep manually") { store.keep(song) } }
+            if song.automatic || song.cached {
+                Button("Keep manually") { store.keep(song) }
+                    #if os(iOS)
+                    .listeningSecondary()
+                    #endif
+            }
             Button("Remove download", role: .destructive) { confirm = true }
+                #if os(iOS)
+                .listeningSecondary()
+                #endif
                 .modalDialog("Remove downloaded copy?", isPresented: $confirm) {
                     Button("Remove", role: .destructive) { store.remove(song) }
                 } message: { Text("It will stay excluded from automatic downloads until you save it again.") }
@@ -52,6 +60,9 @@ struct DownloadControl: View {
                 if browseAction { Label(title, systemImage: "arrow.down.circle") }
                 else { Text(title) }
             }
+            #if os(iOS)
+            .listeningSecondary()
+            #endif
         } else if remaining > 0 && store.offlineOnly {
             Text("Not downloaded").foregroundStyle(.secondary)
         } else if remaining > 0 {
@@ -63,7 +74,19 @@ struct DownloadControl: View {
                     }.frame(maxWidth: .infinity, minHeight: 46, alignment: .leading).contentShape(Rectangle())
                 }.buttonStyle(.plain)
             } else {
-                Button(single ? "Download" : "Download \(remaining) shown") { store.save(tracks) }
+                Button { store.save(tracks) } label: {
+                    #if os(iOS)
+                    HStack(spacing: 8) {
+                        AppGlyph(name: "download").frame(width: 16, height: 16)
+                        Text(single ? "Download" : "Download \(remaining) shown")
+                    }
+                    #else
+                    Text(single ? "Download" : "Download \(remaining) shown")
+                    #endif
+                }
+                #if os(iOS)
+                .listeningSecondary()
+                #endif
             }
         } else { Text("Available offline").foregroundStyle(.secondary) }
         if store.current == nil, let message = store.message { Text(message).font(.caption) }
@@ -74,16 +97,29 @@ struct OfflineSmartButton: View {
     @ObservedObject var store: SavedMusic
     let list: DeviceList
     let play: ([Track]) -> Void
-    @State private var ids = [String]()
+    @State private var tracks = [Track]()
     var body: some View {
-        let tracks = store.downloaded(ids: ids)
+        let files = FileSnapshot(songs: store.songs, played: [], index: store.index, generation: store.feedback.generation,
+                                 sections: [], lists: [list], matchRevision: store.matchRevision)
         VStack {
-            if !tracks.isEmpty { Button("Play downloaded (\(tracks.count))") { play(tracks) } }
-        }.task(id: list) {
-            ids = []
-            let value = await store.matches(list)
-            if !Task.isCancelled { ids = value }
+            if !tracks.isEmpty {
+                Button("Play downloaded (\(tracks.count))") { play(tracks) }
+                    #if os(iOS)
+                    .listeningSecondary()
+                    #endif
+            }
+        }.task(id: files) {
+            tracks = []
+            let next = await resolve(files, store.feedback, list, await store.matches(list))
+            if !Task.isCancelled { tracks = next }
         }
+    }
+
+    private nonisolated func resolve(_ files: FileSnapshot, _ marks: FeedbackLedger, _ list: DeviceList,
+                                     _ cached: [String]) async -> [Track] {
+        guard !Task.isCancelled else { return [] }
+        return DownloadedLibrary(files.songs.map(\.track), index: files.index, feedback: marks)
+            .deviceSongs(list, cached: cached)
     }
 }
 
@@ -99,11 +135,17 @@ struct TransferStatus: View {
                     else { ProgressView(value: store.progress) }
                 }
                 Button(store.manual ? "Pause" : "Cancel") { store.cancel() }
+                    #if os(iOS)
+                    .listeningSecondary()
+                    #endif
             }.font(.caption)
         } else if store.busy {
             HStack {
                 Text("Updating downloads…").foregroundStyle(.tint)
                 Button("Cancel") { store.cancel() }
+                    #if os(iOS)
+                    .listeningSecondary()
+                    #endif
             }
         }
     }
@@ -118,11 +160,25 @@ private struct UnfinishedDownloads: View {
             if store.recoveryError { Text("Couldn’t read the unfinished download list.") }
             else {
                 Text("Unfinished downloads · \(store.unfinished.count)").foregroundStyle(.tint)
-                Text(store.unfinished.first?.title ?? "").lineLimit(1).foregroundStyle(.secondary)
+                if store.retryable.isEmpty {
+                    Text(store.unfinished.first?.title ?? "").lineLimit(1).foregroundStyle(.secondary)
+                } else {
+                    Text("Couldn’t download").font(.subheadline.weight(.semibold))
+                    ForEach(store.retryable) { song in
+                        Text([song.title, song.artistName].filter { !$0.isEmpty }.joined(separator: " · "))
+                            .lineLimit(2).foregroundStyle(.secondary)
+                    }
+                }
             }
-            HStack {
+            VStack(spacing: 8) {
                 if !store.offlineOnly && !store.recoveryError {
-                    Button("Resume") { store.save(store.unfinished) }
+                    if !store.retryable.isEmpty {
+                        Button("Retry failed") { store.save(store.retryable) }.listeningPrimary()
+                    }
+                    if store.retryable.count < store.unfinished.count {
+                        Button(store.retryable.isEmpty ? "Resume" : "Resume all") { store.save(store.unfinished) }
+                            .listeningSecondary()
+                    }
                 }
                 Button("Clear unfinished", role: .destructive) { confirm = true }
                     .modalDialog("Clear unfinished downloads?", isPresented: $confirm) {
@@ -137,6 +193,18 @@ private struct EarlierDownloadImport: View {
     @ObservedObject var store: SavedMusic
     var body: some View {
         if store.ready && !store.busy && !store.offlineOnly && store.hasEarlierDownloads {
+            #if os(iOS)
+            DownloadTool("Check for earlier downloads", icon: "arrow.down.circle") { store.checkEarlier() }
+                .sheet(isPresented: Binding(
+                    get: { store.earlierReview != nil }, set: { if !$0 { store.cancelReview() } }
+                )) {
+                    if let plan = store.earlierReview {
+                        PhoneImportReview(plan: plan, cancel: store.cancelReview) { include in
+                            store.checkEarlier(plan, includePending: include)
+                        }
+                    }
+                }
+            #else
             Button("Check for earlier downloads") { store.checkEarlier() }
                 .alert("Import earlier downloads?", isPresented: Binding(
                     get: { store.earlierReview != nil }, set: { if !$0 { store.cancelReview() } }
@@ -155,9 +223,64 @@ private struct EarlierDownloadImport: View {
                     let unavailable = plan.queueUnavailable ? "\nCouldn’t read the earlier queue." : ""
                     Text(copy + pending + unavailable + automatic + skipped)
                 }
+            #endif
         }
     }
 }
+
+#if os(iOS)
+private struct PhoneImportReview: View {
+    let plan: EarlierDownloads
+    let cancel: () -> Void
+    let submit: (Bool) -> Void
+    @State private var include = false
+    @Environment(\.listeningColors) private var colors
+    @Environment(\.appLanguage) private var language
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    var body: some View {
+        let pausedOnly = plan.count == 0
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Import earlier downloads?").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                if !pausedOnly {
+                    let size = ByteCountFormatter.string(fromByteCount: plan.bytes, countStyle: .file)
+                    Text((plan.count == 1 ? "1 song" : "\(plan.count) songs") + " · " + size).font(.headline)
+                    Text("Copy songs with available artwork, lyrics and waveforms. Original files stay in place.").foregroundStyle(colors.muted)
+                    if plan.automatic > 0 {
+                        Text(plan.automatic == 1 ? "1 automatic download will become a manual save." :
+                             "\(plan.automatic) automatic downloads will become manual saves.").foregroundStyle(colors.muted)
+                    }
+                }
+                if plan.pending > 0 {
+                    let jobs = plan.pending == 1 ? "1 unfinished song" : "\(plan.pending) unfinished songs"
+                    if pausedOnly {
+                        Text(jobs).font(.headline)
+                    } else {
+                        Divider()
+                        Toggle("Include " + jobs, isOn: $include).toggleStyle(DraftCheckStyle())
+                    }
+                    Text("These stay paused until you choose Resume in Downloads.").foregroundStyle(colors.muted)
+                }
+                if plan.queueUnavailable { Text("Couldn’t read earlier unfinished downloads.") }
+                if plan.skipped > 0 { Text("Unreadable files skipped · \(plan.skipped)") }
+                Divider()
+                let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+                layout {
+                    Button(language[.cancel], role: .cancel, action: cancel).frame(minHeight: 44)
+                    Button(pausedOnly ? "Add to paused" : "Import") { submit(pausedOnly || include) }.listeningPrimary()
+                }.frame(maxWidth: .infinity, alignment: .trailing)
+            }.padding(20).frame(maxWidth: 500, alignment: .leading)
+        }
+        .foregroundStyle(colors.text)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(colors.surface.ignoresSafeArea())
+        .presentationDetents(textSize.isAccessibilitySize ? [.large] : [.medium, .large])
+        .presentationDragIndicator(.visible)
+        .onChange(of: plan) { _ in include = false }
+    }
+}
+#endif
 
 private struct CacheSummary: View {
     @ObservedObject var store: SavedMusic
@@ -229,7 +352,7 @@ private struct PhoneOfflineHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Offline music").font(.largeTitle.bold()).foregroundStyle(colors.accent)
+                Text("Offline music").font(.largeTitle.bold()).foregroundStyle(colors.heading)
                 Spacer()
                 PageAction(label: "Download tools", icon: "sliders_horizontal") { tools.toggle() }
             }
@@ -249,13 +372,43 @@ private struct PhoneOfflineHeader: View {
 }
 #endif
 
+struct DownloadTool: View {
+    let title: String
+    let icon: String
+    let action: () -> Void
+
+    init(_ title: String, icon: String, action: @escaping () -> Void) {
+        self.title = title
+        self.icon = icon
+        self.action = action
+    }
+
+    var body: some View {
+        #if os(iOS)
+        Button(action: action) {
+            Label(title, systemImage: icon).multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+        #else
+        Button(title, action: action)
+        #endif
+    }
+}
+
 struct DownloadList<Rows: View>: View {
+    #if os(iOS)
+    @Environment(\.musicSelection) private var selection
+    #endif
     @ObservedObject var store: SavedMusic
     let query: String
     let searchFiles: (String) -> Void
     @State private var shelf: OfflineShelf = .saved
     @State private var typed: String?
     @State private var tools = false
+    #if os(iOS)
+    @State private var showMaintenance = false
+    @State private var clearOrder = false
+    #endif
     let lists: [DeviceList]
     let filters: [FilteredSection]
     let edit: (DownloadPolicy) -> Void
@@ -267,18 +420,47 @@ struct DownloadList<Rows: View>: View {
         let size = store.songs.reduce(Int64(0)) { $0 + $1.bytes }
         Text("\(store.songs.count) saved · \(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))")
             .foregroundStyle(.secondary)
+        #if os(iOS)
+        DownloadTool("Search downloads", icon: "magnifyingglass") { searchFiles((typed ?? query).trimmingCharacters(in: .whitespacesAndNewlines)) }
+        #endif
         CacheSummary(store: store)
         DownloadCollections(store: store, lists: lists, filters: filters, edit: edit, play: play)
+        #if os(iOS)
+        if !store.busy && ((!store.songs.isEmpty && !store.offlineOnly) || store.played != nil) {
+            Divider()
+            DisclosureGroup(isExpanded: $showMaintenance) {
+                maintenance
+            } label: {
+                Label("Song details and play history", systemImage: "clock.arrow.circlepath")
+                    .frame(minHeight: 44)
+            }
+        }
+        #else
+        maintenance
+        #endif
+    }
+
+    @ViewBuilder private var maintenance: some View {
         if !store.songs.isEmpty && !store.busy && !store.offlineOnly {
-            Button("Refresh favorites and ratings") { store.refreshMarks() }
-            Button("Refresh song details") { store.refreshDetails() }
+            DownloadTool("Refresh favorites and ratings", icon: "heart") { store.refreshMarks() }
+            DownloadTool("Refresh song details", icon: "info.circle") { store.refreshDetails() }
             Text("Update library details without downloading audio again.").font(.caption).foregroundStyle(.secondary)
-            Button(store.played == nil ? "Save recent plays" : "Refresh recent plays") { store.refreshPlayed() }
+            DownloadTool(store.played == nil ? "Save recent plays" : "Refresh recent plays", icon: "clock") { store.refreshPlayed() }
             Text("Save up to 100 downloads in DN play order. Refresh here to include newer plays.")
                 .font(.caption).foregroundStyle(.secondary)
         }
         if !store.busy && store.played != nil {
+            #if os(iOS)
+            DownloadTool("Clear saved play order", icon: "trash") { clearOrder = true }
+                .alert("Clear saved play order?", isPresented: $clearOrder) {
+                    Button("Clear", role: .destructive) { store.clearPlayed() }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("Only the order on this device will be cleared. Downloads and DN listening history will stay intact.")
+                }
+            #else
             Button("Clear saved play order") { store.clearPlayed() }
+            #endif
         }
     }
 
@@ -310,6 +492,7 @@ struct DownloadList<Rows: View>: View {
             LazyVStack(spacing: 14) {
                 #if os(iOS)
                 PhoneOfflineHeader(shelf: $shelf, count: request.files.count, query: Binding(get: { typed ?? query }, set: { typed = $0 }), tools: $tools)
+                    .onChange(of: tools) { open in if !open { showMaintenance = false } }
                 #endif
                 TransferStatus(store: store)
                 UnfinishedDownloads(store: store)
@@ -318,10 +501,7 @@ struct DownloadList<Rows: View>: View {
                 if let message = store.message { Text(message).font(.caption) }
                 if showTools {
                     #if os(iOS)
-                    StoragePanel {
-                        Button("Search downloads") { searchFiles(request.query) }
-                        toolsPanel
-                    }.listeningSecondary().controlSize(.large)
+                    StoragePanel { toolsPanel }
                     #else
                     toolsPanel
                     #endif
@@ -354,6 +534,10 @@ struct DownloadList<Rows: View>: View {
                 loaded = request
             } catch { /* A new query or inventory cancels the previous search. */ }
         }
+        #if os(iOS)
+        .onChange(of: request) { _ in selection?.close() }
+        .onChange(of: songs) { _ in selection?.close() }
+        #endif
     }
 }
 #endif

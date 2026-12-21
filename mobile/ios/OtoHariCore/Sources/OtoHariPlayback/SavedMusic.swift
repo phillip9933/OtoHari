@@ -10,6 +10,8 @@ public final class SavedMusic: ObservableObject {
     @Published public private(set) var ready = false
     @Published public private(set) var played: [String]?
     @Published public private(set) var current: Track?
+    private var manualFailures = ManualDownloadFailures()
+    @Published public private(set) var retryable = [Track]()
     public private(set) var lastManualFailures: Int?
     @Published public private(set) var remaining = 0
     @Published public private(set) var manual = false
@@ -250,9 +252,11 @@ public final class SavedMusic: ObservableObject {
         local = Dictionary(uniqueKeysWithValues: songs.map { ($0.track.id, $0) })
         do {
             unfinished = try await disk.manualQueue(completed: Set(local.keys))
+            retryable = manualFailures.remaining(unfinished)
             recoveryError = false
         } catch {
             unfinished = []
+            retryable = []
             recoveryError = true
         }
         manual = false
@@ -263,8 +267,13 @@ public final class SavedMusic: ObservableObject {
         busy = false
     }
 
+    @Published public private(set) var matchRevision = 0
+
     public func rememberMatches(_ list: DeviceList, songs: [Track]) async {
-        try? await disk.rememberMatches(list, songs: songs)
+        do {
+            try await disk.rememberMatches(list, songs: songs)
+            matchRevision += 1
+        } catch { /* A failed snapshot does not invalidate the previous results. */ }
     }
 
     public func matches(_ list: DeviceList) async -> [String] { await disk.matches(list) }
@@ -284,6 +293,17 @@ public final class SavedMusic: ObservableObject {
     func playable(_ id: String) -> SavedTrack? {
         guard let song = local[id], FileManager.default.fileExists(atPath: song.file.path) else { return nil }
         return song
+    }
+
+    // Observe completed downloads only. The player cancels this task on track change.
+    func upcomingWaveformFile(_ id: String) async -> URL? {
+        if let file = playable(id)?.file { return file }
+        for await saved in $songs.values {
+            guard !Task.isCancelled, !closed else { break }
+            if let song = saved.first(where: { $0.track.id == id }),
+               FileManager.default.fileExists(atPath: song.file.path) { return song.file }
+        }
+        return nil
     }
 
     func waveform(_ id: String, file: URL) async -> [Float]? {
@@ -428,7 +448,10 @@ public final class SavedMusic: ObservableObject {
             catch {
                 try Task.checkCancellation()
                 failures += 1
-                if budget == nil { lastManualFailures = failures }
+                if budget == nil {
+                    manualFailures.record(song)
+                    lastManualFailures = failures
+                }
                 if failures >= 3 { break }
             }
         }
@@ -535,10 +558,13 @@ public final class SavedMusic: ObservableObject {
                     self.progress = Double(plan.count - left) / Double(plan.count)
                 }
             }
+            let summary = plan.count == 1 ? "Imported 1 download." : "Imported \(plan.count) downloads."
             if includePending && plan.pending > 0 {
-                return "Imported \(plan.count) downloads. Choose Resume to fetch unfinished songs."
+                let added = plan.pending == 1 ? "1 paused download" : "\(plan.pending) paused downloads"
+                let imported = plan.count > 0 ? summary + " " : ""
+                return "\(imported)Added \(added). Choose Resume in Downloads to start."
             }
-            return "Imported \(plan.count) downloads. Earlier copies were kept."
+            return "\(summary) Earlier copies were kept."
         }
     }
 
@@ -574,6 +600,7 @@ public final class SavedMusic: ObservableObject {
         // Older paused requests join the recovery list, never this network operation.
         manual = (try? await disk.manualQueue(completed: Set(local.keys), adding: batch)) != nil
         try Task.checkCancellation()
+        manualFailures.begin()
         lastManualFailures = 0
         let result = try await transfer(batch)
         if var latest = index, !latest.excluded.isDisjoint(with: local.keys) {
@@ -582,6 +609,32 @@ public final class SavedMusic: ObservableObject {
         }
         if result == .failed && manual { return "Some songs couldn’t be saved. Resume from Downloads." }
         return result.message
+    }
+
+    public func selectedCopies(_ tracks: [Track], for owner: DroppedNeedle.LibrarySession) -> SavedCopyBatch? {
+        guard !closed, session.offlineScope == owner.offlineScope else { return nil }
+        return SavedCopyBatch(tracks, local: local)
+    }
+
+    // Acquire the worker once. Recheck all files after any in-flight cache writes finish.
+    public func editCopies(_ batch: SavedCopyBatch, keep: Bool) -> Bool {
+        guard !closed, ready, pending == nil, !busy, batch.current(in: local),
+              keep ? batch.canKeep : index != nil else { return false }
+        runBatch(network: false) { [self] in
+            guard batch.current(in: local) else { return "Downloads changed. Select the songs again." }
+            if !keep {
+                guard var latest = index else { throw DNError.invalidResponse }
+                latest.excluded.formUnion(batch.files.map { $0.track.id })
+                try await persist(latest)
+            }
+            for song in batch.files {
+                try Task.checkCancellation()
+                if !keep { try await disk.remove(song) }
+                else if song.automatic || song.cached { try await disk.makeManual(song) }
+            }
+            return keep ? "Saved as manual downloads." : "Removed from this device."
+        }
+        return true
     }
 
     public func keep(_ song: SavedTrack) {

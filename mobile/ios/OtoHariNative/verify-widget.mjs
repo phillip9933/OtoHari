@@ -9,6 +9,13 @@ const cli = createRequire(require.resolve('@capacitor/cli/package.json'));
 const file = (name) => fileURLToPath(new URL(name, import.meta.url));
 const read = (name) => readFileSync(file(name), 'utf8');
 const plist = (name) => cli('plist').parse(read(name));
+// Only the two phone hosts support explicitly opted-in private LAN HTTP.
+for (const fileName of ['Info.plist', 'WidgetHost-Info.plist']) {
+    assert.deepEqual(plist(fileName).NSAppTransportSecurity, {
+        NSExceptionDomains: Object.fromEntries(['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16']
+            .map(range => [range, { NSExceptionAllowsInsecureHTTPLoads: true }]))
+    });
+}
 const project = cli('xcode').project(file('OtoHariNative.xcodeproj/project.pbxproj'));
 project.parseSync();
 const objects = project.hash.project.objects;
@@ -17,6 +24,7 @@ const target = (name) => targets.find((key) => objects[key].name === name);
 const normal = target('OtoHariNative');
 const host = target('OtoHariNativeWidgets');
 const widget = target('NowPlayingWidget');
+const share = target('ShareSong');
 const phase = (id, kind) => objects[id].buildPhases.map((key) => objects[key]).find((p) => p.isa === kind);
 const pathFor = (id) => objects[id].path.replaceAll('"', '');
 const paths = (id, kind) => phase(id, kind).files.map((key) => pathFor(objects[key].fileRef));
@@ -26,7 +34,7 @@ assert.equal(phase(normal, 'PBXCopyFilesBuildPhase'), undefined);
 assert.deepEqual(objects[normal].dependencies, []);
 assert.equal(objects[objects[host].dependencies[0]].target, widget);
 assert.equal(phase(host, 'PBXCopyFilesBuildPhase').dstSubfolderSpec, 13);
-assert.deepEqual(paths(host, 'PBXCopyFilesBuildPhase'), ['NowPlayingWidget.appex']);
+assert.deepEqual(paths(host, 'PBXCopyFilesBuildPhase'), ['NowPlayingWidget.appex', 'ShareSong.appex']);
 assert.deepEqual(paths(widget, 'PBXSourcesBuildPhase').sort(), [
     'Widget/NowPlayingWidget.swift', 'Widget/PlayerWidgetSnapshot.swift'
 ]);
@@ -35,15 +43,39 @@ assert.deepEqual(paths(host, 'PBXSourcesBuildPhase').sort(), [
     'NativeWidget.swift', 'OtoHariNative.swift',
     'Widget/PlayerWidgetSnapshot.swift', 'Widget/WidgetPublishing.swift'
 ]);
-for (const id of [host, normal, widget]) {
+assert.deepEqual(objects[host].dependencies.map(key => objects[key].target), [widget, share]);
+assert.deepEqual(paths(share, 'PBXSourcesBuildPhase'), [
+    'ShareSong/ShareSongViewController.swift', '../OtoHariCore/Sources/OtoHariCore/SharedSongInbox.swift',
+    '../OtoHariCore/Sources/OtoHariCore/SongLink.swift'
+]);
+assert.deepEqual(paths(share, 'PBXResourcesBuildPhase'), ['ShareSong/PrivacyInfo.xcprivacy', 'ShareSong/Localizable.xcstrings']);
+for (const extension of ['Widget', 'ShareSong']) {
+    const { sourceLanguage, strings } = JSON.parse(read(extension + '/Localizable.xcstrings'));
+    assert.equal(sourceLanguage, 'en');
+    if (extension === 'ShareSong') {
+        const keys = Array.from(read('ShareSong/ShareSongViewController.swift')
+            .matchAll(/String\(localized: "([^"]+)"\)/g), m => m[1]);
+        assert.deepEqual(keys.sort(), Object.keys(strings).sort());
+    }
+    for (const [key, entry] of Object.entries(strings)) {
+        for (const locale of ['de', 'es', 'fr', 'it', 'ja']) {
+            const unit = entry.localizations[locale]?.stringUnit;
+            assert.equal(unit?.state, 'translated', extension + ' ' + key + ' ' + locale);
+            assert.ok(unit.value.trim());
+        }
+    }
+}
+assert.equal(plist('ShareSong/Info.plist').NSExtension.NSExtensionPointIdentifier, 'com.apple.share-services');
+assert.equal(plist('ShareSong/PrivacyInfo.xcprivacy').NSPrivacyTracking, false);
+for (const id of [host, normal, widget, share]) {
     for (const path of paths(id, 'PBXSourcesBuildPhase')) assert.ok(existsSync(file(path)), path);
     for (const key of objects[objects[id].buildConfigurationList].buildConfigurations) {
         const config = objects[key];
         assert.equal(pathFor(config.baseConfigurationReference), id === normal ? 'Native.xcconfig' : 'Widget.xcconfig');
-        if (id === widget) {
+        if (id === widget || id === share) {
             assert.equal(config.buildSettings.APPLICATION_EXTENSION_API_ONLY, 'YES');
             assert.equal(config.buildSettings.CODE_SIGN_ENTITLEMENTS.replaceAll('"', ''), 'Widget/Shared.entitlements');
-            assert.equal(config.buildSettings.PRODUCT_BUNDLE_IDENTIFIER, '"$(DN_WIDGET_HOST_ID).NowPlayingWidget"');
+            assert.equal(config.buildSettings.PRODUCT_BUNDLE_IDENTIFIER, `"$(DN_WIDGET_HOST_ID).${objects[id].name}"`);
         } else {
             const scheme = read('OtoHariNative.xcodeproj/xcshareddata/xcschemes/' + objects[id].name + '.xcscheme');
             assert.ok(scheme.includes('BlueprintIdentifier="' + id + '"'));

@@ -40,6 +40,7 @@ private extension View {
 }
 
 struct LibrarySortMenu: View {
+    @Environment(\.appLanguage) private var language
     let source: BrowseSource
     let serverPlaysAvailable: Bool
     let select: (LibrarySort) -> Void
@@ -49,20 +50,20 @@ struct LibrarySortMenu: View {
         let choices = source.sortChoices(serverPlaysAvailable)
         HStack {
             Button { select(current.reversed) } label: {
-                Text(current.title).foregroundStyle(.secondary).frame(minHeight: 44)
-            }.accessibilityHint("Reverse sort order")
+                Text(current.title(language)).foregroundStyle(.secondary).frame(minHeight: 44)
+            }.accessibilityHint(language[.sortReverse])
             Spacer(minLength: 8)
             Menu {
                 ForEach(choices, id: \.self) { field in
                     Button { select(field == current.field ? current.reversed : LibrarySort(field)) } label: {
-                        if field == current.field { Label(field.rawValue, systemImage: "checkmark") }
-                        else { Text(field.rawValue) }
+                        if field == current.field { Label(language[field.heading], systemImage: "checkmark") }
+                        else { Text(language[field.heading]) }
                     }
                 }
             } label: {
                 AppGlyph(name: "arrow_down_up").frame(width: 20, height: 20)
                     .frame(width: 44, height: 44).contentShape(Rectangle())
-            }.accessibilityLabel("Sort")
+            }.accessibilityLabel(language[.sortMenu])
         }
         if current.field == .plays {
             Text("Server plays include everyone’s listens on this server.")
@@ -93,6 +94,7 @@ private struct PageTile<Actions: View>: View {
     let title: String
     let subtitle: String
     let artwork: String
+    var group: String? = nil
     var artist: Pin?
     var cacheOnly: SavedMusic?
     var collection: Pick?
@@ -107,7 +109,7 @@ private struct PageTile<Actions: View>: View {
             CollectionCover(session: session, parts: collection.art.parts, side: side,
                             cacheOnly: cacheOnly, pin: collection.pin)
         } else {
-            AlbumThumbnail(session: session, id: artwork, side: side, artist: artist, cacheOnly: cacheOnly)
+            AlbumThumbnail(session: session, id: artwork, side: side, artist: artist, cacheOnly: cacheOnly, group: group)
         }
     }
 
@@ -163,6 +165,7 @@ private struct PageTile<Actions: View>: View {
 }
 
 struct PhoneLibraryPicks: View {
+    @Environment(\.appLanguage) private var language
     @Environment(\.listeningColors) private var colors
     let session: DroppedNeedle.LibrarySession
     @ObservedObject var model: HomeModel
@@ -174,7 +177,7 @@ struct PhoneLibraryPicks: View {
     @ViewBuilder private func options(_ pick: Pick) -> some View {
         if model.canPin {
             let candidate = remember ? pick.pin.remembering(pick.tracks) : pick.pin
-            Button(model.layout.contains(candidate) ? "Unpin" : "Pin") { model.toggle(candidate) }
+            Button(language[model.layout.contains(candidate) ? .unpinShort : .pinShort]) { model.toggle(candidate) }
         }
     }
 
@@ -184,7 +187,7 @@ struct PhoneLibraryPicks: View {
                 let pick = picks[index]
                 let pin = pick.pin
                 PageTile(session: session, display: display, title: pin.title, subtitle: pick.subtitle,
-                         artwork: pin.key, artist: pin.kind == .artist ? pin : nil, genre: pin.kind == .genre,
+                         artwork: pin.key, group: pin.artworkGroup, artist: pin.kind == .artist ? pin : nil, genre: pin.kind == .genre,
                          open: { open(index) }) {
                     if model.canPin {
                         Menu { options(pick) } label: {
@@ -239,7 +242,7 @@ struct PhoneLibraryTracks: View {
             ForEach(tracks.indices, id: \.self) { index in
                 let track = tracks[index]
                 PageTile(session: session, display: display, title: track.title, subtitle: subtitle(track),
-                         artwork: track.albumId, cacheOnly: cacheOnly, active: current == index, open: { play(index) }) {
+                         artwork: track.albumId, group: track.seed?.album, cacheOnly: cacheOnly, active: current == index, open: { play(index) }) {
                     PhoneAlbumButton(label: "More for " + track.title, icon: "ellipsis_vertical", raised: display.grid) {
                         action(track)
                     }

@@ -21,7 +21,7 @@ public enum ViewedKind: String, CaseIterable, Sendable {
     case artwork = "Artwork", lyrics = "Lyrics"
     public var limits: [Int] { self == .artwork ? [0, 32, 64, 128, 256, 512, 1024, 2048, 4096] : [0, 2, 8, 32] }
     var defaultMiB: Int { self == .artwork ? 64 : 8 }
-    var maxItem: Int { self == .artwork ? 4 << 20 : 512 << 10 }
+    package var maxItem: Int { self == .artwork ? 4 << 20 : 512 << 10 }
 
     func accepts(_ data: Data) -> Bool {
         guard !data.isEmpty, data.count <= maxItem else { return false }
@@ -198,6 +198,12 @@ public actor ViewedMedia {
     }
 }
 
+// Session-local so switching servers cannot change another library's artwork preference.
+actor AlbumArtworkRoute {
+    private(set) var usesLocalArtwork = false
+    func useLocalArtwork() { usesLocalArtwork = true }
+}
+
 extension DroppedNeedle.LibrarySession {
     func viewed(_ kind: ViewedKind, _ key: String, refresh: Bool = false, fetch: () async throws -> Reply) async throws -> Reply {
         guard let cache = viewedMedia, let ticket = await cache.lookup(kind, key) else { return try await fetch() }
@@ -224,11 +230,39 @@ extension DroppedNeedle.LibrarySession {
         return response
     }
 
-    func image(_ path: String, cache: Bool = true, refresh: Bool = false) async throws -> Reply {
-        var url = request(path, query: [.init(name: "size", value: "500")])
-        if refresh { url.setValue("no-cache", forHTTPHeaderField: "Cache-Control") }
-        if !cache { return try await client.fetch(url, 2_097_152) }
-        return try await viewed(.artwork, path, refresh: refresh) { try await client.fetch(url, 2_097_152) }
+    func image(_ path: String, cache: Bool = true, refresh: Bool = false, group: String? = nil) async throws -> Reply {
+        func readImage(_ route: String) async throws -> Reply {
+            var url = request(route, query: [.init(name: "size", value: "500")])
+            if refresh { url.setValue("no-cache", forHTTPHeaderField: "Cache-Control") }
+            return try await client.fetch(url, ViewedKind.artwork.maxItem)
+        }
+        func fetch() async throws -> Reply {
+            let prefix = "covers/album/"
+            guard path.hasPrefix(prefix) else { return try await readImage(path) }
+            let id = String(path.dropFirst(prefix.count))
+            guard validID(id) else { throw DNError.invalidResponse }
+            let local = "library/albums/" + id + "/artwork"
+            // DN 3.5 selects the preferred artwork. Older servers and proxies
+            // vary in their 404 bodies. Only a known route error can change
+            // the preference for other albums in this session.
+            var routeMissing = false
+            if !(await albumRoute.usesLocalArtwork) {
+                let reply = try await readImage(path)
+                guard reply.status == 404 else { return reply }
+                if !reply.data.isEmpty, let body = try? JSONSerialization.jsonObject(with: reply.data) as? Row {
+                    routeMissing = body.row("error").text("code") == "NOT_FOUND"
+                }
+            }
+            try Task.checkCancellation()
+            let fallback = try await readImage(local)
+            if routeMissing && fallback.status == 200 { await albumRoute.useLocalArtwork() }
+            guard fallback.status == 404, let group, let uuid = UUID(uuidString: group) else { return fallback }
+            try Task.checkCancellation()
+            return try await readImage("covers/release-group/" + uuid.uuidString.lowercased())
+        }
+        // Keep one cache key for the grid, current track, downloads and offline lookups.
+        if !cache { return try await fetch() }
+        return try await viewed(.artwork, path, refresh: refresh, fetch: fetch)
     }
 
     public func cachedArtwork(_ album: String, artist: Pin?, tile: String?) async -> Data? {

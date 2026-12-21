@@ -6,6 +6,7 @@ struct FindGenre: View {
     let rows: [Pick]
     let select: (DiscoverGuide) -> Void
     @Environment(\.listeningColors) private var colors
+    @Environment(\.appLanguage) private var language
     @State private var visible = false
     @State private var term = ""
     private var target: DiscoverGuide? { genreGuide(term) }
@@ -14,36 +15,49 @@ struct FindGenre: View {
         return text.isEmpty ? rows : rows.filter { $0.pin.title.localizedCaseInsensitiveContains(text) }
     }
 
+    private func showSearch() {
+        term = ""
+        visible = true
+    }
+
+    @ViewBuilder private var opener: some View {
+        if !television && rows.isEmpty {
+            LibraryShortcut(label: language[.discoverFindGenre], icon: "tags", action: showSearch)
+        } else {
+            Button(language[.discoverFindGenre], action: showSearch)
+        }
+    }
+
     var body: some View {
-        Button("Find a genre") { term = ""; visible = true }
+        opener
             .fullScreenCover(isPresented: $visible) {
                 VStack(alignment: .leading, spacing: television ? 26 : 14) {
                     #if os(iOS)
                     HStack(spacing: 10) {
-                        PhoneAlbumButton(label: "Cancel", icon: "arrow_left", raised: false) { visible = false }
-                        Text("Find a genre").font(.title3.weight(.semibold)).foregroundStyle(colors.text)
+                        PhoneAlbumButton(label: language[.cancel], icon: "arrow_left", raised: false) { visible = false }
+                        Text(language[.discoverFindGenre]).font(.title3.weight(.semibold)).foregroundStyle(colors.text)
                         Spacer()
                     }
-                    TextField("Genre name", text: $term)
+                    TextField(language[.genreInput], text: $term)
                         .onSubmit { if let target { choose(target) } }
                         .listeningInput()
                     if target == nil && !term.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        Text("Enter a shorter, valid genre name.").font(.caption).foregroundStyle(colors.muted)
+                        Text(language[.genreInvalid]).font(.caption).foregroundStyle(colors.muted)
                     }
-                    Button("Browse genre") { if let target { choose(target) } }
+                    Button(language[.genreBrowse]) { if let target { choose(target) } }
                         .listeningPrimary()
                         .disabled(target == nil)
                     #else
                     HStack {
-                        Button("Cancel") { visible = false }
-                        Text("Find a genre").font(.headline)
+                        Button(language[.cancel]) { visible = false }
+                        Text(language[.discoverFindGenre]).font(.headline)
                     }
-                    TextField("Genre name", text: $term)
+                    TextField(language[.genreInput], text: $term)
                         .onSubmit { if let target { choose(target) } }
                     if target == nil && !term.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        Text("Enter a shorter, valid genre name.").foregroundStyle(.secondary)
+                        Text(language[.genreInvalid]).foregroundStyle(.secondary)
                     }
-                    Button("Browse genre") { if let target { choose(target) } }.disabled(target == nil)
+                    Button(language[.genreBrowse]) { if let target { choose(target) } }.disabled(target == nil)
                     #endif
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: television ? 25 : 10) {

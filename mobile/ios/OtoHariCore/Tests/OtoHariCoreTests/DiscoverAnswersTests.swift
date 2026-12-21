@@ -574,9 +574,11 @@ extension DiscoverAnswersClientTests {
         let next = listening.replacingOccurrences(of: "track_hidden", with: "offline")
             .replacingOccurrences(of: "mix\":false", with: "mix\":true")
             .replacingOccurrences(of: "none", with: "pending")
-        let session = try await fixture(providers, challenge, token, listening, listening, next).link(name: "TV") { _ in }
+        let active = listening.replacingOccurrences(of: "{", with: #"{"scrobble_to_servers":true,"#)
+        let session = try await fixture(providers, challenge, token, active, listening, next).link(name: "TV") { _ in }
         let value = try await session.listeningPreferences()
         let old = try XCTUnwrap(value)
+        XCTAssertEqual(old.customScrobbling, true)
         XCTAssertEqual(old.visibility, .hidden)
         XCTAssertEqual(old.flags[.lastFM], false)
         XCTAssertEqual(old.flags[.year], true)

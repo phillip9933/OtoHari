@@ -9,10 +9,11 @@ struct QueueCover: View {
     let session: DroppedNeedle.LibrarySession
     let player: LibraryPlayer
     var side: CGFloat = television ? 72 : 44
+    var cacheOnly = false
     @State private var loaded: (key: QueueCoverKey, image: CGImage)?
 
     var body: some View {
-        let online = !player.preferences.offlineOnly && player.downloads?.online != false
+        let online = !cacheOnly && !player.preferences.offlineOnly && player.downloads?.online != false
         let key = QueueCoverKey(session, album: track?.artworkKey ?? "", online: online)
         let image = (loaded?.key == key ? loaded?.image : nil) ?? key.flatMap { player.queueCovers.cached($0) }
         ZStack {
@@ -56,6 +57,7 @@ struct QueueCover: View {
 }
 
 struct JamQueueLabel: View {
+    @Environment(\.appLanguage) private var language
     let song: JamSong
     let session: DroppedNeedle.LibrarySession
     let player: LibraryPlayer
@@ -69,7 +71,7 @@ struct JamQueueLabel: View {
                     Text(track.artistName).font(.subheadline).foregroundStyle(.secondary)
                 }.lineLimit(1)
             } else {
-                Text("Unavailable song")
+                Text(language[.queueSongUnavailable])
             }
         }
         .multilineTextAlignment(.leading)

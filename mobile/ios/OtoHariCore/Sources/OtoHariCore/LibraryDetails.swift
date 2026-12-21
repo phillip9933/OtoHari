@@ -95,6 +95,7 @@ private extension Track {
         song.dateAdded = dateAdded ?? old.dateAdded
         song.year = year ?? old.year
         song.format = format ?? old.format
+        song.sourceAudio = sourceAudio ?? (format == nil || format == old.format ? old.sourceAudio : nil)
         song.coverTile = coverTile ?? old.coverTile
         song.albumArtistId = albumArtistId ?? (sameCredit ? old.albumArtistId : nil)
         song.albumArtistName = albumArtistName ?? (sameCredit ? old.albumArtistName : nil)

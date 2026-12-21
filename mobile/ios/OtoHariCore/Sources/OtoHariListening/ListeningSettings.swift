@@ -93,9 +93,14 @@ struct ListeningSettings: View {
                 let scrobbling = ListeningOption.allCases.filter {
                     value.flags[$0] != nil && $0 != .mix && $0 != .year
                 }
-                if !scrobbling.isEmpty {
+                if !scrobbling.isEmpty || value.customScrobbling != nil {
                     Divider()
                     Text("Scrobbling").font(.headline)
+                }
+                if let active = value.customScrobbling {
+                    Text(active ? "DN forwards plays to custom scrobble servers." : "No custom scrobble servers are active.")
+                        .foregroundStyle(.secondary)
+                    WebDetail(url: session.scrobbleServersPage, label: "Manage scrobble servers in DN")
                 }
                 ForEach(scrobbling + [.year, .mix], id: \.self) { option in
                     if option == .mix && value.flags[option] != nil {

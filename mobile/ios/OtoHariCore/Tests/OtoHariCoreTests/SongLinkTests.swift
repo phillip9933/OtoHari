@@ -57,6 +57,46 @@ final class SongLinkClientTests: ClientFixture {
         XCTAssertNil(row["duration_seconds"])
     }
 
+    func testShareSongUsesSingleValidatedAddress() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let url = "https://open.spotify.com/track/1234567890123456789012"
+        try SharedSongInbox.save(url + "?si=remove", to: file)
+        XCTAssertEqual(try SharedSongInbox.take(from: file), url)
+        XCTAssertNil(try SharedSongInbox.take(from: file))
+        XCTAssertThrowsError(try SharedSongInbox.save("https://example.com", to: file))
+        try Data(repeating: 65, count: 8193).write(to: file)
+        XCTAssertNil(try SharedSongInbox.take(from: file))
+    }
+
+    func testSharedSongRepresentationsApplyTheSameValidation() throws {
+        let address = try XCTUnwrap(URL(string: songURL + "?secret=private"))
+        XCTAssertEqual(SharedSongInbox.address(for: address as NSURL), songURL)
+        XCTAssertEqual(SharedSongInbox.address(for: sharedText as NSString), songURL)
+        XCTAssertEqual(SharedSongInbox.address(for: NSAttributedString(string: sharedText)), songURL)
+        XCTAssertEqual(SharedSongInbox.address(for: Data(sharedText.utf8) as NSData), songURL)
+        XCTAssertNil(SharedSongInbox.address(for: URL(fileURLWithPath: "/tmp/some-file")))
+        XCTAssertNil(SharedSongInbox.address(for: Data([0xFF, 0x80])))
+        XCTAssertNil(SharedSongInbox.address(for: Data((songURL + " " + String(repeating: "a", count: 8192)).utf8)))
+        XCTAssertNil(SharedSongInbox.address(for: nil))
+    }
+
+    func testSigningOutDiscardsOnlyThePendingSong() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("shared-song.txt")
+        let other = directory.appendingPathComponent("unrelated.txt")
+        try Data("unrelated".utf8).write(to: other)
+        try SharedSongInbox.save(sharedText, to: file)
+        SharedSongInbox.discard(from: file)
+        SharedSongInbox.discard(from: file)
+        XCTAssertNil(try SharedSongInbox.take(from: file))
+        XCTAssertEqual(try Data(contentsOf: other), Data("unrelated".utf8))
+        try SharedSongInbox.save("https://song.link/i/42", to: file)
+        XCTAssertEqual(try SharedSongInbox.take(from: file), "https://song.link/i/42")
+    }
+
     func testCanonicalSongAddressesOnly() {
         let spotify = "1a2B3c4D5e6F7g8H9i0JkL"
         XCTAssertEqual(SongLink.extract(sharedText), songURL)

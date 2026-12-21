@@ -110,15 +110,16 @@ final class ShelfDisplayTests: XCTestCase {
 final class ShelfDisplayClientTests: ClientFixture {
     func testPlaybackContinuesAfterShelfPreviewWithOriginalFiltersAndNoStaleRows() async throws {
         let rows = (1...40).map { #"{"id":"s\#($0)","title":"Song","album_id":"a","artist_name":"Band","album_title":"Album"}"# }
-        let first = #"{"items":[\#(rows.joined(separator: ","))],"next":"advance"}"#
+        let first = #"{"items":[\#(rows.joined(separator: ","))],"total":500,"next":"advance"}"#
         let another = rows[0].replacingOccurrences(of: "s1", with: "s41")
-        let second = #"{"items":[\#(rows[39]),\#(another)],"next":"more"}"#
+        let second = #"{"items":[\#(rows[39]),\#(another)],"total":500,"next":"more"}"#
         let api = try await fixture(providers, challenge, token, first, first, first, second, second, second).link(name: "TV") { _ in }
         let shelves: [HomeShelf] = [.favorites, .rated, .shuffle]
         let home = try await api.homePicks(shelves)
         XCTAssertEqual(home.picks.count, 120)
         for shelf in shelves {
             let next = try XCTUnwrap(home.continuation(shelf))
+            XCTAssertEqual(next.extent?.remaining, 460)
             let page = try await next.load(api)
             let url = try XCTUnwrap(calls.last?.url)
             let query = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
@@ -135,6 +136,11 @@ final class ShelfDisplayClientTests: ClientFixture {
             XCTAssertEqual(extended.picks.last(where: { $0.shelf == shelf.title })?.pin.key, "s41")
             let more = try XCTUnwrap(extended.continuation(shelf))
             XCTAssertEqual(more.cursor, "more")
+            let visible = extended.picks.filter { $0.shelf == shelf.title }
+            let selection = try XCTUnwrap(shelfSong(visible, at: 40, loaded: extended.picks, next: more))
+            XCTAssertEqual(selection.next?.extent?.remaining, 458)
+            let count = QueueCount(windowStart: 0, loaded: selection.tracks.count, next: selection.next)
+            XCTAssertEqual(count.position(index: selection.index, language: .en), "41 of 499 · 41 loaded")
             XCTAssertEqual(extended.appending(shelf, expected: next, page: page).continuation(shelf), more)
             let overlap = extended.appending(shelf, expected: more, page: page)
             XCTAssertNil(overlap.continuation(shelf))
@@ -145,7 +151,7 @@ final class ShelfDisplayClientTests: ClientFixture {
 
     @MainActor func testRatedShelfSkipsOverlappingPagesButKeepsLoadMoreAfterFour() async throws {
         func row(_ cursor: Int) -> String {
-            #"{"items":[{"id":"a","title":"Song","artist_name":"Band","album_id":"x","album_title":"Album"}],"next":"\#(cursor)"}"#
+            #"{"items":[{"id":"a","title":"Song","artist_name":"Band","album_id":"x","album_title":"Album"}],"total":7,"next":"\#(cursor)"}"#
         }
         let last = #"{"items":[{"id":"b","title":"Song","artist_name":"Band","album_id":"x","album_title":"Album"}]}"#
         let api = try await fixture(providers, challenge, token, row(1), row(2), row(3), row(4), row(5), row(6), last)
@@ -157,6 +163,7 @@ final class ShelfDisplayClientTests: ClientFixture {
         XCTAssertEqual(paused.songs(.rated).map(\.id), ["a"])
         let next = try XCTUnwrap(paused.continuation(.rated))
         XCTAssertEqual(next.cursor, "5")
+        XCTAssertEqual(next.extent?.remaining, 2)
         XCTAssertNil(paused.focusAfterPaging(.rated, previousCount: 1))
         let more = try await next.loadShelfPage(api, visible: paused.songs(.rated))
         let complete = paused.appending(.rated, expected: next, page: more)

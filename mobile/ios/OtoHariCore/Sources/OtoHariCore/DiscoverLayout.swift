@@ -56,6 +56,35 @@ public enum DiscoverBlock: String, CaseIterable, Sendable {
         }
     }
 
+    public func label(_ language: AppLanguage) -> String {
+        switch self {
+        case .week, .weekPreview: return language[.thisWeek]
+        case .further, .furtherPreview: return language[.digFurther]
+        case .later, .laterPreview: return language[.later]
+        case .past, .pastPreview: return language[.pastWeeks]
+        case .keptPreview: return language[.keptPicks]
+        case .byEar: return language[.discoverByEar]
+        case .taste: return language[.discoverTaste]
+        case .charts: return language[.discoverCharts]
+        case .year: return language[.discoverYear]
+        case .requests: return language[.requests]
+        case .settings: return language[.discoverSettings]
+        case .playlist: return language[.discoverPlaylist]
+        case .mixes: return language[.discoverDaily]
+        case .stations: return language[.discoverRadio]
+        case .genres: return language[.navGenres]
+        case .following: return language[.discoverFollowing]
+        case .followedReleases: return language[.discoverReleases]
+        case .concerts: return language[.discoverConcerts]
+        case .suggestions: return language[.discoverSuggestions]
+        case .gaps: return language[.discoverGaps]
+        case .albums: return language[.discoverFromLibrary]
+        case .anniversaries: return language[.discoverAnniversaries]
+        case .releases: return language[.newFromArtists]
+        default: return (preview ?? recommendation)?.label(language) ?? title
+        }
+    }
+
     public var title: String {
         switch self {
         case .told, .groups, .nextPick, .weekPreview, .furtherPreview, .laterPreview, .pastPreview, .keptPreview, .following, .followedReleases, .concerts,
@@ -120,6 +149,12 @@ public struct DiscoverLayout: Equatable, Sendable {
     private var keys: [String]
     public private(set) var displays = [DiscoverBlock: ShelfDisplay]()
     public private(set) var titles = [DiscoverBlock: String]()
+    public func label(_ block: DiscoverBlock, _ language: AppLanguage, editor: Bool = false) -> String {
+        if let saved = titles[block] { return saved }
+        let base = block.label(language)
+        return editor && block.preview?.weekly != nil ? base + " " + language[.discoverPreview] : base
+    }
+
     public mutating func rename(_ block: DiscoverBlock, _ name: String?) {
         titles[block] = HomeLayout.cleanTitle(name)
     }

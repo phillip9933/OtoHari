@@ -97,6 +97,17 @@ public enum SwipeOrigin: Equatable, Sendable {
         return false
     }
 
+    // UIKit may report a zero translation when recognition begins. Use
+    // one unit for both axes, even on a nearly straight swipe.
+    package static func vector(x: Double, y: Double, vx: Double, vy: Double) -> (Double, Double) {
+        max(abs(x), abs(y)) > 1 ? (x, y) : (vx, vy)
+    }
+
+    package static func leadingEdge(x: Double, width: Double, rtl: Bool) -> Bool {
+        guard x.isFinite, width.isFinite, width > 0, x >= 0, x <= width else { return false }
+        return (rtl ? width - x : x) <= 24
+    }
+
     public func step(dx: Double, dy: Double) -> Int? {
         guard dx.isFinite, dy.isFinite else { return nil }
         if case let .player(pane) = self {

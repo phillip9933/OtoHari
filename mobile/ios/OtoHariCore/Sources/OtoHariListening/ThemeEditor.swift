@@ -46,7 +46,7 @@ struct ThemeEditor: View {
                                 .font(.caption).foregroundStyle(.secondary)
                             preview
                             if let issue = draft.issue { Text(issue).font(.callout.bold()) }
-                            TextField("Theme name", text: $draft.name)
+                            TextField("Theme name", text: $draft.name).listeningInput()
                             colorPicker
                             #if os(iOS)
                             Text("Typeface").font(.headline)
@@ -79,6 +79,7 @@ struct ThemeEditor: View {
                             #if os(iOS)
                             TextField("Paste OtoHari theme JSON", text: $input, axis: .vertical)
                                 .lineLimit(1...4).textInputAutocapitalization(.never).autocorrectionDisabled()
+                                .listeningInput()
                             #else
                             TextField("Paste OtoHari theme JSON", text: $input)
                                 .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -102,7 +103,6 @@ struct ThemeEditor: View {
         .padding()
         .listeningSheetSurface()
         #if os(iOS)
-        .textFieldStyle(.roundedBorder)
         .listeningSecondary()
         #else
         .onExitCommand {
@@ -118,14 +118,14 @@ struct ThemeEditor: View {
             let face: Font.Design = draft.typeface == "serif" ? .serif : .default
             VStack(alignment: .leading, spacing: 6) {
                 Text("Now playing").foregroundStyle(colors.muted)
-                Text(draft.name).font(.system(.title2, design: face)).foregroundStyle(colors.text)
+                Text(draft.name).font(.system(.title2, design: face)).foregroundStyle(colors.heading)
                 Label("Play", systemImage: "play.fill").padding(8)
                     .foregroundStyle(colors.onAction).background(colors.action, in: shape)
             }
             .font(.system(.body, design: face))
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(CGFloat(draft.spacing)).background(colors.surface, in: shape)
-            .overlay(shape.stroke(colors.line)).padding(CGFloat(draft.spacing)).background(colors.canvas)
+            .overlay(shape.stroke(colors.edge)).padding(CGFloat(draft.spacing)).background(colors.canvas)
         }
     }
 
@@ -155,7 +155,7 @@ struct ThemeEditor: View {
             TextField("#RRGGBB", text: Binding(
                 get: { draft.colors[selected] ?? "" }, set: { draft.colors[selected] = $0 }
             ))
-                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .textInputAutocapitalization(.never).autocorrectionDisabled().listeningInput()
             if let current = draft.color(selected) {
                 ForEach([16, 8, 0], id: \.self) { shift in
                     let level = Binding<Int>(get: { (current >> shift) & 255 },

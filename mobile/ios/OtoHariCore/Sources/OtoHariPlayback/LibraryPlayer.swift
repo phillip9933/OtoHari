@@ -10,7 +10,15 @@ public final class LibraryPlayer: ObservableObject {
     private var transportObservers = Set<AnyCancellable>()
     private let smart = SmartTransition()
     private let timelineReader = EdgeReader()
-    private var peakCache = [(id: String, peaks: [Float])]()
+    private let waveformRequests = WaveformRequests()
+
+    private func stopWaveforms() {
+        waveformPrefetchTask?.cancel()
+        waveformPrefetchTask = nil
+        waveformRequests.cancel()
+        timelineReader.stop()
+    }
+    private var peakCache = [(key: String, peaks: [Float])]()
     private var waveformPrefetchTask: Task<Void, Never>?
 
     private func waveformDiskCache() -> WaveformDiskCache? {
@@ -18,74 +26,130 @@ public final class LibraryPlayer: ObservableObject {
         return WaveformDiskCache(scopeKey: session.offlineScope)
     }
 
-    public func waveform(for token: UUID, onProgress: (@MainActor ([Float]) -> Void)? = nil) async -> [Float] {
+    // The same song may finish downloading after the first streaming scan
+    // failed. A disk-only retry can use either copy without opening a stream.
+    public var hasLocalWaveformSource: Bool {
+        guard let active, engine.currentItem === active.item else { return false }
+        return active.bufferedAudio != nil || active.source.file != nil ||
+            downloads?.playable(active.source.track.id) != nil
+    }
+
+    public func waveform(for token: UUID, bufferOnly: Bool = false, onProgress: (@MainActor ([Float]) -> Void)? = nil) async -> [Float] {
         guard !Task.isCancelled, token == occurrence, let active, engine.currentItem === active.item,
               duration > 0, duration <= 3600, !failed else { return [] }
+        let key = active.source.track.waveformKey(duration: duration)
+        if let cached = peakCache.first(where: { $0.key == key }) {
+            scheduleNextWaveformPrefetch()
+            return cached.peaks
+        }
+        return await waveformRequests.read(token, progress: onProgress) { [weak self] report in
+            guard let self, self.occurrence == token, self.active === active else { return [] }
+            return await self.analyzeWaveform(active, token: token, bufferOnly: bufferOnly, onProgress: report)
+        }
+    }
+
+    private func analyzeWaveform(_ active: PlaybackItem, token: UUID, bufferOnly: Bool,
+                                 onProgress: @escaping WaveformRequests.Progress) async -> [Float] {
         let id = active.source.track.id
-        if let cached = peakCache.first(where: { $0.id == id }) { return cached.peaks }
+        let length = duration
+        let key = active.source.track.waveformKey(duration: length)
+        waveformPrefetchTask?.cancel()
+        waveformPrefetchTask = nil
         let disk = waveformDiskCache()
-        if let restored = disk?.get(id) {
-            storePeakCache(id: id, peaks: restored)
+        let restored = await disk?.lookup(key)
+        guard !Task.isCancelled, occurrence == token, self.active === active else { return [] }
+        if let restored {
+            storePeakCache(key: key, peaks: restored)
             scheduleNextWaveformPrefetch()
             return restored
         }
-        guard active.source.file != nil || preferences.online else { return [] }
-        waveformPrefetchTask?.cancel()
-        waveformPrefetchTask = nil
+        // A playback-cache save may have finished since the deck opened.
+        // The retry must never create a new network asset, including if
+        // the original player item was retired while we read the cache.
+        // Even the first scan can start after the original or conversion finished buffering.
+        // Decode its file directly instead of routing each read through the loader.
+        let buffered = active.bufferedAudio
+        defer { withExtendedLifetime(buffered) {} }
+        let localFile = active.source.file ?? downloads?.playable(id)?.file ?? buffered?.url
+        guard !bufferOnly || localFile != nil else { return [] }
+        guard localFile != nil || preferences.online else { return [] }
         let peaks: [Float]
-        if let file = active.source.file, let saved = await downloads?.waveform(id, file: file) {
+        if let file = localFile, let saved = await downloads?.waveform(id, file: file) {
             peaks = saved
         } else {
             guard !Task.isCancelled, occurrence == token, self.active === active,
-                  let scan = active.independentAsset() else { return [] }
-            peaks = await timelineReader.waveform(scan, duration: duration) { prefix in
-                guard let onProgress else { return }
+                  let scan = localFile.map({ AudioAssetUse.analysis.asset(at: $0) }) ?? active.independentAsset()
+            else { return [] }
+            let result = await timelineReader.waveform(scan, duration: length) { prefix in
                 Task { @MainActor in onProgress(prefix) }
             }
+            // Some temporary files have no extension. If a codec needs the original
+            // MIME type, the item loader can serve the same bytes with that type.
+            if result.isEmpty, !bufferOnly, let buffered, localFile == buffered.url,
+               !Task.isCancelled, occurrence == token, self.active === active,
+               active.bufferedAudio?.url == buffered.url, preferences.online,
+               let typed = active.independentAsset() {
+                peaks = await timelineReader.waveform(typed, duration: length) { prefix in
+                    Task { @MainActor in onProgress(prefix) }
+                }
+            } else { peaks = result }
         }
         guard !Task.isCancelled, occurrence == token, self.active === active, !peaks.isEmpty else { return [] }
-        storePeakCache(id: id, peaks: peaks)
-        disk?.put(id, peaks: peaks)
+        storePeakCache(key: key, peaks: peaks)
+        disk?.store(key, peaks: peaks)
         scheduleNextWaveformPrefetch()
         return peaks
     }
 
-    private func storePeakCache(id: String, peaks: [Float]) {
-        peakCache.removeAll { $0.id == id }
-        peakCache.append((id, peaks))
+    private func storePeakCache(key: String, peaks: [Float]) {
+        peakCache.removeAll { $0.key == key }
+        peakCache.append((key, peaks))
         if peakCache.count > 64 { peakCache.removeFirst() }
     }
 
+    private func isNext(_ key: String, at position: Int, after token: UUID) -> Bool {
+        guard occurrence == token, position == following, queue.indices.contains(position),
+              let length = queue[position].durationSeconds else { return false }
+        return queue[position].waveformKey(duration: length) == key
+    }
+
     private func scheduleNextWaveformPrefetch() {
-        let nextIndex = index + 1
-        guard queue.indices.contains(nextIndex), let session else { return }
+        guard let nextIndex = following, session != nil else { return }
         let nextTrack = queue[nextIndex]
         guard let nextDuration = nextTrack.durationSeconds, nextDuration > 0, nextDuration <= 3600 else { return }
-        if peakCache.contains(where: { $0.id == nextTrack.id }) { return }
-        let disk = waveformDiskCache()
-        if let restored = disk?.get(nextTrack.id) {
-            storePeakCache(id: nextTrack.id, peaks: restored)
-            return
-        }
-        let localFile = downloads?.playable(nextTrack.id)?.file
-        guard let localFile else { return }
+        let key = nextTrack.waveformKey(duration: nextDuration)
+        guard !peakCache.contains(where: { $0.key == key }) else { return }
+        let token = occurrence
         waveformPrefetchTask?.cancel()
         waveformPrefetchTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 1_500_000_000)
-            guard !Task.isCancelled, let self else { return }
-            if let saved = await self.downloads?.waveform(nextTrack.id, file: localFile) {
-                self.storePeakCache(id: nextTrack.id, peaks: saved)
-                disk?.put(nextTrack.id, peaks: saved)
+            guard !Task.isCancelled, self?.isNext(key, at: nextIndex, after: token) == true else { return }
+            let disk = self?.waveformDiskCache()
+            if let restored = await disk?.lookup(key) {
+                if !Task.isCancelled, let self, self.isNext(key, at: nextIndex, after: token) {
+                    self.storePeakCache(key: key, peaks: restored)
+                }
                 return
             }
-            let asset = AVURLAsset(url: localFile)
-            let peaks = await self.timelineReader.prefetchWaveform(asset, duration: nextDuration)
-            if !peaks.isEmpty {
-                self.storePeakCache(id: nextTrack.id, peaks: peaks)
-                disk?.put(nextTrack.id, peaks: peaks)
+            // A queue download may finish after the delay. Never hold the player
+            // alive while waiting or open a stream to prepare an unseen graph.
+            guard !Task.isCancelled, let file = await self?.downloads?.upcomingWaveformFile(nextTrack.id),
+                  !Task.isCancelled, let self, self.isNext(key, at: nextIndex, after: token) else { return }
+            let peaks: [Float]
+            if let saved = await self.downloads?.waveform(nextTrack.id, file: file) {
+                peaks = saved
+            } else {
+                guard !Task.isCancelled else { return }
+                peaks = await self.timelineReader.prefetchWaveform(AVURLAsset(url: file), duration: nextDuration)
             }
-            _ = session
+            guard !Task.isCancelled, self.isNext(key, at: nextIndex, after: token), !peaks.isEmpty else { return }
+            self.storePeakCache(key: key, peaks: peaks)
+            disk?.store(key, peaks: peaks)
         }
+    }
+
+    private var transportRunning: Bool {
+        !seekState.pending && !seekState.awaitingMedia && engine.timeControlStatus == .playing
     }
 
     private var loadedBufferEnd: Double {
@@ -102,6 +166,9 @@ public final class LibraryPlayer: ObservableObject {
 
     public var bufferedProgress: Double {
         guard duration > 0, let active, engine.currentItem === active.item else { return progress }
+        // Display fully staged conversions and downloads as available. Seek
+        // recovery still consults only AVPlayer's contiguous loaded ranges.
+        if active.item.status == .readyToPlay && active.availableLocally { return 1 }
         return min(1, max(progress, loadedBufferEnd / duration))
     }
 
@@ -121,7 +188,7 @@ public final class LibraryPlayer: ObservableObject {
         engine.publisher(for: \.timeControlStatus).receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.advanceIfNeeded()
-                if let self { self.rendering = self.engine.timeControlStatus == .playing }
+                if let self { self.rendering = self.transportRunning }
                 self?.observeListen()
                 self?.publish()
             }.store(in: &transportObservers)
@@ -138,13 +205,32 @@ public final class LibraryPlayer: ObservableObject {
         refreshSound()
     }
 
+    private var usesExternalAudio: Bool {
+        #if os(iOS)
+        if engine.isExternalPlaybackActive { return true }
+        #endif
+        return preferences.equalizer.output?.external == true
+    }
+
+    // Read only from the current track’s signal report. Never expose file
+    // URLs, session information, or raw decoder errors.
+    public var smartFadeStatus: InterfaceLabel? {
+        guard preferences.smartFade > 0, !smart.mixing, let current, let following,
+              following == index + 1, queue.indices.contains(following) else { return nil }
+        guard !usesExternalAudio else { return .fadeExternal }
+        let next = queue[following]
+        let profile = preferences.transitionProfile(current.id, next.id)
+        if let reason = SmartFade.exclusion(current, next, shuffled: upcomingOrder.shuffled, profile: profile) {
+            return reason
+        }
+        if upcoming == nil, let declined, declined.source == source(at: following) { return declined.status }
+        return smart.status ?? .fadeWaiting
+    }
+
     private func prepareTransition() {
-        guard preferences.equalizer.output?.external != true, preferences.smartFade > 0, let active, let upcoming,
+        guard preferences.smartFade > 0, !usesExternalAudio, let active, let upcoming,
               active.item === engine.currentItem, following == upcoming.source.index,
               !ended, !failed, playing else { return }
-        #if os(iOS)
-        guard !engine.isExternalPlaybackActive else { return }
-        #endif
         smart.prepare(player: engine, active: active, next: upcoming, limit: preferences.smartFade,
                       profile: preferences.transitionProfile(active.source.track.id, upcoming.source.track.id),
                       shuffled: upcomingOrder.shuffled,
@@ -157,6 +243,27 @@ public final class LibraryPlayer: ObservableObject {
         }
     }
     public let preview = PreviewPlayer()
+    public let handoff = PlayerHandoff()
+
+    // Only operate on this signed-in player's local engine. Never steer an AirPlay
+    // session, a Jam, a sample, or a different account's player via DN commands.
+    func allowsHandoff(_ account: DroppedNeedle.LibrarySession) -> Bool {
+        guard session == nil || session?.sessionScope == account.sessionScope else { return false }
+        return guest == nil && preview.item == nil && !usesExternalAudio && queueRestore == nil
+    }
+
+    func handoffSnapshot() -> QueueSnapshot? {
+        guard queue.count <= 2_000, !partialQueue, guest == nil, stationStatus == nil,
+              radioStatus != .finding else { return nil }
+        return capture()
+    }
+
+    func receiveHandoff(_ incoming: HandoffQueue, session: DroppedNeedle.LibrarySession) -> Bool {
+        guard allowsHandoff(session), !session.offlineOnly, preferences.online else { return false }
+        resetSleep()
+        replace(incoming.snapshot, label: nil, session: session, play: incoming.playing)
+        return current != nil && !failed
+    }
     public static let speeds = EarlierPlayback.speeds.map { Float($0) }
     @Published public private(set) var speed: Float = 1
 
@@ -253,7 +360,7 @@ public final class LibraryPlayer: ObservableObject {
     private let loudness = LoudnessCache()
     private var active: PlaybackItem?
     private var upcoming: PlaybackItem?
-    private var declined: PlaybackSource?
+    private var declined: NextPreparationFailure?
     private var itemObservers = Set<AnyCancellable>()
 
     public func setFades(_ pair: TrackFades?, for id: String?) {
@@ -376,11 +483,7 @@ public final class LibraryPlayer: ObservableObject {
     }
 
     private func applySound() {
-        #if os(iOS)
-        let external = engine.isExternalPlaybackActive || preferences.equalizer.output?.external == true
-        #else
-        let external = preferences.equalizer.output?.external == true
-        #endif
+        let external = usesExternalAudio
         let join: Bool
         if let active, let upcoming, upcoming.item.status != .failed,
            upcoming.source.index == active.source.index + 1, following == upcoming.source.index {
@@ -416,19 +519,23 @@ public final class LibraryPlayer: ObservableObject {
         // A late cache write must not tear down a working gapless or Smart Fade handoff.
         if let next = upcoming, next.item.status == .readyToPlay, next.source.canKeepPrepared(for: source) { return }
         if let next = upcoming, next.source == source {
-            if next.item.status == .failed { declined = source; discardNext(); applySound() }
+            if next.item.status == .failed {
+                declined = NextPreparationFailure(source, transportFailure: next.retryable == true, previous: declined)
+                discardNext()
+                applySound()
+            }
             return
         }
         discardNext()
-        guard declined != source, active.item.status == .readyToPlay,
+        guard declined?.blocks(source) != true, active.item.status == .readyToPlay,
               source.shouldPrepare(playing: playing, duration: trackLength(active.item), position: position,
                                    speed: speed, metered: preferences.metered,
                                    readingAhead: downloads?.willReadAhead(source.track) == true) else { return }
         guard let next = try? PlaybackItem(source, session: session, downloads: downloads,
-                                           routeRevision: preferences.routeRevision) else { declined = source; return }
+                                           routeRevision: preferences.routeRevision) else { declined = NextPreparationFailure(source); return }
         guard engine.canInsert(next.item, after: active.item) else {
             next.close()
-            declined = source
+            declined = NextPreparationFailure(source)
             return
         }
         upcoming = next
@@ -642,13 +749,13 @@ public final class LibraryPlayer: ObservableObject {
 
     /// Only the visible lyrics view needs a clock finer than the normal UI updates.
     public var lyricSpeed: Double {
-        !seekState.pending && engine.timeControlStatus == .playing ? Double(engine.rate) : 0
+        transportRunning ? Double(engine.rate) : 0
     }
 
     public var lyricPosition: Double { playbackPosition }
 
     private var playbackPosition: Double {
-        guard let active, engine.currentItem === active.item else { return position }
+        guard let active, engine.currentItem === active.item, !seekState.awaitingMedia else { return position }
         let seconds = active.item.playbackSeconds
         return seekState.position(clock: seconds, previous: position)
     }
@@ -665,6 +772,9 @@ public final class LibraryPlayer: ObservableObject {
     @Published public private(set) var current: Track?
     @Published public private(set) var playing = false
     @Published public private(set) var rendering = false
+    public var buffering: Bool {
+        playing && !rendering && !failed && !ended && !reconnecting && active != nil
+    }
     @Published public private(set) var failed = false
     @Published public private(set) var reconnecting = false
     private var recovery = StreamRecovery()
@@ -676,6 +786,9 @@ public final class LibraryPlayer: ObservableObject {
     @Published public private(set) var windowStart = 0
     public var partialQueue: Bool { hasMoreSongs || windowStart > 0 }
     public var hasMoreSongs: Bool { continuation != nil }
+    public var queueCount: QueueCount {
+        QueueCount(windowStart: windowStart, loaded: queue.count, next: continuation)
+    }
     public var canPageForward: Bool { hasMoreSongs && session?.offlineOnly == false }
     private var pending: Task<Void, Never>?
     public private(set) var queueID = UUID()
@@ -913,7 +1026,7 @@ public final class LibraryPlayer: ObservableObject {
                         frame = try await host.update(session, current: remote, song: owner.guest?.song,
                             position: owner.milliseconds(owner.playbackPosition) ?? 0,
                             paused: owner.jamPaused, ended: owner.ended,
-                            sounding: owner.engine.timeControlStatus == .playing && !owner.seekState.pending,
+                            sounding: owner.transportRunning,
                             command: command)
                     }
                     let fresh = frame?.page ?? remote
@@ -942,7 +1055,7 @@ public final class LibraryPlayer: ObservableObject {
             guest?.syncAgain = false
         }
         let move = hostMove ?? sync.next(jam, now: now, roundTrip: roundTrip, position: milliseconds(playbackPosition) ?? 0,
-                             running: canSeek && !seekState.pending && engine.timeControlStatus == .playing,
+                             running: canSeek && transportRunning,
                              converted: preferences.selected.codec != .original, ended: ended)
         switch move {
         case .stop: return false
@@ -1015,6 +1128,9 @@ public final class LibraryPlayer: ObservableObject {
             current = nil
             upcomingOrder = UpcomingOrder(count: 0)
             repeatMode = visit.repeatSetting
+            #if os(iOS)
+            widgetSink?.clear()
+            #endif
             publish()
         }
         previousQueue = visit.undo
@@ -1060,7 +1176,7 @@ public final class LibraryPlayer: ObservableObject {
 
     private func publish() {
         #if os(iOS) || os(tvOS)
-        remote.update(self, running: !seekState.pending && engine.timeControlStatus == .playing)
+        remote.update(self, running: transportRunning)
         #endif
     }
 
@@ -1381,6 +1497,11 @@ public final class LibraryPlayer: ObservableObject {
 
     #if OTOHARI_LOOPBACK_TEST && targetEnvironment(simulator)
     // Only synthetic tests get transport diagnostics. Never include URLs or titles.
+    var fixtureMixing: Bool { smart.mixing }
+    var fixtureScans: Int { smart.fixtureScans }
+    var fixtureHandoffs: Int { smart.fixtureHandoffs }
+    var fixtureWaitingForNextRetry: Bool { declined?.status == .fadeWaiting && upcoming == nil }
+
     var fixtureSettledPosition: Double? {
         guard !seekState.pending, let item = active?.item, engine.currentItem === item else { return nil }
         let time = item.playbackSeconds
@@ -1390,7 +1511,10 @@ public final class LibraryPlayer: ObservableObject {
     var fixtureTransport: String {
         let item = engine.currentItem
         let wait = engine.reasonForWaitingToPlay?.rawValue ?? "none"
-        return "play=\(playing) rate=\(engine.rate) engine=\(engine.status.rawValue) " +
+        let phase = smartFadeStatus?.text(.en) ?? "none"
+        return "fade=\(phase) scans=\(smart.fixtureScans) handoffs=\(smart.fixtureHandoffs) " +
+            "preroll=\(smart.fixturePreroll) standbyEmpty=\(smart.incoming?.item.isPlaybackBufferEmpty == true) " +
+            "play=\(playing) rate=\(engine.rate) engine=\(engine.status.rawValue) " +
             "state=\(engine.timeControlStatus.rawValue) waiting=\(wait) item=\(item?.status.rawValue ?? -1) " +
             "clock=\(item?.playbackSeconds ?? -1) buffered=\(bufferedProgress) " +
             "seek=\(seekState.pending) recovery=\(reconnecting) sound=\(active?.sound.ready == true)"
@@ -1467,7 +1591,7 @@ public final class LibraryPlayer: ObservableObject {
     }
 
     private func updatePosition(_ item: AVPlayerItem, length: Double) {
-        let seconds = seekState.position(clock: item.playbackSeconds, previous: position)
+        let seconds = seekState.awaitingMedia ? position : seekState.position(clock: item.playbackSeconds, previous: position)
         if seconds != position { position = seconds }
         let label = clock(seconds) + " / " + clock(length)
         if label != elapsed { elapsed = label }
@@ -1495,7 +1619,18 @@ public final class LibraryPlayer: ObservableObject {
         let length = trackLength(item)
         let available = length.isFinite && length > 0 && length <= 604800 && !item.seekableTimeRanges.isEmpty
         if canSeek != available { canSeek = available; publish() }
+        if seekState.awaitingMedia {
+            // Hold the requested time until the decoder has data. Otherwise
+            // the advancing timebase itself looks like growing buffer coverage.
+            seekState.checkMedia(stream: recoverableSource, empty: item.isPlaybackBufferEmpty,
+                                 likely: item.isPlaybackLikelyToKeepUp, bufferedAhead: loadedBufferEnd - position,
+                                 availableLocally: deck.availableLocally)
+        }
         updatePosition(item, length: length)
+        if rendering != transportRunning {
+            rendering = transportRunning
+            publish()
+        }
         observeListen(sampledPosition: position)
         if length.isFinite && length > 0 && duration != length {
             duration = length
@@ -1503,16 +1638,27 @@ public final class LibraryPlayer: ObservableObject {
             publish()
         }
         if playing && ProcessInfo.processInfo.systemUptime - lastSave >= 30 { checkpoint() }
-        let rendering = engine.timeControlStatus == .playing
-        recovery.observed(position: position, rendering: rendering)
+        let bufferEnd = loadedBufferEnd
+        let pendingStream = canRecoverStream && item.status == .readyToPlay && seekState.pending
+        if recovery.seekStalled(pendingStream ? seekState.waitingFor : nil, buffered: bufferEnd) {
+            if deck.retryable == false { fail() } else { recoverStream() }
+            return
+        }
+        let watchClock = canRecoverStream && !seekState.pending && deck.sound.ready &&
+            item.status == .readyToPlay
+        if recovery.clockStalled(monitor: watchClock, position: position, buffered: bufferEnd) {
+            if deck.retryable == false { fail() } else { recoverStream() }
+            return
+        }
+        recovery.observed(position: position, rendering: transportRunning)
         if playing && !seekState.pending && item.status == .readyToPlay &&
             engine.timeControlStatus == .paused && item.isPlaybackLikelyToKeepUp && deck.sound.ready {
             // AVPlayer can drop to paused after a buffer underrun even once data recovers.
             engine.play()
         }
-        let bufferEnd = loadedBufferEnd
         let incomplete = !(length.isFinite && length > 0 && bufferEnd >= length - 0.5)
         let stalledWaiting = playing && !seekState.pending && (
+            (seekState.awaitingMedia && deck.sound.ready) ||
             engine.timeControlStatus == .waitingToPlayAtSpecifiedRate ||
             (engine.timeControlStatus == .paused && item.status == .readyToPlay &&
              deck.sound.ready && !item.isPlaybackLikelyToKeepUp)
@@ -1525,7 +1671,7 @@ public final class LibraryPlayer: ObservableObject {
             else { recoverStream() }
             return
         }
-        if playing && !seekState.pending { prepareNext(); prepareTransition(); fillStation() }
+        if playing && !seekState.pending && !seekState.awaitingMedia { prepareNext(); prepareTransition(); fillStation() }
     }
 
     private func watch(_ deck: PlaybackItem) {
@@ -1594,7 +1740,7 @@ public final class LibraryPlayer: ObservableObject {
             recovery = StreamRecovery()
             upcoming = nil
             declined = nil
-            timelineReader.stop()
+            stopWaveforms()
             smart.retire(outgoing)
             occurrence = UUID()
             index = next.source.index
@@ -1652,30 +1798,39 @@ public final class LibraryPlayer: ObservableObject {
 
     private func observeListen(sampledPosition: Double? = nil) {
         guard !failed, !ended, let current, let item = engine.currentItem, item === active?.item else { return }
-        let audible = !seekState.pending && engine.timeControlStatus == .playing
+        let audible = transportRunning
+        // Give the playing file priority, leaving time to prepare the next transition.
+        var extend = audible && active?.availableLocally == false && preferences.canBufferCurrentSong
         #if os(iOS)
-        if audible && !engine.isExternalPlaybackActive {
+        extend = extend && !engine.isExternalPlaybackActive
+        let deferUpcoming = extend && active?.deferUpcoming(remaining: duration - position) == true
+        if audible && !engine.isExternalPlaybackActive && !deferUpcoming {
             downloads?.followQueue(queue, current: index, repeatMode: repeatMode, sleepTracks: sleepTimer.tracks)
         } else { downloads?.stopAhead() }
         #endif
+        if let active, !active.availableLocally {
+            active.updateBuffer(duration: duration, enabled: extend)
+        }
         if audible {
             active?.beganPlaying(downloads: downloads)
             active?.sound.started()
         }
-        let offset = sampledPosition ?? seekState.position(clock: item.playbackSeconds, previous: position)
+        let offset = sampledPosition ?? playbackPosition
         reporter?.observe(track: current, position: milliseconds(offset) ?? 0,
                           duration: milliseconds(trackLength(item)) ?? 0, playing: audible, speed: speed)
     }
 
     private func finishListen(ended: Bool = false) {
         guard let item = active?.item else { return }
-        let offset = seekState.position(clock: item.playbackSeconds, previous: position)
+        let offset = seekState.awaitingMedia ? position : seekState.position(clock: item.playbackSeconds, previous: position)
         reporter?.finish(position: milliseconds(offset),
                          duration: milliseconds(trackLength(item)), ended: ended)
     }
 
-    private var canRecoverStream: Bool {
-        playing && !ended && !failed && !reconnecting && guest == nil && session?.offlineOnly == false &&
+    private var canRecoverStream: Bool { playing && recoverableSource }
+
+    private var recoverableSource: Bool {
+        !ended && !failed && !reconnecting && guest == nil && session?.offlineOnly == false &&
             active != nil && active?.source.file == nil && preview.target == .queue
     }
 
@@ -1954,7 +2109,9 @@ public final class LibraryPlayer: ObservableObject {
             active?.albumIntro = false
             applySound()
         }
+        recovery.resetProgress()
         seekState.set(position)
+        rendering = false
         hostControl(.reportSeek)
         engine.pause()
         observeListen()
@@ -2026,6 +2183,9 @@ public final class LibraryPlayer: ObservableObject {
         cancelRecovery()
         downloads?.stopAhead()
         advanceIfNeeded()
+        // A terminal failure or queue end suppresses observeListen(). Stop
+        // the current transfer here even if the engine was already paused.
+        active?.updateBuffer(duration: duration, enabled: false)
         resetTransition()
         stopRadio()
         interruption.cancel()
@@ -2051,7 +2211,7 @@ public final class LibraryPlayer: ObservableObject {
             retryGain = active.sound.gainForRetry
         }
         downloads?.stopAhead()
-        timelineReader.stop()
+        stopWaveforms()
         smart.cancel()
         transportObservers.removeAll()
         rendering = false
@@ -2086,6 +2246,7 @@ public final class LibraryPlayer: ObservableObject {
     }
 
     public func stop(forget: Bool = false) {
+        handoff.close()
         stopListeningAlong()
         shareOnPause()
         requests.leave()

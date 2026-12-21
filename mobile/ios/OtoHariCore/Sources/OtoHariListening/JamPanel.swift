@@ -11,7 +11,21 @@ struct JamButton: View {
     var library: JamLibrary? = nil
     @State private var open = false
     var body: some View {
-        Button(song == nil ? "Jams" : "Add to Jam") { open = true }.font(song == nil ? .caption : .body)
+        Button { open = true } label: {
+            #if os(iOS)
+            HStack(spacing: 8) {
+                AppGlyph(name: "users_round").frame(width: 16, height: 16)
+                Text(song == nil ? "Jams" : "Add to Jam")
+            }
+            #else
+            Text(song == nil ? "Jams" : "Add to Jam")
+            #endif
+        }
+        #if os(iOS)
+        .listeningSecondary()
+        #else
+        .font(song == nil ? .caption : .body)
+        #endif
             .sheet(isPresented: $open) {
                 JamPanel(session: session, player: player, expired: expired, song: song, library: library)
             }

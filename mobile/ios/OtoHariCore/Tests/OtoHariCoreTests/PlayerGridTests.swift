@@ -3,6 +3,138 @@ import XCTest
 @testable import OtoHariListening
 
 final class PlayerGridTests: XCTestCase {
+    func testFullDeckHousingLeavesTransportAndQueueClear() throws {
+        for preset in MediaPreset.allCases {
+            for wide in [false, true] {
+                let grid = PlayerGrid.deck(wide: wide, preset: preset)
+                if preset == .turntable {
+                    XCTAssertNil(grid.deckWindow)
+                    continue
+                }
+                let window = try XCTUnwrap(grid.deckWindow, preset.rawValue)
+                let toggle = try XCTUnwrap(grid.item(.toggle))
+                XCTAssertTrue(window.bottom <= toggle.y || window.right <= toggle.x)
+                if wide { XCTAssertLessThanOrEqual(window.right, try XCTUnwrap(grid.item(.queuePanel)).x) }
+                XCTAssertEqual(window.vertical, grid.item(.artwork)?.artwork.vertical)
+                XCTAssertEqual(window.cropped, preset != .halo)
+            }
+        }
+    }
+
+    func testCaptionMenuFieldsMatchRenderedTokensAndRoundTrip() throws {
+        let tokens = PlayerCaptionField.allCases
+        XCTAssertEqual(tokens.map(\.rawValue), ["{title}", "{artist}", "{album}", "{position}", "{count}",
+                                               "{elapsed}", "{duration}", "{remaining}"])
+        for language in AppLanguage.allCases {
+            XCTAssertEqual(Set(tokens.map { language[$0.label] }.filter { !$0.isEmpty }).count, tokens.count)
+        }
+        let raw = #"{"format":"droppedneedle-player-layout","version":3,"sections":[{"id":"player-text","title":"","preview":true,"grid":{"x":0,"y":0,"w":24,"h":4}}]}"#
+        let grid = try XCTUnwrap(PlayerGrid.decode(Data(raw.utf8)))
+        var tile = try XCTUnwrap(grid.item(.text))
+        tile.template = tokens.map(\.rawValue).joined(separator: "\n") + " {unknown}"
+        let edited = try XCTUnwrap(grid.putting(tile))
+        XCTAssertEqual(try PlayerGrid.decode(edited.encode())?.item(.text)?.template, tile.template)
+        XCTAssertEqual(tile.caption(title: "{duration}", artist: "Mira", album: "Night Signals", index: 1, count: 12,
+                                    position: 84, duration: 222, moreUnknown: true),
+                       "{duration}\nMira\nNight Signals\n2\n12+\n1:24\n3:42\n2:18 {unknown}")
+    }
+
+    func testCaptionInsertionReplacesSelectionAndRestoresUTF16Caret() throws {
+        let original = "🌗\nOld · Artist"
+        let selected = NSRange(location: 3, length: 3)
+        let first = try XCTUnwrap(PlayerCaptionField.title.inserting(in: original, replacing: selected))
+        XCTAssertEqual(first.text, "🌗\n{title} · Artist")
+        XCTAssertEqual(first.caret, 10)
+        let next = try XCTUnwrap(PlayerCaptionField.elapsed.inserting(in: first.text, replacing: NSRange(location: first.caret, length: 0)))
+        XCTAssertEqual(next.text, "🌗\n{title}{elapsed} · Artist")
+        XCTAssertEqual(next.caret, 19)
+        XCTAssertEqual(PlayerCaptionField.album.inserting(in: original)?.text, original + "{album}")
+        XCTAssertNil(PlayerCaptionField.artist.inserting(in: original, replacing: NSRange(location: 1, length: 0)))
+        XCTAssertNil(PlayerCaptionField.artist.inserting(in: original, replacing: NSRange(location: NSNotFound, length: 0)))
+        XCTAssertNil(PlayerCaptionField.artist.inserting(in: original, replacing: NSRange(location: 1, length: Int.max)))
+    }
+
+    func testCaptionLimitCountsUTF16AfterReplacementAndRejectsWholeToken() throws {
+        let base = String(repeating: "🎶", count: 252)
+        let exact = try XCTUnwrap(PlayerCaptionField.artist.inserting(in: base))
+        XCTAssertEqual(exact.text.utf16.count, 512)
+        XCTAssertEqual(exact.caret, 512)
+        XCTAssertNil(PlayerCaptionField.artist.inserting(in: base + "x"))
+        XCTAssertNil(PlayerCaptionField.remaining.inserting(in: exact.text, replacing: NSRange(location: 504, length: 8)))
+        XCTAssertEqual(PlayerCaptionField.artist.inserting(in: base + "12345678", replacing: NSRange(location: 504, length: 8))?.text, exact.text)
+    }
+
+    func testRepeatedTextKeepsItsIdentityAndRendersAllShippingTimeTokens() throws {
+        let raw = """
+{"format":"droppedneedle-player-layout","version":3,"sections":[
+{"id":"player-text-12","title":"","preview":true,"grid":{"x":0,"y":0,"w":15,"h":4},"maxLines":0,"reserveLines":true,"template":"{title} {elapsed}/{duration} −{remaining} {unknown}"},
+{"id":"player-text","title":"","preview":true,"grid":{"x":15,"y":0,"w":15,"h":4}},
+{"id":"player-text-2","title":"","preview":true,"grid":{"x":0,"y":4,"w":15,"h":4},"template":"{position}/{count}"}]}
+"""
+        let grid = try XCTUnwrap(PlayerGrid.decode(Data(raw.utf8)))
+        var top = try XCTUnwrap(grid.item(id: "player-text-12"))
+        XCTAssertEqual(top.caption(title: "{duration}", artist: "B", album: "C", index: 1, count: 4, position: 84, duration: 222),
+                       "{duration} 1:24/3:42 −2:18 {unknown}")
+        XCTAssertEqual(top.caption(title: "A", artist: "B", album: "C", index: 1, count: 4), "A 0:00/–:–– −–:–– {unknown}")
+        XCTAssertEqual(grid.item(id: "player-text")?.caption(title: "A", artist: "B", album: "C", index: 1, count: 4), "A · B")
+        XCTAssertEqual(top.maxLines, 0)
+        XCTAssertEqual(grid.item(id: "player-text")?.maxLines, 0)
+        var invalid = top
+        for limit in [-1, 9] {
+            invalid.maxLines = limit
+            XCTAssertNil(grid.putting(invalid))
+        }
+        XCTAssertEqual(grid.free(.text)?.id, "player-text-3")
+        XCTAssertNil(grid.adding(top))
+        top.x = 15
+        let swapped = try XCTUnwrap(grid.placing(top))
+        XCTAssertEqual(swapped.item(id: "player-text")?.x, 0)
+        XCTAssertEqual(swapped.item(id: top.id)?.x, 15)
+        let gap = try XCTUnwrap(swapped.removing(id: "player-text-2"))
+        var next = try XCTUnwrap(gap.suggestedItem(.text))
+        XCTAssertEqual(next.id, "player-text-2")
+        next.template = "new"
+        let saved = try XCTUnwrap(gap.adding(next))
+        XCTAssertEqual(saved.item(id: next.id)?.template, "new")
+        XCTAssertEqual(saved.item(id: top.id)?.template, top.template)
+        XCTAssertEqual(saved, try PlayerGrid.decode(saved.encode()))
+        XCTAssertEqual(saved, PlayerLayoutCode.read(try XCTUnwrap(PlayerLayoutCode.encode(saved))))
+        for bad in ["player-text-2", "player-text-0", "player-text-1", "player-text-02", "player-text-", "player-text-２", "player-title-3"] {
+            XCTAssertNil(PlayerGrid.decode(Data(raw.replacingOccurrences(of: top.id, with: bad).utf8)), bad)
+        }
+    }
+
+    func testShippingPlayerOptionsSurviveGroupedControlsDraftsAndQR() throws {
+        let raw = """
+{"format":"droppedneedle-player-layout","version":3,"sections":[
+{"id":"player-artwork","title":"","preview":true,"grid":{"x":0,"y":0,"w":20,"h":20},"artworkStyle":"turntable","deckDesign":"listening-room","armDesign":"listening-room"},
+{"id":"player-track","title":"","preview":true,"grid":{"x":20,"y":0,"w":10,"h":20},"textOrientation":"vertical","maxLines":3,"reserveLines":true},
+{"id":"player-timeline","title":"","preview":true,"grid":{"x":0,"y":20,"w":30,"h":6},"controlColorMode":"custom","controlFaceColor":"#aBcD12","controlIndicatorColor":"#ffeedd"},
+{"id":"player-transport","title":"","preview":true,"grid":{"x":0,"y":26,"w":20,"h":8},"buttonHaptics":"firm"},
+{"id":"player-volume","title":"","preview":true,"grid":{"x":20,"y":26,"w":10,"h":8},"controlColorMode":"theme","rotary":true,"buttonHaptics":"off"}]}
+"""
+        let grid = try XCTUnwrap(PlayerGrid.decode(Data(raw.utf8)))
+        let art = try XCTUnwrap(grid.item(.artwork)).artwork
+        XCTAssertEqual(art.deckDesign, "listening-room")
+        XCTAssertEqual(art.armDesign, "listening-room")
+        let title = try XCTUnwrap(grid.displayTiles.first { $0.field == .title }).appearance
+        XCTAssertEqual(title.textOrientation, "vertical")
+        XCTAssertEqual(title.reserveLines, true)
+        XCTAssertEqual(grid.displayTiles.first { $0.field == .toggle }?.appearance.buttonHaptics, "firm")
+        XCTAssertEqual(grid.item(.volume)?.appearance.buttonHaptics, "off")
+        var bar = try XCTUnwrap(grid.item(.timeline))
+        XCTAssertEqual(bar.appearance.controlFaceColor, "#aBcD12")
+        XCTAssertEqual(bar.appearance.controlIndicatorColor, "#ffeedd")
+        XCTAssertEqual(bar.appearance.controlColorMode, "custom")
+        XCTAssertEqual(grid, try PlayerGrid.decode(grid.encode()))
+        XCTAssertEqual(grid, PlayerLayoutCode.read(try XCTUnwrap(PlayerLayoutCode.encode(grid))))
+        bar.appearance.textOrientation = "vertical"
+        XCTAssertNil(grid.putting(bar))
+        for bad in ["vertical", "firm", "#aBcD12", "#ffeedd", "listening-room", "custom", "reserveLines", "buttonHaptics"] {
+            XCTAssertNil(PlayerGrid.decode(Data(raw.replacingOccurrences(of: bad, with: "invalid").utf8)), bad)
+        }
+    }
+
     func testPlayerClockKeepsTheSelectedFormatAcrossTicksAndLayoutChanges() {
         let formatter = DateFormatter()
         formatter.locale = .autoupdatingCurrent
@@ -205,17 +337,54 @@ final class PlayerGridTests: XCTestCase {
             for preset in MediaPreset.allCases {
                 let grid = PlayerGrid.deck(wide: wide, preset: preset)
                 let art = try XCTUnwrap(grid.item(.artwork)?.artwork)
-                XCTAssertTrue(art.hasTransport)
-                XCTAssertTrue(grid.needsToggle)
+                XCTAssertEqual(art.hasTransport, art.style != "turntable")
+                XCTAssertFalse(grid.needsToggle)
                 XCTAssertNotNil(grid.item(.lyrics)?.keyStyle(art))
-                XCTAssertNotNil(grid.item(.title)?.infoStyle)
+                XCTAssertEqual(grid.item(.title)?.infoStyle != nil, art.style != "cassette")
+                XCTAssertEqual(grid.item(.artist) != nil, art.style != "cassette")
+                XCTAssertEqual(grid.item(.queuePanel) != nil, wide)
+                XCTAssertEqual(grid.item(.volume)?.rotary, wide || preset == .turntable || preset == .cassette)
+                XCTAssertEqual(grid.item(.artwork)?.h, preset == .turntable ? (wide ? 21 : 22) : 40)
+                XCTAssertEqual(grid.item(.artwork)?.w, preset == .turntable && wide ? 13 : 30)
+                XCTAssertEqual(art.behind, true)
+                for field: PlayerField in [.previous, .toggle, .next] {
+                    XCTAssertNotNil(grid.item(field)?.buttonStyle)
+                }
+                XCTAssertEqual(try PlayerGrid.decode(grid.encode()), grid)
                 var invalid = try XCTUnwrap(grid.item(.repeatMode))
                 invalid.infoStyle = .label
                 XCTAssertNil(grid.putting(invalid))
                 XCTAssertEqual(grid, PlayerLayoutCode.read(try XCTUnwrap(PlayerLayoutCode.encode(grid))))
                 if !designs.contains(art) { designs.append(art) }
             }
-            XCTAssertEqual(designs.count, 7)
+            XCTAssertEqual(designs.count, 9)
+        }
+    }
+
+    func testHardwarePresetsRestoreMechanismSpecificPositionsAndControls() throws {
+        let pocket = PlayerGrid.deck(wide: false, preset: .portable)
+        let play = try XCTUnwrap(pocket.item(.toggle))
+        XCTAssertEqual([play.x, play.y, play.w, play.h], [23, 5, 6, 6])
+        XCTAssertEqual(play.buttonLabel, "PLAY / PAUSE")
+        XCTAssertEqual(play.buttonStyle, .piano)
+        XCTAssertEqual(play.appearance.buttonColor, "#c76722")
+        XCTAssertEqual(pocket.item(.artwork)?.artwork.finish, "cobalt")
+        let studio = PlayerGrid.deck(wide: false, preset: .studio)
+        XCTAssertEqual(studio.item(.toggle)?.y, 31)
+        XCTAssertEqual(studio.item(.toggle)?.buttonStyle, .keycap)
+        XCTAssertEqual(studio.item(.timeline)?.timeline.showElapsed, false)
+        XCTAssertEqual(studio.item(.elapsed)?.infoStyle, .display)
+        let disc = PlayerGrid.deck(wide: false, preset: .disc)
+        XCTAssertEqual(disc.item(.toggle)?.y, 23)
+        XCTAssertEqual(disc.item(.toggle)?.buttonStyle, .recessed)
+        XCTAssertEqual(disc.item(.timeline)?.timeline, TimelineOptions(seekStyle: .lcd, showElapsed: true, showDuration: true))
+        let wide = PlayerGrid.deck(wide: true, preset: .cassette)
+        XCTAssertEqual(wide.item(.volume)?.x, 16)
+        XCTAssertEqual(wide.item(.queuePanel)?.x, 18)
+        for halo in [false, true] {
+            let original = PlayerGrid.deck(wide: false, preset: halo ? .halo : .turntable)
+            XCTAssertNotEqual(original, PlayerGrid.record(wide: false, halo: halo))
+            XCTAssertEqual(original.item(.timeline)?.timeline.seekStyle, halo ? .fader : .glow)
         }
     }
 
@@ -332,7 +501,7 @@ final class PlayerGridTests: XCTestCase {
                 XCTAssertEqual(tile.artwork.mode(tile.playerFinish), disc ? .portableCD : .portable)
                 XCTAssertEqual(tile.artwork.vertical, !disc)
                 XCTAssertNotNil(grid.item(wide ? .queuePanel : .queue))
-                XCTAssertTrue(grid.needsToggle)
+                XCTAssertFalse(grid.needsToggle)
                 XCTAssertEqual(grid, PlayerLayoutCode.read(try XCTUnwrap(PlayerLayoutCode.encode(grid))))
             }
         }

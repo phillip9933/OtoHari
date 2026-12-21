@@ -53,6 +53,9 @@ struct NowPlaying: View {
     let showSleep: () -> Void
     let playlist: (Track) -> Void
     let soundMix: (Track) -> Void
+    let fullVisual: (Visualizer) -> Void
+    @AppStorage(Visualizer.signalPreference) private var lastSignal = Visualizer.spectrum
+    @AppStorage(Visualizer.artworkPreference) private var previousArtwork = Visualizer.none
     var portrait = false
     var feedbackRevision = 0
     @FocusState private var splitFocus: PlayerField?
@@ -107,7 +110,7 @@ struct NowPlaying: View {
                     artwork(track)
                     ScrollView {
                         VStack(alignment: .leading, spacing: 24) {
-                            Text((player.queueName?.name ?? "NOW PLAYING") + "   ·   \(player.windowStart + player.index + 1) / \(player.windowStart + player.queue.count)").lineLimit(1)
+                            Text((player.queueName?.name ?? "NOW PLAYING") + "   ·   \(player.windowStart + player.index + 1) / \(player.queueCount.label)").lineLimit(1)
                                 .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                             controls(track)
                             nextPanel
@@ -163,6 +166,7 @@ struct NowPlaying: View {
             })
         }
         .coordinateSpace(name: playerViewport)
+        .scrollDisabled(controlScroll == .fits && !inlineLyrics && player.stationStatus == nil)
     }
 
     private func portraitPlayer(_ track: Track) -> some View {
@@ -170,7 +174,8 @@ struct NowPlaying: View {
             let size = viewport.size
             let cover = visual == .none && !inlineLyrics
             let reserve: CGFloat = player.stationStatus == nil ? 330 : 418
-            let height = min(cover ? size.width * 1.18 : size.width, max(150, size.height - reserve))
+            let bottom: CGFloat = 8
+            let height = min(cover ? size.width * 1.18 : size.width, max(150, size.height - reserve - bottom))
             scrollingPlayer(size.height) {
                 VStack(spacing: 0) {
                     if cover {
@@ -180,8 +185,9 @@ struct NowPlaying: View {
                     } else {
                         phoneArtwork(track, side: height, fits: controlScroll == .fits)
                     }
-                    phoneControls(track, height: max(0, size.height - height))
+                    phoneControls(track, height: max(0, size.height - height - bottom))
                         .padding(.horizontal, 14)
+                        .padding(.bottom, bottom)
                 }
             }
         }
@@ -302,8 +308,8 @@ struct NowPlaying: View {
                     Text(track.title).font(.title3.bold()).lineLimit(1)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 }
-                if player.reconnecting || player.failed {
-                    Text(player.reconnecting ? "Reconnecting…" :
+                if player.reconnecting || player.buffering || player.failed {
+                    Text(player.reconnecting ? "Reconnecting…" : player.buffering ? language[.buffering] :
                             session.offlineOnly ? "Can’t play this track offline" : "Can’t stream this track")
                         .font(.subheadline).foregroundStyle(uiColors.muted).frame(minHeight: 44)
                 } else {
@@ -401,6 +407,7 @@ struct NowPlaying: View {
             // it so the image reaches the edges while controls stay inside the safe area.
             PlayerCanvas(grid: layout, tiles: backdrop == nil ? nil : layout.displayTiles.filter { $0.field != .fireplace }) { tile in
                 gridItem(track, tile)
+                    .environment(\.deckArtwork, tile.field == .artwork && tile.artwork.hasTransport ? tile : nil)
                     .font(.system(size: CGFloat(tile.iconSize ?? (television ? 28 : 20))))
                     .buttonStyle(GridKeyStyle(style: tile.keyStyle(art), finish: tile.buttonFinish, tile: tile,
                                               active: keyActive(tile.field)))
@@ -463,7 +470,7 @@ struct NowPlaying: View {
             if tile.rotary == true { SeekDial(player: player, tile: tile) }
             else {
                 PlaybackBar(player: player, options: tile.timeline, values: values,
-                            partial: partialWaveform, status: waveformStatus)
+                            partial: partialWaveform, status: waveformStatus, tile: tile)
                     .background {
                         if tile.showsFader {
                             RoundedRectangle(cornerRadius: 6).fill(ListeningColors.rgb(0x1b2328))
@@ -554,7 +561,19 @@ struct NowPlaying: View {
                     if inlineLyrics { Capsule().fill(.tint).frame(height: 3) }
                 }
         case .settings: control("Player settings", "gearshape", showSettings)
-        case .levels: VisualChoices()
+        case .levels:
+            Button {
+                if grid?.item(.artwork) == nil {
+                    fullVisual(visual.signal(last: lastSignal))
+                } else {
+                    let next = visual.toggled(last: lastSignal, artwork: previousArtwork)
+                    if visual.audioReactive { lastSignal = visual } else { previousArtwork = visual }
+                    inlineLyrics = false
+                    visual = next
+                }
+            } label: { gridSymbol("waveform", tile: tile, primary: false) }
+            .accessibilityLabel(language[.playbackVisual])
+            .accessibilityValue(Text(grid?.item(.artwork) == nil ? language[.fullScreen] : visual.label(language)))
         default:
             metadata(track, field: tile.field) {
                 DeckCaption(tile: tile, text: gridCaption(track, tile), hearth: grid?.item(.fireplace) != nil)
@@ -573,7 +592,8 @@ struct NowPlaying: View {
         case .remaining: return player.duration > 0 ? "−" + clock(max(0, player.duration - player.position)) : "–:––"
         default:
             return tile.caption(title: track.title, artist: track.artistName, album: track.albumTitle,
-                                index: player.windowStart + player.index, count: player.windowStart + player.queue.count)
+                                index: player.windowStart + player.index, count: player.queueCount.total, position: player.position,
+                                duration: player.duration, moreUnknown: player.queueCount.unknown)
         }
     }
 
@@ -593,7 +613,7 @@ struct NowPlaying: View {
                                close: { inlineLyrics = false })
                         .id(track.id).buttonStyle(.automatic)
                 } else {
-                    playerCover(onGrid: onGrid, fits: fits, bleed: bleed)
+                    DeckPlacement { playerCover(onGrid: onGrid, fits: fits, bleed: bleed) }
                 }
             }
             .task(id: track.artworkKey) {
@@ -666,6 +686,7 @@ struct NowPlaying: View {
                 .frame(minHeight: 40)
         }.trackSwipe(player, session: session)
         if player.reconnecting { Text("Reconnecting…").foregroundStyle(.secondary) }
+        else if player.buffering { Text(language[.buffering]).foregroundStyle(.secondary) }
         else if player.failed { Text(session.offlineOnly ? "Can’t play this track offline" : "Can’t stream this track").foregroundStyle(.secondary) }
         else {
             HStack {
@@ -715,7 +736,7 @@ struct NowPlaying: View {
             HStack {
                 ShuffleButton(player: player)
                 RepeatButton(player: player)
-                if let album = track.albumPin { PinButton(album, model: model, suffix: " album") }
+                if let album = track.albumPin { PinButton(album, model: model, specifyKind: true) }
             }.font(.caption)
         }
     }
@@ -784,6 +805,7 @@ struct NextPanel: View {
         .onChange(of: player.occurrence) { _ in reposition = nil }
         .onChange(of: player.upcomingOrder) { _ in reposition = nil }
         .onChange(of: player.windowStart) { _ in reposition = nil }
+        .onChange(of: player.queueRevision) { _ in reposition = nil }
         .fullScreenCover(isPresented: Binding(get: { reposition != nil }, set: { if !$0 { reposition = nil } })) {
             if let edit = reposition {
                 MoveDialog(title: edit.song.title, scope: "Loaded queue", range: edit.moves, entry: edit.entry,
@@ -807,7 +829,18 @@ struct NextPanel: View {
         if player.stoppingAfterSong {
             Text(language[.sleepAfterSong]).foregroundStyle(.secondary)
         } else if let status = player.queueRefill {
-            QueueRefill(player: player, status: status)
+            QueueRefill(player: player, status: status) {
+                if !compact { focused = true }
+            }
+        } else if player.upcomingPositions.isEmpty && player.hasMoreSongs {
+            if player.canPageForward {
+                Button(language[.loadMoreSongs]) { [origin = player.queueID] in
+                    if !compact { focused = true }
+                    player.loadMoreSongs(origin: origin)
+                }.font(.caption)
+            } else {
+                Text(language[.queueOffline]).foregroundStyle(.secondary)
+            }
         } else if player.upcomingPositions.isEmpty && player.stationStatus == nil {
             QueueTail(prefs: player.preferences, status: player.radioStatus, repeating: player.repeatMode != 0)
         }
@@ -836,10 +869,13 @@ struct NextPanel: View {
 
     private func nextSong(_ index: Int) -> some View {
         let song = player.queue[index]
+        let revision = player.queueRevision
+        let spoken = QueueAccessibility(song, index: index, start: player.windowStart, language: language)
         let token = player.occurrence
         let now = player.index
         @MainActor func stillCurrent() -> Bool {
-            player.occurrence == token && player.index == now && player.queue.indices.contains(index) &&
+            player.queueRevision == revision && player.occurrence == token && player.index == now &&
+                player.queue.indices.contains(index) &&
                 player.queue[index].id == song.id
         }
         let prefix = index == player.index ? "Repeating · " : (player.upcomingOrder.picked(index) ? "Your pick · " : "")
@@ -859,12 +895,14 @@ struct NextPanel: View {
                     Image(systemName: "play.fill")
                 }
             }
+            .accessibilityLabel(Text(prefix + spoken.label))
+            .accessibilityValue(Text(spoken.value))
             if !compact && player.stationStatus == nil && index > now {
                 #if os(iOS)
                 if let edit = player.editTarget(index) {
                     QueueRowActionMenu(
-                        revision: player.queueRevision,
-                        accessibilityLabel: "Edit " + song.title,
+                        revision: revision,
+                        accessibilityLabel: language[.editCommand] + " · " + song.title,
                         playNext: edit.playNext,
                         afterPicks: edit.afterPicks,
                         up: edit.up,
@@ -879,21 +917,22 @@ struct NextPanel: View {
                         onReposition: { if stillCurrent() { reposition = edit } },
                         onDetails: {},
                         onRemove: { if stillCurrent() { _ = player.editQueue(edit, to: nil) } }
-                    ).equatable()
+                    ).equatable().accessibilityValue(Text(spoken.value))
                 }
                 #else
                 Button {
                     if stillCurrent() { editing = player.editTarget(index) }
                 } label: { Image(systemName: "ellipsis").frame(minWidth: 44, minHeight: 44) }
-                    .accessibilityLabel("Edit " + song.title)
+                    .accessibilityLabel(Text(language[.editCommand] + " · " + song.title))
+                    .accessibilityValue(Text(spoken.value))
                 #endif
             }
             if !compact && player.stationStatus == nil && index > player.index + 1 {
-                Button("Play next") {
+                Button(language[.albumNext]) {
                     guard stillCurrent(), player.stationStatus == nil else { return }
                     player.moveUpcoming(from: index, to: now + 1, prioritize: true)
                     if artwork { close() }
-                }.font(.caption)
+                }.font(.caption).accessibilityValue(Text(spoken.actionValue))
             }
         }
     }
@@ -930,6 +969,8 @@ struct AlbumThumbnail: View {
     var currentPlayer: LibraryPlayer? = nil
     var portraitFull = false
     var turnCover: AlbumTurn<UIImage>.Cover? = nil
+    var group: String? = nil
+    var reportTrack: Track? = nil
     @Environment(\.portraitScope) private var portraits
     @State private var loaded: (key: String, image: UIImage)?
 
@@ -939,9 +980,9 @@ struct AlbumThumbnail: View {
 
     private var artID: String {
         let origin = tile.map { "tile:" + $0 } ?? ((artist != nil ? "artist:" : "album:") + id)
-        let mode = cacheOnly != nil ? "saved" : preferredCache != nil ? "preferred" : currentPlayer != nil ? "current" : "library"
+        let mode = reportTrack != nil ? "report" : cacheOnly != nil ? "saved" : preferredCache != nil ? "preferred" : currentPlayer != nil ? "current" : "library"
         // Scope coalescing to one session and representation. A refresh can replace the same URL.
-        let source = "\(session.sessionScope):\(session.offlineOnly):\(mode):\(pixels):\(portraits.sharedCoverRevision):\(origin)"
+        let source = "\(session.sessionScope):\(session.offlineOnly):\(mode):\(pixels):\(portraits.sharedCoverRevision):\(origin):\(group ?? "")"
         guard let key = portraitKey else { return source }
         return "portrait:" + key + ":" + String(portraits.revisions[key] ?? 0) + ":" + source
     }
@@ -990,6 +1031,11 @@ struct AlbumThumbnail: View {
     private func readThumbnail() async -> CGImage? {
         let data: Data?
         if let key = portraitKey, let custom = await PortraitFiles.shared.read(key) { data = custom }
+        else if let reportTrack {
+            if let saved = await preferredCache?.cover(reportTrack) { data = saved }
+            else if session.offlineOnly { data = await session.cachedArtwork(reportTrack) }
+            else { data = try? await session.cover(reportTrack) }
+        }
         else if let cacheOnly {
             if let saved = await cacheOnly.cover(id) { data = saved }
             else { data = await session.cachedArtwork(id, artist: artist, tile: tile) }
@@ -998,7 +1044,7 @@ struct AlbumThumbnail: View {
         else if let artist { data = try? await session.artistImage(artist) }
         else if let currentPlayer { data = await currentPlayer.currentArtwork(id) }
         else if let saved = await preferredCache?.cover(id) { data = saved }
-        else { data = try? await session.cover(albumId: id) }
+        else { data = try? await session.cover(albumId: id, cache: true, group: group) }
         guard let data else { return nil }
         return await Self.decode(data, limit: pixels)
     }

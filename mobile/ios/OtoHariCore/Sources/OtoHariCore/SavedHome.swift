@@ -65,6 +65,7 @@ public struct SavedHome: Sendable {
         var libraryRows = [Any]()
         var libraryHidden = Set<String>()
         let rows: [Row]
+        var pinsOnly = false
         if let legacy = value as? [Row] {
             rows = legacy
         } else {
@@ -73,6 +74,9 @@ public struct SavedHome: Sendable {
             definitions = saved
             if let home = layouts["home"] {
                 guard let list = home as? [Row] else { return nil }
+                // Only a saved empty Home explicitly asks for pins alone. A missing
+                // Home or a list of unsupported shelves must not clear the board.
+                pinsOnly = list.isEmpty
                 rows = list
             } else { rows = [] }
             if let library = layouts["library"] {
@@ -130,7 +134,8 @@ public struct SavedHome: Sendable {
             for shelf in targets where shelf.shortcut == nil { styles[shelf.rawValue] = Self.display(row, id) }
         }
         filterCount = filters.names.count
-        setup = order.isEmpty && filterCount == 0 ? current : HomeSetup(
+        let hasHome = pinsOnly || !order.isEmpty || filterCount > 0
+        setup = !hasHome ? current : HomeSetup(
             order: HomeArrangement(HomeLayout(recent: false, shelves: order)), displays: styles, filters: filters.result, titles: names)
 
         var position = 0, omitted = 0
@@ -156,7 +161,7 @@ public struct SavedHome: Sendable {
         }
         librarySkipped = omitted
         libraryNames = Array(filters.names.dropFirst(filterCount))
-        guard !order.isEmpty || filterCount > 0 || !libraryNames.isEmpty else { return nil }
+        guard hasHome || !libraryNames.isEmpty else { return nil }
         withLibrary = libraryNames.isEmpty ? nil : HomeSetup(order: setup.order, displays: setup.displays,
                                                               filters: filters.result, titles: setup.titles)
         skipped = ignored

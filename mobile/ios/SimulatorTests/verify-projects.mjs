@@ -1,9 +1,20 @@
 // Local preflight with the mobile checkout's existing Node dependencies. No SDK or signing required.
 import '../OtoHariNative/verify-widget.mjs';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+
+const listening = new URL('../OtoHariCore/Sources/OtoHariListening/', import.meta.url);
+const glyphs = readdirSync(new URL('Navigation.xcassets/', listening)).filter(name => name.endsWith('.imageset'));
+assert.ok(glyphs.includes('oh_symbol.imageset') && glyphs.includes('oh_menu.imageset'));
+for (const entry of glyphs) {
+    const name = entry.slice(0, -'.imageset'.length);
+    const png = readFileSync(new URL('NavigationPNG/' + name + '_template.png', listening));
+    assert.equal(png.toString('ascii', 1, 4), 'PNG', name);
+    assert.equal(png.readUInt32BE(16), name === 'oh_symbol' ? 216 : 96, name);
+    assert.equal(png[25], 6, name + ' template needs alpha');
+}
 
 const require = createRequire(import.meta.url);
 const cli = createRequire(require.resolve('@capacitor/cli/package.json'));

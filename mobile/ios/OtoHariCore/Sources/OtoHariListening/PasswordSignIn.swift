@@ -3,6 +3,7 @@ import SwiftUI
 import OtoHariCore
 
 struct PasswordSignIn: View {
+    @Environment(\.appLanguage) private var language
     let options: DroppedNeedle.PasswordOptions
     let name: String
     let linked: (DroppedNeedle.LibrarySession) -> Void
@@ -22,22 +23,22 @@ struct PasswordSignIn: View {
                     Text(options.address)
                     if options.choices.count == 1 { Text(method.rawValue) }
                     else {
-                        Picker("Account", selection: Binding(get: { method }, set: { selected = $0 })) {
+                        Picker(language[.connectAccount], selection: Binding(get: { method }, set: { selected = $0 })) {
                             ForEach(options.choices, id: \.self) { Text($0.rawValue).tag($0) }
                         }.pickerStyle(.segmented)
                             .onChange(of: method) { _ in username = ""; password = ""; problem = nil }
                     }
-                    TextField("Username", text: $username).textContentType(.username)
+                    TextField(language[.username], text: $username).textContentType(.username)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    SecureField("Password", text: $password).textContentType(.password)
+                    SecureField(language[.password], text: $password).textContentType(.password)
                 }.disabled(busy)
                 Section {
-                    Button(busy ? "Signing in…" : "Sign in") { problem = nil; busy = true }
+                    Button(busy ? language[.signingIn] : language[.signIn]) { problem = nil; busy = true }
                         .disabled(busy || username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || password.isEmpty)
                 }
             }
-            .navigationTitle("Password sign-in")
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .navigationTitle(language[.passwordSignIn])
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(language[.cancel]) { dismiss() } } }
         }
         .task(id: busy) {
             guard busy else { return }
@@ -50,7 +51,7 @@ struct PasswordSignIn: View {
                 linked(session)
             } catch {
                 guard !Task.isCancelled else { return }
-                problem = (error as? PasswordProblem)?.errorDescription ?? "Couldn’t sign in. Check your connection."
+                problem = (error as? PasswordProblem)?.errorDescription ?? language[.signInFailed]
             }
         }
     }

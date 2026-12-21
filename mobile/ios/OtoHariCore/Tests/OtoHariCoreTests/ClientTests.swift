@@ -492,6 +492,8 @@ final class ClientTests: ClientFixture {
         XCTAssertEqual(rows.first?.tags, ["blue", "soul"])
         XCTAssertEqual(rows.first?.track.durationSeconds, 44)
         XCTAssertEqual(rows.first?.closeness, "Very close")
+        XCTAssertEqual(rows.first?.closeness(in: .ja), "とても近い")
+        XCTAssertEqual(rows.first?.closeness(in: .fr), "Très similaire")
         XCTAssertEqual(calls.last?.url?.absoluteString, server + "/api/v3/library/tracks/seed/similar?limit=10")
         do { _ = try await session.soundMatches("seed"); XCTFail() } catch SoundUnavailable.noData {}
         do { _ = try await session.soundMatches("seed"); XCTFail() } catch SoundUnavailable.disabled {}
@@ -561,7 +563,7 @@ final class ClientTests: ClientFixture {
             {"title":"Items","radio_seed_type":"items","radio_seed_id":"unsupported","items":[]}
         ]}}]}
 """, """
-{"tracks":[{"track_name":"First","artist_name":"Band","in_library":true,"local_file_id":"id:1","duration_s":62.5,"file_format":"aac"},
+{"tracks":[{"track_name":"First","artist_name":"Band","in_library":true,"local_file_id":"id:1","duration_s":62.5,"file_format":"aac","release_group_mbid":"22222222-2222-4222-8222-222222222222"},
             {"in_library":true,"local_file_id":"id:1"},{"in_library":false,"local_file_id":"id:2"},
             {"in_library":true,"local_file_id":"../id"},{"in_library":true}]}
 """)
@@ -576,6 +578,7 @@ final class ClientTests: ClientFixture {
         let page = try await session.open(station)
         XCTAssertEqual(page.items.map { $0.id }, ["id:1"])
         XCTAssertEqual(page.items.first?.format, "aac")
+        XCTAssertEqual(page.items.first?.artworkKey, "group:22222222-2222-4222-8222-222222222222")
         let call = try XCTUnwrap(calls.last)
         XCTAssertEqual(call.httpMethod, "POST")
         XCTAssertEqual(call.url?.absoluteString, server + "/api/v3/discover/radio/plan")
@@ -1432,6 +1435,24 @@ extension ClientTests {
 }
 
 extension ClientTests {
+    func testFollowAccountThemeSeparatesResetFromFailedRefresh() async throws {
+        let client = try fixture(providers, challenge, token,
+            #"{"theme":"midnight","site":{"allow_user_css":false},"custom_css":{"enabled":true,"text":":root{--color-primary:#ace}"}}"#,
+            #"{"theme":null,"stored":false}"#, "{}")
+        let session = try await client.link(name: "TV") { _ in }
+        let start = calls.count
+        let preset = try await session.followedTheme(dark: true)
+        XCTAssertEqual(preset, .preset(.midnight))
+        let reset = try await session.followedTheme(dark: true)
+        XCTAssertNil(reset)
+        do {
+            _ = try await session.followedTheme(dark: true)
+            XCTFail("An incomplete response should preserve the last good palette")
+        } catch DNError.invalidResponse {}
+        XCTAssertEqual(calls.count - start, 3)
+        XCTAssertTrue(calls.dropFirst(start).allSatisfy { $0.httpMethod == "GET" && $0.url?.path.hasSuffix("/me/appearance") == true })
+    }
+
     func testProfileCopyIsAnExplicitReadWithNoHistoryOrWrite() async throws {
         let client = try fixture(providers, challenge, token,
             #"{"theme":"dark","custom_css":{"enabled":true,"text":":root{--color-primary:#ace}"}}"#,
@@ -1863,6 +1884,42 @@ extension ClientTests {
         XCTAssertFalse(try JSONDecoder().decode(DeviceList.self, from: Data(old.utf8)).valid)
     }
 
+    func testEarlierPinnedLimitOnlyPlaylistKeepsItsOrderAcrossRestart() async throws {
+        let raw = #"""
+        {"pins":[{"kind":"smart","id":"smart-ab000000-0000-0000-0000-000000000001","title":"Newest"}],"mixes":[],
+        "smartLists":[{"id":"smart-ab000000-0000-0000-0000-000000000001","name":"Newest","limit":2,"sort":"date_added","order":"desc","rules":{"match":"all","rules":[]}}]}
+        """#
+        let empty = HomeLayout()
+        let rows = ["c", "b", "a"].map { smartSong($0) }.joined(separator: ",")
+        let page = #"{"items":[\#(rows)],"next":"unused"}"#
+        let api = try await fixture(providers, challenge, token, page, page).link(name: "TV") { _ in }
+        for mode in ["all", "any"] {
+            let review = try EarlierPins(raw: raw.replacingOccurrences(of: "all", with: mode), draft: empty)
+            let restored = review.addingPlaylists(to: empty)
+            let data = try JSONEncoder().encode(restored.smart)
+            let saved = try XCTUnwrap(JSONDecoder().decode([DeviceList].self, from: data).first)
+            XCTAssertTrue(saved.valid)
+            XCTAssertEqual(restored.pins, [saved.pin])
+            XCTAssertEqual(saved.rules.limit, 2)
+            XCTAssertNil(saved.rules.accountRules)
+            XCTAssertEqual(saved.rules.any, mode == "any")
+            let before = calls.count
+            let songs = try await api.resolveSmart(rules: saved.rules)
+            XCTAssertEqual(songs.map(\.id), ["c", "b"])
+            XCTAssertEqual(calls.count, before + 1)
+            let url = try XCTUnwrap(calls.last?.url?.absoluteString)
+            XCTAssertTrue(url.contains("sort=date_added"))
+            XCTAssertTrue(url.contains("order=desc"))
+        }
+        XCTAssertFalse(SmartRules().valid)
+        for bad in [raw.replacingOccurrences(of: "[]}}", with: #"[{"match":"all","rules":[]}]}}"#),
+                    raw.replacingOccurrences(of: "[]}}", with: #"[{"field":"future","op":"is","value":"a"}]}}"#),
+                    raw.replacingOccurrences(of: ":2,", with: ":0,")] {
+            let invalid = try EarlierPins(raw: bad, draft: empty)
+            XCTAssertTrue(invalid.addingPlaylists(to: empty).pins.isEmpty)
+        }
+    }
+
     func testPreviewStopsAtTenAndNeverEditsTheSource() async throws {
         let rows = (1...12).map { smartSong("t" + String($0)) }.joined(separator: ",")
         let api = try await fixture(providers, challenge, token, #"{"items":[\#(rows)],"next":"more"}"#).link(name: "TV") { _ in }
@@ -2177,6 +2234,21 @@ extension ClientTests {
         let allowed = try await api.discoverHistory(allowLegacy: true)
         XCTAssertEqual(allowed?.history.importedListens, 140)
         XCTAssertEqual(api.historyUploadPage?.absoluteString, "https://music.example/dn/profile#scrobbling")
+        XCTAssertTrue(calls.dropFirst(3).allSatisfy { $0.httpMethod == "GET" })
+    }
+
+    func testDiscoverShowsOnlyLiveImportsOrTheResultOfThisVisit() async throws {
+        let failed = #"{"state":"failed","plays":12,"imported_listens":0}"#
+        let active = #"{"state":"exporting","plays":12,"imported_listens":0}"#
+        let api = try await fixture(providers, challenge, token, modern, linkedHistory, active,
+                                    modern, linkedHistory, currentHistory, modern, linkedHistory, currentHistory,
+                                    modern, linkedHistory, failed, modern, linkedHistory, failed,
+                                    modern, linkedHistory, forgotten).link(name: "TV") { _ in }
+        var notices = [HistoryPrompt?]()
+        for following in [false, true, false, true, false, true] {
+            notices.append(try await api.discoverImportPrompt(following: following))
+        }
+        XCTAssertEqual(notices, [.progress(.exporting), .progress(.current), nil, .progress(.failed), nil, nil])
         XCTAssertTrue(calls.dropFirst(3).allSatisfy { $0.httpMethod == "GET" })
     }
 

@@ -78,9 +78,11 @@ public extension DroppedNeedle.LibrarySession {
             queries.append(query.filter { $0.name != "q" })
             queries.append(query.filter { $0.name != "album_id" })
         }
+        // Shared playlist tracks can be playable outside the personal library.
+        let scope = libraryAccess == nil ? [] : [URLQueryItem(name: "view", value: AlbumView.server.rawValue)]
         for terms in queries {
             try Task.checkCancellation()
-            let page = try await read("library/tracks", query: terms)
+            let page = try await read("library/tracks", query: terms + scope)
             guard let rows = page["items"] as? [Row], rows.count <= 40 else { throw DNError.invalidResponse }
             let matches = rows.filter { $0["id"] as? String == track.id }
             if !matches.isEmpty { return matches.count == 1 ? matches.first : nil }

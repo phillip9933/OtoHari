@@ -1,10 +1,63 @@
 #if os(tvOS) || os(iOS)
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 import OtoHariCore
 import OtoHariPlayback
 
+// SwiftUI may read a child binding again while removing its controls. Binding($optional)
+// force-unwraps during that update, even if the parent already dismissed the editor.
+extension Binding {
+    func whilePresented<Item>(matching sameItem: @escaping (Item, Item) -> Bool = { _, _ in true })
+        -> Binding<Item>? where Value == Item? {
+        guard let snapshot = wrappedValue else { return nil }
+        return Binding<Item>(
+            get: {
+                guard let current = self.wrappedValue, sameItem(current, snapshot) else { return snapshot }
+                return current
+            },
+            set: { next in
+                guard let current = self.wrappedValue, sameItem(current, snapshot) else { return }
+                self.wrappedValue = next
+            })
+    }
+}
+
 func windowTarget(_ size: CGSize) -> LayoutTarget {
     LayoutTarget.automatic(width: Double(size.width), height: Double(size.height), television: television)
+}
+
+private struct DeckWindowKey: EnvironmentKey {
+    static let defaultValue: PlayerGrid.DeckWindow? = nil
+}
+private extension EnvironmentValues {
+    var deckWindow: PlayerGrid.DeckWindow? {
+        get { self[DeckWindowKey.self] }
+        set { self[DeckWindowKey.self] = newValue }
+    }
+}
+
+struct DeckPlacement<Content: View>: View {
+    @Environment(\.deckWindow) private var window
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        if let window {
+            GeometryReader { proxy in
+                let dx = proxy.size.width / 30, dy = proxy.size.height / 40
+                // Center only the visible housing after cropping and rotation.
+                let w: CGFloat = window.vertical && window.cropped ? 0.82 : 1
+                let h: CGFloat = !window.vertical && window.cropped ? 0.82 : 1
+                let side = min(proxy.size.width, proxy.size.height,
+                               dx * CGFloat(window.right - window.left) / w,
+                               dy * CGFloat(window.bottom - window.top) / h)
+                let x = (dx * CGFloat(window.left + window.right) + side * (1 - w)) / 2
+                let y = (dy * CGFloat(window.top + window.bottom) + side * (1 - h)) / 2
+                content().frame(width: side, height: side).position(x: x, y: y)
+            }
+        } else { content() }
+    }
 }
 
 struct PlayerCanvas<Content: View>: View {
@@ -13,10 +66,12 @@ struct PlayerCanvas<Content: View>: View {
     private let headings: Bool
 
     private let showDeckKeys: Bool
+    private let deckWindow: PlayerGrid.DeckWindow?
 
     init(grid: PlayerGrid, tiles: [PlayerTile]? = nil, headings: Bool = true, @ViewBuilder draw: @escaping (PlayerTile) -> Content) {
         self.tiles = tiles ?? grid.displayTiles
         self.showDeckKeys = grid.needsToggle
+        self.deckWindow = grid.deckWindow
         self.headings = headings
         self.draw = draw
     }
@@ -42,7 +97,7 @@ struct PlayerCanvas<Content: View>: View {
                                   y: dy * (CGFloat(tile.y) + CGFloat(tile.h) / 2))
                 }
             }.frame(width: area.size.width, height: area.size.height)
-        }.clipped().environment(\.showsDeckKeys, showDeckKeys)
+        }.clipped().environment(\.showsDeckKeys, showDeckKeys).environment(\.deckWindow, deckWindow)
     }
 }
 
@@ -57,7 +112,7 @@ struct GridEditor: View {
     let close: () -> Void
     @State private var recovered: Bool
     @State private var history: GridHistory
-    @State private var selected: PlayerField
+    @State private var selected: String
     @State private var editing: PlayerTile?
     @State private var preview = false
     @State private var add = false
@@ -87,11 +142,11 @@ struct GridEditor: View {
         let grid = draft ?? profile.editorBase(prefs.grids, bar: prefs.timeline)
         _history = State(initialValue: GridHistory(grid))
         let firstPortrait = profile == .phonePortrait && draft == nil && prefs.grids[profile] == nil
-        _selected = State(initialValue: !television && firstPortrait ? .toggle : grid.tiles[0].field)
+        _selected = State(initialValue: !television && firstPortrait ? PlayerField.toggle.rawValue : grid.tiles[0].id)
     }
 
     private var grid: PlayerGrid { history.grid }
-    private var current: PlayerTile { grid.item(selected) ?? grid.tiles[0] }
+    private var current: PlayerTile { grid.item(id: selected) ?? grid.tiles[0] }
     private var bar: PlayerTile? { current.field.progress ? current : grid.tiles.first { $0.field.progress } }
     private func placement(for tile: PlayerTile) -> PlayerGrid? {
         add ? grid.adding(tile) : grid.placing(tile)
@@ -99,7 +154,7 @@ struct GridEditor: View {
     private var display: [PlayerTile] {
         guard let editing = drag ?? editing else { return grid.tiles }
         if let placement = placement(for: editing) { return placement.tiles }
-        return grid.tiles.filter { $0.field != editing.field } + [editing]
+        return grid.tiles.filter { $0.id != editing.id } + [editing]
     }
 
     private func back() {
@@ -133,7 +188,7 @@ struct GridEditor: View {
         let base = draft ?? next.editorBase(prefs.grids, bar: prefs.timeline)
         recovered = draft != nil
         history = GridHistory(base)
-        selected = base.item(.toggle)?.field ?? base.tiles[0].field
+        selected = base.item(.toggle)?.id ?? base.tiles[0].id
         zoom = 1
         profile = next
     }
@@ -159,15 +214,15 @@ struct GridEditor: View {
                         .buttonStyle(.plain).frame(minHeight: 44)
                         #else
                         .focused($editorFocus, equals: .cancel)
-                        .id(editing?.field)
+                        .id(editing?.id)
                         .onAppear { if editing != nil { editorFocus = .cancel } }
                         #endif
-                    Text(editing?.field.title ?? "Add item").font(.headline).foregroundStyle(.tint)
+                    Text(editing?.editorTitle ?? "Add item").font(.headline).foregroundStyle(.tint)
                     Spacer()
                     if let editing {
                         let next = placement(for: editing)
                         Button(add || grid.accepts(editing) ? "Apply item" : "Swap items") {
-                            if let next { selected = editing.field; edit(next) }
+                            if let next { selected = editing.id; edit(next) }
                         }
                         .disabled(next == nil)
                         #if os(iOS)
@@ -243,7 +298,7 @@ struct GridEditor: View {
             LayoutBrowser(prefs: prefs, profile: profile, current: grid,
                           transfer: { openTransfer = true; library = false }, close: { library = false }) { value in
                 edit(value)
-                selected = value.tiles[0].field
+                selected = value.tiles[0].id
                 zoom = 1
                 library = false
             }
@@ -251,7 +306,7 @@ struct GridEditor: View {
         .fullScreenCover(isPresented: $transfer) {
             LayoutTransfer(grid: grid) { value in
                 edit(value)
-                selected = value.tiles[0].field
+                selected = value.tiles[0].id
                 transfer = false
                 preview = true
             }
@@ -326,8 +381,8 @@ struct GridEditor: View {
                 else if i == targets.count { prefs.setLayoutOverride(prefs.layoutOverride == nil ? profile : nil) }
                 else { reset = true }
             }
-            EditorMenu(title: "Selected item", value: current.field.title, choices: grid.tiles.map(\.field.title)) {
-                selected = grid.tiles[$0].field
+            EditorMenu(title: "Selected item", value: current.editorTitle, choices: grid.tiles.map(\.editorTitle)) {
+                selected = grid.tiles[$0].id
             }
         }
     }
@@ -374,7 +429,7 @@ struct GridEditor: View {
         HStack(spacing: 8) {
             tool("Add item", "plus") { add = true }
             tool("Edit item", "pencil", highlighted: true) { editing = current }
-                .accessibilityValue(Text(current.field.title + " · \(current.w) × \(current.h)"))
+                .accessibilityValue(Text(current.editorTitle + " · \(current.w) × \(current.h)"))
         }.buttonStyle(.plain)
     }
 
@@ -402,7 +457,7 @@ struct GridEditor: View {
         guard let tile = grid.tiles.sorted(by: { $0.layer > $1.layer }).first(where: {
             x >= CGFloat($0.x) && x < CGFloat($0.x + $0.w) && y >= CGFloat($0.y) && y < CGFloat($0.y + $0.h)
         }) else { return nil }
-        let resize = current.field == tile.field && x >= CGFloat(tile.x) + CGFloat(tile.w) * 0.70
+        let resize = current.id == tile.id && x >= CGFloat(tile.x) + CGFloat(tile.w) * 0.70
             && y >= CGFloat(tile.y) + CGFloat(tile.h) * 0.65
         return tile.dragged(dx: Int((move.translation.width / dx).rounded()),
                             dy: Int((move.translation.height / dy).rounded()), resize: resize)
@@ -415,7 +470,7 @@ struct GridEditor: View {
             }.onEnded { value in
                 if case .second(true, let move?) = value, let tile = dragged(move, size),
                    let next = grid.placing(tile) {
-                    selected = tile.field
+                    selected = tile.id
                     edit(next)
                 }
             }
@@ -432,7 +487,7 @@ struct GridEditor: View {
                 #if os(iOS)
                 PhoneGridSample(tile: tile, artwork: artwork?.artwork)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Text(tile.field.title))
+                    .accessibilityLabel(Text(tile.editorTitle))
                 #else
                 if let style = tile.keyStyle(artwork?.artwork) {
                     DeckFaceplate(style: style, finish: tile.buttonFinish, tile: tile) {
@@ -442,8 +497,8 @@ struct GridEditor: View {
                 #endif
             } else {
                 let invalid = (drag ?? editing) == tile && placement(for: tile) == nil
-                let highlight = tile.field == (drag?.field ?? editing?.field ?? current.field)
-                Button { selected = tile.field } label: {
+                let highlight = tile.id == (drag?.id ?? editing?.id ?? current.id)
+                Button { selected = tile.id } label: {
                     #if os(iOS)
                     PhoneGridSample(tile: tile, artwork: artwork?.artwork)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -474,7 +529,7 @@ struct GridEditor: View {
                     #endif
                 }
                 .buttonStyle(GridKeyStyle()).disabled(add || editing != nil)
-                .accessibilityLabel(Text(tile.field.title))
+                .accessibilityLabel(Text(tile.editorTitle))
                 #if os(iOS)
                 .accessibilityAddTraits(highlight ? .isSelected : [])
                 #endif
@@ -507,7 +562,7 @@ struct GridEditor: View {
     private var controls: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: television ? 26 : 14) {
-                if let tile = Binding($editing) {
+                if let tile = $editing.whilePresented(matching: { $0.id == $1.id }) {
                     let value = tile.wrappedValue
                     if placement(for: value) == nil {
                         Text(add ? "No room here. Move or resize this item, or cancel and make space first."
@@ -515,18 +570,18 @@ struct GridEditor: View {
                     } else if add && !grid.accepts(value) {
                         Text("Applying this item will shorten the queue panel.").foregroundStyle(.tint)
                     }
-                    GridMeasurements(tile: tile, hadTitle: grid.item(value.field)?.customTitle != nil)
-                    if !add, let next = grid.removing(value.field) {
-                        Button("Remove " + value.field.title, role: .destructive) { selected = next.tiles[0].field; edit(next) }
+                    GridMeasurements(tile: tile, hadTitle: grid.item(id: value.id)?.customTitle != nil)
+                    if !add, let next = grid.removing(id: value.id) {
+                        Button("Remove " + value.editorTitle, role: .destructive) { selected = next.tiles[0].id; edit(next) }
                     }
                 } else if add {
                     EditorAddItems(grid: grid, selected: $category, returning: returning) { field in
                         returning = field
-                        editing = grid.suggestedItem(field) ?? PlayerTile(field, 0, 0, 5, 3)
+                        editing = grid.suggestedItem(field) ?? grid.newTile(field)
                     }
                 } else { mainControls }
             }.frame(maxWidth: .infinity, alignment: .leading).padding(television ? 20 : 4)
-        }.id(editing?.field.rawValue ?? (add ? "add" : "main"))
+        }.id(editing?.id ?? (add ? "add" : "main"))
     }
 
     @ViewBuilder private var mainControls: some View {
@@ -549,7 +604,7 @@ struct GridEditor: View {
         #if os(iOS)
         Text("Pinch to zoom. Hold to move or resize from the corner.").font(.caption).foregroundStyle(.secondary)
         #endif
-        Text("\(current.field.title)  ·  \(current.w) × \(current.h)").foregroundStyle(.tint)
+        Text("\(current.editorTitle)  ·  \(current.w) × \(current.h)").foregroundStyle(.tint)
         #if os(iOS)
         itemTools
         #else
@@ -561,7 +616,7 @@ struct GridEditor: View {
         }
         #endif
         #if os(tvOS)
-        if let next = grid.removing(current.field) { Button("Remove") { edit(next) } }
+        if let next = grid.removing(id: current.id) { Button("Remove") { edit(next) } }
         if let bar {
             Button(language[.timeline]) { origin = .bar; editing = bar }
                 .focused($editorFocus, equals: .bar)
@@ -570,7 +625,7 @@ struct GridEditor: View {
         ScrollView(.horizontal) {
             HStack {
                 ForEach(grid.tiles) { tile in
-                    Button(tile.field.title) { selected = tile.field }
+                    Button(tile.editorTitle) { selected = tile.id }
                         .accessibilityAddTraits(current == tile ? .isSelected : [])
                 }
             }.padding(television ? 18 : 4)
@@ -631,8 +686,14 @@ private struct GridArtworkControls: View {
                        choices: ["Center label", "Full record"]) {
                 tile.artwork.recordCoverage = $0 == 0 ? "label" : "full"
             }
-            Toggle("Halo lighting", isOn: Binding(get: { tile.artwork.halo },
-                                                  set: { tile.artwork.deckDesign = $0 ? "halo" : "classic" }))
+            let designs = ["classic", "listening-room", "halo"]
+            let names = ["Classic", "Listening Room", "Halo"]
+            EditorMenu(title: "Turntable", value: names[designs.firstIndex(of: art.deckDesign ?? "classic") ?? 0], choices: names) {
+                tile.artwork.deckDesign = designs[$0]
+            }
+            EditorMenu(title: "Tonearm", value: names[designs.firstIndex(of: art.armDesign ?? "classic") ?? 0], choices: Array(names.prefix(2))) {
+                tile.artwork.armDesign = designs[$0]
+            }
         }
     }
 
@@ -670,9 +731,9 @@ private struct GridArtworkControls: View {
                 tile.setBackground(PlayerFinish.allCases[$0])
             }
             if tile.artwork.hasTransport {
-                AppearanceChoices(title: "Player housing", options: keyColors, names: keyColorNames, value: $tile.artwork.deckColor)
+                KeyColor(title: "Player housing", value: $tile.artwork.deckColor)
                 if tile.artwork.style == "cassette" {
-                    AppearanceChoices(title: "Cassette shell", options: keyColors, names: keyColorNames, value: $tile.artwork.tapeColor)
+                    KeyColor(title: "Cassette shell", value: $tile.artwork.tapeColor)
                 }
             }
         }
@@ -694,15 +755,74 @@ private struct AppearanceChoices: View {
     }
 }
 
-private let keyColors = ["#247976", "#c76722", "#a32d25", "#335b70", "#fff2d9", "#191b20"]
-private let keyColorNames = ["#247976": "Teal", "#c76722": "Orange", "#a32d25": "Red", "#335b70": "Blue", "#fff2d9": "Cream", "#191b20": "Black"]
+private let keyColors = ["#eeeeea", "#bec8cc", "#505c62", "#8f5936", "#cba85f", "#171a1b", "#247976", "#c76722", "#a32d25", "#335b70", "#fff2d9", "#191b20"]
+private let keyColorNames = ["#eeeeea": "Pearl", "#bec8cc": "Silver", "#505c62": "Slate", "#8f5936": "Bronze", "#cba85f": "Gold", "#171a1b": "Onyx", "#247976": "Teal", "#c76722": "Orange", "#a32d25": "Red", "#335b70": "Blue", "#fff2d9": "Cream", "#191b20": "Black"]
+
+private struct KeyColor: View {
+    let title: String
+    @Binding var value: String?
+    @Environment(\.appLanguage) private var language
+    @State private var input = ""
+    @State private var editing = false
+
+    private var hex: String? {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let digits = trimmed.hasPrefix("#") ? String(trimmed.dropFirst()) : trimmed
+        guard digits.utf8.count == 6, digits.allSatisfy({ $0.isASCII && $0.isHexDigit }) else { return nil }
+        return "#" + digits.lowercased()
+    }
+
+    @ViewBuilder private func sample(_ color: String?) -> some View {
+        if let color, let rgb = Int(color.dropFirst(), radix: 16) {
+            Circle().fill(ListeningColors.rgb(rgb)).frame(width: 24, height: 24)
+                .overlay(Circle().stroke(Color.secondary, lineWidth: 1)).accessibilityHidden(true)
+        }
+    }
+
+    var body: some View {
+        let automatic = language[.automatic]
+        let selection = value.map { keyColorNames[$0.lowercased()] ?? $0 } ?? automatic
+        HStack {
+            EditorMenu(title: title, value: selection, choices: [automatic, "Hex color…"] + keyColors.map { keyColorNames[$0] ?? $0 }) { index in
+                if index == 1 {
+                    input = value ?? "#"
+                    editing = true
+                } else {
+                    editing = false
+                    value = index == 0 ? nil : keyColors[index - 2]
+                }
+            }
+            sample(value)
+        }
+        if editing {
+            HStack {
+                TextField("#RRGGBB", text: $input).accessibilityLabel("Hex color")
+                    .autocorrectionDisabled()
+                sample(hex)
+            }
+            HStack {
+                Button(language[.cancel]) { editing = false }
+                Button("Use color") {
+                    if let hex { value = hex; editing = false }
+                }.listeningPrimary().disabled(hex == nil)
+            }
+        }
+    }
+}
 
 private struct GridMeasurements: View {
     @Binding var tile: PlayerTile
     let hadTitle: Bool
 
     var body: some View {
-        if tile.field.adjustable { dial }
+        if tile.field.adjustable { dial; controlColors }
+        #if os(iOS)
+        if tile.field.button || tile.rotary == true || tile.artwork.hasTransport {
+            EditorProperties(title: "Touch") {
+                AppearanceChoices(title: "Haptic feedback", options: ["off", "soft", "firm"], value: $tile.appearance.buttonHaptics)
+            }
+        }
+        #endif
         if hadTitle || tile.field == .upNext || tile.field == .text { content }
         if tile.field == .lyrics {
             EditorProperties(title: "Lyrics") {
@@ -725,6 +845,21 @@ private struct GridMeasurements: View {
         }
     }
 
+    private var controlColors: some View {
+        EditorProperties(title: "Control colors") {
+            let modes = ["Hardware finish", "Follow theme", "Custom"]
+            let keys: [String?] = [nil, "theme", "custom"]
+            EditorMenu(title: "Colors", value: modes[keys.firstIndex(of: tile.appearance.controlColorMode) ?? 0], choices: modes) {
+                tile.appearance.controlColorMode = keys[$0]
+            }
+            if tile.appearance.controlColorMode == "custom" {
+                let dial = tile.rotary == true
+                KeyColor(title: dial ? "Knob face" : "Slider rail", value: $tile.appearance.controlFaceColor)
+                KeyColor(title: dial ? "Knob indicator" : "Slider indicator", value: $tile.appearance.controlIndicatorColor)
+            }
+        }
+    }
+
     private var dial: some View {
         EditorProperties(title: tile.field.progress ? "Playback bar" : "Volume") {
             let styles = tile.field.progress ? SeekStyle.allCases.map(\.title) : ["Slider"]
@@ -744,7 +879,7 @@ private struct GridMeasurements: View {
                 }
                 if tile.field.progress { TimeSettings(options: $tile.timeline) }
             } else if tile.field.progress {
-                TimelineDetails(options: $tile.timeline)
+                TimelineDetails(options: $tile.timeline, tile: tile)
                 if tile.showsFader {
                     let levels = [0, 25, 50, 75, 100]
                     EditorMenu(title: "Fader background", value: "\(tile.appearance.faderOpacity ?? 100)%",
@@ -762,9 +897,7 @@ private struct GridMeasurements: View {
             }
             if tile.field == .upNext { Toggle("Show upcoming tracks", isOn: $tile.preview) }
             if tile.field == .text {
-                TextField("Custom text", text: Binding(get: { tile.template },
-                    set: { if $0.utf16.count <= 512 { tile.template = $0 } }))
-                Text("{title} · {artist} · {album} · {position}/{count}").font(.caption).foregroundStyle(.secondary)
+                CaptionEditor(tile: $tile).id(tile.id)
             }
         }
     }
@@ -796,8 +929,8 @@ private struct GridMeasurements: View {
             }
         }
         EditorProperties(title: "Colors & label") {
-            AppearanceChoices(title: "Key color", options: keyColors, names: keyColorNames, value: $tile.appearance.buttonColor)
-            AppearanceChoices(title: "Icon color", options: keyColors, names: keyColorNames, value: $tile.appearance.buttonIconColor)
+            KeyColor(title: "Key color", value: $tile.appearance.buttonColor)
+            KeyColor(title: "Icon color", value: $tile.appearance.buttonIconColor)
             Toggle("Show label", isOn: Binding(get: { tile.appearance.showLabel == true }, set: { tile.appearance.showLabel = $0 }))
             if tile.appearance.showLabel == true {
                 TextField(tile.displayTitle, text: Binding(get: { tile.appearance.labelName ?? "" },
@@ -815,7 +948,14 @@ private struct GridMeasurements: View {
             EditorMenu(title: "Horizontal alignment", value: tile.align.rawValue.capitalized,
                        choices: TileAlign.allCases.map { $0.rawValue.capitalized }) { tile.align = TileAlign.allCases[$0] }
             AppearanceChoices(title: "Vertical alignment", options: ["start", "center", "end"], value: $tile.appearance.vAlign)
-            step("Lines", $tile.maxLines, 1...8)
+            Toggle("Vertical text", isOn: Binding(get: { tile.appearance.textOrientation == "vertical" },
+                   set: { tile.appearance.textOrientation = $0 ? "vertical" : "horizontal" }))
+            let limits = ["Unlimited"] + (1...8).map { String($0) }
+            EditorMenu(title: "Maximum lines", value: limits[tile.maxLines], choices: limits) { tile.maxLines = $0 }
+            if tile.maxLines > 1 {
+                Toggle("Reserve all lines", isOn: Binding(get: { tile.appearance.reserveLines == true },
+                       set: { tile.appearance.reserveLines = $0 }))
+            }
         }
     }
 
@@ -831,6 +971,17 @@ private struct GridMeasurements: View {
     }
 }
 
+@MainActor
+func playerPulse(_ tile: PlayerTile?, style: DeckKeyStyle? = nil) {
+    #if os(iOS)
+    guard let tile else { return }
+    let feedback = tile.appearance.buttonHaptics ??
+        (tile.field.adjustable || (style != nil && style != .outline) ? "soft" : "off")
+    guard feedback == "soft" || feedback == "firm" else { return }
+    UIImpactFeedbackGenerator(style: feedback == "firm" ? .rigid : .soft).impactOccurred()
+    #endif
+}
+
 struct GridKeyStyle: ButtonStyle {
     @Environment(\.listeningColors) private var uiColors
     @Environment(\.isFocused) private var focused
@@ -840,7 +991,14 @@ struct GridKeyStyle: ButtonStyle {
     var tile: PlayerTile? = nil
     var active = false
 
-    @ViewBuilder func makeBody(configuration: Configuration) -> some View {
+    func makeBody(configuration: Configuration) -> some View {
+        face(configuration)
+            .onChange(of: configuration.isPressed) { down in
+                if down && enabled && tile?.field.button == true { playerPulse(tile, style: style) }
+            }
+    }
+
+    @ViewBuilder private func face(_ configuration: Configuration) -> some View {
         if let style {
             DeckFaceplate(style: style, finish: finish, tile: tile, pressed: configuration.isPressed, focused: focused, active: active) {
                 configuration.label
@@ -871,7 +1029,7 @@ struct SampleTile: View {
         case .remaining: return "−2:18"
         case .upNext: return tile.displayTitle + (tile.preview ? "\n02   Daylight\n03   After Hours" : "")
         case .queuePanel: return "Play queue\n\n♫   Midnight\n\n02   Daylight\n\n03   After Hours"
-        default: return tile.caption(title: "Midnight Lines", artist: "Mira", album: "Night Signals", index: 0, count: 12)
+        default: return tile.caption(title: "Midnight Lines", artist: "Mira", album: "Night Signals", index: 0, count: 12, position: 84, duration: 222)
         }
     }
 
@@ -882,13 +1040,13 @@ struct SampleTile: View {
             } else if tile.field == .clock {
                 PlayerClock(tile: tile, active: false)
             } else if tile.field == .artwork {
-                ArtworkSample(tile: tile)
+                DeckPlacement { ArtworkSample(tile: tile) }
             } else if tile.rotary == true && preview {
                 DialFace(tile: tile, fraction: 0.38, caption: tile.field == .volume ? "38%" : tile.timeline.stamp(position: 84, length: 222))
             } else if tile.field == .volume && preview {
-                Rail(style: .standard, progress: 0.38, buffered: 0, peaks: [], animate: false)
+                Rail(style: .standard, progress: 0.38, buffered: 0, peaks: [], animate: false, tile: tile)
             } else if tile.field.progress && preview {
-                PlaybackBarPreview(options: tile.timeline)
+                PlaybackBarPreview(options: tile.timeline, tile: tile)
                     .background {
                         if tile.showsFader {
                             RoundedRectangle(cornerRadius: 6).fill(ListeningColors.rgb(0x1b2328))
@@ -902,7 +1060,7 @@ struct SampleTile: View {
                 DeckCaption(tile: tile, text: caption)
             } else {
                 Text(caption).font(preview ? .body : .system(size: television ? 17 : 10)).minimumScaleFactor(0.55)
-                    .lineLimit(tile.field == .queuePanel || tile.field == .upNext ? 8 : tile.maxLines)
+                    .lineLimit(tile.field == .queuePanel || tile.field == .upNext ? 8 : (tile.maxLines == 0 ? nil : tile.maxLines))
                     .frame(maxWidth: .infinity, alignment: preview && tile.field.metadata ? tile.align.frameAlignment : .center)
             }
         }.padding(CGFloat(tile.padding))

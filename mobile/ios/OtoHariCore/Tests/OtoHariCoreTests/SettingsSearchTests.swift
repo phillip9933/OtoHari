@@ -19,6 +19,8 @@ final class SettingsSearchTests: XCTestCase {
         XCTAssertEqual(matches("  "), Set(SettingsTopic.allCases))
         XCTAssertEqual(matches(" FADE   smart "), [.fades])
         XCTAssertEqual(matches("Ｗｉ－Ｆｉ 音質"), [.quality])
+        XCTAssertEqual(matches("5g buffer"), [.quality])
+        XCTAssertEqual(matches("曲全体を先読み"), [.quality])
         XCTAssertEqual(matches("last.fm"), [.listening])
         XCTAssertEqual(matches("autoplay"), [.playQueue])
         XCTAssertEqual(matches("AirPlay"), [.volume])

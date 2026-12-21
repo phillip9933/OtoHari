@@ -37,9 +37,19 @@ public enum HomeShelf: String, CaseIterable, Sendable {
     case told, groups = "taste_groups"
     case byEar = "sound_bench", taste, forPlaylist = "playlist_discovery", requests
 
+    public var isHistory: Bool { self == .listens || self == .played }
+    public var canDeferPreview: Bool { discovery || libraryDestination != nil || isHistory }
+
+    public func headingSource(_ scope: ArtistScope, preview: Bool) -> BrowseSource? {
+        if isHistory && !preview { return BrowseSource(.home, returnHome: true, historyShelf: self) }
+        return librarySource(scope, preview: preview)
+    }
+
     // Collection previews are bounded by DN. Opening the heading uses the paged library.
     public var libraryDestination: Destination? {
         switch self {
+        case .tracks, .rated: return .tracks
+        case .favorites: return .favorites
         case .libraryAlbums: return .albums
         case .added: return .added
         case .libraryArtists: return .artists
@@ -49,8 +59,18 @@ public enum HomeShelf: String, CaseIterable, Sendable {
         }
     }
     public var anchor: String { "browse:" + rawValue }
-    public func librarySource(_ scope: ArtistScope = .albums) -> BrowseSource? {
-        libraryDestination.map { BrowseSource($0, artistScope: scope, returnHome: true) }
+    public func librarySource(_ scope: ArtistScope = .albums, preview: Bool = false) -> BrowseSource? {
+        guard let destination = libraryDestination else { return nil }
+        // Keep Play, Shuffle and paging inline when the song preview is visible.
+        if preview && (destination == .tracks || destination == .favorites) { return nil }
+        var filter = TrackFilter()
+        if self == .tracks { filter.sort = .title }
+        if self == .rated {
+            filter.rating = 4
+            filter.sort = .added
+            filter.descending = true
+        }
+        return BrowseSource(destination, artistScope: scope, filter: filter, returnHome: true)
     }
 
     public var shortcut: DiscoverBlock? {
@@ -97,10 +117,77 @@ public enum HomeShelf: String, CaseIterable, Sendable {
         }
     }
 
-    public func titleFor(_ period: ChartPeriod) -> String {
-        guard let explore, explore.chart else { return title }
-        let label = explore == .popular ? "Popular albums" : explore.rawValue
-        return label + " · " + period.rawValue
+    // Keep title as the stable grouping key for returned rows and focus.
+    public func label(_ language: AppLanguage) -> String {
+        switch self {
+        case .mixes: return language[.discoverDaily]
+        case .stations: return language[.discoverRadio]
+        case .playlists: return language[.navPlaylists]
+        case .smart: return language[.homeSmart]
+        case .savedMixes: return language[.homeMixes]
+        case .top: return language[.exploreTop]
+        case .popular: return language[.homePopular]
+        case .trending: return language[.exploreTrending]
+        case .artists: return language[.homeArtists]
+        case .loved: return language[.homeLoved]
+        case .genres: return language[.navGenres]
+        case .libraryGenres: return language[.homeLibraryGenres]
+        case .favorites: return language[.homeFavorites]
+        case .rated: return language[.homeRated]
+        case .shuffle: return language[.homeShuffle]
+        case .played: return language[.homePlayed]
+        case .added: return language[.homeAdded]
+        case .libraryArtists: return language[.homeLibraryArtists]
+        case .libraryAlbums: return language[.homeLibraryAlbums]
+        case .latest: return language[.homeLatest]
+        case .anniversaries: return language[.homeAnniversaries]
+        case .newReleases: return language[.newFromArtists]
+        case .rediscover: return language[.homeRediscover]
+        case .neverPlayed: return language[.homeNeverPlayed]
+        case .highlights: return language[.homeHighlights]
+        case .nextPick: return language[.homeNextPick]
+        case .week: return language[.thisWeek]
+        case .further: return language[.digFurther]
+        case .later: return language[.later]
+        case .past: return language[.pastWeeks]
+        case .kept: return language[.keptPicks]
+        case .following: return language[.discoverFollowing]
+        case .followedReleases: return language[.discoverReleases]
+        case .concerts: return language[.discoverConcerts]
+        case .tracks: return language[.exploreGenreTracks]
+        case .listens: return language[.homeListens]
+        case .popularMonth: return language[.homePopularMonth]
+        case .trendingMonth: return language[.homeTrendingMonth]
+        case .topMonth: return language[.homeTopMonth]
+        case .exploration: return language[.homeExploration]
+        case .gaps: return language[.discoverGaps]
+        case .deck: return language[.homeDeck]
+        case .fresh: return language[.homeFresh]
+        case .newFollowed: return language[.homeNewFollowed]
+        case .topPicks: return language[.homeTopPicks]
+        case .lounge: return language[.homeLounge]
+        case .because: return language[.homeBecause]
+        case .moreArtists: return language[.homeMoreArtists]
+        case .genrePicks: return language[.homeGenrePicks]
+        case .essentials: return language[.homeEssentials]
+        case .unexplored: return language[.homeUnexplored]
+        case .worldwide: return language[.homeWorldwide]
+        case .scrobbles: return language[.homeScrobbles]
+        case .weeklyArtists: return language[.homeWeeklyArtists]
+        case .weeklyAlbums: return language[.homeWeeklyAlbums]
+        case .byEar: return language[.discoverByEar]
+        case .taste: return language[.discoverTaste]
+        case .forPlaylist: return language[.discoverPlaylist]
+        case .requests: return language[.requests]
+        case .told: return language[.homeTold]
+        case .groups: return language[.homeGroups]
+        }
+    }
+
+    public func titleFor(_ period: ChartPeriod, language: AppLanguage = .en) -> String {
+        guard let explore, explore.chart else { return label(language) }
+        let heading = explore == .popular ? language[.homePopular] : explore.label(language)
+        return heading + " · " + period.label(language)
     }
 
     public var title: String {
@@ -206,6 +293,18 @@ public enum ShelfCategory: String, CaseIterable, Sendable {
     case following = "Following"
     case charts = "Charts"
 
+    public func label(_ language: AppLanguage) -> String {
+        switch self {
+        case .library: return language[.library]
+        case .collections: return language[.boardCollections]
+        case .picks: return language[.boardPicks]
+        case .discover: return language[.discover]
+        case .recommendations: return language[.discoverSuggestions]
+        case .following: return language[.exploreFollowing]
+        case .charts: return language[.boardCharts]
+        }
+    }
+
     public var shelves: [HomeShelf] {
         switch self {
         case .library: return [.tracks, .libraryAlbums, .libraryArtists, .libraryGenres, .added, .played, .listens]
@@ -232,7 +331,7 @@ public extension QueueContinuation {
             counts = fetched.serverPlays
             return fetched
         }
-        var page = TrackPage(items: result.additions, next: result.next?.cursor)
+        var page = TrackPage(items: result.additions, next: result.next?.cursor, extent: result.fetched)
         let ids = Set(result.additions.map(\.id))
         page.serverPlays = counts.filter { ids.contains($0.key) }
         return page
@@ -250,7 +349,7 @@ public struct ShelfBuild: Equatable, Sendable {
     public func settled(_ session: DroppedNeedle.LibrarySession,
                         wait: (UInt64) async throws -> Void = { try await Task.sleep(nanoseconds: $0 * 1_000_000_000) }) async throws -> HomePicks {
         do {
-            if let document = try await session.awaitBoard(shelves[0].endpoint, wait: wait) {
+            if let document = try await session.awaitBoard(shelves[0].endpoint, historyOnly: shelves.allSatisfy(\.isHistory), wait: wait) {
                 return try await session.loadHomePicks(shelves, layout: HomeLayout(), headings: [], periods: [:], completed: document)
             }
         } catch DNError.signedOut { throw DNError.signedOut }
@@ -277,15 +376,35 @@ public struct HomePicks: Sendable {
     public let albumHistory: LibraryContents?
     public var visible: [HomeShelf] {
         order.filter {
-            if $0.shortcut != nil { return true }
+            if $0.shortcut != nil || previews[$0] != nil { return true }
             switch $0 {
             case .highlights: return !highlights.isEmpty
             case .listens: return history != nil
             case .played: return albumHistory != nil || groups[$0]?.isEmpty == false
-            default: return !guides($0).isEmpty || previews[$0] != nil || groups[$0]?.isEmpty == false
+            default: return !guides($0).isEmpty || groups[$0]?.isEmpty == false
             }
         }
     }
+    // A saved navigation link outlives the preview, including on a failed
+    // refresh. Keep visible limited to content for merging pending reads.
+    public func sections(_ requested: [HomeShelf]) -> [HomeShelf] {
+        let populated = requested == order ? Set(visible) : []
+        return requested.filter { $0.canDeferPreview || $0.shortcut != nil || populated.contains($0) }
+    }
+
+    public func historyFor(_ shelf: HomeShelf) -> LibraryContents? {
+        switch shelf {
+        case .listens: return history
+        case .played: return albumHistory
+        default: return nil
+        }
+    }
+
+    public func emptyPreview(_ shelf: HomeShelf) -> Bool {
+        order.contains(shelf) && (!visible.contains(shelf) || historyFor(shelf)?.count == 0)
+            && !unavailable.contains(shelf) && !building.contains(shelf)
+    }
+
     public let unavailable: [HomeShelf]
     private let order: [HomeShelf]
     private let groups: [HomeShelf: [Pick]]
@@ -338,7 +457,7 @@ public struct HomePicks: Sendable {
         let fresh = page.items.filter { ids.insert($0.id).inserted }
         rows[shelf, default: []] += fresh.map { Pick($0.pin, shelf.title) }
         more[shelf] = nil
-        if let next = page.next, next != expected.cursor { more[shelf] = expected.advanced(to: next) }
+        if let next = page.next, next != expected.cursor { more[shelf] = expected.advanced(to: next, fetched: page.extent) }
         return HomePicks(order: order, groups: rows, unavailable: unavailable,
                          guidesByShelf: guidesByShelf, stations: stations, cursors: more, previews: previews, history: history, albumHistory: albumHistory, building: building)
     }
@@ -349,6 +468,12 @@ public struct HomePicks: Sendable {
         guard let rows = groups[shelf], previousCount >= 0, previousCount <= rows.count else { return nil }
         if previousCount < rows.count { return rows[previousCount].pin.id }
         return cursors[shelf] == nil ? rows.last?.pin.id : nil
+    }
+
+    /// A manual refresh or a layout change invalidates only its own pending preview.
+    public func replacingWeek(_ build: WeeklyRefresh, with page: WeeklyPage) -> HomePicks {
+        guard previews[.week]?.weeklyRefresh === build, !page.updating else { return self }
+        return replacing(HomePicks(order: [.week], groups: [:], unavailable: [], previews: [.week: page.shelfPreview(.week)]))
     }
 
     /// Replace whole shelves by stable key, even if the last favorite just disappeared.
@@ -419,7 +544,7 @@ public extension DroppedNeedle.LibrarySession {
         for path in requested.map(\.endpoint) where loaded.insert(path).inserted {
             if path == "shortcut" { continue }
             let sectionsAtPath = requested.filter { $0.endpoint == path }
-            let rows = sectionsAtPath.filter { (!$0.discovery && $0.libraryDestination == nil) || !headings.contains($0) }
+            let rows = sectionsAtPath.filter { !$0.canDeferPreview || !headings.contains($0) }
             for shelf in sectionsAtPath where !rows.contains(shelf) {
                 previews[shelf] = DiscoveryPreview(cards: [], note: "")
             }
@@ -461,7 +586,7 @@ public extension DroppedNeedle.LibrarySession {
                     groups[shelf] = page.items.map { Pick($0.pin, shelf.title) }
                     if let next = page.next {
                         cursors[shelf] = QueueContinuation(cursor: next, favorites: shelf == .favorites,
-                            recent: shelf == .rated, source: nil, shuffle: shelf == .shuffle, filter: filter)
+                            recent: shelf == .rated, source: nil, shuffle: shelf == .shuffle, filter: filter, extent: page.extent)
                     }
                     continue
                 }
@@ -478,13 +603,28 @@ public extension DroppedNeedle.LibrarySession {
                     if rows.contains(.stations) { stations = guides.filter { $0.station != nil } }
                     let charts = guides.filter { $0.station == nil }
                     if rows.contains(.highlights) { guidesByShelf[.highlights] = charts.filter { !$0.localOnly } }
+                    let selected = rows.contains(.lounge) ? try await withLounge(result, charts) : charts
                     for shelf in rows where ShelfCategory.recommendations.shelves.contains(shelf) {
-                        guidesByShelf[shelf] = charts.filter { $0.block.recommendation == shelf }
+                        guidesByShelf[shelf] = selected.filter { $0.block.recommendation == shelf }
                     }
                 }
+                // Both views of history share one visibility check and the same
+                // Home build. A heading-only shelf never reaches this lookup.
+                let histories = rows.filter(\.isHistory)
+                let pendingHistory = !histories.isEmpty && historyPending(result)
+                if pendingHistory { building += histories }
+                var missing: LibraryContents?
+                if !pendingHistory && !histories.isEmpty && !sections.contains(where: { $0.text("key") == "recently_played" }) {
+                    missing = LibraryContents(note: try await missingHistoryNote())
+                }
                 for shelf in rows where guidesByShelf[shelf] == nil {
+                    if shelf.isHistory && pendingHistory { continue }
+                    if shelf.isHistory, let missing {
+                        if shelf == .listens { history = missing } else { albumHistory = missing }
+                        continue
+                    }
                     if shelf == .nextPick {
-                        previews[shelf] = nextDiscoverPick(result)
+                        previews[shelf] = nextDiscoverPick(result, access: libraryAccess)
                         continue
                     }
                     if shelf == .listens {

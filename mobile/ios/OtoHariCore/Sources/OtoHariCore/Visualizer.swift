@@ -11,6 +11,38 @@ public enum Visualizer: String, CaseIterable, Sendable {
     public var turntable: Bool { self == .walnut || self == .studio || self == .ivory }
     public var audioReactive: Bool { self != .none && !turntable && !cassette && !disc }
     public static let preference = "otohari.player.visualizer-mode"
+    public static let signalPreference = preference + ".signal"
+    public static let artworkPreference = preference + ".artwork"
+
+    public func label(_ language: AppLanguage) -> String {
+        switch self {
+        case .none: return language[.visualNone]
+        case .stereo: return language[.visualStereo]
+        case .spectrum: return language[.visualSpectrum]
+        case .mirror: return language[.visualMirror]
+        case .radial: return language[.visualRadial]
+        case .history: return language[.visualHistory]
+        case .aurora: return language[.visualAurora]
+        case .prism: return language[.visualPrism]
+        default: return title
+        }
+    }
+
+    public func signal(last: Visualizer) -> Visualizer {
+        audioReactive ? self : last.audioReactive ? last : .spectrum
+    }
+
+    public func toggled(last: Visualizer, artwork: Visualizer) -> Visualizer {
+        if audioReactive { return artwork.audioReactive ? .none : artwork }
+        return signal(last: last)
+    }
+
+    public var nextSignal: Visualizer {
+        let signals = Self.allCases.filter(\.audioReactive)
+        guard let i = signals.firstIndex(of: self) else { return .spectrum }
+        return signals[(i + 1) % signals.count]
+    }
+
     public var bands: Bool { self != .stereo && self != .history && audioReactive }
     public var title: String {
         switch self {

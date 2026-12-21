@@ -37,34 +37,65 @@ public struct EarlierDiscover: Sendable {
     }
 
     public init?(_ raw: String, current: DiscoverLayout) {
-        func boolean(_ value: Any?) -> Bool? {
-            guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
-            return number.boolValue
-        }
-        guard raw.utf8.count <= SavedHome.limit, !raw.utf8.contains(0),
-              raw.utf8.filter({ $0 == 123 || $0 == 91 }).count <= 512,
-              let root = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? Row,
-              let modern = boolean(root["modern"]), let hidden = root["hidden"] as? [String], hidden.count <= 192,
-              let rows = root["sections"] as? [Row], (1...192).contains(rows.count) else { return nil }
-        let inherited = Set(hidden)
+        guard let (modern, inherited, rows) = earlierSections(raw) else { return nil }
         var seen = Set<DiscoverBlock>()
         var blocks = [DiscoverBlock]()
         var draft = current
         var omitted = 0
         for row in rows {
-            guard let id = row["id"] as? String,
-                  row["hidden"] == nil || boolean(row["hidden"]) != nil,
-                  row["preview"] == nil || boolean(row["preview"]) != nil else { return nil }
+            guard let id = row["id"] as? String else { return nil }
             let original = String(id.dropFirst("discover-".count))
             guard id.hasPrefix("discover-"), let key = modern ? Self.migratedKey(original) : original,
                   let block = DiscoverBlock(rawValue: Self.aliases[key] ?? key), seen.insert(block).inserted else {
                 omitted += 1
                 continue
             }
-            if boolean(row["hidden"]) == true || inherited.contains("discover-" + key) { continue }
+            if row["hidden"] as? Bool == true || inherited.contains("discover-" + key) { continue }
             blocks.append(block)
             draft.rename(block, row["title"] as? String)
             draft.style(block, SavedHome.display(row, "discover-" + key))
+        }
+        guard draft.replaceVisible(blocks) else { return nil }
+        layout = draft
+        skipped = omitted
+    }
+}
+
+// Both projections have the same limits. Neither imports or evaluates filter definitions.
+private func earlierSections(_ raw: String) -> (Bool, Set<String>, [Row])? {
+    func boolean(_ value: Any?) -> Bool? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+        return number.boolValue
+    }
+    guard raw.utf8.count <= SavedHome.limit, !raw.utf8.contains(0),
+          raw.utf8.filter({ $0 == 123 || $0 == 91 }).count <= 512,
+          let root = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? Row,
+          let modern = boolean(root["modern"]), let hidden = root["hidden"] as? [String], hidden.count <= 192,
+          let rows = root["sections"] as? [Row], (1...192).contains(rows.count) else { return nil }
+    for row in rows {
+        for key in ["hidden", "preview"] where row[key] != nil && boolean(row[key]) == nil { return nil }
+    }
+    return (modern, Set(hidden), rows)
+}
+
+public struct EarlierLibrary: Sendable {
+    public let layout: LibraryLayout
+    public let skipped: Int
+
+    public init?(_ raw: String, current: LibraryLayout) {
+        guard let (_, inherited, rows) = earlierSections(raw) else { return nil }
+        var seen = Set<LibraryBlock>()
+        var blocks = [LibraryBlock]()
+        var draft = current
+        var omitted = 0
+        for row in rows {
+            guard let id = row["id"] as? String else { return nil }
+            guard id.hasPrefix("library-"), let block = LibraryBlock(rawValue: String(id.dropFirst("library-".count))),
+                  seen.insert(block).inserted else { omitted += 1; continue }
+            if row["hidden"] as? Bool == true || inherited.contains(id) { continue }
+            blocks.append(block)
+            draft.rename(block, row["title"] as? String)
+            draft.style(block, SavedHome.display(row, id))
         }
         guard draft.replaceVisible(blocks) else { return nil }
         layout = draft

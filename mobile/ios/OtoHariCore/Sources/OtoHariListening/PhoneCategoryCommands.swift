@@ -19,7 +19,9 @@ struct PhoneCategoryCommands<Shuffle: View, Filter: View, Options: View>: View {
     @ViewBuilder let filter: () -> Filter
     @ViewBuilder let options: () -> Options
 
-    private enum Command: String { case play = "Play", shuffle = "Shuffle", next = "Play next", end = "Add to queue" }
+    private enum Command: String {
+        case play = "Play", shuffle = "Shuffle", shuffleAlbums = "Shuffle albums", next = "Play next", end = "Add to queue"
+    }
     private struct Batch: Identifiable {
         let id = UUID()
         let command: Command
@@ -44,7 +46,7 @@ struct PhoneCategoryCommands<Shuffle: View, Filter: View, Options: View>: View {
 
     private func apply(_ command: Command, _ songs: [Track], next: QueueContinuation? = nil) {
         switch command {
-        case .play: player.play(songs, at: 0, session: session, next: next)
+        case .play, .shuffleAlbums: player.play(songs, at: 0, session: session, next: next)
         case .shuffle: player.playShuffled(songs, session: session)
         case .next: player.enqueue(songs, placement: .next, session: session)
         case .end: player.enqueue(songs, placement: .end, session: session)
@@ -52,10 +54,11 @@ struct PhoneCategoryCommands<Shuffle: View, Filter: View, Options: View>: View {
     }
 
     @MainActor private func prepare(_ batch: Batch) async {
-        let request = batch.command == .play || batch.command == .shuffle ? player.requestPlay() : nil
+        let request = batch.command == .play || batch.command == .shuffle || batch.command == .shuffleAlbums ? player.requestPlay() : nil
         defer { if loading?.id == batch.id { loading = nil } }
         do {
-            let songs = try await batch.selection.review(session, layout: layout).rows
+            let target = batch.command == .shuffleAlbums ? batch.selection.shuffledAll() : batch.selection
+            let songs = try await target.review(session, layout: layout).rows
             try Task.checkCancellation()
             guard loading?.id == batch.id else { return }
             if let request, !player.acceptPlay(request) { return }
@@ -83,6 +86,9 @@ struct PhoneCategoryCommands<Shuffle: View, Filter: View, Options: View>: View {
                 filter()
                 Menu {
                     Section(title) {
+                        if tracks.isEmpty && picks.contains(where: { $0.pin.kind == .album }) {
+                            Button { choose(.shuffleAlbums) } label: { Label("Shuffle albums", systemImage: "square.stack") }.disabled(empty)
+                        }
                         Button { choose(.next) } label: { Label("Play next", systemImage: "text.insert") }.disabled(empty)
                         Button { choose(.end) } label: { Label("Add to queue", systemImage: "text.append") }.disabled(empty)
                         options()
@@ -106,7 +112,11 @@ struct PhoneCategoryCommands<Shuffle: View, Filter: View, Options: View>: View {
             Button(batch.command.rawValue) { cancelShuffle(); loading = batch }
             Button("Cancel", role: .cancel) {}
         } message: { batch in
-            Text("Use all tracks from the loaded items (\(batch.selection.count))? Repeated tracks are kept.")
+            if batch.command == .shuffleAlbums {
+                Text("Shuffle the loaded albums (\(batch.selection.count)) and play each album in track order?")
+            } else {
+                Text("Use all tracks from the loaded items (\(batch.selection.count))? Repeated tracks are kept.")
+            }
         }
         .task(id: loading?.id) { if let loading { await prepare(loading) } }
     }

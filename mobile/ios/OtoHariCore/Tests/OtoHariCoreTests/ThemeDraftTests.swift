@@ -2,6 +2,39 @@ import XCTest
 @testable import OtoHariCore
 
 final class ThemeDraftTests: XCTestCase {
+    func testImportedRoleContrastAndRoundTrip() throws {
+        var roles = ["--dn-title": "#fff0aa", "--dn-action": "#111111", "--dn-action-content": "#111111",
+                     "--dn-edge": "#6789ab", "--dn-action-edge": "#abc123", "--dn-focus": "#998877"]
+        for tone in StatusTone.allCases {
+            roles["--color-" + tone.rawValue] = "#ffffff"
+            roles["--color-" + tone.rawValue + "-content"] = "#ffffff"
+        }
+        let base = try sample()
+        let json = try XCTUnwrap(base.json)
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        func read(_ roles: [String: String]) throws -> ThemeDraft {
+            object["roles"] = roles
+            let data = try JSONSerialization.data(withJSONObject: object)
+            return try XCTUnwrap(ThemeDraft.read(String(decoding: data, as: UTF8.self)))
+        }
+        let draft = try read(roles)
+        let p = try XCTUnwrap(draft.palette)
+        XCTAssertEqual(p.heading, 0xfff0aa)
+        XCTAssertEqual(p.action, 0x111111)
+        XCTAssertEqual(p.onAction, 0xffffff)
+        XCTAssertEqual(p.edge, 0x6789ab)
+        XCTAssertEqual(p.actionEdge, 0xabc123)
+        XCTAssertEqual(p.focus, 0x998877)
+        for tone in StatusTone.allCases {
+            XCTAssertEqual(p.statuses[tone], StatusColors(background: 0xffffff, foreground: 0))
+        }
+        XCTAssertEqual(ThemeDraft.read(try XCTUnwrap(draft.json))?.roles, roles)
+        let partial = try XCTUnwrap(read(["--dn-title": try XCTUnwrap(base.colors["bg"])]).palette)
+        XCTAssertEqual(partial.heading, partial.accent)
+        XCTAssertEqual(partial.edge, partial.line)
+        XCTAssertTrue(partial.statuses.isEmpty)
+    }
+
     private func sample() throws -> ThemeDraft {
         var draft = ThemeDraft(.preset(.studio), dark: true)
         draft.name = "紙"

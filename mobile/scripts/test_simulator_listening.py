@@ -1,4 +1,5 @@
 """Local HTTPS fixture regression test. No Xcode or Apple account needed."""
+import contextlib
 import http.client
 import io
 import math
@@ -20,6 +21,76 @@ Fixture = fixture["Fixture"]
 
 
 class FixtureTests(unittest.TestCase):
+    def test_smart_fade_window_contains_only_real_decoded_zeros(self):
+        with Fixture("otohari", port=0) as server:
+            with wave.open(io.BytesIO(server.audio["fade-long"])) as tail:
+                self.assertEqual(tail.getnframes(), 32 * 44100)
+                tail.setpos(25 * 44100)
+                self.assertNotEqual(tail.readframes(44100), bytes(44100 * 2))
+                self.assertEqual(tail.readframes(6 * 44100), bytes(6 * 44100 * 2))
+
+    def test_short_splice_has_one_second_out_and_two_seconds_in(self):
+        with Fixture("otohari", port=0) as server:
+            with wave.open(io.BytesIO(server.audio["fade-short"])) as tail:
+                tail.setpos(18 * 44100)
+                self.assertEqual(max(struct.unpack("<44100h", tail.readframes(44100))), 1024)
+                self.assertEqual(tail.readframes(44100), bytes(44100 * 2))
+                self.assertEqual(tail.readframes(1), b"")
+            with wave.open(io.BytesIO(server.audio["fade-intro"])) as head:
+                self.assertEqual(head.readframes(88200), bytes(88200 * 2))
+                self.assertEqual(max(struct.unpack("<4410h", head.readframes(4410))), 1024)
+
+    def test_soft_music_precedes_three_seconds_of_silence(self):
+        with Fixture("otohari", port=0) as server:
+            with wave.open(io.BytesIO(server.audio["fade-decay"])) as tail:
+                self.assertEqual(tail.getnframes(), 32 * 44100)
+                tail.setpos(27 * 44100)
+                self.assertEqual(max(struct.unpack("<44100h", tail.readframes(44100))), 1024)
+                self.assertEqual(max(struct.unpack("<44100h", tail.readframes(44100))), 64)
+                self.assertEqual(tail.readframes(3 * 44100), bytes(3 * 44100 * 2))
+
+    def test_quiet_tail_cannot_be_mistaken_for_a_late_silent_cut(self):
+        with Fixture("otohari", port=0) as server:
+            with wave.open(io.BytesIO(server.audio["fade-floor"])) as tail:
+                tail.setpos(28 * 44100)
+                self.assertEqual(max(struct.unpack("<44100h", tail.readframes(44100))), 1024)
+                for _ in range(30):
+                    samples = struct.unpack("<4410h", tail.readframes(4410))
+                    self.assertEqual(max(map(abs, samples)), 4)
+                self.assertEqual(tail.readframes(1), b"")
+
+    def test_short_residual_precedes_silent_remainder(self):
+        with Fixture("otohari", port=0) as server:
+            with wave.open(io.BytesIO(server.audio["fade-ring"])) as tail:
+                self.assertEqual(tail.getnframes(), 32 * 44100)
+                tail.setpos(28 * 44100)
+                self.assertEqual(max(struct.unpack("<44100h", tail.readframes(44100))), 1024)
+                self.assertEqual(tail.readframes(1), struct.pack("<h", 48))
+                self.assertEqual(tail.readframes(3 * 44100), bytes((3 * 44100 - 1) * 2))
+            with wave.open(io.BytesIO(server.audio["fade-ring-head"])) as head:
+                self.assertEqual(max(struct.unpack("<4410h", head.readframes(4410))), 1024)
+
+    def test_tagged_tail_has_residual_pcm_in_every_bin(self):
+        with Fixture("otohari", port=0) as server:
+            with wave.open(io.BytesIO(server.audio["fade-residual"])) as tail:
+                self.assertEqual(tail.getnframes(), 32 * 44100)
+                tail.setpos(25 * 44100)
+                self.assertEqual(max(struct.unpack("<44100h", tail.readframes(44100))), 256)
+                for _ in range(60):
+                    samples = struct.unpack("<4410h", tail.readframes(4410))
+                    self.assertEqual(max(map(abs, samples)), 2)
+
+    def test_smart_fade_has_three_seconds_of_dead_air_and_a_distinct_next_song(self):
+        with Fixture("otohari", port=0) as server:
+            with wave.open(io.BytesIO(server.audio["fade-tail"])) as tail:
+                self.assertEqual(tail.getnframes(), 20 * 44100)
+                tail.setpos(16 * 44100)
+                self.assertNotEqual(tail.readframes(44100), bytes(44100 * 2))
+                self.assertEqual(tail.readframes(3 * 44100), bytes(3 * 44100 * 2))
+            with wave.open(io.BytesIO(server.audio["fade-head"])) as head:
+                pcm = struct.unpack("<4410h", head.readframes(4410))
+                self.assertAlmostEqual(max(pcm), 256, delta=1)
+
     def test_scrub_marker_distinguishes_early_and_late_audio(self):
         with Fixture("otohari", port=0) as server, wave.open(io.BytesIO(server.audio["2"])) as wav:
             self.assertEqual(wav.getnframes(), 32 * 44100)
@@ -29,6 +100,69 @@ class FixtureTests(unittest.TestCase):
                 rms = math.sqrt(sum(x * x for x in samples) / len(samples)) / 32768
                 low, high = (0.003, 0.008) if when >= 23 else (0.0003, 0.0015)
                 self.assertTrue(low < rms < high, (when, rms))
+
+    def test_next_track_can_be_temporarily_busy_without_blocking_current_or_bypassing_auth(self):
+        with Fixture("otohari", port=0) as server:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            def fetch(track, expected, token=server.token):
+                with contextlib.closing(http.client.HTTPConnection(*server.server_address, timeout=3)) as conn:
+                    conn.request("GET", "/dn/api/v3/stream/local/" + track,
+                                 headers={"Authorization": "Bearer " + token, "Range": "bytes=0-63"})
+                    with conn.getresponse() as response:
+                        self.assertEqual(response.status, expected)
+                        if expected == 503:
+                            self.assertEqual(response.getheader("Retry-After"), "1")
+                        if expected == 206:
+                            self.assertEqual(response.read(), server.audio[track][:64])
+            try:
+                fetch("fade-retry", 401, "invalid")
+                for _ in range(4):
+                    fetch("fade-retry", 503)
+                fetch("fade-long", 206)
+                with contextlib.closing(http.client.HTTPConnection(*server.server_address, timeout=3)) as conn:
+                    conn.request("POST", "/dn/fixture/fade-retry", body=b"release")
+                    self.assertEqual(conn.getresponse().status, 200)
+                fetch("fade-retry", 401, "invalid")
+                fetch("fade-retry", 206)
+            finally:
+                server.shutdown()
+
+    def test_scrub_past_available_audio_blocks_only_late_ranges_until_release(self):
+        with Fixture("otohari", port=0) as server:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            def gate(action):
+                conn = http.client.HTTPConnection(*server.server_address, timeout=2)
+                try:
+                    conn.request("POST", "/dn/fixture/audio-tail", body=action)
+                    self.assertEqual(conn.getresponse().status, 200)
+                finally:
+                    conn.close()
+
+            def read(offset, size):
+                conn = http.client.HTTPConnection(*server.server_address, timeout=3)
+                headers = {"Authorization": "Bearer " + server.token,
+                           "Range": f"bytes={offset}-{offset + size - 1}"}
+                conn.request("GET", "/dn/api/v3/stream/local/2", headers=headers)
+                response = conn.getresponse()
+                self.assertEqual(response.status, 206)
+                return response
+
+            cut = 44 + 16 * 44100 * 2
+            target = 44 + 26 * 44100 * 2
+            try:
+                gate("hold")
+                with read(cut - 512, 1024) as sequential, read(target, 1024) as seek:
+                    self.assertTrue(server.tail_waiting.wait(1))
+                    self.assertEqual(sequential.read(512), server.audio["2"][cut - 512:cut])
+                    with read(0, 44) as head:
+                        self.assertEqual(head.read(), server.audio["2"][:44])
+                    self.assertEqual([row[3] for row in server.transfers[:2]], ["pending", "pending"])
+                    gate("release")
+                    self.assertEqual(sequential.read(), server.audio["2"][cut:cut + 512])
+                    self.assertEqual(seek.read(), server.audio["2"][target:target + 1024])
+            finally:
+                server.tail_ready.set()
+                server.shutdown()
 
     def test_password_mode_accepts_one_sign_in_and_reuses_the_bearer(self):
         with Fixture("otohari", port=0) as server:
@@ -240,6 +374,9 @@ class FixtureTests(unittest.TestCase):
                     finally:
                         conn.close()
 
+                result = read("search?q=https%3A%2F%2Fmusic.apple.com%2Fjp%2Fsong%2F407&scope=all&buckets=tracks&limit_tracks=24")
+                self.assertEqual(result["link"], "read")
+                self.assertEqual(result["tracks"][0]["id"], "2")
                 top = read("search?q=first&scope=library")
                 self.assertEqual([row["title"] for row in top["albums"]], ["First Light"])
                 self.assertTrue(top["albums"][0]["in_library"])
@@ -459,6 +596,39 @@ class FixtureTests(unittest.TestCase):
                     server.shutdown()
                     worker.join(timeout=3)
 
+    def test_concert_city_confirmation_lost(self):
+        for client in ("otohari", "otohari-tv"):
+            with Fixture(client, port=0) as server:
+                worker = threading.Thread(target=server.serve_forever, daemon=True)
+                worker.start()
+
+                def request(path, body=None, auth=True, status=200):
+                    conn = http.client.HTTPConnection(*server.server_address, timeout=2)
+                    try:
+                        headers = {"Authorization": "Bearer " + server.token} if auth else {}
+                        conn.request("GET" if body is None else "PUT", "/dn/api/v3/following/concerts/" + path,
+                                     body=body, headers=headers)
+                        reply = conn.getresponse()
+                        self.assertEqual(reply.status, status)
+                        return json.load(reply)
+                    finally:
+                        conn.close()
+
+                try:
+                    cities = request("cities")["items"]
+                    self.assertEqual(len(cities), 49)
+                    result = request("city-search?q=Osaka")["items"][0]
+                    cities.append(dict(city_name=result["name"].strip(), country_code=result["country_code"],
+                                       latitude=result["latitude"], longitude=result["longitude"], radius_km=80))
+                    body = json.dumps(dict(items=cities))
+                    request("cities", body, auth=False, status=401)
+                    self.assertEqual(request("cities", body), {})
+                    self.assertEqual(request("cities")["items"], cities)
+                    self.assertEqual(server.city_writes, 1)
+                finally:
+                    server.shutdown()
+                    worker.join()
+
     def test_discover_artist_chart_and_by_ear_matches_without_streaming(self):
         for client in ("otohari", "otohari-tv"):
             with Fixture(client, port=0) as server:
@@ -484,6 +654,10 @@ class FixtureTests(unittest.TestCase):
                     self.assertTrue(arrived["in_library"])
                     self.assertEqual(read("library/tracks?album_id=" + arrived["local_id"])["items"][0]["title"], "Northbound")
                     artist = weekly[0]["album"]["artist_id"]
+                    status = f"artists/{artist}/follow-status"
+                    self.assertEqual(read(status), {})
+                    self.assertEqual(read(status), dict(artist_mbid=artist, followed=True, auto_download=True,
+                                                        auto_download_state="pending"))
                     chart = f"artists/{artist}/top-albums?count="
                     preview = read(chart + "3")["albums"]
                     full = read(chart + "20")["albums"]
@@ -501,10 +675,40 @@ class FixtureTests(unittest.TestCase):
                     base = "library/tracks"
                     original = read(base + "/" + seed["track_id"] + "/similar?limit=10")
                     self.assertEqual(original["tracks"][1]["shared_tags"], ["Warm synths"])
+                    first = read(base + "/" + seed["track_id"] + "/sound")["measures"]
+                    second = read(base + "/" + original["tracks"][1]["track_id"] + "/sound")["measures"]
+                    self.assertEqual((len(first), len(second)), (200, 200))
+                    self.assertNotEqual(first, second)
+                    self.assertTrue(any(item["key"] == "radio_sections" and item["enabled"]
+                                        for item in read("me/section-prefs")["pages"]["discover"]))
                     self.assertEqual(read(base + "?limit=40&q=Rivers")["items"], [])
                     song = read(base + "?limit=12&q=Rivers")["items"][0]
                     matches = read(base + "/" + song["id"] + "/similar?limit=10")
                     self.assertEqual(matches["tracks"][0]["title"], "Quiet bay")
+                    for match in original["tracks"]:
+                        plan = dict(seed_type="track", seed_id=match["track_id"], sound_only=True, mode="library", count=25)
+                        cases = [(plan, 200), (dict(plan, sound_only=False), 400)]
+                        if match["track_id"] == "dusk":
+                            refresh = dict(plan, station_tracks=[dict(local_track_id="1")])
+                            cases.extend([(refresh, 503), (refresh, 200)])
+                        for body, expected in cases:
+                            conn = http.client.HTTPConnection(*server.server_address, timeout=2)
+                            try:
+                                conn.request("POST", "/dn/api/v3/discover/radio/plan", json.dumps(body),
+                                             {"Authorization": "Bearer " + server.token})
+                                reply = conn.getresponse()
+                                self.assertEqual(reply.status, expected)
+                                if expected == 200:
+                                    self.assertEqual(json.load(reply)["tracks"][0]["local_file_id"],
+                                                     "2" if "station_tracks" in body else "1")
+                            finally:
+                                conn.close()
+                    for match in original["tracks"]:
+                        with wave.open(io.BytesIO(server.audio[match["track_id"]])) as wav:
+                            self.assertEqual(wav.getnframes() / wav.getframerate(), match["duration_seconds"])
+                    self.assertEqual(server.sound_refreshes, 2)
+                    self.assertEqual(server.station_requests, 0)
+                    self.assertFalse(server.streams)
                     self.assertFalse(server.transfers)
                 finally:
                     server.shutdown()
@@ -516,9 +720,13 @@ class FixtureTests(unittest.TestCase):
                 worker = threading.Thread(target=server.serve_forever, daemon=True)
                 worker.start()
                 try:
-                    plan = json.dumps(dict(seed_type="genre", seed_id="Jazz", mode="library", count=25))
+                    base = dict(seed_type="genre", seed_id="Jazz", mode="library")
+                    plan = json.dumps(dict(base, count=25))
+                    refill = json.dumps(dict(base, count=15, station_tracks=[dict(local_track_id=k) for k in ("2", "1")]))
                     for method, path, body, expected in (
                         ("POST", "discover/radio/plan", plan, 200),
+                        ("POST", "discover/radio/plan", refill, 200),
+                        ("POST", "discover/radio/plan", json.dumps(dict(base, count=15)), 400),
                         ("GET", "library/tracks/2/similar?limit=50", None, 200),
                         ("GET", "library/tracks/2/similar?limit=30", None, 400),
                     ):

@@ -7,7 +7,7 @@ public struct AlbumProfile: Sendable {
     public let radio: Pin?
     public let copyLabel: String
     public let release: String?
-    var trackCount: Int? = nil
+    public internal(set) var trackCount: Int? = nil
 }
 
 public struct AlbumNotes: Sendable {

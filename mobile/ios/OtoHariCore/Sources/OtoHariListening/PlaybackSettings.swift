@@ -15,7 +15,19 @@ struct PlaybackSpeed: View {
     @FocusState private var focus: Float?
 
     var body: some View {
-        Button(language[.speed] + " · " + speedLabel(player.speed)) { open = true }
+        Button { open = true } label: {
+            #if os(iOS)
+            HStack(spacing: 8) {
+                AppGlyph(name: "gauge").frame(width: 16, height: 16)
+                Text(language[.speed] + " · " + speedLabel(player.speed))
+            }
+            #else
+            Text(language[.speed] + " · " + speedLabel(player.speed))
+            #endif
+        }
+            #if os(iOS)
+            .listeningSecondary()
+            #endif
             .sheet(isPresented: $open) {
                 VStack(spacing: television ? 24 : 12) {
                     Text(language[.speed]).font(.headline)
@@ -45,7 +57,10 @@ struct PlaybackSpeed: View {
                         }
                     }
                     Button(language[.cancel]) { open = false }
-                }.padding()
+                }.padding().listeningSheetSurface()
+                #if os(iOS)
+                .listeningSecondary()
+                #endif
             }
     }
 }
@@ -80,6 +95,9 @@ private struct StreamingStatus: View {
             }
             if !conversion.isEmpty && conversion != "on" {
                 Button("Check conversion again") { conversion = ""; attempt += 1 }
+                    #if os(iOS)
+                    .listeningSecondary()
+                    #endif
             }
         }
         .task(id: attempt) {
@@ -107,7 +125,9 @@ struct PlaybackSettings: View {
     let layoutEditor: ((Destination) -> Void)?
     let downloadOptions: (() -> Void)?
     var swipeBack = false
-    @State private var selected: SettingsTopic?
+    @Binding var selected: SettingsTopic?
+    @Binding var settingsTab: SettingsTab
+    @Environment(\.listeningColors) private var settingsColors
     @State private var confirm = false
     @State private var profile = false
     @State private var access = false
@@ -159,7 +179,7 @@ struct PlaybackSettings: View {
     }
 
     private var directory: some View {
-        PhoneSettingsDirectory(session: session, player: player, query: $query, offline: prefs.offlineOnly || session.offlineOnly,
+        PhoneSettingsDirectory(session: session, player: player, query: $query, tab: $settingsTab, offline: prefs.offlineOnly || session.offlineOnly,
             matches: topics(query), back: back, navigate: navigate, layoutEditor: layoutEditor,
             downloadOptions: downloadOptions, signOut: { confirm = true }, open: select)
             .modalDialog(signOutPrompt, isPresented: $confirm) {
@@ -167,31 +187,42 @@ struct PlaybackSettings: View {
                 Button(language[.cancel], role: .cancel) {}
             }
             .fullScreenCover(isPresented: $profile) { AccountProfileScreen(session: session, expired: signOut) }
-            .fullScreenCover(isPresented: $access) { AccountAccess(session: session, expired: signOut) }
+            .fullScreenCover(isPresented: $access) { AccountAccess(session: session, handoff: player.handoff, expired: signOut) }
             .fullScreenCover(isPresented: $listening) { ListeningSettings(session: session, expired: signOut) }
     }
 
     @ViewBuilder private var content: some View {
-        if let selected, topics("").contains(selected) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    PhoneSettingsHeader(title: language[.settings]) { self.selected = nil }
-                    if selected == .speed {
-                        Text(language[.playbackOptions])
-                            .font(.title2.bold()).foregroundStyle(.tint)
-                        StoragePanel { controls(for: .speed) }
-                        StoragePanel { controls(for: .playQueue) }
-                        StoragePanel { controls(for: .screen) }
-                        if player.downloads != nil { controls(for: .offline) }
-                    } else {
-                        controls(for: selected)
-                    }
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 24)
+        let topic = selected.flatMap { topics("").contains($0) ? $0 : nil }
+        // Keep the actual directory and its scroll position under the detail.
+        // Only one recognizer is active, so Back can never skip a level.
+        ZStack {
+            directory
+                .disabled(topic != nil)
+                .allowsHitTesting(topic == nil)
+                .accessibilityHidden(topic != nil)
+                .settingsSwipe(open: false, enabled: topic == nil && swipeBack && !confirm && !profile && !access && !listening) {
+                    if query.isEmpty { back() } else { clearSearch() }
+                }
+            if let selected = topic {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        PhoneSettingsHeader(title: language[.settings]) { self.selected = nil }
+                        if selected == .speed {
+                            Text(language[.playbackOptions])
+                                .font(.title2.bold()).foregroundStyle(.tint)
+                            StoragePanel { controls(for: .speed) }
+                            StoragePanel { controls(for: .playQueue) }
+                            StoragePanel { controls(for: .screen) }
+                            if player.downloads != nil { controls(for: .offline) }
+                        } else {
+                            controls(for: selected)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 24)
+                }
+                .background(settingsColors.canvas)
+                .settingsSwipe(open: false, enabled: swipeBack) { self.selected = nil }
+                .modifier(PhoneSlideLayers(route: "settings-detail", revealsUnderlay: true) { _, _ in EmptyView() })
             }
-            .edgeBackSwipe(action: { self.selected = nil })
-        } else {
-            directory.onAppear { selected = nil }
-                .settingsSwipe(open: false, enabled: swipeBack && query.isEmpty && !confirm && !profile && !access && !listening, move: back)
         }
     }
     #else
@@ -279,7 +310,7 @@ struct PlaybackSettings: View {
         case .devices:
             Button(language[.devices] + " · DN") { access = true }
                 .fullScreenCover(isPresented: $access) {
-                    AccountAccess(session: session, expired: signOut)
+                    AccountAccess(session: session, handoff: player.handoff, expired: signOut)
                 }
         case .listening:
             Button(language[.listening] + " · DN") { listening = true }
@@ -536,7 +567,11 @@ struct PlaybackSettings: View {
     }
 
     @ViewBuilder private func profile(_ name: String, _ quality: StreamQuality, cellular: Bool) -> some View {
-        QualityProfile(name: name, quality: quality) { prefs.set($0, cellular: cellular) }
+        QualityProfile(name: name, quality: quality,
+                       cellularBuffer: cellular ? Binding(get: { prefs.bufferOnCellular },
+                                                          set: { prefs.setBufferOnCellular($0) }) : nil) {
+            prefs.set($0, cellular: cellular)
+        }
     }
 }
 
@@ -544,6 +579,7 @@ struct QualityProfile: View {
     @Environment(\.appLanguage) private var language
     let name: String
     let quality: StreamQuality
+    var cellularBuffer: Binding<Bool>? = nil
     let apply: (StreamQuality) -> Void
     @State private var previous: Codec = .mp3
 
@@ -574,6 +610,15 @@ struct QualityProfile: View {
                         }
                     }.frame(maxWidth: .infinity)
                 }
+            }
+            if let cellularBuffer {
+                Divider()
+                Toggle(isOn: cellularBuffer) {
+                    Text(language[.cellularBuffer]).fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityHint(Text(language[.cellularBufferHint]))
+                Text(language[.cellularBufferHint]).font(.footnote).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         #else
@@ -712,52 +757,101 @@ struct FadeControls: View {
     @State private var expanded = false
 
     private func label(_ ms: Int) -> String {
-        ms == 0 ? "Off" : ms == 500 ? "0.5 s" : "\(ms / 1000) s"
+        ms == 0 ? language[.motionOff] : ms == 500 ? "0.5 s" : "\(ms / 1000) s"
+    }
+
+    private func name(_ mode: SongTransition) -> String {
+        switch mode {
+        case .inherit: return language[.usePlaybackSettings]
+        case .off: return language[.noFades]
+        case .custom: return language[.chooseFadeTimes]
+        }
+    }
+
+    private func song(_ track: String) -> some View {
+        let saved = prefs.songFade(track)
+        let mode = SongTransition(saved)
+        let pair = saved ?? prefs.fades.defaults
+        let title = language[.songFades]
+        return VStack(alignment: .leading, spacing: television ? 24 : 8) {
+            if television {
+                Button(title + " · " + name(mode)) { expanded.toggle() }
+            } else {
+                Text(title).font(.headline)
+            }
+            if !television || expanded {
+                settingChoices(title, SongTransition.allCases, mode, label: name) { selection in
+                    if selection != mode {
+                        player.setFades(selection.rule(pair), for: track)
+                    }
+                }
+                if mode != .inherit {
+                    Text(language[.songFadeHint]).font(.callout).foregroundStyle(.secondary)
+                }
+                if mode == .custom {
+                    // A stable menu needn't redraw when the opposite edge changes.
+                    // Read that edge at selection time to avoid undoing the previous edit.
+                    row(language[.fadeIn], value: pair.input) { input in
+                        guard let latest = prefs.songFade(track), latest.custom else { return }
+                        player.setFades(TrackFades(input, latest.output, custom: true), for: track)
+                    }
+                    row(language[.fadeOut], value: pair.output) { output in
+                        guard let latest = prefs.songFade(track), latest.custom else { return }
+                        player.setFades(TrackFades(latest.input, output, custom: true), for: track)
+                    }
+                }
+            }
+        }.id(track)
     }
 
     var body: some View {
-        let custom = id.flatMap { prefs.songFade($0) }
-        let pair = custom ?? prefs.fades.defaults
-        let summary = id == nil && prefs.smartFade > 0 ? "Smart · " + label(prefs.smartFade) :
-            id != nil && custom == nil ? "Default" :
-            pair.enabled ? "\(label(pair.input)) in · \(label(pair.output)) out" : "Off"
-        let title = id == nil ? language[.fades] : "Song fades"
-        VStack(alignment: .leading, spacing: television ? 24 : 12) {
-            if television || id != nil {
-                Button(expanded ? "Close fades" : title + " · " + summary) { expanded.toggle() }
+        if let id {
+            if prefs.hasListener && !id.isEmpty && id.count <= 256 { song(id) }
+        } else {
+            defaults
+        }
+    }
+
+    private var defaults: some View {
+        let pair = prefs.fades.defaults
+        let summary = prefs.smartFade > 0 ? language[.smartFades] + " · " + label(prefs.smartFade) :
+            pair.enabled ? "\(language[.fadeIn]) \(label(pair.input)) · \(language[.fadeOut]) \(label(pair.output))" : label(0)
+        let title = language[.fades]
+        return VStack(alignment: .leading, spacing: television ? 24 : 12) {
+            if television {
+                Button(expanded ? language[.fadeClose] : title + " · " + summary) { expanded.toggle() }
             } else {
                 Text(title).font(.largeTitle.bold()).foregroundStyle(.tint)
             }
-            if expanded || (!television && id == nil) {
-                if let id {
-                    Toggle("Override for this song", isOn: Binding(get: { custom != nil },
-                        set: { player.setFades($0 ? pair : nil, for: id) }))
-                } else if !television {
-                    Toggle("Smart fades", isOn: Binding(get: { prefs.smartFade > 0 },
+            if expanded || !television {
+                if !television {
+                    Toggle(language[.smartFades], isOn: Binding(get: { prefs.smartFade > 0 },
                         set: { player.setSmartFade($0 ? prefs.preferredSmartFade : 0) }))
-                    Text("Smart fades overlap quiet endings and intros up to your chosen limit. Albums played in order and individual song fades take priority.")
+                    Text(language[.smartFadeGuide])
                         .foregroundStyle(.secondary)
                     if prefs.smartFade > 0 {
-                        row("Maximum smart fade", value: prefs.smartFade,
+                        row(language[.smartFadeMaximum], value: prefs.smartFade,
                             choices: PlaybackPreferences.overlapChoices.filter { $0 > 0 }) { player.setSmartFade($0) }
-                        Text("Streaming can use extra data to check each transition.").foregroundStyle(.secondary)
+                        Text(language[.fadeDataHint]).foregroundStyle(.secondary)
                     }
                     Divider()
-                    Text(prefs.smartFade > 0 ? "Fallback fades" : "Manual fades").font(.headline).foregroundStyle(.tint)
+                    Text(prefs.smartFade > 0 ? language[.fadeFallback] : language[.fadeManual]).font(.headline).foregroundStyle(.tint)
                 } else {
-                    row("Smart Fade · maximum overlap", value: prefs.smartFade,
+                    row(language[.fadeLimitTV], value: prefs.smartFade,
                         choices: PlaybackPreferences.overlapChoices) { player.setSmartFade($0) }
-                    Text("Smart fades overlap quiet endings and intros up to your chosen limit. Albums played in order and individual song fades take priority.")
+                    Text(language[.smartFadeGuide])
                         .foregroundStyle(.secondary)
                     if prefs.smartFade > 0 {
-                        Text("Streaming can use extra data to check each transition. Other tracks use the fades below.")
+                        Text(language[.fadeDataHint])
                             .foregroundStyle(.secondary)
                     }
                 }
-                if id == nil || custom != nil {
-                    Text("Fade in raises the volume at the start of a song. Fade out lowers it at the end.").foregroundStyle(.secondary)
-                    row("Fade in", value: pair.input) { player.setFades(TrackFades($0, pair.output), for: id) }
-                    row("Fade out", value: pair.output) { player.setFades(TrackFades(pair.input, $0), for: id) }
+                Text(language[.fadeManualGuide]).foregroundStyle(.secondary)
+                row(language[.fadeIn], value: pair.input) {
+                    player.setFades(TrackFades($0, prefs.fades.defaults.output), for: nil)
+                }
+                row(language[.fadeOut], value: pair.output) {
+                    player.setFades(TrackFades(prefs.fades.defaults.input, $0), for: nil)
                 }
             }
         }
@@ -794,13 +888,18 @@ struct SleepPanel: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: television ? 32 : 18) {
+                #if os(iOS)
+                PhoneAlbumButton(label: language[.back], icon: "chevron_left", action: close)
+                #else
                 Button(language[.back], action: close)
+                #endif
                 SleepControls(player: player, applied: close)
             }
             .frame(maxWidth: television ? 1060 : 540, alignment: .leading)
-            .padding(television ? 44 : 12)
+            .padding(television ? 44 : 16)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .listeningSheetSurface()
         .onChange(of: player.current == nil) { empty in if empty { close() } }
     }
 }
@@ -815,27 +914,58 @@ private struct SleepControls: View {
     private var units: String { minutes ? "min" : (count == 1 ? "track" : "tracks") }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: television ? 22 : 12) {
+        VStack(alignment: .leading, spacing: television ? 22 : 14) {
             Text(language[.timer]).font(.title2.bold()).foregroundStyle(.tint)
             if let status = player.sleepLabel {
                 HStack {
                     Text(status)
+                    Spacer(minLength: 8)
                     Button("Cancel timer") { player.cancelSleep(); applied() }
+                        #if os(iOS)
+                        .listeningSecondary()
+                        #endif
                 }
             }
+            #if os(iOS)
+            HStack(spacing: 8) {
+                if minutes {
+                    Button("✓ Minutes") { draft.minutes = true }.listeningPrimary()
+                        .accessibilityAddTraits(.isSelected)
+                    Button("Tracks") { draft.minutes = false }.listeningSecondary()
+                } else {
+                    Button("Minutes") { draft.minutes = true }.listeningSecondary()
+                    Button("✓ Tracks") { draft.minutes = false }.listeningPrimary()
+                        .accessibilityAddTraits(.isSelected)
+                }
+            }
+            #else
             HStack {
                 Button(minutes ? "✓ Minutes" : "Minutes") { draft.minutes = true }
                     .accessibilityAddTraits(minutes ? .isSelected : [])
                 Button(minutes ? "Tracks" : "✓ Tracks") { draft.minutes = false }
                     .accessibilityAddTraits(minutes ? [] : .isSelected)
             }
+            #endif
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: television ? 24 : 8) {
                     ForEach(minutes ? [15, 30, 45, 60, 90] : [1, 2, 3, 5, 10], id: \.self) { value in
+                        #if os(iOS)
+                        if count == value {
+                            Button(String(value)) { draft.count = value }
+                                .listeningPrimary()
+                                .accessibilityAddTraits(.isSelected)
+                                .accessibilityLabel(Text("\(value) " + (minutes ? "minutes" : "tracks")))
+                        } else {
+                            Button(String(value)) { draft.count = value }
+                                .listeningSecondary()
+                                .accessibilityLabel(Text("\(value) " + (minutes ? "minutes" : "tracks")))
+                        }
+                        #else
                         Button(String(value)) { draft.count = value }
                             .accessibilityAddTraits(count == value ? .isSelected : [])
                             .frame(minWidth: 44, minHeight: 44)
                             .accessibilityLabel(Text("\(value) " + (minutes ? "minutes" : "tracks")))
+                        #endif
                     }
                 }.padding(television ? 16 : 0)
             }
@@ -844,11 +974,17 @@ private struct SleepControls: View {
                    in: 1...Double(draft.limit), step: 1)
                 .accessibilityLabel(minutes ? "Minutes" : "Tracks before sleep")
             #endif
-            HStack {
-                Button { draft.count -= 1 } label: { Image(systemName: "minus").frame(minWidth: 44, minHeight: 44) }
+            HStack(spacing: 12) {
+                Button { draft.count -= 1 } label: { Image(systemName: "minus").frame(minWidth: 36, minHeight: 36) }
+                    #if os(iOS)
+                    .listeningSecondary()
+                    #endif
                     .accessibilityLabel("Decrease").disabled(count == 1)
-                Text("\(count) \(units)").monospacedDigit().foregroundStyle(.tint)
-                Button { draft.count += 1 } label: { Image(systemName: "plus").frame(minWidth: 44, minHeight: 44) }
+                Text("\(count) \(units)").font(.headline.monospacedDigit()).foregroundStyle(.tint)
+                Button { draft.count += 1 } label: { Image(systemName: "plus").frame(minWidth: 36, minHeight: 36) }
+                    #if os(iOS)
+                    .listeningSecondary()
+                    #endif
                     .accessibilityLabel("Increase").disabled(count == draft.limit)
             }
             if minutes { Toggle("Finish last track", isOn: $draft.finish) }
@@ -856,6 +992,9 @@ private struct SleepControls: View {
                 player.setSleep(count, minutes: minutes, finish: minutes && draft.finish)
                 applied()
             }
+            #if os(iOS)
+            .listeningPrimary()
+            #endif
         }.font(.body)
     }
 }
@@ -873,6 +1012,9 @@ private struct HistorySettings: View {
         if history.failed { Text("Offline history storage unavailable.") }
         if history.pending > 0 {
             Button("Discard pending listens (\(history.pending))") { confirm = true }
+                #if os(iOS)
+                .listeningSecondary()
+                #endif
                 .disabled(history.busy || !history.ready)
                 .modalDialog("Discard pending listens?", isPresented: $confirm) {
                     Button("Discard", role: .destructive, action: history.discard)

@@ -76,6 +76,7 @@ final class ListeningRuntime: ObservableObject {
         #if os(iOS)
         PlaylistActions.shared.clear()
         WidgetActions.shared.clear()
+        if WidgetActions.shared.sink != nil { SharedSongInbox.discardPending() }
         #endif
         account = nil
         do {
@@ -136,6 +137,13 @@ final class ListeningAccount: Identifiable {
             if let owner = model.storageKey {
                 saved = SavedQueues(owner: owner)
                 player.preferences.connect(owner, scope: model.playbackScope)
+                #if os(tvOS)
+                let playerName = "Apple TV"
+                #else
+                let playerName = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
+                #endif
+                player.handoff.connect(player: player, session: session, owner: owner,
+                                       verified: profile?.offline == false, defaultName: playerName)
                 if remembered {
                     player.connectQueue(owner: owner, session: session, names: saved)
                     #if os(iOS)

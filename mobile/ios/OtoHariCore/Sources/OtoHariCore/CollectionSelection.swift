@@ -48,6 +48,17 @@ public struct CollectionSelection: Sendable {
         selected = Array(rows.indices)
     }
 
+    private init(rows: [Pin]) {
+        self.rows = rows
+        self.positions = IndexSet(integersIn: rows.indices)
+        self.selected = Array(rows.indices)
+    }
+
+    /// Shuffle collection order while preserving each collection's internal track order.
+    public func shuffledAll() -> Self {
+        Self(rows: rows.shuffled())
+    }
+
     public mutating func clear() {
         positions.removeAll()
         selected.removeAll()

@@ -82,7 +82,7 @@ struct AmbientVideoDownloads: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Motion video downloads").font(.headline)
-            Text("Optional ambient loops are downloaded on demand instead of bundled with the app. Still posters always work offline.")
+            Text("The player uses the smoothest version you’ve downloaded. Still images always work offline.")
                 .font(.caption).foregroundStyle(.secondary)
             ForEach(AmbientScene.allCases, id: \.self) { scene in
                 let state = store.state(for: scene)
@@ -147,19 +147,19 @@ struct Fireplace: View {
     private func scene(_ date: Date) -> some View {
         let month = Calendar.autoupdatingCurrent.component(.month, from: date)
         let festive = (tile.decorations ?? .december).visible(month: month)
-        let ambient = AmbientScene.forFireplace(festive: festive)
+        let ambient = AmbientScene.forFireplace(festive: festive) { store.state(for: $0) == .downloaded }
         let videoURL = store.verifiedFile(for: ambient)
         return GeometryReader { proxy in
             let size = proxy.size
             ZStack {
                 ListeningColors.rgb(0x170c07)
-                if let poster = Self.posters[ambient] {
+                if let poster = Self.posters[ambient.posterBaseName] {
                     // Match the AVPlayerLayer's aspect-fill crop, including portrait windows.
                     Image(uiImage: poster).resizable().scaledToFill()
                         .frame(width: size.width, height: size.height).clipped()
                 }
                 if active, tile.still != true, let url = videoURL {
-                    FireLoop(url: url, volume: volume)
+                    FireLoop(url: url, rate: ambient.playbackRate, volume: volume)
                         .frame(width: size.width, height: size.height).id(url)
                 }
                 LinearGradient(stops: [
@@ -172,13 +172,13 @@ struct Fireplace: View {
         }
     }
 
-    private static let posters: [AmbientScene: UIImage] = {
-        var result = [AmbientScene: UIImage]()
-        for scene in AmbientScene.allCases {
+    private static let posters: [String: UIImage] = {
+        var result = [String: UIImage]()
+        for scene in AmbientScene.allCases where result[scene.posterBaseName] == nil {
             let url = Bundle.module.url(forResource: scene.posterBaseName, withExtension: "webp")
                 ?? Bundle.module.url(forResource: scene.posterBaseName, withExtension: "jpg")
             if let url {
-                result[scene] = UIImage(contentsOfFile: url.path)
+                result[scene.posterBaseName] = UIImage(contentsOfFile: url.path)
             }
         }
         return result
@@ -188,6 +188,7 @@ struct Fireplace: View {
 // A local-only visual layer. Never claim the music player's audio session or remote controls.
 private struct FireLoop: UIViewRepresentable {
     let url: URL
+    let rate: Float
     let volume: Float
 
     final class Surface: UIView {
@@ -208,7 +209,10 @@ private struct FireLoop: UIViewRepresentable {
         #if os(iOS)
         view.queue.allowsExternalPlayback = false
         #endif
-        view.loop = AVPlayerLooper(player: view.queue, templateItem: AVPlayerItem(url: url))
+        let item = AVPlayerItem(url: url)
+        item.audioTimePitchAlgorithm = .timeDomain
+        view.loop = AVPlayerLooper(player: view.queue, templateItem: item)
+        view.queue.defaultRate = rate
         view.queue.play()
         return view
     }

@@ -117,6 +117,10 @@ struct ServerDownloadList: View {
                     if group == nil { heldFilesLink }
                     #endif
                     if let result {
+                        if !failed, let message = result.sourceNotice {
+                            Text(message).fixedSize(horizontal: false, vertical: true).padding(.vertical, 8)
+                            WebDetail(url: session.downloadSourcesPage(result), label: "Check download sources in DN")
+                        }
                         if result.items.isEmpty {
                             if group != nil && query.page == 1 { Text("No DN downloads for this album.").foregroundStyle(.secondary) }
                             else { Text(query.page == 1 ? "No DN downloads yet." : "No downloads on this page.").foregroundStyle(.secondary) }

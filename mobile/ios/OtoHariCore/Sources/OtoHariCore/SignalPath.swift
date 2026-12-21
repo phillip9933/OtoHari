@@ -4,6 +4,17 @@ import CoreFoundation
 import FoundationNetworking
 #endif
 
+private let signalValues: [String: InterfaceLabel] = Dictionary(uniqueKeysWithValues:
+    [InterfaceLabel.signalManual, .signalAuto, .signalCache, .signalConverted, .signalOriginal, .signalNetwork, .signalDN,
+     .signalMobile, .signalUnknownMobile, .signalRequestOriginal,
+     .signalFileDirect, .signalFileLive, .signalFileDeclined,
+     .signalDisabled, .pinTrack, .miniAlbum]
+        .map { (AppLanguage.en[$0], $0) })
+
+public extension AppLanguage {
+    func signalValue(_ source: String) -> String { signalValues[source].map { self[$0] } ?? source }
+}
+
 /// Only actual file, decoder or output metadata belongs here. A requested bitrate is a ceiling.
 public func audioDescription(_ codec: String?, rate: Int = 0, channels: Int = 0, depth: Int = 0, kbps: Int = 0) -> String {
     var parts = [String]()
@@ -20,12 +31,50 @@ public func audioDescription(_ codec: String?, rate: Int = 0, channels: Int = 0,
     return parts.joined(separator: " · ")
 }
 
+/// Measurements of the original library file, independent of delivery or output.
+struct SourceAudio: Encodable, Equatable, Sendable {
+    let sampleRate, bitDepth, bitRate, channels: Int?
+    let fileSizeBytes: Int64?
+
+    init?(rate: Int?, depth: Int?, bitrate: Int?, channels: Int?, bytes: Int64?) {
+        sampleRate = rate.flatMap { (1...1_000_000).contains($0) ? $0 : nil }
+        bitDepth = depth.flatMap { (1...64).contains($0) ? $0 : nil }
+        bitRate = bitrate.flatMap { (1...100_000).contains($0) ? $0 : nil }
+        self.channels = channels.flatMap { (1...64).contains($0) ? $0 : nil }
+        fileSizeBytes = bytes.flatMap { $0 > 0 ? $0 : nil }
+        if sampleRate == nil && bitDepth == nil && bitRate == nil && self.channels == nil && fileSizeBytes == nil { return nil }
+    }
+
+    init?(_ row: Row) {
+        let size = row["file_size_bytes"] as? NSNumber
+        self.init(rate: row.positiveNumber("sample_rate"), depth: row.positiveNumber("bit_depth"),
+                  bitrate: row.positiveNumber("bit_rate"), channels: row.positiveNumber("channels"),
+                  bytes: size.flatMap { CFGetTypeID($0) == CFBooleanGetTypeID() ? nil : $0 as? Int64 })
+    }
+}
+
+private let losslessAlbumFormats: Set<String> = ["FLAC", "ALAC", "WAV", "PCM", "AIFF", "APE", "WAVPACK-LOSSLESS"]
+
+/// Use every known file in the album. A partial page cannot establish album-wide quality.
+public func albumQuality(_ tracks: [Track], language: AppLanguage, paged: Bool, total: Int?) -> String? {
+    guard !paged, !tracks.isEmpty, (total ?? 0) <= tracks.count else { return nil }
+    let formats = Set(tracks.map { $0.format?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() ?? "" })
+    guard !formats.contains("") else { return nil }
+    if !formats.isSubset(of: losslessAlbumFormats) { return formats.count == 1 ? formats.first : nil }
+    let high = tracks.allSatisfy { ($0.sourceAudio?.bitDepth ?? 0) > 16 || ($0.sourceAudio?.sampleRate ?? 0) > 48_000 }
+    return language[high ? .albumHiRes : .albumLossless]
+}
+
 /// A read-only view of a single file. The current stream may be converted.
 public struct TrackReport: Sendable {
     public let artist, album, albumArtist, genre, codec: String?
     public let year, disc, number, sampleRate, channels, depth, bitrate: Int?
     public let added, duration: Double?
     public let bytes: Int64?
+    public var hasCredits: Bool {
+        artist != nil || album != nil || albumArtist != nil || genre != nil ||
+            year != nil || disc != nil || number != nil || added != nil
+    }
     public var audio: String {
         audioDescription(codec, rate: sampleRate ?? 0, channels: channels ?? 0, depth: depth ?? 0, kbps: bitrate ?? 0)
     }
@@ -55,14 +104,21 @@ public struct TrackReport: Sendable {
         number = row.positiveNumber("track_number") ?? track.trackNumber ?? saved?.trackNumber
         added = (positive("date_added") ?? track.dateAdded ?? saved?.dateAdded).flatMap { $0 > 0 && $0 < 253402300800 ? $0 : nil }
         duration = row.trackLength ?? track.durationSeconds ?? saved?.durationSeconds
-        bytes = positive("file_size_bytes").flatMap { Int64(exactly: $0) }
-        codec = [row["format"] as? String, row["file_format"] as? String, track.format, saved?.format]
+        let encoding = [row["format"] as? String, row["file_format"] as? String, track.format, saved?.format]
             .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .first { $0.range(of: "^[a-zA-Z0-9+._ -]{1,32}$", options: .regularExpression) != nil }?.uppercased()
-        sampleRate = row.positiveNumber("sample_rate").flatMap { $0 <= 1_000_000 ? $0 : nil }
-        channels = row.positiveNumber("channels").flatMap { $0 <= 64 ? $0 : nil }
-        depth = row.positiveNumber("bit_depth").flatMap { $0 <= 64 ? $0 : nil }
-        bitrate = row.positiveNumber("bit_rate").flatMap { $0 <= 100_000 ? $0 : nil }
+        codec = encoding
+        func metadata(_ song: Track?) -> SourceAudio? {
+            guard encoding == nil || song?.format?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == encoding
+                else { return nil }
+            return song?.sourceAudio
+        }
+        let original = SourceAudio(row) ?? metadata(track) ?? metadata(saved)
+        sampleRate = original?.sampleRate
+        channels = original?.channels
+        depth = original?.bitDepth
+        bitrate = original?.bitRate
+        bytes = original?.fileSizeBytes
     }
 }
 

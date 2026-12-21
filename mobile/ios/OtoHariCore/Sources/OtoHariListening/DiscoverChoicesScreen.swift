@@ -2,42 +2,43 @@
 import SwiftUI
 import OtoHariCore
 
-private func love(_ artist: CatalogArtist, on session: DroppedNeedle.LibrarySession) -> RequestDecision {
+private func love(_ artist: CatalogArtist, on session: DroppedNeedle.LibrarySession, language: AppLanguage) -> RequestDecision {
     let name = [artist.name, artist.detail].filter { !$0.isEmpty }.joined(separator: "\n")
-    return RequestDecision(label: "Love for Discover", explanation: name +
-        "\n\nUse this artist for recommendations on your DroppedNeedle account. Follows and downloads stay unchanged.") {
+    return RequestDecision(label: language[.discoverLove], explanation: name +
+        "\n\n" + language[.discoverLoveEffect]) {
         try await session.loveArtist(artist)
     }
 }
 
 private extension View {
-    func confirmChoice(_ decision: Binding<RequestDecision?>, send: @escaping (RequestDecision) -> Void) -> some View {
+    func confirmChoice(_ decision: Binding<RequestDecision?>, language: AppLanguage, send: @escaping (RequestDecision) -> Void) -> some View {
         confirmationDialog(decision.wrappedValue?.label ?? "", isPresented: Binding(
             get: { decision.wrappedValue != nil }, set: { if !$0 { decision.wrappedValue = nil } }
         ), titleVisibility: .visible, presenting: decision.wrappedValue) { action in
             Button(action.label) { send(action) }
-            Button("Cancel", role: .cancel) {}
+            Button(language[.cancel], role: .cancel) {}
         } message: { Text($0.explanation) }
     }
 }
 
 @MainActor
-private func save(_ decision: RequestDecision, expired: () -> Void) async -> String {
+private func save(_ decision: RequestDecision, language: AppLanguage, expired: () -> Void) async -> String {
     do {
         try await decision.send()
-        return "Saved to your DroppedNeedle account."
+        return language[.discoverSaved]
     } catch DNError.signedOut { expired(); return "" }
-    catch is AnswerChanged { return "Discover changed elsewhere. Review the latest list before trying again." }
-    catch { return "Couldn’t confirm this change. Check DroppedNeedle before trying again." }
+    catch is AnswerChanged { return language[.discoverChanged] }
+    catch { return language[.discoverUncertain] }
 }
 
 struct LovedArtistButton: View {
+    @Environment(\.appLanguage) private var language
     let session: DroppedNeedle.LibrarySession
     let artist: CatalogArtist
     let expired: () -> Void
     var compact = false
     @ViewBuilder private func loveButton(_ selected: Bool, action: @escaping () -> Void) -> some View {
-        let title = selected ? "♥ Loved for Discover" : "Love for Discover"
+        let title = selected ? language[.discoverLoved] : language[.discoverLove]
         #if os(iOS)
         if compact {
             PhoneAlbumButton(label: title, icon: selected ? "heart_filled" : "heart", active: selected, action: action)
@@ -59,13 +60,13 @@ struct LovedArtistButton: View {
             else if let list {
                 if let previous = list[artist.id] {
                     loveButton(true) {
-                        decision = RequestDecision(label: "Remove", explanation: previous.name +
-                            "\n\nRemove from Artists you love on your DN account?") {
+                        decision = RequestDecision(label: language[.discoverRemove], explanation: previous.name +
+                            "\n\n" + language[.discoverRemoveQuestion]) {
                             try await session.removeLovedArtist(previous)
                         }
                     }
                 } else if !list.full {
-                    loveButton(false) { decision = love(artist, on: session) }
+                    loveButton(false) { decision = love(artist, on: session, language: language) }
                 } else { Text("Artists you love is full · \(list.limit)").foregroundStyle(.secondary) }
             }
             if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
@@ -79,12 +80,12 @@ struct LovedArtistButton: View {
             } catch DNError.signedOut { expired() }
             catch { list = nil }
         }
-        .confirmChoice($decision) { action in
+        .confirmChoice($decision, language: language) { action in
             guard pending == nil else { return }
             list = nil
             message = ""
             pending = Task {
-                message = await save(action, expired: expired)
+                message = await save(action, language: language, expired: expired)
                 pending = nil
                 revision += 1
             }
@@ -94,6 +95,7 @@ struct LovedArtistButton: View {
 }
 
 struct DiscoverChoicesScreen: View {
+    @Environment(\.appLanguage) private var language
     let session: DroppedNeedle.LibrarySession
     let initial: String
     let expired: () -> Void
@@ -117,22 +119,22 @@ struct DiscoverChoicesScreen: View {
         VStack(alignment: .leading, spacing: television ? 24 : 12) {
             #if os(iOS)
             HStack(spacing: 10) {
-                PhoneAlbumButton(label: "Back", icon: "arrow_left", raised: false, action: back)
+                PhoneAlbumButton(label: language[.back], icon: "arrow_left", raised: false, action: back)
                     .disabled(pending != nil)
                 Text(artistsOnly || searching ? "Artists you love" : HomeShelf.told.title)
                     .font(.title3.weight(.semibold)).foregroundStyle(colors.text).lineLimit(1)
                 Spacer()
                 if !searching && !loading && pending == nil {
-                    PhoneAlbumButton(label: "Refresh", icon: "refresh_cw", raised: false) { message = ""; revision += 1 }
+                    PhoneAlbumButton(label: language[.refresh], icon: "refresh_cw", raised: false) { message = ""; revision += 1 }
                 }
             }
             #else
             HStack {
-                Button("Back", action: back).disabled(pending != nil)
+                Button(language[.back], action: back).disabled(pending != nil)
                 Text(artistsOnly || searching ? "Artists you love" : HomeShelf.told.title).font(.headline).foregroundStyle(.tint)
                 Spacer()
                 if !searching && !loading && pending == nil {
-                    Button("Refresh") { message = ""; revision += 1 }
+                    Button(language[.refresh]) { message = ""; revision += 1 }
                 }
             }.font(.caption)
             #endif
@@ -150,7 +152,7 @@ struct DiscoverChoicesScreen: View {
             else if let page {
                 if artistsOnly || searching, let loved = page.loved {
                     if loved.full { Text("Artists you love is full · \(loved.limit)").foregroundStyle(.secondary) }
-                    else { LoveSearch(session: session, loved: loved, expired: expired) { decision = love($0, on: session) } }
+                    else { LoveSearch(session: session, loved: loved, expired: expired) { decision = love($0, on: session, language: language) } }
                 } else { preferences(page) }
             } else { Text("Couldn’t load Discover preferences. Check your connection or server version.") }
         }
@@ -163,12 +165,12 @@ struct DiscoverChoicesScreen: View {
             } catch DNError.signedOut { expired() }
             catch { page = nil }
         }
-        .confirmChoice($decision) { action in
+        .confirmChoice($decision, language: language) { action in
             guard !loading, pending == nil else { return }
             searching = false
             page = nil
             pending = Task {
-                message = await save(action, expired: expired)
+                message = await save(action, language: language, expired: expired)
                 pending = nil
                 revision += 1
             }
@@ -258,6 +260,7 @@ struct DiscoverChoicesScreen: View {
 }
 
 private struct LoveSearch: View {
+    @Environment(\.appLanguage) private var language
     let session: DroppedNeedle.LibrarySession
     let loved: LovedArtists
     let expired: () -> Void
@@ -321,9 +324,9 @@ private struct LoveSearch: View {
                             }
                             Spacer(minLength: 8)
                             if loved[artist.id] != nil {
-                                Text("Already loved").font(.caption.weight(.semibold)).foregroundStyle(colors.accent)
+                                Text(language[.discoverAlreadyLoved]).font(.caption.weight(.semibold)).foregroundStyle(colors.accent)
                             } else {
-                                Button("Love for Discover") { select(artist) }.listeningSecondary()
+                                Button(language[.discoverLove]) { select(artist) }.listeningSecondary()
                             }
                         }
                         .padding(.horizontal, 14).padding(.vertical, 12)
@@ -334,8 +337,8 @@ private struct LoveSearch: View {
                         VStack(alignment: .leading) {
                             Text(artist.name)
                             if !artist.detail.isEmpty { Text(artist.detail).foregroundStyle(.secondary) }
-                            if loved[artist.id] != nil { Text("Already loved").foregroundStyle(.tint) }
-                            else { Button("Love for Discover") { select(artist) } }
+                            if loved[artist.id] != nil { Text(language[.discoverAlreadyLoved]).foregroundStyle(.tint) }
+                            else { Button(language[.discoverLove]) { select(artist) } }
                         }
                         .focusable(loved[artist.id] != nil)
                         Divider()
@@ -348,6 +351,7 @@ private struct LoveSearch: View {
 }
 
 struct RecommendationFeedback: View {
+    @Environment(\.appLanguage) private var language
     let session: DroppedNeedle.LibrarySession
     let pick: Recommendation
     let expired: () -> Void
@@ -382,15 +386,15 @@ struct RecommendationFeedback: View {
         VStack(alignment: .leading, spacing: television ? 16 : 12) {
             #if os(iOS)
             HStack(spacing: 10) {
-                PhoneAlbumButton(label: message.isEmpty ? "Back" : "Done", icon: "arrow_left", raised: false, action: back)
+                PhoneAlbumButton(label: message.isEmpty ? language[.back] : language[.discoverDone], icon: "arrow_left", raised: false, action: back)
                     .disabled(pending != nil)
-                Text("Discover feedback").font(.title3.weight(.semibold)).foregroundStyle(colors.text).lineLimit(1)
+                Text(language[.discoverFeedback]).font(.title3.weight(.semibold)).foregroundStyle(colors.text).lineLimit(1)
                 Spacer()
             }
             #else
             HStack {
-                Button(message.isEmpty ? "Back" : "Done", action: back).disabled(pending != nil)
-                Text("Discover feedback").font(.headline).foregroundStyle(.tint)
+                Button(message.isEmpty ? language[.back] : language[.discoverDone], action: back).disabled(pending != nil)
+                Text(language[.discoverFeedback]).font(.headline).foregroundStyle(.tint)
             }
             #endif
             ScrollView {
@@ -418,11 +422,11 @@ struct RecommendationFeedback: View {
                     if loading || pending != nil { ProgressView() }
                     else if let review { options(review) }
                     else {
-                        Text("Couldn’t check your Discover answers on this server.")
+                        Text(language[.pickReviewFailed])
                         #if os(iOS)
-                        Button("Retry") { revision += 1 }.listeningSecondary()
+                        Button(language[.retry]) { revision += 1 }.listeningSecondary()
                         #else
-                        Button("Retry") { revision += 1 }
+                        Button(language[.retry]) { revision += 1 }
                         #endif
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(television ? 36 : 4)
@@ -446,11 +450,11 @@ struct RecommendationFeedback: View {
             } catch DNError.signedOut { expired() }
             catch { if !Task.isCancelled { noDetails = true } }
         }
-        .confirmChoice($decision) { action in
+        .confirmChoice($decision, language: language) { action in
             guard !loading, pending == nil else { return }
             review = nil
             pending = Task {
-                message = await save(action, expired: expired)
+                message = await save(action, language: language, expired: expired)
                 loading = true
                 pending = nil
                 revision += 1
@@ -469,13 +473,13 @@ struct RecommendationFeedback: View {
                 if let reason {
                     Text(reason.text).font(.subheadline).foregroundStyle(colors.muted)
                     if !reason.seeds.isEmpty {
-                        Button("Tune artists") { tune = reason.seeds }.listeningSecondary()
+                        Button(language[.tuneArtists]) { tune = reason.seeds }.listeningSecondary()
                     }
                 } else if explaining {
                     ProgressView()
                 } else {
-                    if noDetails { Text("No more details available.").font(.subheadline).foregroundStyle(colors.muted) }
-                    Button(noDetails ? "Retry details" : "Why this album?") { explaining = true }
+                    if noDetails { Text(language[.pickNoDetails]).font(.subheadline).foregroundStyle(colors.muted) }
+                    Button(noDetails ? language[.pickRetryDetails] : language[.whyAlbum]) { explaining = true }
                         .listeningSecondary()
                 }
             }
@@ -486,11 +490,11 @@ struct RecommendationFeedback: View {
             #else
             if let reason {
                 Text(reason.text).foregroundStyle(.secondary)
-                if !reason.seeds.isEmpty { Button("Tune artists") { tune = reason.seeds } }
+                if !reason.seeds.isEmpty { Button(language[.tuneArtists]) { tune = reason.seeds } }
             } else if explaining { ProgressView() }
             else {
-                if noDetails { Text("No more details available.").foregroundStyle(.secondary) }
-                Button(noDetails ? "Retry details" : "Why this album?") { explaining = true }
+                if noDetails { Text(language[.pickNoDetails]).foregroundStyle(.secondary) }
+                Button(noDetails ? language[.pickRetryDetails] : language[.whyAlbum]) { explaining = true }
             }
             #endif
         }
@@ -501,13 +505,13 @@ struct RecommendationFeedback: View {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(answer.title).font(.body.weight(.semibold)).foregroundStyle(colors.text)
-                        Text(answer.label ?? "Managed in DroppedNeedle").font(.caption).foregroundStyle(colors.muted)
+                        Text(answer.label(language) ?? language[.managedByDN]).font(.caption).foregroundStyle(colors.muted)
                     }
                     Spacer(minLength: 8)
-                    if answer.label != nil {
-                        Button("Undo") {
-                            decision = RequestDecision(label: "Undo", explanation:
-                                "Remove this answer from your DroppedNeedle account?\n\n" + answer.title) {
+                    if answer.label(language) != nil {
+                        Button(language[.undoAnswer]) {
+                            decision = RequestDecision(label: language[.undoAnswer], explanation:
+                                language[.removePickQuestion] + "\n\n" + answer.title) {
                                 try await session.undoAnswer(answer)
                             }
                         }.listeningSecondary()
@@ -518,11 +522,11 @@ struct RecommendationFeedback: View {
                 .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 14))
                 .overlay(RoundedRectangle(cornerRadius: 14).stroke(colors.line))
                 #else
-                Text(answer.title + " · " + (answer.label ?? "Managed in DroppedNeedle"))
-                if answer.label != nil {
-                    Button("Undo") {
-                        decision = RequestDecision(label: "Undo", explanation:
-                            "Remove this answer from your DroppedNeedle account?\n\n" + answer.title) {
+                Text(answer.title + " · " + (answer.label(language) ?? language[.managedByDN]))
+                if answer.label(language) != nil {
+                    Button(language[.undoAnswer]) {
+                        decision = RequestDecision(label: language[.undoAnswer], explanation:
+                            language[.removePickQuestion] + "\n\n" + answer.title) {
                             try await session.undoAnswer(answer)
                         }
                     }
@@ -530,22 +534,22 @@ struct RecommendationFeedback: View {
                 #endif
             }
         } else if current.actions.isEmpty {
-            Text("This server needs an artist ID to hide an album.")
+            Text(language[.hideNeedsArtist])
         } else {
-            Text("These choices affect Discover on your DroppedNeedle account.")
+            Text(language[.discoverScope])
                 .font(television ? .body : .subheadline)
                 .foregroundStyle(.secondary)
             ForEach(current.actions, id: \.rawValue) { action in
                 #if os(iOS)
                 Button {
                     let target = action == .artist ? pick.artist : pick.title + " · " + pick.artist
-                    decision = RequestDecision(label: action.label, explanation:
-                        target + "\n\nSave this answer to your DroppedNeedle account?") {
+                    decision = RequestDecision(label: language[action.title], explanation:
+                        target + "\n\n" + language[.savePickQuestion]) {
                         _ = try await session.answerRecommendation(current, action: action)
                     }
                 } label: {
                     HStack {
-                        Text(action.label).font(.body.weight(.medium)).foregroundStyle(colors.text)
+                        Text(language[action.title]).font(.body.weight(.medium)).foregroundStyle(colors.text)
                         Spacer()
                         AppGlyph(name: "chevron_right").frame(width: 16, height: 16).foregroundStyle(colors.muted)
                     }
@@ -555,10 +559,10 @@ struct RecommendationFeedback: View {
                     .overlay(RoundedRectangle(cornerRadius: 14).stroke(colors.line))
                 }.buttonStyle(.plain)
                 #else
-                Button(action.label) {
+                Button(language[action.title]) {
                     let target = action == .artist ? pick.artist : pick.title + " · " + pick.artist
-                    decision = RequestDecision(label: action.label, explanation:
-                        target + "\n\nSave this answer to your DroppedNeedle account?") {
+                    decision = RequestDecision(label: language[action.title], explanation:
+                        target + "\n\n" + language[.savePickQuestion]) {
                         _ = try await session.answerRecommendation(current, action: action)
                     }
                 }

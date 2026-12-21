@@ -4,13 +4,14 @@ import UniformTypeIdentifiers
 
 // Zero seek tolerance alone cannot supply a missing time index. Request
 // precise timing for audible items, including the deck promoted by Smart Fade.
-// Background analysis should not build another full index for each scan.
+// Keep the first pass and waveform lightweight. Only a failed outgoing
+// edge read can request a fresh index matching the audible timeline.
 enum AudioAssetUse {
-    case playback, analysis
+    case playback, analysis, preciseTail
 
     func asset(at url: URL) -> AVURLAsset {
         switch self {
-        case .playback:
+        case .playback, .preciseTail:
             return AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         case .analysis:
             return AVURLAsset(url: url)
@@ -48,6 +49,12 @@ final class LibraryStream: NSObject, AVAssetResourceLoaderDelegate {
     private let request: URLRequest
     let capture: PlaybackCapture?
     private var conversion: ConvertedTrack?
+    var validatedSize: Int64? { reader.validatedSize }
+    func readAhead(_ enabled: Bool) { reader.readAhead(enabled) }
+    var bufferedInFull: Bool { reader.stagedInFull }
+    var bufferedAudio: CapturedAudio? { conversion?.bufferedAudio ?? reader.bufferedAudio }
+    var canFill: Bool { reader.canFill }
+    @MainActor private(set) var stagedInFull = false
     var retryable: Bool? { conversion?.failure.retryable ?? reader.failure.retryable }
     let opusSupported: Bool
     private(set) var response: StreamDelivery.Response? = .direct
@@ -63,11 +70,12 @@ final class LibraryStream: NSObject, AVAssetResourceLoaderDelegate {
         self.opusSupported = opusSupported
         self.capture = capture
         self.request = request
-        reader = StreamReader(capture: capture)
+        reader = StreamReader(capture: capture, stage: true)
         super.init()
         if let converted, let original = request.url {
             response = nil
             conversion = ConvertedTrack(original: original, converted: converted, capture: capture, staged: { [weak self] converted in
+                self?.stagedInFull = true
                 self?.response = converted ? .converted : nil
             }) { [weak self] url, loading in
                 guard let self else { loading.finish(URLError(.cancelled)); return }

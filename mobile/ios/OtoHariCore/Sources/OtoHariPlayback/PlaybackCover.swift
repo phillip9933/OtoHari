@@ -2,6 +2,7 @@
 import CoreGraphics
 #endif
 import Foundation
+import OtoHariCore
 
 /// Single album, scoped to the active player. UI cancellation must not interrupt lock-screen art.
 @MainActor
@@ -44,7 +45,7 @@ final class PlaybackCover {
         if pending == nil {
             generation &+= 1
             pending = Task {
-                guard let value = await read(), !Task.isCancelled, (1...2_097_152).contains(value.count) else { return nil }
+                guard let value = await read(), !Task.isCancelled, (1...ViewedKind.artwork.maxItem).contains(value.count) else { return nil }
                 return value
             }
         }

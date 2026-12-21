@@ -30,7 +30,8 @@ public extension DroppedNeedle.LibrarySession {
         if offlineOnly { return cache ? await cachedArtwork(track) : nil }
         let paths = track.artworkPaths
         for path in paths {
-            let reply = try await trackImage(path, cache: cache)
+            let group = path == "covers/album/" + track.albumId ? track.seed?.album : nil
+            let reply = try await coverImage(path, cache: cache, group: group)
             if reply.status != 404 { return reply.status == 200 ? reply.data : nil }
         }
 
@@ -45,7 +46,8 @@ public extension DroppedNeedle.LibrarySession {
             let tile = CollectionArt.trackCover(row.text("cover_url"))
             let album = row.local("album_id").map { "covers/album/" + $0 }
             for case let path? in [tile.flatMap(CollectionArt.path), album] where !paths.contains(path) {
-                return try await trackImage(path, cache: false)
+                let reply = try await coverImage(path, cache: false, group: path == album ? RadioSeed(row)?.album : nil)
+                if reply.status != 404 { return reply }
             }
             return Reply(status: 404, data: Data())
         }
@@ -53,13 +55,13 @@ public extension DroppedNeedle.LibrarySession {
         return reply.status == 200 ? reply.data : nil
     }
 
-    private func trackImage(_ path: String, cache: Bool) async throws -> Reply {
+    internal func coverImage(_ path: String, cache: Bool = true, group: String? = nil) async throws -> Reply {
         try Task.checkCancellation()
-        let reply = try await image(path, cache: cache)
+        let reply = try await image(path, cache: cache, group: group)
         guard reply.status == 202 else { return reply }
         // DN is warming this cover. Retry once without polling the library.
         try await Task.sleep(nanoseconds: 450_000_000)
         try Task.checkCancellation()
-        return try await image(path, cache: cache, refresh: true)
+        return try await image(path, cache: cache, refresh: true, group: group)
     }
 }

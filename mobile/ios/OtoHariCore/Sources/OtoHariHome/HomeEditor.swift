@@ -7,6 +7,7 @@ import OtoHariCore
 public struct HomeEditor<Transfer: View>: View {
     @ObservedObject private var model: HomeModel
     private let close: (Bool) -> Void
+    private let language: AppLanguage
     private let pinsOnly: Bool
     #if !os(iOS)
     private enum PinControl: Hashable {
@@ -35,13 +36,14 @@ public struct HomeEditor<Transfer: View>: View {
     @State private var rename: HomeShelf?
     @State private var failed = false
 
-    public init(model: HomeModel, pinsOnly: Bool = false, downloads: @escaping () -> [Track] = { [] },
+    public init(model: HomeModel, language: AppLanguage = .en, pinsOnly: Bool = false, downloads: @escaping () -> [Track] = { [] },
                 transfer: @escaping (String, @escaping (String) -> Void) -> Transfer,
                 close: @escaping (Bool) -> Void) {
         self.pinsOnly = pinsOnly
         self.transfer = transfer
         self.downloads = downloads
         self.model = model
+        self.language = language
         self.close = close
         _draft = State(initialValue: model.layout)
         _initial = State(initialValue: model.layout)
@@ -63,12 +65,12 @@ public struct HomeEditor<Transfer: View>: View {
                 #endif
             }
         }
-        .alert("Home heading", isPresented: Binding(get: { rename != nil }, set: { if !$0 { rename = nil } }),
+        .alert(language[.homeHeading], isPresented: Binding(get: { rename != nil }, set: { if !$0 { rename = nil } }),
                presenting: rename) { shelf in
-            TextField(shelf.title, text: $heading)
-            Button("Apply") { draft.rename(shelf, heading) }.disabled(heading.utf16.count > 64)
-            Button("Cancel", role: .cancel) {}
-        } message: { _ in Text("Leave blank to use the default heading.") }
+            TextField(shelf.label(language), text: $heading)
+            Button(language[.homeApply]) { draft.rename(shelf, heading) }.disabled(heading.utf16.count > 64)
+            Button(language[.cancel], role: .cancel) {}
+        } message: { _ in Text(language[.homeHeadingHint]) }
         #if os(iOS)
         .buttonStyle(.bordered)
         .controlSize(.large)
@@ -80,7 +82,7 @@ public struct HomeEditor<Transfer: View>: View {
                 try Task.checkCancellation()
                 guard model.playbackScope == scope else { return }
                 guard let raw else {
-                    message = "No earlier pins, mixes or smart playlists found for this account on this device."
+                    message = language[.homeNoPins]
                     return
                 }
                 let snapshot = draft
@@ -93,7 +95,7 @@ public struct HomeEditor<Transfer: View>: View {
                 guard model.playbackScope == scope, snapshot == draft else { return }
                 review = result
             } catch {
-                if !Task.isCancelled { message = "Couldn’t read earlier collections. Your Home is unchanged." }
+                if !Task.isCancelled { message = language[.homePinError] }
             }
         }
         .onChange(of: draft) { _ in review = nil }
@@ -111,14 +113,15 @@ public struct HomeEditor<Transfer: View>: View {
 
     #if os(iOS)
     private var phoneEditor: some View {
-        PhoneSectionEditor(title: "Home", active: draft.shelves, groups: ShelfCategory.allCases.map { ($0.rawValue, $0.shelves) },
-                           label: { draft.title($0) }, key: { $0.rawValue }, isSection: { _ in true },
+        PhoneSectionEditor(title: language[.boardHome], language: language, active: draft.shelves, groups: ShelfCategory.allCases.map { ($0.rawValue, $0.shelves) },
+                           label: { draft.title($0, language) }, key: { $0.rawValue }, isSection: { _ in true },
                            display: { styles[$0.rawValue] }, style: { styles[$0.rawValue] = $1 },
                            move: { draft.move($0, by: $1) }, toggle: { draft.toggle($0) },
                            rename: { heading = draft.titles[$0] ?? ""; rename = $0 },
                            defaults: restoreDefaults, cancel: { close(false) }, save: save, saveEnabled: !changed,
-                           warning: changed ? "Home has changed. Reopen the editor to continue." :
-                               (failed ? "Couldn’t save this layout. Try again." : nil),
+                           warning: changed ? language[.pinDraftChanged] :
+                               (failed ? language[.pinSaveError] : nil),
+                           aliases: { [$0.label(language), $0.label(.en)] },
                            canStyle: { $0.shortcut == nil }, filters: model.filtersAvailable ? $filters : nil,
                            recent: Binding(get: { draft.recent }, set: { if draft.recent != $0 { draft.toggleRecent() } }),
                            recentStyle: Binding(get: { styles[ShelfDisplay.recent] }, set: { styles[ShelfDisplay.recent] = $0 })) {
@@ -134,14 +137,14 @@ public struct HomeEditor<Transfer: View>: View {
     private var standardEditor: some View {
         VStack(spacing: 14) {
             HStack {
-                Button("Cancel") { close(false) }
+                Button(language[.cancel]) { close(false) }
                 Spacer()
-                Text("Edit Home").bold()
+                Text(language[.savedEditHome]).bold()
                 Spacer()
-                Button("Save layout", action: save)
+                Button(language[.homeSaveLayout], action: save)
             }
-            if changed { Text("Home has changed. Reopen the editor to continue.") }
-            if failed { Text("Couldn’t save this layout. Try again.") }
+            if changed { Text(language[.pinDraftChanged]) }
+            if failed { Text(language[.pinSaveError]) }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 22) {
                     Text("On this device").font(.headline)
@@ -150,12 +153,12 @@ public struct HomeEditor<Transfer: View>: View {
                     if model.dismissedYear > 0 {
                         Button(restoreYear ? "Keep Your Year hidden" : "Restore Your Year banner") { restoreYear.toggle() }
                     }
-                    Button("Restore default layout", action: restoreDefaults)
+                    Button(language[.boardRestore], action: restoreDefaults)
                     choices
                     pins
-                    if model.filtersAvailable { FilterPositions(rows: $filters, home: true, titles: draft.shelves.map { draft.title($0) }) }
+                    if model.filtersAvailable { FilterPositions(rows: $filters, home: true, titles: draft.shelves.map { draft.title($0, language) }, language: language) }
                     sections
-                    Button("Save layout", action: save)
+                    Button(language[.homeSaveLayout], action: save)
                 }.padding(24)
             }
         }.font(.caption)
@@ -181,13 +184,13 @@ public struct HomeEditor<Transfer: View>: View {
     }
 
     @ViewBuilder private var choices: some View {
-        Text("Choose sections").font(.headline)
+        Text(language[.boardChoose]).font(.headline)
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 18) {
                 ForEach(ShelfCategory.allCases, id: \.rawValue) { group in
                     let count = group.shelves.filter { draft.shelves.contains($0) }.count
-                    let label = group.rawValue + " · " + String(count) + "/" + String(group.shelves.count)
-                    Button(category == group ? "Close " + group.rawValue : label) {
+                    let label = group.label(language) + " · " + String(count) + "/" + String(group.shelves.count)
+                    Button(category == group ? language[.boardClose].replacingOccurrences(of: "{title}", with: group.label(language)) : label) {
                         category = category == group ? nil : group
                     }.accessibilityAddTraits(category == group ? .isSelected : [])
                 }
@@ -195,12 +198,13 @@ public struct HomeEditor<Transfer: View>: View {
         }
         if let category {
             if category == .recommendations {
-                Text("Only charts returned by your server appear on Home. Adding one here moves it out of Discover highlights.")
+                Text(language[.boardHomeCharts])
                     .font(.caption).foregroundStyle(.secondary)
             }
             ForEach(category.shelves, id: \.rawValue) { shelf in
                 let included = draft.shelves.contains(shelf)
-                Button((included ? "Remove " : "Add ") + shelf.title) {
+                Button(language[included ? .homeRemoveSection : .homeAddSection]
+                    .replacingOccurrences(of: "{title}", with: shelf.label(language))) {
                     draft.toggle(shelf)
                     if selected == shelf.rawValue { selected = nil }
                 }
@@ -209,7 +213,7 @@ public struct HomeEditor<Transfer: View>: View {
     }
 
     @ViewBuilder private var pins: some View {
-        Text("Pinned").font(.headline)
+        Text(language[.homePinned]).font(.headline)
         options(ShelfDisplay.pins)
         #if os(iOS)
         if EarlierSignIn.canReadEarlierWebStorage && model.playbackScope != nil && model.canPin && model.canSaveMixes { earlierPins }
@@ -221,24 +225,24 @@ public struct HomeEditor<Transfer: View>: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 #if !os(iOS)
-                Text("Arrange pins").font(.title2.bold()).foregroundStyle(.tint)
+                Text(language[.pinArrange]).font(.title2.bold()).foregroundStyle(.tint)
                 Spacer()
-                Button("Cancel") { close(false) }.focused($focusedPin, equals: .cancel)
+                Button(language[.cancel]) { close(false) }.focused($focusedPin, equals: .cancel)
                 #else
-                Button("Cancel") { close(false) }.buttonStyle(.plain)
+                Button(language[.cancel]) { close(false) }.buttonStyle(.plain)
                 Spacer()
                 #endif
-                Button("Save", action: save).disabled(changed)
+                Button(language[.pinSave], action: save).disabled(changed)
                     #if os(iOS)
                     .buttonStyle(PhoneCommandStyle(primary: true))
                     #endif
             }
             #if os(iOS)
-            Text("Arrange pins").font(.title.bold()).foregroundStyle(.tint)
+            Text(language[.pinArrange]).font(.title.bold()).foregroundStyle(.tint)
             #endif
-            if changed { Text("Home has changed. Reopen the editor to continue.") }
-            if failed { Text("Couldn’t save this layout. Try again.") }
-            if draft.pins.isEmpty { Text("Save to remove all pins from Home.") }
+            if changed { Text(language[.pinDraftChanged]) }
+            if failed { Text(language[.pinSaveError]) }
+            if draft.pins.isEmpty { Text(language[.pinRemoveAll]) }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) { pinRows }
                     .padding(.vertical, 14)
@@ -254,13 +258,13 @@ public struct HomeEditor<Transfer: View>: View {
 
     @ViewBuilder private var pinRows: some View {
         ForEach(draft.pins) { pin in
-            let subtitle = pin.detail.isEmpty ? pin.label : pin.label + " · " + pin.detail
+            let subtitle = pin.caption(language, includeKind: true)
             let up = draft.pins.first?.id != pin.id
             let down = draft.pins.last?.id != pin.id
             #if os(iOS)
             SectionTools(name: pin.title, canMoveUp: up, canMoveDown: down, expanded: false,
                          move: { draft.move(pin, by: $0) }, customize: nil,
-                         remove: { draft.toggle(pin) }, subtitle: subtitle)
+                         remove: { draft.toggle(pin) }, subtitle: subtitle, language: language)
             #else
             HStack(spacing: 20) {
                 VStack(alignment: .leading) {
@@ -268,18 +272,18 @@ public struct HomeEditor<Transfer: View>: View {
                     Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 if up {
-                    Button("Up") {
+                    Button(language[.pinUp]) {
                         draft.move(pin, by: -1)
                         focusedPin = draft.pins.first?.id == pin.id ? .down(pin.id) : .up(pin.id)
                     }.focused($focusedPin, equals: .up(pin.id))
                 }
                 if down {
-                    Button("Down") {
+                    Button(language[.pinDown]) {
                         draft.move(pin, by: 1)
                         focusedPin = draft.pins.last?.id == pin.id ? .up(pin.id) : .down(pin.id)
                     }.focused($focusedPin, equals: .down(pin.id))
                 }
-                Button("Unpin") {
+                Button(language[.unpinShort]) {
                     guard let index = draft.pins.firstIndex(where: { $0.id == pin.id }) else { return }
                     draft.toggle(pin)
                     if draft.pins.isEmpty { focusedPin = pinsOnly ? .cancel : nil }
@@ -293,46 +297,58 @@ public struct HomeEditor<Transfer: View>: View {
     #if os(iOS)
     @ViewBuilder private var earlierPins: some View {
         if reading {
-            Button("Cancel lookup") { reading = false }
+            Button(language[.homeCancelLookup]) { reading = false }
         } else if let found = review {
-            Text("New pins · \(found.pins.count)   Saved mixes · \(found.mixes.count)")
-            Text("Device smart playlists · \(found.smart.count)")
-            if found.skipped > 0 { Text("Unavailable or unsupported items stay in the earlier app.") }
-            Text("Already here · \(found.existing)   Skipped · \(found.skipped)")
+            Text("\(language[.homeNewPins]) · \(found.pins.count)   \(language[.homeMixes]) · \(found.mixes.count)")
+            Text("\(language[.homeDeviceLists]) · \(found.smart.count)")
+            if found.skipped > 0 { Text(language[.homeSkippedHint]) }
+            Text("\(language[.homeExisting]) · \(found.existing)   \(language[.homeSkipped]) · \(found.skipped)")
             let names = found.pins.map(\.title) + found.mixes.map(\.title) + found.smart.map(\.title)
             Text(names.prefix(5).joined(separator: " · "))
             if !names.isEmpty {
-                Button("Add to draft") {
+                Button(language[.homeAddDraft]) {
                     draft = found.adding(to: draft)
                     review = nil
-                    message = "Added to draft. Save layout to keep these changes."
+                    message = language[.homePinAdded]
                 }
             }
-            Button("Dismiss review") { review = nil }
+            let choices = found.playlistPins
+            if !choices.isEmpty && names.count > 1 {
+                Menu(language[.homeAddOne]) {
+                    ForEach(choices) { pin in
+                        Button(pin.title) {
+                            draft = found.addingPlaylists(to: draft, only: pin)
+                            review = nil
+                            message = language[.homePinAdded]
+                        }
+                    }
+                }
+            }
+            Button(language[.homeDismissReview]) { review = nil }
         } else {
-            Text("Bring over pins, saved mixes and device smart playlists from the earlier app.")
-            Button("Review earlier pins") { message = nil; reading = true }
+            Text(language[.homePinHint])
+            Button(language[.homeReviewPins]) { message = nil; reading = true }
         }
         if let message { Text(message) }
     }
     #endif
 
     @ViewBuilder private var sections: some View {
-        Text("Home sections").font(.headline)
+        Text(language[.boardHomeSections]).font(.headline)
         ForEach(draft.shelves, id: \.rawValue) { shelf in
             VStack(alignment: .leading, spacing: 16) {
                 Divider()
                 HStack {
-                    Text(draft.title(shelf)).bold()
+                    Text(draft.title(shelf, language)).bold()
                     Spacer()
-                    Button("Rename") {
+                    Button(language[.homeRename]) {
                         heading = draft.titles[shelf] ?? ""
                         rename = shelf
                     }
                 }
                 HStack {
-                    if draft.shelves.first != shelf { Button("Up") { draft.move(shelf, by: -1) } }
-                    if draft.shelves.last != shelf { Button("Down") { draft.move(shelf, by: 1) } }
+                    if draft.shelves.first != shelf { Button(language[.pinUp]) { draft.move(shelf, by: -1) } }
+                    if draft.shelves.last != shelf { Button(language[.pinDown]) { draft.move(shelf, by: 1) } }
                     Button("Remove") { draft.toggle(shelf) }
                 }
                 if shelf.shortcut == nil { options(shelf.rawValue) }
@@ -345,11 +361,11 @@ public struct HomeEditor<Transfer: View>: View {
 
     @ViewBuilder private func options(_ id: String) -> some View {
         let display = styles[id]
-        Button(selected == id ? "Close display" : display?.label ?? "Display · Standard") {
+        Button(selected == id ? language[.boardCloseDisplay] : ShelfOptions.summary(display, language)) {
             selected = selected == id ? nil : id
         }
         if selected == id {
-            ShelfOptions(id: id, display: display) { styles[id] = $0 }
+            ShelfOptions(id: id, display: display, language: language) { styles[id] = $0 }
         }
     }
 }
@@ -357,8 +373,15 @@ public struct HomeEditor<Transfer: View>: View {
 struct ShelfOptions: View {
     let id: String
     let display: ShelfDisplay?
+    let language: AppLanguage
+    var previewByDefault = true
     let change: (ShelfDisplay?) -> Void
-    private var current: ShelfDisplay { display ?? ShelfDisplay(suggested: id) }
+    private var current: ShelfDisplay {
+        if let display { return display }
+        var value = ShelfDisplay(suggested: id)
+        value.preview = previewByDefault
+        return value
+    }
 
     private func edit(_ mutation: (inout ShelfDisplay) -> Void) {
         var value = current
@@ -366,42 +389,80 @@ struct ShelfOptions: View {
         change(value)
     }
 
+    static func summary(_ display: ShelfDisplay?, _ language: AppLanguage) -> String {
+        guard let display else { return language[.boardStandard] }
+        guard display.preview else { return language[.boardHeading] }
+        return language[display.grid ? .boardGrid : .boardList] +
+            " · \(display.width) × \(display.rows) · " + display.density.text(language)
+    }
+
+    #if os(iOS)
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Toggle(language[.boardPreview], isOn: Binding(get: { current.preview },
+                set: { value in edit { $0.preview = value } }))
+            if ShelfDisplay.supportsPeriod(id) {
+                choice(.explorePeriod, current.period, ChartPeriod.allCases, { $0.label(language) }) { value in
+                    edit { $0.period = value }
+                }
+            }
+            if current.preview {
+                choice(.boardDisplay, current.grid, [false, true], { language[$0 ? .boardGrid : .boardList] }) { value in
+                    edit { $0.grid = value }
+                }
+                choice(.boardWidth, current.width, Array(1...6), { String($0) }) { n in edit { $0.resize(n) } }
+                choice(.boardRows, current.rows, Array(1...6), { String($0) }) { n in edit { $0.setRows(n) } }
+                choice(.boardDensity, current.density, ShelfDisplay.Density.allCases, { $0.text(language) }) { value in
+                    edit { $0.density = value }
+                }
+            }
+            if display != nil { Button(language[.boardResetDisplay]) { change(nil) }.frame(minHeight: 44) }
+        }.pickerStyle(.menu)
+    }
+
+    private func choice<T: Hashable>(_ title: InterfaceLabel, _ selected: T, _ values: [T],
+                                     _ text: @escaping (T) -> String, _ update: @escaping (T) -> Void) -> some View {
+        LabeledContent(language[title]) {
+            Picker(language[title], selection: Binding(get: { selected }, set: update)) {
+                ForEach(values, id: \.self) { value in Text(text(value)).tag(value) }
+            }.labelsHidden()
+        }.frame(minHeight: 44)
+    }
+    #else
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Button(current.preview ? "Hide preview" : "Show preview") { edit { $0.preview.toggle() } }
-                if display != nil { Button("Use standard") { change(nil) } }
+                Button(language[current.preview ? .boardHide : .boardPreview]) { edit { $0.preview.toggle() } }
+                if display != nil { Button(language[.boardResetDisplay]) { change(nil) } }
             }
             if ShelfDisplay.supportsPeriod(id) {
-                Text("Chart period").font(.headline)
+                Text(language[.explorePeriod]).font(.headline)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 148))], alignment: .leading, spacing: 12) {
                     ForEach(ChartPeriod.allCases, id: \.self) { period in
-                        Button((period == current.period ? "✓ " : "") + period.rawValue) { edit { $0.period = period } }
+                        Button((period == current.period ? "✓ " : "") + period.label(language)) { edit { $0.period = period } }
                             .accessibilityAddTraits(period == current.period ? .isSelected : [])
                     }
                 }
             }
             if current.preview {
                 HStack {
-                    Button(display?.grid == false ? "✓ List" : "List") { edit { $0.grid = false } }
-                    Button(display?.grid == true ? "✓ Grid" : "Grid") { edit { $0.grid = true } }
+                    Button((current.grid ? "" : "✓ ") + language[.boardList]) { edit { $0.grid = false } }
+                    Button((current.grid ? "✓ " : "") + language[.boardGrid]) { edit { $0.grid = true } }
                 }
-                if let display {
-                    count("Columns", display.width) { n in edit { $0.resize(n) } }
-                    count("Preview rows", display.rows) { n in edit { $0.setRows(n) } }
-                    Text("Row density")
-                    ViewThatFits(in: .horizontal) {
-                        HStack { densities }.fixedSize()
-                        VStack(alignment: .leading) { densities }
-                    }
-                } else { Text("Choose a layout to customize this section.") }
+                count(language[.boardWidth], current.width) { n in edit { $0.resize(n) } }
+                count(language[.boardRows], current.rows) { n in edit { $0.setRows(n) } }
+                Text(language[.boardDensity])
+                ViewThatFits(in: .horizontal) {
+                    HStack { densities }.fixedSize()
+                    VStack(alignment: .leading) { densities }
+                }
             }
         }
     }
 
     private var densities: some View {
         ForEach(ShelfDisplay.Density.allCases, id: \.self) { value in
-            Button((value == current.density ? "✓ " : "") + value.rawValue.capitalized) { edit { $0.density = value } }
+            Button((value == current.density ? "✓ " : "") + value.text(language)) { edit { $0.density = value } }
         }
     }
 
@@ -409,9 +470,20 @@ struct ShelfOptions: View {
         HStack {
             Text(label)
             Spacer()
-            Button("−") { change(value - 1) }.disabled(value == 1).accessibilityLabel("Decrease " + label)
+            Button("−") { change(value - 1) }.disabled(value == 1).accessibilityLabel(label + " −")
             Text(String(value)).monospacedDigit().accessibilityLabel(label + " " + String(value))
-            Button("+") { change(value + 1) }.disabled(value == 6).accessibilityLabel("Increase " + label)
+            Button("+") { change(value + 1) }.disabled(value == 6).accessibilityLabel(label + " +")
+        }
+    }
+    #endif
+}
+
+private extension ShelfDisplay.Density {
+    func text(_ language: AppLanguage) -> String {
+        switch self {
+        case .compact: return language[.boardDense]
+        case .normal: return language[.boardNormal]
+        case .spacious: return language[.boardRoomy]
         }
     }
 }

@@ -8,6 +8,7 @@ public struct BoardDefaults: Sendable {
     public let home: [HomeShelf]
     public let discover: DiscoverLayout
     fileprivate let legacyRefresh: Bool
+    let loungeEligible: Bool
     public var encoded: String { "1|" + home.map(\.rawValue).joined(separator: ",") + "|" + discover.order }
 
     public init?(encoded: String?) {
@@ -15,6 +16,7 @@ public struct BoardDefaults: Sendable {
         let fields = encoded.components(separatedBy: "|")
         guard fields.count == 3, fields[0] == "1" else { return nil }
         legacyRefresh = false
+        loungeEligible = false
         home = fields[1].components(separatedBy: ",").compactMap(HomeShelf.init(rawValue:))
         discover = DiscoverLayout(order: fields[2])
         guard !home.isEmpty, Set(home).count == home.count, self.encoded == encoded else { return nil }
@@ -49,6 +51,7 @@ public struct BoardDefaults: Sendable {
         guard modern || registry["top_picks"] != nil || registry["discover_queue"] != nil else { return nil }
 
         legacyRefresh = !modern
+        loungeEligible = registry["top_picks"] == true && registry["listeners_like_you"] != false
         var shelves = [HomeShelf]()
         if library["recently_added"] != false { shelves.append(.added) }
         if library["recently_played"] != false { shelves.append(.listens) }
@@ -95,15 +98,57 @@ public extension DroppedNeedle.LibrarySession {
     }
 
     func boardDefaults() async throws -> BoardDefaults? {
-        guard !offlineOnly else { return nil }
-        var query = request("me/section-prefs")
-        query.timeoutInterval = 2.5
+        try await sectionData().flatMap { BoardDefaults(data: $0) }
+    }
+
+    private func sectionData(homeLayout: Bool = false, timeout: TimeInterval = 2.5) async throws -> Data? {
+        try Task.checkCancellation()
+        guard !offlineOnly, timeout > 0 else { return nil }
+        var query = request(homeLayout ? "me/layouts/home" : "me/section-prefs")
+        query.timeoutInterval = timeout
         do {
             let reply = try await client.fetch(query, 524288)
             guard reply.status == 200 else { return nil }
-            return BoardDefaults(data: reply.data)
+            try Task.checkCancellation()
+            return reply.data
         } catch DNError.signedOut { throw DNError.signedOut }
           catch is CancellationError { throw CancellationError() }
           catch { try Task.checkCancellation(); return nil }
+    }
+}
+
+// Inspect only the current account's visibility flags when Home omits history.
+// DN 3.5 uses the effective layout, including a shared house layout if selected.
+private struct HistoryRegistry: Decodable {
+    struct Entry: Decodable { let key: String; let enabled: Bool }
+    struct Pages: Decodable { let home: [Entry]?; let discover: [Entry]? }
+    let pages: Pages
+}
+
+private struct HistoryLayout: Decodable {
+    struct Item: Decodable { let kind: String; let widget: String? }
+    struct Document: Decodable { let version: Int; let items: [Item]; let hidden: [String] }
+    let page: String
+    let document: Document
+}
+
+extension DroppedNeedle.LibrarySession {
+    func missingHistoryNote() async throws -> InterfaceLabel {
+        let key = "recently_played"
+        let deadline = ProcessInfo.processInfo.systemUptime + 2.5
+        guard let data = try await sectionData(),
+              let pages = try? JSONDecoder().decode(HistoryRegistry.self, from: data).pages else { return .historyNoRecent }
+        if let rows = pages.home {
+            let matches = rows.filter { $0.key == key }
+            return matches.count == 1 && !matches[0].enabled ? .historyDisabled : .historyNoRecent
+        }
+        guard pages.discover != nil,
+              let data = try await sectionData(homeLayout: true, timeout: deadline - ProcessInfo.processInfo.systemUptime),
+              let layout = try? JSONDecoder().decode(HistoryLayout.self, from: data),
+              layout.page == "home", layout.document.version == 1,
+              layout.document.hidden.contains(key),
+              !layout.document.items.contains(where: { $0.kind == "builtin" && ($0.widget == nil || $0.widget == key) })
+        else { return .historyNoRecent }
+        return .historyHidden
     }
 }

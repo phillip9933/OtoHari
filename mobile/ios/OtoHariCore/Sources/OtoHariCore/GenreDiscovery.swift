@@ -9,6 +9,19 @@ public func genreGuide(_ input: String) -> DiscoverGuide? {
     return DiscoverGuide(title: name, items: [], block: .genres, genre: Pin(.genre, name, name))
 }
 
+// An unlisted style can have recommendations on DN. Keep it outside library results and selection.
+public extension BrowseSource {
+    func genreSearchGuide(_ picks: [Pick], libraryOnly: Bool, offline: Bool) -> DiscoverGuide? {
+        guard destination == .genres, detail == nil, section == nil, !libraryOnly, !offline,
+              !SongLink.present(query), let target = genreGuide(query) else { return nil }
+        let exact = picks.contains {
+            $0.pin.kind == .genre &&
+            $0.pin.key.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(target.title) == .orderedSame
+        }
+        return exact ? nil : target
+    }
+}
+
 public extension DroppedNeedle.LibrarySession {
     func genrePage(_ genre: Pin, offset: Int = 0) async throws -> ExplorePage {
         guard genre.kind == .genre, genreGuide(genre.key)?.title == genre.key, (0...(Int.max - 24)).contains(offset)

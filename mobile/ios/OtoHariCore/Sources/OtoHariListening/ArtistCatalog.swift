@@ -3,7 +3,45 @@ import SwiftUI
 import OtoHariCore
 import OtoHariPlayback
 
+#if os(iOS)
+/// Reserve room for transport in artist charts. Selection supplies its own action bar.
+struct ArtistBrowseDock<Controls: View>: ViewModifier {
+    @Environment(\.choosingMusic) private var choosing
+    let controls: Controls
+    let inset: CGFloat
+
+    func body(content: Content) -> some View {
+        VStack(spacing: 8) {
+            content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .modifier(PhoneDock(controls: Group { if !choosing { controls } }, inset: choosing ? 0 : inset))
+        }
+    }
+}
+
+/// Only the active artist chart contributes selectable rows on these routes.
+struct ArtistSelectionScope: ViewModifier {
+    let session: DroppedNeedle.LibrarySession
+    let player: LibraryPlayer
+    let layout: HomeLayout
+    let source: String
+    let expired: () -> Void
+    let add: ([Track]) -> Void
+    @ObservedObject var selection: PhoneSelection
+
+    func body(content: Content) -> some View {
+        content.environment(\.choosingMusic, selection.isSelecting)
+            .modifier(PhoneSelectionScope(session: session, player: player, layout: layout,
+                                          route: [source], expired: expired, add: add, model: selection))
+    }
+}
+#endif
+
 struct ArtistCatalog: View {
+    @Environment(\.appLanguage) private var language
+    #if os(iOS)
+    @Environment(\.musicSelection) private var selection
+    @Environment(\.choosingMusic) private var choosing
+    #endif
     @Environment(\.listeningColors) private var uiColors
     let session: DroppedNeedle.LibrarySession
     let player: LibraryPlayer
@@ -20,7 +58,9 @@ struct ArtistCatalog: View {
     @State private var follow: FollowState?
     @State private var confirm = false
     @State private var changing = false
-    @State private var warning = ""
+    @State private var warning: InterfaceLabel?
+    @State private var followRetry = 0
+    @State private var checkingFollow = false
     @State private var revision = 0
     @State private var release = Discography.all
     @State private var view = ArtistView.releases
@@ -33,26 +73,31 @@ struct ArtistCatalog: View {
             #if os(iOS)
             if !television {
                 HStack(spacing: 4) {
-                    PhoneAlbumButton(label: "Back", icon: "arrow_left", raised: false, action: close)
+                    PhoneAlbumButton(label: language[.back], icon: "arrow_left", raised: false) {
+                        if choosing { selection?.close() } else { close() }
+                    }.environment(\.choosingMusic, false)
                     Text(artist.name).font(.title2.bold()).foregroundStyle(uiColors.accent).lineLimit(2)
                     Spacer()
-                    PhoneAlbumButton(label: "Refresh", icon: "refresh_cw", raised: false) { revision += 1 }
-                        .disabled(changing)
+                    CatalogPinAction(pin: artist.homePin)
+                    PhoneAlbumButton(label: language[.refresh], icon: "refresh_cw", raised: false) { revision += 1 }
+                        .disabled(changing || choosing)
                 }
             } else {
                 HStack {
-                    Button("Back", action: close)
+                    Button(language[.back], action: close)
                     Text(artist.name).font(.headline).foregroundStyle(.tint).lineLimit(1)
                     Spacer()
-                    Button("Refresh") { revision += 1 }.disabled(changing)
+                    Button(language[.refresh]) { revision += 1 }.disabled(changing)
+                    CatalogPinAction(pin: artist.homePin)
                 }
             }
             #else
             HStack {
-                Button("Back", action: close)
+                Button(language[.back], action: close)
                 Text(artist.name).font(.headline).foregroundStyle(.tint).lineLimit(1)
                 Spacer()
-                Button("Refresh") { revision += 1 }.disabled(changing)
+                Button(language[.refresh]) { revision += 1 }.disabled(changing)
+                CatalogPinAction(pin: artist.homePin)
             }
             #endif
             ScrollView {
@@ -71,12 +116,14 @@ struct ArtistCatalog: View {
             }
         }
         #if os(iOS)
+        .onDisappear { selection?.close() }
+        .onChange(of: section) { _ in selection?.close() }
         .sheet(isPresented: $about) {
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
                     Text(artist.name).font(.title2.bold()).foregroundStyle(uiColors.accent)
                     Spacer()
-                    Button("Close") { about = false }.frame(minHeight: 44)
+                    Button(language[.close]) { about = false }.frame(minHeight: 44)
                 }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
@@ -109,28 +156,34 @@ struct ArtistCatalog: View {
             } catch DNError.signedOut { if !Task.isCancelled { expired() } }
             catch { /* The discography is usable without a listening service. */ }
         }
-        .task(id: revision) {
-            follow = nil
-            warning = ""
+        .task(id: [revision, followRetry]) {
+            checkingFollow = true
+            defer { if !Task.isCancelled { checkingFollow = false } }
             do {
-                let value = try await session.followStatus(artist)
+                let value = try await session.availableFollowStatus(artist)
                 try Task.checkCancellation()
                 follow = value
-            } catch DNError.signedOut { expired() }
-            catch { /* Older servers can still browse. */ }
+                warning = nil
+            } catch DNError.signedOut { if !Task.isCancelled { expired() } }
+            catch { if !Task.isCancelled { follow = nil; warning = .artistCheckFailed } }
         }
-        .alert((follow?.followed == true ? "Unfollow " : "Follow ") + artist.name + "?", isPresented: $confirm) {
-            Button("Cancel", role: .cancel) {}
-            Button(follow?.followed == true ? "Unfollow" : "Follow") { changing = true }
+        .alert(language[follow?.followed == true ? .artistUnfollowAsk : .artistFollowAsk]
+            .replacingOccurrences(of: "{artist}", with: artist.name), isPresented: $confirm) {
+            Button(language[.cancel], role: .cancel) {}
+            Button(follow?.followed == true ? language[.artistUnfollow] : language[.artistFollow]) { changing = true }
         } message: {
-            Text("This changes your DN account." + (follow?.autoDownload == true ? " Automatic downloads are enabled for this artist." : ""))
+            if let follow, follow.followed && follow.autoDownload {
+                Text(language[follow.pendingDownload ? .artistDropRequest : .artistDropDownloads])
+            } else {
+                Text(language[.artistAccount])
+            }
         }
         .task(id: changing) {
             guard changing, let previous = follow else { return }
             defer { changing = false }
             do { follow = try await session.toggleFollow(artist, previous: previous) }
             catch DNError.signedOut { expired() }
-            catch { follow = nil; warning = "Couldn’t confirm the change. Refresh to check." }
+            catch { if !Task.isCancelled { follow = nil; warning = .artistSaveFailed } }
         }
     }
 
@@ -139,7 +192,7 @@ struct ArtistCatalog: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 28) {
                 ForEach(Discography.allCases, id: \.rawValue) { option in
-                    Button(option.rawValue) {
+                    Button(language[option.label]) {
                         view = ArtistView.allCases.first { $0.chart == option } ?? .releases
                         if view == .releases { release = option }
                     }
@@ -157,10 +210,10 @@ struct ArtistCatalog: View {
 
     #if os(iOS)
     @ViewBuilder private var selectors: some View {
-        PhoneSettingsChoice(label: "Artist view", options: ArtistView.allCases, selection: $view, name: { $0.rawValue })
+        PhoneSettingsChoice(label: language[.artistView], options: ArtistView.allCases, selection: $view, name: { language[$0.chart?.label ?? .artistReleases] })
         if view == .releases {
-            PhoneSettingsChoice(label: "Release type", options: [.all, .albums, .eps, .singles],
-                                selection: $release, name: { $0.rawValue })
+            PhoneSettingsChoice(label: language[.artistReleaseType], options: [.all, .albums, .eps, .singles],
+                                selection: $release, name: { language[$0.label] })
         }
     }
     #endif
@@ -181,14 +234,14 @@ struct ArtistCatalog: View {
                             if !bio.isEmpty || !tags.isEmpty { Text(bio.isEmpty ? tags : bio).lineLimit(3) }
                         }.multilineTextAlignment(.leading).foregroundStyle(uiColors.muted)
                             .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                    }.buttonStyle(.plain).accessibilityHint("Read artist information")
+                    }.buttonStyle(.plain).accessibilityHint(language[.artistReadAbout])
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) { phoneActions }.fixedSize(horizontal: true, vertical: false)
                 VStack(alignment: .leading, spacing: 8) { phoneActions }
             }
-            if !warning.isEmpty { Text(warning).foregroundStyle(uiColors.muted) }
+            if let warning { Text(language[warning]).foregroundStyle(uiColors.muted) }
             Divider().background(uiColors.line)
         } else {
             tvHeader
@@ -211,7 +264,7 @@ struct ArtistCatalog: View {
                         #if os(tvOS)
                         .focusable(about)
                         #endif
-                        Button(about ? "Less" : "About") { about.toggle() }
+                        Button(about ? language[.lessPick] : language[.appAbout]) { about.toggle() }
                     }
                     if !profile.tags.isEmpty { Text(profile.tags.prefix(5).joined(separator: " · ")).foregroundStyle(.secondary) }
                 }
@@ -222,7 +275,7 @@ struct ArtistCatalog: View {
             VStack(alignment: .leading, spacing: 12) { actions }
         }
         LovedArtistButton(session: session, artist: artist, expired: expired).id(artist.id)
-        if !warning.isEmpty { Text(warning).foregroundStyle(.secondary) }
+        if let warning { Text(language[warning]).foregroundStyle(.secondary) }
     }
 
     #if os(iOS)
@@ -231,14 +284,14 @@ struct ArtistCatalog: View {
             Button { open(local) } label: {
                 HStack(spacing: 6) {
                     AppGlyph(name: "library_big").frame(width: 17, height: 17)
-                    Text("In library")
+                    Text(language[.exploreOwnedBadge])
                 }.font(.subheadline.bold()).foregroundStyle(uiColors.onAction).padding(.horizontal, 14)
                     .frame(minHeight: 44).phoneSurface(uiColors.action, in: Capsule(), role: .action)
             }.buttonStyle(.plain)
             Button { open(artist.radio) } label: {
                 HStack(spacing: 6) {
                     AppGlyph(name: "radio").frame(width: 17, height: 17)
-                    Text("Artist radio")
+                    Text(language[.artistRadio])
                 }.font(.subheadline.weight(.medium)).foregroundStyle(uiColors.text).padding(.horizontal, 12)
                     .frame(minHeight: 44).phoneSurface(uiColors.raised, in: Capsule(), role: .control)
             }.buttonStyle(.plain)
@@ -246,30 +299,46 @@ struct ArtistCatalog: View {
             Button { open(artist.radio) } label: {
                 HStack(spacing: 6) {
                     AppGlyph(name: "radio").frame(width: 17, height: 17)
-                    Text("Artist radio")
+                    Text(language[.artistRadio])
                 }.font(.subheadline.bold()).foregroundStyle(uiColors.onAction).padding(.horizontal, 14)
                     .frame(minHeight: 44).phoneSurface(uiColors.action, in: Capsule(), role: .action)
             }.buttonStyle(.plain)
         }
-        if let follow {
-            Button(follow.followed ? "Following on DN" : "Follow on DN") { confirm = true }
-                .listeningSecondary().disabled(changing)
-        }
+        followAction.listeningSecondary()
         LovedArtistButton(session: session, artist: artist, expired: expired, compact: true).id(artist.id)
     }
     #endif
 
-    @ViewBuilder private var actions: some View {
-        if showLibrary, let local = artist.local { Button("In library") { open(local) } }
-        Button("Artist radio") { open(artist.radio) }
-        if let follow {
-            Button(follow.followed ? "Unfollow on DN" : "Follow on DN") { confirm = true }.disabled(changing)
+    private var followLabel: InterfaceLabel {
+        if checkingFollow { return .appChecking }
+        if changing { return .artistSaving }
+        if warning != nil { return .artistRecheck }
+        guard follow?.followed == true else { return .artistFollowOn }
+        #if os(tvOS)
+        return .artistUnfollowOn
+        #else
+        return .artistFollowing
+        #endif
+    }
+
+    @ViewBuilder private var followAction: some View {
+        if follow != nil || warning != nil {
+            Button(language[followLabel]) {
+                guard !checkingFollow && !changing else { return }
+                if warning != nil { followRetry += 1 } else { confirm = true }
+            }
         }
+    }
+
+    @ViewBuilder private var actions: some View {
+        if showLibrary, let local = artist.local { Button(language[.exploreOwnedBadge]) { open(local) } }
+        Button(language[.artistRadio]) { open(artist.radio) }
+        followAction
     }
 }
 
-private enum ArtistView: String, CaseIterable {
-    case releases = "Releases", albums = "Top albums", songs = "Top songs"
+private enum ArtistView: Hashable, CaseIterable {
+    case releases, albums, songs
     var chart: Discography? {
         switch self {
         case .releases: return nil
@@ -280,6 +349,7 @@ private enum ArtistView: String, CaseIterable {
 }
 
 private struct ArtistHighlights: View {
+    @Environment(\.appLanguage) private var language
     @Environment(\.dynamicTypeSize) private var textSize
     let session: DroppedNeedle.LibrarySession
     let player: LibraryPlayer
@@ -293,9 +363,9 @@ private struct ArtistHighlights: View {
     var body: some View {
         VStack(alignment: .leading, spacing: television ? 24 : 8) {
             HStack {
-                Text("Top albums").font(.headline)
+                Text(language[.artistTopAlbums]).font(.headline)
                 Spacer()
-                Button("See all", action: seeAll).frame(minHeight: 44)
+                Button(language[.savedSeeAll], action: seeAll).frame(minHeight: 44)
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: television ? 32 : 8, alignment: .top),
                                      count: !television && textSize.isAccessibilitySize ? 2 : 3), spacing: 12) {
@@ -304,7 +374,7 @@ private struct ArtistHighlights: View {
                                opening: pending == index) { pending = index }
                 }
             }
-            if missing { Text("Couldn’t open this copy. Refresh to check your library.").foregroundStyle(.secondary) }
+            if missing { Text(language[.artistOpenFailed]).foregroundStyle(.secondary) }
         }
         .task(id: pending) {
             guard let index = pending, albums.indices.contains(index) else { return }
@@ -321,6 +391,7 @@ private struct ArtistHighlights: View {
 }
 
 private struct ChartAlbum: View {
+    @Environment(\.appLanguage) private var language
     @Environment(\.listeningColors) private var colors
     let session: DroppedNeedle.LibrarySession
     let player: LibraryPlayer
@@ -351,7 +422,7 @@ private struct ChartAlbum: View {
     private var titles: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(entry.sample.title).font(.subheadline.weight(.semibold)).lineLimit(2)
-            if opening { Text("Opening…").font(.caption) }
+            if opening { Text(language[.artistOpening]).font(.caption) }
             else if television && !entry.sample.context.isEmpty {
                 Text(entry.sample.context).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
@@ -374,7 +445,7 @@ private struct ChartAlbum: View {
             }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             #endif
         }
-        .accessibilityValue(Text(entry.owned ? "In library" : "Album details"))
+        .accessibilityValue(Text(entry.owned ? (entry.place?.label ?? language[.exploreOwnedBadge]) : language[.artistAlbumDetails]))
         #if os(tvOS)
         .buttonStyle(.card)
         #else
@@ -388,6 +459,15 @@ private struct ChartAlbum: View {
 }
 
 private struct ArtistResults: View {
+    @Environment(\.isEnabled) private var enabled
+    @FocusState private var focusedPlay: Int?
+    @State private var returnPlay: Int?
+    @Environment(\.appLanguage) private var language
+    #if os(iOS)
+    @Environment(\.choosingMusic) private var choosing
+    #else
+    private let choosing = false
+    #endif
     @Environment(\.listeningColors) private var colors
     let session: DroppedNeedle.LibrarySession
     let player: LibraryPlayer
@@ -400,7 +480,7 @@ private struct ArtistResults: View {
     @State private var entries = [ArtistEntry]()
     @State private var next: Int?
     @State private var offset = 0
-    @State private var notice = ""
+    @State private var notice: InterfaceLabel?
     @State private var loading = true
     @State private var failed = false
     @State private var revision = 0
@@ -411,16 +491,37 @@ private struct ArtistResults: View {
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: television ? 30 : 14) {
-            if !notice.isEmpty { Text(notice).foregroundStyle(.secondary) }
-            if songs.count > 1 { Button("Play library songs (\(songs.count))") { play(songs, 0) } }
+            if let notice { Text(language[notice]).foregroundStyle(.secondary) }
+            if songs.count > 1 {
+                Button(language[.artistPlayLocal].replacingOccurrences(of: "{n}", with: String(songs.count))) {
+                    if television { returnPlay = -1 }
+                    play(songs, 0)
+                }.disabled(choosing).focused($focusedPlay, equals: -1)
+            }
             ForEach(entries.indices, id: \.self) { index in
+                #if os(iOS)
+                if entries[index].song != nil {
+                    // Preview-only rows contribute to the chart rank but never the playable index.
+                    row(entries[index], index: index)
+                        .selectSong(songs, at: entries.prefix(index).compactMap(\.song).count)
+                } else {
+                    row(entries[index], index: index).disabled(choosing)
+                }
+                #else
                 row(entries[index], index: index)
-                if missing == index { Text("Couldn’t open this copy. Refresh to check your library.").foregroundStyle(.secondary) }
+                #endif
+                if missing == index { Text(language[.artistOpenFailed]).foregroundStyle(.secondary) }
             }
             if loading { ProgressView() }
-            else if failed { Button("Couldn’t load this page. Try again") { revision += 1 } }
-            else if let next { Button("Load more") { offset = next; revision += 1 } }
-            else if entries.isEmpty && notice.isEmpty { Text("No results for this selection.").foregroundStyle(.secondary) }
+            else if failed { Button(language[.artistPageFailed] + " " + language[.tryAgain]) { revision += 1 } }
+            else if let next { Button(language[.loadMore]) { offset = next; revision += 1 } }
+            else if entries.isEmpty && notice == nil { Text(language[.artistNoResults]).foregroundStyle(.secondary) }
+        }
+        .onChange(of: enabled) { active in
+            if active, let index = returnPlay {
+                focusedPlay = index
+                returnPlay = nil
+            }
         }
         .task(id: revision) {
             guard loadedOffset != offset else { return }
@@ -437,7 +538,7 @@ private struct ArtistResults: View {
                 }
                 loadedOffset = offset
                 next = page.next
-                notice = page.notice
+                notice = page.message
             } catch DNError.signedOut { expired() }
             catch { if !Task.isCancelled { failed = true } }
         }
@@ -464,7 +565,7 @@ private struct ArtistResults: View {
     @ViewBuilder private func row(_ entry: ArtistEntry, index: Int) -> some View {
         let item = entry.sample
         let detail = [item.artist == artist.name ? "" : item.artist, item.context,
-                      entry.owned ? "In library" : item.requested ? "Requested" : ""]
+                      entry.owned ? (entry.place?.label ?? language[.exploreOwnedBadge]) : item.requested ? language[.pickRequested] : ""]
             .filter { !$0.isEmpty }.joined(separator: " · ")
         #if os(iOS)
         if !television {
@@ -480,6 +581,10 @@ private struct ArtistResults: View {
                     }
                 } label: {
                     HStack(spacing: 12) {
+                        if section == .topSongs {
+                            Text(String(index + 1)).monospacedDigit().foregroundStyle(colors.muted)
+                                .frame(minWidth: 20, alignment: .trailing)
+                        }
                         if let group = entry.group {
                             AlbumThumbnail(session: session, id: entry.albumID ?? "", side: 56, tile: "group:" + group)
                                 .frame(width: 56, height: 56)
@@ -495,7 +600,7 @@ private struct ArtistResults: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(item.title).font(.body.weight(.medium)).foregroundStyle(colors.text).lineLimit(2)
                             if pending == index {
-                                Text("Opening…").font(.caption).foregroundStyle(colors.accent)
+                                Text(language[.artistOpening]).font(.caption).foregroundStyle(colors.accent)
                             } else if !detail.isEmpty {
                                 Text(detail).font(.caption).foregroundStyle(colors.muted).lineLimit(1)
                             }
@@ -504,6 +609,7 @@ private struct ArtistResults: View {
                 }.buttonStyle(.plain).disabled(!canOpen)
                 if entry.song != nil {
                     AppGlyph(name: "play").frame(width: 18, height: 18).foregroundStyle(colors.accent)
+                        .frame(width: 32).opacity(choosing ? 0 : 1).accessibilityHidden(true)
                 } else if entry.owned {
                     AppGlyph(name: "chevron_right").frame(width: 18, height: 18).foregroundStyle(colors.muted)
                 } else {
@@ -513,7 +619,7 @@ private struct ArtistResults: View {
                         AppGlyph(name: "chevron_right").frame(width: 18, height: 18).foregroundStyle(colors.muted)
                     }
                 }
-            }.padding(.vertical, 4)
+            }.padding(.vertical, 4).padding(.horizontal, 8)
         } else {
             tvRow(entry, index: index, detail: detail)
         }
@@ -524,14 +630,20 @@ private struct ArtistResults: View {
 
     private func tvRow(_ entry: ArtistEntry, index: Int, detail: String) -> some View {
         HStack(spacing: television ? 30 : 12) {
+            if section == .topSongs { Text(String(index + 1)).monospacedDigit().foregroundStyle(.secondary) }
             if let group = entry.group { AlbumThumbnail(session: session, id: "", tile: "group:" + group) }
             VStack(alignment: .leading) {
                 Text(entry.sample.title).font(.headline).lineLimit(2)
                 if !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(.secondary) }
             }
             Spacer()
-            if entry.song != nil { Button("Play") { play(songs, entries.prefix(index).compactMap(\.song).count) } }
-            else if entry.owned { Button(pending == index ? "Opening…" : "Open") { pending = index }.disabled(pending != nil) }
+            if entry.song != nil {
+                Button(language[.play]) {
+                    returnPlay = index
+                    play(songs, entries.prefix(index).compactMap(\.song).count)
+                }.focused($focusedPlay, equals: index)
+            }
+            else if entry.owned { Button(pending == index ? language[.artistOpening] : language[.artistOpen]) { pending = index }.disabled(pending != nil) }
             else {
                 VStack(spacing: television ? 24 : 8) {
                     CatalogSampleButton(session: session, player: player, item: entry.sample)

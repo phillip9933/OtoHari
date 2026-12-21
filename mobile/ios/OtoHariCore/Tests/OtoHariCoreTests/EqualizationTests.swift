@@ -3,6 +3,57 @@ import XCTest
 @testable import OtoHariCore
 
 final class EqualizationTests: XCTestCase {
+    func testTranslatedDeliveryKeepsCodecAndBitrateIntact() {
+        let language = AppLanguage.ja
+        XCTAssertEqual(language.signalValue("Playback cache"), "再生キャッシュ")
+        XCTAssertEqual(language.signalValue("Live conversion"), "リアルタイム変換")
+        XCTAssertEqual(language.signalValue("Album"), "アルバム")
+        XCTAssertEqual(language.signalValue("MP3 · 320 kbps"), "MP3 · 320 kbps")
+    }
+
+    private func library(_ tags: String) throws -> Track {
+        let data = Data(#"{"id":"1","title":"Song","artist_name":"Band","album_id":"album","album_title":"Album",\#(tags)}"#.utf8)
+        return try Reply(status: 200, data: data).decode(Track.self)
+    }
+
+    func testSourceFileSurvivesLegacyImportPinsAndQueueWithoutMixingCodecs() throws {
+        let song = try library(#""format":"flac","sample_rate":96000,"bit_depth":24,"bit_rate":2200,"channels":2,"file_size_bytes":3456789012"#)
+        let pin = try JSONDecoder().decode(Pin.self, from: JSONEncoder().encode(song.pin))
+        let queue = QueueSnapshot(tracks: [try XCTUnwrap(pin.track)], index: 0, offsetMs: 0, repeatMode: 0, next: nil)
+        let opened = try XCTUnwrap(QueueSnapshot.decode(try XCTUnwrap(queue.encoded()))?.tracks.first)
+        var sparse = Track(id: "1", title: "Song", artistName: "", albumId: "album", albumTitle: "")
+        let report = TrackReport(sparse, stored: opened)
+        XCTAssertEqual(report.audio, "FLAC · 24-bit · 96000 Hz · Stereo · 2200 kbps")
+        XCTAssertEqual(report.bytes, 3456789012)
+        sparse.format = "mp3"
+        XCTAssertEqual(TrackReport(sparse, stored: opened).audio, "MP3")
+        let bad = try library(#""format":"wav","sample_rate":true,"bit_depth":-1,"bit_rate":100001,"channels":2.25,"file_size_bytes":false"#)
+        XCTAssertEqual(TrackReport(bad).audio, "WAV")
+        XCTAssertNil(bad.sourceAudio)
+        let earlier = try Track.earlierDownload(["id":"1", "title":"Song", "format":"FLAC",
+            "sourceSampleRate":96000, "sourceBitDepth":24, "sourceBitrate":2200, "bytes":100, "channels":1])
+        XCTAssertEqual(TrackReport(earlier).audio, "FLAC · 24-bit · 96000 Hz · 2200 kbps")
+        XCTAssertNil(TrackReport(earlier).bytes)
+    }
+
+    func testAlbumQualityRequiresAllFilesAndCompletePaging() throws {
+        let depth = try library(#""format":"flac","bit_depth":24"#)
+        let rate = try library(#""format":"alac","sample_rate":88200"#)
+        let standard = try library(#""format":"wav","bit_depth":16,"sample_rate":48000"#)
+        let mp3 = try library(#""format":"mp3""#)
+        let unknown = try library(#""format":null"#)
+        let tracks = [depth, rate]
+        XCTAssertEqual(albumQuality(tracks, language: .en, paged: false, total: 2), "Hi-Res Lossless")
+        XCTAssertEqual(albumQuality(tracks, language: .ja, paged: false, total: nil), "ハイレゾロスレス")
+        XCTAssertEqual(albumQuality(tracks + [standard], language: .en, paged: false, total: 3), "Lossless")
+        XCTAssertEqual(albumQuality([mp3], language: .en, paged: false, total: nil), "MP3")
+        XCTAssertNil(albumQuality(tracks + [mp3], language: .en, paged: false, total: nil))
+        XCTAssertNil(albumQuality(tracks + [unknown], language: .en, paged: false, total: nil))
+        XCTAssertNil(albumQuality(tracks, language: .en, paged: true, total: 2))
+        XCTAssertNil(albumQuality(tracks, language: .en, paged: false, total: 3))
+        XCTAssertNil(albumQuality([], language: .en, paged: false, total: nil))
+    }
+
     private let headphones = OutputDevice(key: "a", name: "Headphones", format: "", external: false)
     private let receiver = OutputDevice(key: "b", name: "Headphones", format: "", external: false)
     private let rock = SoundSettings(gain: .track, enabled: true, levels: SoundSettings.presets[1].levels)

@@ -4,8 +4,13 @@ import OtoHariPlayback
 import OtoHariCore
 
 struct VisualChoices: View {
+    @Environment(\.appLanguage) private var language
     var open: (() -> Void)? = nil
     var phoneTools = false
+    var fullVisual: ((Visualizer) -> Void)? = nil
+    @State private var pendingSignal: Visualizer?
+    @AppStorage(Visualizer.signalPreference) private var lastSignal = Visualizer.spectrum
+    @AppStorage(Visualizer.artworkPreference) private var previousArtwork = Visualizer.none
     @AppStorage(Visualizer.preference) private var mode = Visualizer.none
     @State private var selecting = false
     @AppStorage(Visualizer.spinCDKey) private var spinCD = true
@@ -14,26 +19,60 @@ struct VisualChoices: View {
     @AppStorage(RecordSpeed.preference) private var speedKey = RecordSpeed.normal.key
     @FocusState private var focusedSpeed: String?
 
+    private var styles: [Visualizer] {
+        let audio = Visualizer.allCases.filter(\.audioReactive)
+        if fullVisual != nil { return audio }
+        return [.none] + audio + Visualizer.allCases.filter { !$0.audioReactive && $0 != .none }
+    }
+
+    private func choose(_ style: Visualizer) {
+        if fullVisual != nil {
+            pendingSignal = style
+            lastSignal = style
+        } else {
+            if style.audioReactive {
+                if !mode.audioReactive { previousArtwork = mode }
+                lastSignal = style
+            } else if mode.audioReactive { lastSignal = mode }
+            mode = style
+            chosen = true
+        }
+        selecting = false
+    }
+
     var body: some View {
-        Button { selecting = true } label: {
-            if open != nil { Label("Playback visualizer", systemImage: "waveform") }
-            else if phoneTools {
-                Label { Text("Playback visualizer") } icon: {
-                    AppGlyph(name: "audio_lines").frame(width: 22, height: 22)
+        Group {
+            if open != nil {
+                Button { selecting = true } label: {
+                    Label(language[.playbackVisual], systemImage: "waveform")
                 }
-                .labelStyle(.iconOnly).frame(width: 48, height: 48).contentShape(Rectangle())
+                #if os(iOS)
+                .listeningSecondary()
+                #endif
             } else {
-                Label("Playback visualizer", systemImage: "waveform")
-                    .labelStyle(.iconOnly).frame(minWidth: 36, minHeight: 44)
+                Button { selecting = true } label: {
+                    if phoneTools {
+                        Label { Text(language[.playbackVisual]) } icon: {
+                            AppGlyph(name: "audio_lines").frame(width: 22, height: 22)
+                        }
+                        .labelStyle(.iconOnly).frame(width: 48, height: 48).contentShape(Rectangle())
+                    } else {
+                        Label(language[.playbackVisual], systemImage: "waveform")
+                            .labelStyle(.iconOnly).frame(minWidth: 36, minHeight: 44)
+                    }
+                }
             }
         }
-        .accessibilityValue(Text(mode.title))
+        .accessibilityValue(Text(mode.label(language)))
         .sheet(isPresented: $selecting, onDismiss: {
             speeds = false
-            if chosen { chosen = false; open?() }
+            if let style = pendingSignal {
+                pendingSignal = nil
+                fullVisual?(style)
+            } else if chosen { chosen = false; open?() }
         }) {
             VStack(spacing: television ? 24 : 12) {
-                Text(speeds ? "Record speed" : "Playback visualizer").font(.headline)
+                Text(speeds ? language[.visualSpeed] : language[.playbackVisual]).font(.headline)
                 if speeds {
                     ScrollViewReader { proxy in
                         ScrollView {
@@ -53,31 +92,34 @@ struct VisualChoices: View {
                             if television && !Task.isCancelled { focusedSpeed = key }
                         }
                     }
-                    Button("Back") { speeds = false }
+                    Button(language[.back]) { speeds = false }
                 } else {
                     ScrollView {
                         VStack(spacing: television ? 22 : 8) {
-                            if mode != .none {
-                                Text("Overrides the artwork in your player layout.").font(.caption)
+                            if fullVisual != nil {
+                                Text(language[.visualFull]).font(.caption)
+                            } else if mode != .none {
+                                Text(language[.visualReplace]).font(.caption)
                             }
-                            if mode.disc {
-                                Toggle("Spin CD", isOn: $spinCD).frame(maxWidth: television ? 540 : 280)
+                            if fullVisual == nil && mode.disc {
+                                Toggle(language[.visualSpin], isOn: $spinCD).frame(maxWidth: television ? 540 : 280)
                             }
-                            if mode.turntable {
-                                Button("Record speed · " + RecordSpeed.restore(speedKey).title) { speeds = true }
+                            if fullVisual == nil && mode.turntable {
+                                Button(language[.visualSpeed] + " · " + RecordSpeed.restore(speedKey).title) { speeds = true }
                             }
-                            ForEach(Visualizer.allCases, id: \.self) { style in
-                                Button((mode == style ? "✓  " : "") + style.title) {
-                                    mode = style
-                                    chosen = true
-                                    selecting = false
+                            ForEach(styles, id: \.self) { style in
+                                if style == .stereo { Text(language[.visualLive]).font(.headline) }
+                                if style == .walnut { Text(language[.visualDecks]).font(.headline) }
+                                Button((fullVisual == nil && mode == style ? "✓  " : "") + style.label(language)) {
+                                    choose(style)
                                 }
                             }
                         }.padding()
                     }
-                    Button("Close") { selecting = false }
+                    Button(language[.close]) { selecting = false }
                 }
             }.padding(television ? 60 : 20)
+            .listeningSheetSurface()
             #if os(iOS)
             .listeningSecondary()
             .controlSize(.large)
@@ -90,11 +132,69 @@ struct VisualChoices: View {
     }
 }
 
+struct FullVisual: View {
+    @ObservedObject var player: LibraryPlayer
+    let session: DroppedNeedle.LibrarySession
+    let style: Visualizer
+    let change: (Visualizer) -> Void
+    let close: () -> Void
+    @Environment(\.appLanguage) private var language
+    @AppStorage(Visualizer.signalPreference) private var lastSignal = Visualizer.spectrum
+    @FocusState private var closeFocused: Bool
+
+    var body: some View {
+        VStack {
+            VStack {
+                ZStack {
+                    Color.black
+                    if player.rendering && !player.failed {
+                        PlayerVisual(player: player, overrideMode: style)
+                    } else if let track = player.current {
+                        GeometryReader { bounds in
+                            AlbumThumbnail(session: session, id: track.artworkKey,
+                                           side: min(bounds.size.width, bounds.size.height), currentPlayer: player)
+                        }
+                    }
+                }.aspectRatio(1, contentMode: .fit)
+                if let track = player.current {
+                    Text(track.title).font(.title3.bold()).lineLimit(1)
+                    Text(track.artistName).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            HStack {
+                Button(language[.close], action: close).focused($closeFocused)
+                Spacer()
+                Button {
+                    let next = style.nextSignal
+                    lastSignal = next
+                    change(next)
+                } label: { Label(style.label(language), systemImage: "chevron.right") }
+                .accessibilityHint(language[.visualNext])
+                Spacer()
+                Button(action: player.toggle) {
+                    Label(player.playing ? language[.pause] : language[.play],
+                          systemImage: player.playing ? "pause.fill" : "play.fill")
+                }.labelStyle(.iconOnly)
+            }
+            #if os(iOS)
+            .listeningSecondary().controlSize(.large)
+            #endif
+        }
+        #if os(tvOS)
+        .onExitCommand(perform: close)
+        .onAppear { closeFocused = true }
+        #endif
+    }
+}
+
 /// Overlay the current artwork only while the player is visible and playing.
 /// Each observer releases its own lease even when a sheet covers Now Playing.
 struct PlayerVisual: View {
+    @Environment(\.appLanguage) private var language
     @ObservedObject var player: LibraryPlayer
-    @AppStorage(Visualizer.preference) private var mode = Visualizer.none
+    var overrideMode: Visualizer? = nil
+    @AppStorage(Visualizer.preference) private var selected = Visualizer.none
+    private var mode: Visualizer { overrideMode ?? selected }
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var strokes = [LightPath]()
@@ -104,7 +204,7 @@ struct PlayerVisual: View {
         if mode.audioReactive && phase == .active && player.rendering && !player.failed {
             ZStack {
                 if unavailable {
-                    Text("Audio levels unavailable").font(.caption)
+                    Text(language[.visualMissing]).font(.caption)
                         .padding(8).background(.black.opacity(0.8), in: Capsule())
                 } else {
                     Color(red: 0.028, green: 0.044, blue: 0.082)
@@ -115,13 +215,13 @@ struct PlayerVisual: View {
                             Text("R").position(x: bounds.size.width * 0.085, y: bounds.size.height * 0.605)
                         }.font(.caption.monospaced())
                     }
-                    Text(mode.title).font(.caption).foregroundStyle(.white.opacity(0.85))
+                    Text(mode.label(language)).font(.caption).foregroundStyle(.white.opacity(0.85))
                         .frame(maxHeight: .infinity, alignment: .bottom).padding(.bottom, 12)
                 }
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(unavailable ? "Audio levels unavailable" : mode.title))
-            .task { await observe() }
+            .accessibilityLabel(Text(unavailable ? language[.visualMissing] : mode.label(language)))
+            .task(id: mode) { await observe() }
         }
     }
 

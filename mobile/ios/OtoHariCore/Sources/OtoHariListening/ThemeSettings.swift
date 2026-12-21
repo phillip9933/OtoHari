@@ -7,6 +7,15 @@ import OtoHariPlayback
 struct ListeningColors: Equatable {
     let canvas, surface, text, muted, accent, raised, onAccent, line, action, onAction: Color
     let dark: Bool
+    let heading, edge: Color
+    let focus, actionEdge, controlEdge: Color?
+    private let statuses: [StatusTone: StatusColors]
+
+    func statusColors(_ tone: StatusTone?) -> (background: Color, foreground: Color)? {
+        guard let tone, let pair = statuses[tone] else { return nil }
+        return (Self.rgb(pair.background), Self.rgb(pair.foreground))
+    }
+
     static func rgb(_ value: Int) -> Color {
         Color(red: Double(value >> 16) / 255, green: Double(value >> 8 & 255) / 255,
               blue: Double(value & 255) / 255)
@@ -24,6 +33,12 @@ struct ListeningColors: Equatable {
         action = rgb(palette.action)
         onAction = rgb(palette.onAction)
         dark = palette.dark
+        heading = rgb(palette.heading)
+        edge = rgb(palette.edge)
+        controlEdge = palette.edge == palette.line ? nil : rgb(palette.edge)
+        focus = palette.focus.map(rgb)
+        actionEdge = palette.actionEdge.map(rgb)
+        statuses = palette.statuses
     }
 }
 
@@ -90,6 +105,36 @@ extension EnvironmentValues {
     }
 }
 
+struct AccountThemeRefresh: View {
+    private struct Request: Equatable {
+        let session: ObjectIdentifier
+        let revision: Int
+    }
+    @ObservedObject var prefs: PlaybackPreferences
+    let session: DroppedNeedle.LibrarySession
+    let refresh: Int
+    let expired: () -> Void
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let active = prefs.followsTheme && !prefs.offlineOnly && !session.offlineOnly && phase == .active
+        let request = active && prefs.currentConnection != .offline
+            ? Request(session: ObjectIdentifier(session.policy), revision: refresh) : nil
+        return Color.clear.frame(width: 0, height: 0).task(id: request) {
+            guard request != nil else { return }
+            // The applied palette can change preferredColorScheme. Including it
+            // in the task identity could trigger a cycle of account requests.
+            do {
+                let theme = try await session.followedTheme(dark: scheme == .dark)
+                try Task.checkCancellation()
+                prefs.applyAccountTheme(theme)
+            } catch DNError.signedOut { if !Task.isCancelled { expired() } }
+            catch { /* Keep the last usable theme through outages. */ }
+        }
+    }
+}
+
 struct ThemeSettings: View {
     @Environment(\.appLanguage) private var language
     let session: DroppedNeedle.LibrarySession
@@ -114,7 +159,7 @@ struct ThemeSettings: View {
                 if !community { Button { previews.toggle() } label: {
                     AppGlyph(name: previews ? "list" : "layout_grid").frame(width: 22, height: 22)
                         .frame(width: 44, height: 44).contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityLabel(previews ? "Show theme menu" : "Show theme previews") }
+                }.buttonStyle(.plain).accessibilityLabel(previews ? language[.themeShowMenu] : language[.themeShowPreviews]) }
             }
             #else
             Button(open ? language[.close] + " · " + language[.theme] : language[.theme] + " · " + prefs.theme.title) { open.toggle() }
@@ -125,29 +170,45 @@ struct ThemeSettings: View {
                 if !community {
                     PhoneAppIconSettings()
                     artworkMenu
-                    phoneAction(importLabel, icon: "download", run: toggleImport)
+                    Toggle(language[.followAccountTheme], isOn: Binding(get: { prefs.followsTheme }, set: {
+                        importing = false
+                        notice = ""
+                        prefs.followTheme($0)
+                    }))
+                    if !prefs.followsTheme { phoneAction(importLabel, icon: "download", run: toggleImport) }
                     if !notice.isEmpty { Text(notice).font(.caption).foregroundStyle(.secondary) }
-                    phoneAction("Edit or share theme", icon: "pencil", run: editTheme)
+                    phoneAction(language[.themeEditShare], icon: "pencil", run: editTheme)
                 }
                 #else
-                Text("For this listener on this device. Import copies supported profile colors once.")
+                Text(language[.themeImportHint])
                     .font(.caption).foregroundStyle(.secondary)
-                Text("Album artwork background").font(.headline)
+                Text(language[.themeArtwork]).font(.headline)
                 ForEach(ArtworkScope.allCases, id: \.self) { option in
                     Button { prefs.setArtworkScope(option) } label: {
                         HStack {
-                            Text(option.label)
+                            Text(option.label(language))
                             Spacer(minLength: 0)
                             if prefs.artworkScope == option { Image(systemName: "checkmark") }
                         }
                     }
                     .accessibilityAddTraits(prefs.artworkScope == option ? .isSelected : [])
                 }
-                Text("Base theme · also used when artwork is unavailable").font(.caption).foregroundStyle(.secondary)
+                Text(language[.themeBase]).font(.caption).foregroundStyle(.secondary)
                 themeLibrary
                 if !community {
-                    Button("Edit or share theme", action: editTheme)
-                    Button(importLabel, action: toggleImport)
+                    Button(language[.themeEditShare], action: editTheme)
+                    Button {
+                        importing = false
+                        notice = ""
+                        prefs.followTheme(!prefs.followsTheme)
+                    } label: {
+                        HStack {
+                            Text(language[.followAccountTheme])
+                            Spacer()
+                            if prefs.followsTheme { Image(systemName: "checkmark") }
+                        }
+                    }.accessibilityAddTraits(prefs.followsTheme ? .isSelected : [])
+                    if !prefs.followsTheme { Button(importLabel, action: toggleImport) }
                     if !notice.isEmpty { Text(notice).font(.caption).foregroundStyle(.secondary) }
                 }
                 #endif
@@ -163,12 +224,12 @@ struct ThemeSettings: View {
                 try Task.checkCancellation()
                 if let copy {
                     prefs.setTheme(copy)
-                    notice = "Applied " + copy.title + " on this device."
-                } else { notice = "No supported readable colors found. Use a profile theme or hex colors." }
+                    notice = language[.themeApplied].replacingOccurrences(of: "{theme}", with: copy.title)
+                } else { notice = language[.themeInvalid] }
             } catch DNError.signedOut {
                 if !Task.isCancelled { expired() }
             } catch {
-                if !Task.isCancelled { notice = "Couldn’t load your theme. Check the server and try again." }
+                if !Task.isCancelled { notice = language[.themeLoadFailed] }
             }
             if !Task.isCancelled { importing = false }
         }
@@ -185,7 +246,7 @@ struct ThemeSettings: View {
         }
     }
 
-    private var importLabel: String { importing ? "Cancel import" : "Import from DN profile" }
+    private var importLabel: String { importing ? language[.themeCancelImport] : language[.themeImport] }
 
     private func toggleImport() {
         notice = ""
@@ -208,12 +269,12 @@ struct ThemeSettings: View {
 
     private var artworkMenu: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Album artwork background").font(.headline).accessibilityAddTraits(.isHeader)
-            PhoneSettingsChoice(label: "Album artwork background", options: ArtworkScope.allCases,
+            Text(language[.themeArtwork]).font(.headline).accessibilityAddTraits(.isHeader)
+            PhoneSettingsChoice(label: language[.themeArtwork], options: ArtworkScope.allCases,
                                 selection: Binding(get: { prefs.artworkScope }, set: prefs.setArtworkScope),
-                                name: { $0.label })
+                                name: { $0.label(language) })
             if prefs.artworkScope != .off {
-                Text("Your theme also applies when artwork is unavailable.").font(.caption).foregroundStyle(colors.muted)
+                Text(language[.themeArtworkFallback]).font(.caption).foregroundStyle(colors.muted)
             }
         }.padding(.vertical, 6)
     }
@@ -226,7 +287,7 @@ struct ThemeSettings: View {
             options.append(theme)
         }
         let byKey = Dictionary(options.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
-        return PhoneSettingsChoice(label: "Base theme", options: options.map(\.key), selection: Binding(
+        return PhoneSettingsChoice(label: language[.themeBase], options: options.map(\.key), selection: Binding(
             get: { prefs.theme.key },
             set: { key in
                 if let theme = byKey[key] {
@@ -299,7 +360,7 @@ struct ThemeScene: View {
         let shape = RoundedRectangle(cornerRadius: CGFloat(style?.corners ?? 12) / 2)
         let pairs = [[colors.accent, colors.raised], [colors.muted, colors.canvas], [colors.surface, colors.accent]]
         return VStack(alignment: .leading, spacing: CGFloat(style?.spacing ?? 12) / 2) {
-            Text("Home").font(.system(.headline, design: face)).foregroundStyle(colors.accent)
+            Text("Home").font(.system(.headline, design: face)).foregroundStyle(colors.heading)
             HStack(spacing: 5) {
                 ForEach(pairs.indices, id: \.self) { i in
                     shape.fill(LinearGradient(colors: pairs[i], startPoint: .topLeading, endPoint: .bottomTrailing))

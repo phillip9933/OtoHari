@@ -22,6 +22,82 @@ private actor BoardRequests {
 }
 
 final class LibraryBoardClientTests: ClientFixture {
+    func testLibraryCategoryHeadingsKeepEnglishAndLocalizeIndependentlyOfKeys() {
+        for block in LibraryBlock.allCases {
+            XCTAssertEqual(block.title, AppLanguage.en[block.heading])
+            XCTAssertNotEqual(block.title, AppLanguage.ja[block.heading])
+        }
+        XCTAssertEqual(AppLanguage.ja[LibraryBlock.albums.heading], "アルバム")
+        XCTAssertEqual(LibraryBlock.added.rawValue, "recently-added")
+    }
+
+    func testUnsyncedListsAgreeForSavedHomeLibraryAndSearch() async throws {
+        let tracks = ["a", "b", "c", "d", "e", "f"].map { id in
+            Track(id: id, title: "Song " + id, artistName: id == "e" ? "Guest" : "Band",
+                  albumId: "one", albumTitle: "Record")
+        }
+        var marks = FeedbackLedger()
+        for id in ["a", "b", "c", "e", "f"] { marks = try marks.editing(id, .favorite, 1) }
+        marks = try marks.editing("d", .favorite, 0)
+        var rules = SmartRules(any: true, groups: [SmartRules(extras: [.titleContains: "song"])], limit: 2)
+        rules.scope = SearchScope(favorites: true, query: "Band")
+        rules.filter.sort = .title
+        rules.filter.descending = true
+        let list = DeviceList(title: "Road mix", rules: rules)
+        var index = DownloadIndex()
+        index.excluded = ["f"]
+        let files = DownloadedLibrary(tracks, index: index, feedback: marks)
+        let layout = HomeLayout(pins: [list.pin], recent: false, shelves: [.smart], smart: [list])
+        let rows = files.home(layout)
+        XCTAssertEqual(rows.map(\.id), ["pins", "smart_playlists"])
+        XCTAssertNil(rows.first?.playbackPin(at: 0))
+        let search = try await DownloadSearch(files, lists: [list])
+        let results = try await search.results("road", scope: .playlists)
+        let pages = rows.compactMap(\.page) + [files.playlists([list]), try XCTUnwrap(results[.playlists])]
+        for page in pages {
+            XCTAssertEqual(page.picks.map(\.pin), [list.pin])
+            XCTAssertEqual(page.picks.first?.tracks.map(\.id), ["c", "b"])
+        }
+        XCTAssertEqual(files.deviceSongs(list, cached: ["d", "f"]).map(\.id), ["c", "b"])
+    }
+
+    func testDeviceListHonorsSyncAndRejectsStaleOrUnknownMembership() throws {
+        let songs = ["a", "b", "c"].map { Track(id: $0, title: $0, artistName: "Band", albumId: "one", albumTitle: "Record") }
+        let list = DeviceList(title: "History", rules: SmartRules(extras: [.minPlays: "3"]))
+        let source = try XCTUnwrap(DownloadCollection(list.pin))
+        var index = DownloadIndex()
+        index.policy.sources = [source]
+        index.excluded = ["b"]
+        func files() -> DownloadedLibrary { DownloadedLibrary(songs, index: index, feedback: FeedbackLedger()) }
+        XCTAssertTrue(files().deviceSongs(list).isEmpty)
+        XCTAssertEqual(files().deviceSongs(list, cached: ["c", "missing", "b", "a"]).map(\.id), ["c", "a"])
+        index.members[source.id] = []
+        XCTAssertTrue(files().deviceSongs(list, cached: ["a"]).isEmpty)
+        index.members[source.id] = ["c", "b"]
+        XCTAssertEqual(files().deviceSongs(list, cached: ["a"]).map(\.id), ["c"])
+        index.deviceRules = [source.id: list.rules]
+        index = try JSONDecoder().decode(DownloadIndex.self, from: index.encodedForStorage())
+        let changed = DeviceList(id: list.id, title: "History", rules: SmartRules(extras: [.minPlays: "4"]))
+        XCTAssertTrue(files().deviceSongs(changed).isEmpty)
+        XCTAssertTrue(files().playlists([]).picks.isEmpty)
+        let edited = DeviceList(id: list.id, title: "Local", rules: SmartRules(extras: [.titleIs: "a"]))
+        XCTAssertEqual(files().deviceSongs(edited).map(\.id), ["a"])
+        index.deviceRules = [source.id: edited.rules]
+        XCTAssertEqual(files().deviceSongs(edited).map(\.id), ["c"])
+    }
+
+    func testDeviceFeedbackUsesExactCacheOnlyForMissingData() throws {
+        let songs = ["a", "b", "c"].map { Track(id: $0, title: $0, artistName: "Band", albumId: "one", albumTitle: "Record") }
+        let marks = try FeedbackLedger().editing("a", .rating, 5).editing("b", .rating, 1)
+            .editing("a", .favorite, 0).editing("b", .favorite, 1)
+        let files = DownloadedLibrary(songs, index: nil, feedback: marks)
+        for field in [SmartCondition.exactRating, .notFavorite] {
+            let list = DeviceList(title: "Device", rules: SmartRules(extras: [field: field == .exactRating ? "5" : "true"]))
+            XCTAssertEqual(files.deviceSongs(list).map(\.id), ["a"])
+            XCTAssertEqual(files.deviceSongs(list, cached: ["b", "c"]).map(\.id), ["a", "c"])
+        }
+    }
+
     func testSavedPlaylistReadsOnlyCurrentMembershipAndKeepsRepeats() throws {
         let regular = Pin(.playlist, "shared", "Road trip")
         let smart = Pin(.smart, "shared", "Road trip")
@@ -280,6 +356,44 @@ final class LibraryBoardClientTests: ClientFixture {
         XCTAssertEqual(calls.count, 4)
     }
 
+    func testOfflinePinsFillOnlyUnambiguousMissingCreditsAndPreserveOrder() throws {
+        let artist = "514914c2-19cb-4909-930b-c271b6d672af"
+        let album = "414914c2-19cb-4909-930b-c271b6d672af"
+        let band = Pin(.artist, "band", "Band", radioID: artist)
+        let record = Pin(.album, "album", "Record", radioID: album)
+        func song(_ id: String, albumID: String = "", artistID: String? = nil) -> Track {
+            var row = Track(id: id, title: "Song", artistName: "Band", albumId: albumID, albumTitle: "Record")
+            row.trackNumber = Int(id)
+            row.artistId = artistID
+            row.seed = RadioSeed(["artist_mbid": artist, "release_group_mbid": album])
+            return row
+        }
+        var two = song("2")
+        two.albumArtistId = "band"
+        var sameName = song("4")
+        sameName.seed = nil
+        let files = [song("3"), two, sameName, song("1", albumID: "album", artistID: "band")]
+        func project(_ songs: [Track], _ pins: [Pin], _ index: DownloadIndex? = nil) -> [String: [String]] {
+            let rows = DownloadedLibrary(songs, index: index, feedback: FeedbackLedger()).home(HomeLayout(pins: pins))
+            return Dictionary(uniqueKeysWithValues: (rows.first?.page?.picks ?? []).map { ($0.pin.id, $0.tracks.map(\.id)) })
+        }
+        let result = project(files, [record, band])
+        XCTAssertEqual(result[record.id], ["1", "2", "3"])
+        XCTAssertEqual(Set(result[band.id] ?? []), ["1", "2", "3"])
+        XCTAssertEqual(result[band.id]?.count, 3)
+        let conflict = project(files + [song("5", albumID: "edition", artistID: "other")], [record, band])
+        XCTAssertEqual(conflict[record.id], ["1"])
+        XCTAssertEqual(Set(conflict[band.id] ?? []), ["1", "2"])
+        let second = Pin(.album, "edition", "Record", radioID: album)
+        XCTAssertEqual(project(files, [record, second]), [record.id: ["1"]])
+        let source = try XCTUnwrap(DownloadCollection(band))
+        var index = DownloadIndex()
+        index.policy.sources = [source]
+        index.excluded = ["2"]
+        index.members = [source.id: ["2", "3"]]
+        XCTAssertEqual(project(files, [band], index)[band.id], ["3"])
+    }
+
     func testOfflineMixUsesOnlyMatchingSeedsWhenNoPlannedFilesRemain() throws {
         let artist = "514914C2-19CB-4909-930B-C271B6D672AF"
         let album = "414914c2-19cb-4909-930b-c271b6d672af"
@@ -333,6 +447,40 @@ final class LibraryBoardClientTests: ClientFixture {
         XCTAssertEqual(rows[1].preview().first?.art.parts, ["album:album", "album:old"])
         XCTAssertEqual(rows[1].preview().first?.tracks.map(\.id), ["a", "a", "c"])
         XCTAssertEqual(rows.first?.preview().first?.art, rows.last?.preview().first?.art)
+    }
+
+    func testOfflineArtistScopeKeepsDistinctArtistsAndGuestSongs() async throws {
+        let api = try await fixture(providers, challenge, token, boardTracks).link(name: "Phone") { _ in }
+        let songs = try await api.tracks(favorites: false).items
+        let library = DownloadedLibrary(songs + songs.prefix(1), index: nil, feedback: FeedbackLedger())
+        let guests = library.artistPage(.contributors).picks
+        XCTAssertEqual(guests.map(\.pin.title), ["Guest"])
+        XCTAssertEqual(guests.first?.tracks.count, 3)
+        XCTAssertEqual(library.artistPage(.all).count, 3)
+        XCTAssertEqual(library.contents(.artists).count, 2)
+    }
+
+    func testOfflineHomeHonorsLanguageCustomTitlesAndRemoteDensity() async throws {
+        let api = try await fixture(providers, challenge, token, boardTracks).link(name: "TV") { _ in }
+        let songs = try await api.tracks(favorites: false).items
+        let saved = DownloadedLibrary(songs, index: nil, feedback: FeedbackLedger())
+        var layout = HomeLayout(pins: [try XCTUnwrap(songs.first).pin], shelves: [.libraryAlbums, .tracks])
+        layout.rename(.tracks, "My songs")
+        var section = FilteredSection()
+        section.name = "Guest songs"
+        section.query = "guest"
+        section.home = SectionSlot()
+        let phone = saved.home(layout, filters: [section], language: .ja)
+        XCTAssertEqual(phone.map(\.title), ["ピン留め", "Guest songs", "ライブラリのアルバム", "My songs", "最近追加した曲"])
+        XCTAssertFalse(try XCTUnwrap(phone.first { $0.id == section.key }).display.grid)
+        let remote = saved.home(layout, filters: [section], language: .ja, tv: true)
+        XCTAssertEqual(phone.map(\.id), remote.map(\.id))
+        XCTAssertEqual(remote.first { $0.id == section.key }?.display.capacity, 5)
+        var explicit = ShelfDisplay(suggested: "library.tracks")
+        explicit.preview = false
+        section.home?.display = explicit
+        let customized = saved.home(layout, filters: [section], language: .ja, tv: true)
+        XCTAssertEqual(customized.first { $0.id == section.key }?.display, explicit)
     }
 
     func testDownloadedHomePositionsRatingsAndLimitedPreviews() async throws {
@@ -447,11 +595,66 @@ final class LibraryBoardClientTests: ClientFixture {
         XCTAssertTrue(done.unavailable.isEmpty && done.picks.isEmpty)
     }
 
+    func testMissingRecentPlaysCheckVisibilityOncePerHomeResponse() async throws {
+        let missing = #"{"refreshing":false,"sections":[]}"#
+        let old = #"{"pages":{"home":[{"key":"recently_played","enabled":false}]}}"#
+        let modern = #"{"pages":{"discover":[],"sidebar":[]}}"#
+        let hidden = #"{"page":"home","document":{"version":1,"hidden":["recently_played"],"items":[]}}"#
+        let visible = hidden.replacingOccurrences(of: #""items":[]"#, with: #""items":[{"kind":"builtin","widget":"recently_played"}]"#)
+        let incomplete = hidden.replacingOccurrences(of: #""items":[]"#, with: #""items":[{"kind":"builtin"}]"#)
+        let api = try await fixture(providers, challenge, token, missing, old, missing, modern, hidden, missing,
+                                    modern, visible, missing, "invalid", missing, modern, incomplete).link(name: "Phone") { _ in }
+        let shelves: [HomeShelf] = [.listens, .played]
+        let board = try await api.homeBoard(shelves)
+        XCTAssertEqual(calls.count, 5)
+        for shelf in shelves {
+            XCTAssertEqual(board.historyFor(shelf)?.note, .historyDisabled)
+            XCTAssertTrue(board.emptyPreview(shelf))
+        }
+        let page = try await BrowseSource(.home, historyShelf: .played).load(api, layout: HomeLayout())
+        XCTAssertEqual(page.recentPlays?.note, .historyHidden)
+        XCTAssertEqual(calls.last?.url?.path, "/dn/api/v3/me/layouts/home")
+        let present = try await api.librarySection(.played)
+        let malformed = try await api.librarySection(.played)
+        XCTAssertEqual(present.note, .historyNoRecent)
+        XCTAssertEqual(malformed.note, .historyNoRecent)
+        let partial = try await api.librarySection(.played)
+        XCTAssertEqual(partial.note, .historyNoRecent)
+        XCTAssertEqual(calls.count, 16)
+        XCTAssertTrue(calls.dropFirst(3).allSatisfy { $0.httpMethod == "GET" })
+    }
+
+    func testHistoryWaitsForMissingDataButDoesNotDelayExistingPlays() async throws {
+        let cold = #"{"refreshing":true,"sections":[]}"#
+        let empty = #"{"refreshing":true,"sections":[{"key":"recently_played","content":{"shape":"shelf","shelf":{"source":"local","type":"tracks","items":[]}}}]}"#
+        let done = #"{"refreshing":false,"# + boardHistory.dropFirst()
+        let ready = done.replacingOccurrences(of: "false", with: "true")
+        let api = try await fixture(providers, challenge, token, cold, ready, ready, empty, ready, cold).link(name: "Phone") { _ in }
+        let rows: [HomeShelf] = [.listens, .played]
+        let pending = try await api.homePicks(rows)
+        XCTAssertFalse(pending.emptyPreview(.listens))
+        XCTAssertEqual(calls.count, 4)
+        let next = try await XCTUnwrap(pending.homeBuild).settled(api) { _ in }
+        XCTAssertNil(next.homeBuild)
+        XCTAssertEqual(next.history?.listens.count, 2)
+        let loaded = try await api.homePicks(rows)
+        XCTAssertNil(loaded.homeBuild)
+        XCTAssertFalse(try XCTUnwrap(loaded.history).listens.isEmpty)
+        var waits = [UInt64]()
+        let complete = try await api.readHistory(wait: { waits.append($0) })
+        XCTAssertEqual(complete.listens.count, 2)
+        XCTAssertEqual(waits, [2])
+        let refreshing = try await loaded.replacing(api.homePicks(rows), keepUnavailable: true)
+        XCTAssertEqual(loaded.history?.listens, refreshing.history?.listens)
+        XCTAssertNotNil(refreshing.homeBuild)
+        XCTAssertTrue(calls.dropFirst(3).allSatisfy { $0.url?.path.hasSuffix("/home") == true })
+    }
+
     func testHomeBuildSkipsLocalAndHeadingOnlyRowsAndStopsOnTimeout() async throws {
         let cold = #"{"refreshing":true,"sections":[]}"#
         let session = try await fixture(providers, challenge, token, cold, cold, cold, cold, cold, cold, cold)
             .link(name: "TV") { _ in }
-        let local = try await session.homePicks([.added, .listens, .genres], headings: [.genres])
+        let local = try await session.homePicks([.added, .listens, .genres], headings: [.listens, .genres])
         XCTAssertNil(local.homeBuild)
         let board = try await session.homePicks([.top, .genres])
         let failure = try await XCTUnwrap(board.homeBuild).settled(session) { _ in }
@@ -487,7 +690,7 @@ final class LibraryBoardClientTests: ClientFixture {
         XCTAssertNil(next.continuation(.tracks))
         let hidden = try await next.replacing(session.homePicks([.listens]))
         XCTAssertTrue(try XCTUnwrap(hidden.history).listens.isEmpty)
-        XCTAssertEqual(try XCTUnwrap(hidden.history).note, "Listening history is unavailable on this server.")
+        XCTAssertEqual(try XCTUnwrap(hidden.history).note, .listenHistoryUnavailable)
         XCTAssertEqual(next.picks.map { $0.pin.id }, hidden.picks.map { $0.pin.id })
         let refresh = try await next.replacing(session.homePicks([.tracks]))
         XCTAssertEqual(refresh.history?.listens, result.history?.listens)
@@ -568,8 +771,53 @@ final class LibraryBoardClientTests: ClientFixture {
         XCTAssertEqual(disk.filtered(songs)?.count, 0)
         songs.rules = SmartRules()
         songs.rules.filter.encoding = .lossless
-        XCTAssertTrue(try XCTUnwrap(disk.filtered(songs)).note.contains("Keep offline"))
-        XCTAssertEqual(DownloadedLibrary(saved, index: nil, feedback: marks).filtered(artist)?.count, 0)
+        XCTAssertEqual(try XCTUnwrap(disk.filtered(songs)).note, .savedMissingDetails)
+        let unsynced = DownloadedLibrary(saved, index: nil, feedback: marks)
+        XCTAssertEqual(unsynced.filtered(artist)?.count, 3)
+        artist.rules.filter.favorites = true
+        XCTAssertEqual(unsynced.filtered(artist)?.count, 0)
+    }
+
+    func testOfflineSavedSectionsUsePrintedCreditsAndKeepWholeAlbums() async throws {
+        let api = try await fixture(providers, challenge, token, boardTracks).link(name: "TV") { _ in }
+        let tracks = try await api.tracks(favorites: false).items
+        var solo = Track(id: "solo", title: "Song", artistName: "Band", albumId: "solo", albumTitle: "Solo")
+        solo.artistId = "one"
+        solo.albumArtistId = "one"
+        solo.dateAdded = 400
+        let library = DownloadedLibrary(tracks + [solo], index: nil, feedback: FeedbackLedger())
+        var guests = FilteredSection()
+        guests.name = "Guests"
+        guests.kind = .artists
+        guests.query = "gUeSt"
+        guests.scope = .contributors
+        guests.home = SectionSlot()
+        var albums = FilteredSection()
+        albums.name = "Band"
+        albums.kind = .albums
+        albums.query = "band"
+        albums.order = .added
+        albums.rules.filter.descending = true
+        albums.home = SectionSlot()
+        let home = library.home(HomeLayout(), filters: [guests, albums])
+        let guest = try XCTUnwrap(home.first { $0.id == guests.key }?.page?.picks.first)
+        XCTAssertEqual(guest.pin.title, "Guest")
+        XCTAssertEqual(guest.tracks.map(\.id), ["b", "a", "c"])
+        guests.scope = .albums
+        XCTAssertEqual(library.filtered(guests)?.count, 0)
+        guests.scope = .all
+        guests.query = ""
+        let all = try XCTUnwrap(library.filtered(guests))
+        XCTAssertEqual(all.grouped?.picks.count, 3)
+        XCTAssertEqual(all.songs().count, 4)
+        let page = try XCTUnwrap(home.first { $0.id == albums.key }?.page)
+        XCTAssertEqual(page.picks.map(\.pin.key), ["id:solo","id:album","id:old"])
+        XCTAssertEqual(page.picks.first { $0.pin.key == "id:album" }?.tracks.map(\.id), ["b","a"])
+        albums.query = "Song &"
+        XCTAssertEqual(library.filtered(albums)?.count, 0)
+        albums.query = "Band"
+        albums.rules.filter.rating = 1
+        XCTAssertEqual(library.filtered(albums)?.count, 0)
     }
 
     func testDownloadedLibraryFromPersistedTracks() async throws {
