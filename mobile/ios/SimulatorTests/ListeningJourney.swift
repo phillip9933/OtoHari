@@ -511,6 +511,17 @@ final class ListeningJourney: XCTestCase {
         try tap("Home")
     }
 
+    private func revealShortcuts() throws {
+        // Shortcuts follow the weekly cards and may be below the lazy boundary.
+        try requireVisible(button("Show all · This week"), "weekly shelf")
+        for _ in 0..<5 {
+            if button("By ear").exists && button("By ear").isHittable { return }
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.68))
+            start.press(forDuration: 0.08, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -240)))
+        }
+        try requireVisible(button("By ear"), "Discover shortcuts")
+    }
+
     private func tap(_ label: String) throws {
         let item = button(label)
         try requireVisible(item, label)
@@ -826,6 +837,7 @@ final class ListeningJourney: XCTestCase {
         try requireVisible(button("Settings"), "Discover settings")
         XCTAssertFalse(button("Play queue").exists, "The Discover header omits the queue action")
         try checkWeeklySamples()
+        try revealShortcuts()
         try requireVisible(button("By ear"), "first shortcuts stay available")
         XCTAssertFalse(button("Weekly settings").exists)
         try tap("Show all · Shortcuts")
@@ -912,6 +924,9 @@ final class ListeningJourney: XCTestCase {
         try requireVisible(button("Play"), "paused after relaunch")
         #if os(tvOS)
         try checkLayoutShortcuts()
+        // The last editor returns to Discover. Navigate back to the pinned Home shelf.
+        if !button("Arrange pins").exists { try select("Home", toward: [.up, .up, .up, .left, .left]) }
+        try requireVisible(button("Arrange pins"), "Home pins after layout settings")
         try select("Morning", toward: [.left, .left, .left, .down])
         try requireVisible(button("Unpin"), "pinned mix with an existing queue")
         let menu = "More actions · Fresh signal"
@@ -935,6 +950,7 @@ final class ListeningJourney: XCTestCase {
         #else
         try checkPlayerSwipes(mini, paused: paused)
         try tap("Discover")
+        try revealShortcuts()
         try tap("By ear")
         try tap("Sunset")
         try tap("Compare sound")
@@ -1094,6 +1110,7 @@ final class ListeningJourney: XCTestCase {
         #else
         try tap("Back to music")
         try tap("Discover")
+        try revealShortcuts()
         try tap("By ear")
         try tap("Sunset")
         let matchPlay = app.buttons["by-ear-play"].firstMatch

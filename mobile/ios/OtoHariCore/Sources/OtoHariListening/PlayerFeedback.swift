@@ -79,8 +79,15 @@ private struct MarkKeys: View {
     }
 
     private var source: Request {
-        Request(id: config.track.id, field: config.field, saved: store != nil,
-                ready: ready, online: online, active: phase == .active)
+        #if os(iOS)
+        // A restored UIKit window can already accept taps while SwiftUI still
+        // reports inactive. Avoid background reads without losing visible marks.
+        let active = phase != .background
+        #else
+        let active = phase == .active
+        #endif
+        return Request(id: config.track.id, field: config.field, saved: store != nil,
+                       ready: ready, online: online, active: active)
     }
 
     private var mark: PlaybackMark {
@@ -162,7 +169,12 @@ private struct MarkKeys: View {
     }
 
     @MainActor private func choose(_ mark: PlaybackMark, star: Int?) {
-        guard phase == .active, config.player.current?.id == mark.id, !busy else { return }
+        guard config.player.current?.id == mark.id, !busy else { return }
+        #if os(tvOS)
+        guard phase == .active else { return }
+        #else
+        guard source.active else { config.open(); return }
+        #endif
         guard request == source, !failed, let target = mark.target(current: config.player.current?.id, star: star),
               store?.feedback[mark.id, mark.field] == edit else {
             config.open()

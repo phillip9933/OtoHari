@@ -485,6 +485,7 @@ struct Library: View {
     // across rows needn't rebuild the entire player and browse hierarchy.
     @State private var phoneSelection = PhoneSelection()
     @State private var playerActions: Track?
+    @State private var actionLayout: LayoutTarget?
     @State private var playerFeedbackRevision = 0
     #endif
     @State private var pinPlayback: PinPlayback?
@@ -1549,6 +1550,10 @@ struct Library: View {
                         .padding(-screenInset)
                 }
             }
+            // One presenter even when both split and expanded players are mounted.
+            .sheet(item: $playerActions) { track in
+                playerActionSheet(track, target: actionLayout ?? activeLayout)
+            }
         }
         #else
         if expanded && playerQueue {
@@ -1653,9 +1658,6 @@ struct Library: View {
             LibraryContent { self.playerPanel(target: activeLayout, portrait: true) }
                 .background { PlayerScreen(player: player) }
                 .background { playlistActionTarget }
-                .sheet(item: $playerActions) { track in
-                    playerActionSheet(track, target: activeLayout)
-                }
         } else {
             VStack(spacing: 10) {
                 HStack {
@@ -2065,7 +2067,7 @@ struct Library: View {
 
     private func playerPanel(target: LayoutTarget, portrait: Bool = false) -> some View {
         #if os(iOS)
-        let revision = portrait ? playerFeedbackRevision : 0
+        let revision = playerFeedbackRevision
         #else
         let revision = 0
         #endif
@@ -2073,15 +2075,19 @@ struct Library: View {
                    collapse: collapsePlayer, showLyrics: { lyrics = true }, inlineLyrics: $inlineLyrics, showActions: {
                        shuffling = nil
                        #if os(iOS)
-                       if portrait { playerActions = player.current; return }
-                       #endif
+                       actionLayout = target
+                       playerActions = player.current
+                       #else
                        actions = player.current
+                       #endif
                    },
                    showRating: {
                        #if os(iOS)
-                       if portrait { playerActions = player.current; return }
-                       #endif
+                       actionLayout = target
+                       playerActions = player.current
+                       #else
                        ratingTrack = player.current
+                       #endif
                    }, feedbackChanged: feedbackChanged, showQueue: { playerPane(.queue) },
                    grid: target.resolve(player.preferences.grids), artworkOpen: artwork, follow: follow, showSettings: { settings = true }, showSleep: { timerOpen = true },
                    playlist: { playlistTool = .add([$0]) }, soundMix: { radioTrack = $0 },
