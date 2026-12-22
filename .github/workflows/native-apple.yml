@@ -93,3 +93,32 @@ jobs:
             'OTHER_SWIFT_FLAGS=$(inherited) -DOTOHARI_LOOPBACK_TEST' \
             -parallel-testing-enabled NO ONLY_ACTIVE_ARCH=YES ARCHS="$(uname -m)" \
             COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY="-" test
+
+  tv-archive:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/development/native-apple' && github.actor == github.repository_owner
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Archive the public TV source without signing
+        working-directory: mobile/ios
+        run: |
+          set -euo pipefail
+          xcodebuild -project OtoHariTV/OtoHariTV.xcodeproj -scheme OtoHariTV -configuration Release \
+            -destination 'generic/platform=tvOS' -archivePath "$RUNNER_TEMP/TV.xcarchive" \
+            OH_TV_IDENTIFIER=app.dnmusic.mobile CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            COMPILER_INDEX_STORE_ENABLE=NO SWIFT_COMPILATION_MODE=incremental -quiet archive
+          cd "$RUNNER_TEMP"
+          app=TV.xcarchive/Products/Applications/OtoHariTV.app
+          test -x "$app/OtoHariTV"
+          test ! -f "$app/embedded.mobileprovision"
+          ditto -c -k --keepParent "$app" OtoHariTV.zip
+          shasum -a 256 OtoHariTV.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: unsigned-apple-tv
+          path: ${{ runner.temp }}/OtoHariTV.zip
+          retention-days: 1
+          if-no-files-found: error

@@ -25,6 +25,10 @@ struct WeeklyPicks: View {
     @State private var submission: PastFilter?
     @State private var filterFailed = false
     @FocusState private var filterButton: Bool
+    #if os(tvOS)
+    @State private var returningFromFilter = false
+    @Namespace private var weeklyScope
+    #endif
     @FocusState private var filterChoice: PastAnswer?
     @State private var single: WeeklyAlbum?
 
@@ -579,6 +583,18 @@ struct WeeklyPicks: View {
                     Button(language[.pickFilter]) {
                         if pending == nil { draft = applied; filterFailed = false; editing = true }
                     }.focused($filterButton)
+                        #if os(tvOS)
+                        .prefersDefaultFocus(returningFromFilter, in: weeklyScope)
+                        .task {
+                            // This control leaves the hierarchy while the filter editor
+                            // is on screen. Request focus only after it is mounted again.
+                            guard returningFromFilter else { return }
+                            await Task.yield()
+                            guard !Task.isCancelled, !editing else { return }
+                            filterButton = true
+                            returningFromFilter = false
+                        }
+                        #endif
                         #if os(iOS)
                         .listeningSecondary()
                         #endif
@@ -624,6 +640,9 @@ struct WeeklyPicks: View {
             }
             Spacer(minLength: 0)
         }
+        #if os(tvOS)
+        .focusScope(weeklyScope)
+        #endif
         .onReceive(player.preview.$item) { previewOpen = $0 != nil }
         .task(id: monitor) { if let monitor { await pollWeek(monitor) } }
     }
@@ -1004,8 +1023,10 @@ struct WeeklyPicks: View {
         guard !writing else { return }
         if editing {
             submission = nil
+            #if os(tvOS)
+            returningFromFilter = true
+            #endif
             editing = false
-            if television { filterButton = true }
             return
         }
         if answers != nil {
