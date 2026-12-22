@@ -944,9 +944,15 @@ final class ListeningJourney: XCTestCase {
             button(menu).hasFocus && !button("Song options").exists
         }, evaluatedWith: app)
         wait(for: [queued], timeout: 5)
-        XCTAssertEqual(mini.value as? String, paused)
-        XCTAssertTrue(mini.label.contains("Second signal"))
+        // The mix detail has a split player in place of the Home mini-player.
+        // Check the time and song on both sides of the return to Home.
+        let seek = button("Seek")
+        try requireVisible(seek, "paused TV split player after enqueue")
+        try requireVisible(button("Second signal"), "current song after enqueue")
+        XCTAssertEqual(seek.value as? String, paused)
         XCTAssertFalse(button("Pause").exists)
+        XCUIRemote.shared.press(.menu)
+        try requireVisible(button("Morning"), "Home after enqueue")
         #else
         try checkPlayerSwipes(mini, paused: paused)
         try tap("Discover")
