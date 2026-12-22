@@ -13,8 +13,9 @@ final class ListeningJourney: XCTestCase {
     }
 
     private func requireVisible(_ item: XCUIElement, _ step: String) throws {
-        guard item.waitForExistence(timeout: 18) else {
-            print("Missing \(step) in simulator\n\(app.debugDescription.prefix(4500))")
+        guard item.exists || item.waitForExistence(timeout: 18) else {
+            let tree = app.debugDescription
+            print("Missing \(step) in simulator\n\(tree.prefix(3200))\n\(tree.suffix(6000))")
             XCTFail("Missing \(step)")
             throw JourneyError.missing
         }
@@ -569,7 +570,12 @@ final class ListeningJourney: XCTestCase {
                            "pending automatic download request")
         pending.buttons["Cancel"].tap()
         try requireVisible(hit, "follow retry kept the selected artist chart")
-        hit.press(forDuration: 0.7)
+        // Wait for the confirmation alert to finish dismissing before holding
+        // the playable row. Aim inside the row, away from accessory controls.
+        let dismissed = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: pending)
+        wait(for: [dismissed], timeout: 5)
+        XCTAssertTrue(hit.isHittable)
+        hit.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.5)).press(forDuration: 1.1)
         let count = app.staticTexts["1 selected"]
         try requireVisible(count, "long press in artist chart")
         try tap("Select loaded")

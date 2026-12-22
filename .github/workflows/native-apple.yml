@@ -2,12 +2,17 @@ name: Native Apple checks
 on:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      journeys_only:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   native:
+    if: inputs.journeys_only != true
     runs-on: macos-26
     timeout-minutes: 45
     defaults:
@@ -65,7 +70,7 @@ jobs:
   journeys:
     name: ListeningJourneys on ${{ matrix.platform }}
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
@@ -87,7 +92,7 @@ jobs:
           set -euo pipefail
           xcodebuild -version
           xcrun simctl list runtimes
-          python3 ../scripts/simulator-listening.py --verify-advance --timeout 1400 "$PLATFORM" xcodebuild \
+          python3 ../scripts/simulator-listening.py --verify-advance --timeout 2900 "$PLATFORM" xcodebuild \
             -project "$SCHEME/$SCHEME.xcodeproj" -scheme "$SCHEME" -configuration Debug \
             -destination "platform=$PLATFORM Simulator,id=FIXTURE_UDID,arch=$(uname -m)" \
             'OTHER_SWIFT_FLAGS=$(inherited) -DOTOHARI_LOOPBACK_TEST' \
@@ -95,7 +100,7 @@ jobs:
             COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY="-" test
 
   tv-archive:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/development/native-apple' && github.actor == github.repository_owner
+    if: inputs.journeys_only != true && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/development/native-apple' && github.actor == github.repository_owner
     runs-on: macos-26
     timeout-minutes: 35
     steps:

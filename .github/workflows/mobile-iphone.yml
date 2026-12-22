@@ -1,6 +1,11 @@
 name: OtoHari iPhone simulator
 on:
   workflow_dispatch:
+    inputs:
+      journeys_only:
+        description: Repeat just the two native simulator journeys
+        type: boolean
+        default: false
   push:
     branches: [ios, 'release/ios-*']
     tags: ['ios-v1.*']
@@ -18,6 +23,8 @@ jobs:
   native:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/development/native-apple'
     uses: ./.github/workflows/native-apple.yml
+    with:
+      journeys_only: ${{ inputs.journeys_only || false }}
   simulator:
     if: github.ref != 'refs/heads/development/native-apple'
     runs-on: macos-15
