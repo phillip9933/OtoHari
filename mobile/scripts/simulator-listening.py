@@ -684,6 +684,8 @@ subjectAltName=IP:127.0.0.1
 """)
     openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-sha256",
             "-config", "ca.conf", "-subj", "/CN=Simulator test CA", "-keyout", "ca.key", "-out", "ca.pem")
+    # Import the certificate itself, without depending on the simulator's PEM parser.
+    openssl("x509", "-in", "ca.pem", "-outform", "der", "-out", "ca.der")
     openssl("req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=127.0.0.1",
             "-keyout", "server.key", "-out", "server.csr")
     openssl("x509", "-req", "-in", "server.csr", "-CA", "ca.pem", "-CAkey", "ca.key",
@@ -736,7 +738,7 @@ def main():
         try:
             simctl("boot", udid, timeout=phase("boot"))
             simctl("bootstatus", udid, "-b", timeout=phase("wait for startup"))
-            simctl("keychain", udid, "add-root-cert", str(directory / "ca.pem"), timeout=phase("trust fixture"))
+            simctl("keychain", udid, "add-root-cert", str(directory / "ca.der"), timeout=phase("trust fixture"))
             threading.Thread(target=server.serve_forever, daemon=True).start()
             try:
                 subprocess.run([word.replace("FIXTURE_UDID", udid) for word in command],

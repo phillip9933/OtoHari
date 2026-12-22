@@ -32,8 +32,8 @@ final class ListeningJourney: XCTestCase {
         }
         // An async shelf can leave focus on a different row. Use the actual focus
         // and frames for the remaining moves, never a direct tap on tvOS.
-        var visited = Set<String>()
-        for _ in 0..<10 {
+        var attempts = [String: Int]()
+        for _ in 0..<18 {
             if item.hasFocus { break }
             // Content can take focus while the server response replaces loading UI.
             // A focused text field or collection cell is also a valid starting point.
@@ -43,14 +43,19 @@ final class ListeningJourney: XCTestCase {
             let here = current.frame
             let goal = item.frame
             print("Seeking \(label) from \(current.label)")
-            guard visited.insert(current.label).inserted else { break }
-            if here.maxY <= goal.minY {
-                XCUIRemote.shared.press(.down)
-            } else if here.minY >= goal.maxY {
-                XCUIRemote.shared.press(.up)
-            } else {
-                XCUIRemote.shared.press(here.midX < goal.midX ? .right : .left)
-            }
+            // Short rows can end before the focused column. If vertical movement
+            // stalls, align horizontally before trying to move between rows again.
+            let key = "\(current.label)@\(Int(here.midX)),\(Int(here.midY))"
+            let attempt = attempts[key, default: 0]
+            attempts[key] = attempt + 1
+            guard attempt < 4 else { break }
+            let horizontal: XCUIRemote.Button = here.midX < goal.midX ? .right : .left
+            let vertical: XCUIRemote.Button = here.midY < goal.midY ? .down : .up
+            let sameRow = here.minY < goal.maxY && here.maxY > goal.minY
+            let moves: [XCUIRemote.Button] = sameRow
+                ? [horizontal, vertical, vertical == .up ? .down : .up, horizontal == .left ? .right : .left]
+                : [vertical, horizontal, horizontal == .left ? .right : .left, vertical == .up ? .down : .up]
+            XCUIRemote.shared.press(moves[attempt])
         }
         guard item.hasFocus else {
             print("Could not focus \(label)\n\(app.debugDescription.prefix(4500))")
@@ -133,7 +138,7 @@ final class ListeningJourney: XCTestCase {
             try tap(color)
             let confirmation = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["OK"]
             if confirmation.waitForExistence(timeout: 3) { confirmation.tap() }
-            let selected = expectation(for: NSPredicate(format: "selected == true"), evaluatedWith: button(color))
+            let selected = expectation(for: NSPredicate { [self] _, _ in button(color).isSelected }, evaluatedWith: app)
             wait(for: [selected], timeout: 5)
             // Leave from the edge and re-open. Read the platform selection in a fresh view.
             let start = app.coordinate(withNormalizedOffset: CGVector(dx: color == "Ocean" ? 0.01 : 0.22, dy: 0.55))
@@ -501,7 +506,7 @@ final class ListeningJourney: XCTestCase {
         #endif
         try requireVisible(app.staticTexts["Side Street"], "unfiltered past weeks")
         #if os(tvOS)
-        try select("Filter")
+        try select("Filter", toward: [.left, .left, .down])
         try select("Kept")
         try select("Apply")
         #else
@@ -722,6 +727,15 @@ final class ListeningJourney: XCTestCase {
     @MainActor func testDiscoverPinRelaunchAndPlay() throws {
         #if OTOHARI_LOOPBACK_TEST && targetEnvironment(simulator)
         continueAfterFailure = false
+        // Diagnose TLS or simulator connectivity separately from a missing sign-in option.
+        let probe = expectation(description: "Reach the isolated HTTPS fixture")
+        let endpoint = try XCTUnwrap(URL(string: "https://127.0.0.1:37230/dn/fixture/evidence"))
+        URLSession.shared.dataTask(with: URLRequest(url: endpoint, timeoutInterval: 10)) { _, response, error in
+            XCTAssertNil(error)
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+            probe.fulfill()
+        }.resume()
+        wait(for: [probe], timeout: 15)
         // The journey locates controls by their English accessibility labels.
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
