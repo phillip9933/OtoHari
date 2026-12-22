@@ -1,4 +1,4 @@
-#if os(iOS)
+#if os(tvOS) || os(iOS)
 import SwiftUI
 import OtoHariCore
 
@@ -25,7 +25,10 @@ struct PasswordSignIn: View {
                     else {
                         Picker(language[.connectAccount], selection: Binding(get: { method }, set: { selected = $0 })) {
                             ForEach(options.choices, id: \.self) { Text($0.rawValue).tag($0) }
-                        }.pickerStyle(.segmented)
+                        }
+                            #if os(iOS)
+                            .pickerStyle(.segmented)
+                            #endif
                             .onChange(of: method) { _ in username = ""; password = ""; problem = nil }
                     }
                     TextField(language[.username], text: $username).textContentType(.username)
@@ -38,8 +41,13 @@ struct PasswordSignIn: View {
                 }
             }
             .navigationTitle(language[.passwordSignIn])
+            #if os(iOS)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(language[.cancel]) { dismiss() } } }
+            #endif
         }
+        #if os(tvOS)
+        .onExitCommand { dismiss() }
+        #endif
         .task(id: busy) {
             guard busy else { return }
             let secret = password

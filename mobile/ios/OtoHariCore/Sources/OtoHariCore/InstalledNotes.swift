@@ -5,7 +5,7 @@ import FoundationNetworking
 
 /// The beta suffix is not part of Apple's CFBundleShortVersionString.
 public enum InstalledNotes {
-    public static let version = "2.0.0-beta.16"
+    public static let version = "2.0.0-beta.17"
     static let tag = "ios-v" + version
     private static let cacheKey = "otohari.notes." + tag
     private struct Entry: Codable {

@@ -7,6 +7,8 @@ struct EdgeSamples {
     private var counts: [Int]
     private var hz = 0.0
     private var width = 0
+    private var previousOffset: Double?
+    private var repeatedBuffer = false
 
     init(bins: Int) {
         sums = Array(repeating: 0, count: bins)
@@ -24,6 +26,11 @@ struct EdgeSamples {
         hz = rate
         width = channels
         let frames = pcm.count / channels
+        // A repeated 20 ms packet still fits inside the per-bin tolerance.
+        if frames > 0, offset < Double(counts.count) / 10, offset + Double(frames) / rate > 0 {
+            if let previousOffset, offset <= previousOffset { repeatedBuffer = true }
+            previousOffset = offset
+        }
         func position(_ frame: Int) -> Double { (offset + Double(frame) / rate) * 10 }
         var frame = 0
         while frame < frames {
@@ -62,8 +69,28 @@ struct EdgeSamples {
 
     func finish(tail: Bool, duration: Double) -> SmartFade.Edge? {
         let expected = hz * Double(width) / 10
-        guard expected > 0, counts.allSatisfy({ abs(Double($0) - expected) <= expected * 0.1 }) else { return nil }
-        let levels = zip(sums, counts).map { sqrt($0.0 / Double($0.1)) }
+        guard expected > 0, !repeatedBuffer else { return nil }
+        // Real-world MP3/AAC/Opus/FLAC containers often report a header duration
+        // 20-180 ms longer than the final decoded PCM sample (frame padding / priming).
+        // On full analysis windows (>= 1 s), allow up to 2 outermost physical-EOF bins
+        // on the tail (and 1 priming bin on the head) to be partial/empty while still
+        // rejecting interior gaps or duplicate buffers.
+        let tailSlack = (tail && counts.count >= 10) ? 2 : 0
+        let headSlack = (!tail && counts.count >= 10) ? 1 : 0
+        var levels = [Double]()
+        levels.reserveCapacity(counts.count)
+        for index in counts.indices {
+            let count = Double(counts[index])
+            guard count <= expected * 1.25 else { return nil }
+            if count < expected * 0.75 {
+                let atOuterBoundary = (tail && index >= counts.count - tailSlack) || (!tail && index < headSlack)
+                // A short penultimate bin followed by PCM is a gap, not EOF padding.
+                guard atOuterBoundary, !tail || index == counts.count - 1 || counts.last == 0 else { return nil }
+                levels.append(count > 0 ? sqrt(sums[index] / expected) : 0)
+            } else {
+                levels.append(sqrt(sums[index] / count))
+            }
+        }
         return SmartFade.Edge(levels: tail ? Array(levels.reversed()) : levels,
                               peaks: tail ? Array(peaks.reversed()) : peaks, duration: duration)
     }

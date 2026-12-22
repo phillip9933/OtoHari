@@ -1,6 +1,7 @@
 name: Native Apple checks
 on:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -59,3 +60,36 @@ jobs:
           build OtoHariNative OtoHariNative iOS
           build OtoHariNative OtoHariNativeWidgets iOS
           build OtoHariTV OtoHariTV tvOS
+
+
+  journeys:
+    name: ListeningJourneys on ${{ matrix.platform }}
+    runs-on: macos-26
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: iOS
+            scheme: OtoHariNative
+          - platform: tvOS
+            scheme: OtoHariTV
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Exercise the player using an isolated server
+        working-directory: mobile/ios
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          SCHEME: ${{ matrix.scheme }}
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcrun simctl list runtimes
+          python3 ../scripts/simulator-listening.py --verify-advance --timeout 1400 "$PLATFORM" xcodebuild \
+            -project "$SCHEME/$SCHEME.xcodeproj" -scheme "$SCHEME" -configuration Debug \
+            -destination "platform=$PLATFORM Simulator,id=FIXTURE_UDID,arch=$(uname -m)" \
+            'OTHER_SWIFT_FLAGS=$(inherited) -DOTOHARI_LOOPBACK_TEST' \
+            -parallel-testing-enabled NO ONLY_ACTIVE_ARCH=YES ARCHS="$(uname -m)" \
+            COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY="-" test

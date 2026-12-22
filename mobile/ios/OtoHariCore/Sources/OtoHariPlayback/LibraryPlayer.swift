@@ -227,6 +227,57 @@ public final class LibraryPlayer: ObservableObject {
         return smart.status ?? .fadeWaiting
     }
 
+    public var smartFadeSummary: SmartFadeSummary? {
+        guard preferences.smartFade > 0, !smart.mixing, let current, let following,
+              following == index + 1, queue.indices.contains(following) else { return nil }
+        let next = queue[following]
+        if usesExternalAudio {
+            return SmartFadeSummary(
+                kind: .excluded,
+                fromTitle: current.title, fromArtist: current.artistName,
+                toTitle: next.title, toArtist: next.artistName,
+                limitMs: preferences.smartFade,
+                detail: "Smart Fade is paused while playing over external AirPlay or Cast output."
+            )
+        }
+        let profile = preferences.transitionProfile(current.id, next.id)
+        if let reason = SmartFade.exclusion(current, next, shuffled: upcomingOrder.shuffled, profile: profile) {
+            let detail: String
+            switch reason {
+            case .fadeOrdered:
+                detail = "Consecutive tracks from the same album keep their original gapless mastering."
+            case .fadeOverride:
+                detail = "One of these songs has a per-song fade override in your fade settings."
+            default:
+                detail = "Smart Fade is skipped when tracks repeat back-to-back or fall outside duration limits."
+            }
+            return SmartFadeSummary(
+                kind: .excluded,
+                fromTitle: current.title, fromArtist: current.artistName,
+                toTitle: next.title, toArtist: next.artistName,
+                limitMs: preferences.smartFade,
+                detail: detail
+            )
+        }
+        if upcoming == nil, let declined, declined.source == source(at: following) {
+            return SmartFadeSummary(
+                kind: .failed,
+                fromTitle: current.title, fromArtist: current.artistName,
+                toTitle: next.title, toArtist: next.artistName,
+                limitMs: preferences.smartFade,
+                detail: "The next track couldn't be queued for playback yet."
+            )
+        }
+        if let live = smart.summary { return live }
+        return SmartFadeSummary(
+            kind: .waiting,
+            fromTitle: current.title, fromArtist: current.artistName,
+            toTitle: next.title, toArtist: next.artistName,
+            limitMs: preferences.smartFade,
+            detail: "Waiting for the current track to buffer before scanning the transition edges."
+        )
+    }
+
     private func prepareTransition() {
         guard preferences.smartFade > 0, !usesExternalAudio, let active, let upcoming,
               active.item === engine.currentItem, following == upcoming.source.index,
@@ -234,7 +285,10 @@ public final class LibraryPlayer: ObservableObject {
         smart.prepare(player: engine, active: active, next: upcoming, limit: preferences.smartFade,
                       profile: preferences.transitionProfile(active.source.track.id, upcoming.source.track.id),
                       shuffled: upcomingOrder.shuffled,
-                      changed: { [weak self] in self?.applySound() }) { [weak self, weak active] player, head in
+                      changed: { [weak self] in
+                          self?.objectWillChange.send()
+                          self?.applySound()
+                      }) { [weak self, weak active] player, head in
             guard let self, let active else { return }
             engine = player
             self.upcoming = head

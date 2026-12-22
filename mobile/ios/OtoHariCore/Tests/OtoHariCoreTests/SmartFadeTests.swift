@@ -894,4 +894,51 @@ extension SmartFadeTests {
         XCTAssertTrue(samples.add(silence, rate: 8000, channels: 2, offset: 0.3))
         XCTAssertNil(samples.finish(tail: true, duration: 60))
     }
+
+    func testFullWindowToleratesShortContainerEofWithoutAdmittingInteriorGaps() throws {
+        var tail = EdgeSamples(bins: 12)
+        let body = [Int16](repeating: 12000, count: 8400) // 1.05 s at 8 kHz mono (final 150 ms short)
+        XCTAssertTrue(tail.add(body, rate: 8000, channels: 1, offset: 0))
+        let finished = try XCTUnwrap(tail.finish(tail: true, duration: 60))
+        XCTAssertEqual(finished.levels[0], 0, accuracy: 0.0001)
+        XCTAssertGreaterThan(finished.levels[1], 0)
+        XCTAssertGreaterThan(finished.levels[2], 0.3)
+
+        var gapped = EdgeSamples(bins: 12)
+        let part = [Int16](repeating: 12000, count: 4000)
+        XCTAssertTrue(gapped.add(part, rate: 8000, channels: 1, offset: 0))
+        XCTAssertTrue(gapped.add(part, rate: 8000, channels: 1, offset: 0.7))
+        XCTAssertNil(gapped.finish(tail: true, duration: 60))
+    }
+
+    func testEofToleranceRejectsResumedAudioAndRepeatedShortPackets() {
+        var resumed = EdgeSamples(bins: 12)
+        XCTAssertTrue(resumed.add([Int16](repeating: 500, count: 8000), rate: 8000, channels: 1, offset: 0))
+        XCTAssertTrue(resumed.add([Int16](repeating: 500, count: 800), rate: 8000, channels: 1, offset: 1.1))
+        XCTAssertNil(resumed.finish(tail: true, duration: 60))
+
+        var duplicate = EdgeSamples(bins: 12)
+        let packet = [Int16](repeating: 500, count: 160)
+        for n in 0..<60 {
+            XCTAssertTrue(duplicate.add(packet, rate: 8000, channels: 1, offset: Double(n) / 50))
+        }
+        XCTAssertNotNil(duplicate.finish(tail: false, duration: 60))
+        XCTAssertTrue(duplicate.add(packet, rate: 8000, channels: 1, offset: 1.18))
+        XCTAssertNil(duplicate.finish(tail: false, duration: 60))
+    }
+
+    func testSummaryReflectsPlannedOverlapAndWaveforms() throws {
+        let plan = try XCTUnwrap(SmartFade(tail: edge(20, silent: 10), head: edge(20, silent: 5), maximum: 8000))
+        let from = Track(id: "a", title: "Sunset", artistName: "Artist A", albumId: "1", albumTitle: "One", trackNumber: 1)
+        let to = Track(id: "b", title: "Sunrise", artistName: "Artist B", albumId: "2", albumTitle: "Two", trackNumber: 1)
+        let summary = plan.makeSummary(from: from, to: to, limit: 8000)
+        XCTAssertEqual(summary.kind, .smoothOverlap)
+        XCTAssertTrue(summary.hasPlan)
+        XCTAssertEqual(summary.overlapMs, 4000)
+        XCTAssertEqual(summary.tailSilenceMs, 1000)
+        XCTAssertEqual(summary.headSilenceMs, 500)
+        XCTAssertEqual(summary.tailBins.count, 80)
+        XCTAssertEqual(summary.headBins.count, 80)
+        XCTAssertTrue(summary.headline.contains("4s overlap"))
+    }
 }

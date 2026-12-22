@@ -41,18 +41,18 @@ struct PairDevice: View {
     #else
     @State private var address = ServerAddress.initial
     #endif
-    #if os(iOS)
-    @State private var upgrade = EarlierSignIn.hasLegacyContainer(Bundle.main.bundleIdentifier)
     private struct CredentialForm: Identifiable {
         enum Method { case password, token }
         let id: Method
         let client: DroppedNeedle
     }
-    @State private var scanServer = false
     @State private var credentials: CredentialForm?
+    #if os(iOS)
+    @State private var upgrade = EarlierSignIn.hasLegacyContainer(Bundle.main.bundleIdentifier)
+    @State private var scanServer = false
     #endif
     private enum Step { case idle, checking, confirmMethod, browser, waiting }
-    private enum PairFocus: Hashable { case address, proceed, cancel, plex }
+    private enum PairFocus: Hashable { case address, proceed, cancel, plex, token }
     @FocusState private var remoteFocus: PairFocus?
     @State private var step = Step.idle
     @State private var method: DroppedNeedle.Pairing?
@@ -108,6 +108,15 @@ struct PairDevice: View {
             }
             #else
             content
+                .sheet(item: $credentials) { form in
+                    switch form.id {
+                    case .password:
+                        if let options = method?.passwords {
+                            PasswordSignIn(options: options, name: name, linked: linked)
+                        }
+                    case .token: TokenSignIn(client: form.client, name: name, linked: linked)
+                    }
+                }
             #endif
         }
     }
@@ -138,11 +147,26 @@ struct PairDevice: View {
                         #if os(iOS)
                         if let method { phoneSignIn(method) }
                         #else
-                        Text("Sign in with Plex").font(.title2)
-                        Text(method?.address ?? "").foregroundStyle(colors.accent)
-                        Text("Only approve sign-in if you recognize this server.").font(.callout).foregroundStyle(.secondary)
-                        PairAction(language[.continuePlex], icon: "arrow.right", primary: true) { step = .waiting }
-                            .focused($remoteFocus, equals: .plex)
+                        if allowHTTP, let method {
+                            Text(language[.signInDN]).font(.title2)
+                            Text(method.address).foregroundStyle(colors.accent)
+                            httpWarning
+                            if let options = method.passwords {
+                                let label = options.choices == [.jellyfin] ? language[.jellyfinSignIn] : language[.usePassword]
+                                PairAction(label, icon: "key", primary: true) {
+                                    withServer { credentials = CredentialForm(id: .password, client: $0) }
+                                }.focused($remoteFocus, equals: .plex)
+                            } else {
+                                Text(language[.noSignInMethods]).foregroundStyle(.secondary)
+                            }
+                            tokenButton.focused($remoteFocus, equals: method.passwords == nil ? .plex : .token)
+                        } else {
+                            Text("Sign in with Plex").font(.title2)
+                            Text(method?.address ?? "").foregroundStyle(colors.accent)
+                            Text("Only approve sign-in if you recognize this server.").font(.callout).foregroundStyle(.secondary)
+                            PairAction(language[.continuePlex], icon: "arrow.right", primary: true) { step = .waiting }
+                                .focused($remoteFocus, equals: .plex)
+                        }
                         #endif
                     } else if step == .browser {
                         ProgressView(language[.waitingBrowser])
@@ -153,7 +177,7 @@ struct PairDevice: View {
                             Text(approval.address).font(.callout).foregroundStyle(.secondary)
                             Text(language[.waitingPlex]).foregroundStyle(colors.accent)
                         } else {
-                            Text(television ? "On your phone, open OtoHari → Settings → Devices & services → Scan TV QR code. Or enter the code at" : language[.confirmBrowser])
+                            Text(television ? "On your phone, open OtoHari → Settings → General → Devices & services → Scan TV QR code. Or enter the code at" : language[.confirmBrowser])
                             Text(approval.address).font(.callout).foregroundStyle(.secondary)
                             Text(approval.code).font(.largeTitle.monospaced().bold()).foregroundStyle(colors.accent)
                             #if os(iOS)
@@ -202,9 +226,7 @@ struct PairDevice: View {
                             else { withServer { _ in step = .checking } }
                         }
                     if let problem { Text(problem).foregroundStyle(.orange) }
-                    #if os(iOS)
                     localConnection
-                    #endif
                     if television { Text("This TV stays signed in until you sign out.").foregroundStyle(.secondary) }
                     PairAction(language[.serverContinue], icon: "arrow.right", primary: true) {
                         withServer { _ in step = .checking }
@@ -266,7 +288,7 @@ struct PairDevice: View {
                     VStack(spacing: 16) {
                         Image(uiImage: image).interpolation(.none).resizable().scaledToFit()
                             .frame(maxWidth: 360, maxHeight: 360).accessibilityLabel("Set up with phone")
-                        Text("On the same network, open OtoHari on your phone, then Settings → Devices & services → Scan TV QR code.")
+                        Text("On the same network, open OtoHari on your phone, then Settings → General → Devices & services → Scan TV QR code.")
                             .font(.callout).foregroundStyle(.secondary)
                     }
                 } else {
@@ -346,10 +368,10 @@ struct PairDevice: View {
                     let choice = try await client.pairing(allowBrowser: !television)
                     guard !Task.isCancelled, step == .checking else { return }
                     #if os(tvOS)
-                    if choice.usesPlex { offer?.cancel(); offer = nil }
+                    if choice.usesPlex || allowHTTP { offer?.cancel(); offer = nil }
                     #endif
                     method = choice
-                    step = !television || choice.usesPlex ? .confirmMethod : .waiting
+                    step = !television || choice.usesPlex || allowHTTP ? .confirmMethod : .waiting
                 case .browser:
                     #if os(iOS)
                     guard let method else { throw DNError.invalidResponse }
@@ -414,7 +436,7 @@ struct PairDevice: View {
     private func withServer(_ proceed: (DroppedNeedle) -> Void) {
         guard let client else {
             if allowHTTP { problem = language[.httpLocal] }
-            else if http && !television { problem = language[.httpConsent] }
+            else if http { problem = language[.httpConsent] }
             else { problem = language[.httpsRequired] }
             remoteFocus = .address
             return
@@ -435,7 +457,6 @@ struct PairDevice: View {
         more = false
     }
 
-    #if os(iOS)
     private var httpWarning: some View {
         Text(language[.httpWarning])
             .font(.callout).foregroundStyle(.orange)
@@ -447,7 +468,10 @@ struct PairDevice: View {
             allowHTTP = enabled
             proxy = nil
             problem = nil
-        })).toggleStyle(PhoneSwitchStyle())
+        }))
+        #if os(iOS)
+        .toggleStyle(PhoneSwitchStyle())
+        #endif
         if allowHTTP { httpWarning }
         else if http && problem == nil { Text(language[.httpPrompt]).foregroundStyle(.orange) }
     }
@@ -457,6 +481,8 @@ struct PairDevice: View {
             withServer { credentials = CredentialForm(id: .token, client: $0) }
         }
     }
+
+    #if os(iOS)
 
     @ViewBuilder private func phoneSignIn(_ choice: DroppedNeedle.Pairing) -> some View {
         Text(language[.signInDN]).font(.title2)

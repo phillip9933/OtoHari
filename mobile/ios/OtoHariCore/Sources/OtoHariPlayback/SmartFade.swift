@@ -1,6 +1,146 @@
 import Foundation
 import OtoHariCore
 
+public enum SmartFadeKind: String, Equatable, Sendable {
+    case smoothOverlap
+    case silenceTrim
+    case beatMatch
+    case noMatch
+    case waiting
+    case checking
+    case excluded
+    case failed
+}
+
+public struct SmartFadeSummary: Equatable, Sendable {
+    public let kind: SmartFadeKind
+    public let fromTitle: String
+    public let fromArtist: String
+    public let toTitle: String
+    public let toArtist: String
+    public let limitMs: Int
+    public let overlapMs: Int
+    public let tailSilenceMs: Int
+    public let headSilenceMs: Int
+    public let tailSoftMs: Int
+    public let headSoftMs: Int
+    public let fadeOutMs: Int
+    public let fadeInMs: Int
+    public let tailGainDb: Double?
+    public let headGainDb: Double?
+    public let tailBins: [Float]
+    public let headBins: [Float]
+    public let binMs: Int
+    public let detail: String?
+
+    public init(
+        kind: SmartFadeKind,
+        fromTitle: String,
+        fromArtist: String,
+        toTitle: String,
+        toArtist: String,
+        limitMs: Int,
+        overlapMs: Int = 0,
+        tailSilenceMs: Int = 0,
+        headSilenceMs: Int = 0,
+        tailSoftMs: Int = 0,
+        headSoftMs: Int = 0,
+        fadeOutMs: Int = 0,
+        fadeInMs: Int = 0,
+        tailGainDb: Double? = nil,
+        headGainDb: Double? = nil,
+        tailBins: [Float] = [],
+        headBins: [Float] = [],
+        binMs: Int = 100,
+        detail: String? = nil
+    ) {
+        self.kind = kind
+        self.fromTitle = fromTitle
+        self.fromArtist = fromArtist
+        self.toTitle = toTitle
+        self.toArtist = toArtist
+        self.limitMs = limitMs
+        self.overlapMs = overlapMs
+        self.tailSilenceMs = tailSilenceMs
+        self.headSilenceMs = headSilenceMs
+        self.tailSoftMs = tailSoftMs
+        self.headSoftMs = headSoftMs
+        self.fadeOutMs = fadeOutMs
+        self.fadeInMs = fadeInMs
+        self.tailGainDb = tailGainDb
+        self.headGainDb = headGainDb
+        self.tailBins = tailBins
+        self.headBins = headBins
+        self.binMs = binMs
+        self.detail = detail
+    }
+
+    public var hasPlan: Bool {
+        kind == .smoothOverlap || kind == .silenceTrim || kind == .beatMatch
+    }
+
+    public var headline: String {
+        switch kind {
+        case .beatMatch:
+            return "Beat-matched \(Self.formatMs(overlapMs)) overlap"
+        case .smoothOverlap:
+            let trimmed = tailSilenceMs + headSilenceMs
+            if trimmed >= 200 {
+                return "\(Self.formatMs(overlapMs)) overlap · trims \(Self.formatMs(trimmed)) silence"
+            }
+            return "\(Self.formatMs(overlapMs)) overlap"
+        case .silenceTrim:
+            return "Clean splice · trims \(Self.formatMs(tailSilenceMs + headSilenceMs)) silence"
+        case .noMatch:
+            return "Clean cut · no soft edge or beat match"
+        case .waiting:
+            return detail ?? "Waiting to analyze tracks"
+        case .checking:
+            return "Analyzing both tracks…"
+        case .excluded:
+            return detail ?? "Preserved as-is"
+        case .failed:
+            return detail ?? "Couldn't analyze audio"
+        }
+    }
+
+    public var explanation: String {
+        switch kind {
+        case .beatMatch:
+            return "Detected matching rhythmic pulses at the end of \"\(fromTitle)\" and start of \"\(toTitle)\". Both tracks will overlap for \(Self.formatMs(overlapMs)) in time with the beat."
+        case .smoothOverlap:
+            var text = "Measured the outro of \"\(fromTitle)\" and intro of \"\(toTitle)\" and planned a \(Self.formatMs(overlapMs)) crossfade"
+            if tailSilenceMs >= 200 && headSilenceMs >= 200 {
+                text += ", trimming \(Self.formatMs(tailSilenceMs)) of trailing silence and skipping \(Self.formatMs(headSilenceMs)) of leading silence"
+            } else if tailSilenceMs >= 200 {
+                text += ", trimming \(Self.formatMs(tailSilenceMs)) of trailing silence"
+            } else if headSilenceMs >= 200 {
+                text += ", skipping \(Self.formatMs(headSilenceMs)) of leading silence"
+            }
+            text += ". Outgoing tapers over \(Self.formatMs(fadeOutMs)) while incoming enters over \(Self.formatMs(fadeInMs)) with peak protection."
+            return text
+        case .silenceTrim:
+            return "Both tracks start and end strongly without a soft outro or intro, so Smart Fade skips \(Self.formatMs(tailSilenceMs + headSilenceMs)) of dead air with a \(overlapMs) ms micro-splice to avoid clicks."
+        case .noMatch:
+            return "Neither track has a quiet edge, trailing silence, or matching beat pattern, so OtoHari plays a clean gapless transition without cutting into the music."
+        case .waiting:
+            return detail ?? "Waiting for the current track to buffer before scanning the transition edges."
+        case .checking:
+            return "Decoding the outro of \"\(fromTitle)\" and intro of \"\(toTitle)\" to find the cleanest transition point."
+        case .excluded:
+            return detail ?? "Smart Fade is intentionally bypassed for this track pair."
+        case .failed:
+            return detail ?? "Smart Fade couldn't read enough audio from one of the tracks in time, so standard playback will continue cleanly."
+        }
+    }
+
+    public static func formatMs(_ ms: Int) -> String {
+        if ms < 1000 { return "\(ms) ms" }
+        if ms % 1000 == 0 { return "\(ms / 1000)s" }
+        return String(format: "%.1fs", Double(ms) / 1000.0)
+    }
+}
+
 /// Edge arrays start at the cut and run inward in 100 ms bins, on both platforms.
 struct SmartFade {
     static let choices = [0, 2000, 4000, 6000, 8000, 10000, 12000]
@@ -201,7 +341,11 @@ struct SmartFade {
 
     private let tail, head: Edge
     let tailSilence, headStart, overlap: Int
-    private let fadeIn, fadeOut: Int
+    let fadeIn, fadeOut: Int
+    let rhythmic: Bool
+    let tailSoft, headSoft: Int
+    let tailBody, headBody: Double
+    let tailReference, headReference: Reference
 
     // Tail bins count backwards from the physical end, including any dead air.
     var startBeforeEnd: Int { tailSilence + overlap }
@@ -218,6 +362,12 @@ struct SmartFade {
         self.head = head
         tailSilence = a.silence
         headStart = b.silence
+        tailSoft = a.soft
+        headSoft = b.soft
+        tailBody = a.body
+        headBody = b.body
+        tailReference = outgoing
+        headReference = incoming
 
         if a.soft == 0, b.soft == 0, a.silence == 0, b.silence == 0 {
             let aligned = Self.rhythmicOverlap(tail, head, limit: limit)
@@ -225,8 +375,10 @@ struct SmartFade {
             overlap = aligned
             fadeIn = aligned
             fadeOut = aligned
+            rhythmic = true
             return
         }
+        rhythmic = false
 
         // Don't treat soft music as disposable silence. Bring the incoming
         // track up promptly and let its natural intro play over the decay.
@@ -257,6 +409,85 @@ struct SmartFade {
                 fadeOut = min(250, span / 3)
             }
         }
+    }
+
+    private static func normalizedWaveforms(tail: Edge, head: Edge, tailGain: Double, headGain: Double,
+                                            tailBody: Double, headBody: Double) -> ([Float], [Float]) {
+        let tGain = tailGain.isFinite && tailGain > 0 ? tailGain : 1
+        let hGain = headGain.isFinite && headGain > 0 ? headGain : 1
+        var ceiling = max(tailBody, headBody, 0.02)
+        for v in tail.levels where v.isFinite { ceiling = max(ceiling, v * tGain) }
+        for v in head.levels where v.isFinite { ceiling = max(ceiling, v * hGain) }
+        let tailBins = tail.levels.reversed().map { v -> Float in
+            v.isFinite ? Float(min(1, max(0, (v * tGain) / ceiling))) : 0
+        }
+        let headBins = head.levels.map { v -> Float in
+            v.isFinite ? Float(min(1, max(0, (v * hGain) / ceiling))) : 0
+        }
+        return (tailBins, headBins)
+    }
+
+    func makeSummary(from: Track, to: Track, limit: Int) -> SmartFadeSummary {
+        let kind: SmartFadeKind
+        if rhythmic {
+            kind = .beatMatch
+        } else if overlap <= 50 && (tailSilence + headStart) >= 200 {
+            kind = .silenceTrim
+        } else {
+            kind = .smoothOverlap
+        }
+        let (tailBins, headBins) = Self.normalizedWaveforms(
+            tail: tail, head: head,
+            tailGain: tailReference.gain, headGain: headReference.gain,
+            tailBody: tailBody, headBody: headBody
+        )
+        return SmartFadeSummary(
+            kind: kind,
+            fromTitle: from.title,
+            fromArtist: from.artistName,
+            toTitle: to.title,
+            toArtist: to.artistName,
+            limitMs: limit,
+            overlapMs: overlap,
+            tailSilenceMs: tailSilence,
+            headSilenceMs: headStart,
+            tailSoftMs: tailSoft,
+            headSoftMs: headSoft,
+            fadeOutMs: fadeOut,
+            fadeInMs: fadeIn,
+            tailGainDb: tailReference.trackGainDB?.isFinite == true ? tailReference.trackGainDB : nil,
+            headGainDb: headReference.trackGainDB?.isFinite == true ? headReference.trackGainDB : nil,
+            tailBins: tailBins,
+            headBins: headBins,
+            binMs: 100
+        )
+    }
+
+    static func noMatchSummary(from: Track, to: Track, limit: Int, tail: Edge, head: Edge,
+                               outgoing: Reference, incoming: Reference) -> SmartFadeSummary {
+        let a = tail.cue(outgoing), b = head.cue(incoming)
+        let (tailBins, headBins) = normalizedWaveforms(
+            tail: tail, head: head,
+            tailGain: outgoing.gain, headGain: incoming.gain,
+            tailBody: a.body, headBody: b.body
+        )
+        return SmartFadeSummary(
+            kind: .noMatch,
+            fromTitle: from.title,
+            fromArtist: from.artistName,
+            toTitle: to.title,
+            toArtist: to.artistName,
+            limitMs: limit,
+            tailSilenceMs: a.silence,
+            headSilenceMs: b.silence,
+            tailSoftMs: a.soft,
+            headSoftMs: b.soft,
+            tailGainDb: outgoing.trackGainDB?.isFinite == true ? outgoing.trackGainDB : nil,
+            headGainDb: incoming.trackGainDB?.isFinite == true ? incoming.trackGainDB : nil,
+            tailBins: tailBins,
+            headBins: headBins,
+            binMs: 100
+        )
     }
 
     // A 15 ms tick could skip an entire 20 ms segue at double speed.

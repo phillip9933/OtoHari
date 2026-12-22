@@ -9,9 +9,10 @@ const cli = createRequire(require.resolve('@capacitor/cli/package.json'));
 const file = (name) => fileURLToPath(new URL(name, import.meta.url));
 const read = (name) => readFileSync(file(name), 'utf8');
 const plist = (name) => cli('plist').parse(read(name));
-// Only the two phone hosts support explicitly opted-in private LAN HTTP.
-for (const fileName of ['Info.plist', 'WidgetHost-Info.plist']) {
+// Phone and Apple TV hosts allow opted-in local LAN HTTP via ATS NSAllowsLocalNetworking.
+for (const fileName of ['Info.plist', 'WidgetHost-Info.plist', '../OtoHariTV/Info.plist']) {
     assert.deepEqual(plist(fileName).NSAppTransportSecurity, {
+        NSAllowsLocalNetworking: true,
         NSExceptionDomains: Object.fromEntries(['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16']
             .map(range => [range, { NSExceptionAllowsInsecureHTTPLoads: true }]))
     });

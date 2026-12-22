@@ -233,7 +233,8 @@ public struct DroppedNeedle {
         var input = address.trimmingCharacters(in: .whitespacesAndNewlines)
         while input.hasSuffix("/") { input.removeLast() }
         guard let parts = URLComponents(string: input),
-              parts.scheme?.lowercased() == "https" || (allowLocalHTTP && clientID == "otohari" && ServerAddress.localHTTP(input)),
+              parts.scheme?.lowercased() == "https" ||
+                (allowLocalHTTP && (clientID == "otohari" || clientID == "otohari-tv") && ServerAddress.localHTTP(input)),
               parts.host?.isEmpty == false, parts.user == nil, parts.password == nil,
               parts.query == nil, parts.fragment == nil, !parts.percentEncodedPath.lowercased().contains("%2f"),
               parts.path.split(separator: "/").allSatisfy({ validID(String($0)) }),
@@ -400,16 +401,17 @@ public struct DroppedNeedle {
         try Task.checkCancellation()
         guard response.status == 200, let fields = try? response.decode(Providers.self) else { throw DNError.unsupported }
         let phone = allowBrowser && clientID == "otohari"
+        let localDevice = clientID == "otohari" || clientID == "otohari-tv"
         let secure = base.scheme?.lowercased() == "https"
         let code = secure && fields.deviceAuthorization == true
         let browser = secure && phone && !code
         let plex = secure && fields.plex == true
-        guard code || plex || phone else { throw DNError.unsupported }
+        guard code || plex || phone || (!secure && localDevice) else { throw DNError.unsupported }
         var methods = [PhoneMethod]()
         var passwords: PasswordOptions?
-        if phone {
-            if code { methods.append(.code) }
-            if browser && fields.oidc == true { methods.append(.browser) }
+        if phone || (!secure && localDevice) {
+            if phone && code { methods.append(.code) }
+            if phone && browser && fields.oidc == true { methods.append(.browser) }
             var choices = [PasswordMethod]()
             if fields.local == true { choices.append(.local) }
             if fields.jellyfin == true { choices.append(.jellyfin) }
@@ -417,7 +419,7 @@ public struct DroppedNeedle {
                 passwords = PasswordOptions(client: self, choices: choices)
                 methods.append(.password)
             }
-            if plex { methods.append(.plex) }
+            if phone && plex { methods.append(.plex) }
             if browser && fields.oidc != true && (fields.deviceAuthorization == nil || fields.oidc == nil) {
                 methods.append(.browser)
             }

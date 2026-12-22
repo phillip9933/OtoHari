@@ -335,6 +335,7 @@ private struct SignalStageNode<Body: View>: View {
     let tone: SignalTone
     let badge: String?
     let last: Bool
+    var interactive: Bool = false
     @ViewBuilder let bodyContent: () -> Body
 
     var body: some View {
@@ -365,7 +366,7 @@ private struct SignalStageNode<Body: View>: View {
             }
             .padding(.bottom, last ? 2 : (television ? 22 : 14))
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: interactive ? .contain : .combine)
         #if os(tvOS)
         .focusable()
         #endif
@@ -424,6 +425,9 @@ private struct SignalDetails: View {
     let track: Track
     var dismiss: (() -> Void)? = nil
     @State private var source: String?
+    #if os(iOS)
+    @State private var showFadePlan = false
+    #endif
 
     var body: some View {
         let sourceText = source ?? language[.signalChecking]
@@ -494,8 +498,55 @@ private struct SignalDetails: View {
                     }
                 }
                 if let reason = player.smartFadeStatus {
-                    SignalStageNode(title: language[.smartFades], tone: .lossless, badge: nil, last: false) {
+                    let summary = player.smartFadeSummary
+                    let fadeTone: SignalTone = {
+                        switch summary?.kind {
+                        case .beatMatch, .smoothOverlap, .silenceTrim: return .lossless
+                        case .checking, .waiting: return .enhanced
+                        default: return .standard
+                        }
+                    }()
+                    let fadeBadge: String? = {
+                        guard let summary else { return nil }
+                        switch summary.kind {
+                        case .beatMatch: return "BEAT"
+                        case .smoothOverlap: return SmartFadeSummary.formatMs(summary.overlapMs).uppercased()
+                        case .silenceTrim: return "SPLICE"
+                        case .noMatch: return "CLEAN CUT"
+                        case .excluded: return "PRESERVED"
+                        case .failed: return "SKIPPED"
+                        case .checking: return "SCANNING"
+                        case .waiting: return nil
+                        }
+                    }()
+                    SignalStageNode(title: language[.smartFades], tone: fadeTone, badge: fadeBadge, last: false, interactive: summary != nil && !television) {
                         Text(language[reason]).font(.subheadline).foregroundStyle(colors.muted)
+                        if let summary {
+                            Text(summary.headline)
+                                .font(.subheadline.weight(summary.hasPlan ? .semibold : .medium))
+                                .foregroundStyle(summary.hasPlan ? colors.accent : colors.text)
+                            if !summary.toTitle.isEmpty {
+                                Text("\(language[.fadePlanNext]) · \(summary.toTitle)")
+                                    .font(.caption)
+                                    .foregroundStyle(colors.muted)
+                                    .lineLimit(1)
+                            }
+                            #if os(iOS)
+                            Button {
+                                showFadePlan = true
+                            } label: {
+                                Text("\(language[summary.hasPlan ? .fadePlanInspect : .fadePlanWhy]) ›")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(summary.hasPlan ? colors.accent : colors.text)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(colors.phoneRaised, in: Capsule())
+                                    .overlay(Capsule().stroke((summary.hasPlan ? colors.accent : colors.muted).opacity(0.45), lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.top, 4)
+                            #endif
+                        }
                     }
                 }
                 let output = prefs.equalizer.output
@@ -537,6 +588,26 @@ private struct SignalDetails: View {
             let audio = TrackReport(track, stored: saved).audio
             source = value ?? (audio.isEmpty ? language[.appUnavailable] : audio + " · " + language[.signalMetadata])
         }
+        #if os(iOS)
+        .onChange(of: track.id) { _ in showFadePlan = false }
+        .onChange(of: player.smartFadeSummary == nil) { missing in
+            if missing { showFadePlan = false }
+        }
+        .sheet(isPresented: $showFadePlan) {
+            if let summary = player.smartFadeSummary {
+                SmartFadePlanSheet(
+                    summary: summary,
+                    openSettings: openSetting.map { open in
+                        {
+                            showFadePlan = false
+                            dismiss?()
+                            open(.fades)
+                        }
+                    }
+                )
+            }
+        }
+        #endif
     }
 
     #if os(iOS)
@@ -552,4 +623,308 @@ private struct SignalDetails: View {
     }
     #endif
 }
+
+#if os(iOS)
+private struct SmartFadePlanSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.appLanguage) private var language
+    @Environment(\.listeningColors) private var colors
+    let summary: SmartFadeSummary
+    let openSettings: (() -> Void)?
+
+    private var tone: SignalTone {
+        switch summary.kind {
+        case .beatMatch, .smoothOverlap, .silenceTrim: return .lossless
+        case .checking, .waiting: return .enhanced
+        default: return .standard
+        }
+    }
+
+    private var modeLabel: String {
+        switch summary.kind {
+        case .beatMatch: return language[.fadeModeBeat]
+        case .smoothOverlap: return language[.fadeModeOverlap]
+        case .silenceTrim: return language[.fadeModeSplice]
+        case .noMatch: return language[.fadeModeClean]
+        case .waiting: return language[.fadeModeWaiting]
+        case .checking: return language[.fadeModeScanning]
+        case .excluded: return language[.fadeModePreserved]
+        case .failed: return language[.fadeModeFallback]
+        }
+    }
+
+    private var pillLabel: String {
+        switch summary.kind {
+        case .beatMatch: return "BEAT MATCH"
+        case .smoothOverlap: return "OVERLAP"
+        case .silenceTrim: return "SILENCE TRIM"
+        case .noMatch: return "CLEAN CUT"
+        case .waiting: return "WAITING"
+        case .checking: return "SCANNING"
+        case .excluded: return "PRESERVED"
+        case .failed: return "SKIPPED"
+        }
+    }
+
+    private static let skyColor = Color(red: 0.420, green: 0.796, blue: 1.0)
+    private static let amberColor = Color(red: 0.941, green: 0.706, blue: 0.298)
+
+    @ViewBuilder
+    private func metricRow(_ label: String, _ value: String) -> some View {
+        HStack(spacing: 8) {
+            Text(label).font(.subheadline).foregroundStyle(colors.muted)
+            Spacer(minLength: 8)
+            Text(value).font(.subheadline.weight(.medium)).foregroundStyle(colors.text)
+                .multilineTextAlignment(.trailing)
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                Text(language[.fadePlanTitle]).font(.title3.bold()).foregroundStyle(colors.text)
+                    .accessibilityAddTraits(.isHeader)
+                SignalPill(label: pillLabel, tone: tone)
+                Spacer(minLength: 0)
+                PhoneAlbumButton(label: language[.close], icon: "x") { dismiss() }
+            }
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    // Outgoing -> Incoming track pair card
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            Circle().fill(colors.accent).frame(width: 8, height: 8)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(language[.fadePlanOutgoing].uppercased())
+                                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(colors.muted)
+                                Text(summary.fromTitle).font(.subheadline.weight(.semibold)).foregroundStyle(colors.text).lineLimit(1)
+                                if !summary.fromArtist.isEmpty {
+                                    Text(summary.fromArtist).font(.caption).foregroundStyle(colors.muted).lineLimit(1)
+                                }
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        Divider().overlay(colors.line)
+                        HStack(spacing: 8) {
+                            Circle().fill(Self.skyColor).frame(width: 8, height: 8)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(language[.fadePlanIncoming].uppercased())
+                                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(colors.muted)
+                                Text(summary.toTitle).font(.subheadline.weight(.semibold)).foregroundStyle(colors.text).lineLimit(1)
+                                if !summary.toArtist.isEmpty {
+                                    Text(summary.toArtist).font(.caption).foregroundStyle(colors.muted).lineLimit(1)
+                                }
+                            }
+                            Spacer(minLength: 0)
+                        }
+                    }
+                    .padding(12)
+                    .background(colors.phoneRaised, in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(colors.line, lineWidth: 1))
+
+                    if !summary.tailBins.isEmpty && !summary.headBins.isEmpty {
+                        SmartFadeWaveformPlot(summary: summary, skyColor: Self.skyColor, amberColor: Self.amberColor)
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(summary.headline)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(summary.hasPlan ? colors.accent : colors.text)
+                        Text(summary.explanation)
+                            .font(.caption)
+                            .foregroundStyle(colors.muted)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+                    .background(colors.phoneRaised, in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(tone.color(colors).opacity(0.32), lineWidth: 1))
+
+                    VStack(spacing: 2) {
+                        metricRow(language[.fadePlanMode], modeLabel)
+                        if summary.overlapMs > 0 {
+                            metricRow(language[.fadePlanOverlap], SmartFadeSummary.formatMs(summary.overlapMs))
+                        }
+                        if summary.tailSilenceMs > 0 {
+                            metricRow(language[.fadePlanTailTrim], SmartFadeSummary.formatMs(summary.tailSilenceMs))
+                        }
+                        if summary.headSilenceMs > 0 {
+                            metricRow(language[.fadePlanHeadTrim], SmartFadeSummary.formatMs(summary.headSilenceMs))
+                        }
+                        if summary.tailSoftMs > 0 || summary.headSoftMs > 0 {
+                            let tailPart = summary.tailSoftMs > 0 ? SmartFadeSummary.formatMs(summary.tailSoftMs) : "—"
+                            let headPart = summary.headSoftMs > 0 ? SmartFadeSummary.formatMs(summary.headSoftMs) : "—"
+                            metricRow(language[.fadePlanSoftEdges], "\(tailPart) / \(headPart)")
+                        }
+                        if summary.hasPlan && (summary.fadeOutMs > 0 || summary.fadeInMs > 0) {
+                            metricRow(language[.fadePlanRamps],
+                                      "\(SmartFadeSummary.formatMs(summary.fadeOutMs)) / \(SmartFadeSummary.formatMs(summary.fadeInMs))")
+                        }
+                        metricRow(language[.fadePlanCap], SmartFadeSummary.formatMs(summary.limitMs))
+                        if summary.tailGainDb != nil || summary.headGainDb != nil {
+                            let outDb = summary.tailGainDb.map { String(format: "%+.1f dB", $0) } ?? "—"
+                            let inDb = summary.headGainDb.map { String(format: "%+.1f dB", $0) } ?? "—"
+                            metricRow(language[.fadePlanReplayGain], "\(outDb) → \(inDb)")
+                        }
+                    }
+
+                    if let openSettings {
+                        Button(language[.fadePlanSettings]) { openSettings() }
+                            .listeningSecondary()
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+        }
+        .padding(20)
+        .listeningSheetSurface()
+    }
+}
+
+private struct SmartFadeWaveformPlot: View {
+    @Environment(\.appLanguage) private var language
+    @Environment(\.listeningColors) private var colors
+    let summary: SmartFadeSummary
+    let skyColor: Color
+    let amberColor: Color
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(language[.fadePlanEnvelope].uppercased())
+                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(colors.muted)
+                Spacer(minLength: 4)
+                Text(summary.overlapMs > 0 ? SmartFadeSummary.formatMs(summary.overlapMs) : language[.fadePlanGapless])
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(summary.overlapMs > 0 ? amberColor : colors.muted)
+            }
+            Canvas { context, size in
+                let binMs = max(50, summary.binMs)
+                let tailLenMs = summary.tailBins.count * binMs
+                let headLenMs = summary.headBins.count * binMs
+                let tailEndMs = max(0, tailLenMs - summary.tailSilenceMs)
+                let overlapStartMs = max(0, tailEndMs - summary.overlapMs)
+                let headOriginMs = overlapStartMs - summary.headSilenceMs
+                let minMs = min(0, headOriginMs)
+                let maxMs = max(tailLenMs, headOriginMs + headLenMs)
+                let totalMs = CGFloat(max(1000, maxMs - minMs))
+
+                func xAt(_ ms: Int) -> CGFloat {
+                    (CGFloat(ms - minMs) / totalMs) * size.width
+                }
+
+                let midY = size.height / 2
+                let laneHeight = midY - 6
+                let trimColor = colors.muted.opacity(0.28)
+                let overlapLeft = xAt(overlapStartMs)
+                let overlapRight = xAt(tailEndMs)
+
+                if summary.overlapMs > 0 && overlapRight > overlapLeft {
+                    let band = CGRect(x: overlapLeft, y: 0, width: overlapRight - overlapLeft, height: size.height)
+                    context.fill(Path(roundedRect: band, cornerRadius: 4), with: .color(amberColor.opacity(0.16)))
+                    var leftLine = Path()
+                    leftLine.move(to: CGPoint(x: overlapLeft, y: 0))
+                    leftLine.addLine(to: CGPoint(x: overlapLeft, y: size.height))
+                    context.stroke(leftLine, with: .color(amberColor.opacity(0.7)), lineWidth: 1)
+                    var rightLine = Path()
+                    rightLine.move(to: CGPoint(x: overlapRight, y: 0))
+                    rightLine.addLine(to: CGPoint(x: overlapRight, y: size.height))
+                    context.stroke(rightLine, with: .color(amberColor.opacity(0.7)), lineWidth: 1)
+                } else {
+                    var cutLine = Path()
+                    cutLine.move(to: CGPoint(x: overlapLeft, y: 0))
+                    cutLine.addLine(to: CGPoint(x: overlapLeft, y: size.height))
+                    context.stroke(cutLine, with: .color(amberColor.opacity(0.7)), lineWidth: 1)
+                }
+
+                var divider = Path()
+                divider.move(to: CGPoint(x: 0, y: midY))
+                divider.addLine(to: CGPoint(x: size.width, y: midY))
+                context.stroke(divider, with: .color(colors.line), lineWidth: 1)
+
+                let rawBarW = (CGFloat(binMs) / totalMs) * size.width
+                let barW = max(1.5, rawBarW * 0.72)
+
+                for (i, amp) in summary.tailBins.enumerated() {
+                    let binStart = i * binMs
+                    let x = xAt(binStart)
+                    let trimmed = binStart >= tailEndMs
+                    let h = max(2, CGFloat(min(1, max(0.05, amp))) * laneHeight)
+                    let rect = CGRect(x: x, y: midY - 2 - h, width: barW, height: h)
+                    let color = trimmed ? trimColor : colors.accent.opacity(binStart >= overlapStartMs ? 0.9 : 0.75)
+                    context.fill(Path(roundedRect: rect, cornerRadius: barW / 2), with: .color(color))
+                }
+
+                for (i, amp) in summary.headBins.enumerated() {
+                    let binStart = headOriginMs + i * binMs
+                    let x = xAt(binStart)
+                    let skipped = i * binMs < summary.headSilenceMs
+                    let h = max(2, CGFloat(min(1, max(0.05, amp))) * laneHeight)
+                    let rect = CGRect(x: x, y: midY + 2, width: barW, height: h)
+                    let color = skipped ? trimColor : skyColor.opacity(binStart <= tailEndMs ? 0.9 : 0.75)
+                    context.fill(Path(roundedRect: rect, cornerRadius: barW / 2), with: .color(color))
+                }
+
+                if summary.overlapMs > 0 {
+                    let outFadeStart = max(overlapStartMs, tailEndMs - summary.fadeOutMs)
+                    var outPath = Path()
+                    outPath.move(to: CGPoint(x: xAt(overlapStartMs), y: 4))
+                    outPath.addLine(to: CGPoint(x: xAt(outFadeStart), y: 4))
+                    let steps = 16
+                    for s in 1...steps {
+                        let u = Double(s) / Double(steps)
+                        let smooth = u * u * (3 - 2 * u)
+                        let gain = cos(smooth * .pi / 2)
+                        let px = xAt(outFadeStart + Int(u * Double(tailEndMs - outFadeStart)))
+                        let py = (midY - 2) - CGFloat(gain) * (laneHeight - 2)
+                        outPath.addLine(to: CGPoint(x: px, y: py))
+                    }
+                    context.stroke(outPath, with: .color(colors.accent), lineWidth: 1.6)
+
+                    let inFadeEnd = min(tailEndMs, overlapStartMs + summary.fadeInMs)
+                    var inPath = Path()
+                    inPath.move(to: CGPoint(x: xAt(overlapStartMs), y: midY + 2))
+                    for s in 1...steps {
+                        let u = Double(s) / Double(steps)
+                        let smooth = u * u * (3 - 2 * u)
+                        let gain = sin(smooth * .pi / 2)
+                        let px = xAt(overlapStartMs + Int(u * Double(inFadeEnd - overlapStartMs)))
+                        let py = (midY + 2) + CGFloat(gain) * (laneHeight - 2)
+                        inPath.addLine(to: CGPoint(x: px, y: py))
+                    }
+                    inPath.addLine(to: CGPoint(x: xAt(tailEndMs), y: midY + laneHeight))
+                    context.stroke(inPath, with: .color(skyColor), lineWidth: 1.6)
+                }
+            }
+            .frame(height: 104)
+
+            HStack(spacing: 12) {
+                HStack(spacing: 4) {
+                    Circle().fill(colors.accent).frame(width: 7, height: 7)
+                    Text(language[.fadePlanOutgoing]).font(.caption2).foregroundStyle(colors.muted)
+                }
+                HStack(spacing: 4) {
+                    Circle().fill(skyColor).frame(width: 7, height: 7)
+                    Text(language[.fadePlanIncoming]).font(.caption2).foregroundStyle(colors.muted)
+                }
+                if summary.tailSilenceMs > 0 || summary.headSilenceMs > 0 {
+                    HStack(spacing: 4) {
+                        Circle().fill(colors.muted.opacity(0.35)).frame(width: 7, height: 7)
+                        Text(language[.fadePlanTrimmed]).font(.caption2).foregroundStyle(colors.muted)
+                    }
+                }
+            }
+        }
+        .padding(10)
+        .background(colors.phoneRaised, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(colors.line, lineWidth: 1))
+    }
+}
+#endif
 #endif

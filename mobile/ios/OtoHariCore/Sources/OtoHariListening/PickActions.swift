@@ -1,3 +1,6 @@
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 import Foundation
 
 // Preserve source order and keep each control mounted when the available width changes.
@@ -12,7 +15,7 @@ struct PickActionRows {
         var x: CGFloat = 0, y: CGFloat = 0, height: CGFloat = 0, widest: CGFloat = 0
         func alignRow() {
             for index in rowStart..<result.count {
-                let offset = (height - result[index].height) / 2
+                let offset = (height - result[index].size.height) / 2
                 result[index].origin.y += offset
             }
         }

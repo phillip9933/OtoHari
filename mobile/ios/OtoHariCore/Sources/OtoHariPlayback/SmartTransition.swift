@@ -32,7 +32,9 @@ final class SmartTransition {
 
     var mixing: Bool { tail != nil }
     private(set) var status: InterfaceLabel?
+    private(set) var summary: SmartFadeSummary?
     private var armed = false
+    private var awaitingStandby = false
     private var bufferedOnly = false
     private var clock = SmartFade.OutgoingClock()
     private var preroll = SmartFade.Preroll()
@@ -58,8 +60,10 @@ final class SmartTransition {
         reader.stop()
         candidate = nil
         status = nil
+        summary = nil
         scanRetry = SmartFade.ScanRetry()
         armed = false
+        awaitingStandby = false
         bufferedOnly = false
         clock = SmartFade.OutgoingClock()
         if preroll.requested { standby?.cancelPendingPrerolls() }
@@ -88,24 +92,47 @@ final class SmartTransition {
               SmartFade.eligible(active.source.track, next.source.track, shuffled: shuffled, profile: profile)
         else { return }
         let remaining = active.item.duration.seconds - active.item.playbackSeconds
-        guard remaining.isFinite, remaining <= 48, remaining > 1.4 else { return }
+        let locallyReady = active.source.file != nil || active.bufferedAudio != nil
+        guard remaining.isFinite, remaining > 1.4, (remaining <= 48 || locallyReady) else { return }
         if candidate === next {
-            guard scanRetry.startIfDue(now: ProcessInfo.processInfo.systemUptime, remaining: remaining,
-                                       speed: player.rate, limit: max(limit, profile.defaults.output)) else { return }
+            if awaitingStandby {
+                // Early edge analysis already completed; wait until 48 s left to allocate the standby AVQueuePlayer.
+                guard remaining <= 48 else { return }
+                awaitingStandby = false
+            } else {
+                guard scanRetry.startIfDue(now: ProcessInfo.processInfo.systemUptime, remaining: remaining,
+                                           speed: player.rate, limit: max(limit, profile.defaults.output)) else { return }
+            }
         } else {
             cancel()
             candidate = next
         }
-        status = .fadeChecking
-        let finish: @MainActor ((SmartFade.Edge, SmartFade.Edge)?) -> Void = {
-            [weak self, weak active, weak next, weak player] edges in
+        let fromTrack = active.source.track
+        let toTrack = next.source.track
+        func makeStatusSummary(_ kind: SmartFadeKind, detail: String? = nil) -> SmartFadeSummary {
+            SmartFadeSummary(
+                kind: kind,
+                fromTitle: fromTrack.title, fromArtist: fromTrack.artistName,
+                toTitle: toTrack.title, toArtist: toTrack.artistName,
+                limitMs: limit, detail: detail
+            )
+        }
+        if !awaitingStandby && summary?.hasPlan != true {
+            status = .fadeChecking
+            summary = makeStatusSummary(.checking)
+            changed()
+        }
+        let finish: @MainActor ((SmartFade.Edge, SmartFade.Edge)?, String?) -> Void = {
+            [weak self, weak active, weak next, weak player] edges, failureReason in
             guard let self, let active, let next, let player, candidate === next,
                   player.currentItem === active.item else { return }
             guard let (a, b) = edges else {
                 status = .fadeReadFailed
+                summary = makeStatusSummary(.failed, detail: failureReason)
                 if active.retryable != false && next.retryable != false {
                     scanRetry.readFailed(now: ProcessInfo.processInfo.systemUptime)
                 }
+                changed()
                 return
             }
             measurement = SmartFade.Measurement(active: active, next: next, limit: limit, tail: a, head: b)
@@ -113,12 +140,25 @@ final class SmartTransition {
                                        outgoing: active.sound.fadeReference, incoming: next.sound.fadeReference),
                   plan.fits(profile.defaults) else {
                 status = .fadeNoMatch
+                summary = SmartFade.noMatchSummary(
+                    from: active.source.track, to: next.source.track, limit: limit,
+                    tail: a, head: b, outgoing: active.sound.fadeReference, incoming: next.sound.fadeReference
+                )
+                changed()
                 return
             }
+            summary = plan.makeSummary(from: active.source.track, to: next.source.track, limit: limit)
             // A buffering item's clock may not yet be available. The timer
             // checks the real deadline again before arming either deck.
             let duration = active.item.duration.seconds
             let remaining = duration - active.item.playbackSeconds
+            if remaining.isFinite && remaining > 48 {
+                // Plan is ready early! Publish it to Signal Path and defer creating the standby player until <= 48 s.
+                status = .fadePrepared
+                awaitingStandby = true
+                changed()
+                return
+            }
             if player.timeControlStatus == .playing, remaining.isFinite,
                !plan.inTime(duration: duration, remaining: remaining, manual: profile.defaults.output),
                !plan.canPrepareBufferedCue(duration: duration, remaining: remaining, speed: player.rate,
@@ -126,10 +166,14 @@ final class SmartTransition {
                !plan.canWaitForSilence(duration: duration, remaining: remaining, manual: profile.defaults.output,
                                        speed: player.rate, gain: active.sound.gain) {
                 status = .fadeMissed
+                summary = makeStatusSummary(.failed, detail: "Too close to the end of the track to cue the crossfade.")
+                changed()
                 return
             }
             guard let copy = PlaybackItem(shadowing: next) else {
                 status = .fadeReadFailed
+                summary = makeStatusSummary(.failed, detail: "Couldn't prepare a secondary player for the upcoming track.")
+                changed()
                 return
             }
             copy.albumIntro = true
@@ -154,6 +198,7 @@ final class SmartTransition {
                             return
                         }
                         fade = refreshed
+                        self.summary = refreshed.makeSummary(from: active.source.track, to: next.source.track, limit: limit)
                         if fade.headStart > 0 {
                             let start = CMTime(value: Int64(fade.headStart), timescale: 1000)
                             let ok = await second.seek(to: start, toleranceBefore: .zero, toleranceAfter: .zero)
@@ -182,7 +227,7 @@ final class SmartTransition {
         }
         let duration = active.item.duration.seconds
         if let cached = measurement?.reuse(active, next, limit: limit, duration: duration) {
-            finish(cached)
+            finish(cached, nil)
             return
         }
         measurement = nil
@@ -192,6 +237,8 @@ final class SmartTransition {
         let timing: AudioAssetUse = scanRetry.retried ? .preciseTail : .analysis
         guard let tailScan = active.independentAsset(for: timing), let headScan = next.independentAsset() else {
             status = .fadeReadFailed
+            summary = makeStatusSummary(.failed, detail: "Couldn't open one of the audio streams for edge analysis.")
+            changed()
             return
         }
         #if OTOHARI_LOOPBACK_TEST && targetEnvironment(simulator)
@@ -205,12 +252,22 @@ final class SmartTransition {
 
     private func abandon(_ next: PlaybackItem, changed: () -> Void) {
         let missed = !mixing
+        let previousSummary = summary
         cancel()
         // Re-reading the assets cannot improve a missed deadline. A new item
         // or explicit seek/cancellation allows a retry.
         if missed {
             candidate = next
             status = .fadeMissed
+            if let prev = previousSummary {
+                summary = SmartFadeSummary(
+                    kind: .failed,
+                    fromTitle: prev.fromTitle, fromArtist: prev.fromArtist,
+                    toTitle: prev.toTitle, toArtist: prev.toArtist,
+                    limitMs: prev.limitMs,
+                    detail: "Transition wasn't ready in time before the track ended."
+                )
+            }
         }
         changed()
     }

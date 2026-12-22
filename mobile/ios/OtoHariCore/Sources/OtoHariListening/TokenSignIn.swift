@@ -1,4 +1,4 @@
-#if os(iOS)
+#if os(tvOS) || os(iOS)
 import SwiftUI
 import OtoHariCore
 
@@ -26,8 +26,13 @@ struct TokenSignIn: View {
                 }
             }
             .navigationTitle(language[.useDeviceToken])
+            #if os(iOS)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(language[.cancel]) { dismiss() } } }
+            #endif
         }
+        #if os(tvOS)
+        .onExitCommand { dismiss() }
+        #endif
         .task(id: busy) {
             guard busy else { return }
             let secret = token

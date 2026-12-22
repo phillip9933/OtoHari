@@ -6,78 +6,150 @@ final class EdgeReader {
     private final class Job: @unchecked Sendable {
         private let lock = NSLock()
         private var stopped = false
-        private var reader: AVAssetReader?
+        private var expired = false
+        private var readers: [AVAssetReader] = []
         private let deadline: TimeInterval
 
         init(timeLimit: TimeInterval) {
             deadline = ProcessInfo.processInfo.systemUptime + timeLimit
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeLimit) { [weak self] in self?.cancel() }
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeLimit) { [weak self] in self?.timeout() }
         }
         func use(_ reader: AVAssetReader) -> Bool {
             lock.lock(); defer { lock.unlock() }
             guard !stopped else { return false }
-            self.reader = reader
+            readers.append(reader)
             return true
         }
         var cancelled: Bool {
             lock.lock(); defer { lock.unlock() }; return stopped || ProcessInfo.processInfo.systemUptime >= deadline
         }
+        var timedOut: Bool {
+            lock.lock(); defer { lock.unlock() }; return expired || (!stopped && ProcessInfo.processInfo.systemUptime >= deadline)
+        }
+        private func timeout() {
+            lock.lock()
+            let shouldExpire = !stopped
+            if shouldExpire { expired = true; stopped = true }
+            let old = readers; readers.removeAll()
+            lock.unlock()
+            for reader in old { reader.cancelReading() }
+        }
         func cancel() {
-            lock.lock(); stopped = true; let old = reader; lock.unlock()
-            old?.cancelReading()
+            lock.lock(); stopped = true; let old = readers; readers.removeAll(); lock.unlock()
+            for reader in old { reader.cancelReading() }
         }
     }
     private let worker = DispatchQueue(label: "app.otohari.edges", qos: .utility)
+    private let parallel = DispatchQueue(label: "app.otohari.edges.parallel", qos: .userInitiated, attributes: .concurrent)
     private var active: Job?
+
+    private enum EdgeOutcome {
+        case ok(SmartFade.Edge)
+        case failed(String)
+    }
 
     func stop() { active?.cancel(); active = nil }
     func overlap(_ outgoing: AVAsset, _ incoming: AVAsset, duration: Double, queuedDuration: Double?, limit: Int,
                  bufferedTail: CapturedAudio?, bufferedHead: CapturedAudio?, timing: AudioAssetUse,
-                 complete: @escaping @MainActor ((SmartFade.Edge, SmartFade.Edge)?) -> Void) {
+                 complete: @escaping @MainActor ((SmartFade.Edge, SmartFade.Edge)?, String?) -> Void) {
         let maximum = Double(SmartFade.analysisWindow(limit)) / 1000
         stop()
         let job = Job(timeLimit: 30)
         active = job
-        worker.async {
+        parallel.async {
             defer { withExtendedLifetime((bufferedTail, bufferedHead)) {} }
             // A completed transfer has no need
             // to enqueue reads on the playback loader. If a format requires a MIME
             // hint, fall back only on that side, inside the original time budget.
-            func edge(_ asset: AVAsset, buffered: CapturedAudio?, tail: Bool) -> SmartFade.Edge? {
+            func edge(_ asset: AVAsset, buffered: CapturedAudio?, tail: Bool) -> EdgeOutcome {
                 let playback = tail ? duration : queuedDuration
-                if let buffered, !job.cancelled,
-                   let value = try? self.rmsEdge((tail ? timing : .analysis).asset(at: buffered.url),
-                                                 tail: tail, playback: playback, maximum: maximum, job: job) {
-                    return value
+                if let buffered, !job.cancelled {
+                    let local = self.rmsEdge((tail ? timing : .analysis).asset(at: buffered.url),
+                                             tail: tail, playback: playback, maximum: maximum, job: job)
+                    if case .ok = local { return local }
                 }
-                return try? self.rmsEdge(asset, tail: tail, playback: playback, maximum: maximum, job: job)
+                return self.rmsEdge(asset, tail: tail, playback: playback, maximum: maximum, job: job)
             }
+            let lock = NSLock()
+            var tailOutcome: EdgeOutcome?
+            var headOutcome: EdgeOutcome?
+            let group = DispatchGroup()
+            group.enter()
+            self.parallel.async {
+                let outcome = edge(outgoing, buffered: bufferedTail, tail: true)
+                lock.lock(); tailOutcome = outcome; lock.unlock()
+                group.leave()
+            }
+            group.enter()
+            self.parallel.async {
+                let outcome = edge(incoming, buffered: bufferedHead, tail: false)
+                lock.lock(); headOutcome = outcome; lock.unlock()
+                group.leave()
+            }
+            group.wait()
             let result: (SmartFade.Edge, SmartFade.Edge)?
-            if let tail = edge(outgoing, buffered: bufferedTail, tail: true),
-               let head = edge(incoming, buffered: bufferedHead, tail: false) {
+            let failureReason: String?
+            if case .ok(let tail) = tailOutcome, case .ok(let head) = headOutcome {
                 result = (tail, head)
-            } else { result = nil }
-            DispatchQueue.main.async { if self.active === job { self.active = nil; complete(job.cancelled ? nil : result) } }
+                failureReason = nil
+            } else {
+                result = nil
+                if job.timedOut {
+                    failureReason = "Timed out while reading audio for edge analysis."
+                } else if case .failed(let reason) = tailOutcome {
+                    failureReason = reason
+                } else if case .failed(let reason) = headOutcome {
+                    failureReason = reason
+                } else {
+                    failureReason = "Couldn't read enough audio from both tracks to plan a crossfade."
+                }
+            }
+            DispatchQueue.main.async {
+                if self.active === job {
+                    self.active = nil
+                    let cancelled = job.cancelled && !job.timedOut
+                    complete(cancelled ? nil : result, cancelled ? nil : failureReason)
+                }
+            }
         }
     }
 
     private func rmsEdge(_ asset: AVAsset, tail: Bool, playback: Double? = nil,
-                         maximum: Double, job: Job) throws -> SmartFade.Edge? {
-        guard !job.cancelled else { return nil }
+                         maximum: Double, job: Job) -> EdgeOutcome {
+        guard !job.cancelled else { return .failed("Edge analysis was interrupted.") }
         let estimate = asset.duration.seconds
         let length = tail ? SmartFade.scanDuration(estimate: estimate, playback: playback)
                           : SmartFade.introDuration(estimate: estimate, queued: playback)
-        guard let duration = length, let track = asset.tracks(withMediaType: .audio).first else { return nil }
+        guard let duration = length else {
+            return .failed("Track duration couldn't be verified for edge analysis.")
+        }
+        guard let track = asset.tracks(withMediaType: .audio).first else {
+            return .failed("No readable audio track found for edge analysis.")
+        }
         let bins = Int(min(duration / 2, maximum) * 10)
-        guard bins > 0 else { return nil }
+        guard bins > 0 else {
+            return .failed("Track is too short to measure a crossfade.")
+        }
         let span = Double(bins) / 10, start = tail ? max(0, duration - span) : 0
         var samples = EdgeSamples(bins: bins)
         let range = CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 48000),
                                 duration: CMTime(seconds: span, preferredTimescale: 48000))
-        let done = try scanBuffer(asset, track, job, range: range) { pcm, rate, channels, offset in
-            samples.add(pcm, rate: rate, channels: channels, offset: offset - start)
+        let done: Bool
+        do {
+            done = try scanBuffer(asset, track, job, range: range) { pcm, rate, channels, offset in
+                samples.add(pcm, rate: rate, channels: channels, offset: offset - start)
+            }
+        } catch {
+            return .failed("Audio format couldn't be decoded for edge analysis.")
         }
-        return done ? samples.finish(tail: tail, duration: duration) : nil
+        guard done else {
+            return .failed(job.timedOut ? "Timed out while reading audio for edge analysis."
+                                        : "Couldn't finish reading the audio edge in time.")
+        }
+        guard let finished = samples.finish(tail: tail, duration: duration) else {
+            return .failed("Decoded audio edge ended earlier than the container duration.")
+        }
+        return .ok(finished)
     }
 
     /// Use a separate reader instance from Smart Fade. Measuring the bar must never cancel a transition.
