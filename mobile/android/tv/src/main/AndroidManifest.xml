@@ -4,7 +4,7 @@
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <application android:localeConfig="@xml/native_locales"
         android:label="OtoHari TV" android:allowBackup="false" android:fullBackupContent="false"
-        android:dataExtractionRules="@xml/native_data_extraction_rules" android:usesCleartextTraffic="false"
+        android:dataExtractionRules="@xml/native_data_extraction_rules" android:networkSecurityConfig="@xml/tv_server_network"
         android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
         android:banner="@drawable/banner" android:icon="@drawable/launcher">
         <activity android:name=".MainActivity" android:configChanges="locale|layoutDirection|orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode|keyboard|keyboardHidden|navigation|colorMode" android:exported="true">

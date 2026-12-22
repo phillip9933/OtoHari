@@ -30,15 +30,31 @@ object ServerAddress {
 
     private val localName = Regex("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?[.]local", RegexOption.IGNORE_CASE)
 
-    // Direct explicitly permits mDNS names only. No arbitrary addresses or DNS suffixes.
+    // Match only canonical dotted-decimal RFC 1918 literals (no octal, hex, integer, or abbreviated forms).
+    internal fun privateIPv4(host: String): Boolean {
+        val parts = host.split('.')
+        if (parts.size != 4) return false
+        val octets = IntArray(4)
+        for (i in 0 until 4) {
+            val field = parts[i]
+            val value = field.toIntOrNull() ?: return false
+            if (value !in 0..255 || value.toString() != field) return false
+            octets[i] = value
+        }
+        return octets[0] == 10 ||
+            (octets[0] == 172 && octets[1] in 16..31) ||
+            (octets[0] == 192 && octets[1] == 168)
+    }
+
+    // Permit only .local mDNS names and canonical RFC 1918 LAN IPv4 literals.
     internal fun localHttp(raw: String): Boolean {
         val uri = runCatching { URI(raw) }.getOrNull() ?: return false
         val host = uri.host ?: return false
-        return uri.scheme.equals("http", true) && localName.matches(host) &&
+        return uri.scheme.equals("http", true) && (localName.matches(host) || privateIPv4(host)) &&
             uri.rawAuthority == host + (if (uri.port < 0) "" else ":" + uri.port) &&
             (uri.port == -1 || uri.port in 1..65535) && uri.rawUserInfo == null &&
             uri.rawQuery == null && uri.rawFragment == null && !uri.rawPath.contains('%') &&
-            uri.rawPath.split('/').none { it == "." || it == ".." }
+            !raw.contains('\\') && uri.rawPath.split('/').none { it == "." || it == ".." }
     }
 
     internal fun privateAddress(ip: InetAddress): Boolean =
@@ -49,7 +65,8 @@ object ServerAddress {
         if (!chain.request().url.isHttps) {
             val route = chain.connection()?.route() ?: throw IOException("Missing local connection")
             val ip = route.socketAddress.address ?: throw IOException("Missing local address")
-            if (!localName.matches(chain.request().url.host) || route.proxy.type() != Proxy.Type.DIRECT ||
+            val host = chain.request().url.host
+            if ((!localName.matches(host) && !privateIPv4(host)) || route.proxy.type() != Proxy.Type.DIRECT ||
                 !privateAddress(ip))
                 throw IOException("HTTP requires a local connection")
         }

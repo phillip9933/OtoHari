@@ -1,6 +1,7 @@
 package app.otohari.listening
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,7 +16,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.Icon
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -40,6 +46,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.*
 import app.otohari.core.*
 import app.otohari.playback.LibraryPlayer
+import app.otohari.playback.SmartFadeKind
+import app.otohari.playback.SmartFadeSummary
 import app.otohari.playback.StreamInfo
 import app.otohari.playback.playbackSource
 import kotlinx.coroutines.CancellationException
@@ -276,6 +284,8 @@ private fun SignalDetails(session: DroppedNeedle.Session, player: LibraryPlayer,
     val speed by player.preferences.speed.collectAsState()
     val settings = eq.effective
     val phase by player.smartFadeStatus.collectAsState()
+    val fadeSummary by player.smartFadeSummary.collectAsState()
+    var showFadePlan by remember(track.id, fadeSummary != null) { mutableStateOf(false) }
 
     val converted = stream?.delivery?.response?.contains("conversion", ignoreCase = true) == true
     val streamLossless = !converted && (isLosslessText(stream?.format) || (sourceLossless && stream?.format.isNullOrBlank()))
@@ -340,8 +350,73 @@ private fun SignalDetails(session: DroppedNeedle.Session, player: LibraryPlayer,
         Text(language[InterfaceLabel.SignalGain] + " · " + language.signalValue(settings.gain.name), color = muted, style = MaterialTheme.typography.bodySmall)
     }
     phase?.let { reason ->
-        SignalStageNode(language[InterfaceLabel.SmartFades], SignalTone.Lossless, null, last = false) {
+        val summary = fadeSummary
+        val fadeTone = when (summary?.kind) {
+            SmartFadeKind.BeatMatch, SmartFadeKind.SmoothOverlap, SmartFadeKind.SilenceTrim -> SignalTone.Lossless
+            SmartFadeKind.Checking, SmartFadeKind.Waiting -> SignalTone.Enhanced
+            else -> SignalTone.Standard
+        }
+        val fadeBadge = when (summary?.kind) {
+            SmartFadeKind.BeatMatch -> "BEAT"
+            SmartFadeKind.SmoothOverlap -> SmartFadeSummary.formatMs(summary.overlapMs).uppercase()
+            SmartFadeKind.SilenceTrim -> "SPLICE"
+            SmartFadeKind.NoMatch -> "CLEAN CUT"
+            SmartFadeKind.Excluded -> "PRESERVED"
+            SmartFadeKind.Failed -> "SKIPPED"
+            SmartFadeKind.Checking -> "SCANNING"
+            else -> null
+        }
+        SignalStageNode(language[InterfaceLabel.SmartFades], fadeTone, fadeBadge, last = false) {
             Text(language[reason], color = muted, style = MaterialTheme.typography.bodySmall)
+            if (summary != null) {
+                Text(
+                    summary.headline,
+                    color = if (summary.hasPlan) lime else lettering,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = if (summary.hasPlan) FontWeight.SemiBold else FontWeight.Medium
+                )
+                if (summary.toTitle.isNotBlank()) {
+                    Text(
+                        "${language[InterfaceLabel.FadePlanNext]} · ${summary.toTitle}",
+                        color = muted,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (!television) {
+                    Spacer(Modifier.height(4.dp))
+                    Surface(
+                        modifier = Modifier.clickable(role = Role.Button) { showFadePlan = true },
+                        shape = RoundedCornerShape(999.dp),
+                        color = phoneRaised,
+                        border = BorderStroke(1.dp, (if (summary.hasPlan) lime else muted).copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            "${language[if (summary.hasPlan) InterfaceLabel.FadePlanInspect else InterfaceLabel.FadePlanWhy]} ›",
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            color = if (summary.hasPlan) lime else lettering,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
+    }
+    if (showFadePlan && !television) {
+        fadeSummary?.let { summary ->
+            SmartFadePlanDialog(
+                summary = summary,
+                close = { showFadePlan = false },
+                openSettings = openSetting?.let { open ->
+                    {
+                        showFadePlan = false
+                        dismiss?.invoke()
+                        open(SettingsTopic.Fades)
+                    }
+                }
+            )
         }
     }
     val outputTone = if (streamLossless) SignalTone.Lossless else SignalTone.Standard
@@ -543,5 +618,287 @@ private fun TrackFacts(session: DroppedNeedle.Session, player: LibraryPlayer, tr
                 }
             },
         )
+    }
+}
+
+private val signalSky = Color(0xFF6BCBFF)
+
+@Composable
+private fun SmartFadePlanDialog(
+    summary: SmartFadeSummary,
+    close: () -> Unit,
+    openSettings: (() -> Unit)?
+) {
+    val language = LocalLanguage.current.active
+    val scroll = rememberScrollState()
+    val tone = when (summary.kind) {
+        SmartFadeKind.BeatMatch, SmartFadeKind.SmoothOverlap, SmartFadeKind.SilenceTrim -> SignalTone.Lossless
+        SmartFadeKind.Checking, SmartFadeKind.Waiting -> SignalTone.Enhanced
+        else -> SignalTone.Standard
+    }
+    val modeLabel = when (summary.kind) {
+        SmartFadeKind.BeatMatch -> language[InterfaceLabel.FadeModeBeat]
+        SmartFadeKind.SmoothOverlap -> language[InterfaceLabel.FadeModeOverlap]
+        SmartFadeKind.SilenceTrim -> language[InterfaceLabel.FadeModeSplice]
+        SmartFadeKind.NoMatch -> language[InterfaceLabel.FadeModeClean]
+        SmartFadeKind.Waiting -> language[InterfaceLabel.FadeModeWaiting]
+        SmartFadeKind.Checking -> language[InterfaceLabel.FadeModeScanning]
+        SmartFadeKind.Excluded -> language[InterfaceLabel.FadeModePreserved]
+        SmartFadeKind.Failed -> language[InterfaceLabel.FadeModeFallback]
+    }
+    val pillLabel = when (summary.kind) {
+        SmartFadeKind.BeatMatch -> "BEAT MATCH"
+        SmartFadeKind.SmoothOverlap -> "OVERLAP"
+        SmartFadeKind.SilenceTrim -> "SILENCE TRIM"
+        SmartFadeKind.NoMatch -> "CLEAN CUT"
+        SmartFadeKind.Waiting -> "WAITING"
+        SmartFadeKind.Checking -> "SCANNING"
+        SmartFadeKind.Excluded -> "PRESERVED"
+        SmartFadeKind.Failed -> "SKIPPED"
+    }
+
+    AlertDialog(
+        onDismissRequest = close,
+        title = {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(language[InterfaceLabel.FadePlanTitle], Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                SignalPill(pillLabel, tone)
+            }
+        },
+        text = {
+            Column(Modifier.verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                // Outgoing -> Incoming track pair card
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = phoneRaised,
+                    border = BorderStroke(1.dp, muted.copy(alpha = 0.25f))
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(lime))
+                            Column(Modifier.weight(1f)) {
+                                Text(language[InterfaceLabel.FadePlanOutgoing].uppercase(), color = muted, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace)
+                                Text(summary.fromTitle, color = lettering, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (summary.fromArtist.isNotBlank()) {
+                                    Text(summary.fromArtist, color = muted, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(muted.copy(alpha = 0.18f)))
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(signalSky))
+                            Column(Modifier.weight(1f)) {
+                                Text(language[InterfaceLabel.FadePlanIncoming].uppercase(), color = muted, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace)
+                                Text(summary.toTitle, color = lettering, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (summary.toArtist.isNotBlank()) {
+                                    Text(summary.toArtist, color = muted, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Dual-track crossfade visual diagram
+                if (summary.tailBins.isNotEmpty() && summary.headBins.isNotEmpty()) {
+                    SmartFadeWaveformPlot(summary)
+                }
+
+                // Plain-English explanation
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = phoneRaised,
+                    border = BorderStroke(1.dp, tone.dotColor().copy(alpha = 0.28f))
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(summary.headline, color = if (summary.hasPlan) lime else lettering, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(summary.explanation, color = muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+
+                // Metrics breakdown
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Fact(language[InterfaceLabel.FadePlanMode], modeLabel)
+                    if (summary.overlapMs > 0) Fact(language[InterfaceLabel.FadePlanOverlap], SmartFadeSummary.formatMs(summary.overlapMs))
+                    if (summary.tailSilenceMs > 0) Fact(language[InterfaceLabel.FadePlanTailTrim], SmartFadeSummary.formatMs(summary.tailSilenceMs))
+                    if (summary.headSilenceMs > 0) Fact(language[InterfaceLabel.FadePlanHeadTrim], SmartFadeSummary.formatMs(summary.headSilenceMs))
+                    if (summary.tailSoftMs > 0 || summary.headSoftMs > 0) {
+                        val tailPart = if (summary.tailSoftMs > 0) SmartFadeSummary.formatMs(summary.tailSoftMs) else "—"
+                        val headPart = if (summary.headSoftMs > 0) SmartFadeSummary.formatMs(summary.headSoftMs) else "—"
+                        Fact(language[InterfaceLabel.FadePlanSoftEdges], "$tailPart / $headPart")
+                    }
+                    if (summary.hasPlan && (summary.fadeOutMs > 0 || summary.fadeInMs > 0)) {
+                        Fact(language[InterfaceLabel.FadePlanRamps], "${SmartFadeSummary.formatMs(summary.fadeOutMs)} / ${SmartFadeSummary.formatMs(summary.fadeInMs)}")
+                    }
+                    Fact(language[InterfaceLabel.FadePlanCap], SmartFadeSummary.formatMs(summary.limitMs))
+                    if (summary.tailGainDb != null || summary.headGainDb != null) {
+                        val outDb = summary.tailGainDb?.let { String.format(java.util.Locale.US, "%+.1f dB", it) } ?: "—"
+                        val inDb = summary.headGainDb?.let { String.format(java.util.Locale.US, "%+.1f dB", it) } ?: "—"
+                        Fact(language[InterfaceLabel.FadePlanReplayGain], "$outDb → $inDb")
+                    }
+                }
+
+                if (openSettings != null) {
+                    SecondaryButton(
+                        onClick = openSettings,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(language[InterfaceLabel.FadePlanSettings])
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Key(language[InterfaceLabel.Close], click = close)
+        }
+    )
+}
+
+@Composable
+private fun SmartFadeWaveformPlot(summary: SmartFadeSummary) {
+    val language = LocalLanguage.current.active
+    val tailColor = lime
+    val headColor = signalSky
+    val trimColor = muted.copy(alpha = 0.28f)
+    val overlapFill = signalAmber.copy(alpha = 0.16f)
+    val overlapStroke = signalAmber.copy(alpha = 0.7f)
+    val dividerColor = muted.copy(alpha = 0.22f)
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = phoneRaised,
+        border = BorderStroke(1.dp, muted.copy(alpha = 0.25f))
+    ) {
+        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(language[InterfaceLabel.FadePlanEnvelope].uppercase(), color = muted, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace)
+                Text(
+                    if (summary.overlapMs > 0) SmartFadeSummary.formatMs(summary.overlapMs) else language[InterfaceLabel.FadePlanGapless],
+                    color = if (summary.overlapMs > 0) signalAmber else muted,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+            Canvas(Modifier.fillMaxWidth().height(104.dp)) {
+                val binMs = summary.binMs.coerceAtLeast(50)
+                val tailLenMs = summary.tailBins.size * binMs
+                val headLenMs = summary.headBins.size * binMs
+                val tailEndMs = (tailLenMs - summary.tailSilenceMs).coerceAtLeast(0)
+                val overlapStartMs = (tailEndMs - summary.overlapMs).coerceAtLeast(0)
+                val headOriginMs = overlapStartMs - summary.headSilenceMs
+                val minMs = minOf(0, headOriginMs)
+                val maxMs = maxOf(tailLenMs, headOriginMs + headLenMs)
+                val totalMs = (maxMs - minMs).coerceAtLeast(1000).toFloat()
+
+                fun xAt(ms: Int): Float = ((ms - minMs) / totalMs) * size.width
+
+                val midY = size.height / 2f
+                val laneHeight = midY - 6.dp.toPx()
+
+                // Overlap highlight zone
+                val overlapLeft = xAt(overlapStartMs)
+                val overlapRight = xAt(tailEndMs)
+                if (summary.overlapMs > 0 && overlapRight > overlapLeft) {
+                    drawRoundRect(
+                        color = overlapFill,
+                        topLeft = Offset(overlapLeft, 0f),
+                        size = Size(overlapRight - overlapLeft, size.height),
+                        cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                    )
+                    drawLine(overlapStroke, Offset(overlapLeft, 0f), Offset(overlapLeft, size.height), strokeWidth = 1.dp.toPx())
+                    drawLine(overlapStroke, Offset(overlapRight, 0f), Offset(overlapRight, size.height), strokeWidth = 1.dp.toPx())
+                } else {
+                    drawLine(overlapStroke, Offset(overlapLeft, 0f), Offset(overlapLeft, size.height), strokeWidth = 1.dp.toPx())
+                }
+
+                // Center divider between Outgoing (top) and Incoming (bottom)
+                drawLine(dividerColor, Offset(0f, midY), Offset(size.width, midY), strokeWidth = 1.dp.toPx())
+
+                val rawBarW = (binMs / totalMs) * size.width
+                val barW = (rawBarW * 0.72f).coerceAtLeast(1.5f)
+
+                // Outgoing bars (top lane, growing up from center divider)
+                summary.tailBins.forEachIndexed { i, amp ->
+                    val binStart = i * binMs
+                    val x = xAt(binStart)
+                    val trimmed = binStart >= tailEndMs
+                    val h = (amp.coerceIn(0.05f, 1f) * laneHeight).coerceAtLeast(2f)
+                    drawRoundRect(
+                        color = if (trimmed) trimColor else tailColor.copy(alpha = if (binStart >= overlapStartMs) 0.9f else 0.75f),
+                        topLeft = Offset(x, midY - 2.dp.toPx() - h),
+                        size = Size(barW, h),
+                        cornerRadius = CornerRadius(barW / 2f, barW / 2f)
+                    )
+                }
+
+                // Incoming bars (bottom lane, growing down from center divider)
+                summary.headBins.forEachIndexed { i, amp ->
+                    val binStart = headOriginMs + i * binMs
+                    val x = xAt(binStart)
+                    val skipped = i * binMs < summary.headSilenceMs
+                    val h = (amp.coerceIn(0.05f, 1f) * laneHeight).coerceAtLeast(2f)
+                    drawRoundRect(
+                        color = if (skipped) trimColor else headColor.copy(alpha = if (binStart <= tailEndMs) 0.9f else 0.75f),
+                        topLeft = Offset(x, midY + 2.dp.toPx()),
+                        size = Size(barW, h),
+                        cornerRadius = CornerRadius(barW / 2f, barW / 2f)
+                    )
+                }
+
+                // Smooth fade-out & fade-in gain curves across the overlap
+                if (summary.overlapMs > 0) {
+                    val outFadeStart = (tailEndMs - summary.fadeOutMs).coerceAtLeast(overlapStartMs)
+                    val outPath = Path().apply {
+                        moveTo(xAt(overlapStartMs), 4.dp.toPx())
+                        lineTo(xAt(outFadeStart), 4.dp.toPx())
+                        val steps = 16
+                        for (s in 1..steps) {
+                            val u = s.toFloat() / steps
+                            val smooth = u * u * (3f - 2f * u)
+                            val gain = kotlin.math.cos(smooth * Math.PI / 2.0).toFloat()
+                            val px = xAt((outFadeStart + u * (tailEndMs - outFadeStart)).toInt())
+                            val py = (midY - 2.dp.toPx()) - gain * (laneHeight - 2.dp.toPx())
+                            lineTo(px, py)
+                        }
+                    }
+                    drawPath(outPath, color = tailColor, style = Stroke(width = 1.6.dp.toPx()))
+
+                    val inFadeEnd = (overlapStartMs + summary.fadeInMs).coerceAtMost(tailEndMs)
+                    val inPath = Path().apply {
+                        moveTo(xAt(overlapStartMs), midY + 2.dp.toPx())
+                        val steps = 16
+                        for (s in 1..steps) {
+                            val u = s.toFloat() / steps
+                            val smooth = u * u * (3f - 2f * u)
+                            val gain = kotlin.math.sin(smooth * Math.PI / 2.0).toFloat()
+                            val px = xAt((overlapStartMs + u * (inFadeEnd - overlapStartMs)).toInt())
+                            val py = (midY + 2.dp.toPx()) + gain * (laneHeight - 2.dp.toPx())
+                            lineTo(px, py)
+                        }
+                        lineTo(xAt(tailEndMs), midY + laneHeight)
+                    }
+                    drawPath(inPath, color = headColor, style = Stroke(width = 1.6.dp.toPx()))
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(tailColor))
+                    Text(language[InterfaceLabel.FadePlanOutgoing], color = muted, fontSize = 10.sp)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(headColor))
+                    Text(language[InterfaceLabel.FadePlanIncoming], color = muted, fontSize = 10.sp)
+                }
+                if (summary.tailSilenceMs > 0 || summary.headSilenceMs > 0) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Box(Modifier.size(7.dp).clip(CircleShape).background(trimColor))
+                        Text(language[InterfaceLabel.FadePlanTrimmed], color = muted, fontSize = 10.sp)
+                    }
+                }
+            }
+        }
     }
 }

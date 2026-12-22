@@ -142,6 +142,8 @@ final class SmartFadeAudio {
         private final double[] energy;
         private final int[] counts;
         private int rate, channels, frames;
+        private long previousTimeUs = Long.MIN_VALUE;
+        private boolean repeatedBuffer;
         byte[] wave;
 
         Edge(long duration, int window, long startUs, boolean tail) {
@@ -190,6 +192,11 @@ final class SmartFadeAudio {
             long first = Math.round((timeUs - startUs) * rate / 1000000d);
             int size = data.remaining() / frameBytes;
             if (first >= frames || first + size <= 0) return false;
+            // A repeated 20 ms packet still fits inside the per-bin tolerance.
+            if (size > 0) {
+                if (timeUs <= previousTimeUs) repeatedBuffer = true;
+                previousTimeUs = timeUs;
+            }
             data.order(ByteOrder.LITTLE_ENDIAN);
             if (first < 0) data.position(data.position() + (int) -first * frameBytes);
             int end = (int) Math.min(frames, first + size);
@@ -215,9 +222,23 @@ final class SmartFadeAudio {
 
         void finish() throws IOException {
             int expected = frames * channels / rms.length;
+            if (expected == 0 || repeatedBuffer) throw new IOException("Audio edge is incomplete.");
+            // Real-world MP3/AAC/Opus/FLAC containers often report a header duration
+            // 20-180 ms longer than the final decoded PCM sample (frame padding / priming).
+            // On full analysis windows (>= 1 s), allow up to 2 outermost physical-EOF bins
+            // on the tail (and 1 priming bin on the head) to be partial/empty while still
+            // rejecting interior gaps or duplicates.
+            int eofSlack = rms.length >= 10 ? (tail ? 2 : 1) : 0;
             for (int i = 0; i < rms.length; i++) {
-                // Missing PCM (unsupported seek, truncated file) is never inferred to be silence.
-                if (expected == 0 || counts[i] < expected * .9 || counts[i] > expected * 1.1) throw new IOException("Audio edge is incomplete.");
+                if (counts[i] > expected * 1.25) throw new IOException("Audio edge is incomplete.");
+                if (counts[i] < expected * 0.75) {
+                    // A short penultimate bin followed by PCM is a gap, not EOF padding.
+                    if (i < eofSlack && (i == 0 || counts[0] == 0)) {
+                        rms[i] = counts[i] > 0 ? (float) Math.sqrt(energy[i] / expected) : 0f;
+                        continue;
+                    }
+                    throw new IOException("Audio edge is incomplete.");
+                }
                 rms[i] = (float) Math.sqrt(energy[i] / counts[i]);
             }
         }
@@ -240,7 +261,7 @@ final class SmartFadeAudio {
 
     /** Android's extractor may seek to container metadata. Serve validated DN ranges within a per-edge budget. */
     private static final class Ranges extends MediaDataSource {
-        private static final int BLOCK = 128 * 1024;
+        private static final int BLOCK = 256 * 1024;
         private static final Pattern RANGE = Pattern.compile("bytes (\\d+)-(\\d+)/(\\d+)");
         private final Request request;
         private final OkHttpClient http;
@@ -253,7 +274,7 @@ final class SmartFadeAudio {
         }
         private void fill(long position) throws IOException {
             job.check();
-            if (++requests > 96 || used >= 12L * 1024 * 1024) throw new IOException("Range budget unavailable.");
+            if (++requests > 128 || used >= 24L * 1024 * 1024) throw new IOException("Range budget unavailable.");
             try (Response response = job.open(http, request, "bytes=" + position + "-" + (position + BLOCK - 1))) {
                 Matcher range = RANGE.matcher(response.header("Content-Range", ""));
                 if (response.code() != 206 || response.body() == null || !range.matches()) throw new IOException("Track cannot be ranged.");

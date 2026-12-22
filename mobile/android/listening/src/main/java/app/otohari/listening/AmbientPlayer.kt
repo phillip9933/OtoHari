@@ -107,31 +107,41 @@ internal fun AmbientVideoDownloads() {
         color = muted,
         style = MaterialTheme.typography.bodySmall,
     )
+    val television = LocalTelevision.current
     for (scene in AmbientScene.entries) {
         val state = states[scene] ?: AmbientDownloadState.NotDownloaded
         val sizeText = storageSize(scene.expectedBytes)
         Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("${scene.title} · $sizeText", Modifier.weight(1f), color = lettering)
-                when (state) {
-                    is AmbientDownloadState.NotDownloaded -> SecondaryButton(
-                        onClick = { store.download(scene) },
-                        modifier = Modifier.semantics { contentDescription = "Download ${scene.title}" },
-                    ) { Text("Download") }
-                    is AmbientDownloadState.Downloading -> TextButton(
-                        onClick = { store.cancel(scene) },
-                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .semantics { contentDescription = "Cancel ${scene.title} download" },
-                    ) { Text("Cancel") }
-                    is AmbientDownloadState.Downloaded -> TextButton(
-                        onClick = { store.remove(scene) },
-                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .semantics { contentDescription = "Remove ${scene.title} video" },
-                    ) { Text("Remove") }
-                    is AmbientDownloadState.Failed -> SecondaryButton(
-                        onClick = { store.download(scene) },
-                        modifier = Modifier.semantics { contentDescription = "Retry ${scene.title} download" },
-                    ) { Text("Retry") }
+                if (television) {
+                    when (state) {
+                        is AmbientDownloadState.NotDownloaded -> Key("Download") { store.download(scene) }
+                        is AmbientDownloadState.Downloading -> Key("Cancel") { store.cancel(scene) }
+                        is AmbientDownloadState.Downloaded -> Key("Remove") { store.remove(scene) }
+                        is AmbientDownloadState.Failed -> Key("Retry") { store.download(scene) }
+                    }
+                } else {
+                    when (state) {
+                        is AmbientDownloadState.NotDownloaded -> SecondaryButton(
+                            onClick = { store.download(scene) },
+                            modifier = Modifier.semantics { contentDescription = "Download ${scene.title}" },
+                        ) { Text("Download") }
+                        is AmbientDownloadState.Downloading -> TextButton(
+                            onClick = { store.cancel(scene) },
+                            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .semantics { contentDescription = "Cancel ${scene.title} download" },
+                        ) { Text("Cancel") }
+                        is AmbientDownloadState.Downloaded -> TextButton(
+                            onClick = { store.remove(scene) },
+                            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .semantics { contentDescription = "Remove ${scene.title} video" },
+                        ) { Text("Remove") }
+                        is AmbientDownloadState.Failed -> SecondaryButton(
+                            onClick = { store.download(scene) },
+                            modifier = Modifier.semantics { contentDescription = "Retry ${scene.title} download" },
+                        ) { Text("Retry") }
+                    }
                 }
             }
             when (state) {

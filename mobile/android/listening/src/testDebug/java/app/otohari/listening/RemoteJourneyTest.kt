@@ -13817,6 +13817,12 @@ class RemoteJourneyTest {
         ui.onNodeWithText(if (japanese) "オーディオ" else "Audio").performClick()
         ui.onNodeWithText(if (japanese) "信号経路" else "Signal path").performScrollTo().performClick()
         ui.onNodeWithText(if (japanese) "アルバムの曲間を維持" else "Preserving album timing").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText(if (japanese) "詳細を見る ›" else "Why this happened ›").performScrollTo().performClick()
+        ui.onNodeWithText(if (japanese) "スマートフェード計画" else "Smart Fade plan").assertIsDisplayed()
+        ui.onNodeWithText(if (japanese) "切り替えモード" else "Transition mode").assertIsDisplayed()
+        ui.onNodeWithText("Encore").assertIsDisplayed()
+        ui.onAllNodesWithText(if (japanese) "閉じる" else "Close").onLast().performClick()
+        ui.onNodeWithText(if (japanese) "スマートフェード計画" else "Smart Fade plan").assertDoesNotExist()
         ui.runOnIdle { library.setSmartFade(0) }
         ui.onNodeWithText(if (japanese) "アルバムの曲間を維持" else "Preserving album timing").assertDoesNotExist()
         ui.onNodeWithText(if (japanese) "音声処理" else "Audio processing").assertExists()

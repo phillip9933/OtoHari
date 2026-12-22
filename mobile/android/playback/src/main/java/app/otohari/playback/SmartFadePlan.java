@@ -22,7 +22,7 @@ final class SmartFadePlan {
         final int silenceMs, softMs;
         final boolean silentWindow;
         final double body, gain;
-        private final float[] rms, peaks;
+        final float[] rms, peaks;
 
         Edge(long duration, float[] rms, float[] peaks, Double trackGainDb, double gain) {
             this.duration = duration;
@@ -135,7 +135,8 @@ final class SmartFadePlan {
     final Edge tail, head;
     final int overlapMs, headStartMs;
     final long tailEndMs;
-    private final int fadeOutMs, fadeInMs;
+    final int fadeOutMs, fadeInMs;
+    final boolean rhythmic;
 
     // A delayed tick is still safe inside measured trailing silence.
     boolean canStart(long elapsed, long tolerance) {
@@ -151,8 +152,10 @@ final class SmartFadePlan {
                 Math.min(tail.available(), head.available()));
         int max = tail.silentWindow && head.silentWindow ? 0 : (int) Math.max(0, Math.min(limitMs, window));
         int overlap, out, in;
+        boolean beat = false;
         if (tail.softMs == 0 && head.softMs == 0 && tail.silenceMs == 0 && head.silenceMs == 0) {
             overlap = rhythmicOverlap(tail, head, max);
+            beat = overlap >= 400;
             out = in = overlap;
         } else if (tail.softMs > 0 && head.softMs > 0) {
             overlap = Math.min(max, tail.softMs + head.softMs);
@@ -175,6 +178,7 @@ final class SmartFadePlan {
         overlapMs = overlap;
         fadeOutMs = Math.min(overlap, out);
         fadeInMs = in;
+        rhythmic = beat && overlap >= 400;
     }
 
     // Four samples per short ramp, including a 20 ms segue at double speed.

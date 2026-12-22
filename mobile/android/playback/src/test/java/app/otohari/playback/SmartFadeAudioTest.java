@@ -33,6 +33,22 @@ public class SmartFadeAudioTest {
         assertThrows(IOException.class, edge::finish);
     }
 
+    @Test public void eofToleranceRejectsResumedAudioAndRepeatedShortPackets() throws Exception {
+        int pcm = AudioFormat.ENCODING_PCM_16BIT;
+        SmartFadeAudio.Edge resumed = new SmartFadeAudio.Edge(60000, 1200, 58800000, true);
+        assertTrue(resumed.sample(ByteBuffer.allocate(8000 * 2), 8000, 1, pcm, 58800000));
+        assertTrue(resumed.sample(ByteBuffer.allocate(800 * 2), 8000, 1, pcm, 59900000));
+        assertThrows(IOException.class, resumed::finish);
+
+        SmartFadeAudio.Edge duplicate = new SmartFadeAudio.Edge(60000, 1200, 0, false);
+        for (int n = 0; n < 60; n++) {
+            assertTrue(duplicate.sample(ByteBuffer.allocate(160 * 2), 8000, 1, pcm, n * 20000L));
+        }
+        duplicate.finish();
+        assertTrue(duplicate.sample(ByteBuffer.allocate(160 * 2), 8000, 1, pcm, 1180000));
+        assertThrows(IOException.class, duplicate::finish);
+    }
+
     @Test public void badPcmIsNotSilence() {
         SmartFadeAudio.Edge head = new SmartFadeAudio.Edge(60000, 500, 0, false);
         ByteBuffer invalid = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putFloat(Float.NaN);
@@ -40,5 +56,31 @@ public class SmartFadeAudioTest {
         assertThrows(IOException.class, () -> head.sample(invalid, 44100, 1, AudioFormat.ENCODING_PCM_FLOAT, 0));
         assertThrows(IOException.class, () -> head.sample(ByteBuffer.allocate(3), 44100, 1, AudioFormat.ENCODING_PCM_16BIT, 0));
         assertNull(head.wave);
+    }
+
+    @Test public void fullWindowToleratesShortContainerEofWithoutAdmittingInteriorGaps() throws Exception {
+        // 1.2s tail window (12 bins) where the final 150ms ends early (container EOF padding).
+        SmartFadeAudio.Edge tail = new SmartFadeAudio.Edge(60000, 1200, 58800000, true);
+        int pcm = AudioFormat.ENCODING_PCM_16BIT;
+        ByteBuffer body = ByteBuffer.allocate(8400 * 2).order(ByteOrder.LITTLE_ENDIAN); // 1.05s at 8kHz mono
+        while (body.hasRemaining()) body.putShort((short) 12000);
+        body.flip();
+        assertTrue(tail.sample(body, 8000, 1, pcm, 58800000));
+        tail.finish();
+        assertEquals(0f, tail.rms[0], 0.0001f);
+        assertTrue(tail.rms[1] > 0f);
+        assertTrue(tail.rms[2] > 0.3f);
+
+        // Interior gap on a 1.2s window must still fail.
+        SmartFadeAudio.Edge gapped = new SmartFadeAudio.Edge(60000, 1200, 58800000, true);
+        ByteBuffer partA = ByteBuffer.allocate(4000 * 2).order(ByteOrder.LITTLE_ENDIAN);
+        while (partA.hasRemaining()) partA.putShort((short) 12000);
+        partA.flip();
+        assertTrue(gapped.sample(partA, 8000, 1, pcm, 58800000)); // 58.8s..59.3s
+        ByteBuffer partB = ByteBuffer.allocate(4000 * 2).order(ByteOrder.LITTLE_ENDIAN);
+        while (partB.hasRemaining()) partB.putShort((short) 12000);
+        partB.flip();
+        assertTrue(gapped.sample(partB, 8000, 1, pcm, 59500000)); // skips 59.3s..59.5s (interior)
+        assertThrows(IOException.class, gapped::finish);
     }
 }

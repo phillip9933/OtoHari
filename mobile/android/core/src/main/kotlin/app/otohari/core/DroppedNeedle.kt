@@ -138,12 +138,17 @@ class DroppedNeedle private constructor(
     constructor(address: String, clientID: String) : this(address, clientID, ::fetch, { System.nanoTime() / 1_000_000 }, { delay(it) }, null, liveEvents = true)
 
     companion object {
-        /** Direct installation only, after explicit agreement in the connection form. */
-        fun localPhone(address: String) = localPhone(address, ::fetch)
+        /** Direct phone or TV installation only, after explicit agreement in the connection form. */
+        fun localPhone(address: String) = localDevice(address, "otohari", ::fetch)
 
-        internal fun localPhone(address: String, transport: suspend (Request, Long) -> Reply): DroppedNeedle {
-            require(!libraryOnly && ServerAddress.localHttp(address))
-            return DroppedNeedle(address, "otohari", transport, { System.nanoTime() / 1_000_000 },
+        fun localDevice(address: String, clientID: String) = localDevice(address, clientID, ::fetch)
+
+        internal fun localPhone(address: String, transport: suspend (Request, Long) -> Reply): DroppedNeedle =
+            localDevice(address, "otohari", transport)
+
+        internal fun localDevice(address: String, clientID: String, transport: suspend (Request, Long) -> Reply): DroppedNeedle {
+            require(!libraryOnly && (clientID == "otohari" || clientID == "otohari-tv") && ServerAddress.localHttp(address))
+            return DroppedNeedle(address, clientID, transport, { System.nanoTime() / 1_000_000 },
                 { delay(it) }, null, liveEvents = true, allowLocalHttp = true)
         }
 
@@ -167,8 +172,8 @@ class DroppedNeedle private constructor(
             val token = saved.getString("token")
             require(token.matches(Regex("[!-~]{1,8192}")))
             val server = saved.getString("server")
-            val client = if (clientID == "otohari" && saved.opt("localHttpAddress") == server)
-                localPhone(server) else DroppedNeedle(server, clientID)
+            val client = if ((clientID == "otohari" || clientID == "otohari-tv") && saved.opt("localHttpAddress") == server)
+                localDevice(server, clientID) else DroppedNeedle(server, clientID)
             val configured = if (!saved.has("proxy")) client else saved.getJSONObject("proxy").let {
                 client.withProxy(it.get("id") as String, it.get("secret") as String)
             }
@@ -177,7 +182,7 @@ class DroppedNeedle private constructor(
     }
 
     private val base = address.trim().trimEnd('/').toHttpUrl().also {
-        require(it.isHttps || allowLocalHttp && clientID == "otohari" && !libraryOnly && ServerAddress.localHttp(address))
+        require(it.isHttps || allowLocalHttp && (clientID == "otohari" || clientID == "otohari-tv") && !libraryOnly && ServerAddress.localHttp(address))
         require(it.username.isEmpty() && it.password.isEmpty() && it.query == null && it.fragment == null)
         require(it.pathSegments.none { part -> part.any { c -> c in "/\\%" } })
     }
@@ -323,10 +328,11 @@ class DroppedNeedle private constructor(
         if (response.status != 200) throw LinkFailure("Couldn’t check sign-in options.")
         val fields = response.json()
         val phone = allowBrowser && clientID == "otohari"
-        val passwords = if (phone) PasswordOptions(fields.opt("local") == true, fields.opt("jellyfin") == true)
+        val localDevice = clientID == "otohari" || clientID == "otohari-tv"
+        val passwords = if (phone || (!base.isHttps && localDevice)) PasswordOptions(fields.opt("local") == true, fields.opt("jellyfin") == true)
             .takeIf { it.choices.isNotEmpty() } else null
         if (!base.isHttps) {
-            if (!phone) throw unsupported()
+            if (!localDevice) throw unsupported()
             return Pairing(false, passwords = passwords)
         }
         return when (fields.opt("device_authorization")) {

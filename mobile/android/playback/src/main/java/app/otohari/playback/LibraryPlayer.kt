@@ -499,6 +499,7 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
     private val smart = SmartTransition(context.applicationContext, scope, local, session, http,
         preferences, downloads, processor, ::updateJoins)
     val smartFadeStatus get() = smart.status
+    val smartFadeSummary get() = smart.summary
     private var advancingSpeaker = false
     private fun smartAdvance() = smart.advancing || advancingSpeaker
     private val reporter = ListenReporter(engine, session, offlineHistory, ::smartAdvance, { duration }) { current }
