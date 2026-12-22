@@ -57,6 +57,12 @@ final class PhoneSelection: ObservableObject {
         rows = MusicRows(songs: songs, local: local)
     }
 
+    func holdSong(_ songs: [Track], at index: Int) {
+        guard !busy, !isSelecting, songs.indices.contains(index) else { return }
+        begin(MusicRows(songs: songs, local: false), at: index)
+        range.end()
+    }
+
     fileprivate func begin(_ rows: MusicRows, at index: Int) {
         guard !busy, (0..<rows.count).contains(index) else { return }
         if let old = self.rows, old.local != rows.local || old.picks.isEmpty != rows.picks.isEmpty || old.count > rows.count ||

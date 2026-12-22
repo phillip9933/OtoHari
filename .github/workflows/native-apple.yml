@@ -127,3 +127,34 @@ jobs:
           path: ${{ runner.temp }}/OtoHariTV.zip
           retention-days: 1
           if-no-files-found: error
+
+  ios-archive:
+    if: inputs.journeys_only != true && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/development/native-apple' && github.actor == github.repository_owner
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Archive the public iOS source without signing
+        working-directory: mobile/ios
+        run: |
+          set -euo pipefail
+          npm install --ignore-scripts --no-fund --no-audit --prefix "$RUNNER_TEMP/verify" @capacitor/cli@8.6.2
+          export NODE_PATH="$RUNNER_TEMP/verify/node_modules"
+          bash OtoHariNative/archive-testflight.sh "$RUNNER_TEMP/phone.xcarchive" --unsigned > "$RUNNER_TEMP/phone.log" 2>&1 || {
+            tail -80 "$RUNNER_TEMP/phone.log"
+            exit 1
+          }
+          cd "$RUNNER_TEMP"
+          app=phone.xcarchive/Products/Applications/OtoHariNativeWidgets.app
+          test -x "$app/OtoHariNativeWidgets"
+          test ! -f "$app/embedded.mobileprovision"
+          ditto -c -k --keepParent "$app" OtoHariNativeWidgets.zip
+          shasum -a 256 OtoHariNativeWidgets.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: unsigned-apple-phone
+          path: ${{ runner.temp }}/OtoHariNativeWidgets.zip
+          retention-days: 1
+          if-no-files-found: error

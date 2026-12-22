@@ -465,6 +465,7 @@ private struct ArtistResults: View {
     @Environment(\.appLanguage) private var language
     #if os(iOS)
     @Environment(\.choosingMusic) private var choosing
+    @Environment(\.musicSelection) private var selection
     #else
     private let choosing = false
     #endif
@@ -501,9 +502,14 @@ private struct ArtistResults: View {
             ForEach(entries.indices, id: \.self) { index in
                 #if os(iOS)
                 if entries[index].song != nil {
+                    let playableIndex = entries.prefix(index).compactMap(\.song).count
                     // Preview-only rows contribute to the chart rank but never the playable index.
                     row(entries[index], index: index)
-                        .selectSong(songs, at: entries.prefix(index).compactMap(\.song).count)
+                        .selectSong(songs, at: playableIndex)
+                        // A nested scroll host may consume the range recognizer. A stationary
+                        // hold still selects the owned song, without toggling an existing range.
+                        .simultaneousGesture(LongPressGesture(minimumDuration: 0.55, maximumDistance: 8)
+                            .onEnded { _ in selection?.holdSong(songs, at: playableIndex) })
                 } else {
                     row(entries[index], index: index).disabled(choosing)
                 }
@@ -572,6 +578,7 @@ private struct ArtistResults: View {
             let canOpen = entry.song != nil || entry.owned || (item.kind == .album && item.group != nil)
             HStack(spacing: 12) {
                 Button {
+                    guard selection?.isSelecting != true else { return }
                     if entry.song != nil {
                         play(songs, entries.prefix(index).compactMap(\.song).count)
                     } else if entry.owned {

@@ -710,7 +710,18 @@ final class ListeningJourney: XCTestCase {
         try requireVisible(button("Quiet bay"), "matches for the new song")
         try tap("Back")
         #endif
-        try requireVisible(button("Morning"), "return to Discover without playing")
+        // Daily Mix is on a lazy shelf below This week. Bring it into the hierarchy
+        // before asserting on the specific mix we are about to rotate.
+        try requireVisible(button("By ear"), "return to Discover without playing")
+        for _ in 0..<7 {
+            if button("Morning").exists { break }
+            #if os(tvOS)
+            XCUIRemote.shared.press(.down)
+            #else
+            app.swipeUp()
+            #endif
+        }
+        try requireVisible(button("Morning"), "Daily Mix on Discover")
     }
 
     private func rotateDisplayedMix() throws {
