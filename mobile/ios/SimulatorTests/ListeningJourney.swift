@@ -843,7 +843,9 @@ final class ListeningJourney: XCTestCase {
         #endif
         // Removing the only pin must stay in the draft until Save.
         #if os(tvOS)
-        try select("Arrange pins")
+        // Move across the header before going down. Under Home, the remote
+        // lands on the first full-width shelf and scrolls the pin tools away.
+        try select("Arrange pins", toward: [.right, .right, .right, .right, .right, .down])
         try select("Unpin")
         #else
         try tap("Arrange pins")
@@ -860,7 +862,7 @@ final class ListeningJourney: XCTestCase {
         try tap("Cancel")
         #endif
         #if os(tvOS)
-        try select("Morning", toward: [.down, .left, .left, .down, .down, .left])
+        try select("Morning", toward: [.left, .left, .left, .down])
         try requireVisible(button("Unpin"), "reopened pinned mix")
         try select("Fresh signal", toward: [.left, .left, .left, .down, .down, .left, .left])
         try requireVisible(button("Now Playing"), "TV player shortcut")
@@ -902,7 +904,7 @@ final class ListeningJourney: XCTestCase {
         try requireVisible(button("Play"), "paused after relaunch")
         #if os(tvOS)
         try checkLayoutShortcuts()
-        try select("Morning", toward: [.down, .left, .left, .down, .down, .left])
+        try select("Morning", toward: [.left, .left, .left, .down])
         try requireVisible(button("Unpin"), "pinned mix with an existing queue")
         let menu = "More actions · Fresh signal"
         try select(menu)
