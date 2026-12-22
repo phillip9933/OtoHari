@@ -869,9 +869,14 @@ final class ListeningJourney: XCTestCase {
         try checkByEar()
         try rotateDisplayedMix()
         try tap("Morning")
-        try tap("Pin")
+        try tap("Pin to Home")
         #endif
-        try requireVisible(button("Unpin"), "saved pin")
+        #if os(tvOS)
+        let removeMixPin = button("Unpin")
+        #else
+        let removeMixPin = button("Unpin from Home")
+        #endif
+        try requireVisible(removeMixPin, "saved pin")
         // The displayed mix is a snapshot. Reopening a saved pin must read the current slot.
         try requireVisible(button("First signal"), "song from the displayed mix")
         app.terminate()
@@ -904,7 +909,7 @@ final class ListeningJourney: XCTestCase {
         #endif
         #if os(tvOS)
         try select("Morning", toward: [.left, .left, .left, .down])
-        try requireVisible(button("Unpin"), "reopened pinned mix")
+        try requireVisible(removeMixPin, "reopened pinned mix")
         try select("Fresh signal", toward: [.left, .left, .left, .down, .down, .left, .left])
         try requireVisible(button("Now Playing"), "TV player shortcut")
         XCUIRemote.shared.press(.menu)
@@ -915,7 +920,7 @@ final class ListeningJourney: XCTestCase {
         wait(for: [restored], timeout: 5)
         #else
         try tap("Morning")
-        try requireVisible(button("Unpin"), "reopened pinned mix")
+        try requireVisible(removeMixPin, "reopened pinned mix")
         try tap("Fresh signal")
         try requireVisible(button("Pause"), "phone playback")
         try tap("Back")
@@ -1113,7 +1118,11 @@ final class ListeningJourney: XCTestCase {
             let reached = expectation(for: NSPredicate(format: "hasFocus == true"), evaluatedWith: target)
             wait(for: [reached], timeout: 5)
         }
+        // Record the failure even when the remote can recover, but let the
+        // remaining playback checks run once navigation has been reestablished.
+        continueAfterFailure = true
         XCTAssertTrue(restoredExpand, "Expand should regain focus without additional remote presses")
+        continueAfterFailure = false
         XCTAssertFalse(button("Pause").exists)
         #else
         mini.tap()
