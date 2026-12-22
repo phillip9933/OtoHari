@@ -235,6 +235,9 @@ struct Library: View {
     @State private var editing = false
     @State private var arrangingPins = false
     @State private var returnToPins = false
+    #if os(tvOS)
+    @Namespace private var pinTools
+    #endif
     private enum HomeShortcut: Hashable { case edit, pins }
     @FocusState private var pinShortcut: HomeShortcut?
 
@@ -2074,7 +2077,12 @@ struct Library: View {
                        #endif
                        actions = player.current
                    },
-                   showRating: { ratingTrack = player.current }, feedbackChanged: feedbackChanged, showQueue: { playerPane(.queue) },
+                   showRating: {
+                       #if os(iOS)
+                       if portrait { playerActions = player.current; return }
+                       #endif
+                       ratingTrack = player.current
+                   }, feedbackChanged: feedbackChanged, showQueue: { playerPane(.queue) },
                    grid: target.resolve(player.preferences.grids), artworkOpen: artwork, follow: follow, showSettings: { settings = true }, showSleep: { timerOpen = true },
                    playlist: { playlistTool = .add([$0]) }, soundMix: { radioTrack = $0 },
                    fullVisual: { fullVisual = $0 }, portrait: portrait, feedbackRevision: revision)
@@ -3252,12 +3260,20 @@ struct Library: View {
                 if model.canPin && !pins.isEmpty {
                     Button(language[.pinArrange]) { arrangingPins = true; editing = true }
                         .font(.caption).focused($pinShortcut, equals: .pins)
+                        .prefersDefaultFocus(returnToPins, in: pinTools)
                 }
                 #endif
             } else if !model.canEdit && !loading { Button(language[.pinRetry]) { refresh(reset: true) } }
         }
-        .task {
+        #if os(tvOS)
+        .focusScope(pinTools)
+        #endif
+        .task(id: returnToPins) {
+            // A cancelled draft remounts the whole shelf. Wait for the focus
+            // targets before moving the remote back to its originating button.
             guard returnToPins else { return }
+            await Task.yield()
+            guard !Task.isCancelled, !editing else { return }
             pinShortcut = model.canPin && !pins.isEmpty ? .pins : .edit
             returnToPins = false
         }

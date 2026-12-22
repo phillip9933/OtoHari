@@ -351,6 +351,12 @@ final class ListeningJourney: XCTestCase {
         mini.tap()
         let rail = app.descendants(matching: .any)["player-seek-rail"]
         try requireVisible(rail, "seekable paused song")
+        try tap("Rate 3 stars")
+        try tap("Clear rating")
+        try requireVisible(button("Rate 3 stars"), "restored unrated player")
+        try tap("Add to favorites")
+        try tap("Remove favorite")
+        try requireVisible(button("Add to favorites"), "restored unliked player")
         // A vertical drag across the middle of the song must not seek to halfway.
         let middle = rail.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         middle.press(forDuration: 0.08, thenDragTo: middle.withOffset(CGVector(dx: 1, dy: -155)))
@@ -607,7 +613,9 @@ final class ListeningJourney: XCTestCase {
         #endif
         try requireVisible(app.staticTexts["No sample available for this selection."], "unavailable catalog preview")
         #if os(tvOS)
-        XCUIRemote.shared.press(.menu)
+        try select("Close")
+        let dismissed = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: button("Close"))
+        wait(for: [dismissed], timeout: 5)
         try select(owned, toward: [.down])
         #else
         try tap("Close")

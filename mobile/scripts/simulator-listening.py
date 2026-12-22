@@ -82,6 +82,8 @@ class Fixture(ThreadingHTTPServer):
         self.listener = secrets.token_hex(12)
         self.token = secrets.token_hex(24)
         self.conversion_checks = 0
+        self.rating = 0
+        self.favorite = False
         self.scan_started = False
         self.events = []
         self.streams = []
@@ -365,7 +367,7 @@ class Handler(BaseHTTPRequestHandler):
                                                   album_title=title, artist_name="Band", file_format="wav",
                                                   track_number=1, duration_seconds=8)]))
             if parse_qs(url.query) == {"q": ["Second signal"], "limit": ["40"]}:
-                song = dict(id="2", title="Second signal", album_id="record", album_title="Signals",
+                song = dict(id="2", title="Second signal", album_id="record", album_title="Signals", favorite=self.server.favorite,
                             artist_name="Band", album_artist_name="Various artists", genre="Jazz", year=2024,
                             disc_number=1, track_number=2, duration_seconds=32, format="wav", sample_rate=44100,
                             channels=1, bit_depth=16, file_size_bytes=len(self.server.audio["2"]))
@@ -483,6 +485,18 @@ class Handler(BaseHTTPRequestHandler):
     def do_PUT(self):
         if not self.authorized():
             return self.reply({}, 401)
+        if self.path in (PREFIX + "favorites/track/2", PREFIX + "ratings/track/2"):
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 < size <= 256:
+                return self.reply({}, 400)
+            body = json.loads(self.rfile.read(size))
+            if self.path.endswith("/favorites/track/2") and type(body.get("favorited")) is bool:
+                self.server.favorite = body["favorited"]
+                return self.reply(dict(kind="track", item_id="2", favorited=self.server.favorite))
+            if self.path.endswith("/ratings/track/2") and type(body.get("rating")) is int and 0 <= body["rating"] <= 5:
+                self.server.rating = body["rating"]
+                return self.reply(dict(kind="track", item_id="2", rating=self.server.rating))
+            return self.reply({}, 400)
         if self.path != PREFIX + "following/concerts/cities":
             return self.reply({}, 404)
         size = int(self.headers.get("Content-Length", "0"))
@@ -609,7 +623,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized():
             return self.reply({}, 401)
         if path == PREFIX + "ratings/lookup" and json.loads(raw) == {"track_ids": ["2"]}:
-            return self.reply(dict(tracks={"2": 0}))
+            return self.reply(dict(tracks={"2": self.server.rating}))
         if path == PREFIX + "library/resolve-tracks":
             position = dict(release_group_mbid="33333333-3333-4333-8333-333333333333", disc_number=1, track_number=1)
             if json.loads(raw) != {"items": [position]}:

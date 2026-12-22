@@ -28,9 +28,31 @@ struct PlayerFeedback: View {
         }
     }
 
-    private func keys(_ store: SavedMusic?) -> some View {
+    @ViewBuilder private func keys(_ store: SavedMusic?) -> some View {
         let saved = store.flatMap { $0.ready && $0.keepsFeedback(track.id) ? $0 : nil }
-        return MarkKeys(config: self, store: saved, edit: saved?.feedback[track.id, field],
+        #if os(iOS)
+        if tile == nil && store?.ready != false && saved?.feedbackUnreadable != true {
+            // Reuse the Song menu buttons and writes for built-in layouts. Never
+            // let an in-flight lookup or tap carry over to the following track.
+            SongChoices(session: session, track: track, store: saved, changed: changed,
+                        ledger: saved?.feedback ?? FeedbackLedger(), livePlayer: self)
+                .id(Identity(id: track.id, field: field, saved: saved != nil))
+        } else {
+            deckKeys(store, saved)
+        }
+        #else
+        deckKeys(store, saved)
+        #endif
+    }
+
+    private struct Identity: Hashable {
+        let id: String
+        let field: FeedbackField
+        let saved: Bool
+    }
+
+    private func deckKeys(_ store: SavedMusic?, _ saved: SavedMusic?) -> some View {
+        MarkKeys(config: self, store: saved, edit: saved?.feedback[track.id, field],
                         ready: store?.ready != false && saved?.feedbackUnreadable != true,
                         online: !session.offlineOnly && store?.online != false)
     }
