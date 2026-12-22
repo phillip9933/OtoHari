@@ -27,14 +27,25 @@ final class ListeningJourney: XCTestCase {
     private func select(_ label: String, toward directions: [XCUIRemote.Button] = []) throws {
         let item = button(label)
         try requireVisible(item, label)
-        for direction in directions {
-            if item.hasFocus { break }
+        // A remote press can scroll the destination out of a lazy shelf. Undo
+        // that move before asking XCTest for an unmounted button's frame.
+        func move(_ direction: XCUIRemote.Button) {
             XCUIRemote.shared.press(direction)
+            if !item.exists {
+                let reverse: XCUIRemote.Button = direction == .up ? .down : direction == .down ? .up
+                    : direction == .left ? .right : .left
+                XCUIRemote.shared.press(reverse)
+            }
+        }
+        for direction in directions {
+            if !item.exists || item.hasFocus { break }
+            move(direction)
         }
         // An async shelf can leave focus on a different row. Use the actual focus
         // and frames for the remaining moves, never a direct tap on tvOS.
         var attempts = [String: Int]()
         for _ in 0..<18 {
+            try requireVisible(item, label)
             if item.hasFocus { break }
             // Content can take focus while the server response replaces loading UI.
             // A focused text field or collection cell is also a valid starting point.
@@ -42,6 +53,7 @@ final class ListeningJourney: XCTestCase {
             guard focused.waitForExistence(timeout: 2) else { break }
             let current = focused
             let here = current.frame
+            guard item.exists else { continue }
             let goal = item.frame
             print("Seeking \(label) from \(current.label)")
             // Short rows can end before the focused column. If vertical movement
@@ -56,7 +68,7 @@ final class ListeningJourney: XCTestCase {
             let moves: [XCUIRemote.Button] = sameRow
                 ? [horizontal, vertical, vertical == .up ? .down : .up, horizontal == .left ? .right : .left]
                 : [vertical, horizontal, horizontal == .left ? .right : .left, vertical == .up ? .down : .up]
-            XCUIRemote.shared.press(moves[attempt])
+            move(moves[attempt])
         }
         guard item.hasFocus else {
             print("Could not focus \(label)\n\(app.debugDescription.prefix(4500))")
@@ -146,6 +158,11 @@ final class ListeningJourney: XCTestCase {
             let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.63))
             start.press(forDuration: 0.05, thenDragTo: end)
             try requireVisible(button("Home layout"), "edge back to Settings")
+            // The previous screen can still be visible in the swipe preview.
+            let closed = expectation(for: NSPredicate { [self] _, _ in
+                !button(color).exists && button("Themes").isHittable
+            }, evaluatedWith: app)
+            wait(for: [closed], timeout: 8)
             try tap("Themes")
             try requireVisible(button(color), "restored icon")
             XCTAssertTrue(button(color).isSelected)
@@ -662,7 +679,7 @@ final class ListeningJourney: XCTestCase {
 
     private func checkByEar() throws {
         #if os(tvOS)
-        try select("By ear", toward: [.down])
+        try select("By ear")
         try requireVisible(button("Sunrise"), "initial sound match")
         try select("Change song")
         try requireVisible(app.textFields["Song or artist"], "choose a library song")
