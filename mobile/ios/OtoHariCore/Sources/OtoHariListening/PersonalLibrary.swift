@@ -91,13 +91,26 @@ struct CopyActions: View {
                     }
                     if group.sharing { Text("One rating for every copy is enabled.").foregroundStyle(colors.muted) }
                     else {
-                        Menu("Rate all \(group.songs.count) copies") {
-                            ForEach((0...5).reversed(), id: \.self) { stars in
-                                Button(stars == 0 ? "Clear all ratings" : "\(stars) ★") { load(stars) }
-                            }
-                        }.listeningSecondary()
+                        #if os(tvOS)
+                        Button("Rate all \(group.songs.count) copies") { choosingRating.toggle() }
+                            .listeningSecondary()
+                        if choosingRating { ratingButtons }
+                        #else
+                        Menu("Rate all \(group.songs.count) copies") { ratingButtons }.listeningSecondary()
+                        #endif
                     }
                 } else { Button("Find other copies") { load() }.listeningSecondary() }
+            }
+        }
+    }
+
+    @State private var choosingRating = false
+
+    private var ratingButtons: some View {
+        ForEach((0...5).reversed(), id: \.self) { stars in
+            Button(stars == 0 ? "Clear all ratings" : "\(stars) ★") {
+                choosingRating = false
+                load(stars)
             }
         }
     }

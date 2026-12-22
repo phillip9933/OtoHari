@@ -102,7 +102,8 @@ public actor ViewedMedia {
         let value = UserDefaults.standard.object(forKey: preference + kind.rawValue) as? Int ?? kind.defaultMiB
         let b = Bucket(kind.limits.contains(value) ? value : kind.defaultMiB)
         let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey]
-        for url in (try? files.contentsOfDirectory(at: directory(kind), includingPropertiesForKeys: Array(keys))) ?? [] {
+        let folder = directory(kind)
+        for url in (try? files.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys))) ?? [] {
             let name = url.lastPathComponent
             guard name.count == 64, name.allSatisfy(\.isHexDigit),
                   let info = try? url.resourceValues(forKeys: keys), info.isRegularFile == true,
@@ -110,7 +111,10 @@ public actor ViewedMedia {
                 try? files.removeItem(at: url)
                 continue
             }
-            b.entries[url] = (size, info.contentModificationDate ?? .distantPast)
+            // Enumeration can expand /var to /private/var. Rebuild the same URL
+            // key as lookup() while retaining the prefetched metadata above.
+            let key = folder.appendingPathComponent(name, isDirectory: false)
+            b.entries[key] = (size, info.contentModificationDate ?? .distantPast)
             b.total += size
         }
         b.trim()

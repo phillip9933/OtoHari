@@ -28,7 +28,11 @@ public struct PlaylistImportFile: Sendable {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         #endif
-        let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+        // The picker can return the same URL after a file was edited or replaced.
+        // Refresh the file type and size together before applying the read limits.
+        var source = url
+        source.removeAllCachedResourceValues()
+        let info = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
         guard info.isRegularFile == true, info.isSymbolicLink != true else { throw Failure.unsupported }
         guard (info.fileSize ?? 0) <= limit else { throw Failure.tooLarge }
         let handle = try FileHandle(forReadingFrom: url)

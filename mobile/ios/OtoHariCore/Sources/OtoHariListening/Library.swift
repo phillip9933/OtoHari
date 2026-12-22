@@ -1780,7 +1780,10 @@ struct Library: View {
                     refresh(reset: true)
                 })) {
                     ForEach(access.views, id: \.self) { view in Text(view.label).tag(view) }
-                }.pickerStyle(.menu)
+                }
+                #if os(iOS)
+                .pickerStyle(.menu)
+                #endif
             }
             LibraryContent { self.sortActions }
             LibraryContent { self.filterActions }

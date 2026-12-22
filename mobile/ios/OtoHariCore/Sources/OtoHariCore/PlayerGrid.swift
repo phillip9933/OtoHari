@@ -242,12 +242,18 @@ package enum PlayerCaptionField: String, CaseIterable, Sendable {
     // UIKit and 1.8 use UTF-16 offsets. Reject stale or partial character selections
     // without deleting any text. A remote without a selection appends the token.
     package func inserting(in template: String, replacing selection: NSRange? = nil) -> (text: String, caret: Int)? {
-        let length = template.utf16.count
+        let units = template.utf16
+        let length = units.count
         let range = selection ?? NSRange(location: length, length: 0)
         guard range.location >= 0, range.location <= length, range.length >= 0,
-              range.length <= length - range.location, length - range.length + rawValue.utf16.count <= Self.limit,
-              let bounds = Range(range, in: template) else { return nil }
-        return (template.replacingCharacters(in: bounds, with: rawValue), range.location + rawValue.utf16.count)
+              range.length <= length - range.location, length - range.length + rawValue.utf16.count <= Self.limit
+        else { return nil }
+        // Foundation can round a caret inside a surrogate pair down to the preceding character.
+        let start = units.index(units.startIndex, offsetBy: range.location)
+        let end = units.index(start, offsetBy: range.length)
+        guard let lower = String.Index(start, within: template),
+              let upper = String.Index(end, within: template) else { return nil }
+        return (template.replacingCharacters(in: lower..<upper, with: rawValue), range.location + rawValue.utf16.count)
     }
 }
 

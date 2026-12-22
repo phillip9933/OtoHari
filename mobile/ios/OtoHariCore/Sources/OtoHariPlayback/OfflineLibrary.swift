@@ -76,7 +76,10 @@ public actor OfflineLibrary {
     }
 
     private func folders() -> [URL] {
-        (try? files.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        // Darwin may enumerate /var under /private/var. Use the same account root
+        // as store() so restored tracks pass the exact companion and removal checks.
+        let names = (try? files.contentsOfDirectory(atPath: directory.path)) ?? []
+        return names.map { directory.appendingPathComponent($0, isDirectory: $0.hasPrefix("song-")) }
     }
 
     public func scan() -> [SavedTrack] {

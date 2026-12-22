@@ -23,7 +23,9 @@ final class NspImportTests: XCTestCase {
         XCTAssertTrue(calls.isEmpty)
         _ = try await api.refreshAccess()
         try Data(repeating: 65, count: 65537).write(to: file)
-        do { _ = try await api.previewNsp(file); XCTFail() } catch {}
+        do { _ = try await api.previewNsp(file); XCTFail() } catch PlaylistImportFile.Failure.tooLarge {}
+        XCTAssertEqual(calls.count, 1)
+        // Retry the exact same URL after correcting an oversized file.
         try Data("{}".utf8).write(to: file)
         let result = try await api.previewNsp(file)
         XCTAssertEqual(calls.count, 2)

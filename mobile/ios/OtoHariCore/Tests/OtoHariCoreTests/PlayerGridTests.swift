@@ -50,6 +50,10 @@ final class PlayerGridTests: XCTestCase {
         XCTAssertEqual(next.caret, 19)
         XCTAssertEqual(PlayerCaptionField.album.inserting(in: original)?.text, original + "{album}")
         XCTAssertNil(PlayerCaptionField.artist.inserting(in: original, replacing: NSRange(location: 1, length: 0)))
+        XCTAssertNil(PlayerCaptionField.artist.inserting(in: original, replacing: NSRange(location: 0, length: 1)))
+        XCTAssertNil(PlayerCaptionField.artist.inserting(in: "e\u{301}", replacing: NSRange(location: 1, length: 0)))
+        XCTAssertEqual(PlayerCaptionField.title.inserting(in: original, replacing: NSRange(location: 0, length: 2))?.text,
+                       "{title}\nOld · Artist")
         XCTAssertNil(PlayerCaptionField.artist.inserting(in: original, replacing: NSRange(location: NSNotFound, length: 0)))
         XCTAssertNil(PlayerCaptionField.artist.inserting(in: original, replacing: NSRange(location: 1, length: Int.max)))
     }
