@@ -511,15 +511,18 @@ final class ListeningJourney: XCTestCase {
         try tap("Home")
     }
 
-    private func revealShortcuts() throws {
-        // Shortcuts follow the weekly cards and may be below the lazy boundary.
-        try requireVisible(button("Show all · This week"), "weekly shelf")
-        for _ in 0..<5 {
-            if button("By ear").exists && button("By ear").isHittable { return }
-            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.68))
-            start.press(forDuration: 0.08, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -240)))
+    private func revealShortcuts(_ label: String = "By ear") throws {
+        // The lazy grid only mounts visible rows. The mini-player also reduces
+        // the usable height after returning with a queue.
+        let target = button(label)
+        for _ in 0..<6 {
+            if target.waitForExistence(timeout: 1), target.isHittable { return }
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.64))
+            let distance: CGFloat = target.exists && target.frame.midY < app.frame.midY ? 180 : -180
+            start.press(forDuration: 0.08, thenDragTo: start.withOffset(CGVector(dx: 0, dy: distance)))
         }
-        try requireVisible(button("By ear"), "Discover shortcuts")
+        try requireVisible(target, "Discover shortcut " + label)
+        XCTAssertTrue(target.isHittable, label)
     }
 
     private func tap(_ label: String) throws {
@@ -731,6 +734,9 @@ final class ListeningJourney: XCTestCase {
         #endif
         // Daily Mix is on a lazy shelf below This week. Bring it into the hierarchy
         // before asserting on the specific mix we are about to rotate.
+        #if os(iOS)
+        try revealShortcuts()
+        #endif
         try requireVisible(button("By ear"), "return to Discover without playing")
         for _ in 0..<7 {
             if button("Morning").exists { break }
@@ -780,15 +786,16 @@ final class ListeningJourney: XCTestCase {
     @MainActor func testDiscoverPinRelaunchAndPlay() throws {
         #if OTOHARI_LOOPBACK_TEST && targetEnvironment(simulator)
         continueAfterFailure = false
-        // Diagnose TLS or simulator connectivity separately from a missing sign-in option.
+        // Give a cold simulator time to initialize trust services. A timeout
+        // here occurs before OtoHari has even launched.
         let probe = expectation(description: "Reach the isolated HTTPS fixture")
         let endpoint = try XCTUnwrap(URL(string: "https://127.0.0.1:37230/dn/fixture/evidence"))
-        URLSession.shared.dataTask(with: URLRequest(url: endpoint, timeoutInterval: 10)) { _, response, error in
+        URLSession.shared.dataTask(with: URLRequest(url: endpoint, timeoutInterval: 45)) { _, response, error in
             XCTAssertNil(error)
             XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
             probe.fulfill()
         }.resume()
-        wait(for: [probe], timeout: 15)
+        wait(for: [probe], timeout: 50)
         // The journey locates controls by their English accessibility labels.
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
@@ -841,6 +848,8 @@ final class ListeningJourney: XCTestCase {
         try requireVisible(button("By ear"), "first shortcuts stay available")
         XCTAssertFalse(button("Weekly settings").exists)
         try tap("Show all · Shortcuts")
+        try requireVisible(button("Show less · Shortcuts"), "expanded shortcut section")
+        try revealShortcuts("Weekly settings")
         try requireVisible(button("Weekly settings"), "last shortcut after expansion")
         try tap("Show less · Shortcuts")
         try requireVisible(button("Show all · Shortcuts"), "shortcuts collapsed")
