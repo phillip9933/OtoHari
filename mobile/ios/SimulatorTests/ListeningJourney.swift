@@ -1067,11 +1067,17 @@ final class ListeningJourney: XCTestCase {
             try requireVisible(control, "split player " + key)
             XCTAssertTrue(app.frame.contains(control.frame))
             XCTAssertFalse(control.label.isEmpty)
+            // Compare the 78-point circles and their 16-point gaps, not the
+            // expanded focus frames that XCTest reports for tvOS buttons.
+            let frame = control.frame
+            print("TV split control", key, frame)
+            XCTAssertGreaterThanOrEqual(frame.width, 78)
+            XCTAssertGreaterThanOrEqual(frame.height, 78)
             if let previous {
-                XCTAssertGreaterThan(control.frame.minX, previous.maxX)
-                XCTAssertEqual(control.frame.midY, previous.midY, accuracy: 2)
+                XCTAssertGreaterThanOrEqual(frame.midX - previous.midX, 93)
+                XCTAssertEqual(frame.midY, previous.midY, accuracy: 2)
             }
-            previous = control.frame
+            previous = frame
         }
         let expand = app.buttons["split-player-expand"]
         try select(expand.label)
@@ -1083,6 +1089,13 @@ final class ListeningJourney: XCTestCase {
             expand.exists && expand.hasFocus
         }, evaluatedWith: app)
         wait(for: [returned], timeout: 5)
+        // Confirm distinct remote targets as well as visual separation.
+        for key in ["lyrics", "rate", "lyrics", "expand"].enumerated() {
+            XCUIRemote.shared.press(key.offset < 2 ? .right : .left)
+            let target = app.buttons["split-player-" + key.element]
+            let reached = expectation(for: NSPredicate(format: "hasFocus == true"), evaluatedWith: target)
+            wait(for: [reached], timeout: 5)
+        }
         XCTAssertFalse(button("Pause").exists)
         #else
         mini.tap()
