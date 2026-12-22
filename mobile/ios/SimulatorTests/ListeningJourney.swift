@@ -25,6 +25,11 @@ final class ListeningJourney: XCTestCase {
 
     #if os(tvOS)
     private func select(_ label: String, toward directions: [XCUIRemote.Button] = []) throws {
+        try moveFocus(to: label, toward: directions)
+        XCUIRemote.shared.press(.select)
+    }
+
+    private func moveFocus(to label: String, toward directions: [XCUIRemote.Button] = []) throws {
         let item = button(label)
         try requireVisible(item, label)
         // A remote press can scroll the destination out of a lazy shelf. Undo
@@ -74,7 +79,6 @@ final class ListeningJourney: XCTestCase {
             print("Could not focus \(label)\n\(app.debugDescription.prefix(4500))")
             throw JourneyError.focus
         }
-        XCUIRemote.shared.press(.select)
     }
 
     private func checkLayoutShortcuts() throws {
@@ -525,6 +529,14 @@ final class ListeningJourney: XCTestCase {
         XCTAssertTrue(target.isHittable, label)
     }
 
+    private func tapSoundMatch(_ title: String) throws {
+        // A plain SwiftUI button can have an empty spacer at its midpoint.
+        // Hit the actual song title, including on wide simulators.
+        let label = button(title).staticTexts[title].firstMatch
+        try requireVisible(label, title)
+        label.tap()
+    }
+
     private func tap(_ label: String) throws {
         let item = button(label)
         try requireVisible(item, label)
@@ -717,7 +729,7 @@ final class ListeningJourney: XCTestCase {
         XCUIRemote.shared.press(.menu)
         #else
         try tap("By ear")
-        try tap("Sunset")
+        try tapSoundMatch("Sunset")
         try requireVisible(app.staticTexts["Warm synths"], "second match selected")
         try tap("Change song")
         try tap("Back")
@@ -728,7 +740,7 @@ final class ListeningJourney: XCTestCase {
         field.tap()
         field.typeText("Rivers")
         // No Return or Search action. Results should appear as the listener types.
-        try tap("River road")
+        try tapSoundMatch("River road")
         try requireVisible(button("Quiet bay"), "matches for the new song")
         try tap("Back")
         #endif
@@ -967,7 +979,7 @@ final class ListeningJourney: XCTestCase {
         try tap("Discover")
         try revealShortcuts()
         try tap("By ear")
-        try tap("Sunset")
+        try tapSoundMatch("Sunset")
         try tap("Compare sound")
         try requireVisible(button("Hide comparison"), "expanded comparison")
         try tap("Browse radio")
@@ -1085,10 +1097,15 @@ final class ListeningJourney: XCTestCase {
         let output = app.descendants(matching: .any).matching(identifier: "player-audio-output").firstMatch
         try requireVisible(output, "system audio output in the TV player")
         XCUIRemote.shared.press(.menu)
-        let returned = expectation(for: NSPredicate { _, _ in
+        let returned = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             expand.exists && expand.hasFocus
-        }, evaluatedWith: app)
-        wait(for: [returned], timeout: 5)
+        }, object: app)
+        let restoredExpand = XCTWaiter.wait(for: [returned], timeout: 5) == .completed
+        if !restoredExpand {
+            // Distinguish a misplaced focus from controls unreachable by remote.
+            print("Expand focus was not restored automatically")
+            try moveFocus(to: expand.label)
+        }
         // Confirm distinct remote targets as well as visual separation.
         for key in ["lyrics", "rate", "lyrics", "expand"].enumerated() {
             XCUIRemote.shared.press(key.offset < 2 ? .right : .left)
@@ -1096,6 +1113,7 @@ final class ListeningJourney: XCTestCase {
             let reached = expectation(for: NSPredicate(format: "hasFocus == true"), evaluatedWith: target)
             wait(for: [reached], timeout: 5)
         }
+        XCTAssertTrue(restoredExpand, "Expand should regain focus without additional remote presses")
         XCTAssertFalse(button("Pause").exists)
         #else
         mini.tap()
@@ -1140,7 +1158,7 @@ final class ListeningJourney: XCTestCase {
         try tap("Discover")
         try revealShortcuts()
         try tap("By ear")
-        try tap("Sunset")
+        try tapSoundMatch("Sunset")
         let matchPlay = app.buttons["by-ear-play"].firstMatch
         try requireVisible(matchPlay, "selected match Play button")
         matchPlay.tap()
