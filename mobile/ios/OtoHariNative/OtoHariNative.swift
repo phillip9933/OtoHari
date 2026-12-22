@@ -43,6 +43,27 @@ class PhoneSceneDelegate: UIResponder, UIWindowSceneDelegate {
 final class RestoredPhoneSceneDelegate: PhoneSceneDelegate {
     var window: UIWindow?
 
+    // A window restored from 1.8 has no SwiftUI WindowGroup managing its phase.
+    // Bridge this window's lifecycle only. Another window or CarPlay may be active.
+    private final class Activity: ObservableObject {
+        @Published var phase: ScenePhase = .inactive
+    }
+
+    private struct RestoredRoot: View {
+        @ObservedObject var activity: Activity
+
+        var body: some View {
+            ListeningRoot().environment(\.scenePhase, activity.phase)
+        }
+    }
+
+    private let activity = Activity()
+
+    func sceneDidBecomeActive(_ scene: UIScene) { activity.phase = .active }
+    func sceneWillResignActive(_ scene: UIScene) { activity.phase = .inactive }
+    func sceneDidEnterBackground(_ scene: UIScene) { activity.phase = .background }
+    func sceneWillEnterForeground(_ scene: UIScene) { activity.phase = .inactive }
+
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
                options: UIScene.ConnectionOptions) {
         guard session.role == .windowApplication, let scene = scene as? UIWindowScene,
@@ -50,7 +71,12 @@ final class RestoredPhoneSceneDelegate: PhoneSceneDelegate {
         else { return }
         if let shortcut = options.shortcutItem { PlaylistActions.shared.receive(shortcut) }
         let restored = UIWindow(windowScene: scene)
-        restored.rootViewController = UIHostingController(rootView: ListeningRoot())
+        switch scene.activationState {
+        case .foregroundActive: activity.phase = .active
+        case .background: activity.phase = .background
+        default: activity.phase = .inactive
+        }
+        restored.rootViewController = UIHostingController(rootView: RestoredRoot(activity: activity))
         window = restored
         restored.makeKeyAndVisible()
         openWidgets(options.urlContexts)
