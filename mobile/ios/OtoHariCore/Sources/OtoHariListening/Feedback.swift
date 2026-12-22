@@ -70,7 +70,7 @@ private struct StoredFeedback: View {
     }
 }
 
-struct SongChoices: View {
+private struct SongChoices: View {
     let session: DroppedNeedle.LibrarySession
     let track: Track
     let store: SavedMusic?
@@ -78,7 +78,6 @@ struct SongChoices: View {
     var ledger = FeedbackLedger()
     var compact = false
     @Environment(\.listeningColors) private var colors
-    var livePlayer: PlayerFeedback? = nil
     @State private var stars: Int?
     @State private var liked: Bool?
     @State private var checking = true
@@ -91,20 +90,7 @@ struct SongChoices: View {
         let rating = store == nil ? stars : ledger[track.id, .rating]?.value
         VStack(spacing: 16) {
             #if os(iOS)
-            if let control = livePlayer {
-                if failed || ledger[track.id, control.field]?.state == .blocked {
-                    Button(action: control.open) {
-                        Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
-                            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                    }.buttonStyle(.plain).accessibilityLabel("Review song changes")
-                } else if control.field == .favorite {
-                    heart(selection)
-                } else if rating != nil || store != nil {
-                    ratingKeys(rating)
-                } else {
-                    Button("Rate song", action: control.open).frame(minHeight: 44)
-                }
-            } else if compact {
+            if compact {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 12) { heart(selection); ratingKeys(rating) }
                         .fixedSize(horizontal: true, vertical: false)
@@ -121,27 +107,23 @@ struct SongChoices: View {
             #else
             standardChoices(selection, rating: rating)
             #endif
-            if livePlayer == nil {
-                if busy { ProgressView() }
-                if failed { Text("Couldn’t save this change. Try again.").foregroundStyle(.orange) }
-            }
+            if busy { ProgressView() }
+            if failed { Text("Couldn’t save this change. Try again.").foregroundStyle(.orange) }
         }
         .disabled(busy)
         .task(id: track.id) {
-            guard livePlayer?.field != .favorite else { return }
             let before = ledger[track.id, .rating]
             guard store?.online != false, let result = try? await session.rating(track) else { return }
             if let store { try? await store.observe(track.id, .rating, result, before: before) }
-            else if !Task.isCancelled { stars = result }
+            else { stars = result }
         }
         .task(id: track.id + ":" + String(favoriteCheck)) {
-            guard livePlayer?.field != .rating else { return }
             checking = true
             defer { if !Task.isCancelled { checking = false } }
             let before = ledger[track.id, .favorite]
             guard store?.online != false, let result = try? await session.favoriteStatus(track) else { return }
             if let store { try? await store.observe(track.id, .favorite, result ? 1 : 0, before: before) }
-            else if !Task.isCancelled { liked = result }
+            else { liked = result }
         }
     }
 
@@ -321,7 +303,6 @@ struct SongChoices: View {
 
     private func save(_ field: FeedbackField, _ value: Int) {
         guard !busy else { return }
-        if let livePlayer, livePlayer.player.current?.id != track.id { return }
         busy = true
         failed = false
         Task { @MainActor in
@@ -331,9 +312,6 @@ struct SongChoices: View {
                     switch field {
                     case .favorite: liked = try await session.favorite(track, enabled: value == 1)
                     case .rating: stars = try await session.rate(track, stars: value)
-                    }
-                    if livePlayer != nil {
-                        failed = field == .favorite ? liked != (value == 1) : stars != value
                     }
                     changed()
                 }

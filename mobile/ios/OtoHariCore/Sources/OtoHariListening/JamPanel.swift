@@ -9,32 +9,23 @@ struct JamButton: View {
     let expired: () -> Void
     var song: Track? = nil
     var library: JamLibrary? = nil
-    var menuRow = false
     @State private var open = false
-    @Environment(\.listeningColors) private var colors
     var body: some View {
-        Group {
+        Button { open = true } label: {
             #if os(iOS)
-            if menuRow {
-                Button { open = true } label: {
-                    HStack(spacing: 14) {
-                        AppGlyph(name: "users_round").frame(width: 20, height: 20).foregroundStyle(colors.accent)
-                        Text(song == nil ? "Jams" : "Add to Jam")
-                    }.frame(maxWidth: .infinity, minHeight: 46, alignment: .leading).contentShape(Rectangle())
-                }.buttonStyle(.plain)
-            } else {
-                Button { open = true } label: {
-                    HStack(spacing: 8) {
-                        AppGlyph(name: "users_round").frame(width: 16, height: 16)
-                        Text(song == nil ? "Jams" : "Add to Jam")
-                    }
-                }.listeningSecondary()
+            HStack(spacing: 8) {
+                AppGlyph(name: "users_round").frame(width: 16, height: 16)
+                Text(song == nil ? "Jams" : "Add to Jam")
             }
             #else
-            Button(song == nil ? "Jams" : "Add to Jam") { open = true }
-                .font(song == nil ? .caption : .body)
+            Text(song == nil ? "Jams" : "Add to Jam")
             #endif
         }
+        #if os(iOS)
+        .listeningSecondary()
+        #else
+        .font(song == nil ? .caption : .body)
+        #endif
             .sheet(isPresented: $open) {
                 JamPanel(session: session, player: player, expired: expired, song: song, library: library)
             }

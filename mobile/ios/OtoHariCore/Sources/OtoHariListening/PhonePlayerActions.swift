@@ -39,7 +39,7 @@ struct PhonePlayerActions: View {
     @State private var tab: Tab = .song
     @State private var report = false
     @State private var signal = false
-    @Environment(\.verticalSizeClass) private var verticalSize
+    @State private var detent = PresentationDetent.height(560)
 
     private var current: Bool { player.current?.id == track.id }
     private var subtitle: String {
@@ -47,31 +47,70 @@ struct PhonePlayerActions: View {
     }
 
     var body: some View {
-        // Scroll the header too when the keyboard, rotation or large text
-        // leaves too little space for a pinned header and a useful list.
-        let compact = verticalSize == .compact || textSize.isAccessibilitySize
-        VStack(spacing: 0) {
-            if !compact { header }
+        VStack(spacing: 12) {
+            // Compact track header
+            HStack(spacing: 12) {
+                AlbumThumbnail(session: session, id: track.albumId, side: 48, preferredCache: player.downloads)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(track.title).font(.headline).lineLimit(2)
+                    if !subtitle.isEmpty {
+                        Text(subtitle).font(.caption).foregroundStyle(colors.muted).lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
+                PhoneAlbumButton(label: language[.close], icon: "x") { select(.dismiss) }
+            }
+            .padding(.top, 20)
+
+            // Segmented 3-tab switcher
+            HStack(spacing: 4) {
+                ForEach(Tab.allCases, id: \.self) { item in
+                    let active = tab == item
+                    Button { tab = item } label: {
+                        Text(item.label(language))
+                            .font(.subheadline.weight(active ? .bold : .semibold))
+                            .lineLimit(1).minimumScaleFactor(0.85)
+                            .foregroundStyle(active ? colors.onAction : colors.muted)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(active ? colors.action : Color.clear, in: RoundedRectangle(cornerRadius: 10))
+                            .contentShape(RoundedRectangle(cornerRadius: 10))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(active ? .isSelected : [])
+                }
+            }
+            .padding(4)
+            .phoneSurface(colors.raised, in: RoundedRectangle(cornerRadius: 14), role: .control)
+
+            // Scrollable tab content
             ScrollView {
-                VStack(spacing: 12) {
-                    if compact { header }
+                VStack(alignment: .leading, spacing: 12) {
+                    // Offline sync messages and stacked rating controls can be
+                    // taller than the available space in a landscape sheet.
+                    VStack(spacing: 8) {
+                        Feedback(session: session, track: track, store: player.downloads, changed: changed, compact: true)
+                    }
+                    .padding(.horizontal, 10).padding(.vertical, 4)
+                    .frame(maxWidth: .infinity)
+                    .phoneSurface(colors.raised, in: RoundedRectangle(cornerRadius: 12))
                     switch tab {
                     case .song: songTab
                     case .mix: mixTab
                     case .audio: audioTab
                     }
                 }
-                .padding(.top, compact ? 0 : 12)
-                .padding(.bottom, 24)
+                .padding(.bottom, 16)
             }
-            .id(tab)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 20)
         .foregroundStyle(colors.text, colors.muted)
         .tint(colors.accent)
         .background(colors.surface.ignoresSafeArea())
         .presentationDragIndicator(.visible)
-        .presentationDetents([.large])
+        .presentationDetents([.height(560), .large], selection: $detent)
+        .onAppear { if textSize.isAccessibilitySize { detent = .large } }
         .onChange(of: player.occurrence) { _ in signal = false }
         .sheet(isPresented: $signal) {
             SignalReport(session: session, player: player, track: track)
@@ -81,62 +120,16 @@ struct PhonePlayerActions: View {
         }
     }
 
-    private var header: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 12) {
-                AlbumThumbnail(session: session, id: track.albumId, side: 48, preferredCache: player.downloads)
-                    .frame(width: 48, height: 48)
-                    .clipShape(RoundedRectangle(cornerRadius: 9))
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(track.title).font(.headline).lineLimit(2)
-                    if !subtitle.isEmpty {
-                        Text(subtitle).font(.subheadline).foregroundStyle(colors.muted).lineLimit(2)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .combine)
-                Button { select(.dismiss) } label: {
-                    AppGlyph(name: "x").frame(width: 18, height: 18)
-                        .frame(width: 44, height: 44).contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityLabel(Text(language[.close]))
-            }
-            let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 4))
-            layout {
-                ForEach(Tab.allCases, id: \.self) { item in
-                    let active = tab == item
-                    Button { tab = item } label: {
-                        Text(item.label(language))
-                            .font(.subheadline.weight(.semibold))
-                            .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-                            .foregroundStyle(active ? colors.onAction : colors.text)
-                            .padding(.horizontal, 4)
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .background(active ? colors.action : Color.clear, in: RoundedRectangle(cornerRadius: 10))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(active ? .isSelected : [])
-                }
-            }
-            .padding(3)
-            .background(colors.raised, in: RoundedRectangle(cornerRadius: 13))
-        }.padding(.top, 22)
-    }
-
     private func row(_ name: String, icon: String, detail: String? = nil,
                      action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 14) {
                 AppGlyph(name: icon).frame(width: 20, height: 20).foregroundStyle(colors.accent)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(name).foregroundStyle(colors.text)
-                    if let detail, !detail.isEmpty {
-                        Text(detail).font(.caption).foregroundStyle(colors.muted).lineLimit(2)
-                    }
+                Text(name).multilineTextAlignment(.leading).foregroundStyle(colors.text)
+                Spacer(minLength: 8)
+                if let detail, !detail.isEmpty {
+                    Text(detail).font(.caption).foregroundStyle(colors.muted).lineLimit(1)
                 }
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 7)
             }
             .padding(.horizontal, 12)
             .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
@@ -147,14 +140,14 @@ struct PhonePlayerActions: View {
     private func queuePill(_ title: String, icon: String, accessibility: String,
                            placement: QueuePlacement) -> some View {
         Button { enqueue(placement) } label: {
-            VStack(spacing: 5) {
-                AppGlyph(name: icon).frame(width: 20, height: 20).foregroundStyle(colors.accent)
-                Text(title).font(.caption.weight(.semibold)).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 6) {
+                AppGlyph(name: icon).frame(width: 16, height: 16).foregroundStyle(colors.accent)
+                Text(title).font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
             }
             .foregroundStyle(colors.text)
-            .padding(.vertical, 9)
-            .frame(maxWidth: .infinity, minHeight: 56)
-            .background(colors.raised, in: RoundedRectangle(cornerRadius: 12))
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .phoneSurface(colors.raised, in: RoundedRectangle(cornerRadius: 12), role: .control)
             .contentShape(RoundedRectangle(cornerRadius: 12))
         }
         .buttonStyle(.plain)
@@ -167,7 +160,7 @@ struct PhonePlayerActions: View {
         }
         .padding(.vertical, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(colors.raised, in: RoundedRectangle(cornerRadius: 14))
+        .phoneSurface(colors.raised, in: RoundedRectangle(cornerRadius: 14), role: .panel)
     }
 
     private func enqueue(_ placement: QueuePlacement) {
@@ -176,10 +169,7 @@ struct PhonePlayerActions: View {
     }
 
     @ViewBuilder private var songTab: some View {
-        Feedback(session: session, track: track, store: player.downloads, changed: changed, compact: true)
-            .frame(maxWidth: .infinity)
-        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
-        layout {
+        HStack(spacing: 8) {
             queuePill("Play next", icon: "list_start", accessibility: "Play next", placement: .next)
             queuePill("Up Next", icon: "list_music", accessibility: "Add to Up Next", placement: .upNext)
             queuePill("Queue", icon: "list_end", accessibility: "Add to queue", placement: .end)
@@ -190,17 +180,15 @@ struct PhonePlayerActions: View {
                 DownloadControl(store: store, tracks: [track], single: true, browseAction: true)
                     .padding(.horizontal, 12)
             }
-            if !session.offlineOnly {
-                JamButton(session: session, player: player, expired: expired, song: track, menuRow: true)
-                    .padding(.horizontal, 12)
-            }
-        }
-        card {
             row(TrackLink.artist.rawValue, icon: "user_round", detail: track.artistName) { select(.follow(.artist)) }
             row(TrackLink.album.rawValue, icon: "disc_3", detail: track.albumTitle) { select(.follow(.album)) }
             if model.canPin {
                 pinRow(track.pin)
                 if let album = track.albumPin { pinRow(album) }
+            }
+            if !session.offlineOnly {
+                JamButton(session: session, player: player, expired: expired, song: track)
+                    .padding(.horizontal, 12).padding(.vertical, 6)
             }
             row(language[.signalTrackDetails], icon: "info") { report = true }
         }

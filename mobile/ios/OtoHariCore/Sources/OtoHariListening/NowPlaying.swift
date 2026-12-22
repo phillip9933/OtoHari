@@ -545,7 +545,6 @@ struct NowPlaying: View {
             PlayerFeedback(player: player, session: session, track: track,
                            field: tile.field == .favorite ? .favorite : .rating, open: showRating, changed: feedbackChanged,
                            style: tile.keyStyle(grid?.item(.artwork)?.artwork), tile: tile)
-                .id(feedbackRevision)
         case .playlist:
             control("Add to playlist", "text.badge.plus") { playlist(track) }
                 .disabled(session.offlineOnly)
@@ -712,11 +711,9 @@ struct NowPlaying: View {
             HStack(spacing: television ? 24 : 8) {
                 PlayerFeedback(player: player, session: session, track: track, field: .favorite,
                                open: showRating, changed: feedbackChanged)
-                    .id(feedbackRevision)
                     .frame(width: television ? 64 : 44)
                 PlayerFeedback(player: player, session: session, track: track, field: .rating,
                                open: showRating, changed: feedbackChanged)
-                    .id(feedbackRevision)
                     .frame(maxWidth: television ? 320 : 225)
             }.frame(height: television ? 64 : 44)
         }

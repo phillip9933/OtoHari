@@ -3,7 +3,7 @@ PRODUCT_NAME = OtoHariNative
 // would inherit the host identifier and lose their distinct resource catalogs.
 OH_HOST_IDENTIFIER = app.otohari.phone
 OH_HOST_NAME = OtoHari Native
-OH_HOST_BUILD = 56
+OH_HOST_BUILD = 55
 PRODUCT_BUNDLE_IDENTIFIER = $(OH_HOST_IDENTIFIER)
 GENERATE_INFOPLIST_FILE = YES
 INFOPLIST_KEY_CFBundleDisplayName = $(OH_HOST_NAME)
