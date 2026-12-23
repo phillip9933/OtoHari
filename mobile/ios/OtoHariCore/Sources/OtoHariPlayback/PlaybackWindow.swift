@@ -165,6 +165,7 @@ struct PlaybackSource: Equatable {
     let track: Track
     let file: URL?
     let localSource: String?
+    let fromCache: Bool
     let quality: StreamQuality
 
     let wifi: Bool?
@@ -181,7 +182,16 @@ struct PlaybackSource: Equatable {
         self.track = track
         self.file = local?.file
         self.localSource = local?.playbackSource
+        self.fromCache = local?.cached == true
         self.quality = local == nil ? quality : StreamQuality()
+    }
+
+    // Only retry an original FLAC as a single bounded transfer after the
+    // listener taps Retry. Keep network, permission and certificate errors
+    // on the normal path and never change the selected quality.
+    func retryAsFile(problem: PlaybackProblem?, position: Double, metered: Bool) -> Bool {
+        !metered && file == nil && position == 0 && quality.codec == .original &&
+            track.format?.lowercased() == "flac" && (problem == .range || problem == .decoder || problem == .http(416))
     }
 
     static func next(index: Int, count: Int, repeatMode: Int, sleepTracks: Int) -> Int? {
@@ -310,6 +320,12 @@ final class PlaybackItem {
     }
     private var stream: LibraryStream?
     var retryable: Bool? { stream?.retryable }
+    var problem: PlaybackProblem? { stream?.problem }
+    var attemptedSignal: StreamInfo {
+        let delivery = stream.map { StreamDelivery(quality: source.quality, wifi: source.wifi,
+                                                  opusSupported: $0.opusSupported, result: nil) }
+        return StreamInfo(source: source.localSource ?? "DN stream", format: "", delivery: delivery)
+    }
 
     /// Each decoder gets a fresh asset. Never fall back to scanning item.asset
     /// while the player is using it, even for a locally cached song.
@@ -356,7 +372,7 @@ final class PlaybackItem {
     }
 
     init(_ source: PlaybackSource, session: DroppedNeedle.LibrarySession, downloads: SavedMusic?,
-         routeRevision: UInt64) throws {
+         routeRevision: UInt64, stageOriginal: Bool = false) throws {
         self.routeRevision = routeRevision
         self.source = source
         if let file = source.file {
@@ -367,7 +383,8 @@ final class PlaybackItem {
             let converted = source.quality.codec == .original ? nil :
                 try session.stream(source.track, quality: source.quality, opusSupported: opus)
             let loader = LibraryStream(request: try session.stream(source.track), converted: converted, opusSupported: opus,
-                                       capture: downloads?.capture(source.track))
+                                       capture: downloads?.capture(source.track), originalFormat: source.track.format,
+                                       stageOriginal: stageOriginal && converted == nil)
             stream = loader
             item = AVPlayerItem(asset: loader.makeAsset(for: .playback))
         }

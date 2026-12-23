@@ -16,6 +16,46 @@ private struct QueueHeading: View {
     }
 }
 
+struct QueuePanelLabel: View {
+    @Environment(\.appLanguage) private var language
+    let iconOnly: Bool
+    let counter: String?
+
+    var body: some View {
+        HStack {
+            Image(systemName: "music.note.list")
+            if !iconOnly {
+                Text(language[.playQueue]).lineLimit(1).minimumScaleFactor(0.7)
+                Spacer(minLength: 2)
+                if let counter { Text(counter).font(.caption.monospacedDigit()) }
+            }
+        }.frame(maxWidth: .infinity, minHeight: television ? 50 : 44).contentShape(Rectangle())
+    }
+}
+
+struct QueuePanelRow<Artwork: View>: View {
+    @Environment(\.appLanguage) private var language
+    let number: Int
+    let active: Bool
+    let title: String
+    let artist: String
+    @ViewBuilder let artwork: () -> Artwork
+
+    var body: some View {
+        HStack(spacing: television ? 16 : 6) {
+            Group {
+                if active { Image(systemName: "waveform").accessibilityLabel(Text(language[.nowPlaying])) }
+                else { Text(String(number)).font(.caption.monospacedDigit()) }
+            }.frame(minWidth: television ? 54 : 30)
+            artwork()
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.body.weight(.semibold))
+                Text(artist).font(.subheadline).foregroundStyle(.secondary)
+            }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+        }.padding(.vertical, 6).frame(minHeight: television ? 72 : 48).contentShape(Rectangle())
+    }
+}
+
 /// A queue panel exposes loaded history and upcoming songs, independent of the Up next preview.
 struct EmbeddedQueue: View {
     @Environment(\.appLanguage) private var language
@@ -29,16 +69,8 @@ struct EmbeddedQueue: View {
             let iconOnly = area.size.width < (television ? 260 : 120)
             VStack(spacing: television ? 18 : 4) {
                 Button(action: open) {
-                    HStack {
-                        Image(systemName: "music.note.list")
-                        if !iconOnly {
-                            Text(language[.playQueue]).lineLimit(1).minimumScaleFactor(0.7)
-                            Spacer(minLength: 2)
-                            if !live && area.size.width >= (television ? 440 : 220) {
-                                Text("\(player.windowStart + player.index + 1) / \(player.queueCount.label)").font(.caption.monospacedDigit())
-                            }
-                        }
-                    }.frame(maxWidth: .infinity, minHeight: television ? 50 : 44).contentShape(Rectangle())
+                    QueuePanelLabel(iconOnly: iconOnly, counter: !live && area.size.width >= (television ? 440 : 220)
+                        ? "\(player.windowStart + player.index + 1) / \(player.queueCount.label)" : nil)
                 }.accessibilityLabel(Text(language[.playQueue]))
                 if !iconOnly && !live && area.size.height >= (television ? 225 : 100) {
                     rows(showCovers: area.size.width >= (television ? 510 : 208)).id(player.queueID)
@@ -90,19 +122,11 @@ struct EmbeddedQueue: View {
                   destination.matches(player.queue, windowStart: player.windowStart) else { return }
             player.jump(to: index)
         } label: {
-            HStack(spacing: television ? 16 : 6) {
-                Group {
-                    if active { Image(systemName: "waveform").accessibilityLabel(Text(language[.nowPlaying])) }
-                    else { Text(String(start + index + 1)).font(.caption.monospacedDigit()) }
-                }.frame(minWidth: television ? 54 : 30)
+            QueuePanelRow(number: start + index + 1, active: active, title: song.title, artist: song.artistName) {
                 if showCovers {
                     QueueCover(track: song, session: session, player: player, side: television ? 58 : 36)
                 }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(song.title).font(.body.weight(.semibold))
-                    Text(song.artistName).font(.subheadline).foregroundStyle(.secondary)
-                }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-            }.padding(.vertical, 6).frame(minHeight: television ? 72 : 48).contentShape(Rectangle())
+            }
         }
         #if os(iOS)
         .buttonStyle(.plain)
@@ -137,12 +161,24 @@ struct QueueRefill: View {
 struct ShuffleButton: View {
     @Environment(\.appLanguage) private var language
     @ObservedObject var player: LibraryPlayer
+    var tile: PlayerTile? = nil
+
+    @ViewBuilder private var icon: some View {
+        #if os(iOS)
+        if let tile, let glyph = tile.phoneGlyph() {
+            PhoneGridGlyph(tile: tile, icon: glyph)
+        } else {
+            Image(systemName: "shuffle").frame(minWidth: 44, minHeight: 44)
+        }
+        #else
+        Image(systemName: "shuffle").frame(minWidth: 44, minHeight: 44)
+        #endif
+    }
 
     var body: some View {
         let order = player.upcomingOrder
         Button(action: player.toggleShuffle) {
-            Image(systemName: "shuffle")
-                .frame(minWidth: 44, minHeight: 44)
+            icon
                 .overlay(alignment: .bottom) {
                     if order.shuffled { Capsule().fill(.tint).frame(height: 3) }
                 }

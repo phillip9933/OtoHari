@@ -28,7 +28,7 @@ extension AVAssetResourceLoadingRequest: StreamSink {
 
     func describe(mime: String, length: Int64, seekable: Bool) {
         guard let info = contentInformationRequest else { return }
-        let audioType = mime == "application/flac" ? "audio/flac" : mime
+        let audioType = ["application/flac", "audio/x-flac"].contains(mime) ? "audio/flac" : mime
         info.contentType = UTType(mimeType: audioType)?.identifier ?? UTType.audio.identifier
         info.contentLength = length
         info.isByteRangeAccessSupported = seekable
@@ -47,6 +47,7 @@ final class LibraryStream: NSObject, AVAssetResourceLoaderDelegate {
     private let reader: StreamReader
     @MainActor private let assets = NSHashTable<AVURLAsset>.weakObjects()
     private let request: URLRequest
+    private let flac: Bool
     let capture: PlaybackCapture?
     private var conversion: ConvertedTrack?
     var validatedSize: Int64? { reader.validatedSize }
@@ -55,6 +56,7 @@ final class LibraryStream: NSObject, AVAssetResourceLoaderDelegate {
     var bufferedAudio: CapturedAudio? { conversion?.bufferedAudio ?? reader.bufferedAudio }
     var canFill: Bool { reader.canFill }
     @MainActor private(set) var stagedInFull = false
+    var problem: PlaybackProblem? { conversion?.failure.problem ?? reader.failure.problem }
     var retryable: Bool? { conversion?.failure.retryable ?? reader.failure.retryable }
     let opusSupported: Bool
     private(set) var response: StreamDelivery.Response? = .direct
@@ -66,21 +68,25 @@ final class LibraryStream: NSObject, AVAssetResourceLoaderDelegate {
         }
     }
 
-    @MainActor init(request: URLRequest, converted: URLRequest? = nil, opusSupported: Bool = true, capture: PlaybackCapture? = nil) {
+    @MainActor init(request: URLRequest, converted: URLRequest? = nil, opusSupported: Bool = true, capture: PlaybackCapture? = nil,
+                    originalFormat: String? = nil, stageOriginal: Bool = false) {
+        flac = converted == nil && originalFormat?.lowercased() == "flac"
         self.opusSupported = opusSupported
         self.capture = capture
         self.request = request
         reader = StreamReader(capture: capture, stage: true)
         super.init()
-        if let converted, let original = request.url {
+        let retryFile = stageOriginal && flac
+        if let transfer = retryFile ? request : converted, let original = request.url {
             response = nil
-            conversion = ConvertedTrack(original: original, converted: converted, capture: capture, staged: { [weak self] converted in
+            conversion = ConvertedTrack(original: original, converted: transfer, capture: capture,
+                                        stageOriginal: retryFile, staged: { [weak self] converted in
                 self?.stagedInFull = true
-                self?.response = converted ? .converted : nil
+                self?.response = retryFile ? .direct : (converted ? .converted : nil)
             }) { [weak self] url, loading in
                 guard let self else { loading.finish(URLError(.cancelled)); return }
                 // Only the 409 retry removes the conversion query. A compatible file keeps it.
-                self.response = url == original ? .declined : .direct
+                self.response = !retryFile && url == original ? .declined : .direct
                 var query = self.request
                 query.url = url
                 self.reader.start(loading, request: query)
@@ -92,7 +98,10 @@ final class LibraryStream: NSObject, AVAssetResourceLoaderDelegate {
     /// standby seek must never reposition the decoder currently feeding audio.
     /// ConvertedTrack still stages the conversion just once.
     @MainActor func makeAsset(for use: AudioAssetUse) -> AVURLAsset {
-        let asset = use.asset(at: URL(string: "otohari-stream://library/" + UUID().uuidString)!)
+        // A private synthetic path gives AVFoundation a type hint without
+        // exposing the server URL or deriving a path from remote text.
+        let name = UUID().uuidString + (flac ? ".flac" : "")
+        let asset = use.asset(at: URL(string: "otohari-stream://library/" + name)!)
         asset.resourceLoader.setDelegate(self, queue: reader.worker)
         assets.add(asset)
         return asset

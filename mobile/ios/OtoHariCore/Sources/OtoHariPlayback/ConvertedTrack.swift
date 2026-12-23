@@ -14,6 +14,8 @@ final class ConvertedTrack: NSObject, URLSessionDataDelegate, @unchecked Sendabl
     private let worker = DispatchQueue(label: "app.otohari.converted-audio", qos: .userInitiated)
     private let capture: PlaybackCapture?
     private let original: URL
+    // A manual retry may use the same spool for the unmodified DN file.
+    private let stageOriginal: Bool
     private let conversionRequest: URLRequest
     let failure = StreamFailure()
     private let onStaged: (Bool) -> Void
@@ -30,10 +32,12 @@ final class ConvertedTrack: NSObject, URLSessionDataDelegate, @unchecked Sendabl
     private var pending: [ObjectIdentifier: StreamSink] = [:]
 
     init(original: URL, converted: URLRequest, capture: PlaybackCapture?,
-         configuration config: URLSessionConfiguration = .ephemeral, staged: @escaping (Bool) -> Void,
+         configuration config: URLSessionConfiguration = .ephemeral, stageOriginal: Bool = false,
+         staged: @escaping (Bool) -> Void,
          direct: @escaping (URL, StreamSink) -> Void) {
         self.capture = capture
         self.original = original
+        self.stageOriginal = stageOriginal
         var request = converted
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         self.conversionRequest = request
@@ -87,13 +91,13 @@ final class ConvertedTrack: NSObject, URLSessionDataDelegate, @unchecked Sendabl
         pending.removeAll()
         for loading in all where !loading.isCancelled { action(loading) }
     }
-    private func fail(_ message: String, cause: Error = URLError(.cannotDecodeContentData)) {
+    private func fail(_ message: String, cause: Error = URLError(.cannotDecodeContentData), problem: PlaybackProblem? = nil) {
         mode = .failed
         session.invalidateAndCancel()
         removeFile()
         let error = NSError(domain: "OtoHari.Conversion", code: 1,
                             userInfo: [NSLocalizedDescriptionKey: message, NSUnderlyingErrorKey: cause])
-        failure.record(error)
+        failure.record(error, problem: problem ?? PlaybackProblem.classify(cause, fallback: stageOriginal ? .response : .conversion))
         drain { $0.finish(error) }
     }
     private func redirect(_ loading: StreamSink, to url: URL) {
@@ -112,12 +116,19 @@ final class ConvertedTrack: NSObject, URLSessionDataDelegate, @unchecked Sendabl
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
         guard case .downloading = mode, let http = response as? HTTPURLResponse else { completionHandler(.cancel); return }
-        if http.statusCode == 409 { completionHandler(.cancel); useDirect(original); return }
+        if !stageOriginal && http.statusCode == 409 { completionHandler(.cancel); useDirect(original); return }
         let mime = http.mimeType?.lowercased() ?? ""
         guard http.statusCode == 200, StreamRange.audio(mime) else {
-            completionHandler(.cancel); fail("DroppedNeedle could not return audio for this track."); return
+            completionHandler(.cancel)
+            fail("DroppedNeedle could not return audio for this track.",
+                 problem: http.statusCode == 200 ? .response : .http(http.statusCode))
+            return
         }
-        if http.value(forHTTPHeaderField: "Accept-Ranges")?.lowercased() == "bytes",
+        if stageOriginal && http.expectedContentLength > Self.limit {
+            // Large songs remain streamable through the normal range reader.
+            completionHandler(.cancel); useDirect(original); return
+        }
+        if !stageOriginal, http.value(forHTTPHeaderField: "Accept-Ranges")?.lowercased() == "bytes",
            response.expectedContentLength > 0, let url = conversionRequest.url {
             // DN can serve a compatible original directly even when a conversion was requested.
             completionHandler(.cancel); useDirect(url); return
@@ -129,7 +140,7 @@ final class ConvertedTrack: NSObject, URLSessionDataDelegate, @unchecked Sendabl
         switch mime {
         case "audio/mpeg", "audio/mp3": suffix = ".mp3"
         case "audio/ogg", "application/ogg": suffix = ".ogg"
-        case "audio/flac", "application/flac": suffix = ".flac"
+        case "audio/flac", "application/flac", "audio/x-flac": suffix = ".flac"
         default: suffix = ""
         }
         let output = dir.appendingPathComponent(UUID().uuidString + suffix)
@@ -165,13 +176,25 @@ final class ConvertedTrack: NSObject, URLSessionDataDelegate, @unchecked Sendabl
         }
         do { try handle?.close(); handle = nil }
         catch { fail("The converted track could not be read."); return }
+        if stageOriginal {
+            // Avoid misreporting an HTML/error body or a server-side conversion
+            // as the original. Only serve the validated file to the decoder.
+            do {
+                let input = try FileHandle(forReadingFrom: file)
+                defer { try? input.close() }
+                guard try input.read(upToCount: 4) == Data("fLaC".utf8) else {
+                    fail("The server did not return a FLAC file."); return
+                }
+                type = "audio/flac"
+            } catch { fail("The staged audio could not be read."); return }
+        }
         // Publish the same file to independent readers. No copy or cache opt-in needed.
         let audio = CapturedAudio(completedConversion: file, bytes: size)
         self.file = nil
         bufferLock.withLock { completed = audio }
         capture?.staged(file, bytes: size)
         mode = .ready
-        let converted = http.value(forHTTPHeaderField: "Accept-Ranges")?.lowercased() == "none"
+        let converted = !stageOriginal && http.value(forHTTPHeaderField: "Accept-Ranges")?.lowercased() == "none"
         DispatchQueue.main.async { self.onStaged(converted) }
         session.finishTasksAndInvalidate()
         drain(serve)

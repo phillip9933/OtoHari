@@ -1017,8 +1017,8 @@ public struct PlayerGrid: Equatable, Sendable {
         } else {
             put(.artwork, 0, 0, 30, focus ? 24 : 20)
             let y = focus ? 24 : 20
-            put(.title, 1, y, 22, 2)
-            put(.artist, 1, y + 2, 22, 2)
+            put(.title, 1, y, focus ? 22 : 21, 2)
+            put(.artist, 1, y + 2, focus ? 22 : 21, 2)
             put(.timeline, 1, y + 4, 28, 3)
             if focus {
                 put(.more, 23, y, 6, 4)
@@ -1028,9 +1028,9 @@ public struct PlayerGrid: Equatable, Sendable {
                 put(.lyrics, 0, 36, 15, 4)
                 put(.queue, 15, 36, 15, 4)
             } else {
-                put(.favorite, 23, y, 4, 4)
-                put(.more, 27, y, 3, 4)
-                put(.rating, 6, 27, 18, 4)
+                put(.favorite, 22, y, 4, 4)
+                put(.more, 26, y, 4, 4)
+                put(.rating, 4, 27, 22, 4)
                 put(.repeatMode, 0, 31, 6, 5)
                 put(.previous, 6, 31, 6, 5)
                 put(.toggle, 12, 31, 6, 5)

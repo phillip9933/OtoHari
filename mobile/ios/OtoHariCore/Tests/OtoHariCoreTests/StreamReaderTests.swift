@@ -6,6 +6,16 @@ import FoundationNetworking
 @testable import OtoHariPlayback
 
 private final class RangeFixture: URLProtocol {
+    // One second of stereo silence, 16-bit / 44.1 kHz, encoded with FLAC
+    // without padding or a seek table. No network or external decoder needed.
+    static let flac = Data(base64Encoded: """
+        ZkxhQwAAACIQABAAAAAOAAAQCsRC8AAArETSsSAZkBm2OdWn4rNGPpyXhAAAKCAAAAByZWZlcmVu
+        Y2UgbGliRkxBQyAxLjUuMCAyMDI1MDIxMQAAAAD/+MkYAMIAAAAAAAC47v/4yRgBxQAAAAAAAC+b
+        //jJGALMAAAAAAAAFgH/+MkYA8sAAAAAAACBdP/4yRgE3gAAAAAAAGU1//jJGAXZAAAAAAAA8kD/
+        +MkYBtAAAAAAAADL2v/4yRgH1wAAAAAAAFyv//jJGAj6AAAAAAAAg13/+MkYCf0AAAAAAAAUKP/4
+        eRgKDEOzAAAAAAAA4sk=
+        """, options: .ignoreUnknownCharacters)!
+
     private static let lock = NSLock()
     private static var rateLimitRemaining = 0
     private static var stoppedFills = 0
@@ -64,12 +74,28 @@ private final class RangeFixture: URLProtocol {
             headers = ["Content-Type": "audio/mpeg", "Accept-Ranges": "none"]
             bytes = "0123456789"
             switch url.lastPathComponent {
+            case "original-flac":
+                let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "audio/flac", "Accept-Ranges": "bytes",
+                                   "Content-Length": String(Self.flac.count)])!
+                client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: Self.flac)
+                client?.urlProtocolDidFinishLoading(self)
+                return
+            case "bad-flac", "large-flac":
+                bytes = "not-a-flac"
+                headers = ["Content-Type": "audio/flac", "Accept-Ranges": "bytes",
+                           "Content-Length": url.lastPathComponent == "large-flac" ? "1073741824" : "10"]
             case "direct": headers["Accept-Ranges"] = "bytes"; headers["Content-Length"] = "10"
             case "conflict": status = 409
             case "broken": headers["Content-Length"] = "14"
             case "html": headers["Content-Type"] = "text/html"
             default: break
             }
+        } else if url.lastPathComponent == "forbidden" {
+            status = 403
+            headers = ["Content-Type": "text/plain"]
+            bytes = "private response text"
         } else {
             if url.lastPathComponent == "wave-header-weak" { headers["ETag"] = "W/\"song\"" }
             if ["wave-header-stalled", "wave-header-stop"].contains(url.lastPathComponent), range == "bytes=2-" { return }
@@ -669,6 +695,73 @@ final class StreamReaderTests: XCTestCase {
             XCTAssertNotNil(sink.error)
             XCTAssertEqual(reader.failure.retryable, scenario == "lost" || scenario == "truncated", scenario)
         }
+    }
+
+    func testOriginalRetryStagesOneCompleteFLACForIndependentCursors() async {
+        let original = request("original-flac")
+        let ready = expectation(description: "original without conversion")
+        let song = ConvertedTrack(original: original.url!, converted: original, capture: nil,
+                                  configuration: configuration, stageOriginal: true,
+                                  staged: { XCTAssertFalse($0); ready.fulfill() },
+                                  direct: { _, _ in XCTFail("Must not repeat failed range reads") })
+        defer { song.close() }
+        let tail = RangeSink(StreamWindow(requested: 7, current: 0, length: 0, throughEnd: true))
+        let head = RangeSink(StreamWindow(requested: 0, current: 0, length: 7, throughEnd: false))
+        song.request(tail)
+        song.request(head)
+        await fulfillment(of: [ready, head.done, tail.done], timeout: 3)
+        XCTAssertEqual(head.mime, "audio/flac")
+        XCTAssertNil(head.error)
+        XCTAssertNil(tail.error)
+        XCTAssertEqual(head.length, Int64(RangeFixture.flac.count))
+        XCTAssertEqual(head.bytes + tail.bytes, RangeFixture.flac)
+        XCTAssertNil(song.failure.problem)
+    }
+
+    func testOriginalRetryRejectsNonAudioAndDoesNotConvertOnConflict() async {
+        for path in ["html", "bad-flac", "conflict"] {
+            let original = request(path)
+            let song = ConvertedTrack(original: original.url!, converted: original, capture: nil,
+                                      configuration: configuration, stageOriginal: true,
+                                      staged: { _ in XCTFail("Bad file staged") },
+                                      direct: { _, _ in XCTFail("Unexpected redirect") })
+            defer { song.close() }
+            let sink = RangeSink(nil)
+            song.request(sink)
+            await fulfillment(of: [sink.done], timeout: 3)
+            XCTAssertNotNil(sink.error)
+            XCTAssertNil(song.bufferedAudio)
+            XCTAssertEqual(song.failure.problem, path == "conflict" ? .http(409) : .response)
+        }
+    }
+
+    func testOversizedOriginalKeepsRangeStreaming() async {
+        let original = request("large-flac")
+        let sink = RangeSink(nil)
+        let song = ConvertedTrack(original: original.url!, converted: original, capture: nil,
+                                  configuration: configuration, stageOriginal: true,
+                                  staged: { _ in XCTFail("Over limit") }) { url, loading in
+            XCTAssertEqual(url, original.url)
+            loading.finish(nil)
+        }
+        defer { song.close() }
+        song.request(sink)
+        await fulfillment(of: [sink.done], timeout: 3)
+        XCTAssertNil(song.bufferedAudio)
+    }
+
+    func testStreamFailureShowsOnlyAnAllowlistedReason() async {
+        let reader = StreamReader(capture: nil, configuration: configuration)
+        defer { reader.close() }
+        let sink = RangeSink(nil)
+        reader.start(sink, request: request("forbidden"))
+        await fulfillment(of: [sink.done], timeout: 3)
+        XCTAssertEqual(reader.failure.problem, .http(403))
+        XCTAssertEqual(reader.failure.problem?.description, "Audio request failed (HTTP 403).")
+        XCTAssertNil(sink.mime)
+        XCTAssertTrue(sink.bytes.isEmpty)
+        let tls = URLError(.serverCertificateUntrusted, userInfo: [NSLocalizedDescriptionKey: "private URL"])
+        XCTAssertEqual(PlaybackProblem.classify(tls, fallback: .decoder), .secureConnection)
     }
 
     func testConversionRejectsHTMLAndShortBody() async {

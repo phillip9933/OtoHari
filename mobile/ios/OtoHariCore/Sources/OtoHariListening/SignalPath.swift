@@ -439,13 +439,15 @@ private struct SignalDetails: View {
 
         VStack(alignment: .leading, spacing: 0) {
             if current {
-                let stream = player.streamInfo
+                let failure = player.playbackFailure
+                let stream = player.streamInfo ?? player.failedAttempt
+                let ready = stream != nil && failure == nil
                 let format = stream?.format ?? ""
                 // “Original after conversion declined” still delivers the original file.
                 let converted = stream?.delivery?.response == AppLanguage.en[.signalFileLive]
-                let streamLossless = !converted && (signalIsLossless(format) || (sourceLossless && format.isEmpty))
+                let streamLossless = ready && !converted && (signalIsLossless(format) || (sourceLossless && format.isEmpty))
                 let deliveryTone: SignalTone = streamLossless ? .lossless : .standard
-                let deliveryBadge: String? = converted ? "CONVERTED"
+                let deliveryBadge: String? = !ready ? nil : converted ? "CONVERTED"
                     : (stream?.source.localizedCaseInsensitiveContains("download") == true || stream?.source.localizedCaseInsensitiveContains("cache") == true ? "LOCAL"
                     : (streamLossless ? "DIRECT" : nil))
                 let sound = player.signalProcessing
@@ -453,13 +455,13 @@ private struct SignalDetails: View {
                 let processingTone: SignalTone = dspActive ? .enhanced : .lossless
                 let processingBadge = dspActive ? "ENHANCED" : "BYPASSED"
                 let overallTone: SignalTone = !streamLossless ? .standard : (dspActive ? .enhanced : .lossless)
-                let overallLabel = overallTone == .lossless && sourceHiRes ? "Hi-Res Lossless"
+                let overallLabel = !ready ? language[.signalPlayback] : overallTone == .lossless && sourceHiRes ? "Hi-Res Lossless"
                     : overallTone == .lossless ? "Lossless"
                     : overallTone == .enhanced ? "Enhanced"
                     : converted ? "Converted" : "Standard"
 
                 // Overall path quality summary strip
-                let summaryDetail = overallTone == .lossless ? "Direct lossless"
+                let summaryDetail = !ready ? language[failure == nil ? .signalPreparing : .signalFailed] : overallTone == .lossless ? "Direct lossless"
                     : overallTone == .enhanced ? "DSP active"
                     : converted ? "Server stream" : "Direct stream"
                 HStack(spacing: 8) {
@@ -481,7 +483,11 @@ private struct SignalDetails: View {
                 }
                 SignalStageNode(title: stream.map { language.signalValue($0.source) } ?? language[.signalPlayback],
                                 tone: deliveryTone, badge: deliveryBadge, last: false) {
-                    Text(format.isEmpty ? language[.signalFormat] : format).font(.subheadline).foregroundStyle(colors.muted)
+                    if let failure {
+                        Text(failure).font(.subheadline).foregroundStyle(colors.text)
+                    } else {
+                        Text(format.isEmpty ? language[.signalFormat] : format).font(.subheadline).foregroundStyle(colors.muted)
+                    }
                     if let delivery = stream?.delivery {
                         Text(language[.signalProfile] + " · " + language.signalValue(delivery.profile)).font(.caption).foregroundStyle(colors.muted)
                         Text(language[.signalRequested] + " · " + language.signalValue(delivery.requested)).font(.caption).foregroundStyle(colors.muted)

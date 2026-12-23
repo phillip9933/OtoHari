@@ -556,6 +556,8 @@ public struct InterfaceLabel: Sendable, Equatable {
     public static let signalResponse = InterfaceLabel("DN response", "Réponse de DN", "Respuesta de DN", "DN-Antwort", "Risposta di DN", "DN の応答")
     public static let signalPlayback = InterfaceLabel("Playback", "Lecture", "Reproducción", "Wiedergabe", "Riproduzione", "再生")
     public static let signalCurrent = InterfaceLabel("Current playback", "Lecture en cours", "Reproducción actual", "Aktuelle Wiedergabe", "Riproduzione in corso", "現在の再生")
+    public static let signalFailed = InterfaceLabel("Playback failed", "Échec de la lecture", "Error de reproducción", "Wiedergabe fehlgeschlagen", "Riproduzione non riuscita", "再生できません")
+    public static let signalPreparing = InterfaceLabel("Preparing audio", "Préparation audio", "Preparando audio", "Audio wird vorbereitet", "Preparazione audio", "音声を準備中")
     public static let signalFormat = InterfaceLabel("Format unavailable", "Format indisponible", "Formato no disponible", "Format nicht verfügbar", "Formato non disponibile", "形式を取得できません")
     public static let signalProcessing = InterfaceLabel("Audio processing", "Traitement audio", "Procesamiento de audio", "Audioverarbeitung", "Elaborazione audio", "音声処理")
     public static let signalEqualizer = InterfaceLabel("Equalizer", "Égaliseur", "Ecualizador", "Equalizer", "Equalizzatore", "イコライザー")

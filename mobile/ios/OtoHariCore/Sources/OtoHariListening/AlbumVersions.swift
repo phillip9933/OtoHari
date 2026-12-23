@@ -279,6 +279,23 @@ struct AlbumVersions: View {
     }
 
     #if os(iOS)
+    private func editionBar(_ item: CatalogItem, pinned: Bool) -> some View {
+        return PhoneAlbumBar(pinned: pinned, back: close) {
+            CatalogPinAction(pin: item.homePin)
+            Menu {
+                if canRequest {
+                    Button(selected != nil ? "Request this edition" : "Request album") { confirm = true }
+                }
+                WebDetail(url: session.webAlbum(item.group), label: "Open album in web app")
+            } label: {
+                AppGlyph(name: "ellipsis_vertical").frame(width: 20, height: 20)
+                    .foregroundStyle(colors.text)
+                    .frame(width: 44, height: 44)
+                    .phoneSurface(colors.raised, in: Circle(), role: .control)
+            }.accessibilityLabel("More album options")
+        }
+    }
+
     private func phoneRemoteBody(_ item: CatalogItem) -> some View {
         let statusText = [
             item.context,
@@ -301,24 +318,7 @@ struct AlbumVersions: View {
                             .init(color: colors.canvas, location: 1)
                         ], startPoint: .top, endPoint: .bottom)
                     }
-                    .overlay(alignment: .top) {
-                        HStack {
-                            PhoneAlbumButton(label: "Back", icon: "arrow_left", action: close)
-                            Spacer()
-                            CatalogPinAction(pin: item.homePin)
-                            Menu {
-                                if canRequest {
-                                    Button(selected != nil ? "Request this edition" : "Request album") { confirm = true }
-                                }
-                                WebDetail(url: session.webAlbum(item.group), label: "Open album in web app")
-                            } label: {
-                                AppGlyph(name: "ellipsis_vertical").frame(width: 20, height: 20)
-                                    .foregroundStyle(colors.text)
-                                    .frame(width: 44, height: 44)
-                                    .phoneSurface(colors.raised, in: Circle(), role: .control)
-                            }.accessibilityLabel("More album options")
-                        }.padding(.horizontal, 16).padding(.vertical, 4)
-                    }
+                    .overlay(alignment: .top) { editionBar(item, pinned: false) }
                     .overlay(alignment: .bottom) {
                         Text(item.title).font(.title2.bold()).multilineTextAlignment(.center)
                             .lineLimit(2).padding(.horizontal, 16).accessibilityAddTraits(.isHeader)
@@ -423,6 +423,7 @@ struct AlbumVersions: View {
                 }.padding(.horizontal, 18).padding(.bottom, 28)
             }
         }
+        .safeAreaInset(edge: .top, spacing: 0) { editionBar(item, pinned: true) }
         .background(colors.canvas.ignoresSafeArea())
         .foregroundStyle(colors.text)
         .sheet(isPresented: $readingAbout) {

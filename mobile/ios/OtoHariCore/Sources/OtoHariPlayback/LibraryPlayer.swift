@@ -473,6 +473,12 @@ public final class LibraryPlayer: ObservableObject {
         #endif
     }
 
+    // A failed request has a source and requested quality, but no confirmed
+    // decoded format. Keep it out of the live quality badge.
+    private var playbackProblem: PlaybackProblem?
+    public var failedAttempt: StreamInfo? { failed ? active?.attemptedSignal : nil }
+    public var playbackFailure: String? { failed ? (playbackProblem ?? .stopped).description : nil }
+
     public var streamInfo: StreamInfo? {
         guard let active, !failed, engine.currentItem === active.item, active.item.status == .readyToPlay else { return nil }
         return active.signal
@@ -488,10 +494,11 @@ public final class LibraryPlayer: ObservableObject {
         PlaybackSource.next(index: index, count: queue.count, repeatMode: repeatMode, sleepTracks: sleepTimer.tracks)
     }
 
-    private func source(at index: Int) -> PlaybackSource {
+    private func source(at index: Int, bypassCache: Bool = false) -> PlaybackSource {
         let track = queue[index]
         let selection = preferences.streamSelection
-        return PlaybackSource(index: index, track: track, saved: downloads?.playable(track.id),
+        let saved = downloads?.playable(track.id)
+        return PlaybackSource(index: index, track: track, saved: bypassCache && saved?.cached == true ? nil : saved,
                               quality: selection.quality, wifi: selection.wifi)
     }
 
@@ -1575,7 +1582,7 @@ public final class LibraryPlayer: ObservableObject {
     }
     #endif
 
-    private func startItem() {
+    private func startItem(stageOriginal: Bool = false, bypassCache: Bool = false) {
         guard let session else { return }
         // A failed AVPlayer cannot be revived by swapping its item. Rebuild
         // only the failed transport after clearItem has detached both decks.
@@ -1589,10 +1596,10 @@ public final class LibraryPlayer: ObservableObject {
         }
         let start = position
         refill()
+        do { try activate() } catch { fail(.audioSession); return }
         do {
-            try activate()
-            let deck = try PlaybackItem(source(at: index), session: session, downloads: downloads,
-                                        routeRevision: preferences.routeRevision)
+            let deck = try PlaybackItem(source(at: index, bypassCache: bypassCache), session: session, downloads: downloads,
+                                        routeRevision: preferences.routeRevision, stageOriginal: stageOriginal)
             if let retryGain {
                 deck.sound.restoreGain(retryGain)
                 self.retryGain = nil
@@ -1608,7 +1615,7 @@ public final class LibraryPlayer: ObservableObject {
             }
             playing = true
             if seekState.pending { applySeek() } else { playAfterInitialGain() }
-        } catch { fail() }
+        } catch { fail(.classify(error, fallback: .response)) }
     }
 
     private func playAfterInitialGain() {
@@ -1890,11 +1897,13 @@ public final class LibraryPlayer: ObservableObject {
 
     private func streamFailed(_ error: Error?) {
         if canRecoverStream && (active?.retryable ?? StreamFailure.transportError(error)) { recoverStream() }
-        else { fail() }
+        else if let problem = active?.problem { fail(problem) }
+        else if active?.source.file != nil { fail(.localFile) }
+        else { fail(.classify(error, fallback: .decoder)) }
     }
 
     private func recoverStream() {
-        guard let current, recovery.begin() else { fail(); return }
+        guard let current, recovery.begin() else { fail(active?.problem ?? .network); return }
         // Clear both decks and stop the history clock. Keep the same listen open
         // across attempts, even if AVFoundation has already reset its item time.
         let offset = position
@@ -1935,8 +1944,9 @@ public final class LibraryPlayer: ObservableObject {
         }
     }
 
-    private func fail() {
+    private func fail(_ reason: PlaybackProblem? = nil) {
         guard !failed, !ended else { return }
+        playbackProblem = reason ?? active?.problem ?? .stopped
         canSeek = false
         failed = true
         // A failed item can already have a reset clock. Keep the last published
@@ -2186,10 +2196,10 @@ public final class LibraryPlayer: ObservableObject {
 
     public func resume() {
         if guest != nil { pauseJam(false); return }
-        resumeEngine()
+        resumeEngine(manual: true)
     }
 
-    private func resumeEngine() {
+    private func resumeEngine(manual: Bool = false) {
         requests.cancel()
         switch preview.target {
         case .unavailable: return
@@ -2200,11 +2210,16 @@ public final class LibraryPlayer: ObservableObject {
         if radioStatus == .finding { stopRadio() }
         interruption.cancel()
         if failed {
+            let onlineRetry = manual && preferences.online && session?.offlineOnly == false
+            let metered = preferences.metered
+            let stage = onlineRetry && active?.source.retryAsFile(problem: playbackProblem, position: position,
+                                                                 metered: metered) == true
+            let bypass = onlineRetry && !metered && playbackProblem == .localFile && active?.source.fromCache == true
             cancelRecovery()
             let offset = position
             clearItem(retrying: true)
             position = offset
-            startItem()
+            startItem(stageOriginal: stage, bypassCache: bypass)
             return
         }
         if ended { select(index); return }
@@ -2214,7 +2229,7 @@ public final class LibraryPlayer: ObservableObject {
             playing = true
             if seekState.pending { applySeek() } else { playAfterInitialGain() }
             refill()
-        } catch { fail() }
+        } catch { fail(.audioSession) }
     }
 
     private func interruptAudio() {
@@ -2292,6 +2307,7 @@ public final class LibraryPlayer: ObservableObject {
         upcoming?.close()
         upcoming = nil
         declined = nil
+        playbackProblem = nil
         failed = false
         ended = false
         position = 0

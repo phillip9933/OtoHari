@@ -404,6 +404,7 @@ struct Library: View {
     @State private var queueFromArtwork = false
     @State private var lyrics = false
     @State private var inlineLyrics = false
+    @AppStorage(Visualizer.preference) private var playerVisual = Visualizer.none
     @State private var requests = false
     @State private var downloadDraft: DownloadPolicy?
     @State private var editions = false
@@ -1300,7 +1301,7 @@ struct Library: View {
             }
         } else if let gridTarget {
             return routePage {
-                GridEditor(prefs: player.preferences, profile: gridTarget) { self.gridTarget = nil }
+                GridEditor(prefs: player.preferences, profile: gridTarget, screenInset: screenInset) { self.gridTarget = nil }
             }
         } else if historyOpen {
             return routePage {
@@ -1525,8 +1526,10 @@ struct Library: View {
                     // The dock extends past the page inset. Size the sliding layer
                     // to the whole screen, keeping only its controls inset.
                     let inset = immersivePlayer(activeLayout) ? CGFloat.zero : screenInset
-                    phoneExpandedPlayer(automaticLayout: automaticLayout, activeLayout: activeLayout)
-                        .padding(standardPortrait(automaticLayout, activeLayout) ? 0 : inset)
+                    let grid = activeLayout.playerGrid(player.preferences.grids, bar: player.preferences.timeline)
+                    let overlay = grid.overlayHeader && !inlineLyrics && playerVisual == .none
+                    phoneExpandedPlayer(automaticLayout: automaticLayout, activeLayout: activeLayout, grid: grid, overlay: overlay)
+                        .padding(overlay ? 0 : inset)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background { AlbumBackdrop() }
                         .allowsHitTesting(!playerQueue)
@@ -1634,11 +1637,8 @@ struct Library: View {
     }
 
     #if os(iOS)
-    private func standardPortrait(_ automatic: LayoutTarget, _ active: LayoutTarget) -> Bool {
-        automatic == .phonePortrait && player.current != nil && active.resolve(player.preferences.grids) == nil
-    }
-
-    @ViewBuilder private func phoneExpandedPlayer(automaticLayout: LayoutTarget, activeLayout: LayoutTarget) -> some View {
+    @ViewBuilder private func phoneExpandedPlayer(automaticLayout: LayoutTarget, activeLayout: LayoutTarget,
+                                                   grid: PlayerGrid, overlay: Bool) -> some View {
         if immersivePlayer(activeLayout) {
             LibraryContent { self.playerPanel(target: activeLayout) }
                 .playerSwipe(.playing, enabled: true, move: playerPane)
@@ -1649,42 +1649,37 @@ struct Library: View {
                 .accessibilityLabel("Now Playing")
                 .accessibilityAction(.escape) { collapsePlayer() }
                 .accessibilityAction(named: Text("Back to music")) { collapsePlayer() }
-        } else if standardPortrait(automaticLayout, activeLayout) {
-            LibraryContent { self.playerPanel(target: activeLayout, portrait: true) }
+        } else {
+            PhoneGridFrame(grid: grid, overlay: overlay, move: playerPane, header: {
+                HStack {
+                    Button(action: collapsePlayer) {
+                        GridHeaderIcon(name: "chevron_down")
+                    }.accessibilityLabel("Back to music")
+                    Spacer()
+                    if player.current != nil {
+                        if grid.item(.output) == nil { AudioOutput(player: player, compact: true) }
+                        if grid.needsQueueShortcut {
+                            Button { playerQueue = true } label: {
+                                GridHeaderIcon(name: "list_music")
+                            }.accessibilityLabel(Text(language[.queue]))
+                        }
+                        if grid.needsSleepShortcut {
+                            Button { timerOpen = true } label: {
+                                GridHeaderIcon(name: "timer")
+                                    .foregroundStyle(player.sleepLabel == nil ? uiColors.text : uiColors.accent)
+                            }.accessibilityLabel(Text(player.sleepLabel.map { "Sleep · " + $0 } ?? "Sleep timer"))
+                        }
+                    }
+                }.buttonStyle(.plain).foregroundStyle(uiColors.text)
+            }) {
+                LibraryContent {
+                    self.playerPanel(target: activeLayout, portrait: automaticLayout == .phonePortrait, layout: grid)
+                }
                 .background { PlayerScreen(player: player) }
                 .background { playlistActionTarget }
                 .sheet(item: $playerActions) { track in
                     playerActionSheet(track, target: activeLayout)
                 }
-        } else {
-            VStack(spacing: 10) {
-                HStack {
-                    Button(action: collapsePlayer) {
-                        Image(systemName: "chevron.down").frame(width: 44, height: 44)
-                    }.accessibilityLabel("Back to music")
-                    Spacer()
-                    if player.current != nil {
-                        let layout = activeLayout.resolve(player.preferences.grids)
-                        let sleep = player.sleepLabel.map { "Sleep · " + $0 } ?? "Sleep timer"
-                        if layout == nil {
-                            AudioOutput(player: player, compact: true)
-                            Button { timerOpen = true } label: {
-                                AppGlyph(name: "timer").frame(width: 21, height: 21).frame(width: 44, height: 44)
-                            }.accessibilityLabel(Text(sleep))
-                        } else {
-                            if layout?.item(.queue) == nil && layout?.item(.queuePanel) == nil && layout?.item(.upNext) == nil {
-                                Button { playerQueue = true } label: {
-                                    Image(systemName: "music.note.list").frame(width: 44, height: 44)
-                                }.accessibilityLabel(Text(language[.queue]))
-                            }
-                            Button(sleep) { timerOpen = true }
-                        }
-                    }
-                }.font(.caption).playerSwipe(.playing, enabled: player.current != nil, move: playerPane)
-                LibraryContent { self.playerPanel(target: activeLayout) }
-                    .playerSwipe(.playing, enabled: activeLayout.resolve(player.preferences.grids) != nil, move: playerPane)
-                    .background { PlayerScreen(player: player) }
-                    .background { playlistActionTarget }
             }
         }
     }
@@ -1709,7 +1704,7 @@ struct Library: View {
         if byEar != nil { return nil } // By Ear handles picker and pending station cancellation.
         if choices != nil { return { choices = nil } }
         if taste { return { taste = false } }
-        if weekly != nil { return { weekly = nil } }
+        if weekly != nil { return nil } // WeeklyPicks owns its nested routes and selected album.
         if weeklySettings { return { weeklySettings = false } }
         if showQueueSuggestions { return { showQueueSuggestions = false } }
         if radioTrack != nil { return { radioTrack = nil } }
@@ -2063,7 +2058,7 @@ struct Library: View {
         return layout.item(.artwork) != nil
     }
 
-    private func playerPanel(target: LayoutTarget, portrait: Bool = false) -> some View {
+    private func playerPanel(target: LayoutTarget, portrait: Bool = false, layout: PlayerGrid? = nil) -> some View {
         #if os(iOS)
         let revision = portrait ? playerFeedbackRevision : 0
         #else
@@ -2078,9 +2073,9 @@ struct Library: View {
                        actions = player.current
                    },
                    showRating: { ratingTrack = player.current }, feedbackChanged: feedbackChanged, showQueue: { playerPane(.queue) },
-                   grid: target.resolve(player.preferences.grids), artworkOpen: artwork, follow: follow, showSettings: { settings = true }, showSleep: { timerOpen = true },
+                   grid: layout ?? target.resolve(player.preferences.grids), artworkOpen: artwork, follow: follow, showSettings: { settings = true }, showSleep: { timerOpen = true },
                    playlist: { playlistTool = .add([$0]) }, soundMix: { radioTrack = $0 },
-                   fullVisual: { fullVisual = $0 }, portrait: portrait, feedbackRevision: revision)
+                   fullVisual: { fullVisual = $0 }, feedbackRevision: revision)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -2160,7 +2155,7 @@ struct Library: View {
                         Button(language[.queueSuggestions]) { actions = nil; showQueueSuggestions = true }
                     }
                     #if os(iOS)
-                    if expanded && target.resolve(player.preferences.grids) == nil {
+                    if expanded && target.resolve(player.preferences.grids)?.immersive != true {
                         HStack {
                             Button("Back ten seconds") { player.seek(by: -10) }
                             Button("Forward ten seconds") { player.seek(by: 10) }
@@ -2321,6 +2316,13 @@ struct Library: View {
             #endif
         }
         #if os(iOS)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if detail?.kind == .album && !phoneSelection.isSelecting {
+                PhoneAlbumBar(pinned: true, back: { shuffling = nil; backToList() }) {
+                    PhoneAlbumButton(label: language[.settings], icon: "menu") { shuffling = nil; settings = true }
+                }
+            }
+        }
         .disabled(playlistWrite != nil && (detail?.kind == .playlist || source.isSmartPlaylist))
         .overlay {
             if playlistWrite != nil && (detail?.kind == .playlist || source.isSmartPlaylist) {

@@ -92,6 +92,31 @@ struct FlameIcon: View {
 }
 
 #if os(iOS)
+// A centered, capped cover is not the navigation boundary on iPad.
+// Keep one set of controls in the scroll inset on wide windows and on the
+// artwork on compact phones. Size class follows split-screen resizing.
+struct PhoneAlbumBar<Actions: View>: View {
+    @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.listeningColors) private var colors
+    @Environment(\.appLanguage) private var language
+    let pinned: Bool
+    let back: () -> Void
+    @ViewBuilder let actions: () -> Actions
+
+    var body: some View {
+        if pinned == (width == .regular) {
+            HStack {
+                PhoneAlbumButton(label: language[.back], icon: "arrow_left", action: back)
+                    .accessibilityIdentifier("album-navigation-back")
+                Spacer()
+                actions()
+            }
+            .padding(.horizontal, 16).padding(.vertical, 4)
+            .background(pinned ? colors.canvas : Color.clear)
+        }
+    }
+}
+
 struct PhoneAlbumButton: View {
     @Environment(\.choosingMusic) private var choosing
     @Environment(\.listeningColors) private var colors
@@ -205,11 +230,9 @@ struct PhoneAlbumHeader<Shuffle: View>: View {
                 ], startPoint: .top, endPoint: .bottom)
             }
             .overlay(alignment: .top) {
-                HStack {
-                    PhoneAlbumButton(label: "Back", icon: "arrow_left") { action(.back) }
-                    Spacer()
+                PhoneAlbumBar(pinned: false, back: { action(.back) }) {
                     PhoneAlbumButton(label: language[.settings], icon: "menu") { action(.settings) }
-                }.padding(.horizontal, 16).padding(.vertical, 4)
+                }
             }
             .overlay(alignment: .bottom) {
                 Text(pin.title).font(.title2.bold()).lineLimit(2).padding(.horizontal, 16)

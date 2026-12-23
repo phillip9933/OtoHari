@@ -34,10 +34,17 @@ struct PlaybackBarPreview: View {
         return Float(abs(sin(i * 0.13) * cos(i * 0.39) * 0.71 + sin(i * 0.033) * 0.22))
     }
     var body: some View {
-        HStack {
-            Rail(style: options.style, progress: 0.38, buffered: 0.72, peaks: Self.example, animate: true, tile: tile)
-            TimeLabel(text: options.stamp(position: 84, length: 222))
+        let sample = Rail(style: options.style, progress: 84.0 / 222.0, buffered: 0.72,
+                          peaks: Self.example, animate: true, tile: tile)
+        #if os(iOS)
+        if tile?.phoneTimesBelow == true {
+            PhoneGridTimeline(options: options, position: 84, length: 222, rail: sample)
+        } else {
+            HStack { sample; TimeLabel(text: options.stamp(position: 84, length: 222)) }
         }
+        #else
+        HStack { sample; TimeLabel(text: options.stamp(position: 84, length: 222)) }
+        #endif
     }
 }
 
@@ -46,7 +53,8 @@ private struct TimeLabel: View {
     var body: some View {
         if !text.isEmpty {
             Text(text).font(.caption.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.68)
-                .frame(maxWidth: television ? 300 : 154, alignment: .trailing)
+                .fixedSize(horizontal: !television, vertical: false)
+                .frame(maxWidth: television ? 300 : nil, alignment: .trailing)
                 .layoutPriority(1)
         }
     }
@@ -118,7 +126,6 @@ struct PlaybackBar: View {
     let values: [Float]
     var partial = false
     var status: String? = nil
-    var stacked = false
     var tile: PlayerTile? = nil
     @State private var drag: RailScrub?
     private var position: Double { drag?.seconds ?? player.position }
@@ -127,24 +134,8 @@ struct PlaybackBar: View {
     var body: some View {
         Group {
             #if os(iOS)
-            if stacked {
-                VStack(spacing: 0) {
-                    rail.frame(minHeight: 44)
-                    if options.elapsed || options.duration || options.remaining {
-                        HStack(spacing: 8) {
-                            if options.elapsed {
-                                Text(TimelineOptions(showDuration: false).stamp(position: position, length: length))
-                            }
-                            Spacer(minLength: 0)
-                            if options.duration || options.remaining {
-                                Text(TimelineOptions(showElapsed: false, showDuration: options.duration,
-                                                     showRemaining: options.remaining).stamp(position: position, length: length))
-                            }
-                        }
-                        .font(.caption.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.68)
-                        .foregroundStyle(colors.muted).accessibilityHidden(true)
-                    }
-                }
+            if tile?.phoneTimesBelow == true {
+                PhoneGridTimeline(options: options, position: position, length: length, rail: rail)
             } else { inline }
             #else
             inline
@@ -180,6 +171,44 @@ struct PlaybackBar: View {
 }
 
 #if os(iOS)
+/// A three-row grid tile can be shorter than the standalone bar plus its labels.
+/// Keep the same full-width rail for the sample, live scrubber and read-only state.
+struct PhoneGridTimeline<Content: View>: View {
+    @Environment(\.listeningColors) private var colors
+    let options: TimelineOptions
+    let position, length: Double
+    let rail: Content
+
+    var body: some View {
+        GeometryReader { area in
+            let center = area.size.width / 2
+            let labels = options.elapsed || options.duration || options.remaining
+            let height = min(16, max(0, area.size.height - 12))
+            let railY = area.size.height / 2 - (labels ? height / 2 : 0)
+            rail.frame(width: area.size.width)
+                .position(x: center, y: railY)
+            if labels {
+                HStack(spacing: 0) {
+                    if options.elapsed {
+                        Text(TimelineOptions(showDuration: false).stamp(position: position, length: length))
+                    }
+                    Spacer(minLength: 0)
+                    if options.duration || options.remaining {
+                        Text(TimelineOptions(showElapsed: false, showDuration: options.duration,
+                                             showRemaining: options.remaining).stamp(position: position, length: length))
+                    }
+                }
+                .font(.caption2.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.55)
+                .foregroundStyle(colors.muted)
+                .padding(.horizontal, CGFloat(RailScrub.inset))
+                .frame(width: area.size.width, height: height)
+                .position(x: center, y: area.size.height / 2 + 6)
+                .allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }.frame(idealHeight: 44).contentShape(Rectangle())
+    }
+}
+
 private func waveformDetents(_ peaks: [Float]) -> [Double] {
     guard peaks.count >= 8 else { return (0...10).map { Double($0) / 10.0 } }
     let low = peaks.min() ?? 0

@@ -1,7 +1,168 @@
+import OtoHariCore
+
+// Resolve from the saved tiles, independent of whether the grid is still a preset.
+extension PlayerGrid {
+    var overlayHeader: Bool {
+        guard let cover = item(.artwork) else { return false }
+        return cover.phoneCoverFade && cover.h >= 8
+    }
+    // The standard transport occupies five of the forty rows. In compact
+    // windows let it scroll rather than compressing the touch targets.
+    var minimumPlayerHeight: Int {
+        guard item(.toggle)?.h == 5 else { return 0 }
+        if overlayHeader { return 480 }
+        return item(.queuePanel) == nil ? 0 : 320
+    }
+    var needsSleepShortcut: Bool { !immersive && item(.sleep) == nil }
+    var needsQueueShortcut: Bool {
+        !immersive && item(.queue) == nil && item(.queuePanel) == nil && item(.upNext) == nil
+    }
+}
+
+extension PlayerTile {
+    func phoneGlyph(playing: Bool = true, repeatOne: Bool = false) -> String? {
+        switch field {
+        case .toggle:
+            if !playing { return playIcon ? "play" : "play_filled" }
+            return playIcon ? "pause" : "pause_filled"
+        case .pause: return playIcon ? "pause" : "pause_filled"
+        case .play: return playIcon ? "play" : "play_filled"
+        case .next: return "skip_forward"
+        case .previous: return "skip_back"
+        case .repeatMode: return repeatOne ? "repeat_1" : "repeat"
+        case .shuffle: return "shuffle"
+        case .favorite: return "heart"
+        case .lyrics: return "mic_vocal"
+        case .more: return "ellipsis_vertical"
+        case .queue: return "list_music"
+        case .playlist: return "list_plus"
+        case .trackRadio: return "radio"
+        case .sleep: return "timer"
+        case .levels: return "audio_lines"
+        case .settings: return "sliders_horizontal"
+        case .download: return "download"
+        case .close: return "chevron_down"
+        default: return nil
+        }
+    }
+
+    var phoneTimesBelow: Bool {
+        field.progress && rotary != true && w >= 20 && h >= 3 && !showsFader && appearance.controlColorMode == nil
+    }
+
+    var phoneCoverFade: Bool {
+        field == .artwork && artwork.mode(playerFinish) == .none && !backdrop && w == 30 && y == 0
+    }
+}
+
 #if os(iOS)
 import SwiftUI
 import UIKit
-import OtoHariCore
+
+/// The header is outside the editable grid. Only reserve space when it can't sit over artwork.
+struct PhoneGridFrame<Header: View, Content: View>: View {
+    @Environment(\.listeningColors) private var colors
+    @Namespace private var viewport
+    @State private var scroll = PlayerScroll.scrolling
+    let grid: PlayerGrid
+    let overlay: Bool
+    var move: ((PlayerPane) -> Void)? = nil
+    @ViewBuilder let header: () -> Header
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(spacing: 10) {
+            if !overlay { shortcuts }
+            GeometryReader { area in
+                let minimum = CGFloat(grid.minimumPlayerHeight)
+                if area.size.height < minimum {
+                    ScrollView {
+                        content().frame(height: minimum)
+                            .background(GeometryReader { bounds in
+                                let edge = PlayerScroll(height: Double(bounds.size.height),
+                                    bottom: Double(bounds.frame(in: .named(viewport)).maxY),
+                                    viewport: Double(area.size.height))
+                                Color.clear.onAppear { scroll = edge }.onChange(of: edge) { scroll = $0 }
+                            })
+                    }
+                    .coordinateSpace(name: viewport)
+                    .playerSwipe(.playing, enabled: move != nil, scroll: scroll) { move?($0) }
+                } else {
+                    content().playerSwipe(.playing, enabled: move != nil) { move?($0) }
+                }
+            }
+            .overlay(alignment: .top) {
+                if overlay {
+                    shortcuts.padding(.horizontal, 12).padding(.top, 4).padding(.bottom, 22)
+                        .background(LinearGradient(colors: [colors.canvas.opacity(0.85), .clear],
+                                                   startPoint: .top, endPoint: .bottom).allowsHitTesting(false))
+                }
+            }
+        }
+    }
+
+    private var shortcuts: some View {
+        header().playerSwipe(.playing, enabled: move != nil) { move?($0) }
+    }
+}
+
+struct PhoneGridGlyph: View {
+    @Environment(\.listeningColors) private var colors
+    var primary = false
+    let tile: PlayerTile
+    let icon: String
+
+    var body: some View {
+        GeometryReader { area in
+            let side = min(area.size.width, area.size.height)
+            let skip = tile.field == .previous || tile.field == .next
+            let preferred = CGFloat(tile.iconSize ?? (tile.field == .toggle ? 32 : skip ? 28 : 21))
+            let size = tile.appearance.iconMode == "fill" ? side * 0.58 : min(side * 0.85, preferred)
+            Group {
+                if primary && tile.field == .toggle && tile.iconSize == nil && tile.appearance.iconMode != "fill" && !tile.playIcon {
+                    AppGlyph(name: icon).frame(width: size, height: size).foregroundStyle(colors.onAction)
+                        .frame(width: min(side, 56), height: min(side, 56)).background(colors.action, in: Circle())
+                } else { AppGlyph(name: icon).frame(width: size, height: size) }
+            }.position(x: area.size.width / 2, y: area.size.height / 2)
+        }.contentShape(Rectangle())
+    }
+}
+
+struct PhoneGridStars: View {
+    @Environment(\.listeningColors) private var colors
+    let tile: PlayerTile
+    let rating: Int
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(0..<5, id: \.self) { index in
+                AppGlyph(name: index < rating ? "star_filled" : "star")
+                    .frame(maxWidth: CGFloat(tile.iconSize ?? 20))
+                    .frame(maxWidth: .infinity)
+            }
+        }.foregroundStyle(colors.accent)
+    }
+}
+
+struct GridHeaderIcon: View {
+    let name: String
+    var body: some View {
+        AppGlyph(name: name).frame(width: 21, height: 21)
+            .frame(width: 44, height: 44).contentShape(Rectangle())
+    }
+}
+
+struct GridCoverFade: ViewModifier {
+    @Environment(\.listeningColors) private var colors
+
+    func body(content: Content) -> some View {
+        content.overlay(LinearGradient(colors: [.clear, colors.canvas.opacity(0.95)],
+                                       startPoint: UnitPoint(x: 0.5, y: 0.64), endPoint: .bottom)
+            .allowsHitTesting(false))
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+}
+
 
 /// Noninteractive samples inside the editor's existing selection and drag target.
 struct PhoneGridSample: View {
@@ -39,33 +200,26 @@ struct PhoneGridSample: View {
 
     @ViewBuilder private func content(_ part: PlayerTile) -> some View {
         if part.field == .artwork, part.artwork.mode(part.playerFinish) == .none, let image = Self.cover {
-            Color.clear.overlay {
-                Image(uiImage: image).resizable().scaledToFill()
-            }
-            .overlay(LinearGradient(colors: [.clear, colors.canvas.opacity(0.95)],
-                                    startPoint: UnitPoint(x: 0.5, y: 0.64), endPoint: .bottom))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .padding(CGFloat(part.padding))
-        } else if part.field == .rating {
-            HStack(spacing: 4) {
-                ForEach(0..<5, id: \.self) { index in
-                    AppGlyph(name: index < 3 ? "star_filled" : "star")
-                        .frame(maxWidth: CGFloat(part.iconSize ?? 20))
+            Group {
+                if part.phoneCoverFade {
+                    Color.clear.overlay { Image(uiImage: image).resizable().scaledToFill() }
+                        .modifier(GridCoverFade())
+                } else {
+                    Image(uiImage: image).resizable().scaledToFit()
+                        .clipShape(RoundedRectangle(cornerRadius: 26))
                 }
-            }.foregroundStyle(colors.accent).padding(CGFloat(part.padding))
+            }.padding(CGFloat(part.padding))
+        } else if part.field == .queuePanel {
+            queueSample.padding(CGFloat(part.padding))
+        } else if part.field == .rating {
+            PhoneGridStars(tile: part, rating: 3).padding(CGFloat(part.padding))
         } else if part.field.metadata {
             DeckCaption(tile: part, text: caption(part)).padding(CGFloat(part.padding))
-        } else if part.field.progress && part.rotary != true && part.timeline.style == .standard &&
-                    !part.showsFader && part.appearance.controlColorMode == nil {
-            timeline(part.timeline).padding(CGFloat(part.padding))
-        } else if let icon = glyph(part) {
-            GeometryReader { area in
-                let side = min(area.size.width, area.size.height)
-                let preferred = CGFloat(part.iconSize ?? (part.field == .toggle ? 32 : 21))
-                let size = part.appearance.iconMode == "fill" ? side * 0.58 : min(side * 0.85, preferred)
-                AppGlyph(name: icon).frame(width: size, height: size)
-                    .position(x: area.size.width / 2, y: area.size.height / 2)
-            }.padding(CGFloat(part.padding))
+        } else if part.phoneTimesBelow {
+            PlaybackBarPreview(options: part.timeline, tile: part).padding(CGFloat(part.padding))
+        } else if let icon = part.phoneGlyph() {
+            PhoneGridGlyph(primary: part.keyStyle(artwork) == nil, tile: part, icon: icon)
+                .padding(CGFloat(part.padding))
         } else if part.field == .output {
             Image(systemName: "airplayaudio").resizable().scaledToFit()
                 .frame(maxWidth: CGFloat(part.iconSize ?? 21)).padding(CGFloat(part.padding))
@@ -74,27 +228,28 @@ struct PhoneGridSample: View {
         }
     }
 
-    private func glyph(_ part: PlayerTile) -> String? {
-        switch part.field {
-        case .toggle, .pause: return part.playIcon ? "pause" : "pause_filled"
-        case .play: return part.playIcon ? "play" : "play_filled"
-        case .next: return "skip_forward"
-        case .previous: return "skip_back"
-        case .repeatMode: return "repeat"
-        case .shuffle: return "shuffle"
-        case .favorite: return "heart"
-        case .lyrics: return "mic_vocal"
-        case .more: return "ellipsis_vertical"
-        case .queue: return "list_music"
-        case .playlist: return "list_plus"
-        case .trackRadio: return "radio"
-        case .sleep: return "timer"
-        case .levels: return "audio_lines"
-        case .settings: return "sliders_horizontal"
-        case .download: return "download"
-        case .close: return "chevron_down"
-        default: return nil
-        }
+    private var queueSample: some View {
+        GeometryReader { area in
+            let iconOnly = area.size.width < 120
+            let titles = ["Midnight Lines", "Daylight", "After Hours"]
+            VStack(spacing: 4) {
+                QueuePanelLabel(iconOnly: iconOnly, counter: area.size.width >= 220 ? "1 / 12" : nil)
+                    .foregroundStyle(colors.accent)
+                if !iconOnly && area.size.height >= 100 {
+                    ForEach(titles.indices, id: \.self) { index in
+                        QueuePanelRow(number: index + 1, active: index == 0, title: titles[index], artist: "Mira") {
+                            if area.size.width >= 208, let cover = Self.cover {
+                                Image(uiImage: cover).resizable().scaledToFill()
+                                    .frame(width: 36, height: 36).clipShape(RoundedRectangle(cornerRadius: 6))
+                            }
+                        }.overlay(alignment: .leading) {
+                            if index == 0 { Capsule().fill(colors.accent).frame(width: 3) }
+                        }
+                        Divider()
+                    }
+                }
+            }.font(.body)
+        }.clipped()
     }
 
     private func caption(_ part: PlayerTile) -> String {
@@ -104,29 +259,6 @@ struct PhoneGridSample: View {
         case .remaining: return "−2:18"
         default: return part.caption(title: "Track Title", artist: "Artist Name", album: "Album", index: 0, count: 12, position: 84, duration: 222)
         }
-    }
-
-    private func timeline(_ options: TimelineOptions) -> some View {
-        VStack(spacing: 2) {
-            GeometryReader { bar in
-                let x = bar.size.width * (84.0 / 222.0)
-                ZStack(alignment: .leading) {
-                    Capsule().fill(colors.muted.opacity(0.45)).frame(height: 3)
-                    Capsule().fill(colors.accent).frame(width: x, height: 3)
-                    Circle().fill(colors.accent).frame(width: 9, height: 9).offset(x: x - 4.5)
-                }.frame(height: bar.size.height)
-            }.frame(height: 12)
-            if options.elapsed || options.remaining || options.duration {
-                HStack(spacing: 2) {
-                    if options.elapsed { Text("1:24") }
-                    Spacer(minLength: 0)
-                    if options.remaining { Text("−2:18") }
-                    if options.duration { Text("3:42") }
-                }
-                .font(.caption2.monospacedDigit()).foregroundStyle(colors.muted)
-                .minimumScaleFactor(0.55).lineLimit(1)
-            }
-        }.padding(.horizontal, 4)
     }
 }
 

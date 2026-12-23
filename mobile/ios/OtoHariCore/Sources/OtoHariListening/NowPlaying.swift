@@ -56,7 +56,6 @@ struct NowPlaying: View {
     let fullVisual: (Visualizer) -> Void
     @AppStorage(Visualizer.signalPreference) private var lastSignal = Visualizer.spectrum
     @AppStorage(Visualizer.artworkPreference) private var previousArtwork = Visualizer.none
-    var portrait = false
     var feedbackRevision = 0
     @FocusState private var splitFocus: PlayerField?
     @State private var embeddedTransport = false
@@ -123,13 +122,7 @@ struct NowPlaying: View {
                     if !Task.isCancelled { transportFocus = true }
                 }
             } else {
-                #if os(iOS)
-                if expanded && portrait { portraitPlayer(track) }
-                else if expanded { phonePlayer(track) }
-                else { stackedPlayer(track) }
-                #else
                 stackedPlayer(track)
-                #endif
             }
         } else {
             Text("Select a track to play").foregroundStyle(.secondary)
@@ -150,248 +143,6 @@ struct NowPlaying: View {
             }
         }
     }
-
-    #if os(iOS)
-    @Namespace private var playerViewport
-    @State private var controlScroll = PlayerScroll.scrolling
-
-    private func scrollingPlayer<Content: View>(_ height: CGFloat, @ViewBuilder content: () -> Content) -> some View {
-        ScrollView {
-            content().background(GeometryReader { area in
-                let edge = PlayerScroll(height: Double(area.size.height),
-                                        bottom: Double(area.frame(in: .named(playerViewport)).maxY),
-                                        viewport: Double(height))
-                Color.clear.onAppear { controlScroll = edge }
-                    .onChange(of: edge) { controlScroll = $0 }
-            })
-        }
-        .coordinateSpace(name: playerViewport)
-        .scrollDisabled(controlScroll == .fits && !inlineLyrics && player.stationStatus == nil)
-    }
-
-    private func portraitPlayer(_ track: Track) -> some View {
-        GeometryReader { viewport in
-            let size = viewport.size
-            let cover = visual == .none && !inlineLyrics
-            let reserve: CGFloat = player.stationStatus == nil ? 330 : 418
-            let bottom: CGFloat = 8
-            let height = min(cover ? size.width * 1.18 : size.width, max(150, size.height - reserve - bottom))
-            scrollingPlayer(size.height) {
-                VStack(spacing: 0) {
-                    if cover {
-                        artwork(track, fits: controlScroll == .fits, bleed: true)
-                            .frame(width: size.width, height: height)
-                            .mask(LinearGradient(colors: [.black, .clear], startPoint: UnitPoint(x: 0.5, y: 0.7), endPoint: .bottom))
-                    } else {
-                        phoneArtwork(track, side: height, fits: controlScroll == .fits)
-                    }
-                    phoneControls(track, height: max(0, size.height - height - bottom))
-                        .padding(.horizontal, 14)
-                        .padding(.bottom, bottom)
-                }
-            }
-        }
-        // Only album art may extend under the system status bar. Keep the
-        // lyric reader and interactive visualizers clear of the top controls.
-        .ignoresSafeArea(.container, edges: visual == .none && !inlineLyrics ? .top : [])
-        .overlay(alignment: .top) {
-            if visual == .none && !inlineLyrics { portraitHeader }
-        }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if visual != .none || inlineLyrics { portraitHeader }
-        }
-    }
-
-    private var portraitHeader: some View {
-        HStack(spacing: 6) {
-            Button(action: collapse) {
-                AppGlyph(name: "chevron_down").frame(width: 22, height: 22)
-                    .frame(width: 44, height: 44).background(uiColors.canvas.opacity(0.78), in: Circle())
-            }.accessibilityLabel("Back to music")
-            Spacer()
-            HStack(spacing: 0) {
-                AudioOutput(player: player, compact: true)
-                Button(action: showSleep) {
-                    AppGlyph(name: "timer").frame(width: 20, height: 20)
-                        .foregroundStyle(player.sleepLabel == nil ? uiColors.text : uiColors.accent)
-                        .frame(width: 44, height: 44).contentShape(Rectangle())
-                }.accessibilityLabel(Text(player.sleepLabel.map { "Sleep · " + $0 } ?? "Sleep timer"))
-            }.background(uiColors.canvas.opacity(0.78), in: Capsule())
-        }
-        .foregroundStyle(uiColors.text).buttonStyle(.plain).padding(.horizontal, 14)
-        .playerSwipe(.playing) { pane in
-            if pane == .mini { expanded = false } else { showQueue() }
-        }
-    }
-
-    private func phonePlayer(_ track: Track) -> some View {
-        GeometryReader { viewport in
-            let size = viewport.size
-            let wide = size.width > size.height && size.width >= 540
-            let side = wide ? min(size.width * 0.45, size.height) :
-                min(size.width, max(150, size.height - 320))
-            if wide {
-                HStack(spacing: 16) {
-                    phoneArtwork(track, side: side, fits: true)
-                    scrollingPlayer(size.height) {
-                        phoneControls(track, height: size.height)
-                    }
-                }
-            } else {
-                scrollingPlayer(size.height) {
-                    VStack(spacing: 0) {
-                        phoneArtwork(track, side: side, fits: controlScroll == .fits)
-                        phoneControls(track, height: max(0, size.height - side))
-                    }
-                }
-            }
-        }
-    }
-
-    private func phoneArtwork(_ track: Track, side: CGFloat, fits: Bool) -> some View {
-        artwork(track, fits: fits)
-            .frame(width: side, height: side)
-            .mask {
-                if visual == .none && !inlineLyrics {
-                    LinearGradient(colors: [.black, .clear], startPoint: UnitPoint(x: 0.5, y: 0.78), endPoint: .bottom)
-                } else { Color.black }
-            }
-    }
-
-    private func phoneControls(_ track: Track, height: CGFloat) -> some View {
-        VStack(spacing: 0) {
-            phoneMetadata(track)
-            PlaybackBar(player: player, options: player.preferences.timeline, values: values,
-                        partial: partialWaveform, status: waveformStatus, stacked: true)
-                .padding(.horizontal, 12)
-            PlayerFeedback(player: player, session: session, track: track, field: .rating,
-                           open: showRating, changed: feedbackChanged)
-                .id(feedbackRevision)
-                .frame(maxWidth: 220).frame(height: 44)
-            Spacer(minLength: 4)
-            phoneTransport
-            Spacer(minLength: 10)
-            HStack(spacing: 0) {
-                Button(action: toggleLyrics) {
-                    AppGlyph(name: "mic_vocal").frame(width: 22, height: 22)
-                        .foregroundStyle(inlineLyrics ? uiColors.accent : uiColors.text)
-                        .frame(width: 48, height: 48).contentShape(Rectangle())
-                }
-                .accessibilityLabel(Text(inlineLyrics ? language[.hideLyrics] : language[.lyrics]))
-                .accessibilityAddTraits(inlineLyrics ? .isSelected : [])
-                .frame(maxWidth: .infinity)
-                if !portrait {
-                    VisualChoices(phoneTools: true).foregroundStyle(uiColors.text)
-                        .frame(maxWidth: .infinity)
-                }
-                Button(action: showQueue) {
-                    AppGlyph(name: "list_music").frame(width: 22, height: 22).foregroundStyle(uiColors.text)
-                        .frame(width: 48, height: 48).contentShape(Rectangle())
-                }
-                .accessibilityLabel(Text(language[.queue]))
-                .frame(maxWidth: .infinity)
-            }.buttonStyle(.plain)
-                .padding(.horizontal, portrait ? -14 : 0)
-            StationControls(player: player)
-        }
-        .frame(maxWidth: .infinity, minHeight: height)
-        .contentShape(Rectangle())
-        .playerSwipe(.playing, scroll: controlScroll) { pane in
-            if pane == .mini { expanded = false } else { showQueue() }
-        }
-    }
-
-    private func phoneMetadata(_ track: Track) -> some View {
-        HStack(alignment: .top, spacing: 4) {
-            VStack(alignment: .leading, spacing: 0) {
-                metadata(track, field: .title) {
-                    Text(track.title).font(.title3.bold()).lineLimit(1)
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                }
-                if player.reconnecting || player.buffering || player.failed {
-                    Text(player.reconnecting ? "Reconnecting…" : player.buffering ? language[.buffering] :
-                            session.offlineOnly ? "Can’t play this track offline" : "Can’t stream this track")
-                        .font(.subheadline).foregroundStyle(uiColors.muted).frame(minHeight: 44)
-                } else {
-                    HStack(spacing: 6) {
-                        if !track.artistName.isEmpty {
-                            metadata(track, field: .artist) {
-                                Text(track.artistName).foregroundStyle(uiColors.text).frame(minHeight: 44)
-                            }
-                        }
-                        if !portrait && !track.artistName.isEmpty && !track.albumTitle.isEmpty { Text("·") }
-                        if !track.albumTitle.isEmpty && (!portrait || track.artistName.isEmpty) {
-                            metadata(track, field: .album) {
-                                Text(track.albumTitle).foregroundStyle(uiColors.muted).frame(minHeight: 44)
-                            }
-                        }
-                    }.font(.body).lineLimit(1)
-                }
-            }
-            .padding(.leading, 12).trackSwipe(player, session: session)
-            PlayerFeedback(player: player, session: session, track: track, field: .favorite,
-                           open: showRating, changed: feedbackChanged)
-                .id(feedbackRevision)
-                .frame(width: 44, height: 44)
-            Button(action: showActions) {
-                AppGlyph(name: "ellipsis_vertical").frame(width: 21, height: 21)
-                    .foregroundStyle(uiColors.text)
-                    .frame(width: 44, height: 44).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel(Text(language[.more]))
-                .accessibilityIdentifier("player-more-actions")
-        }
-    }
-
-    private var phoneTransport: some View {
-        let order = player.upcomingOrder
-        let finding = player.radioStatus == .finding
-        let playLabel = finding ? language[.stopAutoplay] : player.failed ? language[.retry] :
-            player.playing ? language[.pause] : language[.play]
-        let playSymbol = player.failed ? "refresh_cw" : player.playing ? "pause_filled" : "play_filled"
-        let canAdvance = player.canAdvanceFromControls
-        return HStack(spacing: 0) {
-            Button { player.repeatMode = (player.repeatMode + 1) % 3 } label: {
-                AppGlyph(name: player.repeatMode == 1 ? "repeat_1" : "repeat").frame(width: 18, height: 18)
-                    .foregroundStyle(player.repeatMode == 0 ? uiColors.text : uiColors.accent)
-                    .frame(width: 44, height: 44).background(player.repeatMode == 0 ? .clear : uiColors.phoneRaised, in: Circle())
-                    .frame(maxWidth: .infinity, minHeight: 56).contentShape(Rectangle())
-            }
-            .accessibilityLabel(Text([language[.repeatOff], language[.repeatOne], language[.repeatAll]][player.repeatMode]))
-            .accessibilityAddTraits(player.repeatMode != 0 ? .isSelected : [])
-            .disabled(player.listeningAlong != nil)
-            Button(action: player.previous) {
-                AppGlyph(name: "skip_back").frame(width: 28, height: 28)
-                    .frame(maxWidth: .infinity, minHeight: 56).contentShape(Rectangle())
-            }.accessibilityLabel(Text(language[.previousTrack]))
-            Button(action: player.toggle) {
-                Group {
-                    if finding { Image(systemName: "stop.fill").resizable().scaledToFit().padding(6) }
-                    else { AppGlyph(name: playSymbol) }
-                }
-                .frame(width: 30, height: 30).foregroundStyle(uiColors.onAction)
-                .frame(width: 54, height: 54).background(uiColors.action, in: Circle())
-                .frame(maxWidth: .infinity, minHeight: 56).contentShape(Rectangle())
-            }.accessibilityLabel(Text(playLabel))
-            Button(action: player.next) {
-                AppGlyph(name: "skip_forward").frame(width: 28, height: 28)
-                    .frame(maxWidth: .infinity, minHeight: 56).contentShape(Rectangle())
-            }
-            .accessibilityLabel(Text(language[.nextTrack]))
-            .disabled(!canAdvance).opacity(canAdvance ? 1 : 0.55)
-            Button(action: player.toggleShuffle) {
-                AppGlyph(name: "shuffle").frame(width: 18, height: 18)
-                    .foregroundStyle(order.shuffled ? uiColors.accent : uiColors.text)
-                    .frame(width: 44, height: 44).background(order.shuffled ? uiColors.phoneRaised : .clear, in: Circle())
-                    .frame(maxWidth: .infinity, minHeight: 56).contentShape(Rectangle())
-            }
-            .accessibilityLabel(Text(order.shuffled ? language[.restoreOrder] : language[.shuffleUpcoming]))
-            .accessibilityAddTraits(order.shuffled ? .isSelected : [])
-            .disabled(!order.canToggle(player.index)).opacity(order.canToggle(player.index) ? 1 : 0.55)
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(uiColors.text)
-    }
-    #endif
 
     private var nextPanel: some View {
         NextPanel(player: player, session: session, artwork: false, close: showQueue)
@@ -431,9 +182,6 @@ struct NowPlaying: View {
             }
             if !layout.immersive {
                 StationControls(player: player)
-                #if os(iOS)
-                if layout.item(.output) == nil { AudioOutput(player: player) }
-                #endif
             }
         }.onPreferenceChange(EmbeddedTransport.self) { embeddedTransport = $0 }
         .task(id: embeddedTransport) {
@@ -464,7 +212,14 @@ struct NowPlaying: View {
         switch tile.field {
         case .fireplace: fireplace(tile)
         case .clock: PlayerClock(tile: tile, active: phase == .active && !artworkOpen)
-        case .artwork: artwork(track, onGrid: true)
+        case .artwork:
+            #if os(iOS)
+            if tile.phoneCoverFade && visual == .none && !inlineLyrics {
+                artwork(track, onGrid: true, bleed: true).modifier(GridCoverFade())
+            } else { artwork(track, onGrid: true) }
+            #else
+            artwork(track, onGrid: true)
+            #endif
         case .volume: PlayerVolume(player: player, tile: tile)
         case .timeline, .seek:
             if tile.rotary == true { SeekDial(player: player, tile: tile) }
@@ -536,26 +291,29 @@ struct NowPlaying: View {
                 .disabled(!television && !player.canAdvanceFromControls)
         case .repeatMode:
             control([language[.repeatOff], language[.repeatOne], language[.repeatAll]][player.repeatMode],
-                    player.repeatMode == 1 ? "repeat.1" : "repeat") { player.repeatMode = (player.repeatMode + 1) % 3 }
+                    player.repeatMode == 1 ? "repeat.1" : "repeat", tile: tile) { player.repeatMode = (player.repeatMode + 1) % 3 }
                 .disabled(player.listeningAlong != nil)
                 .overlay(alignment: .bottom) { if player.repeatMode != 0 { Capsule().fill(.tint).frame(height: 3) } }
-        case .shuffle: ShuffleButton(player: player)
+        case .shuffle: ShuffleButton(player: player, tile: tile)
         case .close: control(language[.closePlayer], "chevron.down") { collapse() }
         case .favorite, .rating:
             PlayerFeedback(player: player, session: session, track: track,
                            field: tile.field == .favorite ? .favorite : .rating, open: showRating, changed: feedbackChanged,
                            style: tile.keyStyle(grid?.item(.artwork)?.artwork), tile: tile)
+                .id(feedbackRevision)
         case .playlist:
             control("Add to playlist", "text.badge.plus") { playlist(track) }
                 .disabled(session.offlineOnly)
         case .quality: SignalShortcut(session: session, player: player, track: track, badge: true)
-        case .sleep: control(player.sleepLabel.map { "Sleep · " + $0 } ?? language[.timer], player.sleepLabel == nil ? "moon" : "moon.fill", showSleep)
+        case .sleep: control(player.sleepLabel.map { "Sleep · " + $0 } ?? language[.timer], player.sleepLabel == nil ? "moon" : "moon.fill", tile: tile, showSleep)
         case .output:
             AudioOutput(player: player, compact: true)
-        case .more: control(language[.more], "ellipsis", showActions)
-        case .queue: control(language[.queue], "music.note.list", showQueue)
+        case .more:
+            control(language[.more], "ellipsis", tile: tile, showActions)
+                .accessibilityIdentifier("player-more-actions")
+        case .queue: control(language[.queue], "music.note.list", tile: tile, showQueue)
         case .lyrics:
-            control(inlineLyrics ? language[.hideLyrics] : language[.lyrics], "music.mic", toggleLyrics)
+            control(inlineLyrics ? language[.hideLyrics] : language[.lyrics], "music.mic", tile: tile, toggleLyrics)
                 .accessibilityAddTraits(inlineLyrics ? .isSelected : [])
                 .overlay(alignment: .bottom) {
                     if inlineLyrics { Capsule().fill(.tint).frame(height: 3) }
@@ -578,6 +336,9 @@ struct NowPlaying: View {
             metadata(track, field: tile.field) {
                 DeckCaption(tile: tile, text: gridCaption(track, tile), hearth: grid?.item(.fireplace) != nil)
             }
+            #if os(iOS)
+            .trackSwipe(player, session: session)
+            #endif
         }
     }
 
@@ -587,6 +348,12 @@ struct NowPlaying: View {
             return String(format: "%d:%02d", Int(time) / 60, Int(time) % 60)
         }
         switch tile.field {
+        #if os(iOS)
+        case .artist where player.reconnecting: return "Reconnecting…"
+        case .artist where player.buffering: return language[.buffering]
+        case .artist where player.failed: return session.offlineOnly ? "Can’t play this track offline" : "Can’t stream this track"
+        case .artist where track.artistName.isEmpty: return track.albumTitle
+        #endif
         case .elapsed: return clock(player.position)
         case .duration: return player.duration > 0 ? clock(player.duration) : "–:––"
         case .remaining: return player.duration > 0 ? "−" + clock(max(0, player.duration - player.position)) : "–:––"
@@ -652,7 +419,7 @@ struct NowPlaying: View {
                                artwork: onGrid ? grid?.item(.artwork) : nil,
                                primary: onGrid && grid?.needsToggle == true && (grid?.item(.artwork)?.artwork.hasTransport == true)))
         .clipShape(RoundedRectangle(cornerRadius: bleed ? 0 : 26))
-        .playerSwipe(.playing, enabled: expanded && (onGrid || fits)) { pane in
+        .playerSwipe(.playing, enabled: expanded && !onGrid && fits) { pane in
             if pane == .mini { expanded = false } else { showQueue() }
         }
         .trackSwipe(player, session: session)
@@ -749,6 +516,20 @@ struct NowPlaying: View {
     }
 
     @ViewBuilder private func gridSymbol(_ icon: String, tile: PlayerTile, primary: Bool) -> some View {
+        #if os(iOS)
+        if icon != "stop.fill", icon != "arrow.clockwise",
+           let glyph = tile.phoneGlyph(playing: player.playing, repeatOne: player.repeatMode == 1) {
+            PhoneGridGlyph(primary: primary && tile.keyStyle(grid?.item(.artwork)?.artwork) == nil,
+                           tile: tile, icon: glyph)
+        } else {
+            systemGridSymbol(icon, tile: tile, primary: primary)
+        }
+        #else
+        systemGridSymbol(icon, tile: tile, primary: primary)
+        #endif
+    }
+
+    @ViewBuilder private func systemGridSymbol(_ icon: String, tile: PlayerTile, primary: Bool) -> some View {
         if tile.appearance.iconMode == "fill" {
             GeometryReader { bounds in
                 let side = min(bounds.size.width, bounds.size.height) * 0.58

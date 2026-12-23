@@ -3,6 +3,44 @@ import XCTest
 @testable import OtoHariListening
 
 final class PlayerGridTests: XCTestCase {
+    func testEditedPortraitRetainsGridBarAndHeaderAfterSaving() throws {
+        let starter = LayoutTarget.phonePortrait.playerGrid([:], bar: TimelineOptions())
+        let edited = try XCTUnwrap(starter.removing(.rating))
+        let saved = try XCTUnwrap(PlayerGrid.decode(edited.encode()))
+        let live = LayoutTarget.phonePortrait.playerGrid([.phonePortrait: saved], bar: TimelineOptions())
+        XCTAssertEqual(live, edited)
+        XCTAssertEqual(live.tiles, starter.tiles.filter { $0.field != .rating })
+        for grid in [starter, edited, live] {
+            let bar = try XCTUnwrap(grid.item(.timeline))
+            XCTAssertTrue(bar.phoneTimesBelow)
+            XCTAssertTrue(grid.overlayHeader)
+            XCTAssertEqual(grid.minimumPlayerHeight, 480)
+            XCTAssertTrue(try XCTUnwrap(grid.item(.artwork)).phoneCoverFade)
+            XCTAssertEqual(grid.item(.more)?.phoneGlyph(), "ellipsis_vertical")
+            XCTAssertEqual(grid.item(.toggle)?.phoneGlyph(playing: false), "play_filled")
+            XCTAssertEqual(grid.item(.previous)?.phoneGlyph(), "skip_back")
+            XCTAssertTrue(grid.needsSleepShortcut)
+            XCTAssertFalse(grid.needsQueueShortcut)
+        }
+        let withTimer = try XCTUnwrap(live.putting(PlayerTile(.sleep, 6, 27, 4, 4)))
+        XCTAssertFalse(withTimer.needsSleepShortcut)
+        XCTAssertTrue(try XCTUnwrap(live.removing(.queue)).needsQueueShortcut)
+        XCTAssertFalse(PlayerGrid.fireplace(wide: false).needsSleepShortcut)
+        let landscape = PlayerGrid.starter(wide: true)
+        XCTAssertFalse(landscape.needsQueueShortcut)
+        XCTAssertEqual(landscape.minimumPlayerHeight, 320)
+        XCTAssertFalse(try XCTUnwrap(landscape.item(.timeline)).phoneTimesBelow)
+        XCTAssertFalse(try XCTUnwrap(landscape.item(.artwork)).phoneCoverFade)
+        var bar = try XCTUnwrap(live.item(.timeline))
+        bar.timeline.seekStyle = .waveform
+        XCTAssertTrue(bar.phoneTimesBelow)
+        bar.rotary = true
+        XCTAssertFalse(bar.phoneTimesBelow)
+        bar.rotary = false
+        bar.timeline.seekStyle = .fader
+        XCTAssertFalse(bar.phoneTimesBelow)
+    }
+
     func testFullDeckHousingLeavesTransportAndQueueClear() throws {
         for preset in MediaPreset.allCases {
             for wide in [false, true] {
@@ -182,11 +220,11 @@ final class PlayerGridTests: XCTestCase {
     func testEditorStartsWithThePlayingBarUnlessTheLayoutOwnsIt() {
         let bar = TimelineOptions(seekStyle: .animated, showElapsed: false, showDuration: true, showRemaining: true)
         for target in LayoutTarget.allCases {
-            XCTAssertEqual(target.editorBase([:], bar: bar).item(.timeline)?.timeline, bar)
+            XCTAssertEqual(target.playerGrid([:], bar: bar).item(.timeline)?.timeline, bar)
             let saved = PlayerGrid.starter(wide: target.wide)
-            XCTAssertEqual(target.editorBase([target: saved], bar: bar), saved)
+            XCTAssertEqual(target.playerGrid([target: saved], bar: bar), saved)
             if let fallback = target.fallback {
-                XCTAssertEqual(target.editorBase([fallback: saved], bar: bar), saved)
+                XCTAssertEqual(target.playerGrid([fallback: saved], bar: bar), saved)
             }
         }
     }
@@ -637,8 +675,8 @@ final class PlayerGridTests: XCTestCase {
         XCTAssertNil(grid.putting(title.dragged(dx: 0, dy: -5, resize: false)))
         XCTAssertNil(grid.putting(title.dragged(dx: 0, dy: 1, resize: true)))
         XCTAssertEqual(1, title.dragged(dx: .min, dy: 0, resize: true).w)
-        XCTAssertEqual(8, title.dragged(dx: .max, dy: 0, resize: false).x)
-        XCTAssertEqual(17, title.dragged(dx: -5, dy: 0, resize: true).w)
+        XCTAssertEqual(30 - title.w, title.dragged(dx: .max, dy: 0, resize: false).x)
+        XCTAssertEqual(title.w - 5, title.dragged(dx: -5, dy: 0, resize: true).w)
     }
 
     func testOlderCoordinatesDoubleAndUnknownOrBrokenLayoutsFailClosed() throws {

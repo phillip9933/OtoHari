@@ -375,7 +375,7 @@ final class StreamReader: NSObject, URLSessionDataDelegate, @unchecked Sendable 
         task.resume()
     }
 
-    private func finish(_ id: Int, _ error: Error?) {
+    private func finish(_ id: Int, _ error: Error?, problem: PlaybackProblem? = nil) {
         guard let (task, read) = reads.removeValue(forKey: id) else { return }
         // Only cancel the underlying URLSessionDataTask when aborting early or on error.
         // Cancelling a task that has already delivered its full Content-Length sends an
@@ -393,7 +393,7 @@ final class StreamReader: NSObject, URLSessionDataDelegate, @unchecked Sendable 
             return
         }
         if !read.sink.isCancelled {
-            failure.record(error)
+            failure.record(error, problem: problem)
             read.sink.finish(error)
         }
         if error == nil { fill() }
@@ -433,17 +433,26 @@ final class StreamReader: NSObject, URLSessionDataDelegate, @unchecked Sendable 
                     self?.send(read)
                 }
             } else {
-                finish(id, URLError(.timedOut))
+                finish(id, URLError(.timedOut), problem: .http(http.statusCode))
             }
             return
         }
-        guard let mime = response.mimeType?.lowercased(), StreamRange.audio(mime),
-              let range = StreamRange(status: http.statusCode, header: http.value(forHTTPHeaderField: "Content-Range"),
+        guard http.statusCode == 200 || http.statusCode == 206 else {
+            completionHandler(.cancel)
+            finish(id, URLError(.badServerResponse), problem: .http(http.statusCode))
+            return
+        }
+        guard let mime = response.mimeType?.lowercased(), StreamRange.audio(mime) else {
+            completionHandler(.cancel)
+            finish(id, URLError(.badServerResponse), problem: .response)
+            return
+        }
+        guard let range = StreamRange(status: http.statusCode, header: http.value(forHTTPHeaderField: "Content-Range"),
                                       offset: read.offset, length: response.expectedContentLength,
                                       coding: http.value(forHTTPHeaderField: "Content-Encoding")),
               total == nil || total == range.total else {
             completionHandler(.cancel)
-            finish(id, URLError(.badServerResponse))
+            finish(id, URLError(.badServerResponse), problem: .range)
             return
         }
         let raw = http.value(forHTTPHeaderField: "ETag")
@@ -451,7 +460,7 @@ final class StreamReader: NSObject, URLSessionDataDelegate, @unchecked Sendable 
         guard tag == nil || tag == strong,
               !(read.sink is Ahead || read.described) || (header ?? untagged)?.mime == mime else {
             completionHandler(.cancel)
-            finish(id, URLError(.badServerResponse))
+            finish(id, URLError(.badServerResponse), problem: .range)
             return
         }
         sizeLock.withLock { total = range.total }
@@ -497,7 +506,7 @@ final class StreamReader: NSObject, URLSessionDataDelegate, @unchecked Sendable 
             }
             if read.sink is Ahead && header == nil && single?.id != id {
                 completionHandler(.cancel)
-                finish(id, URLError(.badServerResponse))
+                finish(id, URLError(.badServerResponse), problem: .range)
                 return
             }
             read.fillingHeader = strong != nil && header?.matches(read.request) == true && header?.mime == mime
@@ -513,7 +522,7 @@ final class StreamReader: NSObject, URLSessionDataDelegate, @unchecked Sendable 
         let id = dataTask.taskIdentifier
         guard let read = reads[id]?.read, let end = read.end, read.offset < end else { return }
         guard !read.sink.isCancelled, let range = read.response, Int64(data.count) <= range.end - read.offset else {
-            finish(id, URLError(.badServerResponse))
+            finish(id, URLError(.badServerResponse), problem: .range)
             return
         }
         if let identity = read.identity {
@@ -557,7 +566,7 @@ final class StreamReader: NSObject, URLSessionDataDelegate, @unchecked Sendable 
             return
         }
         guard let end = read.end, read.offset < end, read.validated, read.continuations < 32 else {
-            finish(id, URLError(.badServerResponse))
+            finish(id, URLError(.badServerResponse), problem: .range)
             return
         }
         reads.removeValue(forKey: id)

@@ -203,6 +203,14 @@ final class ListeningJourney: XCTestCase {
         try tap("Now Playing layout")
         try requireVisible(button("Add item"), "phone editor opens directly")
         #if OTOHARI_LOOPBACK_TEST && targetEnvironment(simulator)
+        try tap("Preview")
+        let rail = app.descendants(matching: .any)["preview-player-timeline"].firstMatch
+        let timer = app.descendants(matching: .any)["preview-sleep-timer"].firstMatch
+        try requireVisible(rail, "full-width timeline in the unedited preview")
+        try requireVisible(timer, "sleep shortcut in the unedited preview")
+        XCTAssertGreaterThan(rail.frame.width, app.frame.width * 0.75)
+        XCTAssertEqual(timer.frame.width, 44, accuracy: 1)
+        try tap("Back to editing")
         try tap("Add item")
         try tap("Category")
         try tap("Artwork & widgets")
@@ -433,6 +441,9 @@ final class ListeningJourney: XCTestCase {
         try tap("Cancel")
         try tap("First Light")
         try requireVisible(button("More for Northbound"), "first album song")
+        let albumBack = app.buttons["album-navigation-back"]
+        try requireVisible(albumBack, "library album navigation")
+        XCTAssertLessThan(albumBack.frame.minX - app.frame.minX, 64)
         try requireCover(channel: 0)
         try tap("Home")
         try tap("Library")
@@ -596,6 +607,24 @@ final class ListeningJourney: XCTestCase {
         // be tapped after the page has settled, not just found in the tree.
         let shelf = button(list)
         try requireVisible(shelf, "weekly shelf")
+        if app.frame.width >= 768 {
+            // The iPad cover is capped at 520 points. Its leading corner
+            // can be hundreds of points away from the navigation target.
+            let pick = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Outside")).firstMatch
+            try requireVisible(pick, "Discover album on the iPad shelf")
+            pick.tap()
+            try requireVisible(button("More options for Outside"), "opened the recommendation")
+            let back = app.buttons["album-navigation-back"]
+            try requireVisible(back, "pinned album navigation")
+            XCTAssertTrue(back.isHittable)
+            XCTAssertLessThan(back.frame.minX - app.frame.minX, 64)
+            let origin = back.frame.origin
+            app.swipeUp()
+            XCTAssertEqual(back.frame.minY, origin.y, accuracy: 2)
+            XCTAssertTrue(back.isHittable)
+            back.tap()
+            try requireVisible(shelf, "return to Discover from the recommendation")
+        }
         let ready = expectation(for: NSPredicate { _, _ in shelf.isHittable }, evaluatedWith: shelf)
         wait(for: [ready], timeout: 8)
         shelf.tap()
@@ -1126,6 +1155,14 @@ final class ListeningJourney: XCTestCase {
         XCTAssertFalse(button("Pause").exists)
         #else
         mini.tap()
+        // checkPhoneSettings saved the portrait starter with an unrelated Clock edit.
+        // Verify the live control frames, not just the editor's sample or the saved JSON.
+        let editedRail = app.descendants(matching: .any)["player-seek-rail"].firstMatch
+        let timer = button("Sleep timer")
+        try requireVisible(editedRail, "seek bar after applying the edited portrait layout")
+        try requireVisible(timer, "timer shortcut after applying the edited portrait layout")
+        XCTAssertGreaterThan(editedRail.frame.width, app.frame.width * 0.75, "Times should sit below the rail")
+        XCTAssertEqual(timer.frame.width, 44, accuracy: 1, "The timer should remain an icon button")
         let more = app.buttons["player-more-actions"]
         try requireVisible(more, "Now Playing actions")
         more.tap()

@@ -88,6 +88,21 @@ private struct MarkKeys: View {
         .task(id: source) { await read(source) }
     }
 
+    private func markIcon(selected: Bool, symbol: String, compact: Bool, rating: Int?) -> some View {
+        HStack(spacing: 2) {
+            if !television && config.style == nil && config.tile?.appearance.iconMode != "fill" {
+                AppGlyph(name: selected ? symbol + "_filled" : symbol)
+                    .frame(width: CGFloat(config.tile?.iconSize ?? 20), height: CGFloat(config.tile?.iconSize ?? 20))
+                    .foregroundStyle(selected || config.field == .rating ? colors.accent : colors.text)
+            } else {
+                Image(systemName: selected ? symbol + ".fill" : symbol)
+            }
+            if compact, let rating, rating > 0 { Text(String(rating)) }
+        }
+        .lineLimit(1).minimumScaleFactor(0.5)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
     private func key(_ mark: PlaybackMark, star: Int?) -> some View {
         let selected = (mark.value ?? 0) >= (star ?? 1)
         let symbol = config.field == .favorite ? "heart" : "star"
@@ -95,18 +110,15 @@ private struct MarkKeys: View {
         let label = request == source && failed ? "Couldn’t save. Review song changes" : mark.label(star)
         let value = config.field == .rating ? mark.value.map { "\($0) of 5" } ?? "" : ""
         return Button { choose(mark, star: star) } label: {
-            HStack(spacing: 2) {
-                if !television && config.tile == nil {
-                    AppGlyph(name: selected ? symbol + "_filled" : symbol)
-                        .frame(width: 22, height: 22)
-                        .foregroundStyle(selected || config.field == .rating ? colors.accent : colors.text)
-                } else {
-                    Image(systemName: selected ? symbol + ".fill" : symbol)
-                }
-                if compact, let rating = mark.value, rating > 0 { Text(String(rating)) }
+            #if os(iOS)
+            if compact, let tile = config.tile, config.style == nil {
+                PhoneGridStars(tile: tile, rating: mark.value ?? 0)
+            } else {
+                markIcon(selected: selected, symbol: symbol, compact: compact, rating: mark.value)
             }
-            .lineLimit(1).minimumScaleFactor(0.5)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            #else
+            markIcon(selected: selected, symbol: symbol, compact: compact, rating: mark.value)
+            #endif
         }
         .buttonStyle(GridKeyStyle(style: config.style, finish: config.tile?.buttonFinish, tile: config.tile, active: selected))
         .accessibilityLabel(Text(label))

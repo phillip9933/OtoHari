@@ -49,11 +49,14 @@ public enum LayoutTarget: String, CaseIterable, Sendable {
         source(in: grids).flatMap { grids[$0] }
     }
 
+    private static let portraitStarter = PlayerGrid.starter(wide: false)
+    private static let wideStarter = PlayerGrid.starter(wide: true)
+
     /// Custom and inherited layouts already own their playback bar.
-    public func editorBase(_ grids: [LayoutTarget: PlayerGrid], bar: TimelineOptions) -> PlayerGrid {
+    public func playerGrid(_ grids: [LayoutTarget: PlayerGrid], bar: TimelineOptions) -> PlayerGrid {
         if let grid = resolve(grids) { return grid }
-        let grid = PlayerGrid.starter(wide: wide)
-        guard var tile = grid.item(.timeline) else { return grid }
+        let grid = wide ? Self.wideStarter : Self.portraitStarter
+        guard var tile = grid.item(.timeline), tile.timeline != bar else { return grid }
         tile.timeline = bar
         return grid.placing(tile) ?? grid
     }

@@ -59,6 +59,7 @@ struct WeeklyPicks: View {
     @State private var adding: (origin: UUID, album: WeeklyAlbum)?
     @State private var options: WeeklyAlbum?
     #if os(iOS)
+    @Environment(\.choosingMusic) private var choosing
     @State private var previewingPick = false
     #endif
     @State private var answers: [DiscoverAnswer]?
@@ -86,6 +87,9 @@ struct WeeklyPicks: View {
                     .disabled(artistPage != nil).accessibilityHidden(artistPage != nil)
                     #if os(tvOS)
                     .onExitCommand(perform: back)
+                    #else
+                    .edgeBackSwipe(action: enabled && !choosing && !writing && artistPage == nil &&
+                        singleDetails == nil && !previewingPick && !previewOpen ? back : nil)
                     #endif
                     if let artistPage {
                         PreviewHost(player: player, expired: expired, back: closeArtist) {
@@ -283,6 +287,33 @@ struct WeeklyPicks: View {
         }
     }
 
+    private func pickBar(_ album: WeeklyAlbum, pinned: Bool) -> some View {
+        let group = album.group
+        let pickActions = album.actions(tab)
+        return PhoneAlbumBar(pinned: pinned, back: back) {
+            Menu {
+                Button(language[.fullList]) { load(tab) }
+                if album.playable && !player.queue.isEmpty && player.stationStatus == nil {
+                    Button(language[.queueAlbum]) { if pending == nil { adding = (player.queueID, album) } }
+                }
+                if let group, receipts[group] == nil && !pickActions.isEmpty {
+                    Button(language[.morePick]) {
+                        if weekReadOnly { notice = language[newPicksReady ? .showNewPicks : .homeRefreshPrevious] }
+                        else if pending == nil { options = album }
+                    }
+                }
+                if let group {
+                    WebDetail(url: session.webAlbum(group), label: "Open album in web app")
+                }
+                Button(language[.refresh]) { load(tab, pick: single) }
+            } label: {
+                AppGlyph(name: "ellipsis_vertical").frame(width: 20, height: 20)
+                    .foregroundStyle(uiColors.text).frame(width: 44, height: 44)
+                    .phoneSurface(uiColors.raised, in: Circle(), role: .control)
+            }.accessibilityLabel("More options for " + album.title)
+        }
+    }
+
     private func phoneSingleAlbum(_ album: WeeklyAlbum) -> some View {
         let group = album.group
         let status = group.flatMap { receipts[$0] } ?? album.status(language)
@@ -310,33 +341,7 @@ struct WeeklyPicks: View {
                             .init(color: uiColors.canvas, location: 1)
                         ], startPoint: .top, endPoint: .bottom)
                     }
-                    .overlay(alignment: .top) {
-                        HStack {
-                            PhoneAlbumButton(label: language[.back], icon: "arrow_left", action: back)
-                            Spacer()
-                            Menu {
-                                Button(language[.fullList]) { load(tab) }
-                                if album.playable && !player.queue.isEmpty && player.stationStatus == nil {
-                                    Button(language[.queueAlbum]) { if pending == nil { adding = (player.queueID, album) } }
-                                }
-                                if let group, receipts[group] == nil && !pickActions.isEmpty {
-                                    Button(language[.morePick]) {
-                    // Keep the remote's focus in place without opening a stale feedback dialog.
-                    if weekReadOnly { notice = language[newPicksReady ? .showNewPicks : .homeRefreshPrevious] }
-                    else if pending == nil { options = album }
-                }
-                                }
-                                if let group {
-                                    WebDetail(url: session.webAlbum(group), label: "Open album in web app")
-                                }
-                                Button(language[.refresh]) { load(tab, pick: single) }
-                            } label: {
-                                AppGlyph(name: "ellipsis_vertical").frame(width: 20, height: 20)
-                                    .foregroundStyle(uiColors.text).frame(width: 44, height: 44)
-                                    .phoneSurface(uiColors.raised, in: Circle(), role: .control)
-                            }.accessibilityLabel("More options for " + album.title)
-                        }.padding(.horizontal, 16).padding(.vertical, 4)
-                    }
+                    .overlay(alignment: .top) { pickBar(album, pinned: false) }
                     .overlay(alignment: .bottom) {
                         Text(album.title).font(.title2.bold()).multilineTextAlignment(.center)
                             .lineLimit(2).padding(.horizontal, 16).accessibilityAddTraits(.isHeader)
@@ -461,6 +466,7 @@ struct WeeklyPicks: View {
                 }.padding(.horizontal, 18).padding(.top, 8).padding(.bottom, 28)
             }
         }
+        .safeAreaInset(edge: .top, spacing: 0) { pickBar(album, pinned: true) }
         .background(uiColors.canvas.ignoresSafeArea())
         .foregroundStyle(uiColors.text)
         .observePicks(session)

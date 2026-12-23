@@ -7,6 +7,27 @@ final class PlaybackWindowTests: XCTestCase {
     let a = Track(id: "a", title: "A", artistName: "", albumId: "", albumTitle: "")
     let b = Track(id: "b", title: "B", artistName: "", albumId: "", albumTitle: "")
 
+    func testRetryOriginalFLACOnlyForStartupRangeOrDecoderFailure() {
+        var song = a
+        song.format = "FLAC"
+        let direct = PlaybackSource(index: 0, track: song, quality: StreamQuality())
+        for problem in [PlaybackProblem.range, .decoder, .http(416)] {
+            XCTAssertTrue(direct.retryAsFile(problem: problem, position: 0, metered: false))
+            XCTAssertFalse(direct.retryAsFile(problem: problem, position: 0, metered: true))
+            XCTAssertFalse(direct.retryAsFile(problem: problem, position: 25, metered: false))
+        }
+        for problem in [PlaybackProblem.network, .secureConnection, .http(401), .http(403), .http(429),
+                        .localFile, .audioSession, .response, .conversion, .stopped] {
+            XCTAssertFalse(direct.retryAsFile(problem: problem, position: 0, metered: false))
+        }
+        let saved = SavedTrack(track: song, file: URL(fileURLWithPath: "/flac"), bytes: 10, automatic: false)
+        for other in [PlaybackSource(index: 0, track: song, quality: StreamQuality(codec: .mp3, kbps: 320)),
+                      PlaybackSource(index: 0, track: song, saved: saved, quality: StreamQuality()),
+                      PlaybackSource(index: 0, track: b, quality: StreamQuality())] {
+            XCTAssertFalse(other.retryAsFile(problem: .decoder, position: 0, metered: false))
+        }
+    }
+
     func testCellularBufferDefaultsOnAndPreservesAnExplicitOptOutPerListener() throws {
         let suite = "test.buffer." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

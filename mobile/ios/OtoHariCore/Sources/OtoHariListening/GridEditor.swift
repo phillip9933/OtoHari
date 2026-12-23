@@ -133,13 +133,16 @@ struct GridEditor: View {
     @State private var zoom: CGFloat = 1
     @GestureState private var pinch: CGFloat = 1
 
-    @MainActor init(prefs: PlaybackPreferences, profile: LayoutTarget, close: @escaping () -> Void) {
+    private let screenInset: CGFloat
+
+    @MainActor init(prefs: PlaybackPreferences, profile: LayoutTarget, screenInset: CGFloat, close: @escaping () -> Void) {
         self.prefs = prefs
+        self.screenInset = screenInset
         _profile = State(initialValue: profile)
         self.close = close
         let draft = prefs.draft(profile)
         _recovered = State(initialValue: draft != nil)
-        let grid = draft ?? profile.editorBase(prefs.grids, bar: prefs.timeline)
+        let grid = draft ?? profile.playerGrid(prefs.grids, bar: prefs.timeline)
         _history = State(initialValue: GridHistory(grid))
         let firstPortrait = profile == .phonePortrait && draft == nil && prefs.grids[profile] == nil
         _selected = State(initialValue: !television && firstPortrait ? PlayerField.toggle.rawValue : grid.tiles[0].id)
@@ -168,7 +171,7 @@ struct GridEditor: View {
     private func leave(_ next: LayoutTarget? = nil) {
         guard next != profile else { return }
         destination = next
-        if grid != profile.editorBase(prefs.grids, bar: prefs.timeline) { discard = true }
+        if grid != profile.playerGrid(prefs.grids, bar: prefs.timeline) { discard = true }
         else { finish(save: false) }
     }
 
@@ -185,7 +188,7 @@ struct GridEditor: View {
         prefs.setLayoutOverride(next == .tv ? nil : next)
         #endif
         let draft = prefs.draft(next)
-        let base = draft ?? next.editorBase(prefs.grids, bar: prefs.timeline)
+        let base = draft ?? next.playerGrid(prefs.grids, bar: prefs.timeline)
         recovered = draft != nil
         history = GridHistory(base)
         selected = base.item(.toggle)?.id ?? base.tiles[0].id
@@ -200,12 +203,19 @@ struct GridEditor: View {
         add = false
     }
 
+    @ViewBuilder private func previewCanvas(_ size: CGSize) -> some View {
+        if windowTarget(size) == profile { canvas }
+        else { fitted }
+    }
+
     private var standardEditor: some View {
         VStack(spacing: television ? 28 : 10) {
             if preview {
-                HStack {
-                    EditorBack(title: "Back to editing", action: back)
-                    Spacer()
+                if television || grid.immersive {
+                    HStack {
+                        EditorBack(title: "Back to editing", action: back)
+                        Spacer()
+                    }
                 }
             } else if editing != nil || add {
                 HStack {
@@ -258,8 +268,27 @@ struct GridEditor: View {
             }
             GeometryReader { area in
                 if preview {
-                    if windowTarget(area.size) == profile { canvas }
-                    else { fitted }
+                    #if os(iOS)
+                    if !grid.immersive {
+                        PhoneGridFrame(grid: grid, overlay: grid.overlayHeader, header: {
+                            HStack {
+                                Button(action: back) { GridHeaderIcon(name: "chevron_down") }
+                                    .buttonStyle(.plain).accessibilityLabel("Back to editing")
+                                Spacer()
+                                if grid.item(.output) == nil { Image(systemName: "airplayaudio").frame(width: 44, height: 44) }
+                                if grid.needsQueueShortcut { GridHeaderIcon(name: "list_music") }
+                                if grid.needsSleepShortcut {
+                                    GridHeaderIcon(name: "timer")
+                                        .accessibilityElement(children: .ignore)
+                                        .accessibilityLabel("Sleep timer")
+                                        .accessibilityIdentifier("preview-sleep-timer")
+                                }
+                            }.foregroundStyle(uiColors.text)
+                        }) { previewCanvas(area.size) }
+                    } else { previewCanvas(area.size) }
+                    #else
+                    previewCanvas(area.size)
+                    #endif
                 } else if windowTarget(area.size).wide {
                     HStack(spacing: television ? 50 : 20) {
                         fitted
@@ -285,6 +314,7 @@ struct GridEditor: View {
                     phoneEditor
                 } else { standardEditor }
             }
+            .padding(preview && grid.overlayHeader ? -screenInset : 0)
             #else
             standardEditor
             #endif
@@ -488,6 +518,7 @@ struct GridEditor: View {
                 PhoneGridSample(tile: tile, artwork: artwork?.artwork)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(Text(tile.editorTitle))
+                    .accessibilityIdentifier("preview-" + tile.id)
                 #else
                 if let style = tile.keyStyle(artwork?.artwork) {
                     DeckFaceplate(style: style, finish: tile.buttonFinish, tile: tile) {

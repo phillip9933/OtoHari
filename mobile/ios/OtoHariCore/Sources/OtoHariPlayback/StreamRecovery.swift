@@ -1,17 +1,64 @@
 import Foundation
 
+/// Only bounded, local descriptions may be shown in Signal Path. Never
+/// surface the underlying request, its URL, headers or server response text.
+enum PlaybackProblem: Equatable, Sendable {
+    case network, secureConnection, audioSession, localFile, decoder, range, response, conversion, stopped
+    case http(Int)
+
+    var description: String {
+        switch self {
+        case .network: return "Connection to the music server was interrupted."
+        case .secureConnection: return "Couldn’t establish a secure connection."
+        case .audioSession: return "Couldn’t activate audio output on this device."
+        case .localFile: return "Couldn’t play the saved audio file."
+        case .decoder: return "The player couldn’t open or decode this audio."
+        case .range: return "The server returned an invalid or incomplete audio range."
+        case .response: return "The server didn’t return a supported audio response."
+        case .conversion: return "Couldn’t prepare the converted audio."
+        case .stopped: return "Playback stopped."
+        case .http(let code): return "Audio request failed (HTTP \(code))."
+        }
+    }
+
+    static func classify(_ error: Error?, fallback: Self) -> Self {
+        if StreamFailure.transportError(error) { return .network }
+        var cause = error as NSError?
+        for _ in 0..<5 {
+            guard let current = cause else { break }
+            if current.domain == NSURLErrorDomain {
+                switch URLError.Code(rawValue: current.code) {
+                case .secureConnectionFailed, .serverCertificateHasBadDate, .serverCertificateUntrusted,
+                     .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid,
+                     .appTransportSecurityRequiresSecureConnection: return .secureConnection
+                default: return fallback
+                }
+            }
+            cause = current.userInfo[NSUnderlyingErrorKey] as? NSError
+        }
+        return fallback
+    }
+}
+
 /// Keep the loader's failure category even if AVFoundation replaces the original
 /// error. Direct reads and staged conversions finish on different queues.
 final class StreamFailure: @unchecked Sendable {
     private let lock = NSLock()
     private var network: Bool?
+    private var reason: PlaybackProblem?
 
-    func record(_ error: Error?) {
+    var problem: PlaybackProblem? {
+        lock.withLock { reason }
+    }
+
+    func record(_ error: Error?, problem: PlaybackProblem? = nil) {
         guard let error else { return }
-        let reason = error as NSError
-        if reason.domain == NSURLErrorDomain && reason.code == URLError.cancelled.rawValue { return }
+        let underlying = error as NSError
+        if underlying.domain == NSURLErrorDomain && underlying.code == URLError.cancelled.rawValue { return }
         let recoverable = Self.transportError(error)
+        let detail = problem ?? PlaybackProblem.classify(error, fallback: .response)
         lock.lock()
+        if network != false { reason = detail }
         // A failed authentication, certificate or representation check takes
         // precedence over a concurrent network failure for the same asset.
         network = (network ?? true) && recoverable
