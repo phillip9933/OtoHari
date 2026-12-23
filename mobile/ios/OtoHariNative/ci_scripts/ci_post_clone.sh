@@ -5,8 +5,10 @@ set -eu
 [ "${CI_XCODE_CLOUD:-}" = TRUE ] || exit 0
 [ "${CI_XCODEBUILD_ACTION:?}" = archive ] || exit 0
 [ "${CI_XCODE_SCHEME:?}" = OtoHariNativeWidgets ] || exit 0
-if [ "${CI_BUNDLE_ID:?}" != app.dnmusic.mobile ] || [ "${CI_TEAM_ID:?}" != YKL5J8V34X ]; then
-    echo "Unexpected OtoHari Cloud product or team. Check the workflow." >&2
+# Check the linked Cloud product before overriding the preview settings.
+product=$(printf '%s' "${CI_PRODUCT_ID:?}" | tr '[:lower:]' '[:upper:]')
+if [ "$product" != C88128DC-3C33-47F7-8C18-516F83E97C19 ]; then
+    echo "Unexpected OtoHari Cloud product. Check the workflow." >&2
     exit 1
 fi
 
