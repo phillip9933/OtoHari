@@ -151,6 +151,31 @@ final class AppleRuntimeTests: ClientFixture {
         }
     }
 
+    #if os(iOS)
+    @MainActor func testSlidingBackdropUsesCoverPaletteInsidePaperTheme() throws {
+        let paper = ListeningColors(ThemePreset.paper.resolve(dark: false))
+        let cover = try XCTUnwrap(ArtworkTheme.sample(
+            [UInt32](repeating: 0xff080810, count: ArtworkTheme.sampleSize * ArtworkTheme.sampleSize)
+        ))
+        let album = ListeningColors(cover.colors)
+        // Render the sliding page over Paper, just as the player covers Library.
+        // Missing or transparent backgrounds would expose the light canvas.
+        @MainActor func brightness(_ colors: ListeningColors) throws -> Int {
+            let page = paper.canvas.overlay {
+                AlbumBackdrop().environment(\.listeningColors, colors)
+            }.frame(width: 12, height: 12).environment(\.listeningColors, paper)
+            let image = try XCTUnwrap(ImageRenderer(content: page).cgImage)
+            let context = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1,
+                bitsPerComponent: 8, bytesPerRow: 1, space: CGColorSpaceCreateDeviceGray(),
+                bitmapInfo: CGImageAlphaInfo.none.rawValue))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            return Int(try XCTUnwrap(context.data).load(as: UInt8.self))
+        }
+        XCTAssertLessThan(try brightness(album), 40)
+        XCTAssertGreaterThan(try brightness(paper), 210)
+    }
+    #endif
+
     @MainActor func testReplacingVisibleQueueRejectsStaleEdits() async throws {
         let session = DroppedNeedle.LibrarySession(client: try fixture(), token: "local", device: "Fixture")
         let player = LibraryPlayer()

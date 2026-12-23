@@ -65,6 +65,24 @@ struct FinishBackground: View {
     }
 }
 
+// Sliding pages need an opaque background above the browser. Resolve it inside
+// AlbumAppearance so the canvas and controls always use the same palette.
+struct AlbumBackdrop: View {
+    @Environment(\.listeningColors) private var colors
+    @Environment(\.frostedCover) private var glass
+    @Environment(\.playerFinish) private var finish
+
+    var body: some View {
+        colors.canvas.overlay {
+            if let glass { Image(uiImage: glass).resizable().interpolation(.high) }
+            else { FinishBackground(finish: finish) }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
 private struct AlbumColors {
     let id: String
     let theme: ArtworkTheme
@@ -133,6 +151,7 @@ struct AlbumAppearance: ViewModifier {
         let colors = finish.palette.map(ListeningColors.init) ?? art.map { ListeningColors(scope.glass ? $0.theme.glass : $0.theme.colors) } ?? base
         let glass = scope.glass && !reduceTransparency ? art?.image : nil
         return content
+            .background { AlbumBackdrop() }
             .environment(\.playerFinish, finish)
             .environment(\.frostedCover, glass)
             .environment(\.listeningColors, colors)
@@ -143,12 +162,6 @@ struct AlbumAppearance: ViewModifier {
                       muted: colors.muted, edge: colors.controlEdge, actionEdge: colors.actionEdge, focus: colors.focus)
             #endif
             .transformEnvironment(\.colorScheme) { if art != nil || finish.palette != nil { $0 = colors.dark ? .dark : .light } }
-            .background {
-                colors.canvas.overlay {
-                    if let glass { Image(uiImage: glass).resizable().interpolation(.high) }
-                    else { FinishBackground(finish: finish) }
-                }.ignoresSafeArea()
-            }
             .task(id: phase == .background ? nil : id) {
                 guard phase != .background else { return }
                 if id.isEmpty { result = nil; return }

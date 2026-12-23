@@ -1528,7 +1528,7 @@ struct Library: View {
                     phoneExpandedPlayer(automaticLayout: automaticLayout, activeLayout: activeLayout)
                         .padding(standardPortrait(automaticLayout, activeLayout) ? 0 : inset)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(uiColors.canvas.ignoresSafeArea())
+                        .background { AlbumBackdrop() }
                         .allowsHitTesting(!playerQueue)
                         .accessibilityHidden(playerQueue)
                         .modifier(PhoneSlideLayers(route: "player", revealsUnderlay: true,
@@ -1543,7 +1543,7 @@ struct Library: View {
                     VStack(spacing: 10) { queuePanel }
                         .padding(screenInset)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(uiColors.canvas.ignoresSafeArea())
+                        .background { AlbumBackdrop() }
                         .background { playlistActionTarget }
                         .modifier(PhoneSlideLayers(route: "queue", revealsUnderlay: true) { _, _ in EmptyView() })
                         .padding(-screenInset)
