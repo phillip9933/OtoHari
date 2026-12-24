@@ -808,6 +808,10 @@ def main():
                       for d in rows if d["name"].startswith(label)]
         def score(pair):
             runtime, ident = pair
+            if target == "iPhone":
+                # App Store Connect requires the 6.1/6.3-inch display set.
+                return (ident.endswith(("iPhone-17-Pro", "iPhone-16-Pro", "iPhone-15-Pro", "iPhone-16", "iPhone-17")),
+                        "Pro" in ident and "Max" not in ident, [int(n) for n in re.findall(r"[0-9]+", runtime)], ident)
             return ("Pro-Max" in ident or "Pro-13" in ident or "12-9" in ident or "Apple-TV-4K" in ident,
                     [int(n) for n in re.findall(r"[0-9]+", runtime)], ident)
         options = sorted(candidates, key=score)

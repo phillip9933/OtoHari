@@ -6,7 +6,7 @@ set -eu
 cd "$CI_PRIMARY_REPOSITORY_PATH/mobile/ios"
 dest="$TMPDIR/StoreReview"
 mkdir -p "$dest"
-for target in tvOS iPhone iPad; do
+for target in iPhone; do
     platform=iOS
     scheme=OtoHariNative
     if [[ "$target" = tvOS ]]; then platform=tvOS;scheme=OtoHariTV;fi
