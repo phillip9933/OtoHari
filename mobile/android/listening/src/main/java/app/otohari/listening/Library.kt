@@ -204,6 +204,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
         settings = false
     }
     var gridTarget by remember(account) { mutableStateOf<LayoutTarget?>(null) }
+    var fullPreview by remember(gridTarget) { mutableStateOf(false) }
     val overrideTarget by library.preferences.layoutOverride.collectAsState()
     val activeLayout = overrideTarget ?: windowTarget(television)
     var confirmLogout by remember { mutableStateOf(false) }
@@ -775,19 +776,23 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
     }
     val current = queue.getOrNull(now)
     val grids by library.preferences.grids.collectAsState()
-    val custom = activeLayout.resolve(grids)
+    val timeline by library.preferences.timeline.collectAsState()
+    val custom = remember(activeLayout, grids, timeline, television) {
+        if (television) activeLayout.resolve(grids) else activeLayout.playerGrid(grids, timeline)
+    }
     val visual by library.preferences.visualizer.collectAsState()
     var fullVisual by remember(library, custom, current != null) { mutableStateOf<Visualizer?>(null) }
     val lyricPanel = remember(account, expanded, custom, visual, television) {
         LyricPanel(custom?.item(PlayerField.Lyrics)?.lyricsMode ?: LyricsMode.Artwork, television)
     }
+    val overlayHeader = !television && custom?.overlayHeader == true && visual == Visualizer.None && !lyricPanel.open
     SideEffect {
         val visible = expanded && !playerQueue && !settings && gridTarget == null
         val finish = if (visible) custom?.item(PlayerField.Artwork)?.playerFinish else null
         val playerVisible = visible && current != null && !artwork && !words && !timerOpen && !suggestions && radioTrack == null
         onSurface(ArtworkSurface(current?.artworkId.orEmpty(), visible,
             !settings && (playerQueue || !expanded && (source.isQueue || quickQueue)), finish ?: PlayerFinish.Theme,
-            playerVisible && (custom?.immersive == true || !television && custom == null),
+            fullPreview || playerVisible && (custom?.immersive == true || overlayHeader),
             fullscreenFireplace = playerVisible && custom?.immersive == true && !television))
     }
     var localFilter by remember(localOnly) { mutableStateOf<FeedbackField?>(null) }
@@ -1665,7 +1670,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
             val text = checkNotNull(earlier).layouts(context, owner, orientation.wide, offset)
             check(account.earlierPlaybackOwner(owner.key) === owner)
             EarlierLayouts.page(text, orientation, offset)
-        })) { gridTarget = null }
+        }), onFullPreview = { fullPreview = it }) { gridTarget = null }
         return
     }
     if (historyOpen) {
@@ -1868,7 +1873,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                 }
                 if (!fromPlayer && allowSuggestions && !account.offlineOnly) MenuAction(television, R.drawable.oh_list_music, LocalLanguage.current.active[InterfaceLabel.QueueSuggestions]) { actions = null; suggestions = true }
                 PlaybackSpeed(library, phoneMenu = !television)
-                if (!television && expanded && custom == null) PhonePlaybackExtras(library, track) { actions = null }
+                if (!television && expanded && custom?.immersive != true) PhonePlaybackExtras(library, track) { actions = null }
                 VisualChoices(library, phoneMenu = !television,
                     fullVisual = if (custom != null && custom.item(PlayerField.Artwork) == null)
                         { style -> fullVisual = style } else null) { actions = null; expanded = true; playerQueue = false }
@@ -1973,7 +1978,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                                 MenuAction(false, R.drawable.oh_timer, "Sleep timer") { actions = null; timerOpen = true }
                             }
                             PlaybackSpeed(library, phoneMenu = true)
-                            if (expanded && custom == null) PhonePlaybackExtras(library, track) { actions = null }
+                            if (expanded && custom?.immersive != true) PhonePlaybackExtras(library, track) { actions = null }
                             VisualChoices(library, phoneMenu = true,
                                 fullVisual = if (custom != null && custom.item(PlayerField.Artwork) == null)
                                     { style -> fullVisual = style } else null) { actions = null; expanded = true; playerQueue = false }
@@ -2105,9 +2110,6 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
         }
         val visualActive = foreground && actions == null && ratingTrack == null
         val sleep by library.sleep.label.collectAsState()
-        if (!television && custom != null && !custom.immersive) {
-            PhonePlaybackHeader(library, sleep, collapsePlayer, { timerOpen = true }, ::playerPane, custom)
-        }
         if (television && custom?.immersive != true) Row(Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Key("Back to music") { expanded = false }
@@ -2125,14 +2127,9 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                 rate = { ratingTrack = current }, feedbackChanged = ::feedbackChanged, settings = { settings = true }, timer = { timerOpen = true },
                 close = collapsePlayer, playlist = { tool = PlaylistTool.Add(listOf(current)) },
                 soundMix = { radioTrack = current }, follow = ::follow, fullVisual = { fullVisual = it })
-        } else if (television) {
+        } else {
             TelevisionPlayer(account, library, home, queue, now, visualActive, lyricPanel, { words = true },
                 { shuffling = null; actions = current }, { playerQueue = true }, { ratingTrack = current }, ::follow, ::feedbackChanged)
-        } else Column(Modifier.fillMaxSize().playerSwipe(PlayerPane.Playing, true, ::playerPane),
-            horizontalAlignment = Alignment.CenterHorizontally) {
-            Deck(account, library, current, home, true, {}, { words = true }, { shuffling = null; actions = current },
-                rate = { ratingTrack = current }, follow = ::follow, feedbackChanged = ::feedbackChanged, touch = true, visualActive = visualActive, pane = ::playerPane, lyricPanel = lyricPanel,
-                phoneHeader = { PhonePlaybackHeader(library, sleep, collapsePlayer, { timerOpen = true }, ::playerPane) })
         }
     }
     if (expanded && current != null) {

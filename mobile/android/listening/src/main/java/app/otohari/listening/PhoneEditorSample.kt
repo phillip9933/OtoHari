@@ -10,6 +10,8 @@ import app.otohari.core.GridHistory
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.res.painterResource
@@ -31,20 +33,31 @@ internal fun Modifier.editorGuides(color: Color) = drawBehind {
     }
 }
 
+@Composable
+internal fun Modifier.phoneCoverFade(): Modifier {
+    val background = ink
+    return drawWithCache {
+        val gradient = Brush.verticalGradient(listOf(background.copy(alpha = 0f), background),
+            startY = size.height * .7f, endY = size.height)
+        onDrawWithContent { drawContent(); drawRect(gradient) }
+    }
+}
+
 // A local illustration keeps the editor representative even without a library or network.
 @Composable
-internal fun SampleSunset() {
-    Canvas(Modifier.aspectRatio(1f)) {
-        val s = size.minDimension
+internal fun SampleSunset(modifier: Modifier = Modifier.aspectRatio(1f)) {
+    Canvas(modifier.clip(RoundedCornerShape(14.dp))) {
+        val w = size.width
+        val h = size.height
         drawRect(Brush.linearGradient(listOf(Color(0xffdc9992), Color(0xff906077))))
-        drawCircle(Color(0xffffcc91), s * .09f, Offset(s * .81f, s * .32f))
+        drawCircle(Color(0xffffcc91), size.minDimension * .09f, Offset(w * .81f, h * .32f))
         for (i in 0..18) {
             val t = i / 18f
             val ridge = Path().apply {
-                moveTo(0f, s * (.56f + t * .39f))
-                cubicTo(s * .5f, s * (.73f - t * .08f), s * .57f, s * (.13f + t * .5f), s, s * (.4f + t * .48f))
-                lineTo(s, s)
-                lineTo(0f, s)
+                moveTo(0f, h * (.56f + t * .39f))
+                cubicTo(w * .5f, h * (.73f - t * .08f), w * .57f, h * (.13f + t * .5f), w, h * (.4f + t * .48f))
+                lineTo(w, h)
+                lineTo(0f, h)
                 close()
             }
             val shade = if (t < .65f) lerp(Color(0xffe59b87), Color(0xff1c4153), t / .65f)
@@ -68,6 +81,10 @@ internal fun PhoneTileSample(tile: PlayerTile, deck: DeckKey?, preview: Boolean)
                 PhoneTileSample(part, deck?.copy(tile = part), preview)
             }
         }
+        return
+    }
+    if (field == PlayerField.QueuePanel) {
+        QueuePanelSample()
         return
     }
     if (field.metadata) {
@@ -101,7 +118,6 @@ internal fun PhoneTileSample(tile: PlayerTile, deck: DeckKey?, preview: Boolean)
             field == PlayerField.Output -> TransportGlyph(Transport.Cast, tint, icon.aspectRatio(1f), false)
             else -> Text(when (field) {
                 PlayerField.UpNext -> tile.displayTitle + if (tile.preview) "\n02   Daylight\n03   After Hours" else ""
-                PlayerField.QueuePanel -> "Play queue\n\n♫   Midnight\n\n02   Daylight\n\n03   After Hours"
                 PlayerField.Quality -> "FLAC · 44.1 kHz"
                 else -> field.title
             }, color = tint, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 8, overflow = TextOverflow.Ellipsis)

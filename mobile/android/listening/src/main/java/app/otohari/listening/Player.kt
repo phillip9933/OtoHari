@@ -19,8 +19,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -173,7 +171,7 @@ internal fun Modifier.trackLabel(field: PlayerField, song: Track, details: () ->
 internal fun ColumnScope.Deck(account: DroppedNeedle.Session, library: LibraryPlayer, track: Track,
     home: app.otohari.home.HomeModel, expanded: Boolean, expand: () -> Unit, lyrics: () -> Unit, actions: () -> Unit,
     rate: () -> Unit, follow: (Track, TrackLink) -> Unit, feedbackChanged: () -> Unit, separateCover: Boolean = false, touch: Boolean = false, visualActive: Boolean = false,
-    pane: (PlayerPane) -> Unit = {}, lyricPanel: LyricPanel? = null, phoneHeader: @Composable () -> Unit = {}) {
+    pane: (PlayerPane) -> Unit = {}, lyricPanel: LyricPanel? = null) {
     val language = LocalLanguage.current.active
     val player = library.player
     val reconnecting by library.reconnecting.collectAsState()
@@ -197,62 +195,6 @@ internal fun ColumnScope.Deck(account: DroppedNeedle.Session, library: LibraryPl
             length = library.duration
             delay(300)
         }
-    }
-    if (expanded && touch && !separateCover) {
-        val mode by library.preferences.visualizer.collectAsState()
-        val details = trackDetailsAction(account, library, track, television = false)
-        PhonePlaybackLayout(phoneHeader, overlay = lyricPanel?.open != true && mode == Visualizer.None, pane = pane, artwork = { modifier ->
-            ArtworkOrLyrics(lyricPanel, modifier, account, library, track, lyrics) { area ->
-                val background = ink
-                val cover = if (mode != Visualizer.None) area else area.drawWithCache {
-                    val fade = Brush.verticalGradient(listOf(Color.Transparent, background),
-                        startY = size.height * .77f, endY = size.height)
-                    onDrawWithContent {
-                        drawContent()
-                        drawRect(fade)
-                    }
-                }
-                PlayerVisual(account, library, track, mode, cover.playerSwipe(PlayerPane.Playing, true, pane)
-                    .trackSwipe(library, true), visualActive)
-            }
-        }) {
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp).trackSwipe(library, true),
-                verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).padding(start = 8.dp)) {
-                    Text(track.title, Modifier.trackLabel(PlayerField.Title, track, details, follow).padding(vertical = 5.dp),
-                        color = lime, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (reconnecting) Text("Reconnecting…", color = muted)
-                    else if (buffering) Text(language[InterfaceLabel.Buffering], color = muted)
-                    else if (failed) Text(if (account.offlineOnly) "Can’t play this track offline" else "Can’t stream this track", color = muted)
-                    else if (track.artist.isNotBlank() || track.album.isNotBlank()) {
-                        val field = if (track.artist.isNotBlank()) PlayerField.Artist else PlayerField.Album
-                        Text(track.artist.ifBlank { track.album }, Modifier.trackLabel(field, track, details, follow).padding(vertical = 6.dp),
-                            color = lettering, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                Box(Modifier.size(48.dp)) {
-                    PlayerFeedback(account, library, track, FeedbackField.Favorite, visualActive, rate, feedbackChanged, plain = true)
-                }
-                PlaybackIcon(language[InterfaceLabel.MorePick], R.drawable.oh_ellipsis_vertical, click = actions)
-            }
-            SeekRow(library, track, true, seekable, position, length, buffered, visualActive && !buffering, timeline,
-                waveformPeaks(library, track, length, visualActive, requested = timeline.style == SeekStyle.Waveform), timesBelow = true)
-            Box(Modifier.padding(bottom = 12.dp).size(240.dp, 48.dp)) {
-                PlayerFeedback(account, library, track, FeedbackField.Rating, visualActive, rate, feedbackChanged, plain = true)
-            }
-            PhoneTransport(library, playing, reconnecting, failed, radio == app.otohari.playback.RadioStatus.Finding)
-            Row(Modifier.fillMaxWidth().padding(top = 32.dp, bottom = 20.dp), horizontalArrangement = Arrangement.SpaceAround,
-                verticalAlignment = Alignment.CenterVertically) {
-                val showing = lyricPanel?.open == true
-                PlaybackIcon(language[if (showing) InterfaceLabel.HideLyrics else InterfaceLabel.Lyrics],
-                    R.drawable.oh_mic_vocal, active = showing) {
-                    if (lyricPanel == null) lyrics() else lyricPanel.toggle(lyrics)
-                }
-                PlaybackIcon(language[InterfaceLabel.Queue], R.drawable.oh_list_music) { pane(PlayerPane.Queue) }
-            }
-            StationControls(library)
-        }
-        return
     }
     if (!separateCover) {
         val mode by library.preferences.visualizer.collectAsState()

@@ -51,9 +51,9 @@ internal fun TimeSettings(options: TimelineOptions, change: (TimelineOptions) ->
 
 @Composable
 internal fun PlaybackBarPreview(options: TimelineOptions, tile: PlayerTile? = null) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Rail(options.style, .38f, .72f, example, true, Modifier.weight(1f), tile = tile)
-        TimeLabel(options.stamp(84000, 222000))
+    TimelineFrame(options, 84000, 222000, tile) {
+        val inset = if (tile != null && !LocalTelevision.current) 6.dp else 0.dp
+        Rail(options.style, .38f, .72f, example, true, Modifier.weight(1f).padding(horizontal = inset), tile = tile)
     }
 }
 
@@ -123,7 +123,7 @@ internal fun waveformPeaks(library: LibraryPlayer, track: Track, length: Long, a
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SeekRow(library: LibraryPlayer, track: Track, touch: Boolean, seekable: Boolean,
-                     position: Long, length: Long, bufferedPosition: Long, active: Boolean, options: TimelineOptions, peaks: PlaybackWaveform, timesBelow: Boolean = false, tile: PlayerTile? = null) {
+                     position: Long, length: Long, bufferedPosition: Long, active: Boolean, options: TimelineOptions, peaks: PlaybackWaveform, tile: PlayerTile? = null) {
     val player = library.player
     val haptics = LocalHapticFeedback.current
     val radio by library.radioStatus.collectAsState()
@@ -137,11 +137,10 @@ internal fun SeekRow(library: LibraryPlayer, track: Track, touch: Boolean, seeka
     val buffered = if (length > 0) (bufferedPosition.toFloat() / length).coerceIn(progress, 1f) else 0f
     val shown = drag ?: progress
     val target = drag?.let { (it * length).toLong() } ?: position
-    val label = options.stamp(target, length)
     val elapsed = TimelineOptions().stamp(target, length)
     val description = if (options.style == SeekStyle.Waveform && (peaks.complete || peaks.status != null)) "$elapsed, ${peaks.status ?: "Song waveform"}" else elapsed
     val animate = active && player.isPlaying && drag == null
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    TimelineFrame(options, target, length, tile) {
         if (touch && seekable) key(occurrence) {
             Slider(value = shown, onValueChange = { next ->
                 drag = next
@@ -168,12 +167,28 @@ internal fun SeekRow(library: LibraryPlayer, track: Track, touch: Boolean, seeka
             TelevisionSeek(library, progress, elapsed, options.style, buffered, peaks, animate, tile = tile)
         } else Rail(options.style, progress, buffered, peaks, animate,
             Modifier.weight(1f).semantics { contentDescription = description }, tile = tile)
-        if (!timesBelow) TimeLabel(label)
     }
-    if (timesBelow && label.isNotEmpty()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
+}
+
+@Composable
+private fun TimelineFrame(options: TimelineOptions, target: Long, length: Long, tile: PlayerTile?,
+                          rail: @Composable RowScope.() -> Unit) {
+    val label = options.stamp(target, length)
+    val below = !LocalTelevision.current && tile != null && tile.w >= 20 && tile.h >= 3 &&
+        !tile.showsFader && tile.appearance.controlColorMode == null && label.isNotEmpty()
+    if (!below) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            rail()
+            TimeLabel(label)
+        }
+        return
+    }
+    // Keep the slider's touch area even when a short screen leaves less than 56 dp.
+    Box(Modifier.fillMaxWidth().height(56.dp), contentAlignment = Alignment.Center) {
+        Row(Modifier.fillMaxWidth().offset(y = (-8).dp), verticalAlignment = Alignment.CenterVertically, content = rail)
+        Row(Modifier.fillMaxWidth().offset(y = 10.dp).padding(horizontal = 6.dp)) {
             if (options.elapsed) Text(options.copy(showDuration = false, showRemaining = false).stamp(target, length),
-                fontSize = 12.sp, color = muted)
+                fontSize = 12.sp, color = muted, maxLines = 1)
             Spacer(Modifier.weight(1f))
             TimeLabel(options.copy(showElapsed = false).stamp(target, length))
         }

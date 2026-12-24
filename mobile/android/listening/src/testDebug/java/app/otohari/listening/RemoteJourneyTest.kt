@@ -4569,7 +4569,7 @@ class RemoteJourneyTest {
         ui.runOnIdle { library.play(listOf(song), 0) }
         awaitPlayback(library) { library.player.isPlaying }
         expandPlayer()
-        ui.onNodeWithContentDescription("More").performClick()
+        ui.onNodeWithContentDescription("More actions").performClick()
         ui.onNodeWithContentDescription("Rate 3 stars").performClick()
         ui.waitUntilExactlyOneExists(hasText("Retry sync"), 5000)
         val stars = ui.onNodeWithContentDescription("Clear rating").assertIsDisplayed().getUnclippedBoundsInRoot()
@@ -11674,7 +11674,7 @@ class RemoteJourneyTest {
         ui.waitUntilExactlyOneExists(hasText("3:23"), 5000)
         ui.waitUntil(5000) { ui.onAllNodes(hasContentDescription("4 of 5", substring = true)).fetchSemanticsNodes().size == 5 }
         capture("player")
-        ui.onNodeWithContentDescription("More").performClick()
+        ui.onNodeWithContentDescription("More actions").performClick()
         ui.onNodeWithText("Audio").assertIsDisplayed()
         ui.onNodeWithText("Add to playlist").assertIsDisplayed()
         capture("player-actions")
@@ -11972,12 +11972,12 @@ class RemoteJourneyTest {
         if (capturePhone) server.sampleCovers["album"] = sampleCover(0)
         val library = pausedPagedQueue(false)
         expandPlayer()
-        ui.onNodeWithContentDescription("More").performClick()
+        ui.onNodeWithContentDescription("More actions").performClick()
         ui.onNodeWithText("Track details").performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("Playback speed · 1×").assertDoesNotExist()
         ui.onNodeWithText("Add to playlist").assertIsDisplayed()
         ui.onNodeWithText("Close").performClick()
-        ui.onNodeWithContentDescription("More").performClick()
+        ui.onNodeWithContentDescription("More actions").performClick()
         ui.onNodeWithText("Close player").performScrollTo().performClick()
         assertFalse(library.player.playWhenReady)
         expandPlayer()
@@ -12052,7 +12052,7 @@ class RemoteJourneyTest {
         val library = pausedPagedQueue(false)
         ui.onNodeWithContentDescription("Expand player").assertDoesNotExist()
         expandPlayer()
-        ui.onNodeWithContentDescription("More").assertIsDisplayed()
+        ui.onNodeWithContentDescription("More actions").assertIsDisplayed()
         ui.runOnIdle { assertFalse(library.player.playWhenReady) }
     }
 
@@ -12350,7 +12350,7 @@ class RemoteJourneyTest {
         awaitPlayback(player) { player.player.isPlaying && "start:1" in server.events }
         expandPlayer()
         ui.mainClock.advanceTimeBy(400)
-        ui.onNodeWithContentDescription("More").performClick()
+        ui.onNodeWithContentDescription("More actions").performClick()
         ui.onNodeWithText("Mix & DJ").performClick()
         ui.onNodeWithText("Find similar tracks").performScrollTo().performClick()
         ui.waitUntilExactlyOneExists(hasText("Late mix"), 5000)
@@ -12558,7 +12558,7 @@ class RemoteJourneyTest {
         fun tap(text: String) = ui.onNodeWithText(text).performScrollTo().performTouchInput { click() }
         fun menu() {
             ui.mainClock.advanceTimeBy(400)
-            ui.onNodeWithContentDescription("More").performTouchInput { click() }
+            ui.onNodeWithContentDescription("More actions").performTouchInput { click() }
             ui.mainClock.advanceTimeBy(400)
         }
         expandPlayer()
@@ -13615,7 +13615,7 @@ class RemoteJourneyTest {
         tap("Play")
         awaitPlayback(library) { library.player.isPlaying && "start:1" in server.events }
         expandPlayer()
-        ui.onNodeWithContentDescription("More").performTouchInput { click() }
+        ui.onNodeWithContentDescription("More actions").performTouchInput { click() }
         tap("Track details")
         ui.onNodeWithText("Library file").performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("Current playback").performScrollTo().assertIsDisplayed()
@@ -13658,7 +13658,7 @@ class RemoteJourneyTest {
     fun phoneSongFadeModesKeepTheQueuePaused() {
         val player = pausedAutoplay()
         expandPlayer()
-        ui.onNodeWithContentDescription("More").performTouchInput { click() }
+        ui.onNodeWithContentDescription("More actions").performTouchInput { click() }
         fun tap(label: String) = ui.onNodeWithText(label).performScrollTo().performClick()
         ui.onNodeWithText("Audio").performClick()
         tap("Use playback settings")
@@ -13694,7 +13694,7 @@ class RemoteJourneyTest {
         awaitPlayback(library) { library.player.isPlaying && "start:1" in server.events }
         val token = library.occurrence.value
         expandPlayer()
-        ui.onNodeWithContentDescription("More").performTouchInput { click() }
+        ui.onNodeWithContentDescription("More actions").performTouchInput { click() }
         ui.onNodeWithText("Audio").performTouchInput { click() }
         tap("Playback speed · 1×")
         tap("1.5×")
@@ -13770,7 +13770,7 @@ class RemoteJourneyTest {
             press(Key.DirectionCenter)
         } else {
             expandPlayer()
-            ui.onNodeWithContentDescription("More").performClick()
+            ui.onNodeWithContentDescription("More actions").performClick()
             ui.onNodeWithText("Audio").performClick()
             ui.onNodeWithText("Signal path").performScrollTo().performClick()
         }
@@ -13813,7 +13813,7 @@ class RemoteJourneyTest {
         }
         awaitPlayback(library) { library.player.isPlaying && library.streamInfo != null }
         expandPlayer(if (japanese) "プレーヤーを拡大" else "Expand player")
-        ui.onNodeWithContentDescription(if (japanese) "その他" else "More").performClick()
+        ui.onNodeWithContentDescription(if (japanese) "その他の操作" else "More actions").performClick()
         ui.onNodeWithText(if (japanese) "オーディオ" else "Audio").performClick()
         ui.onNodeWithText(if (japanese) "信号経路" else "Signal path").performScrollTo().performClick()
         ui.onNodeWithText(if (japanese) "アルバムの曲間を維持" else "Preserving album timing").performScrollTo().assertIsDisplayed()
@@ -14140,6 +14140,42 @@ class RemoteJourneyTest {
 
     @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun phoneStandardLayoutPreviewUsesFullWidthAndTwoTimeLabels() = standardPreview(false)
+
+    @Test @Config(qualifiers = "w840dp-h390dp-land-mdpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun phoneStandardLayoutPreviewShowsTheEmbeddedQueueInLandscape() = standardPreview(true)
+
+    private fun standardPreview(wide: Boolean) {
+        val session = runBlocking { server.client("otohari").link("Phone") {} }
+        val player = LibraryPlayer(ui.activity, session, rememberQueue = true)
+        val target = if (wide) app.otohari.core.LayoutTarget.PhoneLandscape else app.otohari.core.LayoutTarget.PhonePortrait
+        player.connectQueue("test.layout.untouched")
+        ui.setContent {
+            DisposableEffect(player) { onDispose { player.release() } }
+            ListeningTheme(player, ArtworkSurface(), true, false) {
+                GridEditor(player.preferences, target, false) {}
+            }
+        }
+        val preview = ui.onNode(hasContentDescription("Preview") or hasText("Preview"))
+        if (wide) preview.performScrollTo()
+        preview.performClick()
+        if (wide) {
+            ui.onNodeWithText("Play queue").assertIsDisplayed()
+            ui.onNodeWithText("Daylight").assertIsDisplayed()
+        } else {
+            val elapsed = ui.onNodeWithText("1:24").fetchSemanticsNode().boundsInRoot
+            val duration = ui.onNodeWithText("3:42").fetchSemanticsNode().boundsInRoot
+            assertTrue(elapsed.left < 35f && duration.right > 355f && elapsed.top == duration.top)
+        }
+        ui.onNodeWithText("Sleep timer").assertDoesNotExist()
+        capture(if (wide) "standard-preview-wide" else "standard-preview")
+        ui.onNodeWithContentDescription("Back to editing").performClick()
+        ui.runOnIdle { assertNull(player.preferences.grids.value[target]) }
+    }
+
+    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     fun phoneStandardLayoutUsesSavedWaveformAndIconControlsDuringPlayback() {
         // Use the real phone insets even without a screenshot directory. The available
         // width determines whether ratings use one picker or five individual buttons.
@@ -14157,7 +14193,6 @@ class RemoteJourneyTest {
         val song = app.otohari.core.Track("1", "Midnight Lines", "Mira", "Night Signals", "record01", 120.0)
         ui.runOnIdle {
             library.play(listOf(song), 0)
-            library.preferences.saveGrid(app.otohari.core.LayoutTarget.PhonePortrait, grid)
         }
         awaitPlayback(library) { library.player.isPlaying && library.seekable }
         // Supply the result of analysis without requiring a platform codec on the host.
@@ -14167,6 +14202,20 @@ class RemoteJourneyTest {
             cache[song.waveformKey(120000)] = List(112) { .15f + (it * 31 % 17) / 22f }
         }
         expandPlayer()
+        ui.waitUntilAtLeastOneExists(hasContentDescription("Track position"), 5000)
+        fun positions() = listOf("Track position", "Sleep timer", "Audio output", "More actions", "Pause")
+            .associateWith { ui.onNodeWithContentDescription(it).fetchSemanticsNode().boundsInRoot }
+        ui.waitUntilAtLeastOneExists(hasContentDescription("Rate 3 stars", substring = true), 5000)
+        val original = positions()
+        capture("untouched-player")
+        check(original.getValue("Track position").width > 320f)
+        ui.onNodeWithContentDescription("Rate 3 stars", substring = true).assertHasClickAction()
+        val edited = requireNotNull(starter.removing(app.otohari.core.PlayerField.Rating))
+        ui.runOnIdle { library.preferences.saveGrid(app.otohari.core.LayoutTarget.PhonePortrait, edited) }
+        ui.waitUntilDoesNotExist(hasContentDescription("Rate 3 stars", substring = true), 5000)
+        assertEquals(original, positions())
+        capture("without-rating")
+        ui.runOnIdle { library.preferences.saveGrid(app.otohari.core.LayoutTarget.PhonePortrait, grid) }
         ui.waitUntilAtLeastOneExists(SemanticsMatcher("Song waveform") {
             it.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.StateDescription) { null }
                 ?.contains("Song waveform") == true
@@ -14179,8 +14228,8 @@ class RemoteJourneyTest {
         ui.onNodeWithText("♡").assertDoesNotExist()
         ui.onNodeWithText("☆").assertDoesNotExist()
         ui.onNodeWithText("★", substring = true).assertDoesNotExist()
-        ui.waitUntilAtLeastOneExists(hasContentDescription("Rate song, 4 of 5"), 5000)
-        ui.onNodeWithContentDescription("Rate song, 4 of 5").assertHasClickAction()
+        ui.waitUntilAtLeastOneExists(hasContentDescription("Rate 3 stars", substring = true), 5000)
+        ui.onNodeWithContentDescription("Rate 3 stars", substring = true).assertHasClickAction()
         capture("standard-waveform")
         ui.onNodeWithContentDescription("Pause").performClick()
         awaitPlayback(library) { !library.player.isPlaying }

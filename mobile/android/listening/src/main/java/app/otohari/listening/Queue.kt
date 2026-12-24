@@ -87,10 +87,62 @@ private fun QueueHeading(group: UpcomingOrder.Group?) {
     }
 }
 
+@Composable
+private fun RowScope.QueuePanelLabel(iconOnly: Boolean, counter: String?) {
+    val language = LocalLanguage.current.active
+    Icon(painterResource(R.drawable.oh_list_music), if (iconOnly) language[InterfaceLabel.PlayQueue] else null,
+        Modifier.size(20.dp))
+    if (!iconOnly) {
+        Text(language[InterfaceLabel.PlayQueue], Modifier.weight(1f).padding(horizontal = 8.dp),
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (counter != null) Text(counter, fontSize = 13.sp)
+    }
+}
+
+@Composable
+private fun QueuePanelPosition(active: Boolean, number: Int) {
+    val language = LocalLanguage.current.active
+    Box(Modifier.widthIn(min = 30.dp), contentAlignment = Alignment.Center) {
+        if (active) Icon(painterResource(R.drawable.oh_audio_lines),
+            language[InterfaceLabel.NowPlaying], Modifier.size(18.dp), tint = lime)
+        else Text(number.toString(), color = muted, fontSize = 13.sp)
+    }
+}
+
+// The editor has no queue or network session. Keep the preview rows non-interactive.
+@Composable
+internal fun QueuePanelSample() {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val iconOnly = maxWidth < 120.dp
+        val showArt = maxWidth >= 220.dp
+        val showSongs = maxHeight >= 100.dp && !iconOnly
+        Column {
+            CompositionLocalProvider(LocalContentColor provides lime) {
+                Row(Modifier.fillMaxWidth().height(48.dp).background(panel, androidx.compose.foundation.shape.CircleShape)
+                    .padding(horizontal = 10.dp), horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically) {
+                    QueuePanelLabel(iconOnly, if (showArt) "1 / 12" else null)
+                }
+            }
+            if (showSongs) listOf("Midnight Lines", "Daylight", "After Hours").forEachIndexed { index, name ->
+                Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+                    QueuePanelPosition(index == 0, index + 1)
+                    if (showArt) SampleSunset(Modifier.padding(start = 6.dp).size(34.dp))
+                    Column(Modifier.padding(horizontal = 10.dp)) {
+                        Text(name, color = if (index == 0) lime else lettering, maxLines = 1,
+                            fontWeight = if (index == 0) FontWeight.Bold else FontWeight.Normal)
+                        Text("Mira", color = muted, fontSize = 14.sp, maxLines = 1)
+                    }
+                }
+                HorizontalDivider(color = muted.copy(alpha = .2f))
+            }
+        }
+    }
+}
+
 /** A scrollable layout tile. The separate Up next tile follows repeat and sleep rules. */
 @Composable
 internal fun EmbeddedQueue(library: LibraryPlayer, songs: List<Track>, current: Int, television: Boolean, open: () -> Unit) {
-    val language = LocalLanguage.current.active
     val order by library.upcoming.collectAsState()
     val start by library.windowStart.collectAsState()
     val count = library.queueCount(start, songs.size)
@@ -106,15 +158,7 @@ internal fun EmbeddedQueue(library: LibraryPlayer, songs: List<Track>, current: 
             Button(onClick = open, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).onFocusChanged { focused = it.isFocused },
                 colors = ButtonDefaults.buttonColors(if (focused) lime else panel, if (focused) ink else lime),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
-                Icon(painterResource(R.drawable.oh_list_music), if (iconOnly) language[InterfaceLabel.PlayQueue] else null,
-                    Modifier.size(20.dp))
-                if (!iconOnly) {
-                    Text(language[InterfaceLabel.PlayQueue], Modifier.weight(1f).padding(horizontal = 8.dp),
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (showCount) {
-                        Text("${start + current + 1} / ${count.label}", fontSize = 13.sp)
-                    }
-                }
+                QueuePanelLabel(iconOnly, if (showCount) "${start + current + 1} / ${count.label}" else null)
             }
             if (headerOnly || current !in songs.indices) return@Column
             // Anchor on open or replacement only. Advances shouldn't steal the remote's focus.
@@ -138,11 +182,7 @@ internal fun EmbeddedQueue(library: LibraryPlayer, songs: List<Track>, current: 
                         val destination = QueueHit(position, song.id, start)
                         QueueHeading(order.heading(position, current))
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.widthIn(min = 30.dp), contentAlignment = Alignment.Center) {
-                                if (active) Icon(painterResource(R.drawable.oh_audio_lines),
-                                    language[InterfaceLabel.NowPlaying], Modifier.size(18.dp), tint = lime)
-                                else Text((start + position + 1).toString(), color = muted, fontSize = 13.sp)
-                            }
+                            QueuePanelPosition(active, start + position + 1)
                             MusicRow(song.title, song.artist, active, compact = !television, queueRow = true,
                                 leading = if (showArt) ({ QueueCover(library, song, if (television) 48 else 34) }) else null) {
                                 if (generation == library.queueID && library.listeningAlong.value == null &&

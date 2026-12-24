@@ -94,10 +94,11 @@ private enum class EditorOrigin { Library, Add, Edit, Bar }
 
 @Composable
 internal fun GridEditor(prefs: PlaybackPreferences, initialProfile: LayoutTarget, television: Boolean,
-                        readEarlier: (suspend (LayoutTarget, Int) -> EarlierLayouts)? = null, close: () -> Unit) {
+                        readEarlier: (suspend (LayoutTarget, Int) -> EarlierLayouts)? = null,
+                        onFullPreview: (Boolean) -> Unit = {}, close: () -> Unit) {
     var profile by remember { mutableStateOf(initialProfile) }
     var destination by remember { mutableStateOf<LayoutTarget?>(null) }
-    val baseline = remember(profile) { profile.editorBase(prefs.grids.value, prefs.timeline.value) }
+    val baseline = remember(profile) { profile.playerGrid(prefs.grids.value, prefs.timeline.value) }
     val restored = remember(profile) { prefs.draft(profile) }
     var history by remember(profile) { mutableStateOf(GridHistory(restored ?: baseline)) }
     var selected by remember(profile) {
@@ -116,6 +117,7 @@ internal fun GridEditor(prefs: PlaybackPreferences, initialProfile: LayoutTarget
     var returning by remember(add) { mutableStateOf<PlayerField?>(null) }
     var origin by remember(profile) { mutableStateOf(EditorOrigin.Library) }
     val grid = history.grid
+    SideEffect { onFullPreview(!television && preview && grid.overlayHeader) }
     val current = grid.item(selected) ?: grid.tiles.first()
     val bar = current.takeIf { it.field.progress } ?: grid.tiles.firstOrNull { it.field.progress }
     val candidate = editing
@@ -204,7 +206,7 @@ internal fun GridEditor(prefs: PlaybackPreferences, initialProfile: LayoutTarget
         }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (preview) {
-            EditorBack("Back to editing", television, ::back)
+            if (television || grid.immersive) EditorBack("Back to editing", television, ::back)
         } else if (editing == null && !add) {
             val forced by prefs.layoutOverride.collectAsState()
             if (compactTools) PhoneEditorHeader(history, restored != null, ::replace) { preview = true }
@@ -286,7 +288,8 @@ internal fun GridEditor(prefs: PlaybackPreferences, initialProfile: LayoutTarget
                     val finish = display.firstOrNull { it.field == PlayerField.Artwork }?.playerFinish ?: PlayerFinish.Theme
                     val frosted = finish == PlayerFinish.Frosted
                     WithPalette(if (frosted) PlayerFinish.Graphite.palette else finish.palette) {
-                        Box(Modifier.size(width, height).border(1.dp, muted.copy(alpha = .65f)).background(ink).then(gesture)) {
+                        val outline = if (full && !television) Modifier else Modifier.border(1.dp, muted.copy(alpha = .65f))
+                        Box(Modifier.size(width, height).then(outline).background(ink).then(gesture)) {
                             if (frosted) {
                                 Box(Modifier.matchParentSize().background(Brush.linearGradient(listOf(
                                     Color(0xff393058), Color(0xff101527), Color(0xff204343)))))
@@ -379,7 +382,15 @@ internal fun GridEditor(prefs: PlaybackPreferences, initialProfile: LayoutTarget
                 }
             }
         }
-        if (preview) canvas(Modifier.fillMaxSize())
+        if (preview && !television && !grid.immersive) {
+            val icon = Modifier.size(48.dp).padding(13.dp)
+            PhoneGridFrame(grid, grid.overlayHeader, header = {
+                PhoneGridHeader(grid, back = { PlaybackIcon("Back to editing", R.drawable.oh_chevron_down, click = ::back) },
+                    output = { TransportGlyph(Transport.Cast, lettering, icon, false) },
+                    queue = { Icon(androidx.compose.ui.res.painterResource(R.drawable.oh_list_music), null, icon, lettering) },
+                    timer = { Icon(androidx.compose.ui.res.painterResource(R.drawable.oh_timer), null, icon, lettering) })
+            }) { canvas(Modifier.fillMaxSize()) }
+        } else if (preview) canvas(Modifier.fillMaxSize())
         else if (compactTools) {
             key(profile) { canvas(Modifier.weight(1f).fillMaxWidth()) }
             PhoneEditorFooter({ add = true }, { editing = current },
@@ -698,7 +709,8 @@ internal fun SampleTile(tile: PlayerTile, deckKey: DeckKey?, preview: Boolean, s
             val mode = tile.artwork.mode(tile.playerFinish)
             if (mode.turntable) DeckPlacement { SampleTurntable(mode, tile.artwork) }
             else if (mode.disc || mode.cassette) DeckPlacement { SampleDeck(mode, tile.artwork, Modifier.aspectRatio(1f)) }
-            else if (phone) SampleSunset()
+            else if (phone) SampleSunset(if (tile.fadedCover) Modifier.fillMaxSize().phoneCoverFade()
+                else Modifier.aspectRatio(1f))
             else Box(Modifier.aspectRatio(1f).background(Brush.linearGradient(listOf(Color(0xff6154ab),
                 Color(0xff152745), Color(0xff499db6))), shape), contentAlignment = Alignment.Center) {
                 Text("♫", fontSize = if (preview) 68.sp else 30.sp, color = Color.White)

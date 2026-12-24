@@ -120,11 +120,11 @@ class PlayerGridTest {
     @Test fun editorStartsWithThePlayingBarUnlessTheLayoutOwnsIt() {
         val bar = TimelineOptions(SeekStyle.Animated, false, true, true)
         for (target in LayoutTarget.entries) {
-            val grid = target.editorBase(emptyMap(), bar)
+            val grid = target.playerGrid(emptyMap(), bar)
             assertEquals(bar, grid.item(PlayerField.Timeline)?.timeline)
             val saved = PlayerGrid.starter(target.wide)
-            assertSame(saved, target.editorBase(mapOf(target to saved), bar))
-            target.fallback?.let { assertSame(saved, target.editorBase(mapOf(it to saved), bar)) }
+            assertSame(saved, target.playerGrid(mapOf(target to saved), bar))
+            target.fallback?.let { assertSame(saved, target.playerGrid(mapOf(it to saved), bar)) }
         }
     }
 
@@ -522,8 +522,8 @@ class PlayerGridTest {
         assertNull(grid.putting(title.dragged(0, -5, false)))
         assertNull(grid.putting(title.dragged(0, 1, true)))
         assertEquals(1, title.dragged(Int.MIN_VALUE, 0, true).w)
-        assertEquals(8, title.dragged(Int.MAX_VALUE, 0, false).x)
-        assertEquals(title.copy(w = 17), title.dragged(-5, 0, true))
+        assertEquals(30 - title.w, title.dragged(Int.MAX_VALUE, 0, false).x)
+        assertEquals(title.copy(w = title.w - 5), title.dragged(-5, 0, true))
     }
 
     @Test fun olderCoordinatesDoubleAndUnknownOrBrokenLayoutsFailClosed() {

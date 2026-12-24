@@ -27,7 +27,7 @@ enum class LayoutTarget(val id: String, val title: String, val wide: Boolean, va
 
     // An untouched player reads the listener's original bar settings.
     // A custom or inherited grid owns all its appearance settings.
-    fun editorBase(grids: Map<LayoutTarget, PlayerGrid>, bar: TimelineOptions): PlayerGrid {
+    fun playerGrid(grids: Map<LayoutTarget, PlayerGrid>, bar: TimelineOptions): PlayerGrid {
         resolve(grids)?.let { return it }
         val grid = PlayerGrid.starter(wide)
         val tile = grid.item(PlayerField.Timeline) ?: return grid

@@ -1,6 +1,8 @@
 package app.otohari.listening
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.ui.Alignment
@@ -81,8 +83,13 @@ internal fun PhoneGridControl(tile: PlayerTile, label: String, modifier: Modifie
 internal fun PhoneGridFace(tile: PlayerTile, transport: Transport? = null, tint: Color = lettering,
                            active: Boolean = false) {
     val large = tile.field == PlayerField.Toggle || tile.field == PlayerField.Play || tile.field == PlayerField.Pause
+    val standardSize = when {
+        large -> 32
+        tile.field == PlayerField.Previous || tile.field == PlayerField.Next -> 28
+        else -> 20
+    }
     val icon = if (tile.appearance.iconMode == "fill") Modifier.fillMaxSize(.58f)
-        else Modifier.size((tile.iconSize ?: if (large) 32 else 20).dp)
+        else Modifier.size((tile.iconSize ?: standardSize).dp)
     val glyph = when (transport) {
         Transport.RepeatOne -> R.drawable.oh_repeat_1
         Transport.Retry -> R.drawable.oh_refresh_cw
@@ -90,7 +97,12 @@ internal fun PhoneGridFace(tile: PlayerTile, transport: Transport? = null, tint:
         Transport.Stop, Transport.Downloaded -> null
         else -> if (tile.field == PlayerField.Favorite && active) R.drawable.oh_heart_filled else tile.phoneGlyph()
     }
-    if (glyph != null) Icon(painterResource(glyph), null, icon, tint)
+    if (glyph != null && tile.field == PlayerField.Toggle && tile.iconSize == null &&
+        tile.appearance.iconMode != "fill" && !tile.playIcon) {
+        Box(Modifier.sizeIn(maxWidth = 56.dp, maxHeight = 56.dp).aspectRatio(1f).background(actionFill, CircleShape), contentAlignment = Alignment.Center) {
+            Icon(painterResource(glyph), null, icon, actionInk)
+        }
+    } else if (glyph != null) Icon(painterResource(glyph), null, icon, tint)
     else TransportGlyph(transport ?: Transport.Cast, tint, icon.aspectRatio(1f), false)
 }
 

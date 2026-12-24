@@ -198,7 +198,7 @@ class LayoutRemoteTest {
         player.connectQueue(owner)
         val prefs = player.preferences
         val profile = LayoutTarget.PhonePortrait
-        val initial = profile.editorBase(prefs.grids.value, prefs.timeline.value)
+        val initial = profile.playerGrid(prefs.grids.value, prefs.timeline.value)
         var closed = false
         ui.setContent {
             androidx.compose.runtime.DisposableEffect(player) { onDispose { player.release() } }
@@ -221,7 +221,7 @@ class LayoutRemoteTest {
                 val saved = requireNotNull(profile.resolve(reopened.preferences.grids.value))
                 assertTrue(saved.usesWaveform)
                 assertTrue(saved.tiles.filterNot { it.field.progress } == initial.tiles.filterNot { it.field.progress })
-                assertTrue(saved.tiles == profile.editorBase(reopened.preferences.grids.value, TimelineOptions()).tiles)
+                assertTrue(saved.tiles == profile.playerGrid(reopened.preferences.grids.value, TimelineOptions()).tiles)
             } finally { reopened.release() }
         }
     }

@@ -797,8 +797,8 @@ class PlayerGrid private constructor(val tiles: List<PlayerTile>) {
             } else {
                 put(PlayerField.Artwork, 0, 0, 30, if (focus) 24 else 20)
                 val y = if (focus) 24 else 20
-                put(PlayerField.Title, 1, y, 22, 2)
-                put(PlayerField.Artist, 1, y + 2, 22, 2)
+                put(PlayerField.Title, 1, y, if (focus) 22 else 21, 2)
+                put(PlayerField.Artist, 1, y + 2, if (focus) 22 else 21, 2)
                 put(PlayerField.Timeline, 1, y + 4, 28, 3)
                 if (focus) {
                     put(PlayerField.More, 23, y, 6, 4)
@@ -808,9 +808,9 @@ class PlayerGrid private constructor(val tiles: List<PlayerTile>) {
                     put(PlayerField.Lyrics, 0, 36, 15, 4)
                     put(PlayerField.Queue, 15, 36, 15, 4)
                 } else {
-                    put(PlayerField.Favorite, 23, y, 4, 4)
-                    put(PlayerField.More, 27, y, 3, 4)
-                    put(PlayerField.Rating, 6, 27, 18, 4)
+                    put(PlayerField.Favorite, 22, y, 4, 4)
+                    put(PlayerField.More, 26, y, 4, 4)
+                    put(PlayerField.Rating, 4, 27, 22, 4)
                     put(PlayerField.Repeat, 0, 31, 6, 5)
                     put(PlayerField.Previous, 6, 31, 6, 5)
                     put(PlayerField.Toggle, 12, 31, 6, 5)
