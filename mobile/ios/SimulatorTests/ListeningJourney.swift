@@ -843,7 +843,7 @@ final class ListeningJourney: XCTestCase {
         try requireVisible(app.textFields.firstMatch, "server address")
         XCTAssertEqual(app.textFields.firstMatch.value as? String, "https://127.0.0.1:37230/dn")
         func capture(_ name: String) {
-            Thread.sleep(forTimeInterval: 1.2)
+            Thread.sleep(forTimeInterval: 2.5)
             let shot = XCTAttachment(data: XCUIScreen.main.screenshot().pngRepresentation, uniformTypeIdentifier: "public.png")
             shot.name = "Store-" + name
             shot.lifetime = .keepAlways
@@ -881,6 +881,11 @@ final class ListeningJourney: XCTestCase {
         capture("Discover")
         try tap("Settings")
         capture("Settings")
+        try tap("Back")
+        try tap("Library")
+        try tap("Albums")
+        try requireVisible(button("First Light"), "album grid")
+        capture("Albums")
         #endif
         #endif
     }

@@ -18,7 +18,7 @@ for target in tvOS iPhone iPad; do
       -destination "platform=$platform Simulator,id=FIXTURE_UDID,arch=$(uname -m)" \
       -derivedDataPath "$TMPDIR/oh-sim-$platform" -resultBundlePath "$results" \
       'OTHER_SWIFT_FLAGS=$(inherited) -DOTOHARI_LOOPBACK_TEST' \
-      -parallel-testing-enabled NO ONLY_ACTIVE_ARCH=YES ARCHS="$(uname -m)" \
+      -parallel-testing-enabled NO OH_HOST_NAME=OtoHari ONLY_ACTIVE_ARCH=YES ARCHS="$(uname -m)" \
       COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY="-" \
       -only-testing:ListeningJourneys/ListeningJourney/testStoreScreens -quiet test;then
       echo "Simulator journey passed for $target"

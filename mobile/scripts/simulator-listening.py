@@ -1,5 +1,7 @@
 """Run the native Apple listening journey using only a disposable simulator and local audio."""
 import argparse
+import colorsys
+from functools import lru_cache
 import io
 import json
 import math
@@ -27,14 +29,66 @@ ALBUMS = {"record01": ("First Light", "Northbound"), "record02": ("Return Trip",
 ALBUMS.update({f"record{i:02}": (f"Studio take {i:02}", f"Signal {i:02}") for i in range(4, 41)})
 
 
+# Sample data for the store screenshot journey only. The standard UI tests
+# depend on the three solid-color covers for swipe assertions.
+STORE = os.environ.get("OH_SCREEN_TARGET") in ("iPad", "iPhone", "tvOS")
+if STORE:
+    titles = ["First Light", "Return Trip", "Starboard", "Last Train", "Copper Sky",
+              "Open Water", "Lanterns", "Daybreak", "Signals", "High Tide", "Afterglow", "Sunset"]
+    ALBUMS = {f"record{i:02}": (title, title) for i, title in enumerate(titles, 1)}
+
+
+def sample_artist(i):
+    return ("The Slow Hours", "Night Train", "Sea Glass", "Northbound")[i % 4]
+
+
+def sample_home():
+    def section(key, kind, items):
+        shelf = dict(type=kind, source="local", items=items)
+        return dict(key=key, content=dict(shape="shelf", shelf=shelf))
+    albums = [dict(kind="album", local_id=key, in_library=True, title=title, artist_name=sample_artist(i))
+              for i, (key, (title, _)) in enumerate(ALBUMS.items())]
+    tracks = [dict(kind="track", title=name, artist_name=album["artist_name"], album_name=album["title"],
+                   local_album_id=album["local_id"]) for name, album in zip(
+                       ("Northbound", "Dawn", "Above the Clouds", "Harbour Lights"), albums[2:])]
+    return dict(sections=[section("recently_added", "albums", albums),
+                          section("recently_played", "tracks", tracks)])
+
+
+@lru_cache(maxsize=4)
+def landscape(channel):
+    # Same synthetic sunset covers as Android RemoteJourneyTest.sampleCover.
+    hue = (225, 336, 34, 163)[channel] / 360
+    def tone(value):
+        return bytes(round(c * 255) for c in colorsys.hsv_to_rgb(hue, .55, value))
+    rows = []
+    hills = [tone(.62 - .12 * band) for band in range(5)]
+    edges = [[78 + 15 * band + 12 * math.cos(x / 2 * .044 + band * .6)
+              for x in range(320)] for band in range(5)]
+    for y in range(320):
+        sky = tone(.45 + .48 * min(1, y / 200))
+        line = bytearray([0])
+        for x in range(320):
+            color = b"\xff\xdf\xac" if (x - 98)**2 + (y - 122)**2 <= 52**2 else sky
+            for band, edge in enumerate(edges):
+                if y / 2 >= edge[x]:
+                    color = hills[band]
+            line.extend(color)
+        rows.append(bytes(line))
+    return 320, b"".join(rows)
+
+
 def album_cover(channel):
     """A distinct solid RGB channel per album for the swipe screenshot check."""
     def chunk(kind, data):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
     pixel = bytes(224 if i == channel else 36 for i in range(3))
-    header = struct.pack(">IIBBBBB", 64, 64, 8, 2, 0, 0, 0)
     rows = (b"\0" + pixel * 64) * 64
+    size = 64
+    if STORE:
+        size, rows = landscape(channel)
+    header = struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0)
     return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) +
             chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
@@ -304,7 +358,7 @@ class Handler(BaseHTTPRequestHandler):
             album = url.path.removeprefix(PREFIX + "covers/album/")
             if album not in ALBUMS:
                 return self.reply({}, 404)
-            body = album_cover(list(ALBUMS).index(album) % 3)
+            body = album_cover(list(ALBUMS).index(album) % (4 if STORE else 3))
             self.send_response(200)
             self.send_header("Content-Type", "image/png")
             self.send_header("Content-Length", str(len(body)))
@@ -329,8 +383,8 @@ class Handler(BaseHTTPRequestHandler):
                     dict(id=key, kind="album", title=title, artist="Band", in_library=True)
                     for key, title in albums
                 ]))
-            return self.reply(dict(items=[dict(id=key, title=title, artist_name="Band", track_count=1)
-                                          for key, title in albums]))
+            return self.reply(dict(items=[dict(id=key, title=title, artist_name=sample_artist(i) if STORE else "Band",
+                                               track_count=1) for i, (key, title) in enumerate(albums)]))
         if url.path == PREFIX + "library/tracks/2/similar":
             if parse_qs(url.query) != {"limit": ["50"]}:
                 return self.reply({}, 400)
@@ -375,7 +429,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(dict(items=[dict(song, id="3", album_title="Other edition"), song]))
             return self.reply(dict(items=[]))
         if url.path == PREFIX + "home":
-            return self.reply(dict(sections=[]))
+            return self.reply(sample_home() if STORE else dict(sections=[]))
         if url.path == PREFIX + "download/access":
             return self.reply(dict(allowed=False))
         if url.path == PREFIX + "home/genre/Jazz":
@@ -412,6 +466,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(dict(items=[dict(week_start_at=1700000000000, picks=picks)],
                                    record=dict(picked=2, sampled=1, answers=dict(kept=1))))
         if url.path == PREFIX + "discover/week":
+            if STORE:
+                picks = [dict(album=dict(title=title, artist_name=sample_artist(i), local_id=key, in_library=True),
+                              state="arrived", reason=dict(line="From your library"))
+                         for i, (key, (title, _)) in enumerate(ALBUMS.items()) if 5 <= i <= 8]
+                return self.reply(dict(status="ready", set=dict(short_line="From your library", picks=picks)))
             if self.server.prepare_week:
                 self.server.prepare_week = False
                 previous = dict(title="Previous choice", artist_name="Band", in_library=False,
