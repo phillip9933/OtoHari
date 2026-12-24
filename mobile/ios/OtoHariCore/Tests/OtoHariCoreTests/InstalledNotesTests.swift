@@ -3,6 +3,10 @@ import XCTest
 @testable import OtoHariCore
 
 final class InstalledNotesTests: XCTestCase {
+    func testReleaseNotesFollowTheStableAppVersion() {
+        XCTAssertEqual(InstalledNotes.tag, "ios-v2.0.0")
+    }
+
     func testVersionScopedCacheWorksOfflineAndDistinguishesWithdrawalFromOutage() async throws {
         let suite = "notes-tests-" + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
