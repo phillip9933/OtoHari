@@ -4,7 +4,7 @@
 set -eu
 [[ "${CI_BRANCH:-}" = build/otohari-2.0.0-rc && "${CI_XCODEBUILD_ACTION:-}" = archive && "${CI_XCODE_SCHEME:-}" = OtoHariTV ]] || exit 0
 cd "$CI_PRIMARY_REPOSITORY_PATH/mobile/ios"
-dest="${CI_ARCHIVE_PATH:?}/StoreReview"
+dest="$TMPDIR/StoreReview"
 mkdir -p "$dest"
 for target in tvOS iPhone iPad; do
     platform=iOS
