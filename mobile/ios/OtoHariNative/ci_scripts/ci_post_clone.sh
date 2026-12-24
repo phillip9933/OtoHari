@@ -22,3 +22,6 @@ OH_HOST_NAME[config=Release] = OtoHari
 DEVELOPMENT_TEAM[config=Release] = YKL5J8V34X
 CODE_SIGN_STYLE[config=Release] = Automatic
 SETTINGS
+
+# Test the package from this checkout before archiving the release candidate.
+swift test --package-path ../OtoHariCore --scratch-path "${TMPDIR:-/tmp}/oh-core-tests" --jobs 4
