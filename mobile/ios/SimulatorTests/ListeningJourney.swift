@@ -824,6 +824,67 @@ final class ListeningJourney: XCTestCase {
     }
     #endif
 
+    @MainActor func testStoreScreens() throws {
+        #if OTOHARI_LOOPBACK_TEST && targetEnvironment(simulator)
+        continueAfterFailure = false
+        // Give a cold simulator time to initialize trust services. A timeout
+        // here occurs before OtoHari has even launched.
+        let probe = expectation(description: "Reach the isolated HTTPS fixture")
+        let endpoint = try XCTUnwrap(URL(string: "https://127.0.0.1:37230/dn/fixture/evidence"))
+        URLSession.shared.dataTask(with: URLRequest(url: endpoint, timeoutInterval: 45)) { _, response, error in
+            XCTAssertNil(error)
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+            probe.fulfill()
+        }.resume()
+        wait(for: [probe], timeout: 50)
+        // The journey locates controls by their English accessibility labels.
+        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        try requireVisible(app.textFields.firstMatch, "server address")
+        XCTAssertEqual(app.textFields.firstMatch.value as? String, "https://127.0.0.1:37230/dn")
+        func capture(_ name: String) {
+            Thread.sleep(forTimeInterval: 1.2)
+            let shot = XCTAttachment(data: XCUIScreen.main.screenshot().pngRepresentation, uniformTypeIdentifier: "public.png")
+            shot.name = "Store-" + name
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        #if os(tvOS)
+        try select("Continue", toward: [.down])
+        try requireVisible(button("Discover"), "TV Home")
+        capture("Home")
+        try select("Discover", toward: [.right, .left, .left, .left, .left, .right])
+        capture("Discover")
+        try select("Library", toward: [.left, .right])
+        capture("Library")
+        #else
+        try tap("Continue")
+        XCTAssertFalse(app.switches.matching(NSPredicate(format: "label BEGINSWITH %@", "Stay signed in")).firstMatch.exists)
+        if button("Use a password").waitForExistence(timeout: 3) {
+            try tap("Use a password")
+            let username = app.textFields["Username"]
+            let password = app.secureTextFields["Password"]
+            try requireVisible(username, "password sign-in")
+            username.tap()
+            username.typeText("listener")
+            password.tap()
+            password.typeText("fixture")
+            try tap("Sign in")
+        } else {
+            try tap("Sign in with a code")
+        }
+        try requireVisible(button("Library"), "Home")
+        capture("Home")
+        try tap("Library")
+        capture("Library")
+        try tap("Discover")
+        capture("Discover")
+        try tap("Settings")
+        capture("Settings")
+        #endif
+        #endif
+    }
+
     @MainActor func testDiscoverPinRelaunchAndPlay() throws {
         #if OTOHARI_LOOPBACK_TEST && targetEnvironment(simulator)
         continueAfterFailure = false

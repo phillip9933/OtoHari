@@ -3,6 +3,7 @@ import argparse
 import io
 import json
 import math
+import os
 import re
 import secrets
 import ssl
@@ -740,7 +741,19 @@ def main():
     options = [(runtime, d["deviceTypeIdentifier"]) for runtime, rows in devices.items()
                if runtime.startswith("com.apple.CoreSimulator.SimRuntime." + args.platform + "-")
                for d in rows if d["name"].startswith(label)]
+    target = os.environ.get("OH_SCREEN_TARGET")
+    if target:
+        label = "Apple TV" if target == "tvOS" else target
+        candidates = [(r, d["deviceTypeIdentifier"]) for r, rows in devices.items()
+                      if r.startswith("com.apple.CoreSimulator.SimRuntime." + args.platform + "-")
+                      for d in rows if d["name"].startswith(label)]
+        def score(pair):
+            runtime, ident = pair
+            return ("Pro-Max" in ident or "Pro-13" in ident or "12-9" in ident or "Apple-TV-4K" in ident,
+                    [int(n) for n in re.findall(r"[0-9]+", runtime)], ident)
+        options = sorted(candidates, key=score)
     runtime, model = options[-1]
+    print("Selected simulator", runtime, model, flush=True)
     command = args.command
     if not command or not any("FIXTURE_UDID" in word for word in command):
         parser.error("Supply a simulator command containing FIXTURE_UDID")
