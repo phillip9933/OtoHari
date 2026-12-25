@@ -4966,18 +4966,36 @@ class RemoteJourneyTest {
         }
         ui.mainClock.advanceTimeBy(400)
         expandPlayer(if (japanese) "プレーヤーを拡大" else "Expand player")
-        ui.onNodeWithText(song.title).performTouchInput { click() }
-        ui.onNodeWithText(if (japanese) "曲の詳細" else "Track details").assertIsDisplayed()
+        ui.onNodeWithContentDescription(if (japanese) "その他の操作" else "More actions").performTouchInput { click() }
+        ui.onNodeWithText(if (japanese) "曲の詳細" else "Track details").performScrollTo().performTouchInput { click() }
+        ui.onAllNodesWithText(if (japanese) "曲の詳細" else "Track details").onLast().assertIsDisplayed()
         ui.onNodeWithText(if (japanese) "オフライン · 端末上の情報を表示中" else "Offline · Showing details on this device").assertIsDisplayed()
         ui.onNodeWithText(if (japanese) "端末上のサイズ" else "Size on device").performScrollTo().assertIsDisplayed()
         ui.onNodeWithText(if (japanese) "手動ダウンロード" else "Manual download").assertIsDisplayed()
         capture(if (japanese) "phone-track-facts-ja" else "phone-track-facts")
         ui.onNodeWithText(if (japanese) "楽曲情報" else "Music metadata").performScrollTo().assertIsDisplayed()
-        ui.onNodeWithText(if (japanese) "閉じる" else "Close").performTouchInput { click() }
-        ui.onNodeWithText(if (japanese) "曲の詳細" else "Track details").assertDoesNotExist()
+        ui.onAllNodesWithText(if (japanese) "閉じる" else "Close").onLast().performTouchInput { click() }
+        ui.onNodeWithText(if (japanese) "楽曲情報" else "Music metadata").assertDoesNotExist()
         assertFalse(library.player.playWhenReady)
         assertEquals(2400L, library.player.currentPosition)
         assertTrue(server.events.isEmpty())
+    }
+
+    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
+    fun nowPlayingTitleOpensAlbumAndArtistOpensArtist() {
+        val song = app.otohari.core.Track("1", "Northbound", "The Slow Hours", "Signals", "record01", 180.0, artistId = "artist01")
+        lateinit var library: LibraryPlayer
+        launchLibrary(false, rememberQueue = true) {
+            library = it
+            it.load(app.otohari.core.QueueName(java.util.UUID.randomUUID(), "Now", 1),
+                app.otohari.core.QueueSnapshot(listOf(song), 0, 0, 0, null))
+        }
+        expandPlayer("Expand player")
+        ui.onNodeWithText("Northbound").performTouchInput { click() }
+        ui.waitUntilExactlyOneExists(hasText("Signals"), 5_000)
+        expandPlayer("Expand player")
+        ui.onNodeWithText("The Slow Hours").performTouchInput { click() }
+        ui.waitUntilExactlyOneExists(hasText("In your library"), 5_000)
     }
 
     @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")

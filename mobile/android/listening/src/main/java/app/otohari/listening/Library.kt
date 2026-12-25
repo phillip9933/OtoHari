@@ -1708,7 +1708,11 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
     fun follow(song: Track, link: TrackLink) {
         actions = null
         val target = link.target(song)
-        if (target != null) go(tab, target) else pendingLink = song to link
+        if (target != null) {
+            expanded = false
+            playerQueue = false
+            go(tab, target)
+        } else pendingLink = song to link
     }
     pendingLink?.let { request ->
         val (song, link) = request

@@ -155,7 +155,7 @@ internal fun Modifier.trackLabel(field: PlayerField, song: Track, details: () ->
     val link = when (field) {
         PlayerField.Artist -> TrackLink.Artist
         PlayerField.Album -> TrackLink.Album
-        PlayerField.Title -> null
+        PlayerField.Title -> if (TrackLink.Album.target(song) != null || song.album.isNotBlank()) TrackLink.Album else null
         else -> return this
     }
     var focused by remember { mutableStateOf(false) }
