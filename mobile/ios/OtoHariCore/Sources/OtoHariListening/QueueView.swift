@@ -465,7 +465,6 @@ struct QueueView: View {
         .sheet(isPresented: $showingJam) {
             JamPanel(session: session, player: player, expired: expired, song: nil, library: jamLibrary)
         }
-        .playerSwipe(.queue, enabled: fromPlayer && player.current != nil && !queueSelection.isSelecting) { _ in back?() }
         .onChange(of: canEdit) { canEdit in
             if !canEdit { editingRows = false }
         }
@@ -699,7 +698,7 @@ struct QueueView: View {
                     #if os(tvOS)
                     .modifier(QueueEditMenu(player: player, editing: $editing, more: more) { jumpTo($0, proxy) })
                     #endif
-                    .fullScreenCover(isPresented: $finding, onDismiss: {
+                    .adaptiveSheet(isPresented: $finding, onDismiss: {
                         defer { destination = nil }
                         if let destination, destination.matches(player.queue, windowStart: player.windowStart) { jumpTo(destination.position, proxy) }
                     }) {
@@ -921,7 +920,7 @@ struct QueueEditMenu: ViewModifier {
             .onChange(of: player.upcomingOrder) { _ in editing = nil; reposition = nil }
             .onChange(of: player.windowStart) { _ in editing = nil; reposition = nil }
             .onChange(of: player.queueRevision) { _ in editing = nil; reposition = nil }
-            .fullScreenCover(isPresented: Binding(
+            .adaptiveSheet(isPresented: Binding(
                 get: { reposition != nil }, set: { if !$0 { reposition = nil } }
             )) {
                 if let edit = reposition {

@@ -27,7 +27,7 @@ struct PlaylistCoverButton: View {
                     .accessibilityLabel("Edit playlist artwork")
             } else { Label("Artwork", systemImage: "photo") }
         }
-            .fullScreenCover(isPresented: $open) {
+            .adaptiveSheet(isPresented: $open) {
                 PlaylistCoverEditor(session: session, pin: pin, tracks: tracks, saved: saved,
                                     expired: expired, changed: changed) { open = false }
                     .id(pin.id)
@@ -121,6 +121,7 @@ private struct PlaylistCoverEditor: View {
         .onExitCommand(perform: back)
         #else
         .background(colors.canvas.ignoresSafeArea())
+        .interactiveDismissDisabled(saving)
         #endif
     }
 

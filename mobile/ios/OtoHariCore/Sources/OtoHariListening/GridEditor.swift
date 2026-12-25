@@ -341,7 +341,7 @@ struct GridEditor: View {
         .onChange(of: add) { active in
             if !active { category = nil; returning = nil }
         }
-        .fullScreenCover(isPresented: $library, onDismiss: {
+        .adaptiveSheet(isPresented: $library, onDismiss: {
             if openTransfer { openTransfer = false; transfer = true }
         }) {
             LayoutBrowser(prefs: prefs, profile: profile, current: grid,
@@ -352,7 +352,7 @@ struct GridEditor: View {
                 library = false
             }
         }
-        .fullScreenCover(isPresented: $transfer) {
+        .adaptiveSheet(isPresented: $transfer) {
             LayoutTransfer(grid: grid) { value in
                 edit(value)
                 selected = value.tiles[0].id

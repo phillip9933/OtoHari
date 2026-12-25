@@ -38,6 +38,28 @@ struct CatalogSearch: View {
 
     var body: some View {
         PreviewHost(player: player, expired: expired, back: back) {
+            #if os(iOS)
+            if let artist = initial {
+                ArtistCatalog(session: session, player: player, artist: artist, showLibrary: false,
+                              expired: expired, open: open, play: play, close: back)
+            } else {
+                search
+                    .navigationDestination(isPresented: Binding(
+                        get: { selected != nil },
+                        set: { if !$0 { selected = nil } }
+                    )) {
+                        if let artist = selected {
+                            ArtistCatalog(session: session, player: player, artist: artist, showLibrary: true,
+                                          expired: expired, open: open, play: play, close: back)
+                                .padding(14)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                                .background(uiColors.canvas.ignoresSafeArea())
+                                .toolbar(.hidden, for: .navigationBar)
+                                .interactivePop(enabled: enabled && !choosing && confirm == nil)
+                        }
+                    }
+            }
+            #else
             ZStack {
                 if initial == nil {
                     search.opacity(selected == nil ? 1 : 0).disabled(selected != nil).accessibilityHidden(selected != nil)
@@ -47,10 +69,9 @@ struct CatalogSearch: View {
                                   expired: expired, open: open, play: play, close: back)
                 }
             }
+            #endif
         }
-        #if os(iOS)
-        .edgeBackSwipe(action: enabled && !choosing && confirm == nil ? back : nil)
-        #else
+        #if !os(iOS)
         .onChange(of: enabled && selected == nil) { visible in
             if visible, let target = returnFocus {
                 resultFocus = target

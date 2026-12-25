@@ -79,7 +79,7 @@ struct ArtistHeader: View {
             } catch DNError.signedOut { if !Task.isCancelled { expired() } }
             catch { /* Library tracks and albums remain independent. */ }
         }
-        .fullScreenCover(isPresented: $reading) {
+        .adaptiveSheet(isPresented: $reading) {
             VStack(alignment: .leading, spacing: 20) {
                 HStack {
                     Text(artist.title).font(.title2.bold()).foregroundStyle(.tint)
@@ -97,6 +97,9 @@ struct ArtistHeader: View {
                     #endif
                 }
             }.padding(television ? 64 : 24)
+            #if os(iOS)
+            .listeningSheetSurface()
+            #endif
             #if os(tvOS)
             .onExitCommand { reading = false }
             #endif

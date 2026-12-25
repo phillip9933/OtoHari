@@ -119,6 +119,12 @@ struct PhoneSettingsDirectory: View {
     let downloadOptions: (() -> Void)?
     let signOut: () -> Void
     let open: (SettingsTopic) -> Void
+    var fixedCategory: SettingsCategory? = nil
+    var onOpenCategory: ((SettingsCategory) -> Void)? = nil
+
+    private var activeCategory: SettingsCategory? { fixedCategory ?? category }
+    var fixedCategory: SettingsCategory? = nil
+    var onOpenCategory: ((SettingsCategory) -> Void)? = nil
     @State private var localTab: SettingsTab = .audio
     @State private var localCategory: SettingsCategory?
 
@@ -138,7 +144,9 @@ struct PhoneSettingsDirectory: View {
             layoutEditor: layoutEditor,
             downloadOptions: downloadOptions,
             signOut: signOut,
-            open: open
+            open: open,
+            fixedCategory: fixedCategory,
+            onOpenCategory: onOpenCategory
         )
     }
 }
@@ -176,6 +184,10 @@ private struct PhoneSettingsDirectoryBody: View {
     let downloadOptions: (() -> Void)?
     let signOut: () -> Void
     let open: (SettingsTopic) -> Void
+    var fixedCategory: SettingsCategory? = nil
+    var onOpenCategory: ((SettingsCategory) -> Void)? = nil
+
+    private var activeCategory: SettingsCategory? { fixedCategory ?? category }
 
     private struct AvatarCheck: Equatable {
         let server: String
@@ -417,11 +429,19 @@ private struct PhoneSettingsDirectoryBody: View {
     }
 
     private func openCategory(_ next: SettingsCategory) {
+        if let onOpenCategory {
+            onOpenCategory(next)
+            return
+        }
         category = next
         tab = next == .storage ? .storage : .audio
     }
 
     private func closeCategory() {
+        if fixedCategory != nil {
+            back()
+            return
+        }
         category = nil
         tab = .audio
     }
@@ -606,7 +626,7 @@ private struct PhoneSettingsDirectoryBody: View {
 
     private var statusBadge: some View {
         Button {
-            if player.downloads != nil { openCategory(.storage) }
+            if player.downloads != nil && fixedCategory != .storage { openCategory(.storage) }
         } label: {
             HStack(spacing: 6) {
                 Circle().fill(offline ? colors.muted : colors.accent).frame(width: 7, height: 7)
@@ -653,7 +673,7 @@ private struct PhoneSettingsDirectoryBody: View {
                                 count: dynamicTypeSize.isAccessibilitySize ? 1 : 2)
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                if let current = category, !isSearching {
+                if let current = activeCategory, !(fixedCategory == nil && isSearching) {
                     DirectorySettingsHeader(title: language[.settings], back: closeCategory) { profileAvatar }
                     HStack(alignment: .center) {
                         Text(categoryTitle(current, labels: labels))
@@ -734,7 +754,7 @@ private struct PhoneSettingsDirectoryBody: View {
             }.padding(.bottom, 24)
         }.foregroundStyle(colors.text).buttonStyle(.plain).scrollDismissesKeyboard(.interactively)
         .onAppear {
-            if tab == .storage && category == nil {
+            if fixedCategory == nil && onOpenCategory == nil && tab == .storage && category == nil {
                 category = .storage
             }
             session.updateRouteNetwork(ServerRouteNetwork(connection: prefs.currentConnection))
@@ -812,10 +832,10 @@ private struct PhoneSettingsDirectoryBody: View {
                 .listeningSheetSurface()
             }
         }
-        .fullScreenCover(isPresented: $showServerConnection, onDismiss: { routeState = session.routeState }) {
+        .adaptiveSheet(isPresented: $showServerConnection, onDismiss: { routeState = session.routeState }) {
             ServerConnectionSettings(session: session, prefs: prefs, offline: offline)
         }
-        .fullScreenCover(isPresented: $showAudioDsp) {
+        .adaptiveSheet(isPresented: $showAudioDsp) {
             AudioDspSettingsScreen(player: player, prefs: prefs)
         }
     }

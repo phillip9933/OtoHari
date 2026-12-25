@@ -55,22 +55,40 @@ struct ByEar<Dock: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: television ? 24 : 12) {
-            #if os(iOS)
-            HStack(spacing: 8) {
-                PhoneAlbumButton(label: language[.back], icon: "arrow_left", raised: false, action: back)
-                Text(language[.discoverByEar]).font(.title3.bold()).foregroundStyle(colors.text)
-                    .lineLimit(2).accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 0)
-                if !search {
-                    if textSize >= .xxLarge {
-                        PhoneAlbumButton(label: language[.earChange], icon: "search", action: chooseSong)
-                    } else {
-                        Button(language[.earChange], action: chooseSong).listeningSecondary()
+        #if os(iOS)
+        Group {
+            if let seed {
+                VStack(alignment: .leading, spacing: 12) {
+                    byEarHeader(allowChange: true)
+                    results(seed)
+                        .modifier(PhoneDock(controls: dock, inset: inset))
+                }
+                .navigationDestination(isPresented: $choosing) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        byEarHeader(allowChange: false)
+                        seedPickerContent
                     }
+                    .padding(inset)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .background(colors.canvas.ignoresSafeArea())
+                    .toolbar(.hidden, for: .navigationBar)
+                    .interactivePop(enabled: interactive)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 12) {
+                    byEarHeader(allowChange: false)
+                    seedPickerContent
                 }
             }
-            #else
+        }
+        .font(.body)
+        .task(id: attempt) { await load() }
+        .task(id: starting?.play) { await prepareRadio() }
+        .onChange(of: interactive) { visible in
+            if !visible { starting = nil; stationNotice = "" }
+        }
+        #else
+        VStack(alignment: .leading, spacing: television ? 24 : 12) {
             HStack {
                 Button(language[.back], action: back)
                 Text(language[.discoverByEar]).font(.headline).foregroundStyle(.tint)
@@ -83,36 +101,46 @@ struct ByEar<Dock: View>: View {
                     }
                 }
             }
-            #endif
             if search {
-                SoundSeedPicker(session: session, expired: expired) { song in
-                    row(song, "", active: false) {
-                        if seed?.id != song.id { visit.seed = song; reload() }
-                        choosing = false
-                        restoreChoice = television
-                    }
-                }
+                seedPickerContent
             } else if let seed {
-                #if os(iOS)
-                results(seed)
-                    .modifier(PhoneDock(controls: dock, inset: inset))
-                #else
                 summary(seed)
                 results(seed)
-                #endif
             }
         }
         .font(television ? .caption : .body)
         .task(id: attempt) { await load() }
         .task(id: starting?.play) { await prepareRadio() }
-        #if os(tvOS)
         .onExitCommand(perform: back)
-        #else
-        .edgeBackSwipe(action: interactive ? back : nil)
-        .onChange(of: interactive) { visible in
-            if !visible { starting = nil; stationNotice = "" }
-        }
         #endif
+    }
+
+    #if os(iOS)
+    private func byEarHeader(allowChange: Bool) -> some View {
+        HStack(spacing: 8) {
+            PhoneAlbumButton(label: language[.back], icon: "arrow_left", raised: false, action: back)
+            Text(language[.discoverByEar]).font(.title3.bold()).foregroundStyle(colors.text)
+                .lineLimit(2).accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            if allowChange {
+                if textSize >= .xxLarge {
+                    PhoneAlbumButton(label: language[.earChange], icon: "search", action: chooseSong)
+                } else {
+                    Button(language[.earChange], action: chooseSong).listeningSecondary()
+                }
+            }
+        }
+    }
+    #endif
+
+    private var seedPickerContent: some View {
+        SoundSeedPicker(session: session, expired: expired) { song in
+            row(song, "", active: false) {
+                if seed?.id != song.id { visit.seed = song; reload() }
+                choosing = false
+                restoreChoice = television
+            }
+        }
     }
 
     @ViewBuilder private func summary(_ seed: Track) -> some View {

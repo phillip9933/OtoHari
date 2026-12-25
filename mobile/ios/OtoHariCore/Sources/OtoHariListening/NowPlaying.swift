@@ -272,6 +272,9 @@ struct NowPlaying: View {
             else {
                 PlaybackBar(player: player, options: tile.timeline, values: values,
                             partial: partialWaveform, status: waveformStatus, tile: tile)
+                    #if os(iOS)
+                    .seekBarSheetGuard(enabled: expanded)
+                    #endif
                     .background {
                         if tile.showsFader {
                             RoundedRectangle(cornerRadius: 6).fill(ListeningColors.rgb(0x1b2328))
@@ -465,9 +468,11 @@ struct NowPlaying: View {
                                artwork: onGrid ? grid?.item(.artwork) : nil,
                                primary: onGrid && grid?.needsToggle == true && (grid?.item(.artwork)?.artwork.hasTransport == true)))
         .clipShape(RoundedRectangle(cornerRadius: bleed ? 0 : 26))
+        #if !os(iOS)
         .playerSwipe(.playing, enabled: expanded && !onGrid && fits) { pane in
             if pane == .mini { expanded = false } else { showQueue() }
         }
+        #endif
         .trackSwipe(player, session: session)
     }
 
@@ -515,6 +520,9 @@ struct NowPlaying: View {
             }.trackSwipe(player, session: session)
         }
         PlaybackBar(player: player, options: player.preferences.timeline, values: values)
+            #if os(iOS)
+            .seekBarSheetGuard(enabled: expanded)
+            #endif
         HStack(spacing: television ? 26 : 10) {
             control(language[.previous], "backward.end.fill", player.previous)
             control("Back ten seconds", "gobackward.10") { player.seek(by: -10) }
@@ -635,7 +643,7 @@ struct NextPanel: View {
         .onChange(of: player.upcomingOrder) { _ in reposition = nil }
         .onChange(of: player.windowStart) { _ in reposition = nil }
         .onChange(of: player.queueRevision) { _ in reposition = nil }
-        .fullScreenCover(isPresented: Binding(get: { reposition != nil }, set: { if !$0 { reposition = nil } })) {
+        .adaptiveSheet(isPresented: Binding(get: { reposition != nil }, set: { if !$0 { reposition = nil } })) {
             if let edit = reposition {
                 MoveDialog(title: edit.song.title, scope: "Loaded queue", range: edit.moves, entry: edit.entry,
                            cancel: { reposition = nil }) { destination in

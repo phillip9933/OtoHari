@@ -139,7 +139,7 @@ struct ArtistPicture: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("View photo of " + name)
-        .fullScreenCover(isPresented: $show) {
+        .adaptiveSheet(isPresented: $show) {
             PortraitViewer(session: session, name: name, artist: artist, tile: tile, link: link, saved: saved, cachedAlbum: cachedAlbum) { show = false }
         }
     }
@@ -201,6 +201,9 @@ private struct PortraitViewer: View {
         .onDisappear { pending?.cancel() }
         #if os(tvOS)
         .onExitCommand { back() }
+        #else
+        .listeningSheetSurface()
+        .interactiveDismissDisabled(saving)
         #endif
     }
 

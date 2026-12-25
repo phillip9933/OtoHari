@@ -790,7 +790,7 @@ struct CatalogDetails: View {
                 showing = true
                 if let weekly { Task { await session.reportOpened(weekly) } }
             }
-                .fullScreenCover(isPresented: $showing) {
+                .adaptiveSheet(isPresented: $showing) {
                     AlbumVersions(session: session, player: player, pin: nil, profile: nil, expired: expired, open: { _ in },
                                   item: item, weekly: weekly, close: { showing = false })
                         .padding(television ? 64 : 0)

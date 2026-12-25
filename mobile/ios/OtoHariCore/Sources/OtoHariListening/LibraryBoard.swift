@@ -802,7 +802,6 @@ struct LibraryBoard: View {
         }
         let selected = page?.picks.first { $0.pin.id == state.selected }
         let songs = state.selected == nil ? page?.songs ?? [] : selected?.tracks ?? []
-        let run = selected.flatMap { DetailSequence($0.pin, pins: page?.picks.map(\.pin) ?? []) }
         return VStack {
             #if os(iOS)
             let headerTitle = selected?.pin.title ?? row?.title ?? shelf?.name ?? model.library.label(block, language)
@@ -895,10 +894,6 @@ struct LibraryBoard: View {
                     proxy.scrollTo(index, anchor: .center)
                 }
             }
-        }.detailSwipe(run, session: session) { step in
-            guard let next = run?.moved(step) else { return }
-            state.selected = next.current.id
-            state.focus = next.current.id
         }.task(id: revision) { await load(block) }
     }
 

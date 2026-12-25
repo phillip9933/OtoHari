@@ -542,7 +542,7 @@ struct AlbumFooter: View {
                     Text(text).lineLimit(3).foregroundStyle(.secondary)
                     #endif
                 }
-                    .fullScreenCover(isPresented: $reading) {
+                    .adaptiveSheet(isPresented: $reading) {
                         VStack(alignment: .leading, spacing: 14) {
                             #if os(iOS)
                             SubpageHeader(title: "About this album", eyebrow: "Album", backLabel: "Close") {

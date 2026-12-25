@@ -226,7 +226,7 @@ struct ThemeSettings: View {
                 #endif
             }
         }
-        .fullScreenCover(isPresented: $editing) {
+        .adaptiveSheet(isPresented: $editing) {
             ThemeEditor(initial: ThemeDraft(prefs.theme, dark: scheme == .dark, phone: !television)) { prefs.setTheme($0) }
         }
         .task(id: importing) {

@@ -57,6 +57,9 @@ struct Explore<Dock: View>: View {
     @State private var missing: Int?
 
     var body: some View {
+        #if os(iOS)
+        explorer
+        #else
         if history {
             DiscoverChoicesScreen(session: session, initial: "", expired: expired) {
                 history = false
@@ -72,35 +75,89 @@ struct Explore<Dock: View>: View {
         } else {
             explorer
         }
+        #endif
     }
 
     private var explorer: some View {
         PreviewHost(player: player, expired: expired, back: back) {
-            ZStack {
-                #if os(iOS)
-                VStack(spacing: 8) {
-                    browse
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                        .modifier(PhoneDock(controls: dock, inset: inset))
+            #if os(iOS)
+            let popAllowed = interactive && !choosing && !editingCities
+            VStack(spacing: 8) {
+                browse
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .modifier(PhoneDock(controls: dock, inset: inset))
+            }
+            .navigationDestination(isPresented: Binding(
+                get: { selected != nil },
+                set: {
+                    if !$0 && selected != nil {
+                        selected = nil
+                        if section == .following { revision += 1 }
+                    }
                 }
-                .opacity(selected == nil ? 1 : 0)
-                .disabled(selected != nil)
-                .accessibilityHidden(selected != nil)
-                #else
-                browse.opacity(selected == nil ? 1 : 0).disabled(selected != nil).accessibilityHidden(selected != nil)
-                #endif
+            )) {
                 if let selected {
                     ArtistCatalog(session: session, player: player, artist: selected, showLibrary: true,
                                   expired: expired, open: open, play: play, close: back)
-                        #if os(iOS)
                         .modifier(ArtistBrowseDock(controls: dock, inset: inset))
-                        #endif
+                        .padding(inset)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .background(uiColors.canvas.ignoresSafeArea())
+                        .toolbar(.hidden, for: .navigationBar)
+                        .interactivePop(enabled: popAllowed)
                 }
             }
+            .navigationDestination(isPresented: $history) {
+                DiscoverChoicesScreen(session: session, initial: "", expired: expired) {
+                    history = false
+                    reload([0])
+                }
+                .padding(inset)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(uiColors.canvas.ignoresSafeArea())
+                .toolbar(.hidden, for: .navigationBar)
+                .interactivePop(enabled: popAllowed)
+            }
+            .navigationDestination(isPresented: Binding(
+                get: { feedback != nil },
+                set: { if !$0 { feedback = nil } }
+            )) {
+                if let feedback {
+                    RecommendationFeedback(session: session, pick: feedback, expired: expired) { changed in
+                        self.feedback = nil
+                        if changed { recommendationsChanged() }
+                    }
+                    .padding(inset)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .background(uiColors.canvas.ignoresSafeArea())
+                    .toolbar(.hidden, for: .navigationBar)
+                    .interactivePop(enabled: popAllowed)
+                }
+            }
+            .navigationDestination(isPresented: Binding(
+                get: { batch != nil },
+                set: { if !$0 { batch = nil } }
+            )) {
+                if let batch {
+                    ReviewGuide(batch: batch, session: session, player: player, expired: expired, add: add) { self.batch = nil }
+                        .padding(inset)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .background(uiColors.canvas.ignoresSafeArea())
+                        .toolbar(.hidden, for: .navigationBar)
+                        .interactivePop(enabled: popAllowed)
+                }
+            }
+            #else
+            ZStack {
+                browse.opacity(selected == nil ? 1 : 0).disabled(selected != nil).accessibilityHidden(selected != nil)
+                if let selected {
+                    ArtistCatalog(session: session, player: player, artist: selected, showLibrary: true,
+                                  expired: expired, open: open, play: play, close: back)
+                }
+            }
+            #endif
         }
-        #if os(iOS)
-        .edgeBackSwipe(action: interactive && !choosing && !editingCities ? back : nil)
-        #else
+        #if !os(iOS)
         .onChange(of: selected == nil) { closed in
             if closed && interactive { restoreRow() }
         }
@@ -115,7 +172,7 @@ struct Explore<Dock: View>: View {
             }
             #endif
         }
-        .fullScreenCover(isPresented: $editingCities) {
+        .adaptiveSheet(isPresented: $editingCities) {
             ConcertCities(session: session, expired: expired) { reload([0]) }
         }
         .task(id: revision) {
@@ -722,7 +779,7 @@ private struct PhoneGuideEntry: View {
 
     var body: some View {
         Group { if single { hero } else { compact } }
-            .fullScreenCover(isPresented: $details) {
+            .adaptiveSheet(isPresented: $details) {
                 if let album = item.album {
                     AlbumVersions(session: session, player: player, pin: nil, profile: nil, expired: expired, open: open,
                                   item: album.sample, close: { details = false }).padding(16)

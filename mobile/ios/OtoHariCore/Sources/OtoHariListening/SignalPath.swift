@@ -707,7 +707,7 @@ private struct SignalDetails: View {
             .presentationDragIndicator(.visible)
             #endif
         }
-        .fullScreenCover(isPresented: $showAudioDsp) {
+        .adaptiveSheet(isPresented: $showAudioDsp) {
             AudioDspSettingsScreen(player: player, prefs: prefs)
         }
     }

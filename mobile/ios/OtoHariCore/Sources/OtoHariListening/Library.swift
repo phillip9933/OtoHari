@@ -141,6 +141,8 @@ struct Library: View {
     @State var visits = [Destination: LibraryVisit]()
     #if os(iOS)
     @State var viewport = LibraryViewport()
+    @State var navPath: [LibraryNavRoute] = []
+    @State var fileSearchTick = 0
     #endif
     @State var portraitRevisions = [String: Int]()
     @State var refocus = 0
@@ -344,16 +346,9 @@ struct Library: View {
     #endif
     @FocusState var searchButtonFocused: Bool
     @State var expanded = false
-    #if os(iOS)
-    @State var collapseRequest = 0
-    #endif
 
     func collapsePlayer() {
-        #if os(iOS)
-        collapseRequest &+= 1
-        #else
         playerPane(.mini)
-        #endif
     }
 
     @State var playerOrigin: PlayerOrigin?
@@ -476,6 +471,7 @@ struct Library: View {
             .task(id: phase) { await observeLibrary() }
             #if os(iOS)
             .onChange(of: player.preferences.interfaceAppearance.tabs) { _ in visits.removeAll() }
+            .onReceive(fileSearchObserver) { _ in fileSearchTick &+= 1 }
             .withLayoutFilterForm(model)
             .modifier(PhoneInterfaceScope(prefs: player.preferences))
             #endif
@@ -528,7 +524,12 @@ struct Library: View {
             #endif
             VStack(spacing: theme.style.map { CGFloat($0.spacing) * (television ? 1.5 : 1) } ?? (television ? 24 : 10)) {
                 libraryRoutes(automaticLayout: automaticLayout, split: split, metrics: metrics)
-            }.padding(immersivePlayer(activeLayout) ? 0 : screenInset)
+            }
+            #if os(iOS)
+            .padding(screenInset)
+            #else
+            .padding(immersivePlayer(activeLayout) ? 0 : screenInset)
+            #endif
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .alert("Song link", isPresented: Binding(get: { pendingSong != nil },
                 set: { if !$0 { pendingSong = nil } }), presenting: pendingSong) { link in
@@ -542,9 +543,35 @@ struct Library: View {
                 else { Text("DN may contact the music provider to identify this song.\n\n" + link) }
             }
             #if os(iOS)
-            .phoneRouteMotion(phoneRoute, skipFadeFrom: "player")
+            .phoneRouteMotion(activeRootTab)
             .modifier(PhoneSlideLayers(route: phoneRoute, preview: swipePreview))
-            .edgeBackSwipe(action: phoneEdgeBackAction)
+            .sheet(isPresented: $expanded) {
+                phoneExpandedPlayerSheet(automaticLayout: automaticLayout, activeLayout: activeLayout)
+            }
+            .sheet(isPresented: Binding(get: { quickQueue && !expanded }, set: { if !$0 { quickQueue = false } })) {
+                phoneQueueSheet(fromPlayer: false, activeLayout: activeLayout)
+            }
+            .sheet(isPresented: Binding(get: { settings && !expanded }, set: { if !$0 { closeSettings() } })) {
+                phoneSettingsSheet(automaticLayout: automaticLayout)
+            }
+            .sheet(item: Binding(get: { !expanded && !quickQueue ? actions : nil }, set: { if $0 == nil { actions = nil } })) { track in
+                phoneTrackActionsSheet(track, target: activeLayout)
+            }
+            .sheet(isPresented: Binding(get: { !expanded && !quickQueue && lyrics }, set: { if !$0 { lyrics = false } })) {
+                phoneLyricsSheet
+            }
+            .sheet(isPresented: Binding(get: { !expanded && !quickQueue && timerOpen }, set: { if !$0 { timerOpen = false } })) {
+                phoneSleepSheet
+            }
+            .sheet(item: Binding(get: { !expanded && !quickQueue ? ratingTrack : nil }, set: { if $0 == nil { ratingTrack = nil } })) { track in
+                phoneRatingSheet(track)
+            }
+            .sheet(item: Binding(get: { !expanded && !quickQueue ? radioTrack : nil }, set: { if $0 == nil { radioTrack = nil } })) { track in
+                phoneRadioSheet(track)
+            }
+            .sheet(isPresented: Binding(get: { !expanded && !quickQueue && showQueueSuggestions }, set: { if !$0 { showQueueSuggestions = false } })) {
+                phoneSuggestionsSheet
+            }
             #endif
             .modifier(AlbumAppearance(player: player, prefs: player.preferences, target: activeLayout,
                                       expanded: expanded && !playerQueue && !settings && gridTarget == nil,
@@ -598,7 +625,7 @@ struct Library: View {
                     playlistEdited(true)
                 }
             }
-            .sheet(isPresented: Binding(get: { savedFilter != nil && savedQueues != nil },
+            .sheet(isPresented: Binding(get: { !quickQueue && !expanded && savedFilter != nil && savedQueues != nil },
                                         set: { if !$0 { savedFilter = nil } })) {
                 if let savedFilter, let savedQueues {
                     savedQueueSheet(savedFilter, store: savedQueues)
@@ -680,7 +707,7 @@ struct Library: View {
 
     private var libraryContent: some View {
         libraryDialogs
-        .fullScreenCover(item: $pinnedCatalogAlbum) { pin in
+        .adaptiveSheet(item: $pinnedCatalogAlbum) { pin in
             if let item = pin.catalogAlbum {
                 AlbumVersions(session: session, player: player, pin: nil, profile: nil, expired: forget,
                               open: { _ in }, item: item, close: { pinnedCatalogAlbum = nil })

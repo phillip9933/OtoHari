@@ -225,7 +225,7 @@ struct HomeLayoutTransfer: View {
             failed = image == nil
             showing = image != nil
         }
-        .fullScreenCover(isPresented: $showing, onDismiss: { image = nil }) {
+        .adaptiveSheet(isPresented: $showing, onDismiss: { image = nil }) {
             VStack(spacing: 16) {
                 #if os(iOS)
                 HStack(spacing: 10) {

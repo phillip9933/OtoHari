@@ -293,13 +293,31 @@ private struct YearStory: View {
     private func move(_ step: Int) {
         guard !saving else { return }
         auto = false
-        index = max(0, min(index + step, slides.count - 1))
+        let next = max(0, min(index + step, slides.count - 1))
+        #if os(iOS)
+        withAnimation { index = next }
+        #else
+        index = next
+        #endif
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: television ? 26 : 12) {
             #if os(iOS)
-            if heightClass != .compact { phoneControls }
+            if heightClass != .compact { phoneControls(for: slide, at: index) }
+            TabView(selection: $index) {
+                ForEach(slides.indices, id: \.self) { page in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 14) {
+                            if heightClass == .compact { phoneControls(for: slides[page], at: page) }
+                            content(for: slides[page])
+                        }.frame(maxWidth: .infinity, alignment: .leading).padding(4)
+                    }
+                    .tag(page)
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .disabled(saving)
             #else
             if slides.count > 1 {
                 HStack {
@@ -311,29 +329,25 @@ private struct YearStory: View {
                     } else { Button("Restart") { move(-index) } }
                 }.disabled(saving)
             }
-            #endif
             ScrollView {
                 VStack(alignment: .leading, spacing: television ? 24 : 14) {
-                    #if os(iOS)
-                    if heightClass == .compact { phoneControls }
-                    #else
                     Text(slide.rawValue).font(.title2.bold()).foregroundStyle(.tint)
-                    #endif
-                    content
+                    content(for: slide)
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(television ? 26 : 4)
             }.id(index)
-            #if os(iOS)
-            .simultaneousGesture(DragGesture(minimumDistance: 32).onEnded { value in
-                let dx = value.translation.width
-                if abs(dx) > 56 && abs(dx) > abs(value.translation.height) * 1.5 { move(dx < 0 ? 1 : -1) }
-            })
             #endif
         }
         .task(id: auto && phase == .active ? index : -1) {
             guard auto, phase == .active else { return }
             guard index + 1 < slides.count else { auto = false; return }
             do { try await Task.sleep(nanoseconds: 8_000_000_000) } catch { return }
-            if !Task.isCancelled && auto && index + 1 < slides.count { index += 1 }
+            if !Task.isCancelled && auto && index + 1 < slides.count {
+                #if os(iOS)
+                withAnimation { index += 1 }
+                #else
+                index += 1
+                #endif
+            }
         }
         .task {
             do {
@@ -346,31 +360,31 @@ private struct YearStory: View {
     }
 
     #if os(iOS)
-    private var phoneControls: some View {
+    private func phoneControls(for pageSlide: Slide, at pageIndex: Int) -> some View {
         VStack(spacing: 8) {
             HStack {
-                Text(slide.rawValue).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Text(pageSlide.rawValue).font(.title2.bold()).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 2)
                 if let compare { Button("Compare years", action: compare).font(.subheadline.bold()).frame(minHeight: 44) }
             }
             if slides.count > 1 {
                 HStack(spacing: 4) {
                     ForEach(slides.indices, id: \.self) { part in
-                        Capsule().fill(part <= index ? uiColors.accent : uiColors.muted.opacity(0.22)).frame(height: 4)
+                        Capsule().fill(part <= pageIndex ? uiColors.accent : uiColors.muted.opacity(0.22)).frame(height: 4)
                     }
                 }.accessibilityHidden(true)
                 HStack(spacing: 4) {
-                    Text("\(index + 1) of \(slides.count)").font(.subheadline).foregroundStyle(uiColors.muted)
+                    Text("\(pageIndex + 1) of \(slides.count)").font(.subheadline).foregroundStyle(uiColors.muted)
                     Spacer()
                     PageAction(label: "Previous", icon: "chevron_left") { move(-1) }
-                        .disabled(index == 0).opacity(index == 0 ? 0.4 : 1)
-                    if index + 1 < slides.count {
+                        .disabled(pageIndex == 0).opacity(pageIndex == 0 ? 0.4 : 1)
+                    if pageIndex + 1 < slides.count {
                         PageAction(label: auto ? "Pause slides" : "Auto", icon: auto ? "pause" : "play") { auto.toggle() }
                     } else {
-                        PageAction(label: "Restart", icon: "refresh_cw") { move(-index) }
+                        PageAction(label: "Restart", icon: "refresh_cw") { move(-pageIndex) }
                     }
                     PageAction(label: "Next", icon: "chevron_right") { move(1) }
-                        .disabled(index + 1 == slides.count).opacity(index + 1 == slides.count ? 0.4 : 1)
+                        .disabled(pageIndex + 1 == slides.count).opacity(pageIndex + 1 == slides.count ? 0.4 : 1)
                 }
             }
         }.disabled(saving)
@@ -402,8 +416,8 @@ private struct YearStory: View {
     }
     #endif
 
-    @ViewBuilder private var content: some View {
-        switch slide {
+    @ViewBuilder private func content(for pageSlide: Slide) -> some View {
+        switch pageSlide {
         case .summary, .encore:
             if let first = review.tracks.first {
                 #if os(iOS)
@@ -419,7 +433,7 @@ private struct YearStory: View {
                 }
                 #endif
             }
-            if slide == .summary { totals } else { encore }
+            if pageSlide == .summary { totals } else { encore }
         case .months:
             ForEach(review.months, id: \.name) { month in
                 VStack(alignment: .leading) {
@@ -429,20 +443,21 @@ private struct YearStory: View {
                 }.recapFocus()
             }
         default:
-            if slide == .new {
+            if pageSlide == .new {
                 if let count = review.newCount { Text("\(count) new artists") }
                 if let first = review.firstDiscovery { Text("First · " + first) }
             }
-            if review.estimatedGenres && (slide == .artists || slide == .genres) {
+            if review.estimatedGenres && (pageSlide == .artists || pageSlide == .genres) {
                 Text("Genre plays and minutes estimated from matching top songs.").foregroundStyle(.secondary)
             }
-            if slide == .genres && rows.isEmpty { Text(estimates == nil ? "Checking library…" : "No matching genre tags.") }
-            ForEach(rows.indices, id: \.self) { i in rankRow(rows[i], number: i + 1) }
+            let pageRows = rows(for: pageSlide)
+            if pageSlide == .genres && pageRows.isEmpty { Text(estimates == nil ? "Checking library…" : "No matching genre tags.") }
+            ForEach(pageRows.indices, id: \.self) { i in rankRow(pageRows[i], number: i + 1, slide: pageSlide) }
         }
     }
 
-    private var rows: [YearRank] {
-        switch slide {
+    private func rows(for pageSlide: Slide) -> [YearRank] {
+        switch pageSlide {
         case .songs: return review.topSongs
         case .artists: return review.topArtists
         case .albums: return review.albums
@@ -451,7 +466,7 @@ private struct YearStory: View {
         }
     }
 
-    @ViewBuilder private func rankRow(_ row: YearRank, number: Int) -> some View {
+    @ViewBuilder private func rankRow(_ row: YearRank, number: Int, slide pageSlide: Slide) -> some View {
         let artist = row.pin?.kind == .artist ? row.pin : nil
         let label = HStack {
             Text(String(number)).monospacedDigit()
@@ -462,7 +477,7 @@ private struct YearStory: View {
                 Text(row.title).bold().lineLimit(2)
                 if !row.artist.isEmpty { Text(row.artist).lineLimit(1) }
                 Text("\(row.plays) plays" + (row.minutes.map { " · \($0) min" } ?? "") +
-                     (slide == .songs && row.track == nil ? " · Unavailable" : "")).font(.caption)
+                     (pageSlide == .songs && row.track == nil ? " · Unavailable" : "")).font(.caption)
             }
             Spacer()
         }

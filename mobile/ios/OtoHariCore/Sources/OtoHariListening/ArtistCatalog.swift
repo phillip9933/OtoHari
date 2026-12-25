@@ -567,7 +567,7 @@ private struct ChartAlbum: View {
         #else
         .buttonStyle(.plain)
         #endif
-        .fullScreenCover(isPresented: $details) {
+        .adaptiveSheet(isPresented: $details) {
             AlbumVersions(session: session, player: player, pin: nil, profile: nil, expired: expired, open: { _ in },
                           item: entry.sample, close: { details = false }).padding(television ? 64 : 0)
         }
@@ -675,7 +675,7 @@ private struct ArtistResults: View {
             } catch DNError.signedOut { expired() }
             catch { if !Task.isCancelled { missing = index } }
         }
-        .fullScreenCover(isPresented: Binding(get: { details != nil }, set: { if !$0 { details = nil } })) {
+        .adaptiveSheet(isPresented: Binding(get: { details != nil }, set: { if !$0 { details = nil } })) {
             if let item = details {
                 AlbumVersions(session: session, player: player, pin: nil, profile: nil, expired: expired, open: { _ in },
                               item: item, close: { details = nil })

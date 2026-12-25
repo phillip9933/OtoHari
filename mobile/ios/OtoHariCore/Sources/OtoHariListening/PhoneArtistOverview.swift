@@ -219,7 +219,7 @@ struct ArtistDiscographySection: View {
                 Text([entry.sample.artist, entry.year].compactMap { $0 }.joined(separator: " · "))
             }
         }
-        .fullScreenCover(isPresented: Binding(get: { detailsItem != nil }, set: { if !$0 { detailsItem = nil } })) {
+        .adaptiveSheet(isPresented: Binding(get: { detailsItem != nil }, set: { if !$0 { detailsItem = nil } })) {
             if let item = detailsItem, let player {
                 AlbumVersions(session: session, player: player, pin: nil, profile: nil, expired: expired,
                               open: { _ in }, item: item, close: { detailsItem = nil })
@@ -1242,7 +1242,7 @@ struct PhoneArtistOverview<Shuffle: View>: View {
                 close: { customizing = false }
             )
         }
-        .fullScreenCover(isPresented: $reading) {
+        .adaptiveSheet(isPresented: $reading) {
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
                     Text(artist.title).font(.title2.bold()).foregroundStyle(colors.accent)

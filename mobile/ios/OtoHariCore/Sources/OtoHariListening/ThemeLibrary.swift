@@ -89,11 +89,13 @@ import OtoHariPlayback
         .onAppear { saved = prefs.themeCopies() }
         .onChange(of: prefs.theme) { value in if undo?.applied != value { undo = nil } }
         .task(id: request) { if community && pending { await load() } }
-        #if os(tvOS)
-        .fullScreenCover(item: $preview) { item in detail(item) }
-        #else
-        .sheet(item: $preview) { item in detail(item).listeningSheetSurface() }
-        #endif
+        .adaptiveSheet(item: $preview) { item in
+            #if os(iOS)
+            detail(item).listeningSheetSurface()
+            #else
+            detail(item)
+            #endif
+        }
     }
 
     private func detail(_ item: ThemeCopy) -> some View {

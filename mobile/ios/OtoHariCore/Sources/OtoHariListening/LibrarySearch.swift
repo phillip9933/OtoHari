@@ -323,7 +323,7 @@ extension Library {
             }
             .onChange(of: artistSongsRequest) { _ in proxy.scrollTo("artist-songs", anchor: .top) }
             #endif
-        }.detailSwipe(sequence, session: session, albumAccount: account, move: advance)
+        }
     }
 
     private func changeArtistSection(_ artist: Pin, section: ArtistSection, release: LibraryRelease) {

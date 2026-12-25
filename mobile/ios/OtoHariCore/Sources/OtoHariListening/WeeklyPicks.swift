@@ -70,6 +70,77 @@ struct WeeklyPicks: View {
     @State private var taste: [TasteArtist]?
 
     var body: some View {
+        #if os(iOS)
+        let popAllowed = enabled && !choosing && !writing && singleDetails == nil && !previewingPick && !previewOpen
+        list
+            .navigationDestination(isPresented: Binding(
+                get: { artistPage != nil },
+                set: { if !$0 { closeArtist() } }
+            )) {
+                if let artistPage {
+                    PreviewHost(player: player, expired: expired, back: closeArtist) {
+                        ArtistCatalog(session: session, player: player, artist: artistPage.artist,
+                                      showLibrary: false, expired: expired,
+                                      open: { pin in close(); open(pin) },
+                                      play: { songs, index in
+                                          player.play(songs, at: index, session: session)
+                                          played()
+                                      }, close: closeArtist)
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .background(uiColors.canvas.ignoresSafeArea())
+                    .toolbar(.hidden, for: .navigationBar)
+                    .interactivePop(enabled: popAllowed)
+                }
+            }
+            .navigationDestination(isPresented: $editing) {
+                filters
+                    .padding(14)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .background(uiColors.canvas.ignoresSafeArea())
+                    .toolbar(.hidden, for: .navigationBar)
+                    .interactivePop(enabled: !writing && submission == nil)
+            }
+            .navigationDestination(isPresented: Binding(
+                get: { answers != nil },
+                set: { if !$0 && answers != nil { closeAnswers() } }
+            )) {
+                if let answers {
+                    history(answers)
+                        .padding(14)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .background(uiColors.canvas.ignoresSafeArea())
+                        .toolbar(.hidden, for: .navigationBar)
+                        .interactivePop(enabled: !writing && pending == nil && undo == nil)
+                }
+            }
+            .navigationDestination(isPresented: $addingArtist) {
+                DiscoverChoicesScreen(session: session, initial: "", expired: expired, artistsOnly: true) {
+                    addingArtist = false
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(uiColors.canvas.ignoresSafeArea())
+                .toolbar(.hidden, for: .navigationBar)
+                .interactivePop()
+            }
+            .navigationDestination(isPresented: Binding(
+                get: { taste != nil },
+                set: { if !$0 { taste = nil } }
+            )) {
+                if let taste {
+                    TasteView(session: session, seeds: taste, expired: expired) { self.taste = nil }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .background(uiColors.canvas.ignoresSafeArea())
+                        .toolbar(.hidden, for: .navigationBar)
+                        .interactivePop()
+                }
+            }
+            .onAppear { if page == nil { load(tab, pick: single) } }
+            .onDisappear { pending?.cancel() }
+        #else
         Group {
             if addingArtist {
                 DiscoverChoicesScreen(session: session, initial: "", expired: expired, artistsOnly: true) {
@@ -85,12 +156,7 @@ struct WeeklyPicks: View {
                     }
                     .opacity(artistPage == nil ? 1 : 0)
                     .disabled(artistPage != nil).accessibilityHidden(artistPage != nil)
-                    #if os(tvOS)
                     .onExitCommand(perform: back)
-                    #else
-                    .edgeBackSwipe(action: enabled && !choosing && !writing && artistPage == nil &&
-                        singleDetails == nil && !previewingPick && !previewOpen ? back : nil)
-                    #endif
                     if let artistPage {
                         PreviewHost(player: player, expired: expired, back: closeArtist) {
                             ArtistCatalog(session: session, player: player, artist: artistPage.artist,
@@ -107,6 +173,7 @@ struct WeeklyPicks: View {
         }
         .onAppear { if page == nil { load(tab, pick: single) } }
         .onDisappear { pending?.cancel() }
+        #endif
     }
 
     private func closeArtist() {
@@ -235,7 +302,7 @@ struct WeeklyPicks: View {
             listContent
             #endif
         }
-        .fullScreenCover(isPresented: Binding(get: { singleDetails != nil }, set: { if !$0 { singleDetails = nil } })) {
+        .adaptiveSheet(isPresented: Binding(get: { singleDetails != nil }, set: { if !$0 { singleDetails = nil } })) {
             if let active = singleDetails {
                 AlbumVersions(session: session, player: player, pin: nil, profile: nil, expired: expired, open: { _ in },
                               item: active.item, weekly: active.album, close: { singleDetails = nil })
@@ -1025,6 +1092,16 @@ struct WeeklyPicks: View {
     }
     #endif
 
+    private func closeAnswers() {
+        answers = nil
+        if television { answersButton = true }
+        notice = nil
+        if refreshAfterUndo {
+            refreshAfterUndo = false
+            load(tab, pick: single)
+        }
+    }
+
     private func back() {
         guard !writing else { return }
         if editing {
@@ -1037,13 +1114,7 @@ struct WeeklyPicks: View {
         }
         if answers != nil {
             guard pending == nil else { return }
-            answers = nil
-            if television { answersButton = true }
-            notice = nil
-            if refreshAfterUndo {
-                refreshAfterUndo = false
-                load(tab, pick: single)
-            }
+            closeAnswers()
         } else {
             pending?.cancel()
             close()

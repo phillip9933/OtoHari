@@ -14,6 +14,7 @@ struct PhoneTrackActions: View {
 
     @Environment(\.listeningColors) private var colors
     @Environment(\.appLanguage) private var language
+    @Environment(\.dynamicTypeSize) private var textSize
     let session: DroppedNeedle.LibrarySession
     @ObservedObject var player: LibraryPlayer
     @ObservedObject var model: HomeModel
@@ -24,62 +25,46 @@ struct PhoneTrackActions: View {
     let select: (Action) -> Void
     @State private var expanded = false
     @State private var report = false
-    @State private var contentHeight: CGFloat?
-
-    private struct MenuHeight: PreferenceKey {
-        static let defaultValue: CGFloat = 0
-        static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
-    }
+    @State private var detent = PresentationDetent.height(560)
 
     var body: some View {
-        ZStack {
-            Color.black.opacity(0.72).ignoresSafeArea()
-                .onTapGesture { select(.close) }.accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 0) {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(track.title).font(.headline).fixedSize(horizontal: false, vertical: true)
-                            .padding(.vertical, 12).accessibilityAddTraits(.isHeader)
-                        primary
-                        Feedback(session: session, track: track, store: player.downloads, changed: changed, compact: true)
-                            .padding(.vertical, 4)
-                        Button { expanded.toggle() } label: {
-                            HStack(spacing: 12) {
-                                glyph("ellipsis_vertical")
-                                Text("More actions")
-                                Spacer()
-                                glyph("chevron_down").rotationEffect(.degrees(expanded ? 180 : 0))
-                            }.frame(minHeight: 46).contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityValue(expanded ? "Expanded" : "Collapsed")
-                        if expanded {
-                            CopyActions(session: session, track: track, expired: expired, changed: changed).id(track.id)
-                            secondary
-                        }
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                Text(track.title).font(.headline).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityAddTraits(.isHeader)
+                PhoneAlbumButton(label: language[.close], icon: "x") { select(.close) }
+            }
+            .padding(.top, 20)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    primary
+                    Feedback(session: session, track: track, store: player.downloads, changed: changed, compact: true)
+                        .padding(.vertical, 4)
+                    Button { expanded.toggle() } label: {
+                        HStack(spacing: 12) {
+                            glyph("ellipsis_vertical")
+                            Text("More actions")
+                            Spacer()
+                            glyph("chevron_down").rotationEffect(.degrees(expanded ? 180 : 0))
+                        }.frame(minHeight: 46).contentShape(Rectangle())
                     }
-                    .background {
-                        GeometryReader { proxy in
-                            Color.clear.preference(key: MenuHeight.self, value: proxy.size.height)
-                        }
+                    .buttonStyle(.plain)
+                    .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+                    if expanded {
+                        CopyActions(session: session, track: track, expired: expired, changed: changed).id(track.id)
+                        secondary
                     }
                 }
-                .frame(maxHeight: contentHeight)
-                .onPreferenceChange(MenuHeight.self) { if $0 > 0 { contentHeight = ceil($0) } }
-                Button { select(.close) } label: {
-                    Text(language[.close]).frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
-                        .contentShape(Rectangle())
-                }.buttonStyle(.plain)
+                .padding(.bottom, 16)
             }
-            .padding(.horizontal, 20).padding(.vertical, 12)
-            .frame(maxWidth: 420)
-            .background(colors.surface, in: RoundedRectangle(cornerRadius: 14))
-            .overlay { RoundedRectangle(cornerRadius: 14).stroke(colors.line, lineWidth: 1.5) }
-            .padding(.horizontal, 20).padding(.vertical, 12)
-            .foregroundStyle(colors.text, colors.muted).tint(colors.accent)
-            .accessibilityAddTraits(.isModal)
-            .accessibilityAction(.escape) { select(.close) }
         }
+        .padding(.horizontal, 20)
+        .foregroundStyle(colors.text, colors.muted).tint(colors.accent)
+        .background(colors.surface.ignoresSafeArea())
+        .presentationDragIndicator(.visible)
+        .presentationDetents([.height(560), .large], selection: $detent)
+        .onAppear { if textSize.isAccessibilitySize { detent = .large } }
         .sheet(isPresented: $report) {
             TrackReportSheet(session: session, player: player, track: track)
         }

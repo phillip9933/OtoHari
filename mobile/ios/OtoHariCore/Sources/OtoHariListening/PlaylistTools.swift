@@ -192,7 +192,7 @@ struct PlaylistTools: View {
                 } else { Text("Delete “\(doc.pin.title)” from DroppedNeedle?") }
             }
         }
-        .fullScreenCover(item: $moving) { row in
+        .adaptiveSheet(item: $moving) { row in
             if let doc = active, let choices = doc.moves(row) {
                 MoveDialog(title: row.trackName, scope: "DN playlist", range: choices,
                            entry: { doc.entries[$0].trackName + " · " + doc.entries[$0].artistName },

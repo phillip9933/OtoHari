@@ -235,7 +235,7 @@ struct InlineCatalogResults: View {
                 }
             }
         }
-        .fullScreenCover(isPresented: Binding(get: { selectedAlbum != nil }, set: { if !$0 { selectedAlbum = nil } })) {
+        .adaptiveSheet(isPresented: Binding(get: { selectedAlbum != nil }, set: { if !$0 { selectedAlbum = nil } })) {
             if let album = selectedAlbum {
                 AlbumVersions(session: session, player: player, pin: nil, profile: nil, expired: expired,
                               open: { _ in }, item: album, close: { selectedAlbum = nil })

@@ -134,8 +134,13 @@ struct PlaybackSettings: View {
     @State private var confirm = false
     @State private var profile = false
     #if os(iOS)
+    private enum SettingsRoute: Hashable {
+        case category(SettingsCategory)
+        case topic(SettingsTopic)
+    }
     @State private var profileRevision = 0
     @State private var activeCategory: SettingsCategory?
+    @State private var navPath: [SettingsRoute] = []
     #endif
     @State private var access = false
     @State private var listening = false
@@ -169,12 +174,32 @@ struct PlaybackSettings: View {
 
     var body: some View {
         content
-            #if os(iOS)
-            .phoneRouteMotion(selected)
-            #endif
     }
 
     #if os(iOS)
+    private func pushCategory(_ next: SettingsCategory) {
+        activeCategory = next
+        settingsTab = next == .storage ? .storage : .audio
+        if !navPath.contains(.category(next)) {
+            navPath.append(.category(next))
+        }
+    }
+
+    private func popCategory() {
+        if let last = navPath.last, case .category = last {
+            navPath.removeLast()
+        }
+        activeCategory = nil
+        settingsTab = .audio
+    }
+
+    private func popTopic() {
+        if let last = navPath.last, case .topic = last {
+            navPath.removeLast()
+        }
+        selected = nil
+    }
+
     private func select(_ topic: SettingsTopic) {
         switch topic {
         case .profile: profile = true
@@ -182,7 +207,29 @@ struct PlaybackSettings: View {
         case .listening: listening = true
         case .discover: history()
         case .layout: editGrid(layoutTarget)
-        default: selected = topic
+        default:
+            selected = topic
+            if navPath.last != .topic(topic) {
+                navPath.append(.topic(topic))
+            }
+        }
+    }
+
+    private func topicDetail(_ topic: SettingsTopic) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                PhoneSettingsHeader(title: language[.settings], back: popTopic)
+                if topic == .speed {
+                    Text(language[.playbackOptions])
+                        .font(.title2.bold()).foregroundStyle(.tint)
+                    StoragePanel { controls(for: .speed) }
+                    StoragePanel { controls(for: .playQueue) }
+                    StoragePanel { controls(for: .screen) }
+                    if player.downloads != nil { controls(for: .offline) }
+                } else {
+                    controls(for: topic)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 24)
         }
     }
 
@@ -191,57 +238,98 @@ struct PlaybackSettings: View {
             category: $activeCategory, profileRevision: profileRevision,
             offline: prefs.offlineOnly || session.offlineOnly,
             matches: topics(query), back: back, navigate: navigate, layoutEditor: layoutEditor,
-            downloadOptions: downloadOptions, signOut: { confirm = true }, open: select)
-            .modalDialog(signOutPrompt, isPresented: $confirm) {
-                Button(language[.signOut], role: .destructive, action: signOut)
-                Button(language[.cancel], role: .cancel) {}
-            }
-            .fullScreenCover(isPresented: $profile, onDismiss: { profileRevision += 1 }) {
-                AccountProfileScreen(session: session, expired: signOut)
-            }
-            .fullScreenCover(isPresented: $access) { AccountAccess(session: session, handoff: player.handoff, expired: signOut) }
-            .fullScreenCover(isPresented: $listening) { ListeningSettings(session: session, expired: signOut) }
+            downloadOptions: downloadOptions, signOut: { confirm = true }, open: select,
+            onOpenCategory: pushCategory)
     }
 
     @ViewBuilder private var content: some View {
-        let topic = selected.flatMap { topics("").contains($0) ? $0 : nil }
-        // Keep the actual directory and its scroll position under the detail.
-        // Only one recognizer is active, so Back can never skip a level.
-        ZStack {
+        NavigationStack(path: $navPath) {
             directory
-                .disabled(topic != nil)
-                .allowsHitTesting(topic == nil)
-                .accessibilityHidden(topic != nil)
-                .settingsSwipe(open: false, enabled: topic == nil && swipeBack && !confirm && !profile && !access && !listening) {
-                    if !query.isEmpty { clearSearch() }
-                    else if activeCategory != nil {
-                        activeCategory = nil
-                        settingsTab = .audio
-                    } else {
-                        back()
-                    }
-                }
-            if let selected = topic {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        PhoneSettingsHeader(title: language[.settings]) { self.selected = nil }
-                        if selected == .speed {
-                            Text(language[.playbackOptions])
-                                .font(.title2.bold()).foregroundStyle(.tint)
-                            StoragePanel { controls(for: .speed) }
-                            StoragePanel { controls(for: .playQueue) }
-                            StoragePanel { controls(for: .screen) }
-                            if player.downloads != nil { controls(for: .offline) }
-                        } else {
-                            controls(for: selected)
+                .padding(.horizontal, 14)
+                .padding(.top, 12)
+                .background(settingsColors.canvas.ignoresSafeArea())
+                .toolbar(.hidden, for: .navigationBar)
+                .interactivePop(enabled: false)
+                .navigationDestination(for: SettingsRoute.self) { route in
+                    Group {
+                        switch route {
+                        case .category(let cat):
+                            PhoneSettingsDirectory(
+                                session: session,
+                                player: player,
+                                query: $query,
+                                tab: $settingsTab,
+                                category: $activeCategory,
+                                profileRevision: profileRevision,
+                                offline: prefs.offlineOnly || session.offlineOnly,
+                                matches: topics(query),
+                                back: popCategory,
+                                navigate: navigate,
+                                layoutEditor: layoutEditor,
+                                downloadOptions: downloadOptions,
+                                signOut: { confirm = true },
+                                open: select,
+                                fixedCategory: cat,
+                                onOpenCategory: pushCategory
+                            )
+                        case .topic(let topic):
+                            topicDetail(topic)
                         }
-                    }.frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 24)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.top, 12)
+                    .background(settingsColors.canvas.ignoresSafeArea())
+                    .toolbar(.hidden, for: .navigationBar)
+                    .interactivePop(enabled: !confirm && !profile && !access && !listening)
                 }
-                .background(settingsColors.canvas)
-                .settingsSwipe(open: false, enabled: swipeBack) { self.selected = nil }
-                .modifier(PhoneSlideLayers(route: "settings-detail", revealsUnderlay: true) { _, _ in EmptyView() })
+        }
+        .background(settingsColors.canvas.ignoresSafeArea())
+        .onAppear {
+            let valid = selected.flatMap { topics("").contains($0) ? $0 : nil }
+            if let valid {
+                if navPath != [.topic(valid)] {
+                    var t = Transaction(); t.disablesAnimations = true
+                    withTransaction(t) { navPath = [.topic(valid)] }
+                }
+            } else if settingsTab == .storage && navPath.isEmpty {
+                activeCategory = .storage
+                var t = Transaction(); t.disablesAnimations = true
+                withTransaction(t) { navPath = [.category(.storage)] }
             }
         }
+        .onChange(of: selected) { next in
+            if let next, topics("").contains(next) {
+                if navPath.last != .topic(next) {
+                    navPath.append(.topic(next))
+                }
+            } else {
+                navPath.removeAll { if case .topic = $0 { return true }; return false }
+            }
+        }
+        .onChange(of: navPath) { next in
+            let currentTopic = next.compactMap { route -> SettingsTopic? in
+                if case .topic(let t) = route { return t }
+                return nil
+            }.last
+            if selected != currentTopic { selected = currentTopic }
+            let currentCategory = next.compactMap { route -> SettingsCategory? in
+                if case .category(let c) = route { return c }
+                return nil
+            }.last
+            if activeCategory != currentCategory {
+                activeCategory = currentCategory
+                settingsTab = currentCategory == .storage ? .storage : .audio
+            }
+        }
+        .modalDialog(signOutPrompt, isPresented: $confirm) {
+            Button(language[.signOut], role: .destructive, action: signOut)
+            Button(language[.cancel], role: .cancel) {}
+        }
+        .adaptiveSheet(isPresented: $profile, onDismiss: { profileRevision += 1 }) {
+            AccountProfileScreen(session: session, expired: signOut)
+        }
+        .adaptiveSheet(isPresented: $access) { AccountAccess(session: session, handoff: player.handoff, expired: signOut) }
+        .adaptiveSheet(isPresented: $listening) { ListeningSettings(session: session, expired: signOut) }
     }
     #else
     private var content: some View {
@@ -340,17 +428,17 @@ struct PlaybackSettings: View {
             #endif
         case .profile:
             Button(language[.profile] + " · DN") { profile = true }
-                .fullScreenCover(isPresented: $profile) {
+                .adaptiveSheet(isPresented: $profile) {
                     AccountProfileScreen(session: session, expired: signOut)
                 }
         case .devices:
             Button(language[.devices] + " · DN") { access = true }
-                .fullScreenCover(isPresented: $access) {
+                .adaptiveSheet(isPresented: $access) {
                     AccountAccess(session: session, handoff: player.handoff, expired: signOut)
                 }
         case .listening:
             Button(language[.listening] + " · DN") { listening = true }
-                .fullScreenCover(isPresented: $listening) {
+                .adaptiveSheet(isPresented: $listening) {
                     ListeningSettings(session: session, expired: signOut)
                 }
         case .discover:
@@ -492,7 +580,7 @@ struct PlaybackSettings: View {
             #if os(iOS)
             .listeningSecondary()
             #endif
-            .fullScreenCover(isPresented: $audioDsp) {
+            .adaptiveSheet(isPresented: $audioDsp) {
                 AudioDspSettingsScreen(player: player, prefs: prefs)
             }
     }

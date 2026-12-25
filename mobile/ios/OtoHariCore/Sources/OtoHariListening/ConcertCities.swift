@@ -104,6 +104,7 @@ struct ConcertCities: View {
         #if os(tvOS)
         .onExitCommand { if saving == nil { dismiss() } }
         #else
+        .presentationDragIndicator(.visible)
         .interactiveDismissDisabled(saving != nil)
         #endif
     }

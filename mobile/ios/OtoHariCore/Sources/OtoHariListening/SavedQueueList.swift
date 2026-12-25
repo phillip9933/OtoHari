@@ -409,7 +409,7 @@ private struct QueueReview: View {
                 .onAppear { proxy.scrollTo(state.index, anchor: .top) }
             }
         }.padding(television ? 48 : 16)
-        .fullScreenCover(isPresented: $finding, onDismiss: {
+        .adaptiveSheet(isPresented: $finding, onDismiss: {
             defer { found = nil }
             if let found, found.matches(tracks) { selected = found }
         }) {

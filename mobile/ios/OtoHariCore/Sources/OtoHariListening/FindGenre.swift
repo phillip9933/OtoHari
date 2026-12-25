@@ -30,7 +30,7 @@ struct FindGenre: View {
 
     var body: some View {
         opener
-            .fullScreenCover(isPresented: $visible) {
+            .adaptiveSheet(isPresented: $visible) {
                 VStack(alignment: .leading, spacing: television ? 26 : 14) {
                     #if os(iOS)
                     HStack(spacing: 10) {

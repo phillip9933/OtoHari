@@ -4,7 +4,7 @@ import OtoHariCore
 import OtoHariHome
 import OtoHariPlayback
 
-private struct SmartDraft {
+private struct SmartDraft: Equatable {
     var title = ""
     var rules = SmartRules()
     var local: DeviceList?
@@ -39,6 +39,7 @@ struct SmartPlaylists: View {
     @State private var message: String?
     @State private var started = false
     @State private var grouped = false
+    @State private var dirty = false
 
     // tvOS keeps its targeted manager with remote-friendly actions.
     private var directTarget: Pin? {
@@ -55,7 +56,7 @@ struct SmartPlaylists: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .listeningSheetSurface()
             .presentationDetents([.large])
-            .interactiveDismissDisabled()
+            .presentationDragIndicator(.visible)
     }
     #endif
 
@@ -83,12 +84,14 @@ struct SmartPlaylists: View {
                     self.draft?.account = next
                     self.draft?.title = name
                     self.draft?.key = UUID()
+                    dirty = true
                 }, save: { saveRemote(draft.title, nil) })
             } else if let draft {
                 SmartEditor(draft: draft, creating: newTitle != nil, session: session, expired: expired, local: model.canSaveSmart, remote: remote != nil && !loading,
                             grouped: grouped, extended: session.libraryAccess != nil || remote?.contains(where: { $0.definition?.extended == true }) == true,
                             cancel: back, saveLocal: saveLocal, saveRemote: { saveRemote($0, $1) },
-                            review: { self.draft = $0 })
+                            review: { self.draft = $0; dirty = true },
+                            onEdit: { dirty = true })
                     .disabled(pending != nil)
             } else if let directTarget {
                 VStack(spacing: 14) {
@@ -112,7 +115,7 @@ struct SmartPlaylists: View {
                     }
                 }
                 if target == nil {
-                    Button { message = nil; draft = SmartDraft() } label: {
+                    Button { message = nil; dirty = false; draft = SmartDraft() } label: {
                         HStack(spacing: 6) {
                             AppGlyph(name: "plus").frame(width: 16, height: 16)
                             Text("New smart playlist").font(.headline)
@@ -123,7 +126,7 @@ struct SmartPlaylists: View {
                 HStack {
                     Button("Back", action: close)
                     Spacer()
-                    if target == nil { Button("New smart playlist") { message = nil; draft = SmartDraft() } }
+                    if target == nil { Button("New smart playlist") { message = nil; dirty = false; draft = SmartDraft() } }
                 }
                 #endif
                 ScrollView {
@@ -187,6 +190,9 @@ struct SmartPlaylists: View {
             loading = false
         }
         .onDisappear { pending?.cancel() }
+        #if os(iOS)
+        .interactiveDismissDisabled(dirty || pending != nil)
+        #endif
         .modalDialog("Delete smart playlist?", isPresented: Binding(
             get: { removal != nil }, set: { if !$0 { removal = nil } }
         ), presenting: removal) { item in
@@ -208,9 +214,11 @@ struct SmartPlaylists: View {
             try Task.checkCancellation()
             switch target {
             case .device(let list):
+                dirty = false
                 draft = SmartDraft(title: list.title, rules: list.rules, local: list)
             case .account(let list):
                 remote = [list]
+                dirty = false
                 draft = remoteDraft(list)
             case .readOnly:
                 message = pin.kind == .smart ? "This smart playlist is read-only in OtoHari." : "Device playlists are read-only right now."
@@ -236,7 +244,7 @@ struct SmartPlaylists: View {
         else if failed { Button("Retry account playlists") { revision += 1 }.listeningSecondary() }
         else if remote != nil {
             if grouped && target == nil {
-                Button { message = nil; draft = SmartDraft(account: AccountRules()) } label: {
+                Button { message = nil; dirty = false; draft = SmartDraft(account: AccountRules()) } label: {
                     HStack(spacing: 6) {
                         AppGlyph(name: "plus").frame(width: 16, height: 16)
                         Text("New DN smart playlist")
@@ -247,6 +255,7 @@ struct SmartPlaylists: View {
             if grouped && target == nil && session.libraryAccess != nil && !session.offlineOnly {
                 NspButton(session: session, expired: expired) { report in
                     message = nil
+                    dirty = true
                     draft = SmartDraft(title: report.title, account: report.rules, importedNames: report.artists)
                 }
             }
@@ -293,7 +302,7 @@ struct SmartPlaylists: View {
                 Button("View songs") { open(pin) }.frame(maxWidth: .infinity).listeningSecondary()
                 PinButton(pin, model: model).frame(maxWidth: .infinity).listeningSecondary()
                 if editable {
-                    Button("Edit") { message = nil; draft = item }.frame(maxWidth: .infinity).listeningSecondary()
+                    Button("Edit") { message = nil; dirty = false; draft = item }.frame(maxWidth: .infinity).listeningSecondary()
                     Button("Delete", role: .destructive) { removal = item }.frame(maxWidth: .infinity)
                 }
             }
@@ -314,7 +323,7 @@ struct SmartPlaylists: View {
                 Button("View songs") { open(pin) }
                 PinButton(pin, model: model)
                 if editable {
-                    Button("Edit") { message = nil; draft = item }
+                    Button("Edit") { message = nil; dirty = false; draft = item }
                     Button("Delete") { removal = item }
                 }
             }
@@ -325,7 +334,7 @@ struct SmartPlaylists: View {
     private func back() {
         guard pending == nil else { return }
         message = nil
-        if directTarget != nil || initial != nil || initialDN != nil { close() } else { draft = nil }
+        if directTarget != nil || initial != nil || initialDN != nil { close() } else { draft = nil; dirty = false }
     }
 
     private func saved(_ pin: Pin, deleted: Bool) {
@@ -343,6 +352,7 @@ struct SmartPlaylists: View {
             message = "Playlist changed. Reopen it before editing."
             failed = directTarget != nil
             draft = nil
+            dirty = false
             return
         }
         model.saveSmart(list)
@@ -354,7 +364,7 @@ struct SmartPlaylists: View {
             Task { await store.rememberMatches(previous, songs: []) }
         }
         saved(list.pin, deleted: false)
-        if directTarget != nil { close() } else { draft = nil }
+        if directTarget != nil { close() } else { draft = nil; dirty = false }
     }
 
     private func write(_ action: @escaping @MainActor () async throws -> Void) {
@@ -366,6 +376,7 @@ struct SmartPlaylists: View {
                 try await action()
                 if directTarget != nil { close(); return }
                 draft = nil
+                dirty = false
                 if initialDN != nil { close() }
             } catch {
                 guard !Task.isCancelled else { return }
@@ -375,7 +386,8 @@ struct SmartPlaylists: View {
                     if directTarget != nil {
                         failed = true
                         draft = nil
-                    } else if draft?.account == nil && newTitle == nil { draft = nil }
+                        dirty = false
+                    } else if draft?.account == nil && newTitle == nil { draft = nil; dirty = false }
                 } else { message = "Couldn’t confirm the change. Check DN before retrying." }
                 // A network failure leaves the edited draft and its revision intact.
                 if directTarget == nil { revision += 1 }
@@ -439,6 +451,7 @@ private struct SmartEditor: View {
     let saveLocal: (DeviceList) -> Void
     let saveRemote: (String, Int) -> Void
     let review: (SmartDraft) -> Void
+    var onEdit: () -> Void = {}
     @State private var filtering = false
 
     private var title: String { draft.title.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -501,6 +514,7 @@ private struct SmartEditor: View {
             .onExitCommand(perform: cancel)
             #endif
         }
+        .onChange(of: draft) { _ in onEdit() }
     }
 
     private var invalidHint: String {

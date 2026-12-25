@@ -5,13 +5,199 @@ import OtoHariCore
 import OtoHariHome
 import OtoHariPlayback
 
+#if os(iOS)
+enum LibraryNavRoute: Hashable {
+    case category(Destination)
+    case section(key: String, returnHome: Bool, historyIndex: Int)
+    case detail(id: String, kind: Pin.Kind, historyIndex: Int)
+    case boardBlock(LibraryBlock, saved: Bool)
+    case boardItem(String)
+    case fileSearch
+    case fileSearchBlock(LibraryBlock)
+    case fileSearchItem(String)
+    case playlistDiscovery
+    case byEar
+    case explore(String)
+    case catalog(String)
+    case weekly(WeeklyTab)
+    case weeklySettings
+    case discoverChoices
+    case taste
+    case recap(Int)
+    case builder
+    case smart
+    case editions(String)
+    case albumTransfers(String)
+    case history
+}
+
+struct LibraryNavState: Equatable {
+    struct HistoryEntry: Equatable {
+        let destination: Destination
+        let detail: Pin?
+        let sectionKey: String?
+        let returnHome: Bool
+        let shelf: String?
+        let fromSmart: Bool
+        let hasByEar: Bool
+        let guideID: String?
+    }
+
+    let tab: Destination
+    let detail: Pin?
+    let sectionKey: String?
+    let returnHome: Bool
+    let historyShelf: HomeShelf?
+    let phoneSearch: Bool
+    let requests: Bool
+    let onBoard: Bool
+    let downloadedHome: Bool
+    let boardBlock: LibraryBlock?
+    let boardSelected: String?
+    let fileSearchActive: Bool
+    let fileSearchBlock: LibraryBlock?
+    let fileSearchSelected: String?
+    let history: [HistoryEntry]
+    let editionsPinID: String?
+    let albumTransfers: String?
+    let playlistDiscovery: Bool
+    let byEarActive: Bool
+    let exploreID: String?
+    let catalogKey: String?
+    let weekly: WeeklyTab?
+    let weeklySettings: Bool
+    let discoverChoices: Bool
+    let taste: Bool
+    let recap: Int?
+    let builderActive: Bool
+    let smart: Bool
+    let historyOpen: Bool
+}
+
+enum LibraryNavSync {
+    static func rootTab(for state: LibraryNavState) -> Destination? {
+        if state.requests { return nil }
+        if state.phoneSearch || state.tab == .all { return .all }
+        if let first = state.history.first {
+            switch first.destination {
+            case .home: return .home
+            case .discover: return .discover
+            case .all: return .all
+            default: return .collection
+            }
+        }
+        if state.tab == .home || state.returnHome { return .home }
+        if state.tab == .discover { return .discover }
+        if state.tab == .queue { return .queue }
+        return .collection
+    }
+
+    static func path(for state: LibraryNavState) -> [LibraryNavRoute] {
+        if state.requests { return [] }
+        var routes: [LibraryNavRoute] = []
+        if state.fileSearchActive {
+            routes.append(.fileSearch)
+            if let block = state.fileSearchBlock {
+                routes.append(.fileSearchBlock(block))
+                if let selected = state.fileSearchSelected {
+                    routes.append(.fileSearchItem(selected))
+                }
+            }
+            return routes
+        }
+        if state.onBoard || state.downloadedHome {
+            if let block = state.boardBlock {
+                routes.append(.boardBlock(block, saved: state.downloadedHome))
+                if let selected = state.boardSelected {
+                    routes.append(.boardItem(selected))
+                }
+            }
+            appendSubpages(for: state, into: &routes)
+            return routes
+        }
+
+        let isLibraryCategory: (Destination, Bool, String?) -> Bool = { dest, returnHome, sectionKey in
+            !returnHome && sectionKey == nil && !state.phoneSearch &&
+                (Destination.library.contains(dest) || dest == .downloads || dest == .added)
+        }
+
+        if !state.history.isEmpty {
+            for (idx, entry) in state.history.enumerated() {
+                if idx == 0 && entry.detail == nil && isLibraryCategory(entry.destination, entry.returnHome, entry.sectionKey) {
+                    routes.append(.category(entry.destination))
+                }
+                if entry.fromSmart {
+                    routes.append(.smart)
+                }
+                if entry.hasByEar {
+                    routes.append(.byEar)
+                } else if entry.detail == nil, let guideID = entry.guideID {
+                    routes.append(.explore(guideID))
+                }
+                if entry.detail == nil && (entry.sectionKey != nil || entry.returnHome) {
+                    let key = entry.sectionKey ?? entry.shelf ?? entry.destination.rawValue
+                    routes.append(.section(key: key, returnHome: entry.returnHome, historyIndex: idx))
+                }
+                if let pin = entry.detail {
+                    routes.append(.detail(id: pin.id, kind: pin.kind, historyIndex: idx))
+                }
+            }
+        }
+
+        if let pin = state.detail {
+            if state.history.isEmpty && isLibraryCategory(state.tab, state.returnHome, state.sectionKey) {
+                routes.append(.category(state.tab))
+            }
+            routes.append(.detail(id: pin.id, kind: pin.kind, historyIndex: state.history.count))
+        } else if state.sectionKey != nil || state.returnHome {
+            let key = state.sectionKey ?? state.historyShelf?.rawValue ?? state.tab.rawValue
+            routes.append(.section(key: key, returnHome: state.returnHome, historyIndex: state.history.count))
+        } else if isLibraryCategory(state.tab, state.returnHome, state.sectionKey) {
+            routes.append(.category(state.tab))
+        }
+
+        appendSubpages(for: state, into: &routes)
+        return routes
+    }
+
+    private static func appendSubpages(for state: LibraryNavState, into routes: inout [LibraryNavRoute]) {
+        if let pinID = state.editionsPinID {
+            routes.append(.editions(pinID))
+        } else if let transfers = state.albumTransfers {
+            routes.append(.albumTransfers(transfers))
+        } else if state.playlistDiscovery {
+            routes.append(.playlistDiscovery)
+        } else if state.byEarActive {
+            routes.append(.byEar)
+        } else if let exploreID = state.exploreID {
+            routes.append(.explore(exploreID))
+        } else if let catalogKey = state.catalogKey {
+            routes.append(.catalog(catalogKey))
+        } else if let weekly = state.weekly {
+            routes.append(.weekly(weekly))
+        } else if state.weeklySettings {
+            routes.append(.weeklySettings)
+        } else if state.discoverChoices {
+            routes.append(.discoverChoices)
+        } else if state.taste {
+            routes.append(.taste)
+        } else if let year = state.recap {
+            routes.append(.recap(year))
+        } else if state.builderActive {
+            routes.append(.builder)
+        } else if state.smart {
+            routes.append(.smart)
+        } else if state.historyOpen {
+            routes.append(.history)
+        }
+    }
+}
+#endif
+
 extension Library {
     #if os(iOS)
     var phoneRoute: String {
-        if settings { return "settings" }
         if gridTarget != nil { return "editor" }
-        if playerQueue || quickQueue { return "queue" }
-        if expanded { return "player" }
         if requests { return "requests" }
         if fileSearch != nil { return "downloads" }
         if catalog { return "catalog" }
@@ -20,6 +206,60 @@ extension Library {
         if builder != nil { return "builder" }
         if editing { return "layout" }
         return tab.rawValue + "/" + (detail?.id ?? "")
+    }
+
+    var navState: LibraryNavState {
+        let activeBoard = downloadedHome ? downloadedBoard : board
+        return LibraryNavState(
+            tab: tab,
+            detail: detail,
+            sectionKey: source.section?.key,
+            returnHome: source.returnHome,
+            historyShelf: source.historyShelf,
+            phoneSearch: phoneSearch,
+            requests: requests,
+            onBoard: onBoard,
+            downloadedHome: downloadedHome,
+            boardBlock: activeBoard.block,
+            boardSelected: activeBoard.selected,
+            fileSearchActive: fileSearch != nil,
+            fileSearchBlock: fileSearch?.block,
+            fileSearchSelected: fileSearch?.selected,
+            history: history.map { page in
+                LibraryNavState.HistoryEntry(
+                    destination: page.source.destination,
+                    detail: page.source.detail,
+                    sectionKey: page.source.section?.key,
+                    returnHome: page.source.returnHome,
+                    shelf: page.shelf,
+                    fromSmart: page.fromSmart,
+                    hasByEar: page.byEar != nil,
+                    guideID: page.guide?.id
+                )
+            },
+            editionsPinID: editions ? detail?.id : nil,
+            albumTransfers: albumTransfers,
+            playlistDiscovery: playlistDiscovery,
+            byEarActive: byEar != nil,
+            exploreID: (exploring || guide != nil) ? (guide?.id ?? "charts") : nil,
+            catalogKey: catalog ? (initialArtist?.id ?? (lookup ?? source.query)) : nil,
+            weekly: weekly,
+            weeklySettings: weeklySettings,
+            discoverChoices: choices != nil,
+            taste: taste,
+            recap: recap,
+            builderActive: builder != nil,
+            smart: smart,
+            historyOpen: historyOpen && !settings
+        )
+    }
+
+    var computedNavPath: [LibraryNavRoute] {
+        LibraryNavSync.path(for: navState)
+    }
+
+    var activeRootTab: Destination? {
+        LibraryNavSync.rootTab(for: navState)
     }
     #endif
 
@@ -116,8 +356,6 @@ extension Library {
     // continuation, begin a waveform decode or change the listener's settings.
     @ViewBuilder func swipePreview(_ origin: SwipeOrigin, step: Int) -> some View {
         switch origin {
-        case .browsing:
-            settingsDirectoryPreview
         case .section:
             if let target = dockTarget(step: step) {
                 if target.id == "settings" {
@@ -144,36 +382,7 @@ extension Library {
                     }.padding([.top, .horizontal], screenInset).foregroundStyle(uiColors.text)
                 }
             }
-        case .player(.mini), .player(.queue):
-            if let track = player.current {
-                PhonePlayerPreview(player: player, session: session, song: track)
-            }
-        case .player(.playing) where step > 0:
-            VStack(spacing: 10) {
-                QueueView(player: player, prefs: player.preferences, session: session, expired: {},
-                          canSave: savedQueues != nil, showSaved: {}, savePlaylist: { _ in }, back: {}, fromPlayer: true, more: { _ in })
-            }.padding(screenInset)
-        case .player(.playing), .settings:
-            VStack(alignment: .leading, spacing: 12) {
-                if home && !requests && fileSearch == nil {
-                    PhoneHeader(offline: session.offlineOnly || savedHome == true, settings: {})
-                    if !downloadedHome { yearBanner }
-                } else {
-                    Text(requests ? language[.requests] : detail?.title ?? navigationLabel(tab))
-                        .font(.title2.bold()).foregroundStyle(uiColors.heading)
-                }
-                if requests || fileSearch != nil {
-                    Divider()
-                } else if onBoard {
-                    libraryBoardPreview
-                } else {
-                    homePreviewRows
-                }
-                Spacer(minLength: 0)
-                phoneDock(split: false)
-                    .padding(.horizontal, player.preferences.interfaceAppearance.floating ? 0 : -screenInset)
-            }.padding([.top, .horizontal], screenInset).foregroundStyle(uiColors.text)
-        case .page:
+        case .browsing, .settings, .player, .page:
             EmptyView()
         }
     }
@@ -188,6 +397,95 @@ extension Library {
     }
 
     func libraryRoutes(automaticLayout: LayoutTarget, split: Bool, metrics: AdaptiveLayoutMetrics) -> AnyView {
+        #if os(iOS)
+        if let style = fullVisual, player.current != nil, !expanded {
+            return routePage {
+                FullVisual(player: player, session: session, style: style, change: { fullVisual = $0 }, close: { fullVisual = nil })
+                    .background { PlayerScreen(player: player) }
+            }
+        }
+        if let choices = $collections.whilePresented() {
+            return routePage {
+                CollectionPicker(session: session, player: player, layout: model.layout, draft: choices, expired: forget, add: {
+                    smart = false
+                    smartInitial = nil
+                    collections = nil
+                    playlistTool = .add($0)
+                }) { collections = nil }
+            }
+        } else if let draft = $selection.whilePresented() {
+            return routePage {
+                TrackPicker(session: session, player: player, draft: draft, add: {
+                    selection = nil
+                    playlistTool = .add($0)
+                }, close: { selection = nil })
+            }
+        } else if managingSections || sectionDraft != nil {
+            return routePage {
+                FilterManager(model: model, initial: sectionDraft) { sectionDraft = nil; managingSections = false }
+            }
+        } else if !settings && editing && onBoard {
+            return routePage {
+                LibraryEditor(model: model, language: language) { _ in editing = false }
+            }
+        } else if !settings && editing && discover {
+            return routePage {
+                DiscoverEditor(model: model, language: language) { saved in
+                    editing = false
+                    if saved {
+                        if model.discover.sections.contains(.deck), !guides.contains(where: { $0.block == .deck }) {
+                            refresh(reset: true)
+                        }
+                        opened = opened.filter { !$0.hasPrefix("discover.") }
+                        restored = nil
+                    }
+                }
+            }
+        } else if !settings && editing {
+            return routePage {
+                HomeEditor(model: model, language: language, pinsOnly: arrangingPins, transfer: { code, review in
+                    HomeLayoutTransfer(code: code, review: review)
+                }) { saved in
+                    let onlyPins = arrangingPins
+                    closeHomeEditor()
+                    if saved && !onlyPins {
+                        opened = []
+                        refresh(reset: true)
+                    }
+                }
+            }
+        } else if !settings, let downloadDraft, let store = player.downloads {
+            return routePage {
+                DownloadOptions(store: store, draft: downloadDraft, lists: model.layout.smart, filters: model.filters, session: session) { self.downloadDraft = nil }
+            }
+        } else if let dnDraft {
+            return routePage {
+                AccountEditor(session: session, rules: dnDraft, name: "", names: filterArtistNames, expired: forget, close: { self.dnDraft = nil },
+                              update: { next, _ in self.dnDraft = next }, save: {
+                    self.dnDraft = nil
+                    filterArtists(source.artistScope, rules: SmartRules(), group: dnDraft)
+                }, destination: tab, pickedArtist: { filterArtistNames[$0.key] = $0.title })
+            }
+        } else if filtering {
+            return routePage {
+                TrackFilters(rules: source.rules, favorites: tab == .favorites, advanced: true, cancel: { filtering = false }) { applied in
+                    filtering = false
+                    filterArtists(source.artistScope, rules: applied, clearOrder: true)
+                }
+            }
+        } else if !expanded && !quickQueue, let playlistTool {
+            return routePage {
+                PlaylistTools(session: session, tool: playlistTool, owner: model.storageKey, expired: forget,
+                              changed: reconcilePlaylist, close: closePlaylist)
+            }
+        } else if !settings, let gridTarget {
+            return routePage {
+                GridEditor(prefs: player.preferences, profile: gridTarget, screenInset: screenInset) { self.gridTarget = nil }
+            }
+        } else {
+            return nowPlayingRoutes(automaticLayout: automaticLayout, split: split, metrics: metrics)
+        }
+        #else
         if let style = fullVisual, player.current != nil {
             return routePage {
                 FullVisual(player: player, session: session, style: style, change: { fullVisual = $0 }, close: { fullVisual = nil })
@@ -280,6 +578,7 @@ extension Library {
         } else {
             return discoveryRoutes(automaticLayout: automaticLayout, split: split, metrics: metrics)
         }
+        #endif
     }
 
     #if os(iOS)
@@ -304,11 +603,7 @@ extension Library {
     #endif
 
     @ViewBuilder private func exploreDock(tablet: Bool) -> some View {
-        #if os(iOS)
-        phoneDock(split: false, tablet: tablet)
-        #else
         EmptyView()
-        #endif
     }
 
     private func byEarPage(_ visit: ByEarVisit, tablet: Bool = false) -> AnyView {
@@ -598,12 +893,258 @@ extension Library {
     }
 
     #if os(iOS)
-    @ViewBuilder private func phoneBrowser(split: Bool, metrics: AdaptiveLayoutMetrics) -> some View {
-        if playlistDiscovery { playlistDiscoveryPage(tablet: metrics.isTabletLayout) }
-        else if let byEar { byEarPage(byEar, tablet: metrics.isTabletLayout) }
-        else if exploring || guide != nil { explorePage(tablet: metrics.isTabletLayout) }
-        else if catalog { catalogPage(tablet: metrics.isTabletLayout) }
-        else { browsing(split: split && recap == nil, metrics: metrics) }
+    @ViewBuilder private func phoneNavigationPage<Content: View>(split: Bool, metrics: AdaptiveLayoutMetrics, @ViewBuilder _ content: () -> Content) -> some View {
+        content()
+            .padding(.vertical, screenInset)
+            .padding(.leading, metrics.isTabletLayout ? 0 : screenInset)
+            .padding(.trailing, split ? 0 : screenInset)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(uiColors.canvas.ignoresSafeArea())
+    }
+
+    @ViewBuilder private func phoneRootScreen(split: Bool, metrics: AdaptiveLayoutMetrics, isTop: Bool) -> some View {
+        if activeRootTab == nil {
+            RequestList(session: session, player: player, expired: forget) { requests = false }
+        } else if (activeRootTab == .collection && (!isTop || !onBoard || board.block != nil))
+            || (downloadedHome && !isTop && downloadedBoard.block != nil) {
+            boardRootSnapshot(downloaded: downloadedHome)
+        } else if !isTop, let first = history.first, first.source.detail == nil, first.source.section == nil, !first.source.returnHome {
+            snapshotPage(first)
+        } else {
+            browsing(split: split && recap == nil, metrics: metrics)
+        }
+    }
+
+    @ViewBuilder private func phoneDestinationView(_ route: LibraryNavRoute, automaticLayout: LayoutTarget, split: Bool, metrics: AdaptiveLayoutMetrics, isTop: Bool) -> some View {
+        switch route {
+        case .editions:
+            if let detail, detail.kind == .album {
+                AlbumVersions(session: session, player: player, library: tracks, libraryComplete: completeAlbum,
+                              pin: detail, profile: album.profile, expired: forget, open: {
+                    editions = false
+                    go(tab, $0, replaceCopy: true)
+                }) { editions = false }
+            }
+        case .albumTransfers(let group):
+            ServerDownloadList(session: session, player: player, expired: forget, group: group) {
+                self.albumTransfers = nil
+            }
+        case .playlistDiscovery:
+            playlistDiscoveryPage(tablet: metrics.isTabletLayout)
+        case .byEar:
+            if let activeByEar = byEar ?? history.last(where: { $0.byEar != nil })?.byEar {
+                byEarPage(activeByEar, tablet: metrics.isTabletLayout)
+            }
+        case .explore:
+            explorePage(tablet: metrics.isTabletLayout)
+        case .catalog:
+            catalogPage(tablet: metrics.isTabletLayout)
+        case .weekly(let initial):
+            let origin = selectedPick == nil ? nil : restored
+            let leave = {
+                weekly = nil
+                selectedPick = nil
+                refreshPreferences()
+            }
+            WeeklyPicks(session: session, player: player, initial: initial, selected: selectedPick, expired: forget,
+                        open: { go(tab, $0, shelf: origin?.shelf, returnKey: origin?.pinID) }, close: leave)
+                .modifier(artistSelection("weekly", leave: leave))
+        case .weeklySettings:
+            WeeklySettings(session: session, expired: forget) { weeklySettings = false }
+        case .discoverChoices:
+            DiscoverChoicesScreen(session: session, initial: choices ?? "", expired: forget) {
+                choices = nil
+                refreshPreferences()
+            }
+        case .taste:
+            TasteView(session: session, seeds: [], expired: forget, first: groupFirst) {
+                taste = false
+                groupFirst = nil
+                refreshPreferences()
+            }
+        case .recap(let year):
+            YearReview(session: session, player: player, model: model, initial: year, expired: forget,
+                       open: { go(tab, $0) }, phone: YearActions(settings: { settings = true },
+                            selectYear: { recap = $0 })) { recap = nil }
+        case .builder:
+            if let mixSource = builder {
+                MixBuilder(session: session, player: player, model: model, expired: forget,
+                           open: { builder = nil; go(tab, $0) }, source: mixSource) { builder = nil }
+            }
+        case .smart:
+            SmartPlaylists(session: session, model: model, player: player, initial: smartInitial,
+                           initialDN: source.accountPlaylist,
+                           initialNames: filterArtistNames, expired: forget,
+                           select: { shuffling = nil; collections = $0 },
+                           open: { pin in
+                               let fromManager = smartTarget == nil
+                               closeSmart()
+                               if detail?.id != pin.id { go(tab, pin, fromSmart: fromManager) }
+                           }, target: smartTarget, changed: smartChanged, close: closeSmart)
+                .modifier(PhoneSelectionScope(session: session, player: player, layout: model.layout,
+                                              route: ["smart"], expired: forget, add: {
+                    closeSmart()
+                    playlistTool = .add($0)
+                }, model: phoneSelection))
+        case .history:
+            HistoryScreen(session: session, expired: forget, started: { importPrompt = .progress($0) }) { changed in
+                historyOpen = false
+                if changed {
+                    model.invalidateHistory()
+                    extras = HomePicks()
+                    loadedShelves = []
+                    if home || discover {
+                        reloadShelves(requested)
+                        refresh(reset: true)
+                    }
+                }
+            }
+        case .fileSearch:
+            if !isTop {
+                VStack(alignment: .leading, spacing: 12) {
+                    SubpageHeader(title: language[.searchDownloads], backLabel: language[.back], back: {})
+                    Spacer(minLength: 0)
+                }
+            } else {
+                browsing(split: split && recap == nil, metrics: metrics)
+            }
+        case .fileSearchBlock(let block):
+            if !isTop {
+                VStack(alignment: .leading, spacing: 12) {
+                    SubpageHeader(title: model.library.label(block, language), eyebrow: language[.downloads], backLabel: language[.back], back: {})
+                    Spacer(minLength: 0)
+                }
+            } else {
+                browsing(split: split && recap == nil, metrics: metrics)
+            }
+        case .fileSearchItem:
+            browsing(split: split && recap == nil, metrics: metrics)
+        case .boardBlock(let block, let saved):
+            if !isTop {
+                VStack(alignment: .leading, spacing: 12) {
+                    SubpageHeader(title: model.library.label(block, language), eyebrow: saved ? language[.downloads] : language[.library], backLabel: language[.back], back: {})
+                    Spacer(minLength: 0)
+                }
+            } else {
+                browsing(split: split && recap == nil, metrics: metrics)
+            }
+        case .boardItem:
+            browsing(split: split && recap == nil, metrics: metrics)
+        case .category, .section(_, _, let idx) where idx == history.count, .detail(_, _, let idx) where idx == history.count:
+            if !isTop, case .category = route, let first = history.first, first.source.detail == nil {
+                snapshotPage(first)
+            } else {
+                browsing(split: split && recap == nil, metrics: metrics)
+            }
+        case .section(_, _, let idx), .detail(_, _, let idx):
+            if history.indices.contains(idx) {
+                snapshotPage(history[idx])
+            } else {
+                browsing(split: split && recap == nil, metrics: metrics)
+            }
+        }
+    }
+
+    @ViewBuilder private func boardRootSnapshot(downloaded: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(downloaded ? language[.home] : language[.library])
+                .font(.largeTitle.bold()).foregroundStyle(uiColors.heading)
+            libraryBoardPreview
+            Spacer(minLength: 0)
+        }
+    }
+
+    @ViewBuilder private func snapshotPage(_ page: ReturnPage) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let pin = page.source.detail {
+                if pin.kind == .album {
+                    PhoneAlbumBar(pinned: true, back: {}) { EmptyView() }
+                } else {
+                    SubpageHeader(title: pin.title, eyebrow: pin.label(language), backLabel: language[.back], back: {})
+                }
+            } else if let section = page.source.section {
+                SubpageHeader(title: section.name, backLabel: language[.back], back: {})
+            } else if let shelf = page.source.historyShelf {
+                SubpageHeader(title: model.layout.title(shelf, language), backLabel: language[.back], back: {})
+            } else if let category = LibraryPages.categories.first(where: { $0.destination == page.source.destination }) {
+                categoryHeader(category)
+            } else if page.source.destination == .home {
+                PhoneHeader(offline: session.offlineOnly || savedHome == true, settings: {})
+                if !downloadedHome { yearBanner }
+            } else {
+                Text(navigationLabel(page.source.destination)).font(.title2.bold()).foregroundStyle(uiColors.heading)
+            }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 10) {
+                    if let pin = page.source.detail, pin.kind == .album {
+                        HStack(spacing: 12) {
+                            AlbumThumbnail(session: session, id: pin.key, side: 64)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(pin.title).font(.title3.bold()).foregroundStyle(uiColors.heading)
+                                if !pin.detail.isEmpty { Text(pin.detail).font(.subheadline).foregroundStyle(uiColors.muted) }
+                            }
+                        }
+                    }
+                    if !page.picks.isEmpty {
+                        ForEach(page.picks.prefix(20)) { pick in
+                            HStack(spacing: 10) {
+                                AlbumThumbnail(session: session, id: pick.pin.directTrack?.albumId ?? pick.pin.key,
+                                               side: 44, artist: pick.pin.kind == .artist ? pick.pin : nil)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(pick.pin.title).font(.body.weight(.semibold)).foregroundStyle(uiColors.text)
+                                    if !pick.pin.detail.isEmpty { Text(pick.pin.detail).font(.caption).foregroundStyle(uiColors.muted) }
+                                }.lineLimit(1)
+                            }
+                        }
+                    } else {
+                        ForEach(page.tracks.prefix(20)) { track in
+                            HStack(spacing: 10) {
+                                AlbumThumbnail(session: session, id: track.albumId, side: 44)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(track.title).font(.body.weight(.semibold)).foregroundStyle(uiColors.text)
+                                    Text(track.artistName).font(.caption).foregroundStyle(uiColors.muted)
+                                }.lineLimit(1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func popNavRoute(_ route: LibraryNavRoute) {
+        switch route {
+        case .editions: editions = false
+        case .albumTransfers: albumTransfers = nil
+        case .playlistDiscovery: closePlaylistDiscovery()
+        case .byEar: byEar = nil
+        case .explore: leaveExplore()
+        case .catalog: leaveCatalog()
+        case .weekly:
+            weekly = nil
+            selectedPick = nil
+            refreshPreferences()
+        case .weeklySettings: weeklySettings = false
+        case .discoverChoices:
+            choices = nil
+            refreshPreferences()
+        case .taste:
+            taste = false
+            groupFirst = nil
+            refreshPreferences()
+        case .recap: recap = nil
+        case .builder: builder = nil
+        case .smart: closeSmart()
+        case .history: historyOpen = false
+        case .fileSearchItem: fileSearch?.back()
+        case .fileSearchBlock: fileSearch?.back()
+        case .fileSearch: fileSearch = nil
+        case .boardItem: (downloadedHome ? downloadedBoard : board).back()
+        case .boardBlock: (downloadedHome ? downloadedBoard : board).back()
+        case .detail: backToList()
+        case .section: leaveSection()
+        case .category: go(.collection)
+        }
     }
     #endif
 
@@ -611,84 +1152,99 @@ extension Library {
         let activeLayout = player.preferences.layoutOverride ?? automaticLayout
         #if os(iOS)
         let activeRailTab: Destination? = requests ? nil : (fromSearch || fileSearch != nil ? .all : tab)
+        let popAllowed = !phoneSelection.isSelecting && !editing && !editingPlaylist && playlistWrite == nil &&
+            gridTarget == nil && downloadDraft == nil && dnDraft == nil && !filtering &&
+            !managingSections && sectionDraft == nil && playlistTool == nil && collections == nil && selection == nil
+        let activePath = computedNavPath
         return routePage {
-            ZStack {
-                HStack(spacing: 0) {
-                    if metrics.isTabletLayout {
-                        TabletNavigationRail(
-                            tab: activeRailTab,
-                            offline: session.offlineOnly || savedHome == true,
-                            downloads: player.downloads != nil,
-                            corners: CGFloat(theme.style?.corners ?? 12),
-                            collapsed: tabletRailCollapsedBinding(metrics: metrics),
-                            requests: openRequestsTab,
-                            settings: { settings = true },
-                            go: selectRoot
-                        )
-                        .padding(.leading, -screenInset)
-                        .padding(.vertical, -screenInset)
-                    }
-                    LibraryContent { self.phoneBrowser(split: split, metrics: metrics) }
-                        .padding(.leading, metrics.isTabletLayout ? screenInset : 0)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .onAppear { if player.current == nil { playerOrigin = nil } }
-                        .sectionSwipe(dockSwipePage(split: split || metrics.isTabletLayout)) { step in
-                            if let target = dockTarget(step: step) {
-                                selectDockItem(target)
-                            }
+            HStack(spacing: 0) {
+                if metrics.isTabletLayout {
+                    TabletNavigationRail(
+                        tab: activeRailTab,
+                        offline: session.offlineOnly || savedHome == true,
+                        downloads: player.downloads != nil,
+                        corners: CGFloat(theme.style?.corners ?? 12),
+                        collapsed: tabletRailCollapsedBinding(metrics: metrics),
+                        requests: openRequestsTab,
+                        settings: { settings = true },
+                        go: selectRoot
+                    )
+                    .padding(.leading, -screenInset)
+                    .padding(.vertical, -screenInset)
+                }
+                HStack(spacing: metrics.isTabletLayout ? 20 : 36) {
+                    NavigationStack(path: $navPath) {
+                        phoneNavigationPage(split: split, metrics: metrics) {
+                            phoneRootScreen(split: split, metrics: metrics, isTop: activePath.isEmpty)
                         }
-                        .background { playlistActionTarget }
-                        .opacity(quickQueue ? 0 : 1)
-                        .disabled(quickQueue || expanded)
-                        .accessibilityHidden(quickQueue || actions != nil || expanded)
-                        .allowsHitTesting(actions == nil && !expanded)
-                        .overlay {
-                            if quickQueue && !expanded {
-                                VStack(alignment: .leading) {
+                        .toolbar(.hidden, for: .navigationBar)
+                        .interactivePop(enabled: false)
+                        .navigationDestination(for: LibraryNavRoute.self) { route in
+                            let isTop = activePath.last == route
+                            phoneNavigationPage(split: split, metrics: metrics) {
+                                phoneDestinationView(route, automaticLayout: automaticLayout, split: split, metrics: metrics, isTop: isTop)
+                            }
+                            .toolbar(.hidden, for: .navigationBar)
+                            .interactivePop(enabled: popAllowed)
+                        }
+                    }
+                    .padding(.vertical, -screenInset)
+                    .padding(.leading, metrics.isTabletLayout ? 0 : -screenInset)
+                    .padding(.trailing, split ? 0 : -screenInset)
+                    .onAppear {
+                        let target = computedNavPath
+                        if navPath != target {
+                            var t = Transaction(); t.disablesAnimations = true
+                            withTransaction(t) { navPath = target }
+                        }
+                    }
+                    .onChange(of: navState) { [oldState = navState] nextState in
+                        let nextPath = LibraryNavSync.path(for: nextState)
+                        guard navPath != nextPath else { return }
+                        let rootChanged = LibraryNavSync.rootTab(for: oldState) != LibraryNavSync.rootTab(for: nextState)
+                        if rootChanged {
+                            var t = Transaction(); t.disablesAnimations = true
+                            withTransaction(t) { navPath = nextPath }
+                        } else {
+                            navPath = nextPath
+                        }
+                    }
+                    .onChange(of: navPath) { nextPath in
+                        let expected = computedNavPath
+                        guard nextPath != expected, nextPath.count < expected.count else { return }
+                        let popped = expected[nextPath.count..<expected.count].reversed()
+                        for route in popped {
+                            popNavRoute(route)
+                        }
+                    }
+                    .sectionSwipe(dockSwipePage(split: split || metrics.isTabletLayout)) { step in
+                        if let target = dockTarget(step: step) {
+                            selectDockItem(target)
+                        }
+                    }
+                    .background { playlistActionTarget }
+                    .modifier(PhoneDock(controls: phoneDock(split: split, tablet: metrics.isTabletLayout), inset: screenInset))
+                    if split {
+                        if metrics.isTabletLayout {
+                            TabletSplitPlayerPanel(
+                                panelWidth: CGFloat(metrics.splitPanelWidth),
+                                playerContent: { size in
+                                    playerPanel(target: player.preferences.layoutOverride ?? windowTarget(size))
+                                },
+                                queueContent: {
                                     queuePanel
                                 }
-                                .padding(.leading, metrics.isTabletLayout ? screenInset : 0)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                            )
+                        } else {
+                            GeometryReader { panel in
+                                playerPanel(target: player.preferences.layoutOverride ?? windowTarget(panel.size))
                             }
                         }
-                }
-                .accessibilityHidden(actions != nil || expanded)
-                .allowsHitTesting(actions == nil && !expanded)
-                .overlay {
-                    if let track = actions, !expanded {
-                        browseTrackMenu(track, target: activeLayout).padding(-screenInset).id(track.id)
                     }
                 }
-
-                if expanded {
-                    // The dock extends past the page inset. Size the sliding layer
-                    // to the whole screen, keeping only its controls inset.
-                    let inset = immersivePlayer(activeLayout) ? CGFloat.zero : screenInset
-                    let grid = PlayerGrid.defaultGrid(for: activeLayout, grids: player.preferences.grids, bar: player.preferences.timeline)
-                    let overlay = grid.overlayHeader && !inlineLyrics && playerVisual == .none
-                    phoneExpandedPlayer(automaticLayout: automaticLayout, activeLayout: activeLayout, grid: grid, overlay: overlay)
-                        .padding(overlay ? 0 : inset)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background { AlbumBackdrop() }
-                        .allowsHitTesting(!playerQueue)
-                        .accessibilityHidden(playerQueue)
-                        .modifier(PhoneSlideLayers(route: "player", revealsUnderlay: true,
-                                                   collapseRequest: collapseRequest,
-                                                   collapse: { playerPane(.mini) }) { origin, step in
-                            if step > 0 { swipePreview(origin, step: step) }
-                        })
-                        .padding(-inset)
-                }
-
-                if expanded && playerQueue {
-                    VStack(spacing: 10) { queuePanel }
-                        .padding(screenInset)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background { AlbumBackdrop() }
-                        .background { playlistActionTarget }
-                        .modifier(PhoneSlideLayers(route: "queue", revealsUnderlay: true) { _, _ in EmptyView() })
-                        .padding(-screenInset)
-                }
+                .padding(.leading, metrics.isTabletLayout ? screenInset : 0)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .onAppear { if player.current == nil { playerOrigin = nil } }
             }
         }
         #else
@@ -775,11 +1331,10 @@ extension Library {
     }
 
     #if os(iOS)
-    @ViewBuilder private func phoneExpandedPlayer(automaticLayout: LayoutTarget, activeLayout: LayoutTarget,
-                                                   grid: PlayerGrid, overlay: Bool) -> some View {
+    @ViewBuilder func phoneExpandedPlayer(automaticLayout: LayoutTarget, activeLayout: LayoutTarget,
+                                          grid: PlayerGrid, overlay: Bool) -> some View {
         if immersivePlayer(activeLayout) {
             LibraryContent { self.playerPanel(target: activeLayout) }
-                .playerSwipe(.playing, enabled: true, move: playerPane)
                 .background { playlistActionTarget }
                 .statusBarHidden()
                 .persistentSystemOverlays(.hidden)
@@ -788,7 +1343,7 @@ extension Library {
                 .accessibilityAction(.escape) { collapsePlayer() }
                 .accessibilityAction(named: Text("Back to music")) { collapsePlayer() }
         } else {
-            PhoneGridFrame(grid: grid, overlay: overlay, move: playerPane, header: {
+            PhoneGridFrame(grid: grid, overlay: overlay, move: nil, header: {
                 HStack {
                     Button(action: collapsePlayer) {
                         GridHeaderIcon(name: "chevron_down")
@@ -813,46 +1368,237 @@ extension Library {
         }
     }
 
-    var phoneEdgeBackAction: (() -> Void)? {
-        if fullVisual != nil { return { fullVisual = nil } }
-        // Never interfere with vertical player/queue modals, active editors, or multi-select.
-        if expanded || quickQueue || lyrics || timerOpen || ratingTrack != nil || actions != nil { return nil }
-        if editing || editingPlaylist || gridTarget != nil || downloadDraft != nil || dnDraft != nil
-            || filtering || managingSections || sectionDraft != nil || playlistTool != nil
-            || collections != nil || selection != nil || phoneSelection.isSelecting || playlistWrite != nil {
-            return nil
+    @ViewBuilder func phoneExpandedPlayerSheet(automaticLayout: LayoutTarget, activeLayout: LayoutTarget) -> some View {
+        let inset = immersivePlayer(activeLayout) ? CGFloat.zero : screenInset
+        let grid = PlayerGrid.defaultGrid(for: activeLayout, grids: player.preferences.grids, bar: player.preferences.timeline)
+        let overlay = grid.overlayHeader && !inlineLyrics && playerVisual == .none
+        phoneExpandedPlayer(automaticLayout: automaticLayout, activeLayout: activeLayout, grid: grid, overlay: overlay)
+            .padding(overlay ? 0 : inset)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background { AlbumBackdrop() }
+            .presentationDragIndicator(.visible)
+            .sheet(isPresented: $playerQueue) {
+                phoneQueueSheet(fromPlayer: true, activeLayout: activeLayout)
+            }
+            .sheet(isPresented: $lyrics) {
+                phoneLyricsSheet
+            }
+            .sheet(isPresented: $timerOpen) {
+                phoneSleepSheet
+            }
+            .sheet(item: $ratingTrack) { track in
+                phoneRatingSheet(track)
+            }
+            .sheet(item: $radioTrack) { track in
+                phoneRadioSheet(track)
+            }
+            .sheet(isPresented: Binding(get: { !playerQueue && showQueueSuggestions }, set: { if !$0 { showQueueSuggestions = false } })) {
+                phoneSuggestionsSheet
+            }
+            .sheet(item: Binding(get: { !playerQueue ? actions : nil }, set: { if $0 == nil { actions = nil } })) { track in
+                phoneTrackActionsSheet(track, target: activeLayout)
+            }
+            .sheet(item: Binding(get: { !playerQueue ? playlistTool : nil }, set: { if $0 == nil { playlistTool = nil } })) { tool in
+                PlaylistTools(session: session, tool: tool, owner: model.storageKey, expired: forget,
+                              changed: reconcilePlaylist, close: closePlaylist)
+                    .padding(screenInset)
+                    .listeningSheetSurface()
+                    .presentationDragIndicator(.visible)
+            }
+            .sheet(isPresented: $settings, onDismiss: { settingsTopic = nil; settingsTab = .audio }) {
+                phoneSettingsSheet(automaticLayout: automaticLayout)
+            }
+            .fullScreenCover(item: $gridTarget) { target in
+                GridEditor(prefs: player.preferences, profile: target, screenInset: screenInset) {
+                    self.gridTarget = nil
+                }
+                .padding(screenInset)
+                .listeningSheetSurface()
+            }
+            .fullScreenCover(item: $fullVisual) { style in
+                if player.current != nil {
+                    FullVisual(player: player, session: session, style: style, change: { fullVisual = $0 }, close: { fullVisual = nil })
+                        .background { PlayerScreen(player: player) }
+                }
+            }
+    }
+
+    @ViewBuilder func phoneQueueSheet(fromPlayer: Bool, activeLayout: LayoutTarget) -> some View {
+        VStack(spacing: 10) { queuePanel }
+            .padding(screenInset)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background { AlbumBackdrop() }
+            .background { playlistActionTarget }
+            .presentationDragIndicator(.visible)
+            .sheet(isPresented: Binding(get: { savedFilter != nil && savedQueues != nil },
+                                        set: { if !$0 { savedFilter = nil } })) {
+                if let savedFilter, let savedQueues {
+                    savedQueueSheet(savedFilter, store: savedQueues)
+                        .padding(16)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .background(uiColors.surface.ignoresSafeArea())
+                        .presentationDetents([.medium, .large])
+                        .presentationDragIndicator(.visible)
+                }
+            }
+            .sheet(item: $actions) { track in
+                phoneTrackActionsSheet(track, target: activeLayout)
+            }
+            .sheet(item: $playlistTool) { tool in
+                PlaylistTools(session: session, tool: tool, owner: model.storageKey, expired: forget,
+                              changed: reconcilePlaylist, close: closePlaylist)
+                    .padding(screenInset)
+                    .listeningSheetSurface()
+                    .presentationDragIndicator(.visible)
+            }
+            .sheet(isPresented: $showQueueSuggestions) {
+                phoneSuggestionsSheet
+            }
+    }
+
+    @ViewBuilder func phoneSettingsSheet(automaticLayout: LayoutTarget) -> some View {
+        let editorPresented = Binding<Bool>(
+            get: { editing || gridTarget != nil || historyOpen || downloadDraft != nil },
+            set: { open in
+                guard !open else { return }
+                closeHomeEditor()
+                gridTarget = nil
+                historyOpen = false
+                downloadDraft = nil
+            }
+        )
+        PlaybackSettings(session: session, player: player, prefs: player.preferences, automaticLayout: automaticLayout,
+                         back: closeSettings, signOut: forget, editGrid: { gridTarget = $0 }, history: { historyOpen = true },
+                         navigate: navigateFromSettings,
+                         layoutEditor: layoutEditorAction,
+                         downloadOptions: downloadSettingsAction, swipeBack: false,
+                         selected: $settingsTopic, settingsTab: $settingsTab)
+            .presentationDragIndicator(.visible)
+            .fullScreenCover(isPresented: editorPresented) {
+                Group {
+                    if editing && onBoard {
+                        LibraryEditor(model: model, language: language) { _ in editing = false }
+                    } else if editing && discover {
+                        DiscoverEditor(model: model, language: language) { saved in
+                            editing = false
+                            if saved {
+                                if model.discover.sections.contains(.deck), !guides.contains(where: { $0.block == .deck }) {
+                                    refresh(reset: true)
+                                }
+                                opened = opened.filter { !$0.hasPrefix("discover.") }
+                                restored = nil
+                            }
+                        }
+                    } else if editing {
+                        HomeEditor(model: model, language: language, pinsOnly: arrangingPins, transfer: { code, review in
+                            HomeLayoutTransfer(code: code, review: review)
+                        }) { saved in
+                            let onlyPins = arrangingPins
+                            closeHomeEditor()
+                            if saved && !onlyPins {
+                                opened = []
+                                refresh(reset: true)
+                            }
+                        }
+                    } else if let gridTarget {
+                        GridEditor(prefs: player.preferences, profile: gridTarget, screenInset: screenInset) {
+                            self.gridTarget = nil
+                        }
+                    } else if historyOpen {
+                        HistoryScreen(session: session, expired: forget, started: { importPrompt = .progress($0) }) { changed in
+                            historyOpen = false
+                            if changed {
+                                model.invalidateHistory()
+                                extras = HomePicks()
+                                loadedShelves = []
+                                if home || discover {
+                                    reloadShelves(requested)
+                                    refresh(reset: true)
+                                }
+                            }
+                        }
+                    } else if let downloadDraft, let store = player.downloads {
+                        DownloadOptions(store: store, draft: downloadDraft, lists: model.layout.smart, filters: model.filters, session: session) {
+                            self.downloadDraft = nil
+                        }
+                    }
+                }
+                .padding(screenInset)
+                .listeningSheetSurface()
+            }
+    }
+
+    @ViewBuilder var phoneLyricsSheet: some View {
+        if let track = player.current {
+            LyricsView(session: session, track: track, player: player, close: { lyrics = false })
+                .id(track.id)
+                .padding(screenInset)
+                .background { if expanded { PlayerScreen(player: player) } }
+                .listeningSheetSurface()
+                .presentationDragIndicator(.visible)
         }
-        if settings { return nil } // PlaybackSettings owns the directory and its child routes.
-        if editions { return { editions = false } }
-        if albumTransfers != nil { return { albumTransfers = nil } }
-        if exploring || guide != nil { return nil } // Explore owns its nested pages and Back gesture.
-        if playlistDiscovery { return closePlaylistDiscovery }
-        if catalog { return nil } // CatalogSearch owns Back, including the selected artist.
-        if smart { return { closeSmart() } }
-        if builder != nil { return { builder = nil } }
-        if byEar != nil { return nil } // By Ear handles picker and pending station cancellation.
-        if choices != nil { return { choices = nil } }
-        if taste { return { taste = false } }
-        if weekly != nil { return nil } // WeeklyPicks owns its nested routes and selected album.
-        if weeklySettings { return { weeklySettings = false } }
-        if showQueueSuggestions { return { showQueueSuggestions = false } }
-        if radioTrack != nil { return { radioTrack = nil } }
-        if historyOpen { return { historyOpen = false } }
-        if recap != nil { return { recap = nil } }
-        if let results = fileSearch {
-            return {
-                if results.block != nil { results.back() } else { fileSearch = nil }
+    }
+
+    var phoneSleepSheet: some View {
+        SleepPanel(player: player) { timerOpen = false }
+            .presentationDragIndicator(.visible)
+    }
+
+    func phoneRatingSheet(_ track: Track) -> some View {
+        ScrollView {
+            VStack(spacing: 18) {
+                HStack {
+                    Spacer()
+                    PhoneAlbumButton(label: language[.close], icon: "x") { ratingTrack = nil }
+                }
+                Text(track.title).font(.title2.bold()).lineLimit(2).multilineTextAlignment(.center)
+                Text(track.artistName).foregroundStyle(.secondary)
+                Feedback(session: session, track: track, store: player.downloads, changed: feedbackChanged).id(track.id)
+            }.padding(20)
+        }
+        .listeningSheetSurface()
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+
+    func phoneRadioSheet(_ track: Track) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                PhoneAlbumButton(label: language[.back], icon: "chevron_left", raised: false) { radioTrack = nil }
+                Text("Track radio").font(.title2.bold()).foregroundStyle(.tint)
+                Spacer()
+            }
+            ScrollView {
+                VStack(spacing: 20) {
+                    SoundMixPicker(session: session, player: player, track: track, expired: forget,
+                                   standalone: true) { started in
+                        radioTrack = nil
+                        if started { playerPane(.playing) }
+                    }.id(track.id)
+                }.padding(4)
             }
         }
-        if onBoard && (board.selected != nil || board.block != nil) {
-            return { board.back() }
+        .padding(screenInset)
+        .listeningSheetSurface()
+        .presentationDragIndicator(.visible)
+    }
+
+    var phoneSuggestionsSheet: some View {
+        SuggestionList(session: session, player: player, expired: forget) { showQueueSuggestions = false }
+            .id(player.queueID)
+            .padding(screenInset)
+            .listeningSheetSurface()
+            .presentationDragIndicator(.visible)
+    }
+
+    @ViewBuilder func phoneTrackActionsSheet(_ track: Track, target: LayoutTarget) -> some View {
+        if expanded && !playerQueue {
+            trackMenu(track, target: target)
+                .listeningSheetSurface()
+                .presentationDragIndicator(.visible)
+        } else {
+            browseTrackMenu(track, target: target).id(track.id)
         }
-        if detail != nil { return { backToList() } }
-        if source.section != nil || source.returnHome { return { leaveSection() } }
-        if (Destination.library.contains(tab) || tab == .downloads || tab == .added) && !phoneSearch {
-            return { go(.collection) }
-        }
-        return nil
     }
     #endif
 
@@ -977,7 +1723,7 @@ extension Library {
     }
 
     @ViewBuilder private func browseContent(metrics: AdaptiveLayoutMetrics, split: Bool) -> some View {
-        if let year = recap {
+        if television, let year = recap {
             YearReview(session: session, player: player, model: model, initial: year, expired: forget,
                        open: { go(tab, $0) }, phone: YearActions(settings: { settings = true },
                             selectYear: { recap = $0 })) { recap = nil }
@@ -1026,7 +1772,7 @@ extension Library {
         } else { LibraryContent { self.results(metrics: metrics, split: split) } }
     }
 
-    private func browsing(split: Bool, metrics: AdaptiveLayoutMetrics) -> some View {
+    func browsing(split: Bool, metrics: AdaptiveLayoutMetrics) -> some View {
         VStack(spacing: television ? 24 : 6) {
             LibraryContent { self.browseHeader(tablet: metrics.isTabletLayout) }
             HStack(spacing: television ? 36 : (metrics.isTabletLayout ? 20 : 36)) {
@@ -1041,34 +1787,14 @@ extension Library {
                                               route: selectionRoute, expired: forget, add: { playlistTool = .add($0) },
                                               model: phoneSelection, removal: playlistRemoval,
                                               manageDownloads: tab == .downloads && detail == nil && fileSearch == nil))
-                #endif
+                #else
                 if split {
-                    #if os(iOS)
-                    if metrics.isTabletLayout {
-                        TabletSplitPlayerPanel(
-                            panelWidth: CGFloat(metrics.splitPanelWidth),
-                            playerContent: { size in
-                                playerPanel(target: player.preferences.layoutOverride ?? windowTarget(size))
-                            },
-                            queueContent: {
-                                queuePanel
-                            }
-                        )
-                    } else {
-                        GeometryReader { panel in
-                            playerPanel(target: player.preferences.layoutOverride ?? windowTarget(panel.size))
-                        }
-                    }
-                    #else
                     GeometryReader { panel in
                         playerPanel(target: player.preferences.layoutOverride ?? windowTarget(panel.size))
                     }
-                    #endif
                 }
+                #endif
             }
-            #if os(iOS)
-            .modifier(PhoneDock(controls: phoneDock(split: split, tablet: metrics.isTabletLayout), inset: screenInset))
-            #endif
             #if os(tvOS)
             if !split {
                 MiniPlayer(session: session, player: player, prefs: player.preferences,
@@ -1080,6 +1806,13 @@ extension Library {
     }
 
     #if os(iOS)
+    var fileSearchObserver: AnyPublisher<Void, Never> {
+        guard let fileSearch else { return Empty().eraseToAnyPublisher() }
+        return fileSearch.$block.dropFirst().map { _ in () }
+            .merge(with: fileSearch.$selected.dropFirst().map { _ in () })
+            .eraseToAnyPublisher()
+    }
+
     var selectionRoute: [String] {
         let visible = fileSearch ?? (downloadedHome ? downloadedBoard : board)
         return [tab.rawValue, detail?.id ?? "", source.query, search, String(revision),
@@ -1100,7 +1833,6 @@ extension Library {
                                 requests: openRequestsTab, settings: { settings = true }, go: selectRoot)
             }
         }
-        .preserveEdgeBackExclusion()
     }
     #endif
 }
