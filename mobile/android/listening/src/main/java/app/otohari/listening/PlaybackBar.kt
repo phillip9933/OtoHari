@@ -78,16 +78,23 @@ internal fun WaveformProgress.display() = when (this) {
 internal fun waveformPeaks(library: LibraryPlayer, track: Track, length: Long, active: Boolean,
                            requested: Boolean = true): PlaybackWaveform {
     if (!requested) return PlaybackWaveform()
-    // Opening a menu suspends analysis. Keep the completed rail behind the menu,
-    // but never let the next queue entry inherit the previous song's peaks.
+    // Keep the completed rail across transient inactivity, but never let the
+    // next queue entry inherit the previous song's peaks.
     val occurrence by library.occurrence.collectAsState()
+    val prepared by library.mediaPrepared.collectAsState()
+    val validLength = length in 1..3600000L
     var waveform by remember(library, track.id, occurrence) { mutableStateOf(PlaybackWaveform(status = "Loading waveform…")) }
     if (waveform.complete) return waveform
     if (!active) return if (waveform.peaks.isNotEmpty()) waveform else PlaybackWaveform()
-    val prepared by library.mediaPrepared.collectAsState()
     if (!prepared) return PlaybackWaveform(status = if (library.playbackFailed) "No waveform" else "Play for waveform")
-    if (length !in 1..3600000L) return PlaybackWaveform(status = "No waveform")
-    LaunchedEffect(library, track.id, occurrence) {
+    if (!validLength) return PlaybackWaveform(
+        status = if (length <= 0L && library.player.playbackState == androidx.media3.common.Player.STATE_BUFFERING)
+            "Loading waveform…" else "No waveform"
+    )
+    LaunchedEffect(library, track.id, occurrence, active, prepared, validLength) {
+        if (waveform.status == "No waveform") {
+            waveform = PlaybackWaveform(status = "Loading waveform…")
+        }
         val saved = library.hasLocalWaveformSource(track.id)
         suspend fun analyze(savedOnly: Boolean): Boolean = coroutineScope {
             // Conflate decoder callbacks on the worker. Only this occurrence writes Compose state.
@@ -104,7 +111,9 @@ internal fun waveformPeaks(library: LibraryPlayer, track: Track, length: Long, a
                         progress.value = update
                 }
             } finally { updates.cancel() }
-            waveform = PlaybackWaveform(result, if (result.isEmpty()) "No waveform" else null)
+            if (library.occurrence.value == occurrence && library.current?.id == track.id) {
+                waveform = PlaybackWaveform(result, if (result.isEmpty()) "No waveform" else null)
+            }
             result.isNotEmpty()
         }
         val complete = analyze(savedOnly = false)

@@ -12,14 +12,11 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.otohari.core.*
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withContext
 
 @Composable
 fun ColumnScope.DiscoverEditor(
     model: HomeModel, button: @Composable (String, () -> Unit) -> Unit,
-    readEarlier: (suspend () -> String?)? = null, phone: Boolean = false, showRequests: Boolean = true,
+    phone: Boolean = false, showRequests: Boolean = true,
     language: AppLanguage = AppLanguage.en, close: (Boolean) -> Unit
 ) {
     val owner = model.storageKey
@@ -27,14 +24,6 @@ fun ColumnScope.DiscoverEditor(
     var draft by remember(model, owner) { mutableStateOf(initial) }
     var editingTitle by remember(model, owner) { mutableStateOf<DiscoverBlock?>(null) }
     var heading by remember(model, owner) { mutableStateOf("") }
-    val review = readEarlier?.let { read ->
-        earlierBoard(model, draft, language, false, read, button,
-            { raw, snapshot -> EarlierDiscover.read(raw, snapshot)?.let { it.layout to it.skipped } },
-            { layout -> (layout.shortcuts + layout.sections).map {
-                layout.label(it, language) to if (it.section) layout.displays[it].summary(language) else null
-            } }
-        ) { editingTitle = null; draft = it }
-    }
     val choices = DiscoverBlock.entries.filter { showRequests || it != DiscoverBlock.Requests }
     SectionEditor(InterfaceLabel.BoardDiscover, language, choices, draft.visible.filter { it in choices }, draft.displays, { it.displayKey },
         { draft.label(it, language, editor = true) }, { it.section }, {
@@ -57,7 +46,7 @@ fun ColumnScope.DiscoverEditor(
         editor = { block ->
             if (editingTitle == block) BoardHeadingEditor(block.label(language), heading, language, button,
                 { heading = it }, { draft = draft.renamed(block, heading); editingTitle = null }, { editingTitle = null })
-        }, review = review.takeIf { editingTitle == null })
+        })
 }
 
 @Composable
@@ -74,74 +63,10 @@ private fun BoardHeadingEditor(label: String, heading: String, language: AppLang
     LaunchedEffect(input) { input.requestFocus() }
 }
 
-// Keep the read and pending draft outside the lazy row so scrolling cannot trigger a second read.
-@Composable
-private fun <D : Any> earlierBoard(model: HomeModel, draft: D, language: AppLanguage, library: Boolean,
-                                   read: suspend () -> String?, button: Control, parse: (String, D) -> Pair<D, Int>?,
-                                   rows: (D) -> List<Pair<String, String?>>, use: (D) -> Unit): @Composable () -> Unit {
-    val owner = model.storageKey
-    var undo by remember(model, owner) { mutableStateOf<Pair<D, D>?>(null) }
-    var reading by remember(model, owner, draft) { mutableStateOf(false) }
-    var message by remember(model, owner, draft) { mutableStateOf<InterfaceLabel?>(null) }
-    var review by remember(model, owner, draft) { mutableStateOf<Pair<D, Int>?>(null) }
-    LaunchedEffect(reading, model, owner, draft) {
-        if (!reading) return@LaunchedEffect
-        try {
-            val raw = read()
-            if (raw == null) message = InterfaceLabel.BoardNotFound
-            else {
-                val candidate = withContext(Dispatchers.Default) { checkNotNull(parse(raw, draft)) }
-                if (model.storageKey == owner) review = candidate
-            }
-        } catch (_: Exception) {
-            coroutineContext.ensureActive()
-            message = InterfaceLabel.BoardUnreadable
-        }
-        reading = false
-    }
-    return {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            val candidate = review
-            when {
-                reading -> Text(language[InterfaceLabel.BoardReading])
-                candidate != null -> {
-                    rows(candidate.first).forEach { (title, display) ->
-                        Column {
-                            Text(title, style = MaterialTheme.typography.titleMedium)
-                            if (display != null) Text(display, style = MaterialTheme.typography.bodyMedium)
-                        }
-                    }
-                    if (candidate.second > 0) Text(language[InterfaceLabel.BoardSkipped] + " · " + candidate.second)
-                    if (library) Text(language[InterfaceLabel.BoardKeepFilters])
-                    Text(language[InterfaceLabel.BoardDraftHint])
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        button(language[InterfaceLabel.BoardUse]) {
-                            undo = draft to candidate.first
-                            review = null
-                            use(candidate.first)
-                        }
-                        button(language[InterfaceLabel.HomeDismissReview]) { review = null }
-                    }
-                }
-                else -> {
-                    button(language[if (library) InterfaceLabel.BoardReviewLibrary else InterfaceLabel.BoardReviewDiscover]) {
-                        message = null
-                        reading = true
-                    }
-                    message?.let { Text(language[it]) }
-                    undo?.takeIf { it.second == draft }?.let { previous ->
-                        button(language[InterfaceLabel.BoardUndo]) { use(previous.first); undo = null }
-                    }
-                }
-            }
-        }
-    }
-}
-
 @Composable
 fun ColumnScope.LibraryEditor(model: HomeModel, button: @Composable (String, () -> Unit) -> Unit,
                               phone: Boolean = false, language: AppLanguage = AppLanguage.en, filterCreator: FilterCreator? = null,
-                              pages: LibraryPagePreferences? = null, readEarlier: (suspend () -> String?)? = null,
+                              pages: LibraryPagePreferences? = null,
                               close: (Boolean) -> Unit) {
     val owner = model.storageKey
     val initial = remember(model, owner) { model.library }
@@ -151,12 +76,6 @@ fun ColumnScope.LibraryEditor(model: HomeModel, button: @Composable (String, () 
     var filters by remember(model, owner) { mutableStateOf(original) }
     var editingTitle by remember(model, owner) { mutableStateOf<LibraryBlock?>(null) }
     var heading by remember(model, owner) { mutableStateOf("") }
-    val review = readEarlier?.let { read ->
-        earlierBoard(model, draft, language, true, read, button,
-            { raw, snapshot -> EarlierLibrary.read(raw, snapshot)?.let { it.layout to it.skipped } },
-            { layout -> layout.visible.map { layout.label(it, language) to layout.displays[it].summary(language) } }
-        ) { editingTitle = null; draft = it }
-    }
     SectionEditor(InterfaceLabel.BoardLibrary, language, LibraryBlock.entries, draft.visible, draft.displays, { it.displayKey },
         { draft.label(it, language) }, { true }, {
             editingTitle = null
@@ -181,7 +100,7 @@ fun ColumnScope.LibraryEditor(model: HomeModel, button: @Composable (String, () 
         editor = { block ->
             if (editingTitle == block) BoardHeadingEditor(language[block.heading], heading, language, button,
                 { heading = it }, { draft = draft.renamed(block, heading); editingTitle = null }, { editingTitle = null })
-        }, review = review.takeIf { editingTitle == null },
+        },
         custom = { if (model.filtersAvailable) filterPositions(filters, false, draft.visible.map { draft.label(it, language) }, button, language) { filters = it } })
 }
 
@@ -195,7 +114,7 @@ private fun <T : Any> ColumnScope.SectionEditor(
     previewByDefault: Boolean = true, pageOptions: @Composable () -> Unit = {},
     editFilters: (List<FilteredSection>) -> Unit = {}, filterCreator: FilterCreator? = null,
     rename: ((T) -> Unit)? = null, editor: @Composable (T) -> Unit = {},
-    review: (@Composable () -> Unit)? = null, custom: LazyListScope.() -> Unit = {}
+    custom: LazyListScope.() -> Unit = {}
 ) {
     var failed by remember { mutableStateOf(false) }
     var charts by remember { mutableStateOf(false) }
@@ -283,7 +202,6 @@ private fun <T : Any> ColumnScope.SectionEditor(
                 }
             }
             item { button(language[InterfaceLabel.BoardRestore]) { defaults(); expanded = null } }
-            if (review != null) item { review() }
         }
         return
     }
@@ -299,7 +217,6 @@ private fun <T : Any> ColumnScope.SectionEditor(
             button(language[InterfaceLabel.BoardRestore]) { defaults(); selected = null }
         }
         if (failed) item { Text(language[InterfaceLabel.PinSaveError]) }
-        if (review != null) item { review() }
         custom()
         for (sections in listOf(false, true)) {
             if (all.none { isSection(it) == sections }) continue

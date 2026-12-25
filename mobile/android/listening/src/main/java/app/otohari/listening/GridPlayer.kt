@@ -32,7 +32,8 @@ internal fun GridPlayer(grid: PlayerGrid, account: DroppedNeedle.Session, librar
                         track: Track, queue: List<Track>, index: Int, playing: Boolean, television: Boolean,
                         active: Boolean, lyricPanel: LyricPanel, lyrics: () -> Unit, actions: () -> Unit, showQueue: () -> Unit,
                         rate: () -> Unit, feedbackChanged: () -> Unit, settings: () -> Unit, timer: () -> Unit, close: () -> Unit, playlist: () -> Unit, soundMix: () -> Unit,
-                        follow: (Track, TrackLink) -> Unit, fullVisual: (Visualizer) -> Unit = {}) {
+                        follow: (Track, TrackLink) -> Unit, fullVisual: (Visualizer) -> Unit = {},
+                        waveformActive: Boolean = active) {
     val language = LocalLanguage.current.active
     val focus = remember { FocusRequester() }
     val target = remember(grid) { DeckTarget(focus) }
@@ -55,7 +56,7 @@ internal fun GridPlayer(grid: PlayerGrid, account: DroppedNeedle.Session, librar
     var length by remember(track) { mutableLongStateOf(library.duration) }
     var buffered by remember(track) { mutableLongStateOf(library.availablePosition) }
     var seekable by remember(track) { mutableStateOf(false) }
-    if (active) LaunchedEffect(player, track) {
+    if (active || waveformActive) LaunchedEffect(player, track) {
         while (true) {
             buffered = library.availablePosition
             position = player.currentPosition
@@ -64,7 +65,7 @@ internal fun GridPlayer(grid: PlayerGrid, account: DroppedNeedle.Session, librar
             delay(300)
         }
     }
-    val peaks = waveformPeaks(library, track, length, active, requested = grid.usesWaveform)
+    val peaks = waveformPeaks(library, track, length, waveformActive, requested = grid.usesWaveform)
     val toggle: @Composable (Int?) -> Unit = { glyph ->
         val (label, icon) = when {
             radio == RadioStatus.Finding -> language[InterfaceLabel.StopAutoplay] to Transport.Stop

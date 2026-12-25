@@ -5,8 +5,6 @@ import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 
-class EarlierPlaybackOwner internal constructor(val key: String, val server: String, val user: String)
-
 data class ListenerProfile(val key: String, val offline: Boolean)
 
 /** The caller provides only the profile associated with the current remembered credential.

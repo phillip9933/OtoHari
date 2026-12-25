@@ -9,27 +9,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import app.otohari.core.*
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withContext
 
 @Composable
 internal fun ArrangementEditor(
     current: HomeSetup, undo: HomeSetup?, apply: (HomeSetup) -> Unit, revert: () -> Unit, button: Control,
-    transfer: @Composable (String, (String) -> Unit) -> Unit, blocks: List<LibraryBlock>,
-    readLayout: (suspend () -> String?)?
+    transfer: @Composable (String, (String) -> Unit) -> Unit, blocks: List<LibraryBlock>
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
     var includeStyles by rememberSaveable { mutableStateOf(false) }
     var code by remember { mutableStateOf("") }
-    var imported by remember(current, blocks, readLayout != null) { mutableStateOf<SavedHome?>(null) }
-    var includeLibrary by remember(current, blocks, readLayout != null) { mutableStateOf(false) }
-    var reading by remember(current, blocks, readLayout != null) { mutableStateOf(false) }
-    var notice by remember(current, blocks, readLayout != null) { mutableStateOf<String?>(null) }
+    var imported by remember(current, blocks) { mutableStateOf<SavedHome?>(null) }
+    var includeLibrary by remember(current, blocks) { mutableStateOf(false) }
     var invalid by remember(current) { mutableStateOf(false) }
     fun input(raw: String) {
-        reading = false
-        notice = null
         val text = raw.trimEnd('\n', '\r').removePrefix(HomeSetup.QR_PREFIX)
         val json = text.firstOrNull { !it.isWhitespace() } in listOf('{', '[')
         // Discard pasted board data immediately. Never put a store document in the saved instance state.
@@ -37,21 +29,6 @@ internal fun ArrangementEditor(
         imported = if (json) SavedHome.read(text, current, blocks) else null
         invalid = if (json) imported == null else text.length > HomeSetup.LIMIT
         code = if (json || invalid) "" else text
-    }
-    LaunchedEffect(reading, current, blocks, readLayout != null) {
-        if (!reading || readLayout == null) return@LaunchedEffect
-        try {
-            val raw = readLayout()
-            if (raw == null) notice = "No earlier Home layout found for this account on this phone."
-            else {
-                imported = withContext(Dispatchers.Default) { SavedHome.read(raw, current, blocks) }
-                if (imported == null) notice = "No supported sections to import. Your draft is unchanged."
-            }
-        } catch (_: Exception) {
-            coroutineContext.ensureActive()
-            notice = "Couldn’t read the earlier layout. Your draft is unchanged."
-        }
-        reading = false
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         button(if (open) "Close layouts" else "Layouts and sharing") {
@@ -79,14 +56,6 @@ internal fun ArrangementEditor(
             }
             OutlinedTextField(value = code, onValueChange = ::input, singleLine = true,
                 modifier = Modifier.fillMaxWidth(), label = { Text("Layout code to preview") })
-            if (readLayout != null) {
-                button(if (reading) "Cancel review" else "Review earlier Home") {
-                    val start = !reading
-                    input("")
-                    reading = start
-                }
-                notice?.let { Text(it) }
-            }
             val saved = imported
             val proposed = if (includeLibrary) saved?.withLibrary else saved?.setup ?: current.preview(code)
             if (saved?.withLibrary != null) {
@@ -116,7 +85,7 @@ internal fun ArrangementEditor(
                     }
                 }
                 invalid || code.isNotBlank() -> Text("Check the layout code or saved Home data and try again.")
-                !reading && undo != null -> button("Undo layout", revert)
+                undo != null -> button("Undo layout", revert)
             }
         }
     }

@@ -70,7 +70,6 @@ internal class OutputMonitor(private val changed: (AudioOutput) -> Unit) {
             AudioFormat.ENCODING_PCM_32BIT -> "32-bit PCM"
             else -> null
         }
-        return AudioOutput(key, label, audioDescription(encoding, sampleRate, channelCount),
-            EarlierEqualizer.routeId(device.type, address, original))
+        return AudioOutput(key, label, audioDescription(encoding, sampleRate, channelCount))
     }
 }

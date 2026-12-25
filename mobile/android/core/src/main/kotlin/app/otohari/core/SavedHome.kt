@@ -27,6 +27,23 @@ data class SavedHome(val setup: HomeSetup, val skipped: Int, val customTitles: I
             "discover-your_top_albums" to HomeShelf.TopMonth
         )
 
+        private val modernIDs = mapOf(
+            "discover_queue" to "weekly_set",
+            "top_picks" to "weekly_set",
+            "listeners_like_you" to "weekly_set",
+            "artists_you_might_like" to "weekly_set",
+            "because_you_listen_to" to "taste",
+            "popular_in_your_genres" to "popular_albums",
+            "fresh_releases" to "new_from_your_artists",
+            "new_from_followed" to "new_from_your_artists",
+            "missing_essentials" to "gaps_in_your_artists",
+            "rediscover" to "from_your_shelves",
+            "unexplored_genres" to "genre_list",
+            "globally_trending" to "trending_artists"
+        )
+        private val retired = setOf("lastfm_recent_scrobbles", "lastfm_weekly_artist_chart", "lastfm_weekly_album_chart")
+        private fun migratedKey(key: String): String? = if (key in retired) null else modernIDs[key] ?: key
+
         private fun shelves(id: String): List<HomeShelf> = when (id) {
             "discover-from_your_shelves", "discover-rediscover" -> listOf(HomeShelf.Rediscover, HomeShelf.NeverPlayed)
             else -> listOfNotNull(library[id] ?: discover[id])
@@ -91,7 +108,7 @@ data class SavedHome(val setup: HomeSetup, val skipped: Int, val customTitles: I
                 val row = rows.getJSONObject(i)
                 val original = row.get("id") as String
                 val id = if (modern && original.startsWith("discover-")) {
-                    val key = EarlierDiscover.migratedKey(original.removePrefix("discover-"))
+                    val key = migratedKey(original.removePrefix("discover-"))
                     if (key == null) { skipped++; continue }
                     "discover-$key"
                 } else original

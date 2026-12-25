@@ -58,4 +58,30 @@ class PlaybackWaveformTest {
         checkSlider("Song waveform")
         ui.onNodeWithText("No waveform", useUnmergedTree = true).assertDoesNotExist()
     }
+
+    @Test fun transientZeroLengthAndInactiveTransitionDoNotLatchNoWaveform() {
+        val account = runBlocking { JourneyServer().client("otohari").link("Phone") {} }
+        val first = Track("1", "Midnight Lines", "Mira", "Night Signals", "record", 180.0)
+        val second = Track("2", "Second Light", "Mira", "Night Signals", "record", 180.0)
+        var track by mutableStateOf(first)
+        var length by mutableLongStateOf(0L)
+        var active by mutableStateOf(false)
+        ui.setContent {
+            val library = remember { LibraryPlayer(ui.activity, account, rememberQueue = false) }
+            DisposableEffect(library) { onDispose { library.release() } }
+            MaterialTheme {
+                val waveform = waveformPeaks(library, track, length, active = active)
+                SeekRow(library, track, true, length > 0, 0, length, 0, active,
+                    TimelineOptions(SeekStyle.Waveform), waveform)
+            }
+        }
+        // Track transitions while inactive and length is momentarily 0L.
+        ui.runOnIdle { track = second; length = 0L; active = false }
+        ui.onNodeWithText("No waveform", useUnmergedTree = true).assertDoesNotExist()
+        // Becoming active with a valid length recovers cleanly to Play for waveform (not stuck on No waveform).
+        ui.runOnIdle { active = true; length = 180000L }
+        ui.onNodeWithContentDescription("Track position").assertIsDisplayed()
+            .assert(hasStateDescription("0:00 / 3:00, Play for waveform"))
+        ui.onNodeWithText("No waveform", useUnmergedTree = true).assertDoesNotExist()
+    }
 }

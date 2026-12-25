@@ -39,7 +39,7 @@ import app.otohari.core.InterfaceAppearance
 import app.otohari.core.PanelSurface
 
 @Composable
-internal fun PhoneHeader(offline: Boolean, queue: (() -> Unit)?, settings: () -> Unit) {
+internal fun PhoneHeader(offline: Boolean, settings: () -> Unit) {
     val language = LocalLanguage.current.active
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Icon(painterResource(R.drawable.oh_symbol), "OtoHari", Modifier.size(54.dp, 34.dp), tint = lime)
@@ -48,7 +48,6 @@ internal fun PhoneHeader(offline: Boolean, queue: (() -> Unit)?, settings: () ->
                 Modifier.background(lime.copy(alpha = .12f), CircleShape).padding(horizontal = 10.dp, vertical = 5.dp),
                 color = lime, style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
-        if (queue != null) PhoneIcon(language[InterfaceLabel.PlayQueue], R.drawable.oh_list_music, queue)
         PhoneIcon(language[InterfaceLabel.Settings], R.drawable.oh_menu, settings)
     }
 }

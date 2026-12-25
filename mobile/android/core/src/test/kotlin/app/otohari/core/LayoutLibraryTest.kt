@@ -15,14 +15,12 @@ class LayoutLibraryTest {
         for (level in listOf(null, -1, 0, 101)) assertEquals(0f, fire.fireplaceVolume(true, level), 0f)
     }
 
-    @Test fun earlierHeadingsSurviveEditingAndCodeSharing() {
+    @Test fun headingsSurviveEditingAndCodeSharing() {
         val title = "🎵".repeat(32)
         val raw = """{"format":"droppedneedle-player-layout","version":3,"sections":[
             {"id":"player-up-next","title":"$title","preview":true,"grid":{"x":0,"y":0,"w":25,"h":12}},
             {"id":"player-toggle","title":"Music","showLabel":true,"labelName":" Listen ","preview":true,"grid":{"x":10,"y":15,"w":10,"h":6}}]}"""
-        val row = org.json.JSONObject().put("name", org.json.JSONObject.NULL).put("layout", raw)
-        val page = org.json.JSONObject().put("entries", org.json.JSONArray().put(row)).put("more", false)
-        val grid = EarlierLayouts.page(page.toString(), LayoutTarget.PhonePortrait, 0).choices.single().grid
+        val grid = requireNotNull(PlayerGrid.decode(raw))
         val next = grid.item(PlayerField.UpNext)!!
         assertEquals(title, next.displayTitle)
         assertNull(next.heading)
@@ -36,27 +34,6 @@ class LayoutLibraryTest {
         assertEquals(edited.tiles, PlayerLayoutCode.read(PlayerLayoutCode.encode(edited)!!)!!.tiles)
         assertNull(PlayerGrid.decode(raw.replace(title, title + "x")))
         assertNull(PlayerGrid.decode(raw.replace("\"Music\"", "false")))
-    }
-
-    @Test fun earlierBoardsPreviewWithoutDroppingUnsupportedTiles() {
-        val grid = PlayerGrid.record(true, halo = false)
-        fun row(name: String?, raw: String) = org.json.JSONObject().put("name", name ?: org.json.JSONObject.NULL).put("layout", raw)
-        val entries = org.json.JSONArray().put(row(null, grid.encode())).put(row("Jazz", grid.encode()))
-            .put(row("Newer", grid.encode().replace("player-artwork", "player-unknown"))).put(org.json.JSONObject.NULL)
-        val page = org.json.JSONObject().put("entries", entries).put("more", true).toString()
-        val result = EarlierLayouts.page(page, LayoutTarget.TabletLandscape, 0)
-        assertEquals(listOf("Current in 1.8", "Jazz"), result.choices.map { it.name })
-        assertEquals(2, result.skipped)
-        assertEquals(4, result.next)
-        for (choice in result.choices) {
-            assertEquals(grid.tiles, choice.grid.tiles)
-            assertEquals(LayoutTarget.PhoneLandscape, choice.target)
-            assertTrue(choice.label(LayoutTarget.TabletLandscape).contains("Scaled"))
-            assertFalse(choice.removable)
-        }
-        assertThrows(IllegalArgumentException::class.java) { EarlierLayouts.page(page, LayoutTarget.TV, 0) }
-        assertEquals(1, EarlierLayouts.page(page, LayoutTarget.PhoneLandscape, 4).choices.size)
-        assertNull(EarlierLayouts.page("""{"entries":[],"more":false}""", LayoutTarget.PhonePortrait, 0).next)
     }
 
     @Test fun seasonalWidgetsRespectLocalMonthAndRoundTripWithoutChangingOldLayouts() {

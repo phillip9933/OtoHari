@@ -29,7 +29,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.otohari.core.*
 import app.otohari.playback.LibraryPlayer
-import app.otohari.playback.EarlierCurve
 import app.otohari.playback.Equalization
 import kotlinx.coroutines.launch
 
@@ -639,42 +638,11 @@ private fun GainControls(library: LibraryPlayer, television: Boolean) {
 }
 
 @Composable
-private fun EarlierEqualizerControls(library: LibraryPlayer, eq: Equalization) {
-    val earlier = remember(library, eq.output, library.preferences.hasListener) {
-        library.preferences.earlierEqualizer()
-    } ?: return
-    var reviewing by remember(library, eq.output) { mutableStateOf(false) }
-    Key(if (reviewing) "Close 1.8 review" else "Review 1.8 equalizer") { reviewing = !reviewing }
-    if (!reviewing) return
-    Text("Choose what to copy. Each choice replaces that setting on this device.", color = muted)
-    earlier.music?.let { name ->
-        if (eq.music == name) Text("$name · Current music preset", color = lime)
-        else Key("Use $name music preset") { library.setMusicPreset(name) }
-    }
-    @Composable fun curve(item: EarlierCurve, label: String, current: SoundSettings?) {
-        val sound = item.settings
-        Text(label + if (sound.enabled) " · On" else " · Off")
-        Text(sound.levels.mapIndexed { i, level -> "${SoundSettings.bands[i]} Hz  $level dB" }
-            .joinToString("  ·  "), color = muted)
-        if (item.estimated) Text("Estimated for ten bands, limited to ±12 dB.", color = muted)
-        if (current?.enabled == sound.enabled && current.levels == sound.levels)
-            Text("Already in use", color = lime)
-        else Key("Copy $label") { library.restoreEarlierCurve(item) }
-    }
-    earlier.defaults?.let { curve(it, "Default EQ", eq.defaults) }
-    val output = eq.output
-    if (output != null) earlier.output?.let {
-        curve(it, "Separate EQ for " + output.name, eq.curve.takeIf { eq.assigned })
-    }
-}
-
-@Composable
 internal fun EqualizerControls(library: LibraryPlayer, television: Boolean) {
     val eq by library.preferences.equalizer.collectAsState()
     val language = LocalLanguage.current.active
     if (!television) {
         PhoneSettingTitle(language[InterfaceLabel.Equalizer])
-        EarlierEqualizerControls(library, eq)
     }
     val sound = eq.curve
     val presets = SoundSettings.presets

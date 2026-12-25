@@ -130,7 +130,6 @@ private fun AboutApp(session: DroppedNeedle.Session, offline: Boolean) {
         else -> version.orEmpty().ifBlank { language[InterfaceLabel.AppUnavailable] }
     })
     if (version == "") TextButton({ retry++ }) { Text(language[InterfaceLabel.Retry]) }
-    context.earlierStorage?.let { fact(language[InterfaceLabel.AppEarlier], it.description) }
 }
 
 @Composable

@@ -35,19 +35,15 @@ import kotlinx.coroutines.flow.asStateFlow
 class PlaybackPreferences internal constructor(
     private val prefs: SharedPreferences,
     private val network: ConnectivityManager?,
-    private val earlier: EarlierPlayback? = null,
     private val cellularDefault: Boolean = true
 ) {
     constructor(context: Context) : this(context.getSharedPreferences("playback", Context.MODE_PRIVATE),
-        context.getSystemService(ConnectivityManager::class.java), EarlierPlayback(context.applicationContext),
+        context.getSystemService(ConnectivityManager::class.java),
         !context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK))
-
-    init { earlier?.device(prefs) }
 
     private val interfaceKey = "interface.appearance"
     private val appearanceSettings = MutableStateFlow(InterfaceAppearance.restore(prefs.getString(interfaceKey, null)))
     val interfaceAppearance = appearanceSettings.asStateFlow()
-    val needsInterfaceImport get() = !prefs.contains(interfaceKey)
     fun setInterface(value: InterfaceAppearance) {
         prefs.edit().putString(interfaceKey, value.encode()).apply()
         appearanceSettings.value = value
@@ -175,17 +171,6 @@ class PlaybackPreferences internal constructor(
         val prefix = "output.${device.key}."
         val curve = if (prefs.contains(prefix + "eq")) loadCurve(prefix) else null
         soundState.value = previous.route(device, curve)
-    }
-
-    private var earlierOwner: app.otohari.core.EarlierPlaybackOwner? = null
-    fun earlierEqualizer() = earlier?.equalizer(earlierOwner, soundState.value.output)
-
-    internal fun restoreCurve(curve: EarlierCurve) {
-        val previous = soundState.value
-        val next = previous.restore(curve)
-        if (next == previous) return
-        storeCurve(curve.outputKey?.let { "output.$it." }.orEmpty(), curve.settings)
-        soundState.value = next
     }
 
     internal fun music(preset: String?) {
@@ -405,18 +390,6 @@ class PlaybackPreferences internal constructor(
         layouts.value = if (grid == null) layouts.value - target else layouts.value + (target to grid)
     }
 
-    fun needsPhoneSettings(key: String) = owner == key && (needsInterfaceImport || !prefs.contains("keepScreenOn") ||
-        !prefs.contains("$key.startScreen") || !prefs.contains("$key.mini"))
-
-    fun restorePhoneSettings(key: String, style: InterfaceAppearance, start: StartScreen, layout: MiniLayout, awake: Boolean) {
-        if (key != owner) return
-        // A listener can change individual preferences while the legacy store is opening.
-        if (needsInterfaceImport) setInterface(style)
-        if (!prefs.contains("keepScreenOn")) setKeepScreenOn(awake)
-        if (!prefs.contains("$key.startScreen")) setStartScreen(start)
-        if (!prefs.contains("$key.mini")) setMini(layout)
-    }
-
     private val opening = MutableStateFlow(StartScreen.Automatic)
     val startScreen = opening.asStateFlow()
 
@@ -455,12 +428,8 @@ class PlaybackPreferences internal constructor(
     private val profiles = MutableStateFlow(StreamProfiles())
     val values = profiles.asStateFlow()
 
-    internal fun connect(key: String, previous: app.otohari.core.EarlierPlaybackOwner? = null) {
+    internal fun connect(key: String) {
         if (owner != null) return
-        if (previous?.key == key) {
-            earlierOwner = previous
-            earlier?.listener(prefs, previous)
-        }
         owner = key
         artScope.value = ArtworkScope.restore(prefs.getString("$key.artworkColors", null))
         following.value = prefs.getBoolean("$key.followTheme", false)

@@ -84,8 +84,6 @@ internal class DeviceVault(private val context: Context, private val key: (Boole
         val journal = read(client)
         val trimmed = journal.prune(System.currentTimeMillis())
         journal.pair(account, remember)
-        // A temporary sign-in must not bring back a different 1.8 account on restart.
-        if (!remember && client == "otohari") EarlierPhoneLogin(context).retire()
         if (remember || trimmed) journal.write(::write)
     }
 
@@ -95,7 +93,6 @@ internal class DeviceVault(private val context: Context, private val key: (Boole
             journal.signOut(account, System.currentTimeMillis())
             journal.write(::write)
         }
-        EarlierPhoneLogin(context).retire()
     }
 
     fun pending(client: String) = synchronized(lock) {
@@ -111,7 +108,6 @@ internal class DeviceVault(private val context: Context, private val key: (Boole
     }
 
     fun clear() = synchronized(lock) {
-        EarlierPhoneLogin(context).retire()
         write(null)
     }
 }

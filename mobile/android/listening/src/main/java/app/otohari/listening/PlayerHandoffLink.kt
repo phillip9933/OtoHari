@@ -183,7 +183,7 @@ internal class PlayerHandoffLink(
     private suspend fun sync(link: Registration): Long {
         if (!link.verified) {
             // A fallback profile read from storage is insufficient to opt into remote control.
-            if (session.earlierPlaybackOwner(owner) == null && session.homeKey() != owner) {
+            if (!session.hasVerifiedHomeKey(owner) && session.homeKey() != owner) {
                 stopPolling("The account changed. Reopen this player.")
                 throw CancellationException()
             }

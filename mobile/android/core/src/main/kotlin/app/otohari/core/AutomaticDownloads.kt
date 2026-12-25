@@ -65,11 +65,11 @@ data class DownloadIndex(val policy: DownloadPolicy = DownloadPolicy(), val excl
                          val groups: Map<String, List<DownloadGroup>> = emptyMap(),
                          val excludedDigests: Set<String> = emptySet(),
                          val deviceRules: Map<String, SmartRules> = emptyMap()) {
-    // OfflineStore kept only SHA-256 IDs for removed songs. Keep even future matches excluded.
-    fun excludes(id: String) = id in excluded || excludedDigests.isNotEmpty() && EarlierDownloads.digest(id) in excludedDigests
+    // Keep SHA-256 IDs for removed songs excluded when previously stored.
+    fun excludes(id: String) = id in excluded || excludedDigests.isNotEmpty() && sha256Hex(id) in excludedDigests
 
     fun allowing(ids: Set<String>): DownloadIndex {
-        val digests = if (excludedDigests.isEmpty()) excludedDigests else excludedDigests - ids.map(EarlierDownloads::digest).toSet()
+        val digests = if (excludedDigests.isEmpty()) excludedDigests else excludedDigests - ids.map(::sha256Hex).toSet()
         return copy(excluded = excluded - ids, excludedDigests = digests)
     }
 

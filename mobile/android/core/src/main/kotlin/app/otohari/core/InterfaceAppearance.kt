@@ -27,14 +27,13 @@ data class InterfaceAppearance(
         val defaultTabs = listOf("home", "library", "search", "discover", "requests")
         val destinations = defaultTabs + listOf("playlists", "artists", "albums", "tracks", "genres", "offline", "settings")
 
-        fun restore(json: String?, legacy: Boolean = false): InterfaceAppearance {
+        fun restore(json: String?): InterfaceAppearance {
             if (json.isNullOrBlank() || json.length > 4096) return InterfaceAppearance()
             val row = try { JSONObject(json) } catch (_: org.json.JSONException) { return InterfaceAppearance() }
             val material = row.opt("surface")
-            val surface = when {
-                legacy -> if (material == "glass") PanelSurface.Blur else PanelSurface.Solid
-                material == "glass" -> PanelSurface.Glass
-                material == "blur" -> PanelSurface.Blur
+            val surface = when (material) {
+                "glass" -> PanelSurface.Glass
+                "blur" -> PanelSurface.Blur
                 else -> PanelSurface.Solid
             }
             val strength = (row.opt("blur") as? Number)?.toDouble()?.takeIf { it % 1 == 0.0 }

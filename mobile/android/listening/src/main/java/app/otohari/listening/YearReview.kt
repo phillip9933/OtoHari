@@ -34,7 +34,7 @@ import app.otohari.home.HomeModel
 import app.otohari.playback.LibraryPlayer
 import kotlinx.coroutines.*
 
-internal class YearActions(val queue: () -> Unit, val settings: () -> Unit, val selectYear: (Int) -> Unit)
+internal class YearActions(val settings: () -> Unit, val selectYear: (Int) -> Unit)
 
 @Composable
 internal fun ColumnScope.YearReview(
@@ -94,7 +94,6 @@ internal fun ColumnScope.YearReview(
             }
             Text(if (year == 0) "Your Year" else year.toString(), Modifier.weight(1f).semantics { heading() },
                 color = lime, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            PhoneIcon(language[InterfaceLabel.PlayQueue], R.drawable.oh_list_music, phone.queue)
             PhoneIcon(language[InterfaceLabel.Settings], R.drawable.oh_menu, phone.settings)
         }
         Spacer(Modifier.height(12.dp))

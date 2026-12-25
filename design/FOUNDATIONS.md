@@ -45,7 +45,7 @@ These are OtoHari targets informed by [WCAG 2.2 contrast](https://www.w3.org/TR/
 
 ### Source map
 
-[DN themes](../frontend/src/theme.css) → [Vite import](../mobile/vite.config.ts) → [mobile resolver and presets](../mobile/src/lib/appearance/theme.ts) → [app styles](../mobile/src/app.css). System follows Dark or Light. Midnight, Studio, Paper, Ocean and Dusk keep the same roles. The [preview data](palettes.js) uses the resolver and the Light target in [the design check](../mobile/scripts/check-design.mjs). The check compares all ten Light roles to the Android and iOS phonePalette declarations separately from the five shared preset values. System follows Light in light mode. Existing theme keys, custom colors and TV presets stay compatible.
+The canonical Dark, Light, Midnight, Studio, Paper, Ocean and Dusk palettes live in [the design check](../mobile/scripts/check-design.mjs), which validates contrast and generates [the preview data](palettes.js). System follows Dark or Light. The check compares all ten Light roles to the Android and iOS phonePalette declarations separately from the five shared preset values. Existing theme keys, custom colors and TV presets stay compatible.
 
 On Android, start with `DeviceTheme.kt` and `ThemeDraft.kt` in the core module, then `ThemeSettings.kt` in listening. On Apple platforms use the matching Swift files in OtoHariCore and OtoHariListening. Keep theme v1 round trips intact, including optional roles and profile overrides. A theme changes color, spacing, typeface and corners. A player layout changes control positions within a device variant. Neither changes what a command does.
 
@@ -55,7 +55,7 @@ Spell **OtoHari** exactly. The OH monogram has a needle cutout and record groove
 
 | Asset | Where it belongs | Treatment |
 | --- | --- | --- |
-| [OH symbol](../mobile/src/assets/otohari-symbol.svg) | Root header and compact product identity | Fit 54 × 34 by default, minimum width 40. Native `oh_symbol` may follow accent. Web uses brand ink. |
+| [OH symbol](../mobile/brand/otohari-symbol.svg) | Root header and compact product identity | Fit 54 × 34 by default, minimum width 40. Native `oh_symbol` may follow accent. |
 | [Lime horizontal logo](../mobile/brand/otohari-horizontal-lime.svg) | Dark welcome, About and documentation surfaces | Original `#C8FB6C`. This is brand artwork, distinct from the Dark theme accent. |
 | [Black horizontal logo](../mobile/brand/otohari-horizontal-black.svg) | Light welcome, About and documentation surfaces | Original `#000000`. Match the lime version's proportions. |
 | App icon | Launcher, store and system surfaces | Use each platform's packaged icon and mask. Keep the launcher tile out of the toolbar. |

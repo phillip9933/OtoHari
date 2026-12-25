@@ -1,6 +1,5 @@
 package app.otohari.core
 
-import kotlinx.coroutines.ensureActive
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
@@ -22,65 +21,6 @@ class SavedQueues(private val root: File, owner: String) {
     private fun clean(name: String) = name.trim().also { value ->
         require(value.length in 1..100 && value.none { it.isISOControl() })
     }
-
-    fun hasEarlierQueue() = EarlierQueue.exists(root)
-
-    suspend fun earlierQueues(session: DroppedNeedle.Session) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        session.earlierQueues(root, directory.name.removePrefix("saved-queues-"))
-    }
-
-    suspend fun recheckEarlier(session: DroppedNeedle.Session, reviewed: EarlierQueue): QueueSnapshot =
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            val fresh = earlierQueues(session).singleOrNull { it == reviewed } ?: throw AccountQueueChanged()
-            kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            session.requireStreaming()
-            fresh.snapshot
-        }
-
-    suspend fun importEarlier(session: DroppedNeedle.Session, reviewed: EarlierQueue): QueueName =
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            save(reviewed.name, recheckEarlier(session, reviewed))
-        }
-
-    private suspend fun earlierText(session: DroppedNeedle.Session, reader: EarlierNamedReader, selected: String): String {
-        val owner = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            session.checkedQueueOwner(directory.name.removePrefix("saved-queues-"))
-        }
-        val text = reader.read(owner, selected)
-        kotlinx.coroutines.currentCoroutineContext().ensureActive()
-        session.requireStreaming()
-        return text
-    }
-
-    suspend fun earlierNames(session: DroppedNeedle.Session, reader: EarlierNamedReader): List<QueueName> {
-        val text = earlierText(session, reader, "")
-        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            EarlierNamedQueue.names(text).filterNot { path(it.id).exists() }
-        }
-    }
-
-    suspend fun reviewNamed(session: DroppedNeedle.Session, reader: EarlierNamedReader, item: QueueName): EarlierNamedQueue {
-        val text = earlierText(session, reader, item.id.toString())
-        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            EarlierNamedQueue.decode(text, item)
-        }
-    }
-
-    suspend fun importNamed(session: DroppedNeedle.Session, reader: EarlierNamedReader, review: EarlierNamedQueue): QueueName {
-        val fresh = reviewNamed(session, reader, review.item)
-        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            require(fresh == review)
-            val context = kotlinx.coroutines.currentCoroutineContext()
-            synchronized(importLock) {
-                context.ensureActive()
-                session.requireStreaming()
-                require(!path(fresh.item.id).exists())
-                write(fresh.item.id, fresh.item.name, fresh.snapshot)
-            }
-        }
-    }
-
-    private companion object { val importLock = Any() }
 
     fun list(currentID: UUID? = null): List<QueueName> {
         if (!directory.exists()) return emptyList()

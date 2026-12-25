@@ -764,30 +764,16 @@ class DroppedNeedle private constructor(
             return "pins.v1." + bytes.joinToString("") { "%02x".format(it) }
         }
 
-        // Reuse the authenticated Home identity. A cached profile alone cannot select earlier data.
-        private var playbackOwner: EarlierPlaybackOwner? = null
-        fun earlierPlaybackOwner(key: String) = playbackOwner?.takeIf { it.key == key && !offlineOnly }
+        // Reuse the authenticated Home identity for online handoff verification.
+        private var verifiedHomeKey: String? = null
+        fun hasVerifiedHomeKey(key: String) = verifiedHomeKey == key && !offlineOnly
 
         suspend fun homeKey(): String {
-            playbackOwner = null
+            verifiedHomeKey = null
             val user = read("me").get("id") as String
             val key = homeKey(user)
-            playbackOwner = EarlierPlaybackOwner(key, base.toString(), user)
+            verifiedHomeKey = key
             return key
-        }
-
-        internal suspend fun earlierQueues(root: java.io.File, destination: String): List<EarlierQueue> {
-            val owner = checkedQueueOwner(destination)
-            return EarlierQueue.read(root, base, owner.user, token)
-        }
-
-        internal suspend fun checkedQueueOwner(destination: String): EarlierPlaybackOwner {
-            requireStreaming()
-            val user = read("me").get("id") as String
-            val key = homeKey(user)
-            require(key.substringAfterLast('.') == destination && user.isNotBlank() && user.none(Char::isISOControl))
-            requireStreaming()
-            return EarlierPlaybackOwner(key, base.toString(), user)
         }
 
         suspend fun setLater(album: WeeklyAlbum, saved: Boolean) {
@@ -995,15 +981,6 @@ class DroppedNeedle private constructor(
             requireStreaming()
             if (read("download/access").opt("allowed") != true) throw DownloadDenied()
             requireStreaming()
-        }
-
-        /** Same server + listener digest as OfflineStore. Never accept a directory from the UI. */
-        suspend fun earlierDownloadScope(): String {
-            requireStreaming()
-            val owner = read("me").get("id") as String
-            require(owner.isNotBlank() && owner.none(Char::isISOControl))
-            checkDownloadAccess()
-            return EarlierDownloads.digest(base.toString().trimEnd('/') + "\n" + owner)
         }
 
         suspend fun downloadRequest(track: Track, quality: StreamQuality = StreamQuality()): Request {

@@ -31,11 +31,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 
-private enum class LayoutSource { Device, Earlier, Community }
+private enum class LayoutSource { Device, Community }
 
 @Composable
 internal fun LayoutBrowser(prefs: PlaybackPreferences, profile: LayoutTarget, current: PlayerGrid,
-                           television: Boolean, readEarlier: (suspend (Int) -> EarlierLayouts)?,
+                           television: Boolean,
                            transfer: () -> Unit, close: () -> Unit, apply: (PlayerGrid) -> Unit) {
     var copies by remember(prefs) { mutableStateOf(prefs.layoutCopies()) }
     val grids by prefs.grids.collectAsState()
@@ -45,12 +45,8 @@ internal fun LayoutBrowser(prefs: PlaybackPreferences, profile: LayoutTarget, cu
     var naming by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
-    var source by remember(profile, prefs, readEarlier != null) { mutableStateOf(LayoutSource.Device) }
+    var source by remember(profile, prefs) { mutableStateOf(LayoutSource.Device) }
     val community = source == LayoutSource.Community
-    val earlier = source == LayoutSource.Earlier
-    var previous by remember(profile, prefs) { mutableStateOf(emptyList<LayoutChoice>()) }
-    var earlierOffset by remember(profile, prefs) { mutableStateOf<Int?>(0) }
-    var skipped by remember(profile, prefs) { mutableIntStateOf(0) }
     var request by remember { mutableIntStateOf(0) }
     var catalog by remember(profile) { mutableStateOf<List<CommunityLayout>?>(null) }
     var remote by remember(profile) { mutableStateOf(emptyList<LayoutChoice>()) }
@@ -64,29 +60,11 @@ internal fun LayoutBrowser(prefs: PlaybackPreferences, profile: LayoutTarget, cu
         message = ""
         source = value
         category = null
-        pending = when (value) {
-            LayoutSource.Community -> catalog == null
-            LayoutSource.Earlier -> earlierOffset == 0
-            LayoutSource.Device -> false
-        }
+        pending = value == LayoutSource.Community && catalog == null
     }
     // Session-only previews. Changing source cancels outstanding reads.
     LaunchedEffect(source, request, profile) {
-        if (!pending) return@LaunchedEffect
-        if (earlier && readEarlier != null) {
-            try {
-                message = ""
-                val page = readEarlier(earlierOffset ?: return@LaunchedEffect)
-                ensureActive()
-                previous = previous + page.choices
-                skipped += page.skipped
-                earlierOffset = page.next
-            } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { message = "Couldn’t read 1.8 layouts on this device." }
-            finally { if (isActive) pending = false }
-            return@LaunchedEffect
-        }
-        if (!community) return@LaunchedEffect
+        if (!pending || !community) return@LaunchedEffect
         try {
             galleryMessage = ""
             val designs = catalog ?: CommunityLayout.list(profile).also { catalog = it }
@@ -181,7 +159,6 @@ internal fun LayoutBrowser(prefs: PlaybackPreferences, profile: LayoutTarget, cu
                         message = "Saved on device"
                     } else message = "Couldn’t save. Check available library space."
                 } else if (community) Text("On device", color = lime, modifier = Modifier.align(Alignment.CenterVertically))
-                else if (earlier) Key("Save a copy") { naming = true }
                 else if (choice.removable) Key("Remove copy") { removing = true }
             }
             if (message.isNotEmpty()) Text(message, color = lime)
@@ -212,22 +189,9 @@ internal fun LayoutBrowser(prefs: PlaybackPreferences, profile: LayoutTarget, cu
                 Key("Refresh") { catalog = null; next = 0; remote = emptyList(); pending = true; request++ }
             }
         }
-        if (earlier) {
-            if (pending) LinearProgressIndicator(Modifier.fillMaxWidth())
-            else if (earlierOffset != null) Key(if (message.isEmpty()) "Load more" else "Retry") { pending = true; request++ }
-            if (skipped > 0) Text("Unsupported layouts skipped · $skipped. Originals kept.", color = muted)
-        }
-        val designs = when (source) {
-            LayoutSource.Community -> remote
-            LayoutSource.Earlier -> previous
-            LayoutSource.Device -> local
-        }
+        val designs = if (community) remote else local
         val shown = designs.filter { category == null || it.category == category }
         if (shown.isEmpty() && community && !pending && galleryMessage.isEmpty()) Text("No matches in loaded layouts.", color = muted)
-        if (earlier && shown.isEmpty() && !pending && message.isEmpty()) {
-            if (category != null) Text("No matches in loaded layouts.", color = muted)
-            else if (skipped == 0) Text("No 1.8 " + (if (profile.wide) "wide" else "portrait") + " layouts for this account on this device.", color = muted)
-        }
         if (source == LayoutSource.Device && shown.isEmpty()) Text("No saved layouts match this style.", color = muted)
         val selected = designs.firstOrNull { it.grid.tiles == current.tiles }?.id
         LaunchedEffect(category, source) {
@@ -266,15 +230,6 @@ internal fun LayoutBrowser(prefs: PlaybackPreferences, profile: LayoutTarget, cu
                         fontSize = if (television) 15.sp else 12.sp)
                 }
             }
-            if (source == LayoutSource.Device && !television && readEarlier != null && profile != LayoutTarget.TV) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    TextButton(onClick = { browse(LayoutSource.Earlier) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                        Icon(painterResource(R.drawable.oh_clock_arrow_left), null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Import older layouts")
-                    }
-                }
-            }
         }
     }
 }
@@ -296,7 +251,6 @@ private fun LayoutBar(preview: String?, source: LayoutSource, backLabel: String,
                     val location = when (source) {
                         LayoutSource.Device -> "On device"
                         LayoutSource.Community -> "Community"
-                        LayoutSource.Earlier -> "Earlier layouts"
                     }
                     Text(location, style = MaterialTheme.typography.bodySmall, color = muted)
                 }

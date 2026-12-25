@@ -89,13 +89,14 @@ internal fun PhonePlaybackHeader(library: LibraryPlayer, grid: PlayerGrid, colla
 
 /** Additional commands for the current track's More menu. */
 @Composable
-internal fun PhonePlaybackExtras(library: LibraryPlayer, track: Track, close: () -> Unit) {
+internal fun PhonePlaybackExtras(library: LibraryPlayer, track: Track, divider: Boolean = false, close: () -> Unit) {
     if (library.seekable && library.duration > 0) {
         fun seek(delta: Long) {
             if (library.current == track && library.seekable) library.seekPosition(library.player.currentPosition + delta)
             close()
         }
         MenuAction(false, R.drawable.oh_skip_back, "Back ten seconds") { seek(-10000L) }
+        if (divider) MenuRowDivider()
         MenuAction(false, R.drawable.oh_skip_forward, "Forward ten seconds") { seek(10000L) }
     }
 }

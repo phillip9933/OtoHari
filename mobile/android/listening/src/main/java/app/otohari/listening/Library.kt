@@ -130,9 +130,6 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
     var savedHome by remember(account) { mutableStateOf<Boolean?>(true.takeIf { account.offlineOnly }) }
     val layout = home.layout
     val store = library.downloads
-    val earlier = if (!television && store != null) context.earlierStorage else null
-    fun earlierWebOwner() = if (earlier != null)
-        home.storageKey?.let(account::earlierPlaybackOwner) else null
     val offline = store?.status?.collectAsState()?.value
     val ledger = store?.feedback?.collectAsState()?.value
     val applied = store?.feedbackStatus?.collectAsState()?.value?.applied ?: 0
@@ -220,9 +217,6 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
         returnToPins = television && arrangingPins
         arrangingPins = false
         editing = false
-    }
-    if (earlier != null && !editing && home.storageKey != null) LaunchedEffect(account, home.storageKey) {
-        home.recoverPlaylistPins(account) { earlier.playlistPins(context, it) }
     }
     var opened by remember(account) { mutableStateOf(emptySet<String>()) }
     fun toggleSection(id: String) {
@@ -603,7 +597,6 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
             queueConnected = true
             if (store != null && savedHome == null && (profile?.offline ?: !store.online)) savedHome = true
             if (!manual && retry == 0 && source.isHome) {
-                earlier?.restoreSettings?.invoke(context, account, home.storageKey, library.preferences)
                 val opening = library.preferences.startScreen.value
                 if (opening == StartScreen.Player || launchPlayer) library.awaitQueueRestore()
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
@@ -1109,19 +1102,13 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
         }
         if (editing && onBoard) {
             BackHandler { editing = false }
-            val owner = earlierWebOwner()
             LibraryEditor(home, { title, click -> Key(title, click = click) }, phone = !television, language = LocalLanguage.current.active,
-                filterCreator = creator, pages = pages.takeUnless { television }, readEarlier = if (owner == null) null else ({
-                    checkNotNull(earlier).library(context, owner).also { check(account.earlierPlaybackOwner(owner.key) === owner) }
-                })) { editing = false }
+                filterCreator = creator, pages = pages.takeUnless { television }) { editing = false }
             return true
         }
         if (editing && discover) {
             BackHandler { editing = false }
-            val owner = earlierWebOwner()
-            DiscoverEditor(home, { title, click -> Key(title, click = click) }, language = LocalLanguage.current.active, showRequests = showRequests, phone = !television, readEarlier = if (owner == null) null else ({
-                checkNotNull(earlier).discover(context, owner).also { check(account.earlierPlaybackOwner(owner.key) === owner) }
-            })) { saved ->
+            DiscoverEditor(home, { title, click -> Key(title, click = click) }, language = LocalLanguage.current.active, showRequests = showRequests, phone = !television) { saved ->
                 editing = false
                 if (saved) {
                     if (DiscoverBlock.Deck in home.discover.sections && page.guides.none { it.block == DiscoverBlock.Deck }) retry++
@@ -1134,14 +1121,9 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
         }
         if (editing) {
             BackHandler { closePins() }
-            val owner = earlierWebOwner()
             HomeEditor(home, { title, click -> Key(title, click = click) }, { code, review ->
                 HomeLayoutTransfer(code, television, review)
-            }, readEarlier = if (owner == null) null else ({
-                checkNotNull(earlier).pins(context, owner).also { check(account.earlierPlaybackOwner(owner.key) === owner) }
-            }), readLayout = if (owner == null) null else ({
-                checkNotNull(earlier).home(context, owner).also { check(account.earlierPlaybackOwner(owner.key) === owner) }
-            }), downloads = { offline?.songs.orEmpty().map { it.track } }, phone = !television, filterCreator = creator,
+            }, phone = !television, filterCreator = creator,
                 pinsOnly = arrangingPins, showRequests = showRequests, language = LocalLanguage.current.active) { saved ->
                 val onlyPins = arrangingPins
                 closePins()
@@ -1665,12 +1647,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
     }
     if (showPlaylistTools()) return
     gridTarget?.let { target ->
-        val owner = if (target != LayoutTarget.TV) earlierWebOwner() else null
-        GridEditor(library.preferences, target, television, readEarlier = if (owner == null) null else ({ orientation, offset ->
-            val text = checkNotNull(earlier).layouts(context, owner, orientation.wide, offset)
-            check(account.earlierPlaybackOwner(owner.key) === owner)
-            EarlierLayouts.page(text, orientation, offset)
-        }), onFullPreview = { fullPreview = it }) { gridTarget = null }
+        GridEditor(library.preferences, target, television, onFullPreview = { fullPreview = it }) { gridTarget = null }
         return
     }
     if (historyOpen) {
@@ -1964,6 +1941,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                     }
                 },
                 audioActions = {
+                    // Card 1: Signal path / Audio quality
                     MenuSectionCard {
                         if (active) SignalShortcut(account, library, track, false) { _, show ->
                             MenuAction(false, R.drawable.oh_audio_lines, LocalLanguage.current.active[InterfaceLabel.SignalPath], click = show)
@@ -1972,22 +1950,46 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                                 SignalPath(account, library, track, false, phoneMenu = true)
                             }
                         }
-                        if (active) {
-                            if (expanded && custom?.immersive == true) {
-                                MenuAction(false, R.drawable.oh_list_music, "Play queue") { actions = null; playerPane(PlayerPane.Queue) }
-                                MenuAction(false, R.drawable.oh_timer, "Sleep timer") { actions = null; timerOpen = true }
+                    }
+                    if (active) {
+                        // Card 2: Playback controls
+                        val hasImmersiveControls = expanded && custom?.immersive == true
+                        val hasSpeed = library.speakers?.state?.collectAsState()?.value?.destination == null
+                        val hasSeekExtras = expanded && custom?.immersive != true && library.seekable && library.duration > 0
+                        if (hasImmersiveControls || hasSpeed || hasSeekExtras) {
+                            MenuSectionCard {
+                                if (hasImmersiveControls) {
+                                    MenuAction(false, R.drawable.oh_list_music, "Play queue") { actions = null; playerPane(PlayerPane.Queue) }
+                                    MenuRowDivider()
+                                    MenuAction(false, R.drawable.oh_timer, "Sleep timer") { actions = null; timerOpen = true }
+                                    if (hasSpeed || hasSeekExtras) MenuRowDivider()
+                                }
+                                if (hasSpeed) {
+                                    PlaybackSpeed(library, phoneMenu = true)
+                                    if (hasSeekExtras) MenuRowDivider()
+                                }
+                                if (hasSeekExtras) {
+                                    PhonePlaybackExtras(library, track, divider = true) { actions = null }
+                                }
                             }
-                            PlaybackSpeed(library, phoneMenu = true)
-                            if (expanded && custom?.immersive != true) PhonePlaybackExtras(library, track) { actions = null }
+                        }
+                        // Card 3: Display & visualizer
+                        MenuSectionCard {
                             VisualChoices(library, phoneMenu = true,
                                 fullVisual = if (custom != null && custom.item(PlayerField.Artwork) == null)
                                     { style -> fullVisual = style } else null) { actions = null; expanded = true; playerQueue = false }
-                            ScreenSetting(library.preferences, false)
+                            MenuRowDivider()
+                            Box(Modifier.padding(horizontal = 10.dp, vertical = 2.dp)) {
+                                ScreenSetting(library.preferences, false)
+                            }
                         }
                     }
-                    MenuSectionCard {
-                        Box(Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
-                            SongFadeControls(library, track.id, false)
+                    // Card 4: Transitions / Song fades
+                    if (library.preferences.hasListener && track.id.isNotBlank() && track.id.length <= 256) {
+                        MenuSectionCard {
+                            Box(Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
+                                SongFadeControls(library, track.id, false)
+                            }
                         }
                     }
                 },
@@ -2126,10 +2128,12 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                 lyrics = { words = true }, actions = { actions = current }, showQueue = { playerQueue = true },
                 rate = { ratingTrack = current }, feedbackChanged = ::feedbackChanged, settings = { settings = true }, timer = { timerOpen = true },
                 close = collapsePlayer, playlist = { tool = PlaylistTool.Add(listOf(current)) },
-                soundMix = { radioTrack = current }, follow = ::follow, fullVisual = { fullVisual = it })
+                soundMix = { radioTrack = current }, follow = ::follow, fullVisual = { fullVisual = it },
+                waveformActive = foreground)
         } else {
             TelevisionPlayer(account, library, home, queue, now, visualActive, lyricPanel, { words = true },
-                { shuffling = null; actions = current }, { playerQueue = true }, { ratingTrack = current }, ::follow, ::feedbackChanged)
+                { shuffling = null; actions = current }, { playerQueue = true }, { ratingTrack = current }, ::follow, ::feedbackChanged,
+                waveformActive = foreground)
         }
     }
     if (expanded && current != null) {
@@ -2319,8 +2323,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
             back = { if (source.returnHome) leaveSection() else go(Destination.Library) },
             choose = { go(it) }, queue = { quickQueue = true }, settings = { settings = true },
             downloads = { openFiles(search) }, year = { recap = 0 })
-        else if (!television) PhoneHeader(account.offlineOnly || savedHome == true,
-            queue = if (source.isHome || source.isQueue || discover) null else ({ quickQueue = true }), settings = { settings = true })
+        else if (!television) PhoneHeader(account.offlineOnly || savedHome == true, settings = { settings = true })
         else Row(verticalAlignment = Alignment.CenterVertically) {
             if (current != null) {
                 Box(Modifier.focusRequester(headerFocus)) {
@@ -2360,7 +2363,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
         }) {
             YearReview(account, library, home, year, false, foreground, signOut,
                 open = { go(tab, it) }, close = { recap = null },
-                phone = YearActions({ quickQueue = true }, { settings = true }, { recap = it }))
+                phone = YearActions({ settings = true }, { recap = it }))
         }
         return
     }
@@ -3351,7 +3354,6 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                         }
                         TransferStatus(store, offline)
                         UnfinishedDownloads(store, offline)
-                        EarlierDownloadImport(store, offline)
                         EditStatus(store)
                         offline.message?.let { Text(it, color = muted) }
                         if (television || downloadTools) {

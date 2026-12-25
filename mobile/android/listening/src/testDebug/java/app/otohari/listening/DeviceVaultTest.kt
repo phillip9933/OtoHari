@@ -37,17 +37,6 @@ class DeviceVaultTest {
         assertFalse(file.exists())
     }
 
-    @Test fun temporaryPhoneSignInCannotReactivateOlderLoginAfterRestart() = runBlocking {
-        val context = RuntimeEnvironment.getApplication()
-        val prior = context.getSharedPreferences("WSSecureStorageSharedPreferences", 0)
-        prior.edit().putString(app.otohari.core.EarlierSignIn.KEY, "synthetic").apply()
-        val login = EarlierPhoneLogin(context)
-        assertTrue(login.available())
-        vault().pair("otohari", JourneyServer().client("otohari").link("phone") {}, false)
-        assertFalse(file.exists())
-        assertFalse(EarlierPhoneLogin(context).available())
-    }
-
     @Test fun temporarySignInNeverWritesAndModifiedCiphertextCannotRestore() = runBlocking {
         val client = "otohari-tv"
         val account = JourneyServer().client().link("TV") {}

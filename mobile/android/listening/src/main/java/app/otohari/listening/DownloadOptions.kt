@@ -20,7 +20,6 @@ import androidx.compose.ui.unit.dp
 import app.otohari.core.*
 import app.otohari.playback.SavedMusic
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 
 private enum class SourceMode(val title: String) {
     Off("Off"), Recent("Recently added songs"), Favorites("Favorite songs"),
@@ -41,17 +40,12 @@ internal fun ColumnScope.DownloadOptions(store: SavedMusic, initial: DownloadPol
     val status by store.status.collectAsState()
     var draft by remember { mutableStateOf(initial) }
     var confirm by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    var checking by remember { mutableStateOf(false) }
-    var review by remember { mutableStateOf<EarlierDownloadRules?>(null) }
-    var imported by remember { mutableStateOf<EarlierDownloadRules?>(null) }
-    var notice by remember { mutableStateOf<String?>(null) }
     val selected = draft.sources.associateBy { it.key }
     fun toggle(source: DownloadCollection) {
         if (selected.containsKey(source.key)) draft = draft.copy(sources = draft.sources.filterNot { it.key == source.key })
         else if (draft.sources.size < 32) draft = draft.copy(sources = draft.sources + source)
     }
-    fun save() { store.update(lists, filters, draft, imported); close() }
+    fun save() { store.update(lists, filters, draft); close() }
     var mode by remember { mutableStateOf(initial.mode) }
     var choosing by remember { mutableStateOf(false) }
     val multiple = television || mode == SourceMode.Multiple
@@ -62,7 +56,7 @@ internal fun ColumnScope.DownloadOptions(store: SavedMusic, initial: DownloadPol
         else TextButton(onClick = close) { Text("Cancel") }
         if (television) Text("Download settings", Modifier.weight(1f).padding(horizontal = 8.dp), color = lime)
         else Spacer(Modifier.weight(1f))
-        val enabled = !status.busy && !checking && !waiting && status.index != null
+        val enabled = !status.busy && !waiting && status.index != null
         fun commit() {
             val old = status.index?.policy ?: return
             if (old.sources.any { it.key !in selected } || old.limitMiB > draft.limitMiB || old.cacheMiB > draft.cacheMiB) confirm = true
@@ -111,45 +105,6 @@ internal fun ColumnScope.DownloadOptions(store: SavedMusic, initial: DownloadPol
         }
         if (multiple) {
             collectionChoices(draft, filters, selected, ::toggle)
-        }
-        if (store.hasEarlierSettings) item {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                val rules = review
-                when {
-                    imported != null -> Text("Earlier settings in draft. Save to apply or cancel to discard.", color = lime)
-                    checking -> Text("Checking earlier settings…")
-                    rules != null -> {
-                        val merged = rules.merged(draft)
-                        Heading("Earlier downloads")
-                        Text("Collections: " + rules.sources.size + " · Skipped: " + rules.skipped +
-                            " · Removed songs to keep excluded: " + rules.removalCount)
-                        if (merged != null) {
-                            Text("After merge: " + merged.sources.size + " collections · " + merged.limitMiB +
-                                " MiB · " + (if (merged.unmetered) "Unmetered only" else "Any network") +
-                                (if (!merged.completeDownloads) " · Audio only"
-                                 else if (merged.waveforms) " · Artwork, lyrics and waveforms" else " · Artwork and lyrics"))
-                            Text("New downloads · " + merged.quality.label + ". Background refresh stays as set.", color = muted)
-                            Key("Apply to draft", true) { imported = rules; draft = merged; mode = merged.mode; review = null }
-                        } else Text("Remove collections below to fit the 32 collection limit.")
-                        Key("Dismiss") { review = null }
-                    }
-                    else -> {
-                        Key("Review earlier settings") {
-                            checking = true
-                            notice = null
-                            scope.launch {
-                                try {
-                                    review = store.earlierRules(filters)
-                                    if (review == null) notice = "No earlier settings for this listener."
-                                } catch (e: CancellationException) { throw e }
-                                catch (_: Exception) { notice = "Couldn’t verify settings. Check your connection and download access." }
-                                finally { checking = false }
-                            }
-                        }
-                        notice?.let { Text(it, color = muted) }
-                    }
-                }
-            }
         }
         item { DownloadGroup("Quality and extras", television) {
             QualityProfile("Download quality", draft.quality, television) { draft = draft.copy(quality = it) }

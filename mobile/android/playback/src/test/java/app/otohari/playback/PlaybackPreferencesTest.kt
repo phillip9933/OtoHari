@@ -81,54 +81,6 @@ class PlaybackPreferencesTest {
         assertEquals(mapOf("valid" to TrackFades(0, 500)), reopen("listener").fades.value.songs)
     }
 
-    @Test fun earlierOutputUsesExactRouteAndPreservesOtherCurvesAndGain() {
-        val oldId = EarlierEqualizer.routeId(8, "A", "Headset")
-        assertEquals(oldId, java.util.UUID.nameUUIDFromBytes("8:A".toByteArray()).toString())
-        assertNotEquals(oldId, EarlierEqualizer.routeId(8, "B", "Headset"))
-        val a = AudioOutput("newA", "Headset", earlierId = oldId)
-        val b = AudioOutput("newB", "Headset")
-        val old = requireNotNull(EarlierCurve.read("""{"62000":-400,"250000":400}""", true, a.key))
-        assertTrue(old.estimated)
-        assertEquals(listOf(-4, -4, 0, 4, 4, 4, 4, 4, 4, 4), old.settings.levels)
-        val prefs = reopen("one")
-        prefs.replay(ReplayGain.Album)
-        prefs.music("Rock")
-        prefs.output(b)
-        prefs.restoreCurve(old)
-        assertFalse(prefs.equalizer.value.assigned)
-        prefs.output(a)
-        prefs.restoreCurve(old)
-        assertTrue(prefs.equalizer.value.assigned)
-        prefs.restoreCurve(requireNotNull(EarlierCurve.read("""{"31000":200}""", false, null)))
-        val again = reopen("one")
-        again.output(a)
-        assertEquals(old.settings.copy(gain = ReplayGain.Album), again.equalizer.value.curve)
-        assertEquals("Rock", again.equalizer.value.music)
-        again.output(b)
-        assertFalse(again.equalizer.value.assigned)
-        assertEquals(SoundSettings(ReplayGain.Album, false, List(10) { 2 }), again.equalizer.value.curve)
-    }
-
-    @Test fun earlierEqRejectsUnknownPresetsAndKeepsHardwareChangesBounded() {
-        val bands = SoundSettings.presets.getValue("Rock").map { it * 100 }
-        val row = """{"preset":"Rock","levels":$bands}"""
-        assertEquals("Rock", EarlierEqualizer.preset(row))
-        assertNull(EarlierEqualizer.preset(row.replace("Rock", "Fake")))
-        assertNull(EarlierEqualizer.preset(row.replace("500", "501")))
-        val raw = org.json.JSONObject(SoundSettings.bands.map { (it * 1000).toString() }.zip(bands).toMap())
-        val curve = requireNotNull(EarlierCurve.read(raw.toString(), true, null))
-        assertFalse(curve.estimated)
-        assertEquals(SoundSettings.presets["Rock"], curve.settings.levels)
-        for (bad in listOf("{}", "not JSON", """{"0":100}""", """{"3000":"0"}""",
-            """{"31000":true}""", """{"31000":2147483648}""")) {
-            assertNull(EarlierCurve.read(bad, true, null))
-        }
-        val capped = requireNotNull(EarlierCurve.read("""{"62000":1500,"250000":-1500}""", true, null))
-        assertEquals(12, capped.settings.levels.first())
-        assertEquals(-12, capped.settings.levels.last())
-        assertFalse(requireNotNull(EarlierCurve.read("{}", false, "A")).settings.enabled)
-    }
-
     @Test fun savedLayoutsAreIndependentOfDraftsAndOtherListeners() {
         val target = LayoutTarget.PhoneLandscape
         val prefs = reopen("first")
@@ -317,29 +269,6 @@ class PlaybackPreferencesTest {
         values["server1.first.profileTheme"] = "not a palette"
         assertNull(reopen("server1.first").profileTheme.value)
         assertEquals(ocean, reopen("server1.first").theme.value)
-    }
-
-    @Test fun upgradeImportsMissingControlsWithoutChangingNewerSelectionsOrAnotherListener() {
-        val one = reopen("one")
-        val old = MiniLayout(progress = true)
-        val style = app.otohari.core.InterfaceAppearance(floating = true)
-        assertTrue(one.needsPhoneSettings("one"))
-        one.restorePhoneSettings("two", style, StartScreen.Player, old, true)
-        assertFalse(one.interfaceAppearance.value.floating)
-        assertEquals(MiniLayout(), one.mini.value)
-        one.setStartScreen(StartScreen.Discover)
-        one.restorePhoneSettings("one", style, StartScreen.Library, old, true)
-        val fresh = reopen("one")
-        assertEquals(StartScreen.Discover, fresh.startScreen.value)
-        assertEquals(old, fresh.mini.value)
-        assertFalse(fresh.needsPhoneSettings("one"))
-        val two = reopen("two")
-        two.setMini(MiniLayout())
-        two.restorePhoneSettings("two", style.resetStyle().copy(floating = false), StartScreen.Library, old, false)
-        assertTrue(two.keepScreenOn.value)
-        assertEquals(style, two.interfaceAppearance.value)
-        assertEquals(StartScreen.Library, two.startScreen.value)
-        assertEquals(MiniLayout(), two.mini.value)
     }
 
     @Test fun openingPageIsLocalToTheListener() {

@@ -60,8 +60,17 @@ internal fun Modifier.dockBlur(radius: Int): Modifier {
     }
 }
 
+// Tracks whether a BrowseDock is currently mounted so ListeningActivity keeps
+// bottom controls pinned under the software keyboard instead of lifting them.
+internal class DockImeHost {
+    var activeCount by mutableIntStateOf(0)
+    val hasDock get() = activeCount > 0
+}
+
+internal val LocalDockImeHost = staticCompositionLocalOf<DockImeHost?> { null }
+
 // Scroll content owns this inset, never its viewport. The last row clears both
-// floating panels even with large text, a custom mini player or no track loaded.
+// floating panels and the software keyboard even with large text, a custom mini player or no track loaded.
 internal val LocalDockInset = compositionLocalOf { 0.dp }
 
 @Composable
@@ -70,8 +79,22 @@ internal fun ColumnScope.BrowseDock(
     controls: @Composable ColumnScope.() -> Unit,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val imeHost = LocalDockImeHost.current
+    DisposableEffect(imeHost) {
+        if (imeHost != null) {
+            imeHost.activeCount++
+            onDispose { imeHost.activeCount-- }
+        } else onDispose {}
+    }
     var height by remember { mutableIntStateOf(0) }
-    val inset = if (floating && height > 0) with(LocalDensity.current) { height.toDp() + 8.dp } else 0.dp
+    val density = LocalDensity.current
+    val controlsHeight = with(density) { height.toDp() }
+    val imeBottom = with(density) {
+        WindowInsets.ime.exclude(WindowInsets.systemBars).getBottom(this).coerceAtLeast(0).toDp()
+    }
+    val dockInset = if (floating && height > 0) controlsHeight + 8.dp else 0.dp
+    val imeInset = if (floating) imeBottom else (imeBottom - controlsHeight).coerceAtLeast(0.dp)
+    val inset = maxOf(dockInset, imeInset)
     val backdrop = if (LocalInterface.current.blurBehindDock(floating, android.os.Build.VERSION.SDK_INT)) {
         val page = rememberGraphicsLayer()
         remember(page) { DockBackdrop(page) }
@@ -81,7 +104,7 @@ internal fun ColumnScope.BrowseDock(
             CompositionLocalProvider(LocalDockInset provides inset) {
                 Column(Modifier.fillMaxWidth().weight(1f).capturePage(backdrop), content = content)
             }
-            if (!floating) controls()
+            if (!floating) Column(Modifier.fillMaxWidth().onSizeChanged { height = it.height }, content = controls)
         }
         if (floating) CompositionLocalProvider(LocalBackdrop provides backdrop) {
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()

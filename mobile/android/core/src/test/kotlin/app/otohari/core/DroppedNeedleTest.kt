@@ -1238,34 +1238,6 @@ class DroppedNeedleTest {
         assertTrue(runCatching { DeviceList.decode(data.replace("\"version\":3", "\"version\":1")) }.isFailure)
     }
 
-    @Test fun earlierPinnedLimitOnlyPlaylistKeepsItsOrderAcrossRestart() = runBlocking {
-        val raw = """{"pins":[{"kind":"smart","id":"smart-ab000000-0000-0000-0000-000000000001","title":"Newest"}],"mixes":[],
-"smartLists":[{"id":"smart-ab000000-0000-0000-0000-000000000001","name":"Newest","limit":2,"sort":"date_added","order":"desc","rules":{"match":"all","rules":[]}}]}"""
-        val empty = HomeLayout.restore()
-        val rows = listOf("c", "b", "a").joinToString(",") { smartSong(it) }
-        val page = """{"items":[$rows],"next":"unused"}"""
-        val api = fixture(page, page).Session("test", "TV")
-        for (mode in listOf("all", "any")) {
-            val restored = EarlierPins.review(raw.replace("all", mode), empty).addingPlaylistsTo(empty)
-            val saved = DeviceList.decode(DeviceList.encode(restored.smart)).single()
-            assertEquals(listOf(saved.pin), restored.pins)
-            assertEquals(2, saved.rules.limit)
-            assertNull(saved.rules.accountRules())
-            assertEquals(mode == "any", saved.rules.any)
-            val before = calls.size
-            assertEquals(listOf("c", "b"), api.resolveSmart(rules = saved.rules).map { it.id })
-            assertEquals(before + 1, calls.size)
-            assertEquals("date_added", calls.last().url.queryParameter("sort"))
-            assertEquals("desc", calls.last().url.queryParameter("order"))
-        }
-        assertFalse(SmartRules().valid)
-        for (bad in listOf(raw.replace("[]}}", """[{"match":"all","rules":[]}]}}"""),
-            raw.replace("[]}}", """[{"field":"future","op":"is","value":"a"}]}}"""),
-            raw.replace(":2,", ":0,"))) {
-            assertTrue(EarlierPins.review(bad, empty).addingPlaylistsTo(empty).pins.isEmpty())
-        }
-    }
-
     @Test fun previewStopsAtTenAndNeverEditsTheSource() = runBlocking {
         val rows = (1..12).joinToString(",") { smartSong("t$it") }
         val api = fixture("""{"items":[$rows],"next":"more"}""").Session("test", "TV")

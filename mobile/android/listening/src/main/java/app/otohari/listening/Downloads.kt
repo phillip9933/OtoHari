@@ -1,11 +1,5 @@
 package app.otohari.listening
 
-import app.otohari.core.EarlierDownloads
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import app.otohari.core.InterfaceLabel
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.semantics
@@ -186,75 +180,6 @@ internal fun UnfinishedActions(state: DownloadState, offline: Boolean, resume: (
         text = { Text("Songs already saved will stay on this phone.") },
         confirmButton = { Key("Clear") { confirm = false; clear() } },
         dismissButton = { Key("Cancel") { confirm = false } })
-}
-
-@Composable
-internal fun EarlierDownloadImport(store: SavedMusic, state: DownloadState) {
-    if (!state.ready || state.busy || store.offlineOnly || !store.hasEarlierDownloads) return
-    val review by store.earlierReview.collectAsState()
-    val tv = LocalTelevision.current
-    MenuAction(tv, R.drawable.oh_download, "Check for earlier downloads") { store.checkEarlier() }
-    review?.let { plan ->
-        if (!tv) {
-            PhoneImportReview(plan, store::cancelReview) { include -> store.checkEarlier(plan, include) }
-            return
-        }
-        val size = android.text.format.Formatter.formatFileSize(androidx.compose.ui.platform.LocalContext.current, plan.bytes)
-        AlertDialog(onDismissRequest = store::cancelReview,
-            title = { Text("Import earlier downloads?") },
-            text = { Text((if (plan.count == 0) "" else "Copy " + (if (plan.count == 1) "1 song" else "${plan.count} songs") + " ($size) plus available artwork, lyrics and waveforms. Original files stay in place.") +
-                (if (plan.pending > 0) "\nUnfinished songs · " + plan.pending + ". Add them to Downloads to resume later." else "") +
-                (if (plan.queueUnavailable) "\nCouldn’t read unfinished downloads from the earlier app." else "") +
-                (if (plan.automatic > 0) "\n" + plan.automatic + " automatic downloads will become manual saves." else "") +
-                (if (plan.skipped > 0) "\nUnreadable files skipped · " + plan.skipped else "")) },
-            confirmButton = {
-                if (plan.pending > 0) Key(if (plan.count > 0) "Import all" else "Add to paused") { store.checkEarlier(plan, true) }
-                if (plan.count > 0) Key(if (plan.pending > 0) "Files only" else "Import") { store.checkEarlier(plan) }
-            },
-            dismissButton = { Key("Cancel", click = store::cancelReview) })
-    }
-}
-
-@Composable
-private fun PhoneImportReview(plan: EarlierDownloads, cancel: () -> Unit, submit: (Boolean) -> Unit) {
-    // A recheck may replace the reviewed plan. Never carry an opt-in to different jobs.
-    var include by remember(plan) { mutableStateOf(false) }
-    val pausedOnly = plan.count == 0
-    AlertDialog(onDismissRequest = cancel, containerColor = panel,
-        title = { Text("Import earlier downloads?", color = lettering) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (!pausedOnly) {
-                    val songs = if (plan.count == 1) "1 song" else "${plan.count} songs"
-                    Text("$songs · ${storageSize(plan.bytes)}", color = lettering, style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold)
-                    Text("Copy songs with available artwork, lyrics and waveforms. Original files stay in place.", color = muted)
-                    if (plan.automatic > 0) Text(if (plan.automatic == 1) "1 automatic download will become a manual save."
-                        else "${plan.automatic} automatic downloads will become manual saves.", color = muted)
-                }
-                if (plan.pending > 0) {
-                    if (!pausedOnly) HorizontalDivider()
-                    val jobs = if (plan.pending == 1) "1 unfinished song" else "${plan.pending} unfinished songs"
-                    val choice = if (pausedOnly) Modifier else Modifier.toggleable(include, role = Role.Checkbox) { include = it }
-                    Row(Modifier.fillMaxWidth().then(choice).heightIn(min = 48.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(if (pausedOnly) jobs else "Include $jobs", fontWeight = FontWeight.SemiBold, color = lettering)
-                            Text("These stay paused until you choose Resume in Downloads.", color = muted)
-                        }
-                        if (!pausedOnly) DraftCheck(include, null)
-                    }
-                }
-                if (plan.queueUnavailable) Text("Couldn’t read earlier unfinished downloads.", color = warning)
-                if (plan.skipped > 0) Text("Unreadable files skipped · ${plan.skipped}", color = warning)
-            }
-        },
-        confirmButton = {
-            PrimaryButton(onClick = { submit(pausedOnly || include) }) {
-                Text(if (pausedOnly) "Add to paused" else "Import")
-            }
-        },
-        dismissButton = { TextButton(onClick = cancel) { Text(LocalLanguage.current.active[InterfaceLabel.Cancel]) } })
 }
 
 @Composable

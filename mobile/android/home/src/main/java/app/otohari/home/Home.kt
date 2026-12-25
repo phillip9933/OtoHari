@@ -219,42 +219,6 @@ class HomeModel(private val prefs: SharedPreferences, private val phone: Boolean
 
     private fun newProfile(owner: String) = BoardDefaults.newProfile(owner, prefs::contains)
 
-    /** A separate receipt also covers phones that already imported settings before pins were supported. */
-    private var canRecoverPlaylists = false
-
-    // Run separately from connect. A slow or missing WebView must never delay the
-    // current Home layout, queue restoration or playback from a saved mix.
-    suspend fun recoverPlaylistPins(session: DroppedNeedle.Session, read: suspend (EarlierPlaybackOwner) -> String?) {
-        val owner = storageKey?.takeIf { canRecoverPlaylists && canPin } ?: return
-        val receipt = "$owner.playlistPins18"
-        val identity = session.earlierPlaybackOwner(owner) ?: return
-        if (prefs.contains(receipt)) return
-        try {
-            val raw = read(identity)
-            currentCoroutineContext().ensureActive()
-            if (storageKey != owner || session.earlierPlaybackOwner(owner) !== identity || prefs.contains(receipt)) return
-            if (raw == null) {
-                prefs.edit { putBoolean(receipt, true) }
-                return
-            }
-            // Read after the WebView returns. Never overwrite newer edits or an unreadable archive.
-            val unreadable = mutableSetOf<Archive>()
-            val before = readLayout(owner, unreadable)
-            if (Archive.Pins in unreadable) return
-            val next = EarlierPins.review(raw, before, allowSmart = Archive.Smart !in unreadable).addingPlaylistsTo(before)
-            prefs.edit {
-                if (next.smart != before.smart) putString("$owner.smart", DeviceList.encode(next.smart))
-                if (next.pins != before.pins) putString(owner, Pins.encode(next.pins))
-                putBoolean(receipt, true)
-            }
-            layout = next
-        } catch (error: kotlinx.coroutines.CancellationException) {
-            throw error
-        } catch (_: Exception) {
-            // A missing WebView or unreadable source should neither block sign-in nor consume the attempt.
-        }
-    }
-
     suspend fun connect(session: DroppedNeedle.Session, rememberedPhone: Boolean = false): ListenerProfile? {
         if (canEdit) return null
         val lookup = if (rememberedPhone) "profile." + session.offlineScope else null
@@ -271,7 +235,6 @@ class HomeModel(private val prefs: SharedPreferences, private val phone: Boolean
             if (seed != null && newProfile(owner)) prefs.edit { putString("$owner.boardDefaults", seed.encoded) }
         }
         defaults = BoardDefaults.decode(prefs.getString("$owner.boardDefaults", null))
-        canRecoverPlaylists = rememberedPhone && !profile.offline
         if (lookup != null) prefs.edit { putString(lookup, owner) }
         searches = RecentSearches.decode(runCatching { prefs.getString("$owner.searches.v1", null) }.getOrNull())
         val unavailable = mutableSetOf<Archive>()

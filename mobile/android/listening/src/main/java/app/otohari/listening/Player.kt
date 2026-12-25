@@ -171,7 +171,7 @@ internal fun Modifier.trackLabel(field: PlayerField, song: Track, details: () ->
 internal fun ColumnScope.Deck(account: DroppedNeedle.Session, library: LibraryPlayer, track: Track,
     home: app.otohari.home.HomeModel, expanded: Boolean, expand: () -> Unit, lyrics: () -> Unit, actions: () -> Unit,
     rate: () -> Unit, follow: (Track, TrackLink) -> Unit, feedbackChanged: () -> Unit, separateCover: Boolean = false, touch: Boolean = false, visualActive: Boolean = false,
-    pane: (PlayerPane) -> Unit = {}, lyricPanel: LyricPanel? = null) {
+    pane: (PlayerPane) -> Unit = {}, lyricPanel: LyricPanel? = null, waveformActive: Boolean = visualActive) {
     val language = LocalLanguage.current.active
     val player = library.player
     val reconnecting by library.reconnecting.collectAsState()
@@ -222,7 +222,7 @@ internal fun ColumnScope.Deck(account: DroppedNeedle.Session, library: LibraryPl
         }
     }
     SeekRow(library, track, touch, seekable, position, length, buffered, visualActive && !buffering, timeline,
-        waveformPeaks(library, track, length, visualActive, requested = timeline.style == SeekStyle.Waveform))
+        waveformPeaks(library, track, length, waveformActive, requested = timeline.style == SeekStyle.Waveform))
     val transportFocus = remember { FocusRequester() }
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
@@ -297,7 +297,7 @@ internal fun repeatMode(player: Player): Int {
 @Composable
 internal fun TelevisionPlayer(account: DroppedNeedle.Session, library: LibraryPlayer, home: app.otohari.home.HomeModel,
     queue: List<Track>, index: Int, visualActive: Boolean, lyricPanel: LyricPanel, lyrics: () -> Unit, actions: () -> Unit, showQueue: () -> Unit, rate: () -> Unit,
-    follow: (Track, TrackLink) -> Unit, feedbackChanged: () -> Unit) {
+    follow: (Track, TrackLink) -> Unit, feedbackChanged: () -> Unit, waveformActive: Boolean = visualActive) {
     val track = queue.getOrNull(index) ?: return
     Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(32.dp),
         verticalAlignment = Alignment.CenterVertically) {
@@ -314,7 +314,7 @@ internal fun TelevisionPlayer(account: DroppedNeedle.Session, library: LibraryPl
             val name by library.queueName.collectAsState()
             Text((name?.name ?: "NOW PLAYING") + "   ·   ${start + index + 1} / ${count.label}",
                 color = muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Deck(account, library, track, home, true, {}, lyrics, actions, rate, follow, feedbackChanged, separateCover = true, visualActive = visualActive, lyricPanel = lyricPanel)
+            Deck(account, library, track, home, true, {}, lyrics, actions, rate, follow, feedbackChanged, separateCover = true, visualActive = visualActive, lyricPanel = lyricPanel, waveformActive = waveformActive)
             NextPanel(library, queue, index, showQueue)
         }
     }

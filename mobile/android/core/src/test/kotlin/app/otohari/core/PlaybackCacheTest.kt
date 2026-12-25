@@ -40,7 +40,7 @@ class PlaybackCacheTest {
         val disk = store()
         disk.saveIndex(DownloadIndex())
         assertNull(disk.add("a"))
-        disk.saveIndex(enabled.copy(excluded = setOf("a"), excludedDigests = setOf(EarlierDownloads.digest("b"))))
+        disk.saveIndex(enabled.copy(excluded = setOf("a"), excludedDigests = setOf(sha256Hex("b"))))
         assertNull(disk.add("a"))
         assertNull(disk.add("b"))
         assertTrue(runCatching { disk.add("c", ByteArray(audio.size)) }.isFailure)

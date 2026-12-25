@@ -4,7 +4,7 @@ import app.otohari.core.ReplayGain
 import app.otohari.core.SoundSettings
 
 /** Never persist raw output addresses or display names. */
-data class AudioOutput(val key: String, val name: String, val format: String = "", internal val earlierId: String? = null)
+data class AudioOutput(val key: String, val name: String, val format: String = "")
 
 /** A device has one fallback EQ and optional calibrations. Music taste belongs to the listener.
  * ReplayGain is independent of both, so changing headphones never changes its mode. */
@@ -40,15 +40,6 @@ data class Equalization internal constructor(
         if (output?.key != expected.output?.key || assigned != expected.assigned) return this
         val next = settings.copy(gain = defaults.gain)
         return if (assigned) copy(calibration = next) else copy(defaults = next)
-    }
-
-    internal fun restore(curve: EarlierCurve): Equalization {
-        val settings = curve.settings.copy(gain = defaults.gain)
-        return when {
-            curve.outputKey == null -> copy(defaults = settings)
-            output?.key == curve.outputKey -> copy(calibration = settings)
-            else -> this
-        }
     }
 
     internal fun replay(mode: ReplayGain) = copy(defaults = defaults.copy(gain = mode))

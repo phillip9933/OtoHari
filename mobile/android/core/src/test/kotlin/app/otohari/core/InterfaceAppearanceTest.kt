@@ -8,7 +8,6 @@ class InterfaceAppearanceTest {
         val raw = """{"surface":"glass","blur":25,"bar":"floating","motion":"off","tabs":["artists","other","artists","library","albums","requests","settings","search"]}"""
         val style = InterfaceAppearance.restore(raw)
         assertEquals(PanelSurface.Glass, style.surface)
-        assertEquals(PanelSurface.Blur, InterfaceAppearance.restore(raw, legacy = true).surface)
         assertEquals(24, style.blur)
         assertEquals(ScreenMotion.Off, style.motion)
         assertEquals(listOf("artists","library","albums","requests","settings"), style.tabs)

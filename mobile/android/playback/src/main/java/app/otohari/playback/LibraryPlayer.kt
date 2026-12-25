@@ -571,12 +571,6 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
         applySound()
     }
 
-    fun restoreEarlierCurve(curve: EarlierCurve) {
-        outputMonitor.refresh()
-        preferences.restoreCurve(curve)
-        applySound()
-    }
-
     fun setOutputCurve(expected: Equalization, settings: app.otohari.core.SoundSettings) {
         outputMonitor.refresh()
         preferences.edit(expected, settings)
@@ -910,10 +904,6 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
         session.recheckQueue(before).snapshot ?: throw AccountQueueChanged()
     }
 
-    suspend fun resumeEarlierQueue(store: SavedQueues, reviewed: app.otohari.core.EarlierQueue) = loadCheckedQueue {
-        store.recheckEarlier(session, reviewed)
-    }
-
     // Rechecking the source can take a network round trip. Do not replace a newer selection.
     // Capture and commit on Media3's application thread even for a background
     // caller. The server and archive readers dispatch their own blocking work.
@@ -949,7 +939,7 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
     suspend fun awaitQueueRestore() { queueRestore?.join() }
 
     fun connectQueue(owner: String) {
-        preferences.connect(owner, session.earlierPlaybackOwner(owner))
+        preferences.connect(owner)
         refreshSound()
         processor.fades = preferences.fades.value
         if (saved.value != null || !scope.isActive) return

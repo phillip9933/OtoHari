@@ -77,14 +77,11 @@ class DownloadQualityTest {
         }
     }
 
-    @Test fun conversionPolicySurvivesRestartAndImport() {
+    @Test fun conversionPolicySurvivesRestart() {
         val original = DownloadIndex()
         val old = org.json.JSONObject(String(original.encode())).apply { remove("quality") }
         assertEquals(StreamQuality(), DownloadIndex.decode(old.toString().toByteArray()).policy.quality)
-        val review = EarlierDownloadRules.read("owner", mapOf("downloadQuality" to """{"format":"mp3","rate":256}"""), emptyList())!!
-        val updated = original.editing(review.merged(original.policy)!!)
+        val updated = original.editing(original.policy.copy(quality = mp3))
         assertEquals(mp3, DownloadIndex.decode(updated.encode()).policy.quality)
-        assertTrue(runCatching { EarlierDownloadRules.read("owner", mapOf(
-            "downloadQuality" to """{"format":"mp3","rate":999}"""), emptyList()) }.isFailure)
     }
 }

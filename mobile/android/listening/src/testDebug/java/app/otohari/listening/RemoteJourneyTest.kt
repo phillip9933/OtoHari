@@ -1777,54 +1777,6 @@ class RemoteJourneyTest {
         assertFalse(server.removedSmart)
     }
 
-    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
-    fun phoneReviewsEarlierSaveBeforeCopyingWithoutReplacingPlayback() {
-        val account = runBlocking { server.client("otohari").link("Phone") {} }
-        val owner = runBlocking { account.homeKey() }
-        val source = """{"item":{"id":"18a1bb01-cf4b-495f-b769-feb143131e16","name":"Night drive","count":5},"ids":["a","b","c","a","d"],"cursor":3,"position":45321,"repeat":"one","order":[0,4,3,1,2],"priority":[0,1],"songs":[{"id":"a","title":"First","duration":221.5,"replayGainTrackDb":-3},{"id":"b","title":"Second"},{"id":"c","title":"Third"},{"id":"d","title":"Fourth"}]}"""
-        val store = app.otohari.core.SavedQueues(ui.activity.cacheDir, owner)
-        val reader = app.otohari.core.EarlierNamedReader { identity, id ->
-            assertEquals(owner, identity.key)
-            if (id.isEmpty()) """[{"id":"18a1bb01-cf4b-495f-b769-feb143131e16","name":"Night drive","count":5}]""" else source
-        }
-        lateinit var library: LibraryPlayer
-        ui.setContent {
-            val context = LocalContext.current
-            val player = remember {
-                LibraryPlayer(context, account, rememberQueue = false).also {
-                    library = it
-                    val song = app.otohari.core.Track("current", "Unchanged", "Listener", "", "")
-                    it.load(app.otohari.core.QueueName(java.util.UUID.randomUUID(), "Playing", 1),
-                        app.otohari.core.QueueSnapshot(listOf(song), 0, 0, 0, null))
-                }
-            }
-            DisposableEffect(player) { onDispose { player.release() } }
-            MaterialTheme {
-                Column(Modifier.fillMaxSize()) {
-                    SavedQueueList(player, store, account, {}, null, false, earlierReader = reader) {}
-                }
-            }
-        }
-        fun tap(label: String) {
-            ui.waitUntil(5000) { ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
-            ui.onNodeWithText(label).performScrollTo().performTouchInput { click() }
-        }
-        tap("Import earlier saved queues")
-        tap("Review")
-        ui.waitUntil(5000) { ui.onAllNodesWithText("3 of 5 · 0:45", substring = true).fetchSemanticsNodes().isNotEmpty() }
-        tap("Cancel")
-        assertTrue(store.list().isEmpty())
-        tap("Review")
-        tap("Save a copy")
-        ui.waitUntil(5000) { ui.onAllNodesWithText("Saved Night drive.", substring = true).fetchSemanticsNodes().isNotEmpty() }
-        assertEquals(2, store.load(store.list().single().id).index)
-        ui.runOnIdle {
-            assertEquals("current", library.current?.id)
-            assertEquals("Playing", library.queueName.value?.name)
-            assertFalse(library.player.playWhenReady)
-        }
-    }
-
     @Test fun remoteLibraryReviewsSavedQueueAndRestoresFocusBeforePausedLoad() {
         lateinit var library: LibraryPlayer
         launchLibrary(true) { library = it }
@@ -3603,8 +3555,7 @@ class RemoteJourneyTest {
         capture("search")
         ui.onNodeWithText("Library only").performClick()
         ui.onNode(hasSetTextAction()).performTextReplacement("River")
-        ui.onNodeWithContentDescription("Play queue").performTouchInput { click() }
-        ui.onNodeWithText("Back to music").performClick()
+        ui.onNodeWithContentDescription("Play queue").assertDoesNotExist()
         ui.onNode(hasSetTextAction()).assertTextContains("River")
         val activity = titles.mapIndexed { i, title ->
             val status = if (i < 2) "queued" else "imported"
@@ -5002,78 +4953,6 @@ class RemoteJourneyTest {
 
     @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
-    fun phoneReviewsDownloadedFilesAndInterruptedJobsTogether() = reviewDownloads(false)
-
-    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
-    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
-    fun phoneReviewsDownloadedFilesAndChecksUnfinishedSongs() = reviewDownloads(true)
-
-    private fun reviewDownloads(include: Boolean) {
-        server.allowDownloads = true
-        val account = runBlocking { server.client("otohari").link("Phone") {} }
-        val scope = runBlocking { account.earlierDownloadScope() }
-        val context = ui.activity
-        val old = File(context.noBackupFilesDir, "dn-offline/$scope").apply { mkdirs() }
-        val audio = File(old, java.util.UUID.randomUUID().toString() + ".audio").apply { writeBytes(wave()) }
-        val digest = java.security.MessageDigest.getInstance("SHA-256").digest("old".toByteArray())
-            .joinToString("") { "%02x".format(it) }
-        val track = JSONObject().put("id", "old").put("title", "Winter morning").put("artist", "North")
-        val meta = JSONObject().put("track", track).put("file", audio.name).put("bytes", audio.length()).put("origin", "automatic")
-        context.getSharedPreferences("dn.offline.$scope", 0).edit().putString("track." + digest, meta.toString()).apply()
-        context.openOrCreateDatabase("dn-manual-downloads.db", 0, null).use { db ->
-            db.execSQL("CREATE TABLE songs (owner TEXT, id TEXT, track TEXT, state INTEGER)")
-            db.execSQL("INSERT INTO songs VALUES (?,?,?,?)", arrayOf<Any>(scope, "paused",
-                """{"id":"paused","title":"Summer afternoon","artist":"West"}""", 2))
-        }
-        val player = LibraryPlayer(context, account, rememberQueue = true, background = true)
-        val store = requireNotNull(player.downloads)
-        ui.setContent {
-            DisposableEffect(player) { onDispose { player.release() } }
-            ListeningTheme(player, ArtworkSurface(), true, false) {
-                val state by store.status.collectAsState()
-                Column(Modifier.fillMaxSize()) { EarlierDownloadImport(store, state) }
-            }
-        }
-        awaitPlayback(player) { store.status.value.ready }
-        ui.onNodeWithText("Check for earlier downloads").performClick()
-        awaitPlayback(player) { !store.status.value.busy }
-        val plan = requireNotNull(store.earlierReview.value) { store.status.value.message.orEmpty() }
-        assertEquals(1, plan.count)
-        assertEquals(1, plan.pending)
-        ui.onNodeWithText("Import earlier downloads?").assertIsDisplayed()
-        if (!include) capture("earlier-files")
-        val choice = ui.onNodeWithText("Include 1 unfinished song")
-        choice.assertIsOff().performClick().assertIsOn()
-        ui.onNodeWithText("Cancel").performClick()
-        assertTrue(store.status.value.songs.isEmpty())
-        assertTrue(store.status.value.unfinished.isEmpty())
-        fun review() {
-            ui.onNodeWithText("Check for earlier downloads").performClick()
-            awaitPlayback(player) { !store.status.value.busy && store.earlierReview.value != null }
-            ui.onNodeWithText("Import earlier downloads?").assertIsDisplayed()
-        }
-        review()
-        choice.assertIsOff()
-        if (include) choice.performClick()
-        ui.onNodeWithText("Import").performClick()
-        awaitPlayback(player) { !store.status.value.busy && store.status.value.songs.isNotEmpty() }
-        val song = store.status.value.songs.single()
-        assertEquals("old", song.track.id)
-        assertFalse(song.automatic)
-        if (!include) {
-            assertTrue(store.status.value.unfinished.isEmpty())
-            review()
-            choice.assertDoesNotExist()
-            ui.onNodeWithText("Add to paused").performClick()
-        }
-        awaitPlayback(player) { !store.status.value.busy && store.status.value.unfinished.size == 1 }
-        assertTrue(store.status.value.message.orEmpty().contains("Added 1 paused download"))
-        assertFalse(store.status.value.message.orEmpty().contains("Imported 0"))
-        assertTrue(audio.exists())
-    }
-
-    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
-    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     fun phoneDiscoverTuneChoicesRequireExplicitConfirmation() {
         val account = runBlocking { server.client("otohari").link("Phone") {} }
         server.artistCapture = mapOf(
@@ -5260,93 +5139,6 @@ class RemoteJourneyTest {
             loaded.cancel()
             ui.runOnIdle { library.release() }
         }
-    }
-
-    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
-    fun phoneEarlierActiveQueueLoadsPausedAtRepeatedSongWithoutSavingACopy() = earlierActiveQueue(false)
-
-    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
-    fun phoneEarlierActiveQueueRecheckKeepsANewerSelection() = earlierActiveQueue(true)
-
-    private fun earlierActiveQueue(changeQueue: Boolean) {
-        val library = offlinePhone(offline = false) { _, _ -> }
-        val store = requireNotNull(library.savedQueues.value)
-        val base = "https://music.example/dn"
-        val revision = java.util.UUID.randomUUID().toString()
-        val mac = javax.crypto.Mac.getInstance("HmacSHA256")
-        mac.init(javax.crypto.spec.SecretKeySpec("fixture".toByteArray(), "HmacSHA256"))
-        val key = javax.crypto.spec.SecretKeySpec(mac.doFinal(("DroppedNeedle Android playback v1\u0000" + base).toByteArray()), "AES")
-        fun archive(file: String, data: JSONObject): File {
-            val target = File(ui.activity.noBackupFilesDir, file)
-            val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key)
-            cipher.updateAAD(file.toByteArray())
-            target.writeBytes(cipher.iv + cipher.doFinal(data.toString().toByteArray()))
-            return target
-        }
-        fun cursor(index: Int, offset: Int) = JSONObject().put("userId", "listener").put("revision", revision)
-            .put("repeat", 2).put("playing", true).put("index", index).put("position", offset)
-        val tracks = org.json.JSONArray(listOf("1","2","1").map { id ->
-            JSONObject().put("id", id).put("title", "Archived " + id).put("duration", 12)
-                .put("streamUrl", base + "/api/v3/stream/local/" + id)
-        })
-        val queue = archive("playback-queue.v1", cursor(0, 0).put("tracks", tracks))
-        val original = queue.readBytes()
-        val native = app.otohari.core.QueueSnapshot(listOf(library.downloads!!.status.value.songs.single().track),
-            0, 1500, 0, null)
-        val named = if (changeQueue) store.save("New selection", native) else null
-        val last = archive("playback-cursor.v1", cursor(2, 3500))
-        val checkpoint = last.readBytes()
-        fun tap(label: String) {
-            ui.waitUntil(5000) { ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
-            ui.onNodeWithText(label).performScrollTo().assertIsDisplayed().assertIsEnabled().performTouchInput { click() }
-        }
-        ui.onNodeWithText("Library").performTouchInput { click() }
-        tap("Saved queues")
-        tap("Check for earlier play queues")
-        if (changeQueue) {
-            ui.waitUntil(5000) { ui.onAllNodesWithText("Earlier play queue").fetchSemanticsNodes().isNotEmpty() }
-            ui.onNodeWithText("Back").performTouchInput { click() }
-        } else tap("Cancel")
-        ui.runOnIdle { assertNull(library.current) }
-        tap("Check for earlier play queues")
-        ui.waitUntil(5000) { ui.onAllNodesWithText("Earlier play queue").fetchSemanticsNodes().isNotEmpty() }
-        ui.onNodeWithText("New selection").assertDoesNotExist()
-        // Separate the tap, listener verification and queue replacement. The original
-        // selection must stay intact while the listener check is in flight.
-        server.holdProfile()
-        tap("Load paused")
-        ui.waitUntil(5000) { server.waitingForProfile }
-        ui.runOnIdle {
-            assertNull(library.current)
-            if (named != null) library.load(named, native)
-        }
-        server.finishProfile("listener")
-        if (named != null) {
-            ui.waitUntil(5000) { ui.onAllNodesWithText("The queue changed.", substring = true).fetchSemanticsNodes().isNotEmpty() }
-            ui.runOnIdle {
-                assertEquals(named, library.queueName.value)
-                assertEquals(native.tracks, library.queue)
-                assertEquals(1500L, library.player.currentPosition)
-                assertFalse(library.player.playWhenReady)
-            }
-            assertEquals(listOf(named), store.list())
-            assertTrue(server.events.isEmpty())
-            return
-        }
-        awaitPlayback(library) { library.current?.title == "Archived 1" }
-        ui.runOnIdle {
-            assertEquals(listOf("1", "2", "1"), library.queue.map { it.id })
-            assertEquals(2, library.player.currentMediaItemIndex)
-            assertEquals(3500L, library.player.currentPosition)
-            assertEquals(2, library.player.repeatMode)
-            assertFalse(library.player.playWhenReady)
-            assertNull(library.queueName.value)
-        }
-        assertTrue(store.list().isEmpty())
-        assertTrue(server.events.isEmpty())
-        assertArrayEquals(original, queue.readBytes())
-        assertArrayEquals(checkpoint, last.readBytes())
     }
 
     @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
@@ -5732,83 +5524,6 @@ class RemoteJourneyTest {
         for (label in listOf("Continue in browser", "Sign in with Jellyfin", "Continue with Plex"))
             ui.onNodeWithText(label).assertDoesNotExist()
         assertEquals(0, server.exchanges.get())
-    }
-
-    private fun oldLogin(key: String) = if (key != app.otohari.core.EarlierSignIn.KEY) null else
-        JSONObject.quote(JSONObject().put("serverUrl", "https://music.example/dn")
-            .put("displayName", "Fixture").put("userId", "listener").put("token", "fixture").toString())
-
-    @Test fun upgradeReconnectsOnceWithoutATap() {
-        val foreground = mutableStateOf(false)
-        val attempts = AtomicInteger()
-        val linked = AtomicInteger()
-        server.profileName = "Fixture"
-        ui.setContent {
-            MaterialTheme {
-                EarlierSignInForm(foreground.value, ::oldLogin, { false }, {
-                    attempts.incrementAndGet()
-                    server.client("otohari").signInWithToken("fixture", "Fixture")
-                }, { linked.incrementAndGet() }, { error("Unexpected manual login") })
-            }
-        }
-        ui.runOnIdle { assertEquals(0, attempts.get()); foreground.value = true }
-        ui.waitUntil(5000) { ui.waitForIdle(); linked.get() > 0 }
-        assertEquals(1, linked.get())
-        ui.runOnIdle { assertEquals(1, attempts.get()) }
-    }
-
-    @Test fun upgradeHonorsOfflineAndCanRetryOrSwitch() {
-        val attempts = AtomicInteger()
-        val manual = AtomicInteger()
-        val store = EarlierPhoneLogin(ui.activity.applicationContext)
-        val prior = app.otohari.core.EarlierSignIn.review(::oldLogin)!!
-        ui.activity.getSharedPreferences("dn.offline." + prior.offlineKey, 0).edit().putBoolean("offlineOnly", true).apply()
-        ui.setContent {
-            MaterialTheme {
-                EarlierSignInForm(true, ::oldLogin, store::offlineOnly, {
-                    attempts.incrementAndGet()
-                    throw java.io.IOException()
-                }, { error("Unexpected session") }, { manual.incrementAndGet() })
-            }
-        }
-        ui.waitUntil(5000) { ui.onAllNodesWithText("Go online").fetchSemanticsNodes().isNotEmpty() }
-        assertEquals(0, attempts.get())
-        ui.onNodeWithText("Go online").performClick()
-        ui.waitUntil(5000) { ui.onAllNodesWithText("Retry").fetchSemanticsNodes().isNotEmpty() }
-        assertEquals(1, attempts.get())
-        ui.onNodeWithText("Retry").performClick()
-        ui.waitUntil(5000) { ui.waitForIdle(); attempts.get() == 2 }
-        ui.onNodeWithText("Sign in another way").performClick()
-        ui.runOnIdle { assertEquals(1, manual.get()); assertEquals(2, attempts.get()) }
-    }
-
-    @Test fun upgradeChangingMethodsCancelsAnInFlightCheck() {
-        val started = AtomicInteger()
-        val stopped = AtomicInteger()
-        val manual = AtomicInteger()
-        ui.setContent {
-            MaterialTheme {
-                EarlierSignInForm(true, ::oldLogin, { false }, {
-                    started.incrementAndGet()
-                    try { kotlinx.coroutines.awaitCancellation() } finally { stopped.incrementAndGet() }
-                }, { error("Unexpected session") }, { manual.incrementAndGet() })
-            }
-        }
-        ui.waitUntil(5000) { ui.waitForIdle(); started.get() == 1 }
-        ui.onNodeWithText("Sign in another way").performClick()
-        ui.waitUntil(5000) { ui.waitForIdle(); stopped.get() == 1 }
-        assertEquals(1, manual.get())
-    }
-
-    @Test fun upgradeMissingSessionGoesStraightToManual() {
-        val manual = AtomicInteger()
-        ui.setContent {
-            MaterialTheme {
-                EarlierSignInForm(true, { null }, { error("No listener") }, { error("Unexpected network") },
-                    { error("No account") }, { manual.incrementAndGet() })
-            }
-        }
-        ui.waitUntil(5000) { ui.waitForIdle(); manual.get() == 1 }
     }
 
     @Test fun checkCodeSignInWithRemote() = checkSignIn(true)
@@ -11049,7 +10764,7 @@ class RemoteJourneyTest {
         ui.setContent {
             ListeningTheme(null, ArtworkSurface(), true) {
                 Column(Modifier.fillMaxSize().padding(16.dp)) {
-                    PhoneHeader(false, null) {}
+                    PhoneHeader(false) {}
                     model.yearOffer?.takeIf { it.year > model.dismissedYear }?.let {
                         HomeTicket(it.year, { opened = it.year }, { model.dismissYear(it.year) })
                     }
@@ -13517,11 +13232,7 @@ class RemoteJourneyTest {
     }
 
     @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
-    fun earlierSoundReachesMedia3AndNativeEditsSurviveReopening() {
-        ui.activity.getSharedPreferences("dn_playback_sound", 0).edit()
-            .putFloat("speed", 1.25f).putString("replayGain", "track").apply()
-        ui.activity.getSharedPreferences("dn_track_fades", 0).edit()
-            .putFloat("playbackVolume", 0f).putInt("fadeInMs", 500).apply()
+    fun nativeSoundEditsReachMedia3AndSurviveReopening() {
         val audio = wave()
         val requests = java.util.concurrent.CopyOnWriteArrayList<String>()
         lateinit var library: LibraryPlayer
@@ -13533,9 +13244,12 @@ class RemoteJourneyTest {
         ui.onNodeWithText("Morning").performScrollTo().performTouchInput { click() }
         ui.onNodeWithText("Play").performScrollTo().performTouchInput { click() }
         awaitPlayback(library) { library.player.isPlaying && "start:1" in server.events }
+        ui.runOnIdle {
+            library.setSpeed(1.25f)
+            library.setVolume(0)
+        }
         assertEquals(1.25f, library.player.playbackParameters.speed, 0f)
         assertEquals(0f, library.player.volume, 0f)
-        assertEquals(500, library.preferences.fades.value.defaults.input)
         val previous = library
         ui.runOnIdle {
             library.player.pause()

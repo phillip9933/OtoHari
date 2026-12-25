@@ -331,4 +331,33 @@ class WaveformReaderTest {
         } finally { finish.countDown() }
         assertEquals(listOf(.8f), reader.read(one, 60000, source = { _, _, _ -> listOf(.8f) }))
     }
+
+    @Test fun cancelledSlowTrackScanDoesNotWedgeSubsequentForwardOrBackwardReads() = runBlocking {
+        val blocked = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        val three = one.copy(id = "3")
+        val reader = WaveformReader { track, _, _ ->
+            if (track.id == one.id) {
+                blocked.complete(Unit)
+                // Simulate a cancelled decode/HTTP stream still unwinding on its worker thread.
+                release.await(5, TimeUnit.SECONDS)
+                emptyList()
+            } else {
+                listOf(track.id.toFloat() / 10f)
+            }
+        }
+        try {
+            val first = async { reader.read(one, 60000) }
+            withTimeout(5000) { blocked.await() }
+            // Track transitions (cancel + skip forward to two, then three, then back to two)
+            // must complete promptly even while track one's cancelled worker is still blocked.
+            reader.cancel()
+            assertTrue(withTimeout(2000) { first.await().isEmpty() })
+            assertEquals(listOf(.2f), withTimeout(2000) { reader.read(two, 60000, timeoutMs = 1500) })
+            assertEquals(listOf(.3f), withTimeout(2000) { reader.read(three, 60000, timeoutMs = 1500) })
+            assertEquals(listOf(.2f), withTimeout(2000) { reader.read(two, 60000, timeoutMs = 1500) })
+        } finally {
+            release.countDown()
+        }
+    }
 }

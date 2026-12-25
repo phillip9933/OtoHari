@@ -88,7 +88,7 @@ internal fun PhoneSearchHeader(
     var options by remember { mutableStateOf(false) }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         // Keep room for suggestions when the IME reduces the available height.
-        val compact = maxHeight < 340.dp
+        val compact = (maxHeight - LocalDockInset.current) < 340.dp
         val stacked = maxWidth < (300 * scale).dp
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 8.dp)) {
             val title: @Composable () -> Unit = {

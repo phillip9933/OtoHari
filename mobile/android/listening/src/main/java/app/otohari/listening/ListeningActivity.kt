@@ -123,6 +123,7 @@ abstract class ListeningActivity(private val television: Boolean) : ComponentAct
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!television) WindowCompat.setDecorFitsSystemWindows(window, false)
         fromMedia = !television && (savedInstanceState?.getBoolean("fromMedia") ?: PlayerLaunch.mediaRequested(this, intent))
         openPlayer = fromMedia || (savedInstanceState?.getBoolean("openPlayer") ?: PlayerLaunch.requested(this, intent))
         if (!television) {
@@ -143,9 +144,6 @@ abstract class ListeningActivity(private val television: Boolean) : ComponentAct
                 if (!television && host == null) {
                     if (bound) CircularProgressIndicator() else Text("Reopen OtoHari to start playback.")
                     return@ListeningActivityTheme
-                }
-                var upgrade by rememberSaveable {
-                    mutableStateOf(!television && EarlierSignIn.hasLegacyContainer(packageName))
                 }
                 var remembered by remember { mutableStateOf(false) }
                 var session by remember { mutableStateOf<DroppedNeedle.Session?>(null) }
@@ -208,10 +206,16 @@ abstract class ListeningActivity(private val television: Boolean) : ComponentAct
                         controller.systemBarsBehavior = previous
                     }
                 }
-                ListeningTheme(current, surface, foreground, television) {
-                    ListeningColumn(current, television, Modifier.fillMaxSize().onPreviewKeyEvent { audio?.mediaKey(it.nativeKeyEvent) == true }
-                        .then(if (surface.fullscreenFireplace) Modifier else Modifier.safeDrawingPadding().imePadding())
-                        .listeningInsets(television) { surface.immersive }) {
+                val dockIme = remember { DockImeHost() }
+                CompositionLocalProvider(LocalDockImeHost provides dockIme) {
+                    ListeningTheme(current, surface, foreground, television) {
+                        ListeningColumn(current, television, Modifier.fillMaxSize().onPreviewKeyEvent { audio?.mediaKey(it.nativeKeyEvent) == true }
+                            .then(
+                                if (surface.fullscreenFireplace) Modifier
+                                else Modifier.systemBarsPadding().displayCutoutPadding()
+                                    .then(if (dockIme.hasDock) Modifier else Modifier.imePadding())
+                            )
+                            .listeningInsets(television) { surface.immersive }) {
                         if (notice.isNotEmpty()) AlertDialog(onDismissRequest = { notice = "" },
                             text = { Text(notice) }, confirmButton = { Key("OK") { notice = "" } })
                         if (busy) CircularProgressIndicator()
@@ -225,7 +229,6 @@ abstract class ListeningActivity(private val television: Boolean) : ComponentAct
                             }
                         } else if (account == null) {
                             fun pair(linked: DroppedNeedle.Session) {
-                                upgrade = false
                                 busy = true
                                 scope.launch {
                                     try {
@@ -239,11 +242,7 @@ abstract class ListeningActivity(private val television: Boolean) : ComponentAct
                                       } finally { busy = false }
                                 }
                             }
-                            if (upgrade) {
-                                val old = remember { EarlierPhoneLogin(applicationContext) }
-                                EarlierSignInForm(foreground, old::read, old::offlineOnly,
-                                    { it.confirm(name, old::read) }, ::pair, { upgrade = false })
-                            } else CompositionLocalProvider(LocalLanguage provides rememberLanguage()) {
+                            CompositionLocalProvider(LocalLanguage provides rememberLanguage()) {
                                 PairDevice(name, television, clientID, ::authorizeBrowser,
                                     pendingPages = pendingPages, retrySignOut = { retry++ }, foreground = foreground, linked = ::pair)
                             }
@@ -284,6 +283,7 @@ abstract class ListeningActivity(private val television: Boolean) : ComponentAct
                             })
                         }
                     }
+                }
                 }
             }
         }

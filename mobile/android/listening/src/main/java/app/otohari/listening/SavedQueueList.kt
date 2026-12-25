@@ -45,10 +45,10 @@ internal fun SavedQueueList(library: LibraryPlayer, store: SavedQueues,
                             playlist: ((List<Track>, SavedQueuePosition) -> Unit)?, television: Boolean,
                             downloadsOnly: Boolean = false, loaded: (() -> Unit)? = null,
                             initialReview: UUID? = null,
-                            earlierReader: app.otohari.core.EarlierNamedReader? = null, close: () -> Unit) {
+                            close: () -> Unit) {
     @Composable
     fun contents() = SavedQueueContents(library, store, session, expired, playlist, television, downloadsOnly, loaded,
-        initialReview, earlierReader, close)
+        initialReview, close)
     if (television) contents()
     else ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp), containerColor = panel,
@@ -64,21 +64,12 @@ private fun SavedQueueContents(library: LibraryPlayer, store: SavedQueues,
                                session: DroppedNeedle.Session, expired: () -> Unit,
                                playlist: ((List<Track>, SavedQueuePosition) -> Unit)?, television: Boolean,
                                downloadsOnly: Boolean, loaded: (() -> Unit)?, initialReview: UUID?,
-                               earlierReader: app.otohari.core.EarlierNamedReader?, close: () -> Unit) {
+                               close: () -> Unit) {
     val language = LocalLanguage.current.active
     val current by library.queueName.collectAsState()
     val previous by library.previousTitle.collectAsState(initial = null)
     val didLoad = loaded ?: close
     var rows by remember(store) { mutableStateOf(emptyList<QueueName>()) }
-    var earlier by remember(store, session) { mutableStateOf(emptyList<app.otohari.core.EarlierQueue>()) }
-    var candidates by remember(store, session) { mutableStateOf(emptyList<QueueName>()) }
-    var selected by remember(store, session) { mutableStateOf<app.otohari.core.EarlierNamedQueue?>(null) }
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val reader = earlierReader ?: remember(context) { app.otohari.core.EarlierNamedReader { owner, id ->
-        checkNotNull(context.earlierStorage).queues(context, owner, id)
-    } }
-    var notice by remember(store, session) { mutableStateOf<String?>(null) }
-    val canImport = remember(store, library) { library.downloads != null && store.hasEarlierQueue() }
     var editing by remember { mutableStateOf<QueueName?>(null) }
     var creating by remember { mutableStateOf(false) }
     val naming = creating || editing != null
@@ -96,7 +87,6 @@ private fun SavedQueueContents(library: LibraryPlayer, store: SavedQueues,
         if (busy) return
         busy = true
         error = null
-        notice = null
         // Queue files are read on IO. Resume on the player's application thread
         // before capturing the previous queue or handing a snapshot to Media3.
         scope.launch(Dispatchers.Main.immediate) {
@@ -111,10 +101,6 @@ private fun SavedQueueContents(library: LibraryPlayer, store: SavedQueues,
                 }
             } catch (e: CancellationException) { throw e }
               catch (_: app.otohari.core.SessionExpired) { ensureActive(); expired() }
-              catch (_: app.otohari.core.AccountQueueChanged) {
-                  earlier = emptyList()
-                  error = language[InterfaceLabel.QueueRecheck]
-              }
               catch (_: Exception) { error = language[InterfaceLabel.QueueStorageError] }
             finally { busy = false }
         }
@@ -174,9 +160,6 @@ private fun SavedQueueContents(library: LibraryPlayer, store: SavedQueues,
         when {
             naming -> reset()
             busy -> close()
-            selected != null -> selected = null
-            earlier.isNotEmpty() -> earlier = emptyList()
-            candidates.isNotEmpty() -> candidates = emptyList()
             else -> close()
         }
     }
@@ -188,9 +171,9 @@ private fun SavedQueueContents(library: LibraryPlayer, store: SavedQueues,
                 style = MaterialTheme.typography.titleMedium, maxLines = 2)
         } else Text(language[InterfaceLabel.SavedQueues], Modifier.weight(1f), color = lettering,
             fontWeight = FontWeight.Bold, fontSize = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        if (!session.offlineOnly && earlier.isEmpty()) AccountQueueButton(session, library, !naming && !busy, expired, didLoad)
+        if (!session.offlineOnly) AccountQueueButton(session, library, !naming && !busy, expired, didLoad)
         if (!television) AlbumIcon(language[InterfaceLabel.Back],
-            if (naming || earlier.isNotEmpty() || candidates.isNotEmpty()) R.drawable.oh_arrow_left else R.drawable.oh_x,
+            if (naming) R.drawable.oh_arrow_left else R.drawable.oh_x,
             click = ::back)
     }
     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -200,7 +183,7 @@ private fun SavedQueueContents(library: LibraryPlayer, store: SavedQueues,
     val order by library.upcoming.collectAsState()
     val editor = editing
     val hasQueue = order.count > 0 && library.current != null
-    val browsing = !naming && earlier.isEmpty() && candidates.isEmpty()
+    val browsing = !naming
     val listScroll = if (!television && naming) rememberLazyListState() else savedScroll
     val area = if (television) Modifier.fillMaxSize() else Modifier.fillMaxWidth().padding(top = 12.dp)
     LazyColumn(area, state = listScroll, contentPadding = PaddingValues(bottom = 48.dp),
@@ -216,7 +199,6 @@ private fun SavedQueueContents(library: LibraryPlayer, store: SavedQueues,
                 if (hasQueue) {
                     SecondaryButton(onClick = {
                         error = null
-                        notice = null
                         creating = true
                     }, enabled = !busy, modifier = Modifier.padding(vertical = 4.dp)) {
                         Icon(painterResource(R.drawable.oh_bookmark), null, Modifier.size(18.dp))
@@ -224,7 +206,7 @@ private fun SavedQueueContents(library: LibraryPlayer, store: SavedQueues,
                     }
                 }
             }
-            if (earlier.isEmpty() && (naming || television && library.current != null)) {
+            if (naming || television && library.current != null) {
                 if (editor == null && paged) {
                     val notice = language[if (start > 0) InterfaceLabel.QueuePageOffset else InterfaceLabel.QueuePage]
                     Text(notice.replace("{n}", order.count.toString()).replace("{first}", (start + 1).toString()), color = muted)
@@ -286,40 +268,8 @@ private fun SavedQueueContents(library: LibraryPlayer, store: SavedQueues,
                 }
                 Text(title, color = muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            if (canImport && !naming && !session.offlineOnly && candidates.isEmpty()) {
-                if (!busy && earlier.isEmpty()) Key(language[InterfaceLabel.QueueCheckEarlier]) {
-                    run {
-                        earlier = store.earlierQueues(session)
-                        if (earlier.isEmpty()) notice = language[InterfaceLabel.QueueAndroidSession]
-                    }
-                }
-                if (earlier.isNotEmpty()) {
-                    Text(if (onlyDownloads) language[InterfaceLabel.QueueCopyLocal]
-                        else language[InterfaceLabel.QueueReplace], color = muted)
-                    for (entry in earlier) {
-                        Heading(entry.name)
-                        Text(entry.snapshot.summary(), maxLines = 4, overflow = TextOverflow.Ellipsis)
-                        if (entry.window) Text(language[InterfaceLabel.QueuePartial], color = muted)
-                        if (!busy && !onlyDownloads) Key(language[InterfaceLabel.LoadPaused]) {
-                            run {
-                                library.resumeEarlierQueue(store, entry)
-                                didLoad()
-                            }
-                        }
-                        if (!busy) Key(language[InterfaceLabel.QueueCopy]) {
-                            run {
-                                earlier = emptyList()
-                                val copy = store.importEarlier(session, entry)
-                                notice = language[InterfaceLabel.QueueSavedAs].replace("{name}", copy.name)
-                            }
-                        }
-                    }
-                    if (!busy) Key(language[InterfaceLabel.Cancel]) { earlier = emptyList() }
-                }
-            }
-            notice?.let { Text(it, color = muted) }
             if (busy) LinearProgressIndicator()
-            if (television && !busy && rows.isEmpty() && earlier.isEmpty() && candidates.isEmpty()) Text(language[InterfaceLabel.EmptyQueues], color = muted)
+            if (television && !busy && rows.isEmpty()) Text(language[InterfaceLabel.EmptyQueues], color = muted)
         }
         if (browsing) items(rows, key = { it.id.toString() }) { row ->
             if (!television) {
@@ -334,7 +284,7 @@ private fun SavedQueueContents(library: LibraryPlayer, store: SavedQueues,
                     }
                     AlbumIcon(language[InterfaceLabel.ReviewQueue], R.drawable.oh_eye, raised = false) { open(row, true) }
                     AlbumIcon(language[InterfaceLabel.RenameQueue], R.drawable.oh_pencil, raised = false) {
-                        if (!busy) { error = null; notice = null; editing = row; name = row.name }
+                        if (!busy) { error = null; editing = row; name = row.name }
                     }
                     val remove = language[InterfaceLabel.DeleteQueue]
                     IconButton(onClick = { if (!busy) deleting = row }, modifier = Modifier.semantics { text = AnnotatedString(remove) }) {
@@ -365,41 +315,6 @@ private fun SavedQueueContents(library: LibraryPlayer, store: SavedQueues,
                     }
                     Key(language[InterfaceLabel.RenameQueue]) { if (!busy) { editing = row; name = row.name } }
                     Key(language[InterfaceLabel.DeleteQueue]) { if (!busy) deleting = row }
-                }
-            }
-        }
-        if (!television && !session.offlineOnly && !naming && earlier.isEmpty() &&
-            (earlierReader != null || context.earlierStorage != null)) item(key = "import") {
-            val entry = selected
-            if (entry != null) {
-                Heading(entry.item.name)
-                Text(entry.snapshot.summary(), maxLines = 4, overflow = TextOverflow.Ellipsis)
-                Text(language[InterfaceLabel.QueueOriginal], color = muted)
-                if (!busy) Key(language[InterfaceLabel.QueueCopy]) {
-                    run {
-                        selected = null
-                        candidates = emptyList()
-                        val copy = store.importNamed(session, reader, entry)
-                        notice = language[InterfaceLabel.QueueSavedAs].replace("{name}", copy.name)
-                    }
-                }
-            } else if (candidates.isNotEmpty()) Heading(language[InterfaceLabel.QueueEarlier])
-            else if (!busy) MenuAction(false, R.drawable.oh_clock_arrow_left, language[InterfaceLabel.QueueImport]) {
-                run {
-                    candidates = store.earlierNames(session, reader)
-                    if (candidates.isEmpty()) notice = language[InterfaceLabel.QueueNoOther]
-                }
-            }
-            if (candidates.isNotEmpty() && !busy) Key(language[InterfaceLabel.Cancel]) { back() }
-        }
-        if (candidates.isNotEmpty() && selected == null && !session.offlineOnly) items(candidates, key = { "old-" + it.id }) { item ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(item.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(language.trackCount(item.count), color = muted)
-                }
-                if (!busy) Key(language[InterfaceLabel.ReviewQueue]) {
-                    run { selected = store.reviewNamed(session, reader, item) }
                 }
             }
         }

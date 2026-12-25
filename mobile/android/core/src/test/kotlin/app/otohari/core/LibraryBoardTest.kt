@@ -28,9 +28,6 @@ class LibraryBoardTest {
         assertSame(old, old.forPhone(false, false))
         val custom = LibraryLayout.restore("tracks,future,artists")
         assertSame(custom, custom.forPhone(null, false))
-        val imported = EarlierLibrary.read("""{"modern":true,"hidden":[],"sections":[{"id":"library-tracks"}]}""", links)!!.layout
-        assertFalse(imported.linksByDefault)
-        assertTrue(imported.display(LibraryBlock.Tracks, false).preview)
     }
 
     @Test fun headingOnlyEditKeepsDirectoryUntilDisplayOrOrderChanges() {

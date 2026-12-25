@@ -247,7 +247,9 @@ internal class TrackPeaks(private val durationUs: Long, private val report: ((Wa
 internal class WaveformReader(
     private val load: (Track, Long, AnalysisJob) -> List<Float>
 ) {
-    private val io = Dispatchers.IO.limitedParallelism(1)
+    // Keep single-active cancellation semantics while allowing a new track scan
+    // to begin immediately if a cancelled decode or HTTP stream is still unwinding.
+    private val io = Dispatchers.IO.limitedParallelism(2)
 
     private val cache = LinkedHashMap<String, List<Float>>(64, .75f, true)
     // Multiple visible bars (e.g. during a layout transition) share one

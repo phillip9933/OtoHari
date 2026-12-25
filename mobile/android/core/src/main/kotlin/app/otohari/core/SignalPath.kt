@@ -48,14 +48,14 @@ data class SourceAudio internal constructor(
     }
 }
 
-internal fun JSONObject.sourceAudio(earlier: Boolean = false): SourceAudio? {
+internal fun JSONObject.sourceAudio(): SourceAudio? {
     fun tag(name: String, max: Int): Int? = (opt(name) as? Number)?.toDouble()
         ?.takeIf { it in 1.0..max.toDouble() && it % 1.0 == 0.0 }?.toInt()
-    val rate = tag(if (earlier) "sourceSampleRate" else "sample_rate", 1_000_000)
-    val depth = tag(if (earlier) "sourceBitDepth" else "bit_depth", 64)
-    val bitrate = tag(if (earlier) "sourceBitrate" else "bit_rate", 100_000)
-    val channels = if (earlier) null else tag("channels", 64)
-    val bytes = if (earlier) null else when (val size = opt("file_size_bytes")) {
+    val rate = tag("sample_rate", 1_000_000)
+    val depth = tag("bit_depth", 64)
+    val bitrate = tag("bit_rate", 100_000)
+    val channels = tag("channels", 64)
+    val bytes = when (val size = opt("file_size_bytes")) {
         is Long -> size.takeIf { it > 0 }
         is Int -> size.toLong().takeIf { it > 0 }
         else -> null

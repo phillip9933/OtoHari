@@ -69,8 +69,7 @@ class QuickMusicTest {
 
     @Test fun anniversaryRemoteDefersModernHomeUntilOpeningTheShelf() = runBlocking {
         val account = client("""{"sections":[]}""", milestones, """{"items":[${data("birthday")}]}""")
-        val order = EarlierDiscover.read("""{"modern":true,"hidden":[],"sections":[{"id":"discover-anniversaries","title":"Birthdays"}]}""",
-            DiscoverLayout())!!.layout
+        val order = DiscoverLayout.restore("anniversaries").named(mapOf(DiscoverBlock.Anniversaries to "Birthdays"))
         assertTrue(order.needsAnniversaries(emptyList()))
         val menu = QuickMusic.Discover.load(account, layout, discover = order).first().folder!!
         val section = menu.load(account, layout).single()

@@ -213,6 +213,11 @@ internal fun MenuSectionCard(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
+internal fun MenuRowDivider() {
+    HorizontalDivider(Modifier.padding(horizontal = 10.dp), color = muted.copy(alpha = .16f))
+}
+
+@Composable
 private fun ActionGroup(title: String, @DrawableRes icon: Int, actions: @Composable () -> Unit) {
     val language = LocalLanguage.current.active
     var open by remember { mutableStateOf(false) }

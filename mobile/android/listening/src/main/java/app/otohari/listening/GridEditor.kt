@@ -94,7 +94,6 @@ private enum class EditorOrigin { Library, Add, Edit, Bar }
 
 @Composable
 internal fun GridEditor(prefs: PlaybackPreferences, initialProfile: LayoutTarget, television: Boolean,
-                        readEarlier: (suspend (LayoutTarget, Int) -> EarlierLayouts)? = null,
                         onFullPreview: (Boolean) -> Unit = {}, close: () -> Unit) {
     var profile by remember { mutableStateOf(initialProfile) }
     var destination by remember { mutableStateOf<LayoutTarget?>(null) }
@@ -163,7 +162,7 @@ internal fun GridEditor(prefs: PlaybackPreferences, initialProfile: LayoutTarget
     }
     BackHandler { back() }
     if (library) {
-        LayoutBrowser(prefs, profile, grid, television, if (readEarlier == null) null else ({ offset -> readEarlier(profile, offset) }),
+        LayoutBrowser(prefs, profile, grid, television,
             { library = false; transfer = true }, { library = false }) {
             replace(history.edit(it))
             selected = it.tiles.first().id

@@ -52,7 +52,7 @@ internal fun BrowseGesture(account: DroppedNeedle.Session, source: BrowseSource,
         host.browse = { player ->
             if (source.detail != null) DetailPreview(account, source.detail!!)
             else {
-                PhoneHeader(account.offlineOnly, if (showingHome || source.isQueue || source.destination == Destination.Discover) null else ({}), {})
+                PhoneHeader(account.offlineOnly) {}
                 Column(Modifier.weight(1f).fillMaxWidth()) {
                     if (showingHome) Spacer(Modifier.height(8.dp))
                     if (offer != null) {

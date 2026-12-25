@@ -7,8 +7,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -17,9 +15,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.otohari.core.*
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withContext
 
 internal typealias Control = @Composable (String, () -> Unit) -> Unit
 
@@ -28,9 +23,6 @@ internal typealias Control = @Composable (String, () -> Unit) -> Unit
 fun ColumnScope.HomeEditor(
     model: HomeModel, button: @Composable (String, () -> Unit) -> Unit,
     transfer: @Composable (String, (String) -> Unit) -> Unit,
-    readEarlier: (suspend () -> String?)? = null,
-    readLayout: (suspend () -> String?)? = null,
-    downloads: () -> List<Track> = { emptyList() },
     phone: Boolean = false,
     filterCreator: FilterCreator? = null,
     pinsOnly: Boolean = false,
@@ -40,28 +32,6 @@ fun ColumnScope.HomeEditor(
 ) {
     val initial = remember(model) { model.layout }
     var draft by remember(model) { mutableStateOf(initial) }
-    var reading by remember(model) { mutableStateOf(false) }
-    var message by remember(model) { mutableStateOf<String?>(null) }
-    var review by remember(model, draft, readEarlier != null) { mutableStateOf<EarlierPins?>(null) }
-    val pinReview = remember { BringIntoViewRequester() }
-    LaunchedEffect(review, message) {
-        if (review != null || message != null) pinReview.bringIntoView()
-    }
-    LaunchedEffect(reading, model, readEarlier != null, draft) {
-        if (!reading) return@LaunchedEffect
-        try {
-            val raw = checkNotNull(readEarlier).invoke()
-            if (raw == null) message = language[InterfaceLabel.HomeNoPins]
-            else {
-                val allowSmart = model.canSaveSmart
-                review = withContext(Dispatchers.Default) { EarlierPins.review(raw, draft, allowSmart, downloads()) }
-            }
-        } catch (_: Exception) {
-            coroutineContext.ensureActive()
-            message = language[InterfaceLabel.HomePinError]
-        }
-        reading = false
-    }
     val originalFilters = remember(model) { model.filters }
     var filters by remember(model) { mutableStateOf(originalFilters) }
     val originalStyles = remember(model) { model.displays }
@@ -124,7 +94,7 @@ fun ColumnScope.HomeEditor(
                 previous = null
                 applied = null
                 selected = null
-            }, button, transfer, model.library.visible, if (changed) null else readLayout)
+            }, button, transfer, model.library.visible)
             if (model.dismissedYear > 0) button(if (restoreYear) "Keep Your Year hidden" else "Restore Your Year banner") {
                 restoreYear = !restoreYear
             }
@@ -146,47 +116,6 @@ fun ColumnScope.HomeEditor(
         if (!pinsOnly) item(key = "pinned") {
             Text(language[InterfaceLabel.HomePinned], style = MaterialTheme.typography.titleMedium)
             options(ShelfDisplay.PINS)
-            if (readEarlier != null && model.canPin && model.canSaveMixes) {
-                Column(Modifier.fillMaxWidth().bringIntoViewRequester(pinReview)) {
-                    val found = review
-                    if (found == null) {
-                        // Keep the row in place while the local WebView opens.
-                        Text(language[InterfaceLabel.HomePinHint])
-                        if (reading) button(language[InterfaceLabel.HomeCancelLookup]) { reading = false }
-                        else button(language[InterfaceLabel.HomeReviewPins]) { message = null; reading = true }
-                    } else {
-                        Text(language[InterfaceLabel.HomeNewPins] + " · " + found.pins.size + "   " + language[InterfaceLabel.HomeMixes] + " · " + found.mixes.size)
-                        Text(language[InterfaceLabel.HomeDeviceLists] + " · " + found.smart.size)
-                        if (found.skipped > 0) Text(language[InterfaceLabel.HomeSkippedHint])
-                        Text(language[InterfaceLabel.HomeExisting] + " · " + found.existing + "   " + language[InterfaceLabel.HomeSkipped] + " · " + found.skipped)
-                        Text((found.pins.map { it.title } + found.mixes.map { it.title } + found.smart.map { it.title }).distinct().take(5).joinToString(" · "))
-                        if (found.pins.isNotEmpty() || found.mixes.isNotEmpty() || found.smart.isNotEmpty()) button(language[InterfaceLabel.HomeAddDraft]) {
-                            draft = found.addingTo(draft)
-                            review = null
-                            message = language[InterfaceLabel.HomePinAdded]
-                        }
-                        val choices = found.playlistPins
-                        if (choices.isNotEmpty() && found.pins.size + found.mixes.size + found.smart.size > 1) {
-                            var choosing by remember(found) { mutableStateOf(false) }
-                            Box {
-                                button(language[InterfaceLabel.HomeAddOne]) { choosing = true }
-                                DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
-                                    choices.forEach { pin ->
-                                        DropdownMenuItem(text = { Text(pin.title) }, onClick = {
-                                            choosing = false
-                                            draft = found.addingPlaylistsTo(draft, only = pin)
-                                            review = null
-                                            message = language[InterfaceLabel.HomePinAdded]
-                                        })
-                                    }
-                                }
-                            }
-                        }
-                        button(language[InterfaceLabel.HomeDismissReview]) { review = null }
-                    }
-                    message?.let { Text(it) }
-                }
-            }
         }
         if (pinsOnly && draft.pins.isEmpty()) item { Text(language[InterfaceLabel.PinRemoveAll]) }
         itemsIndexed(draft.pins, key = { _, pin -> "pin:" + pin.key }) { index, pin ->

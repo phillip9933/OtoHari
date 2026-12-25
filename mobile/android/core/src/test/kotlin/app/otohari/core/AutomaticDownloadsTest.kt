@@ -17,45 +17,14 @@ class AutomaticDownloadsTest {
         Reply(200, text.toByteArray())
     }, { 0L }, {}).Session("test", "Phone")
 
-    private val savedFilter = """{"kind":"filter","group":"songs","name":"Mix","id":"library-filter-12345678-1234-4234-8234-123456789abc","filters":{"sort":"title","order":"asc"}}"""
+    private val savedFilter = FilteredSection(id = "12345678-1234-4234-8234-123456789abc", name = "Mix",
+        kind = SectionKind.Songs)
 
-    @Test fun earlierSettingsMergeOnlyAfterReview() {
-        val removed = "exclude.track." + EarlierDownloads.digest("song")
-        val prefs = mapOf("autoDownload" to "playlist:cA", "downloadMiB" to 1024, "unmeteredOnly" to false,
-            "offlinePins" to """[{"kind":"playlist","id":"p","name":"Copy"},{"kind":"artist","id":"a","name":"Band"},{"kind":"recent","id":"recent","name":"Recent"}]""",
-            removed to true)
-        val rules = EarlierDownloadRules.read("owner", prefs, emptyList())!!
-        assertNotEquals(rules, EarlierDownloadRules.read("other", prefs, emptyList()))
-        assertNotEquals(rules, EarlierDownloadRules.read("owner", prefs - removed, emptyList()))
-        val draft = DownloadPolicy(listOf(recent), waveforms = true)
-        val next = rules.merged(draft)!!
-        assertEquals(listOf("Recent:", "Playlist:p", "Artist:a"), next.sources.map { it.key })
-        assertTrue(next.waveforms && !next.unmetered && !next.background && next.limitMiB == 1024)
-        assertEquals(listOf(recent), draft.sources)
-        assertNull(rules.merged(DownloadPolicy(List(32) { DownloadCollection(CollectionKind.Artist, it.toString()) })))
-        assertFalse(rules.applying(DownloadIndex(), setOf("song")).excludes("song"))
-        assertTrue(runCatching { EarlierDownloadRules.read("owner", mapOf("exclude.track.bad" to true), emptyList()) }.isFailure)
-    }
-
-    @Test fun earlierFiltersCannotWidenWhenUnsupportedOrChanged() {
-        val exact = savedFilter.replace("\"sort\"", """"rating":"4","rating_mode":"at_most","formats":"flac,mp3","format_mode":"without","sort"""")
-        val pins = listOf(exact, savedFilter.replace("asc", "desc"), savedFilter.replace("\"sort\"", """"future":"true","sort""""))
-        fun read(filters: List<FilteredSection>) = EarlierDownloadRules.read("owner", mapOf(
-            "offlinePins" to pins.joinToString(",", "[", "]")), filters)!!
-        val rules = read(emptyList())
-        assertEquals(2, rules.skipped)
-        val section = rules.sources.single().importedFilter!!
-        assertTrue(section.rules.filter.atMost && section.rules.filter.rating == 4)
-        assertEquals("flac,mp3", section.rules.extras[Condition.Without])
-        assertNull(read(listOf(section.copy(home = SectionSlot()))).sources.single().importedFilter)
-        assertEquals(3, read(listOf(section.copy(query = "new"))).skipped)
-    }
-
-    @Test fun standaloneEarlierFilterSurvivesReloadAndHonorsRemovedSongs() = runBlocking {
-        val rules = EarlierDownloadRules.read("owner", mapOf("offlinePins" to "[$savedFilter]",
-            "exclude.track." + EarlierDownloads.digest("song") to true), emptyList())!!
-        val policy = rules.merged(DownloadPolicy())!!
-        val index = rules.applying(DownloadIndex(policy, members = mapOf(policy.sources.single().key to emptyList())), emptySet())
+    @Test fun standaloneImportedFilterSurvivesReloadAndHonorsRemovedSongs() = runBlocking {
+        val source = DownloadCollection(CollectionKind.Filter, savedFilter.id, savedFilter.name, savedFilter)
+        val policy = DownloadPolicy(sources = listOf(source))
+        val index = DownloadIndex(policy, members = mapOf(source.key to emptyList()),
+            excludedDigests = setOf(sha256Hex("song")))
         val restored = DownloadIndex.decode(index.encode())
         assertEquals(index, restored)
         val plan = session(one).downloadPlan(restored, emptyList())
@@ -85,22 +54,16 @@ class AutomaticDownloadsTest {
         assertTrue(saved.due(1, 0))
     }
 
-    @Test fun audioOnlySurvivesReviewAndReloadWithoutLosingTheWaveformChoice() {
+    @Test fun audioOnlySurvivesReloadWithoutLosingTheWaveformChoice() {
         val draft = DownloadPolicy(waveforms = true)
-        val rules = requireNotNull(EarlierDownloadRules.read("owner", mapOf("completeDownloads" to false), emptyList()))
-        val merged = requireNotNull(rules.merged(draft))
+        val audioOnly = draft.copy(completeDownloads = false)
         assertTrue(draft.completeDownloads)
-        assertFalse(merged.completeDownloads)
-        assertTrue(merged.waveforms)
-        val index = DownloadIndex(policy = merged)
+        assertFalse(audioOnly.completeDownloads)
+        assertTrue(audioOnly.waveforms)
+        val index = DownloadIndex(policy = audioOnly)
         assertEquals(index, DownloadIndex.decode(index.encode()))
         val legacy = org.json.JSONObject(String(index.encode())).apply { remove("completeDownloads") }
         assertEquals(draft, DownloadIndex.decode(legacy.toString().toByteArray()).policy)
-        val wifi = requireNotNull(EarlierDownloadRules.read("owner", mapOf("unmeteredOnly" to false), emptyList()))
-        assertFalse(requireNotNull(wifi.merged(merged)).completeDownloads)
-        assertThrows(ClassCastException::class.java) {
-            EarlierDownloadRules.read("owner", mapOf("completeDownloads" to "false"), emptyList())
-        }
     }
 
     @Test fun existingIndexesKeepWaveformPreparationOffUntilEnabled() {

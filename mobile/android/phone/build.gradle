@@ -1,16 +1,10 @@
 apply plugin: 'com.android.application'
 apply plugin: 'org.jetbrains.kotlin.android'
 
-// Opt in only for a local, unsigned in-place rehearsal on a direct 1.8 install.
-// Keep the 1.8 version code so the original APK can be reinstalled without a downgrade.
-def upgradeOption = providers.gradleProperty('otohari.upgrade18').getOrElse('false')
-if (!(upgradeOption in ['true', 'false'])) throw new GradleException('otohari.upgrade18 must be true or false.')
-def rehearsal = upgradeOption == 'true'
 // Keep Play rehearsals separate unless building an explicitly versioned Play update.
 def playOption = providers.gradleProperty('otohari.play').getOrElse('false')
 if (!(playOption in ['true', 'false'])) throw new GradleException('otohari.play must be true or false.')
 def playBuild = playOption == 'true'
-if (playBuild && rehearsal) throw new GradleException('Play cannot use the direct upgrade rehearsal.')
 def playCode = providers.gradleProperty('otohari.playVersionCode')
 def playUpdate = playCode.isPresent()
 if (playUpdate && (!playBuild || !(playCode.get() ==~ /[1-9][0-9]{1,9}/) ||
@@ -23,7 +17,7 @@ def directOption = providers.gradleProperty('otohari.direct').getOrElse('false')
 if (!(directOption in ['true', 'false'])) throw new GradleException('otohari.direct must be true or false.')
 def directBuild = directOption == 'true'
 if (directBuild) {
-    if (playBuild || rehearsal) throw new GradleException('Direct, Play and upgrade rehearsals are mutually exclusive.')
+    if (playBuild) throw new GradleException('Direct and Play builds are mutually exclusive.')
     apply plugin: 'org.jetbrains.kotlin.plugin.compose'
     apply from: rootProject.file('gradle/android-updater.gradle')
 }
@@ -48,7 +42,7 @@ if (playBuild) {
         variant.sources.assets.addGeneratedSourceDirectory(privacy, { it.assetsDirectory })
     }
 }
-if (rehearsal || playBuild || directBuild) {
+if (playBuild || directBuild) {
     androidComponents.beforeVariants(androidComponents.selector().all()) { variant ->
         if (variant.buildType != 'release') variant.enable = false
     }
@@ -91,24 +85,14 @@ android {
     if (directBuild) {
         buildFeatures { compose = true }
         testOptions { unitTests.includeAndroidResources = true }
-    }
-    if (playUpdate) {
-        // Reuse the 1.8 launcher and widget wrappers without the direct APK updater.
-        sourceSets.play.java.srcDir('src/upgrade18/java')
-        sourceSets.play.res.srcDir('src/upgrade18/res')
-    }
-    if (rehearsal || directBuild || playUpdate) {
-        sourceSets.main.assets.srcDir('src/legacy/assets')
-    }
-    if (rehearsal || directBuild) {
         flavorDimensions += 'installation'
         productFlavors {
-            create(directBuild ? 'direct' : 'upgrade18') {
+            direct {
                 dimension = 'installation'
                 applicationId = 'app.droppedneedle.mobile'
                 manifestPlaceholders.phoneComponents = applicationId
-                versionCode = directBuild ? 71 : 64
-                versionName = directBuild ? betaVersion : '2.0.0-private.9'
+                versionCode = 71
+                versionName = betaVersion
             }
         }
     }

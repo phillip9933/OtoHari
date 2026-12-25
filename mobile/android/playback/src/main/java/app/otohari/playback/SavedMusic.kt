@@ -323,7 +323,6 @@ class SavedMusic internal constructor(private val context: android.content.Conte
               catch (_: SmartLimit) { message = "Collection too large. Choose fewer songs." }
               catch (_: Exception) { message = "Couldn’t update downloads. Check storage, collections and connection." }
               finally {
-                  importing = false
                   if (scope.isActive) withContext(NonCancellable) { refresh(message, expired) }
               }
         }
@@ -430,61 +429,6 @@ class SavedMusic internal constructor(private val context: android.content.Conte
     fun discardUnfinished() = runBatch(network = false) {
         withContext(Dispatchers.IO) { disk.discardManualQueue() }
         "Unfinished list cleared. Saved songs were kept."
-    }
-
-    private val earlierMedia by lazy { EarlierMedia(context) }
-    val hasEarlierDownloads by lazy { File(directory, "dn-offline").isDirectory || earlierMedia.hasQueue }
-    private var importing = false
-    val hasEarlierSettings by lazy {
-        hasEarlierDownloads || File(context.applicationInfo.dataDir, "shared_prefs").list()?.any { it.startsWith("dn.offline.") } == true
-    }
-
-    suspend fun earlierRules(filters: List<FilteredSection>): EarlierDownloadRules? {
-        check(online && !offlineOnly && scope.isActive)
-        val owner = session.earlierDownloadScope()
-        return withContext(Dispatchers.IO) {
-            val prefs = context.getSharedPreferences("dn.offline." + owner, android.content.Context.MODE_PRIVATE)
-            EarlierDownloadRules.read(owner, prefs.all, filters)
-        }
-    }
-
-    private val review = MutableStateFlow<EarlierDownloads?>(null)
-    val earlierReview = review.asStateFlow()
-    fun cancelReview() { review.value = null }
-
-    fun checkEarlier(confirmed: EarlierDownloads? = null, includePending: Boolean = false) = runBatch {
-        importing = true
-        review.value = null
-        val policy = index ?: return@runBatch "Check automatic download settings first."
-        val owner = session.earlierDownloadScope()
-        val excluded = local.keys + policy.excluded
-        val paused = state.value.unfinished.mapTo(hashSetOf()) { it.id }
-        val plan = withContext(Dispatchers.IO) {
-            EarlierDownloads.inspect(directory, owner, excluded, policy.excludedDigests, paused, earlierMedia::pending) { name ->
-                context.getSharedPreferences(name, android.content.Context.MODE_PRIVATE).all
-            }
-        }
-        if (plan.count == 0 && plan.pending == 0 && plan.queueUnavailable)
-            return@runBatch "Couldn’t read earlier unfinished downloads. The earlier queue is unchanged."
-        if (plan.count == 0 && plan.pending == 0) return@runBatch if (plan.skipped == 0) "No earlier downloads to import for this listener."
-            else "No new downloads. Couldn’t read " + plan.skipped + " earlier files."
-        if (confirmed == null || !plan.matches(confirmed)) {
-            review.value = plan
-            return@runBatch if (confirmed == null) null else "Downloads changed. Review the new selection."
-        }
-        val copied = withContext(Dispatchers.IO) {
-            earlierMedia.companions(owner).use { db ->
-                plan.copyInto(disk, includePending, { earlierMedia.read(db, it) }) { track, remaining, fraction ->
-                    state.value = state.value.copy(current = track, remaining = remaining, progress = fraction)
-                }
-            }
-        }
-        val summary = if (copied == 1) "Imported 1 download." else "Imported $copied downloads."
-        if (includePending && plan.pending > 0) {
-            val added = if (plan.pending == 1) "1 paused download" else "${plan.pending} paused downloads"
-            val imported = if (copied > 0) "$summary " else ""
-            "${imported}Added $added. Choose Resume in Downloads to start."
-        } else "$summary Earlier copies were kept."
     }
 
     fun savePagedAlbum(album: Pin, loaded: List<Track>) = runBatch {
@@ -602,15 +546,9 @@ class SavedMusic internal constructor(private val context: android.content.Conte
         }
     }
 
-    fun update(lists: List<DeviceList>, filters: List<FilteredSection>, next: DownloadPolicy? = null,
-               earlier: EarlierDownloadRules? = null) = runBatch {
+    fun update(lists: List<DeviceList>, filters: List<FilteredSection>, next: DownloadPolicy? = null) = runBatch {
         val original = requireNotNull(index)
-        val edited = next?.let { original.editing(it) } ?: original
-        val old = if (earlier == null) edited else {
-            if (next == null || earlierRules(filters) != earlier)
-                return@runBatch "Earlier settings changed. Review them again before saving."
-            earlier.applying(edited, local.keys)
-        }
+        val old = next?.let { original.editing(it) } ?: original
         currentCoroutineContext().ensureActive()
         if (next != null) persistPolicy(original, old)
         currentCoroutineContext().ensureActive()
@@ -676,7 +614,7 @@ class SavedMusic internal constructor(private val context: android.content.Conte
     }
 
     fun cancel() {
-        if (state.value.manual || importing) { pending?.cancel(); return }
+        if (state.value.manual) { pending?.cancel(); return }
         pauseUntil = System.currentTimeMillis() + DownloadIndex.REFRESH_INTERVAL
         network.pauseDownloads(session.offlineScope, pauseUntil)
         pending?.cancel()
