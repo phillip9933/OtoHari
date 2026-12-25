@@ -218,11 +218,17 @@ internal fun LayoutBrowser(prefs: PlaybackPreferences, profile: LayoutTarget, cu
                     }
                     Modifier.focusRequester(card)
                 } else Modifier
-                Column(focus.clip(shape).background(panel)
-                    .border(if (focused) 4.dp else 1.dp, if (focused || active) lime else muted.copy(alpha = .32f), shape)
+                val cardModifier = if (television) {
+                    focus.clip(shape).background(panel)
+                        .border(if (focused) 4.dp else 1.dp, if (focused || active) lime else MaterialTheme.colorScheme.outlineVariant, shape)
+                } else {
+                    focus.phonePanel(panel, shape)
+                        .border(if (focused) 4.dp else 1.dp, if (focused || active) lime else MaterialTheme.colorScheme.outlineVariant, shape)
+                }
+                Column(cardModifier
                     .onFocusChanged { focused = it.isFocused }.clickable { message = ""; preview = item }
                     .semantics { this.selected = active; role = Role.Button }
-                    .padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    .padding(if (television) 10.dp else 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     LayoutSample(item.grid, profile, Modifier.fillMaxWidth().aspectRatio(profile.ratio).clip(RoundedCornerShape(8.dp)), phone = !television)
                     Text(item.name, color = if (active) lime else lettering, fontSize = if (television) 18.sp else 15.sp)
                     val saved = community && copies.any { it.id == item.id }
@@ -239,10 +245,9 @@ private fun LayoutBar(preview: String?, source: LayoutSource, backLabel: String,
                       back: () -> Unit, transfer: () -> Unit, copy: () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val compact = maxWidth < 340.dp * LocalDensity.current.fontScale
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = back) {
-                Icon(painterResource(R.drawable.oh_arrow_left), backLabel, Modifier.size(23.dp), tint = lettering)
-            }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SubpageBackButton(backLabel, back)
             Column(Modifier.weight(1f).padding(end = 6.dp)) {
                 Text(preview ?: "Layout library", color = lettering, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     style = if (preview == null && source == LayoutSource.Device) MaterialTheme.typography.titleMedium
@@ -271,9 +276,7 @@ private fun LayoutBar(preview: String?, source: LayoutSource, backLabel: String,
                         Text("Save a copy")
                     }
                 }
-                IconButton(onClick = transfer) {
-                    Icon(painterResource(R.drawable.oh_upload), "Import or share layout", Modifier.size(21.dp), tint = lime)
-                }
+                SubpageCircleButton("Import or share layout", R.drawable.oh_upload, raised = true, click = transfer)
             }
         }
     }

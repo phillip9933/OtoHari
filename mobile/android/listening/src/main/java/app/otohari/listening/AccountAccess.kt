@@ -7,7 +7,9 @@ import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -18,6 +20,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import app.otohari.core.*
@@ -200,8 +205,19 @@ internal fun AccountAccess(
     fun back() { if (showLink) showLink = false else close() }
     BackHandler { back() }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (!television) AccountToolbar("Devices & services", false, busy, false, ::back) { load() }
-        else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        if (!television) {
+            SubpageHeader(
+                title = "Devices & services",
+                backLabel = "Back",
+                back = ::back,
+                eyebrow = "Account",
+                trailing = {
+                    if (!busy) {
+                        SubpageCircleButton("Refresh", R.drawable.oh_refresh_cw, raised = false) { load() }
+                    }
+                }
+            )
+        } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Key("Back", click = ::back)
             if (!showLink) Key("Refresh") { load() }
         }
@@ -233,15 +249,15 @@ internal fun AccountAccess(
         if (!television && busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (message.isNotEmpty()) Text(message, color = muted)
         key(services) {
-            LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp),
+            LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp),
                 contentPadding = PaddingValues(bottom = 30.dp)) {
                 if (!services && handoff != null) item {
                     PlayerHandoffRow(handoff, television) { showPlayers = true }
                 }
                 if (!services) approval?.let { url ->
                     item {
-                        AccountCard {
-                            Text("Connect a TV", style = MaterialTheme.typography.titleMedium)
+                        AccountSectionCard {
+                            Text("Connect a TV", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                             Text("Match the code on your TV before allowing access.", color = muted, style = MaterialTheme.typography.bodyMedium)
                             if (!busy) ScanQrButton("Scan TV QR code") { text ->
                                 val target = ServerQr.approval(text, url)
@@ -264,18 +280,28 @@ internal fun AccountAccess(
                     }
                     if (television) Key("Manage services on DN", click = manage)
                     else {
-                        Text("Manage connections on DroppedNeedle. Changes apply across devices.", color = muted,
-                            style = MaterialTheme.typography.bodyMedium)
-                        TextButton(onClick = manage) {
-                            Text("Manage services on DN")
-                            Spacer(Modifier.width(8.dp))
-                            Icon(painterResource(R.drawable.oh_external_link), null, Modifier.size(18.dp))
+                        AccountSectionCard {
+                            Text("Manage connections on DroppedNeedle. Changes apply across devices.", color = muted,
+                                style = MaterialTheme.typography.bodyMedium)
+                            SecondaryButton(onClick = manage) {
+                                Text("Manage services on DN")
+                                Spacer(Modifier.width(8.dp))
+                                Icon(painterResource(R.drawable.oh_external_link), null, Modifier.size(18.dp))
+                            }
                         }
                     }
                 }
-                if (!television && devices.isNotEmpty()) item { Text("Signed-in devices", style = MaterialTheme.typography.titleMedium) }
+                if (!television && devices.isNotEmpty()) item {
+                    Text(
+                        "Signed-in devices",
+                        Modifier.padding(top = 4.dp).semantics { heading() },
+                        color = lettering,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
                 items(links) { link ->
-                    if (!television) AccountCard {
+                    if (!television) AccountSectionCard {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(link.service, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                             Text(if (link.enabled) "Enabled" else "Disabled", color = if (link.enabled) lime else muted,
@@ -288,7 +314,7 @@ internal fun AccountAccess(
                     }
                 }
                 items(devices) { device ->
-                    if (!television) AccountCard {
+                    if (!television) AccountSectionCard {
                         if (device.current) Text("This device", color = lime, style = MaterialTheme.typography.labelLarge)
                         Text(device.title, style = MaterialTheme.typography.titleMedium)
                         Text("Last used · " + dateText(device.lastSeenAt), color = muted, style = MaterialTheme.typography.bodyMedium)
@@ -316,4 +342,18 @@ internal fun AccountAccess(
             dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } },
             confirmButton = { TextButton(onClick = { confirm = null; load(target) }) { Text("Sign out device") } })
     }
+}
+
+@Composable
+private fun AccountSectionCard(content: @Composable ColumnScope.() -> Unit) {
+    val shape = RoundedCornerShape(14.dp)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .phonePanel(panel, shape)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f), shape)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        content = content
+    )
 }

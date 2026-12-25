@@ -4,6 +4,7 @@ import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -133,16 +134,21 @@ internal fun HistoryScreen(session: DroppedNeedle.Session, television: Boolean, 
                 Heading(language[InterfaceLabel.DiscoverHistory])
             }
         } else {
-            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AlbumIcon(language[InterfaceLabel.Back], R.drawable.oh_arrow_left, raised = false, click = ::back)
-                Column(Modifier.weight(1f)) {
-                    Text(language[InterfaceLabel.DiscoverHistory], Modifier.semantics { heading() }, color = lettering,
-                        style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    Text(language[InterfaceLabel.HistoryScope], color = muted, style = MaterialTheme.typography.bodySmall)
+            SubpageHeader(
+                title = language[InterfaceLabel.DiscoverHistory],
+                backLabel = language[InterfaceLabel.Back],
+                back = ::back,
+                eyebrow = language[InterfaceLabel.Discover],
+                subtitle = language[InterfaceLabel.HistoryScope],
+                trailing = {
+                    SubpageCircleButton(
+                        label = language[InterfaceLabel.HistoryRefresh],
+                        icon = R.drawable.oh_refresh_cw,
+                        raised = true,
+                        click = { run(HistoryAction.Refresh) }
+                    )
                 }
-                PhoneIcon(language[InterfaceLabel.HistoryRefresh], R.drawable.oh_refresh_cw) { run(HistoryAction.Refresh) }
-            }
+            )
         }
         if (busy != null) LinearProgressIndicator(Modifier.fillMaxWidth())
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 20.dp),
@@ -154,15 +160,20 @@ internal fun HistoryScreen(session: DroppedNeedle.Session, television: Boolean, 
                     Text(language[InterfaceLabel.HistoryWarn])
                     Key(language[InterfaceLabel.HistoryCheck]) { legacy = true; run(HistoryAction.Refresh) }
                 } else {
-                    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = panel,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text(language[InterfaceLabel.HistoryWarn],
-                                color = lettering)
-                            PrimaryButton(onClick = { legacy = true; run(HistoryAction.Refresh) },
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                                Text(language[InterfaceLabel.HistoryCheck], fontWeight = FontWeight.Bold)
-                            }
+                    val cardShape = RoundedCornerShape(14.dp)
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .phonePanel(panel, cardShape)
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, cardShape)
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(language[InterfaceLabel.HistoryWarn],
+                            color = lettering)
+                        PrimaryButton(onClick = { legacy = true; run(HistoryAction.Refresh) },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                            Text(language[InterfaceLabel.HistoryCheck], fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -184,26 +195,31 @@ internal fun HistoryScreen(session: DroppedNeedle.Session, television: Boolean, 
                             }
                         }
                     } else {
-                        Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = panel,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
-                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(language[history.stage.title], color = lime, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                Text(language[InterfaceLabel.HistoryPlays] + " · " + history.plays, color = lettering)
-                                Text(language[InterfaceLabel.HistoryListens] + " · " + history.importedListens, color = lettering)
-                                history.account?.let { Text("ListenBrainz · " + it, color = muted) }
-                                history.lastSyncedAt?.takeIf { it in 1..253402300799L }?.let {
-                                    Text(language[InterfaceLabel.HistoryChecked] + " · " + DateFormat.getDateTimeInstance().format(Date(it * 1000)),
-                                        color = muted, style = MaterialTheme.typography.bodySmall)
-                                }
-                                if (current.canImport) {
-                                    Spacer(Modifier.height(4.dp))
-                                    PrimaryButton(onClick = { if (busy == null) confirm = HistoryAction.Import },
-                                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                                        Icon(painterResource(R.drawable.oh_download), null, Modifier.size(18.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(if (history.stage == ImportStage.None) language[InterfaceLabel.HistoryImport] else language[InterfaceLabel.HistoryAgain],
-                                            fontWeight = FontWeight.Bold)
-                                    }
+                        val cardShape = RoundedCornerShape(14.dp)
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .phonePanel(panel, cardShape)
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, cardShape)
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(language[history.stage.title], color = lime, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text(language[InterfaceLabel.HistoryPlays] + " · " + history.plays, color = lettering)
+                            Text(language[InterfaceLabel.HistoryListens] + " · " + history.importedListens, color = lettering)
+                            history.account?.let { Text("ListenBrainz · " + it, color = muted) }
+                            history.lastSyncedAt?.takeIf { it in 1..253402300799L }?.let {
+                                Text(language[InterfaceLabel.HistoryChecked] + " · " + DateFormat.getDateTimeInstance().format(Date(it * 1000)),
+                                    color = muted, style = MaterialTheme.typography.bodySmall)
+                            }
+                            if (current.canImport) {
+                                Spacer(Modifier.height(4.dp))
+                                PrimaryButton(onClick = { if (busy == null) confirm = HistoryAction.Import },
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                                    Icon(painterResource(R.drawable.oh_download), null, Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(if (history.stage == ImportStage.None) language[InterfaceLabel.HistoryImport] else language[InterfaceLabel.HistoryAgain],
+                                        fontWeight = FontWeight.Bold)
                                 }
                             }
                         }

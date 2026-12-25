@@ -1,6 +1,7 @@
 package app.otohari.listening
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -200,114 +201,186 @@ private fun SavedQueueContents(library: LibraryPlayer, store: SavedQueues,
     val listScroll = if (!television && naming) rememberLazyListState() else savedScroll
     val area = if (television) Modifier.fillMaxSize() else Modifier.fillMaxWidth().padding(top = 12.dp)
     LazyColumn(area, state = listScroll, contentPadding = PaddingValues(bottom = 48.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            Text(language[InterfaceLabel.LocalQueues], color = muted)
-            if (!television) Spacer(Modifier.height(10.dp))
-            if (!television && browsing) {
-                if (!busy && rows.isEmpty() && error == null) {
-                    Text(language[InterfaceLabel.EmptyQueues], color = lettering, fontWeight = FontWeight.SemiBold)
-                    if (!hasQueue) Text(language[InterfaceLabel.EmptyQueueHint], color = muted)
-                }
-                if (hasQueue) {
-                    SecondaryButton(onClick = {
-                        error = null
-                        creating = true
-                    }, enabled = !busy, modifier = Modifier.padding(vertical = 4.dp)) {
-                        Icon(painterResource(R.drawable.oh_bookmark), null, Modifier.size(18.dp))
-                        Text(language[InterfaceLabel.SaveQueue], Modifier.padding(start = 6.dp))
-                    }
-                }
-            }
-            if (naming || television && library.current != null) {
-                if (editor == null && paged) {
-                    val notice = language[if (start > 0) InterfaceLabel.QueuePageOffset else InterfaceLabel.QueuePage]
-                    Text(notice.replace("{n}", order.count.toString()).replace("{first}", (start + 1).toString()), color = muted)
-                }
-                val field = if (editor == null) language[InterfaceLabel.QueueName] else language[InterfaceLabel.NewName]
-                val save = language[when {
-                    editor != null -> InterfaceLabel.SaveName
-                    paged -> InterfaceLabel.SaveLoaded
-                    television -> InterfaceLabel.SaveQueue
-                    else -> InterfaceLabel.PinSave
-                }]
-                if (television) OutlinedTextField(name, { if (it.length <= 100) name = it }, singleLine = true, enabled = !busy,
-                    modifier = Modifier.fillMaxWidth().remoteSearchNavigation(true), label = { Text(field) })
-                else {
-                    val focus = remember { FocusRequester() }
-                    Text(field, Modifier.padding(bottom = 6.dp))
-                    OutlinedTextField(name, { if (it.length <= 100) name = it }, singleLine = true, enabled = !busy && (editor != null || hasQueue),
-                        shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = field })
-                    LaunchedEffect(focus) { focus.requestFocus() }
-                }
-                val enabled = name.isNotBlank() && !busy && (editor != null || library.current != null)
-                val submit: () -> Unit = {
-                    val value = name.trim()
-                    val source = library.queue
-                    val partial = paged
-                    val captured = if (partial) library.loadedSnapshot() else library.snapshot()
-                    if (editor == null && captured == null) {
-                        error = language[InterfaceLabel.QueueLimit]
-                    } else run {
-                        if (editor != null) {
-                            val updated = withContext(Dispatchers.IO) { store.rename(editor.id, value) }
-                            library.updateName(editor, updated)
-                        } else if (captured != null) {
-                            val saved = withContext(Dispatchers.IO) { store.save(value, captured) }
-                            if (!partial) library.nameIfCurrent(saved, source)
+            if (!television) {
+                val headerCardShape = RoundedCornerShape(14.dp)
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .phonePanel(panel, headerCardShape)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f), headerCardShape)
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(language[InterfaceLabel.LocalQueues], color = muted, style = MaterialTheme.typography.labelLarge)
+                    if (browsing) {
+                        if (!busy && rows.isEmpty() && error == null) {
+                            Text(language[InterfaceLabel.EmptyQueues], color = lettering, fontWeight = FontWeight.SemiBold)
+                            if (!hasQueue) Text(language[InterfaceLabel.EmptyQueueHint], color = muted)
                         }
-                        reset()
+                        if (hasQueue) {
+                            SecondaryButton(onClick = {
+                                error = null
+                                creating = true
+                            }, enabled = !busy) {
+                                Icon(painterResource(R.drawable.oh_bookmark), null, Modifier.size(18.dp))
+                                Text(language[InterfaceLabel.SaveQueue], Modifier.padding(start = 6.dp))
+                            }
+                        }
+                    }
+                    if (naming) {
+                        if (editor == null && paged) {
+                            val notice = language[if (start > 0) InterfaceLabel.QueuePageOffset else InterfaceLabel.QueuePage]
+                            Text(notice.replace("{n}", order.count.toString()).replace("{first}", (start + 1).toString()), color = muted)
+                        }
+                        val field = if (editor == null) language[InterfaceLabel.QueueName] else language[InterfaceLabel.NewName]
+                        val save = language[when {
+                            editor != null -> InterfaceLabel.SaveName
+                            paged -> InterfaceLabel.SaveLoaded
+                            else -> InterfaceLabel.PinSave
+                        }]
+                        val focus = remember { FocusRequester() }
+                        Text(field, color = lettering, fontWeight = FontWeight.Medium)
+                        OutlinedTextField(name, { if (it.length <= 100) name = it }, singleLine = true, enabled = !busy && (editor != null || hasQueue),
+                            shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = field })
+                        LaunchedEffect(focus) { focus.requestFocus() }
+                        val enabled = name.isNotBlank() && !busy && (editor != null || library.current != null)
+                        val submit: () -> Unit = {
+                            val value = name.trim()
+                            val source = library.queue
+                            val partial = paged
+                            val captured = if (partial) library.loadedSnapshot() else library.snapshot()
+                            if (editor == null && captured == null) {
+                                error = language[InterfaceLabel.QueueLimit]
+                            } else run {
+                                if (editor != null) {
+                                    val updated = withContext(Dispatchers.IO) { store.rename(editor.id, value) }
+                                    library.updateName(editor, updated)
+                                } else if (captured != null) {
+                                    val saved = withContext(Dispatchers.IO) { store.save(value, captured) }
+                                    if (!partial) library.nameIfCurrent(saved, source)
+                                }
+                                reset()
+                            }
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PrimaryButton(onClick = submit, enabled = enabled) { Text(save) }
+                            TextButton(onClick = ::reset, enabled = !busy) { Text(language[InterfaceLabel.Cancel]) }
+                        }
+                    }
+                    if (session.offlineOnly || (offline && library.downloads != null)) {
+                        Text(language[InterfaceLabel.QueueOffline], color = muted)
+                    } else if (!naming && library.downloads != null && rows.isNotEmpty()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(language[InterfaceLabel.QueueLoadLocal], modifier = Modifier.weight(1f), color = lettering)
+                            ListeningSwitch(onlyDownloads, { onlyDownloads = it; error = null }, enabled = !busy)
+                        }
+                    }
+                    if (browsing && !filterToLocal && !busy) previous?.let { title ->
+                        HorizontalDivider(color = muted.copy(alpha = 0.25f))
+                        SecondaryButton(onClick = {
+                            library.restorePrevious()
+                            didLoad()
+                        }) {
+                            Text(language[InterfaceLabel.RestoreQueue])
+                        }
+                        Text(title, color = muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+            } else {
+                Text(language[InterfaceLabel.LocalQueues], color = muted)
+                if (naming || library.current != null) {
+                    if (editor == null && paged) {
+                        val notice = language[if (start > 0) InterfaceLabel.QueuePageOffset else InterfaceLabel.QueuePage]
+                        Text(notice.replace("{n}", order.count.toString()).replace("{first}", (start + 1).toString()), color = muted)
+                    }
+                    val field = if (editor == null) language[InterfaceLabel.QueueName] else language[InterfaceLabel.NewName]
+                    val save = language[when {
+                        editor != null -> InterfaceLabel.SaveName
+                        paged -> InterfaceLabel.SaveLoaded
+                        else -> InterfaceLabel.SaveQueue
+                    }]
+                    OutlinedTextField(name, { if (it.length <= 100) name = it }, singleLine = true, enabled = !busy,
+                        modifier = Modifier.fillMaxWidth().remoteSearchNavigation(true), label = { Text(field) })
+                    val enabled = name.isNotBlank() && !busy && (editor != null || library.current != null)
+                    val submit: () -> Unit = {
+                        val value = name.trim()
+                        val source = library.queue
+                        val partial = paged
+                        val captured = if (partial) library.loadedSnapshot() else library.snapshot()
+                        if (editor == null && captured == null) {
+                            error = language[InterfaceLabel.QueueLimit]
+                        } else run {
+                            if (editor != null) {
+                                val updated = withContext(Dispatchers.IO) { store.rename(editor.id, value) }
+                                library.updateName(editor, updated)
+                            } else if (captured != null) {
+                                val saved = withContext(Dispatchers.IO) { store.save(value, captured) }
+                                if (!partial) library.nameIfCurrent(saved, source)
+                            }
+                            reset()
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (enabled) Key(save, click = submit)
+                        if (editor != null) Key(language[InterfaceLabel.Cancel]) { reset() }
                     }
                 }
-                if (television) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (enabled) Key(save, click = submit)
-                    if (editor != null) Key(language[InterfaceLabel.Cancel]) { reset() }
-                } else FlowRow(Modifier.padding(vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PrimaryButton(onClick = submit, enabled = enabled) { Text(save) }
-                    TextButton(onClick = ::reset, enabled = !busy) { Text(language[InterfaceLabel.Cancel]) }
+                if (session.offlineOnly || (offline && library.downloads != null)) Text(language[InterfaceLabel.QueueOffline], color = muted)
+                else if (!naming && library.downloads != null && rows.isNotEmpty()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(language[InterfaceLabel.QueueLoadLocal], modifier = Modifier.weight(1f))
+                        ListeningSwitch(onlyDownloads, { onlyDownloads = it; error = null }, enabled = !busy)
+                    }
                 }
-            }
-            if (session.offlineOnly || (offline && library.downloads != null)) Text(language[InterfaceLabel.QueueOffline], color = muted)
-            else if (!naming && library.downloads != null && rows.isNotEmpty()) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(language[InterfaceLabel.QueueLoadLocal], modifier = Modifier.weight(1f))
-                    ListeningSwitch(onlyDownloads, { onlyDownloads = it; error = null }, enabled = !busy)
+                if (browsing && !filterToLocal && !busy) previous?.let { title ->
+                    Key(language[InterfaceLabel.RestoreQueue]) {
+                        library.restorePrevious()
+                        didLoad()
+                    }
+                    Text(title, color = muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
+                if (busy) LinearProgressIndicator()
+                if (!busy && rows.isEmpty()) Text(language[InterfaceLabel.EmptyQueues], color = muted)
             }
-            if (browsing && !filterToLocal && !busy) previous?.let { title ->
-                Key(language[InterfaceLabel.RestoreQueue]) {
-                    library.restorePrevious()
-                    didLoad()
-                }
-                Text(title, color = muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
-            if (busy) LinearProgressIndicator()
-            if (television && !busy && rows.isEmpty()) Text(language[InterfaceLabel.EmptyQueues], color = muted)
         }
         if (browsing) items(rows, key = { it.id.toString() }) { row ->
             if (!television) {
-                HorizontalDivider(color = muted.copy(alpha = .35f))
-                Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        if (current?.id == row.id) Text(language[InterfaceLabel.CurrentQueue], color = lime,
-                            style = MaterialTheme.typography.bodySmall)
-                        Text(row.name, color = lettering, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(language.trackCount(row.count), color = muted,
-                            style = MaterialTheme.typography.bodyMedium)
+                val activeRow = current?.id == row.id
+                val rowShape = RoundedCornerShape(14.dp)
+                val rowBorder = if (activeRow) lime.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .phonePanel(panel, rowShape)
+                        .border(1.dp, rowBorder, rowShape)
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            if (activeRow) Text(language[InterfaceLabel.CurrentQueue], color = lime,
+                                style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            Text(row.name, color = lettering, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(language.trackCount(row.count), color = muted,
+                                style = MaterialTheme.typography.bodyMedium)
+                        }
+                        AlbumIcon(language[InterfaceLabel.ReviewQueue], R.drawable.oh_eye, raised = false) { open(row, true) }
+                        AlbumIcon(language[InterfaceLabel.RenameQueue], R.drawable.oh_pencil, raised = false) {
+                            if (!busy) { error = null; editing = row; name = row.name }
+                        }
+                        val remove = language[InterfaceLabel.DeleteQueue]
+                        IconButton(onClick = { if (!busy) deleting = row }, modifier = Modifier.semantics { text = AnnotatedString(remove) }) {
+                            Icon(painterResource(R.drawable.oh_x), null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.error)
+                        }
                     }
-                    AlbumIcon(language[InterfaceLabel.ReviewQueue], R.drawable.oh_eye, raised = false) { open(row, true) }
-                    AlbumIcon(language[InterfaceLabel.RenameQueue], R.drawable.oh_pencil, raised = false) {
-                        if (!busy) { error = null; editing = row; name = row.name }
+                    SecondaryButton(onClick = { open(row, false) }, enabled = !busy, shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)) {
+                        Icon(painterResource(R.drawable.oh_list_music), null, Modifier.size(17.dp))
+                        Text(language[InterfaceLabel.LoadPaused], Modifier.padding(start = 6.dp), fontWeight = FontWeight.Bold)
                     }
-                    val remove = language[InterfaceLabel.DeleteQueue]
-                    IconButton(onClick = { if (!busy) deleting = row }, modifier = Modifier.semantics { text = AnnotatedString(remove) }) {
-                        Icon(painterResource(R.drawable.oh_x), null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.error)
-                    }
-                }
-                SecondaryButton(onClick = { open(row, false) }, enabled = !busy, shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)) {
-                    Icon(painterResource(R.drawable.oh_list_music), null, Modifier.size(17.dp))
-                    Text(language[InterfaceLabel.LoadPaused], Modifier.padding(start = 6.dp), fontWeight = FontWeight.Bold)
                 }
             } else Column {
                 if (current?.id == row.id) Text(language[InterfaceLabel.CurrentQueue], color = lime)

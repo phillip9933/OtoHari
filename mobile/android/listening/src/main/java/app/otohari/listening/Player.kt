@@ -312,15 +312,6 @@ internal fun repeatMode(player: Player): Int {
     return repeat
 }
 
-private val CalderaBackdrop = Color(0xff090e0b)
-private val CalderaGlass = Color(0xff121913)
-private val CalderaTrack = Color(0xff263128)
-private val CalderaLime = Color(0xffb8ef64)
-private val CalderaInk = Color(0xff090e0b)
-private val CalderaText = Color(0xfff3f5ef)
-private val CalderaMuted = Color(0xffbac9b8)
-private val CalderaBorder = Color(0xff4d604d)
-
 @Composable
 internal fun TelevisionPlayer(
     account: DroppedNeedle.Session,
@@ -393,9 +384,9 @@ internal fun TelevisionPlayer(
         Modifier
             .fillMaxSize()
             .clip(stageShape)
-            .background(CalderaBackdrop)
+            .background(ink)
     ) {
-        // Full-bleed dark ambient backdrop: subtle artwork radial glow or live audio-reactive visualizer stage.
+        // Full-bleed ambient backdrop: subtle artwork radial glow or live audio-reactive visualizer stage.
         if (mode.audioReactive && visualActive) {
             PlayerVisual(
                 account = account,
@@ -408,7 +399,7 @@ internal fun TelevisionPlayer(
             Box(
                 Modifier.fillMaxSize().background(
                     Brush.radialGradient(
-                        listOf(CalderaBackdrop.copy(alpha = 0.45f), CalderaBackdrop.copy(alpha = 0.9f))
+                        listOf(ink.copy(alpha = 0.45f), ink.copy(alpha = 0.9f))
                     )
                 )
             )
@@ -423,9 +414,9 @@ internal fun TelevisionPlayer(
                 Modifier.fillMaxSize().background(
                     Brush.radialGradient(
                         listOf(
-                            CalderaLime.copy(alpha = 0.08f),
-                            CalderaBackdrop.copy(alpha = 0.80f),
-                            CalderaBackdrop
+                            lime.copy(alpha = 0.08f),
+                            ink.copy(alpha = 0.80f),
+                            ink
                         )
                     )
                 )
@@ -446,12 +437,12 @@ internal fun TelevisionPlayer(
                     painter = painterResource(R.drawable.oh_symbol),
                     contentDescription = null,
                     modifier = Modifier.size(30.dp, 19.dp),
-                    tint = CalderaLime.copy(alpha = 0.88f)
+                    tint = lime.copy(alpha = 0.88f)
                 )
                 Text(
                     text = (name?.name ?: "NOW PLAYING") + "  ·  ${start + index + 1} / ${count.label}",
                     modifier = Modifier.weight(1f),
-                    color = CalderaMuted,
+                    color = muted,
                     fontSize = 13.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -479,17 +470,17 @@ internal fun TelevisionPlayer(
                                     .aspectRatio(1f, matchHeightConstraintsFirst = true)
                                     .background(
                                         Brush.radialGradient(
-                                            listOf(CalderaLime.copy(alpha = 0.14f), Color.Transparent)
+                                            listOf(lime.copy(alpha = 0.14f), Color.Transparent)
                                         ),
                                         RoundedCornerShape(22.dp)
                                     )
                                     .padding(2.dp)
                                     .clip(RoundedCornerShape(20.dp))
                                     .then(
-                                        if (lyricPanel.open) Modifier.background(CalderaGlass.copy(alpha = 0.85f))
+                                        if (lyricPanel.open) Modifier.background(panel.copy(alpha = 0.85f))
                                         else Modifier
                                     )
-                                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(20.dp)),
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f), RoundedCornerShape(20.dp)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 ArtworkOrLyrics(lyricPanel, Modifier.fillMaxSize(), account, library, track, lyrics) { area ->
@@ -555,7 +546,7 @@ internal fun TelevisionPlayer(
                                     .then(if (upFocus != null) Modifier.focusProperties { up = upFocus } else Modifier)
                                     .trackLabel(PlayerField.Title, track, details, television = true, follow = follow)
                                     .padding(vertical = 2.dp),
-                                color = CalderaText,
+                                color = lettering,
                                 fontSize = 28.sp,
                                 lineHeight = 33.sp,
                                 fontWeight = FontWeight.Bold,
@@ -563,13 +554,13 @@ internal fun TelevisionPlayer(
                                 overflow = TextOverflow.Ellipsis
                             )
                             if (reconnecting) {
-                                Text("Reconnecting…", color = CalderaMuted, fontSize = 15.sp)
+                                Text("Reconnecting…", color = muted, fontSize = 15.sp)
                             } else if (buffering) {
-                                Text(language[InterfaceLabel.Buffering], color = CalderaMuted, fontSize = 15.sp)
+                                Text(language[InterfaceLabel.Buffering], color = muted, fontSize = 15.sp)
                             } else if (failed) {
                                 Text(
                                     if (account.offlineOnly) "Can’t play this track offline" else "Can’t stream this track",
-                                    color = CalderaMuted,
+                                    color = muted,
                                     fontSize = 15.sp
                                 )
                             } else {
@@ -580,14 +571,14 @@ internal fun TelevisionPlayer(
                                             modifier = Modifier.weight(1f, fill = false)
                                                 .trackLabel(PlayerField.Artist, track, details, television = true, follow = follow)
                                                 .padding(vertical = 4.dp),
-                                            color = CalderaMuted,
+                                            color = muted,
                                             fontSize = 16.sp,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                     if (track.artist.isNotBlank() && track.album.isNotBlank()) {
-                                        Text("  ·  ", color = CalderaMuted, fontSize = 16.sp)
+                                        Text("  ·  ", color = muted, fontSize = 16.sp)
                                     }
                                     if (track.album.isNotBlank()) {
                                         Text(
@@ -595,14 +586,14 @@ internal fun TelevisionPlayer(
                                             modifier = Modifier.weight(1f, fill = false)
                                                 .trackLabel(PlayerField.Album, track, details, television = true, follow = follow)
                                                 .padding(vertical = 4.dp),
-                                            color = CalderaMuted,
+                                            color = muted,
                                             fontSize = 16.sp,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                     track.year?.let { year ->
-                                        Text("  ·  $year", color = CalderaMuted.copy(alpha = 0.78f), fontSize = 15.sp)
+                                        Text("  ·  $year", color = muted.copy(alpha = 0.78f), fontSize = 15.sp)
                                     }
                                 }
                             }
@@ -742,15 +733,15 @@ private fun CalderaStagePill(
 ) {
     var focused by remember { mutableStateOf(false) }
     val fill = when {
-        focused -> CalderaLime
-        active -> CalderaLime.copy(alpha = 0.22f)
-        else -> CalderaGlass.copy(alpha = 0.78f)
+        focused -> actionFill
+        active -> lime.copy(alpha = 0.22f)
+        else -> panel.copy(alpha = 0.78f)
     }
-    val content = if (focused) CalderaInk else if (active) CalderaLime else CalderaText
+    val content = if (focused) actionInk else if (active) lime else lettering
     val borderColor = when {
-        focused -> CalderaLime
-        active -> CalderaLime.copy(alpha = 0.65f)
-        else -> CalderaBorder.copy(alpha = 0.6f)
+        focused -> actionFill
+        active -> lime.copy(alpha = 0.65f)
+        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
     }
     Surface(
         onClick = onClick,
@@ -766,7 +757,7 @@ private fun CalderaStagePill(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Icon(painterResource(icon), null, Modifier.size(14.dp), tint = if (focused) CalderaInk else CalderaLime)
+            Icon(painterResource(icon), null, Modifier.size(14.dp), tint = if (focused) actionInk else lime)
             Text(
                 text = label,
                 color = content,
@@ -790,19 +781,19 @@ private fun CalderaTransportButton(
 ) {
     var focused by remember { mutableStateOf(false) }
     val fill = when {
-        focused -> CalderaLime
-        primary -> CalderaTrack
-        else -> CalderaGlass.copy(alpha = 0.8f)
+        focused -> actionFill
+        primary -> phoneRaised
+        else -> panel.copy(alpha = 0.8f)
     }
     val tint = when {
-        focused -> CalderaInk
-        primary -> CalderaLime
-        else -> CalderaText
+        focused -> actionInk
+        primary -> lime
+        else -> lettering
     }
     val border = when {
-        focused -> BorderStroke(2.dp, CalderaText.copy(alpha = 0.85f))
-        primary -> BorderStroke(1.5.dp, CalderaLime.copy(alpha = 0.7f))
-        else -> BorderStroke(1.dp, CalderaBorder.copy(alpha = 0.45f))
+        focused -> BorderStroke(2.dp, lettering.copy(alpha = 0.85f))
+        primary -> BorderStroke(1.5.dp, lime.copy(alpha = 0.7f))
+        else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
     }
     Surface(
         onClick = click,
@@ -876,35 +867,38 @@ private fun CalderaStereoVuBar(
         }
     }
 
+    val trackColor = phoneRaised
+    val peakColor = lettering.copy(alpha = 0.85f)
+    val accentColor = lime
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(10.dp))
-            .background(CalderaGlass.copy(alpha = 0.65f))
-            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(10.dp))
+            .background(panel.copy(alpha = 0.65f))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
             .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text("L", color = CalderaMuted.copy(alpha = 0.75f), fontSize = 9.sp, lineHeight = 10.sp, fontFamily = FontFamily.Monospace)
-            Text("R", color = CalderaMuted.copy(alpha = 0.75f), fontSize = 9.sp, lineHeight = 10.sp, fontFamily = FontFamily.Monospace)
+            Text("L", color = muted.copy(alpha = 0.75f), fontSize = 9.sp, lineHeight = 10.sp, fontFamily = FontFamily.Monospace)
+            Text("R", color = muted.copy(alpha = 0.75f), fontSize = 9.sp, lineHeight = 10.sp, fontFamily = FontFamily.Monospace)
         }
         Canvas(Modifier.weight(1f).height(18.dp)) {
             val barH = 5.dp.toPx().coerceAtMost(size.height * 0.36f)
             val gap = (size.height - barH * 2f).coerceAtLeast(2.dp.toPx())
             val radius = CornerRadius(barH / 2f, barH / 2f)
             val meterBrush = Brush.horizontalGradient(
-                listOf(CalderaLime, Color(0xff68ffd5), Color(0xfff0b44c))
+                listOf(accentColor, Color(0xff68ffd5), Color(0xfff0b44c))
             )
             fun drawChannel(y: Float, level: Float, peak: Float) {
-                drawRoundRect(CalderaTrack, Offset(0f, y), Size(size.width, barH), radius)
+                drawRoundRect(trackColor, Offset(0f, y), Size(size.width, barH), radius)
                 val fillW = (size.width * level.coerceIn(0f, 1f))
                 if (fillW > 1f) {
                     drawRoundRect(meterBrush, Offset(0f, y), Size(fillW, barH), radius)
                 }
                 if (peak > 0.03f) {
                     val px = (size.width * peak.coerceIn(0f, 1f) - 2f).coerceIn(0f, (size.width - 2f).coerceAtLeast(0f))
-                    drawRect(CalderaText.copy(alpha = 0.85f), Offset(px, y), Size(2.dp.toPx(), barH))
+                    drawRect(peakColor, Offset(px, y), Size(2.dp.toPx(), barH))
                 }
             }
             drawChannel(0f, leftLevel, leftPeak)
@@ -936,10 +930,10 @@ private fun CalderaUpNextPeekPanel(
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(18.dp),
-        color = CalderaGlass.copy(alpha = 0.72f),
+        color = panel.copy(alpha = 0.72f),
         border = BorderStroke(
             width = if (headerFocused) 1.5.dp else 1.dp,
-            color = if (headerFocused) CalderaLime else Color.White.copy(alpha = 0.12f)
+            color = if (headerFocused) lime else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
         )
     ) {
         Column(
@@ -957,7 +951,7 @@ private fun CalderaUpNextPeekPanel(
                     Text(
                         text = language[InterfaceLabel.UpNext].uppercase(),
                         modifier = Modifier.weight(1f),
-                        color = CalderaLime,
+                        color = lime,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 0.9.sp,
@@ -976,7 +970,7 @@ private fun CalderaUpNextPeekPanel(
                 Text(
                     text = if (upcoming.isNotEmpty()) "${language[InterfaceLabel.UpNext].uppercase()} · ${upcoming.size}"
                     else language[InterfaceLabel.UpNext].uppercase(),
-                    color = CalderaLime,
+                    color = lime,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 0.9.sp,
@@ -994,7 +988,7 @@ private fun CalderaUpNextPeekPanel(
             }
 
             if (remaining == 1) {
-                Text(language[InterfaceLabel.SleepAfterSong], color = CalderaMuted, fontSize = 12.sp)
+                Text(language[InterfaceLabel.SleepAfterSong], color = muted, fontSize = 12.sp)
             } else if (refill != null) {
                 QueueRefill(library, requireNotNull(refill)) { queueFocus.requestFocus() }
             } else if (peek.isEmpty() && paged) {
@@ -1005,7 +999,7 @@ private fun CalderaUpNextPeekPanel(
                         library.loadMoreSongs(generation)
                     }
                 } else {
-                    Text(language[InterfaceLabel.QueueOffline], color = CalderaMuted, fontSize = 12.sp)
+                    Text(language[InterfaceLabel.QueueOffline], color = muted, fontSize = 12.sp)
                 }
             } else if (peek.isEmpty() && station == null) {
                 val auto by library.preferences.autoplay.collectAsState()
@@ -1016,15 +1010,15 @@ private fun CalderaUpNextPeekPanel(
                     offline -> InterfaceLabel.AutoplayOffline
                     else -> status?.message ?: InterfaceLabel.SimilarQueue
                 }
-                Text(language[message], color = CalderaMuted, fontSize = 12.sp)
+                Text(language[message], color = muted, fontSize = 12.sp)
             } else if (peek.isEmpty()) {
                 when (station?.phase) {
-                    StationPhase.Loading -> Text(language[InterfaceLabel.LoadingSongs], color = CalderaMuted, fontSize = 12.sp)
+                    StationPhase.Loading -> Text(language[InterfaceLabel.LoadingSongs], color = muted, fontSize = 12.sp)
                     StationPhase.Failed, StationPhase.Exhausted -> {
                         val failed = station?.phase == StationPhase.Failed
                         Text(
                             if (failed) language[InterfaceLabel.LoadSongsFailed] else language[InterfaceLabel.NoMoreMatches],
-                            color = CalderaMuted,
+                            color = muted,
                             fontSize = 12.sp
                         )
                     }
@@ -1085,7 +1079,7 @@ private fun CalderaPeekTrackRow(
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(10.dp),
-        color = if (focused) CalderaLime else Color.White.copy(alpha = 0.04f),
+        color = if (focused) actionFill else phoneRaised.copy(alpha = 0.45f),
         modifier = modifier.onFocusChanged { focused = it.isFocused }
     ) {
         Row(
@@ -1097,7 +1091,7 @@ private fun CalderaPeekTrackRow(
             Column(Modifier.weight(1f)) {
                 Text(
                     text = song.title,
-                    color = if (focused) CalderaInk else CalderaText,
+                    color = if (focused) actionInk else lettering,
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -1105,7 +1099,7 @@ private fun CalderaPeekTrackRow(
                 )
                 Text(
                     text = prefix + song.artist,
-                    color = if (focused) CalderaInk.copy(alpha = 0.8f) else CalderaMuted,
+                    color = if (focused) actionInk.copy(alpha = 0.8f) else muted,
                     fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis

@@ -12,13 +12,13 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
@@ -35,12 +35,6 @@ import app.otohari.core.*
 import app.otohari.playback.DownloadState
 
 internal const val GRID_CODEC_BADGES_KEY = "interface.grid_codec_badges"
-
-private val BadgeBackdrop = Color(0xD9090E0B)
-private val BadgeRingTrack = Color(0xFF263128)
-private val BadgeLime = Color(0xFFB8EF64)
-private val BadgeBorder = Color(0xFF4D604D)
-private val BadgeTextLight = Color(0xFFF3F5EF)
 
 internal fun showGridCodecBadges(context: Context): Boolean =
     context.getSharedPreferences("install", Context.MODE_PRIVATE)
@@ -174,15 +168,17 @@ internal fun DownloadProgressRing(
         state.active -> "Downloading ${(animatedFraction * 100).toInt()}%"
         else -> "Partially downloaded ${(animatedFraction * 100).toInt()}%"
     }
+    val backdrop = panel.copy(alpha = 0.90f)
+    val trackColor = phoneRaised
+    val accentColor = lime
+    val borderColor = if (state.complete) accentColor.copy(alpha = 0.85f)
+    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.68f)
     Box(
         modifier = modifier
             .size(size)
             .clip(CircleShape)
-            .background(BadgeBackdrop)
-            .then(
-                if (state.complete) Modifier.border(1.25.dp, BadgeLime.copy(alpha = 0.85f), CircleShape)
-                else Modifier
-            )
+            .background(backdrop)
+            .border(if (state.complete) 1.25.dp else 1.dp, borderColor, CircleShape)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center
     ) {
@@ -191,20 +187,20 @@ internal fun DownloadProgressRing(
                 painter = painterResource(R.drawable.oh_check),
                 contentDescription = null,
                 modifier = Modifier.size(size * 0.56f),
-                tint = BadgeLime
+                tint = accentColor
             )
         } else {
             Canvas(Modifier.fillMaxSize().padding(2.5.dp)) {
                 val stroke = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round)
                 drawArc(
-                    color = BadgeRingTrack,
+                    color = trackColor,
                     startAngle = 0f,
                     sweepAngle = 360f,
                     useCenter = false,
                     style = stroke
                 )
                 drawArc(
-                    color = BadgeLime,
+                    color = accentColor,
                     startAngle = -90f,
                     sweepAngle = (360f * animatedFraction).coerceAtLeast(10f),
                     useCenter = false,
@@ -222,13 +218,13 @@ internal fun CodecBadgePill(
     subtle: Boolean = false
 ) {
     val lossless = remember(label) { isLosslessBadge(label) }
-    val borderColor = if (lossless) BadgeLime.copy(alpha = if (subtle) 0.35f else 0.55f)
-    else BadgeBorder.copy(alpha = 0.7f)
-    val textColor = if (lossless) BadgeLime else BadgeTextLight
+    val borderColor = if (lossless) lime.copy(alpha = if (subtle) 0.40f else 0.65f)
+    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)
+    val textColor = if (lossless) lime else lettering
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(999.dp),
-        color = BadgeBackdrop,
+        color = panel.copy(alpha = 0.90f),
         border = BorderStroke(1.dp, borderColor)
     ) {
         Text(

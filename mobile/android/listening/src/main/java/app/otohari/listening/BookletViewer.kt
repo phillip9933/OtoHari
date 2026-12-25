@@ -240,25 +240,22 @@ internal fun TrackCreditsDialog(
                 border = BorderStroke(1.dp, muted.copy(alpha = 0.25f))
             ) {
                 Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 14.dp, bottom = 20.dp)) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            "Credits & liner notes",
-                            Modifier.weight(1f),
-                            color = lettering,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                        IconButton(onClick = close) {
-                            Icon(
-                                painterResource(R.drawable.oh_x),
-                                contentDescription = language[InterfaceLabel.Close],
-                                tint = muted
+                    SubpageHeader(
+                        title = "Credits & liner notes",
+                        backLabel = language[InterfaceLabel.Close],
+                        back = close,
+                        eyebrow = "Track",
+                        showBack = false,
+                        modifier = Modifier.padding(bottom = 8.dp),
+                        trailing = {
+                            SubpageCircleButton(
+                                label = language[InterfaceLabel.Close],
+                                icon = R.drawable.oh_x,
+                                raised = true,
+                                click = close
                             )
                         }
-                    }
+                    )
                     Column(
                         Modifier.fillMaxWidth().padding(end = 8.dp).verticalScroll(scroll),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -600,46 +597,27 @@ internal fun BookletViewerDialog(
     ) {
         Surface(modifier = Modifier.fillMaxSize(), color = ink) {
             Column(Modifier.fillMaxSize().systemBarsPadding()) {
-                Row(
-                    Modifier
+                val count = document?.pageCount ?: 0
+                SubpageHeader(
+                    title = asset.title,
+                    backLabel = language[InterfaceLabel.Close],
+                    back = close,
+                    eyebrow = "Digital booklet",
+                    subtitle = if (count > 0) "Page ${pageIndex + 1} of $count" else null,
+                    backIcon = R.drawable.oh_x,
+                    modifier = Modifier
                         .fillMaxWidth()
                         .background(panel)
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    IconButton(onClick = close) {
-                        Icon(
-                            painterResource(R.drawable.oh_x),
-                            contentDescription = language[InterfaceLabel.Close],
-                            tint = lettering
-                        )
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            asset.title,
-                            color = lettering,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        val count = document?.pageCount ?: 0
-                        if (count > 0) {
-                            Text(
-                                "Page ${pageIndex + 1} of $count",
-                                color = muted,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontFamily = FontFamily.Monospace
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    trailing = {
+                        if (scale > 1.05f) {
+                            SubpagePillButton(
+                                label = "Reset zoom",
+                                onClick = { scale = 1f; offset = Offset.Zero }
                             )
                         }
                     }
-                    if (scale > 1.05f) {
-                        TextButton(onClick = { scale = 1f; offset = Offset.Zero }) {
-                            Text("Reset zoom", color = lime)
-                        }
-                    }
-                }
+                )
 
                 Box(
                     Modifier
@@ -719,7 +697,6 @@ internal fun BookletViewerDialog(
                     }
                 }
 
-                val count = document?.pageCount ?: 0
                 if (count > 0) {
                     Row(
                         Modifier

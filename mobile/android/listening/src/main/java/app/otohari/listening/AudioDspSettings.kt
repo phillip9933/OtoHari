@@ -144,19 +144,25 @@ internal fun AudioDspSettingsScreen(
 
     BackHandler { close() }
 
-    Column(
-        Modifier.fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(bottom = 24.dp + LocalDockInset.current),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
+    Column(Modifier.fillMaxSize()) {
         if (!television) {
-            SettingsHeader(language[InterfaceLabel.Settings], close)
-            PhoneSettingTitle("Audio DSP & Output")
-        } else {
-            Key(language[InterfaceLabel.Back], click = close)
-            Heading("Audio DSP & Output")
+            SubpageHeader(
+                title = "Audio DSP & Output",
+                backLabel = language[InterfaceLabel.Back],
+                back = close,
+                eyebrow = language[InterfaceLabel.Settings]
+            )
         }
+        Column(
+            Modifier.weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(top = if (television) 0.dp else 6.dp, bottom = 24.dp + LocalDockInset.current),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            if (television) {
+                Key(language[InterfaceLabel.Back], click = close)
+                Heading("Audio DSP & Output")
+            }
 
         if (usb.bitPerfectActive) {
             DspPanel(television) {
@@ -446,6 +452,7 @@ internal fun AudioDspSettingsScreen(
                     Text("Reset Audio DSP defaults")
                 }
             }
+        }
         }
     }
 }

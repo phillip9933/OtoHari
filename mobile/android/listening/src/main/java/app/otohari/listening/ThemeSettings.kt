@@ -433,8 +433,10 @@ private fun ThemePreviews(options: List<DeviceTheme>, selectedTheme: DeviceTheme
                 var focus by remember { mutableStateOf(false) }
                 Surface(onClick = { choose(option) },
                     modifier = Modifier.weight(1f).onFocusChanged { focus = it.isFocused }.semantics { selected = active },
-                    shape = RoundedCornerShape(12.dp), color = if (focus) lime else panel,
-                    contentColor = if (focus) ink else lettering) {
+                    shape = RoundedCornerShape(12.dp), color = if (focus) actionFill else panel,
+                    contentColor = if (focus) actionInk else lettering,
+                    border = BorderStroke(if (active) 2.dp else 1.dp,
+                        if (active) lime else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))) {
                     Column(Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         ThemeScene(colors, option.custom)
                         Row(Modifier.padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
