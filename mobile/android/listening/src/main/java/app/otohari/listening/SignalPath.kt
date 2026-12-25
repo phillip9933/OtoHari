@@ -532,18 +532,17 @@ private fun SignalDetails(session: DroppedNeedle.Session, player: LibraryPlayer,
         } else {
             Text(language[InterfaceLabel.Speed] + " · " + speedLabel(speed), color = muted, style = MaterialTheme.typography.bodySmall)
             Text(language[InterfaceLabel.SignalEqualizer] + " · " + if (settings.enabled) language[InterfaceLabel.SignalEnabled] else language[InterfaceLabel.SignalDisabled], color = muted, style = MaterialTheme.typography.bodySmall)
-            val rgDetail = buildString {
-                append(language[InterfaceLabel.SignalGain]).append(" · ").append(language.signalValue(settings.gain.name))
-                if (hasRg) {
-                    val preamps = buildList {
-                        if (settings.replayGainPreampDb != 0f) add("RG ${formatDbSigned(settings.replayGainPreampDb)}")
-                        if (settings.untaggedPreampDb != 0f) add("Untagged ${formatDbSigned(settings.untaggedPreampDb)}")
-                    }
-                    if (preamps.isNotEmpty()) append(" (").append(preamps.joinToString(", ")).append(")")
-                    if (settings.preventClipping) append(" · Limiter")
+            Text(language[InterfaceLabel.SignalGain] + " · " + language.signalValue(settings.gain.name), color = muted, style = MaterialTheme.typography.bodySmall)
+            if (hasRg) {
+                val rgModifiers = buildList {
+                    if (settings.replayGainPreampDb != 0f) add("RG ${formatDbSigned(settings.replayGainPreampDb)}")
+                    if (settings.untaggedPreampDb != 0f) add("Untagged ${formatDbSigned(settings.untaggedPreampDb)}")
+                    if (settings.preventClipping) add("Limiter")
+                }
+                if (rgModifiers.isNotEmpty()) {
+                    Text(rgModifiers.joinToString(" · "), color = muted, style = MaterialTheme.typography.bodySmall)
                 }
             }
-            Text(rgDetail, color = muted, style = MaterialTheme.typography.bodySmall)
             if (hasCrossfeed) {
                 Text("Crossfeed · ${settings.effectiveCrossfeed.title}", color = muted, style = MaterialTheme.typography.bodySmall)
             }
@@ -739,14 +738,18 @@ private fun SignalDetails(session: DroppedNeedle.Session, player: LibraryPlayer,
     }
 }
 
+internal class TrackDetailsAction(val television: Boolean, private val show: () -> Unit) : () -> Unit {
+    override fun invoke() = show()
+}
+
 // Keep the selected file stable if playback advances while the listener reads.
 @Composable
-internal fun trackDetailsAction(session: DroppedNeedle.Session, player: LibraryPlayer, song: Track, television: Boolean): () -> Unit {
+internal fun trackDetailsAction(session: DroppedNeedle.Session, player: LibraryPlayer, song: Track, television: Boolean): TrackDetailsAction {
     var selected by remember(session) { mutableStateOf<Track?>(null) }
     selected?.let { track ->
         ReportDialog(LocalLanguage.current.active[InterfaceLabel.SignalTrackDetails], { selected = null }, television) { TrackFacts(session, player, track, television) }
     }
-    return { selected = song }
+    return TrackDetailsAction(television) { selected = song }
 }
 
 @Composable

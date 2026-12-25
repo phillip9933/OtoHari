@@ -168,11 +168,12 @@ internal fun Cover(account: DroppedNeedle.Session, albumId: String, modifier: Mo
 
 @Composable
 internal fun Modifier.trackLabel(field: PlayerField, song: Track, details: () -> Unit,
+                                 television: Boolean = (details as? TrackDetailsAction)?.television ?: LocalTelevision.current,
                                  follow: (Track, TrackLink) -> Unit): Modifier {
     val link = when (field) {
         PlayerField.Artist -> TrackLink.Artist
         PlayerField.Album -> TrackLink.Album
-        PlayerField.Title -> if (TrackLink.Album.target(song) != null || song.album.isNotBlank()) TrackLink.Album else null
+        PlayerField.Title -> if (!television && (TrackLink.Album.target(song) != null || song.album.isNotBlank())) TrackLink.Album else null
         else -> return this
     }
     var focused by remember { mutableStateOf(false) }
@@ -223,18 +224,18 @@ internal fun ColumnScope.Deck(account: DroppedNeedle.Session, library: LibraryPl
     }
     val details = trackDetailsAction(account, library, track, television = !touch)
     Column(Modifier.fillMaxWidth().trackSwipe(library, touch)) {
-        Text(track.title, Modifier.trackLabel(PlayerField.Title, track, details, follow).padding(vertical = 4.dp),
+        Text(track.title, Modifier.trackLabel(PlayerField.Title, track, details, television = !touch, follow = follow).padding(vertical = 4.dp),
             color = lime, fontSize = if (separateCover) 30.sp else 21.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (reconnecting) Text("Reconnecting…", color = muted)
         else if (buffering) Text(language[InterfaceLabel.Buffering], color = muted)
         else if (failed) Text(if (account.offlineOnly) "Can’t play this track offline" else "Can’t stream this track", color = muted)
         else Row(verticalAlignment = Alignment.CenterVertically) {
             if (track.artist.isNotBlank()) Text(track.artist, Modifier.weight(1f, fill = false)
-                .trackLabel(PlayerField.Artist, track, details, follow).padding(vertical = 6.dp),
+                .trackLabel(PlayerField.Artist, track, details, television = !touch, follow = follow).padding(vertical = 6.dp),
                 color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (track.artist.isNotBlank() && track.album.isNotBlank()) Text("  ·  ", color = muted)
             if (track.album.isNotBlank()) Text(track.album, Modifier.weight(1f, fill = false)
-                .trackLabel(PlayerField.Album, track, details, follow).padding(vertical = 6.dp),
+                .trackLabel(PlayerField.Album, track, details, television = !touch, follow = follow).padding(vertical = 6.dp),
                 color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -337,7 +338,8 @@ internal fun TelevisionPlayer(
     feedbackChanged: () -> Unit,
     waveformActive: Boolean = visualActive,
     trackRadio: () -> Unit = actions,
-    listenTogether: (() -> Unit)? = null
+    listenTogether: (() -> Unit)? = null,
+    upFocus: FocusRequester? = null
 ) {
     val track = queue.getOrNull(index) ?: return
     val language = LocalLanguage.current.active
@@ -434,7 +436,7 @@ internal fun TelevisionPlayer(
             Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Top quiet stage bar: subtle symbol mark + queue counter on left; format pill + Listen Together pill on right.
+            // Top quiet stage bar: subtle symbol mark + queue counter without trapping D-pad Up to the overlay bar.
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -454,27 +456,6 @@ internal fun TelevisionPlayer(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                val badgeText = streamFormat?.takeIf { it.isNotBlank() }
-                    ?: codecBadgeForTrack(track, compact = false)
-                    ?: language[InterfaceLabel.SignalQuality]
-                SignalShortcut(account, library, track, television = true) { _, show ->
-                    CalderaStagePill(
-                        label = badgeText,
-                        icon = R.drawable.oh_audio_lines,
-                        active = false,
-                        description = language[InterfaceLabel.SignalPath],
-                        onClick = show
-                    )
-                }
-                if (listenTogether != null) {
-                    CalderaStagePill(
-                        label = if (jam != null) "Listening Together" else "Listen Together",
-                        icon = R.drawable.oh_users_round,
-                        active = jam != null,
-                        description = "Listen Together",
-                        onClick = listenTogether
-                    )
-                }
             }
 
             // 10-foot living-room stage: Left (~42% Art + VU), Center (~42-44% Metadata + Transport + 5 Actions), Far right (~16-18% Up Next peek).
@@ -528,6 +509,34 @@ internal fun TelevisionPlayer(
                                 active = visualActive,
                                 modifier = Modifier.fillMaxWidth(0.92f)
                             )
+                            Spacer(Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val badgeText = streamFormat?.takeIf { it.isNotBlank() }
+                                    ?: codecBadgeForTrack(track, compact = false)
+                                    ?: language[InterfaceLabel.SignalQuality]
+                                SignalShortcut(account, library, track, television = true) { _, show ->
+                                    CalderaStagePill(
+                                        label = badgeText,
+                                        icon = R.drawable.oh_audio_lines,
+                                        active = false,
+                                        description = language[InterfaceLabel.SignalPath],
+                                        onClick = show
+                                    )
+                                }
+                                if (listenTogether != null) {
+                                    CalderaStagePill(
+                                        label = if (jam != null) "Listening Together" else "Listen Together",
+                                        icon = R.drawable.oh_users_round,
+                                        active = jam != null,
+                                        description = "Listen Together",
+                                        onClick = listenTogether
+                                    )
+                                }
+                            }
                         }
 
                         // Center (~42-44%): 10-foot typography, waveform/seek bar, single-row D-pad transport, feedback, 5-action row.
@@ -542,7 +551,10 @@ internal fun TelevisionPlayer(
                         ) {
                             Text(
                                 text = track.title,
-                                modifier = Modifier.trackLabel(PlayerField.Title, track, details, follow).padding(vertical = 2.dp),
+                                modifier = Modifier
+                                    .then(if (upFocus != null) Modifier.focusProperties { up = upFocus } else Modifier)
+                                    .trackLabel(PlayerField.Title, track, details, television = true, follow = follow)
+                                    .padding(vertical = 2.dp),
                                 color = CalderaText,
                                 fontSize = 28.sp,
                                 lineHeight = 33.sp,
@@ -566,7 +578,7 @@ internal fun TelevisionPlayer(
                                         Text(
                                             text = track.artist,
                                             modifier = Modifier.weight(1f, fill = false)
-                                                .trackLabel(PlayerField.Artist, track, details, follow)
+                                                .trackLabel(PlayerField.Artist, track, details, television = true, follow = follow)
                                                 .padding(vertical = 4.dp),
                                             color = CalderaMuted,
                                             fontSize = 16.sp,
@@ -581,7 +593,7 @@ internal fun TelevisionPlayer(
                                         Text(
                                             text = track.album,
                                             modifier = Modifier.weight(1f, fill = false)
-                                                .trackLabel(PlayerField.Album, track, details, follow)
+                                                .trackLabel(PlayerField.Album, track, details, television = true, follow = follow)
                                                 .padding(vertical = 4.dp),
                                             color = CalderaMuted,
                                             fontSize = 16.sp,
@@ -971,6 +983,14 @@ private fun CalderaUpNextPeekPanel(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .focusRequester(queueFocus)
+                        .onFocusChanged { headerFocused = it.isFocused }
+                ) {
+                    Key(language[InterfaceLabel.FullQueue], click = showQueue)
+                }
             }
 
             if (remaining == 1) {
@@ -1049,17 +1069,6 @@ private fun CalderaUpNextPeekPanel(
                 }
             }
 
-            if (!compact) {
-                Spacer(Modifier.weight(1f, fill = false))
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .focusRequester(queueFocus)
-                        .onFocusChanged { headerFocused = it.isFocused }
-                ) {
-                    Key(language[InterfaceLabel.FullQueue], click = showQueue)
-                }
-            }
         }
     }
 }

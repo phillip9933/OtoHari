@@ -197,7 +197,7 @@ internal fun GridPlayer(grid: PlayerGrid, account: DroppedNeedle.Session, librar
                             val swipeLabel = Modifier.trackSwipe(library,
                                 !television && (tile.field == PlayerField.Title || tile.field == PlayerField.Artist))
                             StyledPlayerCaption(tile, label, television, if (label.isBlank() || status != null) swipeLabel else
-                                swipeLabel.trackLabel(tile.field, track, details, follow), hearth, animateMarquee = active)
+                                swipeLabel.trackLabel(tile.field, track, details, television = television, follow = follow), hearth, animateMarquee = active)
                         }
                     }
                 }

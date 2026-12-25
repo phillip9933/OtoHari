@@ -4113,7 +4113,8 @@ class RemoteJourneyTest {
         assertNull(intent.extras)
     }
 
-    @Test fun phoneSearchFiltersActualSettingsAndClearsWithoutChangingPlayback() {
+    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
+    fun phoneSearchFiltersActualSettingsAndClearsWithoutChangingPlayback() {
         launchLibrary(false)
         ui.onNodeWithContentDescription("Settings").performClick()
         val field = ui.onNode(hasSetTextAction())
@@ -4290,7 +4291,8 @@ class RemoteJourneyTest {
         ui.runOnIdle { assertEquals(app.otohari.core.MiniLayout(), player.preferences.mini.value) }
     }
 
-    @Test fun phoneSettingsCanSwitchLanguageAndReturnToDeviceChoice() {
+    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
+    fun phoneSettingsCanSwitchLanguageAndReturnToDeviceChoice() {
         launchLibrary(false)
         ui.onNodeWithContentDescription("Settings").performClick()
         val field = ui.onNode(hasSetTextAction())
@@ -13616,7 +13618,7 @@ class RemoteJourneyTest {
             ui.onNodeWithText("Track fades").assertDoesNotExist()
             ui.onNodeWithText("Audio processing").performScrollTo().performClick()
             ui.onNodeWithText("Bit-transparent bypass").assertIsDisplayed()
-            ui.onNodeWithText("Close").performClick()
+            ui.onAllNodesWithText("Close").onLast().performClick()
             ui.onNodeWithText("Bit-transparent bypass").assertDoesNotExist()
         }
     }
@@ -14544,7 +14546,7 @@ class RemoteJourneyTest {
         ui.mainClock.advanceTimeBy(500)
         val annotated = ui.onNodeWithText(line).fetchSemanticsNode()
             .config[androidx.compose.ui.semantics.SemanticsProperties.Text].single()
-        val span = annotated.spanStyles.single()
+        val span = annotated.spanStyles.single { it.item.fontWeight == androidx.compose.ui.text.font.FontWeight.Bold }
         assertEquals("follow", annotated.text.substring(span.start, span.end).trim())
         ui.onNodeWithText("Exit full screen").assertIsDisplayed()
         ui.onNodeWithContentDescription("Play").assertHasClickAction()
@@ -15212,7 +15214,7 @@ class RemoteJourneyTest {
         press(Key.DirectionDown)
         ui.onNodeWithContentDescription("Play").assertIsFocused()
         val first = library.occurrence.value
-        repeat(2) { press(Key.DirectionLeft) }
+        press(Key.DirectionLeft)
         ui.onNodeWithContentDescription("Previous").assertIsFocused()
         press(Key.DirectionCenter)
         ui.waitForIdle()
@@ -15220,15 +15222,13 @@ class RemoteJourneyTest {
         assertEquals(0L, library.player.currentPosition)
         assertFalse(library.player.playWhenReady)
         ui.onNodeWithContentDescription("Previous").assertIsFocused()
-        repeat(2) { press(Key.DirectionRight) }
-        ui.onNodeWithContentDescription("Play").assertIsFocused()
         press(Key.DirectionRight)
+        ui.onNodeWithContentDescription("Play").assertIsFocused()
         press(Key.DirectionRight)
         ui.onNodeWithContentDescription("Next").assertIsFocused()
         press(Key.DirectionCenter)
         assertEquals("2", library.current?.id)
         ui.mainClock.advanceTimeBy(400)
-        press(Key.DirectionLeft)
         press(Key.DirectionLeft)
         ui.onNodeWithContentDescription("Play").assertIsFocused()
         press(Key.DirectionCenter)
@@ -15293,7 +15293,8 @@ class RemoteJourneyTest {
         upFromBottom()
         ui.onNodeWithText("Earlier").assertDoesNotExist()
         ui.onNodeWithContentDescription("Back to music").assertIsDisplayed()
-        ui.onNodeWithContentDescription("Queue").performClick()
+        if (wide) ui.onNodeWithText("Play queue").performScrollTo().performClick()
+        else ui.onNodeWithContentDescription("Queue").performClick()
         ui.waitForIdle()
         ui.onNodeWithText("Earlier").assertIsDisplayed()
         assertEquals(2400L, library.player.currentPosition)

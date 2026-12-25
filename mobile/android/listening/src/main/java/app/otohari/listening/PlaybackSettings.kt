@@ -237,11 +237,6 @@ internal fun PlaybackSettings(session: DroppedNeedle.Session, library: LibraryPl
             query.trim().split(' ').filter { it.isNotBlank() }.all {
                 "audio dsp output crossfeed mono downmix balance preamp replaygain headroom limiter clipping silence skip usb dac bit-perfect exclusive".contains(it, ignoreCase = true)
             }
-        if (tvDspSearchMatch) {
-            val dsp by prefs.dsp.collectAsState()
-            val usb by library.usbDacState.collectAsState()
-            Key("Audio DSP & Output · ${audioDspSummaryValue(dsp, usb)}") { audioDsp = true }
-        }
         val codecBadgeSearchMatch = query.isNotBlank() && SettingsTopic.Theme !in matches &&
             (television || SettingsTopic.ButtonStyle !in matches) &&
             query.trim().split(' ').filter { it.isNotBlank() }.all {
@@ -395,6 +390,11 @@ internal fun PlaybackSettings(session: DroppedNeedle.Session, library: LibraryPl
                     Text("Download quality is set separately.", color = muted)
                 }
             }
+        }
+        if (tvDspSearchMatch) {
+            val dsp by prefs.dsp.collectAsState()
+            val usb by library.usbDacState.collectAsState()
+            Key("Audio DSP & Output · ${audioDspSummaryValue(dsp, usb)}") { audioDsp = true }
         }
     }
 }

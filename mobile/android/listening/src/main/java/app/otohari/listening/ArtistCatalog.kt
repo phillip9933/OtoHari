@@ -311,7 +311,6 @@ internal fun ColumnScope.ArtistCatalog(account: DroppedNeedle.Session, artist: C
                         }
                     }
                 } else {
-                    val catalogHome = LocalCatalogHome.current
                     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                         ArtistHeroBackdrop(
                             account = account,
@@ -324,23 +323,24 @@ internal fun ColumnScope.ArtistCatalog(account: DroppedNeedle.Session, artist: C
                                 }
                             },
                             topRight = {
-                                if (!choosing) Box {
-                                    HeroFloatingButton("More artist options", R.drawable.oh_ellipsis_vertical) { heroOptions = true }
-                                    ListeningMenu(heroOptions, { heroOptions = false }) {
-                                        catalogHome?.let { home ->
-                                            PinButton(artist.homePin, home) { label, click ->
-                                                DropdownMenuItem(text = { Text(label) }, onClick = { heroOptions = false; click() })
+                                if (!choosing) Row(
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    CatalogPinAction(artist.homePin, false)
+                                    Box {
+                                        HeroFloatingButton("More artist options", R.drawable.oh_ellipsis_vertical) { heroOptions = true }
+                                        ListeningMenu(heroOptions, { heroOptions = false }) {
+                                            if (fullInfo.isNotEmpty()) {
+                                                DropdownMenuItem(text = { Text(language[InterfaceLabel.AppAbout]) }, onClick = { heroOptions = false; about = true })
                                             }
-                                        }
-                                        if (fullInfo.isNotEmpty()) {
-                                            DropdownMenuItem(text = { Text(language[InterfaceLabel.AppAbout]) }, onClick = { heroOptions = false; about = true })
-                                        }
-                                        if (showLibrary) artist.local?.let { pin ->
-                                            DropdownMenuItem(text = { Text(language[InterfaceLabel.ExploreOwnedBadge]) }, onClick = { heroOptions = false; open(pin) })
-                                        }
-                                        DropdownMenuItem(text = { Text(language[InterfaceLabel.ArtistRadio]) }, onClick = { heroOptions = false; open(artist.radio) })
-                                        if (!changing && !confirm) {
-                                            DropdownMenuItem(text = { Text(language[InterfaceLabel.Refresh]) }, onClick = { heroOptions = false; revision++ })
+                                            if (showLibrary) artist.local?.let { pin ->
+                                                DropdownMenuItem(text = { Text(language[InterfaceLabel.ExploreOwnedBadge]) }, onClick = { heroOptions = false; open(pin) })
+                                            }
+                                            DropdownMenuItem(text = { Text(language[InterfaceLabel.ArtistRadio]) }, onClick = { heroOptions = false; open(artist.radio) })
+                                            if (!changing && !confirm) {
+                                                DropdownMenuItem(text = { Text(language[InterfaceLabel.Refresh]) }, onClick = { heroOptions = false; revision++ })
+                                            }
                                         }
                                     }
                                 }

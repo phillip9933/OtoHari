@@ -9,23 +9,28 @@ OtoHari/
 ├── DESIGN.md                      # Shared design language, control limits & theme rules
 ├── design/                        # Interactive theme gallery & design specs
 ├── docs/
-│   └── RELEASE_METHODOLOGY.md     # Release tracks, soak periods & promotion gates
+│   ├── ARCHITECTURE.md            # Layered native architecture & cross-platform flows
+│   ├── BRANCH_CLEANUP_PLAN.md     # Audited branch/worktree housekeeping checklist
+│   ├── RELEASE_METHODOLOGY.md     # Release tracks, soak periods & promotion gates
+│   └── TASKER_API.md              # Android Tasker broadcast & automation API
 └── mobile/
     ├── brand/                     # Canonical SVG brand marks & shared graphic assets
     ├── scripts/                   # Zero-dependency design & release verification scripts
-    ├── android/                   # Android Phone, Tablet, Auto & Android TV (Gradle / Kotlin)
+    ├── android/                   # Android Phone, Tablet, Auto, TV & Wear OS (Gradle / Kotlin)
     │   ├── core/                  # Pure Kotlin domain models, DN v3 API client & offline logic
     │   ├── home/                  # Home/Discover layout editors & pins
     │   ├── playback/              # Media3 playback engine, DSP, Smart Fades, waveforms & cache
     │   ├── listening/             # Jetpack Compose UI screens & Robolectric UI journey tests
     │   ├── phone/                 # Android phone/tablet app shell (Direct & Play variants)
     │   ├── tv/                    # Android TV app shell
+    │   ├── wear/                  # Wear OS companion app (opt-in via -Potohari.wearOnly=true)
     │   ├── shared/                # Shared playback/phone audio & MediaSession helpers
     │   └── third_party/           # Vendored ALAC decoder & Android updater
-    └── ios/                       # iPhone, iPad, CarPlay & Apple TV (SwiftPM / Xcode)
+    └── ios/                       # iPhone, iPad, CarPlay, Apple TV & Apple Watch (SwiftPM / Xcode)
         ├── OtoHariCore/           # Swift package: OtoHariCore, OtoHariHome, OtoHariPlayback, OtoHariListening, OtoHariDSP
-        ├── OtoHariNative/         # iOS/iPadOS app, CarPlay, NowPlayingWidget & ShareSong targets
+        ├── OtoHariNative/         # iOS/iPadOS app, CarPlay, Live Activities, NowPlayingWidget & ShareSong
         ├── OtoHariTV/             # tvOS app target
+        ├── OtoHariWatch/          # watchOS companion SwiftUI app & WatchConnectivity store
         └── SimulatorTests/        # Xcode project verifier & simulator journey tests
 ```
 
@@ -50,6 +55,7 @@ cd mobile/android
 ./gradlew -Potohari.direct=true :phone:testDirectReleaseUnitTest :phone:assembleDirectRelease
 ./gradlew -Potohari.play=true :phone:assemblePlayRelease
 ./gradlew -Potohari.tvOnly=true :tv:assembleRelease
+./gradlew -Potohari.wearOnly=true :wear:compileDebugKotlin
 ```
 
 ### Apple (iOS / iPadOS / tvOS)

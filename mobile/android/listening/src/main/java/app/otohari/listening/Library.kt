@@ -104,7 +104,31 @@ private fun ColumnScope.LibraryContent(
             signOut, context, albumTurn, pages, visits
         )
     }
+    state.pages = pages
     state.visits = visits
+    LaunchedEffect(account, foreground, account.offlineOnly) {
+        if (!foreground || account.offlineOnly) return@LaunchedEffect
+        suspend fun reconcile(refresh: Boolean) {
+            try {
+                val latest = account.refreshAccess()
+                val different = state.access != latest
+                state.access = latest
+                if (refresh || different) state.libraryChanged()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: SessionExpired) {
+                state.signOut()
+            } catch (_: Exception) {
+                /* Retain the last online account while reconnecting. */
+            }
+        }
+        reconcile(state.membershipRevision > 0)
+        while (state.access != null && !account.offlineOnly) {
+            account.libraryEvents().collect { reconcile(true) }
+            delay(60_000)
+            reconcile(false)
+        }
+    }
 
     val queueStore by library.savedQueues.collectAsState()
     val layout = home.layout

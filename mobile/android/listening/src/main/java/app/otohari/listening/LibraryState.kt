@@ -53,7 +53,7 @@ internal class LibraryState(
     val signOut: () -> Unit,
     val context: Context,
     val albumTurn: AlbumTurn,
-    val pages: LibraryPagePreferences,
+    var pages: LibraryPagePreferences,
     var visits: MutableMap<Destination, LibraryVisit>,
 ) {
     val layout: HomeLayout get() = home.layout

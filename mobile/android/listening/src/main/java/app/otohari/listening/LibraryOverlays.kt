@@ -13,6 +13,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -626,6 +628,8 @@ internal fun ColumnScope.LibraryExpandedPlayerOverlay(frame: LibraryFrame, curre
     }
     val visualActive = frame.foreground && state.actions == null && state.ratingTrack == null
     val sleep by library.sleep.label.collectAsState()
+    val showSuggestions = frame.allowSuggestions && !account.offlineOnly
+    val topBarUpFocus = remember(showSuggestions) { FocusRequester() }
     if (television && custom?.immersive != true) Row(
         Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -638,10 +642,14 @@ internal fun ColumnScope.LibraryExpandedPlayerOverlay(frame: LibraryFrame, curre
         ) {
             TransportKey(LocalLanguage.current.active[InterfaceLabel.Queue], Transport.Queue) { frame.playerQueue = true }
         }
-        if (frame.allowSuggestions && !account.offlineOnly) {
-            Key(LocalLanguage.current.active[InterfaceLabel.Suggestions]) { state.suggestions = true }
+        if (showSuggestions) {
+            Box(Modifier.focusRequester(topBarUpFocus)) {
+                Key(LocalLanguage.current.active[InterfaceLabel.Suggestions]) { state.suggestions = true }
+            }
         }
-        Key("Artwork") { frame.artwork = true }
+        Box(if (!showSuggestions) Modifier.focusRequester(topBarUpFocus) else Modifier) {
+            Key("Artwork") { frame.artwork = true }
+        }
         Key(sleep?.let { "Sleep · $it" } ?: "Sleep timer", sleep != null) { frame.timerOpen = true }
         if (custom?.item(PlayerField.Output) == null) SpeakerButton(library, compact = true)
     }
@@ -676,7 +684,8 @@ internal fun ColumnScope.LibraryExpandedPlayerOverlay(frame: LibraryFrame, curre
             feedbackChanged = frame::feedbackChanged,
             waveformActive = frame.foreground && !jamOpen,
             trackRadio = { state.radioTrack = current },
-            listenTogether = if (!account.offlineOnly) ({ jamOpen = true }) else null
+            listenTogether = if (!account.offlineOnly) ({ jamOpen = true }) else null,
+            upFocus = topBarUpFocus
         )
     }
 }

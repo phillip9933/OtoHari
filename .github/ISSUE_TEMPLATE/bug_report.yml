@@ -1,0 +1,50 @@
+name: Bug Report
+description: Report a bug in OtoHari (Android, Android TV, Wear OS, iOS, iPadOS, tvOS, or watchOS)
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Android Phone / Tablet
+        - Android TV
+        - Android Auto
+        - Wear OS
+        - iPhone / iPad
+        - Apple TV (tvOS)
+        - CarPlay
+        - Apple Watch (watchOS)
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App & DroppedNeedle Versions
+      placeholder: "e.g., OtoHari 2.1.0-beta.1 · DroppedNeedle 3.x"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the issue clearly, including whether you were online (LAN/WAN) or offline.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Go to '...'
+        2. Tap '...'
+        3. Observe '...'
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: false
