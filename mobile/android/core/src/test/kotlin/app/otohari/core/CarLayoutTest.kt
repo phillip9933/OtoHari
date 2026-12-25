@@ -52,4 +52,13 @@ class CarLayoutTest {
         val carplay = SettingsTopic.matching("carplay", downloads = true, online = true, cache = true, listener = true, history = true, speakerPicker = true)
         assertEquals(setOf(SettingsTopic.Car), carplay)
     }
+
+    @Test fun defaultActionsIncludeFavoriteRateRadioAndRepeatAndRoundTripRate() {
+        assertEquals(
+            listOf(CarAction.Favorite, CarAction.Rate, CarAction.TrackRadio, CarAction.Repeat),
+            CarLayout.defaultActions,
+        )
+        val restored = CarLayout.restore(CarLayout(actions = listOf(CarAction.Rate, CarAction.TrackRadio)).encode())
+        assertEquals(listOf(CarAction.Rate, CarAction.TrackRadio), restored.normalizedActions)
+    }
 }

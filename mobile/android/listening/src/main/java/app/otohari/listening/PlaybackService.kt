@@ -31,6 +31,7 @@ internal class PlaybackService : MediaSessionService() {
     private var media: MediaSession? = null
     private var previewControls: Job? = null
     private var widgetControls: AutoCloseable? = null
+    private var taskerControls: AutoCloseable? = null
     private var audio: LibraryPlayer? = null
     var account: DroppedNeedle.Session? = null
         private set
@@ -204,10 +205,12 @@ internal class PlaybackService : MediaSessionService() {
         car?.attachSession(requireNotNull(media)) { autoChanged?.invoke() }
         previewControls = media?.followPreviews(library, serviceScope)
         widgetControls = widgets?.followQueue(library, serviceScope)
+        taskerControls = tasker?.attach(this, session, library, serviceScope)
         return library
     }
 
     private val widgets get() = (application as? WidgetHost)?.controls
+    private val tasker get() = (application as? TaskerHost)?.taskerBridge
 
     fun closeAccount() {
         generation++
@@ -223,6 +226,8 @@ internal class PlaybackService : MediaSessionService() {
         catalog = null
         widgetControls?.close()
         widgetControls = null
+        taskerControls?.close()
+        taskerControls = null
         audio?.player?.pause()
         media?.let {
             removeSession(it)

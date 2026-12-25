@@ -676,4 +676,170 @@ class PlayerGridTest {
             }
         }
     }
+
+    @Test fun tabletAndTvStarterLayoutsAreValidNonOverlappingAndRoundTrip() {
+        val portrait = PlayerGrid.tabletPortrait()
+        val landscape = PlayerGrid.tabletLandscape()
+        val tv = PlayerGrid.tvStarter()
+
+        assertEquals(portrait, PlayerGrid.starter(LayoutTarget.TabletPortrait))
+        assertEquals(landscape, PlayerGrid.starter(LayoutTarget.TabletLandscape))
+        assertEquals(tv, PlayerGrid.starter(LayoutTarget.TV))
+        assertEquals(tv, PlayerGrid.tv())
+        assertEquals(PlayerGrid.starter(false), PlayerGrid.starter(LayoutTarget.PhonePortrait))
+        assertEquals(PlayerGrid.starter(true), PlayerGrid.starter(LayoutTarget.PhoneLandscape))
+
+        for (grid in listOf(portrait, landscape, tv)) {
+            assertFalse(grid.needsToggle)
+            assertFalse(grid.immersive)
+            assertTrue(grid.tiles.all { it.valid })
+            val foreground = grid.tiles.filterNot { it.backdrop }
+            for (i in foreground.indices) {
+                for (j in i + 1 until foreground.size) {
+                    assertFalse(
+                        "${foreground[i].field} overlaps ${foreground[j].field}",
+                        foreground[i].overlaps(foreground[j])
+                    )
+                }
+            }
+            assertEquals(grid, PlayerGrid.decode(grid.encode()))
+            assertEquals(grid.tiles, PlayerLayoutCode.read(requireNotNull(PlayerLayoutCode.encode(grid)))?.tiles)
+        }
+
+        // Tablet portrait: centered typography, waveform seekbar, transport & utility rows
+        assertEquals(TileAlign.Center, portrait.item(PlayerField.Title)?.align)
+        assertTrue(portrait.usesWaveform)
+        assertNull(portrait.item(PlayerField.QueuePanel))
+        assertNotNull(portrait.item(PlayerField.Queue))
+
+        // Tablet landscape: album gradient backdrop, left artwork, right QueuePanel
+        assertEquals(GridBackground.AlbumGradient, landscape.effectiveBackground)
+        assertTrue(landscape.usesWaveform)
+        val art = requireNotNull(landscape.item(PlayerField.Artwork))
+        val queuePanel = requireNotNull(landscape.item(PlayerField.QueuePanel))
+        assertTrue(art.x + art.w <= queuePanel.x)
+
+        // TV starter: D-pad friendly left-to-right transport and utility rows
+        val tvTransport = listOf(PlayerField.Previous, PlayerField.Toggle, PlayerField.Next).map {
+            requireNotNull(tv.item(it))
+        }
+        assertTrue(tvTransport.map { it.y }.distinct().size == 1)
+        assertEquals(tvTransport.sortedBy { it.x }, tvTransport)
+
+        val tvUtility = listOf(
+            PlayerField.Lyrics, PlayerField.Queue, PlayerField.Favorite, PlayerField.Quality, PlayerField.More
+        ).map { requireNotNull(tv.item(it)) }
+        assertTrue(tvUtility.map { it.y }.distinct().size == 1)
+        assertEquals(tvUtility.sortedBy { it.x }, tvUtility)
+    }
+
+    @Test fun defaultGridUsesTailoredDefaultsAndPreservesCustomSavedLayouts() {
+        val defaultPortrait = PlayerGrid.defaultGrid(LayoutTarget.TabletPortrait, emptyMap())
+        assertEquals(PlayerGrid.tabletPortrait(), defaultPortrait)
+        assertTrue(defaultPortrait.usesWaveform)
+
+        val defaultLandscape = PlayerGrid.defaultGrid(LayoutTarget.TabletLandscape, emptyMap())
+        assertEquals(PlayerGrid.tabletLandscape(), defaultLandscape)
+
+        val defaultTv = PlayerGrid.defaultGrid(LayoutTarget.TV, emptyMap())
+        assertEquals(PlayerGrid.tvStarter(), defaultTv)
+
+        val customBar = TimelineOptions(SeekStyle.Animated, showElapsed = true, showDuration = true)
+        val withCustomBar = PlayerGrid.defaultGrid(LayoutTarget.TabletLandscape, emptyMap(), customBar)
+        assertEquals(customBar, withCustomBar.item(PlayerField.Timeline)?.timeline)
+
+        // User-saved grids are preserved untouched
+        val savedTablet = PlayerGrid.dials(true)
+        val savedPhone = PlayerGrid.separateKeys(false)
+        val grids = mapOf(
+            LayoutTarget.TabletLandscape to savedTablet,
+            LayoutTarget.PhonePortrait to savedPhone
+        )
+        assertSame(savedTablet, PlayerGrid.defaultGrid(LayoutTarget.TabletLandscape, grids, customBar))
+        assertSame(savedPhone, PlayerGrid.defaultGrid(LayoutTarget.TabletPortrait, grids, customBar))
+    }
+
+    @Test fun adaptiveLayoutMetricsComputesBreakpointsSidebarAndGridColumns() {
+        // Phone (< 760dp)
+        val phonePortrait = AdaptiveLayoutMetrics(390f, 840f, television = false)
+        assertFalse(phonePortrait.isTabletLayout)
+        assertFalse(phonePortrait.hasSplitPlayerPanel)
+        assertFalse(phonePortrait.isSidebarExpanded)
+        assertEquals(0f, phonePortrait.railWidthDp(), 0.001f)
+        assertEquals(2, phonePortrait.gridColumns)
+        assertEquals(2, phonePortrait.effectiveGridColumns(2))
+
+        val phoneLandscape = AdaptiveLayoutMetrics(740f, 360f, television = false)
+        assertFalse(phoneLandscape.isTabletLayout)
+        assertEquals(2, phoneLandscape.gridColumns)
+
+        // Tablet compact rail (760dp..1023dp)
+        val tabletPortrait = AdaptiveLayoutMetrics(800f, 1280f, television = false)
+        assertTrue(tabletPortrait.isTabletLayout)
+        assertFalse(tabletPortrait.isLandscape)
+        assertFalse(tabletPortrait.hasSplitPlayerPanel)
+        assertFalse(tabletPortrait.defaultSidebarExpanded)
+        assertFalse(tabletPortrait.isSidebarExpanded)
+        assertEquals(72f, tabletPortrait.railWidthDp(), 0.001f)
+        assertEquals(3, tabletPortrait.gridColumns)
+        assertEquals(3, tabletPortrait.effectiveGridColumns(2))
+
+        // Mid tablet (960dp..1199dp)
+        val tabletMedium = AdaptiveLayoutMetrics(980f, 700f, television = false)
+        assertTrue(tabletMedium.isTabletLayout)
+        assertTrue(tabletMedium.isLandscape)
+        assertFalse(tabletMedium.hasSplitPlayerPanel) // < 1024dp
+        assertFalse(tabletMedium.defaultSidebarExpanded)
+        assertEquals(4, tabletMedium.gridColumns)
+
+        // Split panel height boundary (1024dp x 599dp)
+        val shortWide = AdaptiveLayoutMetrics(1024f, 599f, television = false)
+        assertTrue(shortWide.isTabletLayout)
+        assertTrue(shortWide.defaultSidebarExpanded)
+        assertFalse(shortWide.hasSplitPlayerPanel)
+        assertEquals(220f, shortWide.railWidthDp(), 0.001f)
+        assertEquals(4, shortWide.gridColumns)
+
+        // Portrait >= 1024dp does not enable landscape split panel
+        val tallPortrait = AdaptiveLayoutMetrics(1024f, 1366f, television = false)
+        assertTrue(tallPortrait.isTabletLayout)
+        assertFalse(tallPortrait.isLandscape)
+        assertFalse(tallPortrait.hasSplitPlayerPanel)
+
+        // Wide landscape split panel (>= 1024dp x 600dp)
+        val wideTablet = AdaptiveLayoutMetrics(1024f, 600f, television = false)
+        assertTrue(wideTablet.isTabletLayout)
+        assertTrue(wideTablet.hasSplitPlayerPanel)
+        assertTrue(wideTablet.isSidebarExpanded)
+        assertEquals(220f, wideTablet.railWidthDp(), 0.001f)
+        assertEquals(4, wideTablet.gridColumns)
+
+        // Large tablet (>= 1200dp) -> 5 columns
+        val largeTablet = AdaptiveLayoutMetrics(1280f, 800f, television = false)
+        assertEquals(5, largeTablet.gridColumns)
+        assertEquals(5, largeTablet.effectiveGridColumns(2))
+
+        // User sidebar preference override
+        assertFalse(largeTablet.withSidebarExpanded(false).isSidebarExpanded)
+        assertEquals(72f, largeTablet.withSidebarExpanded(false).railWidthDp(), 0.001f)
+        assertTrue(tabletPortrait.withSidebarExpanded(true).isSidebarExpanded)
+        assertEquals(220f, tabletPortrait.withSidebarExpanded(true).railWidthDp(), 0.001f)
+
+        // ShelfDisplay adaptation preserves list displays and phone/TV
+        val gridShelf = ShelfDisplay(grid = true, columns = 2, rows = 2)
+        val listShelf = ShelfDisplay(grid = false, columns = 2, listColumns = 1, rows = 3)
+        assertEquals(2, phonePortrait.adaptShelfDisplay(gridShelf).columns)
+        assertEquals(3, tabletPortrait.adaptShelfDisplay(gridShelf).columns)
+        assertEquals(5, largeTablet.adaptShelfDisplay(gridShelf).columns)
+        assertEquals(listShelf, largeTablet.adaptShelfDisplay(listShelf))
+
+        // TV never enters tablet rail/split mode even at 1280dp+
+        val tv = AdaptiveLayoutMetrics(1280f, 720f, television = true)
+        assertFalse(tv.isTabletLayout)
+        assertFalse(tv.hasSplitPlayerPanel)
+        assertFalse(tv.isSidebarExpanded)
+        assertEquals(0f, tv.railWidthDp(), 0.001f)
+        assertEquals(5, tv.gridColumns)
+        assertEquals(2, tv.adaptShelfDisplay(gridShelf).columns)
+    }
 }

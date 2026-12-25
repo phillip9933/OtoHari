@@ -9,10 +9,12 @@ import android.content.Context
 import android.content.Intent
 import android.widget.RemoteViews
 import app.otohari.listening.PlayerLaunch
+import app.otohari.listening.TaskerBridge
+import app.otohari.listening.TaskerHost
 import app.otohari.listening.WidgetControls
 import app.otohari.listening.WidgetHost
 
-class PhoneApplication : Application(), WidgetHost, app.otohari.playback.SpeakerHost,
+class PhoneApplication : Application(), WidgetHost, TaskerHost, app.otohari.playback.SpeakerHost,
     app.otohari.listening.DownloadJob.PhoneHost {
     override fun postDownloadProgress(id: Int, notification: android.app.Notification) {
         if (android.os.Build.VERSION.SDK_INT >= 33 &&
@@ -27,6 +29,14 @@ class PhoneApplication : Application(), WidgetHost, app.otohari.playback.Speaker
         app.otohari.playback.SpeakerRoute = app.droppedneedle.mobile.PhoneSpeakers(this, local, client, media)
 
     override val controls = WidgetControls { PlayerWidget.render(this, it) }
+    override val taskerBridge = TaskerBridge(
+        isEnabled = { TaskerApi.isEnabled(this) },
+        emitEvent = { event, snapshot ->
+            if (TaskerApi.isEnabled(this)) {
+                sendBroadcast(TaskerApi.eventIntent(this, event, snapshot))
+            }
+        },
+    )
     override fun onCreate() {
         super.onCreate()
         if (BuildConfig.PLAY_DISTRIBUTION) app.otohari.core.DroppedNeedle.restrictToLibraryMedia()

@@ -979,6 +979,174 @@ class PlayerGrid private constructor(
                 }
             }
         })
+
+        fun tabletLandscape(): PlayerGrid = checked(
+            tiles = buildList {
+                add(PlayerTile(PlayerField.Artwork, 1, 3, 12, 34, padding = 2, cornerRadius = 18))
+                add(PlayerTile(
+                    PlayerField.Title, 14, 2, 15, 4, maxLines = 2,
+                    appearance = TileAppearance(textSize = "large"),
+                    fontWeight = TileFontWeight.Bold.key, marquee = true
+                ))
+                add(PlayerTile(
+                    PlayerField.Artist, 14, 6, 15, 2, maxLines = 1,
+                    fontWeight = TileFontWeight.Medium.key
+                ))
+                add(PlayerTile(
+                    PlayerField.Album, 14, 8, 15, 2, maxLines = 1,
+                    appearance = TileAppearance(textSize = "small")
+                ))
+                add(PlayerTile(
+                    PlayerField.Timeline, 14, 10, 15, 5,
+                    timeline = TimelineOptions(SeekStyle.Waveform)
+                ))
+                add(PlayerTile(PlayerField.Shuffle, 14, 15, 3, 5))
+                add(PlayerTile(PlayerField.Previous, 17, 15, 3, 5))
+                add(PlayerTile(PlayerField.Toggle, 20, 15, 3, 5, iconSize = 34))
+                add(PlayerTile(PlayerField.Next, 23, 15, 3, 5))
+                add(PlayerTile(PlayerField.Repeat, 26, 15, 3, 5))
+                add(PlayerTile(PlayerField.Favorite, 14, 20, 3, 4))
+                add(PlayerTile(PlayerField.Lyrics, 17, 20, 3, 4))
+                add(PlayerTile(PlayerField.Queue, 20, 20, 3, 4))
+                add(PlayerTile(PlayerField.Output, 23, 20, 3, 4))
+                add(PlayerTile(PlayerField.More, 26, 20, 3, 4))
+                add(PlayerTile(PlayerField.QueuePanel, 14, 25, 15, 14))
+            },
+            backgroundTreatment = GridBackground.AlbumGradient.key
+        )
+
+        fun tabletPortrait(): PlayerGrid = checked(buildList {
+            add(PlayerTile(PlayerField.Artwork, 5, 1, 20, 19, padding = 2, cornerRadius = 18))
+            add(PlayerTile(
+                PlayerField.Title, 3, 21, 24, 3, align = TileAlign.Center, maxLines = 2,
+                appearance = TileAppearance(textSize = "large"),
+                fontWeight = TileFontWeight.Bold.key, marquee = true
+            ))
+            add(PlayerTile(
+                PlayerField.Artist, 3, 24, 24, 2, align = TileAlign.Center, maxLines = 1,
+                fontWeight = TileFontWeight.Medium.key
+            ))
+            add(PlayerTile(
+                PlayerField.Album, 3, 26, 24, 2, align = TileAlign.Center, maxLines = 1,
+                appearance = TileAppearance(textSize = "small")
+            ))
+            add(PlayerTile(
+                PlayerField.Timeline, 2, 28, 26, 4,
+                timeline = TimelineOptions(SeekStyle.Waveform)
+            ))
+            add(PlayerTile(PlayerField.Shuffle, 4, 32, 4, 4))
+            add(PlayerTile(PlayerField.Previous, 8, 32, 4, 4))
+            add(PlayerTile(PlayerField.Toggle, 12, 32, 6, 4, iconSize = 34))
+            add(PlayerTile(PlayerField.Next, 18, 32, 4, 4))
+            add(PlayerTile(PlayerField.Repeat, 22, 32, 4, 4))
+            add(PlayerTile(PlayerField.Favorite, 3, 36, 4, 4))
+            add(PlayerTile(PlayerField.Lyrics, 8, 36, 4, 4))
+            add(PlayerTile(PlayerField.Queue, 13, 36, 4, 4))
+            add(PlayerTile(PlayerField.Output, 18, 36, 4, 4))
+            add(PlayerTile(PlayerField.More, 23, 36, 4, 4))
+        })
+
+        fun tvStarter(): PlayerGrid = checked(buildList {
+            add(PlayerTile(PlayerField.Artwork, 1, 2, 12, 36, padding = 2, cornerRadius = 18))
+            add(PlayerTile(
+                PlayerField.Title, 14, 3, 15, 5, maxLines = 2,
+                appearance = TileAppearance(textSize = "large"),
+                fontWeight = TileFontWeight.Bold.key, marquee = true
+            ))
+            add(PlayerTile(
+                PlayerField.Artist, 14, 9, 15, 3, maxLines = 1,
+                infoStyle = InfoStyle.Engraved,
+                fontWeight = TileFontWeight.Medium.key
+            ))
+            add(PlayerTile(PlayerField.Album, 14, 12, 15, 3, maxLines = 1))
+            add(PlayerTile(PlayerField.Timeline, 14, 16, 15, 5))
+            add(PlayerTile(PlayerField.Previous, 14, 22, 5, 6))
+            add(PlayerTile(PlayerField.Toggle, 19, 22, 5, 6, iconSize = 34))
+            add(PlayerTile(PlayerField.Next, 24, 22, 5, 6))
+            add(PlayerTile(PlayerField.Lyrics, 14, 30, 3, 5))
+            add(PlayerTile(PlayerField.Queue, 17, 30, 3, 5))
+            add(PlayerTile(PlayerField.Favorite, 20, 30, 3, 5))
+            add(PlayerTile(PlayerField.Quality, 23, 30, 3, 5))
+            add(PlayerTile(PlayerField.More, 26, 30, 3, 5))
+        })
+
+        fun tv(): PlayerGrid = tvStarter()
+
+        fun starter(target: LayoutTarget, focus: Boolean = false): PlayerGrid = when (target) {
+            LayoutTarget.TabletLandscape -> if (focus) starter(true, focus = true) else tabletLandscape()
+            LayoutTarget.TabletPortrait -> if (focus) starter(false, focus = true) else tabletPortrait()
+            LayoutTarget.TV -> if (focus) starter(true, focus = true) else tvStarter()
+            else -> starter(target.wide, focus)
+        }
+
+        fun defaultFor(target: LayoutTarget, bar: TimelineOptions = TimelineOptions()): PlayerGrid {
+            val grid = starter(target)
+            if (bar == TimelineOptions() && (target == LayoutTarget.TabletLandscape || target == LayoutTarget.TabletPortrait)) {
+                return grid
+            }
+            val tile = grid.item(PlayerField.Timeline) ?: return grid
+            return grid.placing(tile.copy(timeline = bar)) ?: grid
+        }
+
+        fun defaultGrid(
+            target: LayoutTarget,
+            grids: Map<LayoutTarget, PlayerGrid>,
+            bar: TimelineOptions = TimelineOptions()
+        ): PlayerGrid {
+            target.resolve(grids)?.let { return it }
+            return defaultFor(target, bar)
+        }
+    }
+}
+
+/** Breakpoints, rail dimensions, and adaptive grid column helpers for tablet and large-screen layouts. */
+data class AdaptiveLayoutMetrics(
+    val widthDp: Float,
+    val heightDp: Float,
+    val television: Boolean = false,
+    val sidebarExpandedPreference: Boolean? = null,
+) {
+    val isLandscape: Boolean get() = widthDp > heightDp
+    val isTabletLayout: Boolean get() = !television && widthDp >= TABLET_MIN_WIDTH_DP
+    val isTablet: Boolean get() = isTabletLayout
+    val hasSplitPlayerPanel: Boolean
+        get() = isTabletLayout && isLandscape && widthDp >= SPLIT_PANEL_MIN_WIDTH_DP && heightDp >= SPLIT_PANEL_MIN_HEIGHT_DP
+    val defaultSidebarExpanded: Boolean
+        get() = isTabletLayout && widthDp >= EXPANDED_SIDEBAR_MIN_WIDTH_DP
+    val isSidebarExpanded: Boolean
+        get() = isTabletLayout && (sidebarExpandedPreference ?: defaultSidebarExpanded)
+    val gridColumns: Int
+        get() = when {
+            television -> TV_GRID_COLUMNS
+            widthDp >= FIVE_COLUMN_MIN_WIDTH_DP -> 5
+            widthDp >= FOUR_COLUMN_MIN_WIDTH_DP -> 4
+            widthDp >= TABLET_MIN_WIDTH_DP -> 3
+            else -> 2
+        }
+
+    fun railWidthDp(expanded: Boolean = isSidebarExpanded): Float =
+        if (!isTabletLayout) 0f else if (expanded) EXPANDED_RAIL_WIDTH_DP else COMPACT_RAIL_WIDTH_DP
+
+    fun effectiveGridColumns(savedColumns: Int): Int =
+        if (!isTabletLayout) savedColumns else maxOf(savedColumns, gridColumns).coerceIn(3, 5)
+
+    fun adaptShelfDisplay(display: ShelfDisplay): ShelfDisplay =
+        if (!isTabletLayout || !display.grid) display
+        else display.copy(columns = effectiveGridColumns(display.columns))
+
+    fun withSidebarExpanded(expanded: Boolean?): AdaptiveLayoutMetrics =
+        copy(sidebarExpandedPreference = expanded)
+
+    companion object {
+        const val TABLET_MIN_WIDTH_DP = 760f
+        const val EXPANDED_SIDEBAR_MIN_WIDTH_DP = 1024f
+        const val SPLIT_PANEL_MIN_WIDTH_DP = 1024f
+        const val SPLIT_PANEL_MIN_HEIGHT_DP = 600f
+        const val FOUR_COLUMN_MIN_WIDTH_DP = 960f
+        const val FIVE_COLUMN_MIN_WIDTH_DP = 1200f
+        const val COMPACT_RAIL_WIDTH_DP = 72f
+        const val EXPANDED_RAIL_WIDTH_DP = 220f
+        const val TV_GRID_COLUMNS = 5
     }
 }
 

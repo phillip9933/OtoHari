@@ -18,7 +18,9 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.UUID
@@ -54,13 +56,15 @@ internal class CarCatalog(private val context: Context, private val account: Dro
     private class Pending(val id: String, val queue: Long, val choice: QuickSelection, val offset: Long)
     private var attachedSession: MediaSession? = null
     private var currentFavorite: Boolean? = null
-    private var favoriteTrackId: String? = null
+    private var currentRating: Int? = null
+    private var feedbackTrackId: String? = null
     private var favoriteJob: Job? = null
+    private var ratingJob: Job? = null
     private var radioJob: Job? = null
     private var observerJob: Job? = null
     private val playerListener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-            refreshFavoriteForCurrent()
+            refreshFeedbackForCurrent()
             publishCustomLayout()
         }
         override fun onRepeatModeChanged(repeatMode: Int) { publishCustomLayout() }
@@ -76,7 +80,7 @@ internal class CarCatalog(private val context: Context, private val account: Dro
         attachedSession = session
         audio.player.removeListener(playerListener)
         audio.player.addListener(playerListener)
-        refreshFavoriteForCurrent()
+        refreshFeedbackForCurrent()
         publishCustomLayout()
         observerJob?.cancel()
         observerJob = scope.launch {
@@ -91,6 +95,32 @@ internal class CarCatalog(private val context: Context, private val account: Dro
             }
             launch {
                 audio.stationStatus.collect { publishCustomLayout() }
+            }
+            launch {
+                audio.guestDJ.collect { publishCustomLayout() }
+            }
+            launch {
+                audio.preferences.offlineOnly.collect { publishCustomLayout() }
+            }
+            audio.downloads?.let { store ->
+                launch {
+                    store.status.map { it.ready }.distinctUntilChanged().collect { ready ->
+                        if (ready) {
+                            refreshFeedbackForCurrent()
+                            publishCustomLayout()
+                        }
+                    }
+                }
+                launch {
+                    store.feedback.collect { ledger ->
+                        val track = audio.current
+                        if (track != null && store.status.value.ready && feedbackTrackId == track.id) {
+                            ledger[track.id, FeedbackField.Favorite]?.let { currentFavorite = it.value == 1 }
+                            ledger[track.id, FeedbackField.Rating]?.let { currentRating = it.value }
+                        }
+                        publishCustomLayout()
+                    }
+                }
             }
         }
     }
@@ -171,7 +201,7 @@ internal class CarCatalog(private val context: Context, private val account: Dro
     internal fun customButtons(): List<CommandButton> {
         val layout = carLayout
         val track = audio.current
-        val offline = account.offlineOnly || layout.offlineOnly
+        val offline = isOfflineMode(layout)
         return layout.normalizedActions.map { action ->
             when (action) {
                 CarAction.Favorite -> CommandButton.Builder(CommandButton.ICON_UNDEFINED)
@@ -180,6 +210,15 @@ internal class CarCatalog(private val context: Context, private val account: Dro
                     .setSessionCommand(SessionCommand(CMD_FAVORITE, Bundle.EMPTY))
                     .setEnabled(track != null)
                     .build()
+                CarAction.Rate -> {
+                    val rating = (currentRating ?: 0).coerceIn(0, 5)
+                    CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+                        .setCustomIconResId(if (rating > 0) R.drawable.oh_star_filled else R.drawable.oh_star)
+                        .setDisplayName(if (rating > 0) "Rated ${rating}★" else "Rate song")
+                        .setSessionCommand(SessionCommand(CMD_RATE, Bundle.EMPTY))
+                        .setEnabled(track != null)
+                        .build()
+                }
                 CarAction.Shuffle -> CommandButton.Builder(CommandButton.ICON_UNDEFINED)
                     .setCustomIconResId(R.drawable.oh_shuffle)
                     .setDisplayName(if (audio.upcoming.value.shuffled) "Shuffle on" else "Shuffle")
@@ -199,12 +238,23 @@ internal class CarCatalog(private val context: Context, private val account: Dro
                         .setEnabled(true)
                         .build()
                 }
-                CarAction.TrackRadio -> CommandButton.Builder(CommandButton.ICON_UNDEFINED)
-                    .setCustomIconResId(R.drawable.oh_radio)
-                    .setDisplayName("Track radio")
-                    .setSessionCommand(SessionCommand(CMD_RADIO, Bundle.EMPTY))
-                    .setEnabled(track?.pin()?.libraryRadio != null && !offline)
-                    .build()
+                CarAction.TrackRadio -> if (offline) {
+                    val djActive = audio.guestDJ.value == GuestDJMode.OfflineLocal
+                    CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+                        .setCustomIconResId(if (djActive) R.drawable.oh_disc_3 else R.drawable.oh_radio)
+                        .setDisplayName(if (djActive) "Offline DJ on" else "Offline DJ")
+                        .setSessionCommand(SessionCommand(CMD_RADIO, Bundle.EMPTY))
+                        .setEnabled(djActive || track != null)
+                        .build()
+                } else {
+                    val radioActive = audio.stationStatus.value != null
+                    CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+                        .setCustomIconResId(R.drawable.oh_radio)
+                        .setDisplayName(if (radioActive) "Radio on" else "Track radio")
+                        .setSessionCommand(SessionCommand(CMD_RADIO, Bundle.EMPTY))
+                        .setEnabled(track?.pin()?.libraryRadio != null)
+                        .build()
+                }
                 CarAction.Speed -> {
                     val rate = audio.preferences.speed.value
                     CommandButton.Builder(CommandButton.ICON_UNDEFINED)
@@ -218,29 +268,47 @@ internal class CarCatalog(private val context: Context, private val account: Dro
         }
     }
 
+    private fun isOfflineMode(layout: CarLayout = carLayout): Boolean =
+        account.offlineOnly || layout.offlineOnly || audio.preferences.offlineOnly.value || audio.downloads?.online == false
+
     private fun publishCustomLayout() {
         attachedSession?.setCustomLayout(customButtons())
     }
 
-    private fun refreshFavoriteForCurrent() {
+    private fun refreshFeedbackForCurrent() {
         favoriteJob?.cancel()
+        ratingJob?.cancel()
         val track = audio.current
-        favoriteTrackId = track?.id
+        feedbackTrackId = track?.id
         if (track == null) {
             currentFavorite = null
+            currentRating = null
             return
         }
         val store = audio.downloads
-        currentFavorite = if (store != null && store.status.value.ready) {
-            store.feedback.value[track.id, FeedbackField.Favorite]?.let { it.value == 1 }
-        } else null
-        if (account.offlineOnly) return
+        if (store != null && store.status.value.ready) {
+            currentFavorite = store.feedback.value[track.id, FeedbackField.Favorite]?.let { it.value == 1 }
+            currentRating = store.feedback.value[track.id, FeedbackField.Rating]?.value
+        } else {
+            currentFavorite = null
+            currentRating = null
+        }
+        if (account.offlineOnly || audio.downloads?.online == false) return
         favoriteJob = scope.launch {
             val remote = try { account.favoriteStatus(track) }
             catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { null }
-            if (favoriteTrackId == track.id && remote != null) {
+            if (feedbackTrackId == track.id && remote != null) {
                 currentFavorite = remote
+                publishCustomLayout()
+            }
+        }
+        ratingJob = scope.launch {
+            val remote = try { account.rating(track) }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { null }
+            if (feedbackTrackId == track.id && remote != null) {
+                currentRating = remote
                 publishCustomLayout()
             }
         }
@@ -254,6 +322,7 @@ internal class CarCatalog(private val context: Context, private val account: Dro
             .build()
         val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
             .add(SessionCommand(CMD_FAVORITE, Bundle.EMPTY))
+            .add(SessionCommand(CMD_RATE, Bundle.EMPTY))
             .add(SessionCommand(CMD_SHUFFLE, Bundle.EMPTY))
             .add(SessionCommand(CMD_REPEAT, Bundle.EMPTY))
             .add(SessionCommand(CMD_RADIO, Bundle.EMPTY))
@@ -275,18 +344,50 @@ internal class CarCatalog(private val context: Context, private val account: Dro
         when (customCommand.customAction) {
             CMD_FAVORITE -> {
                 val track = audio.current ?: return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_INVALID_STATE))
+                val store = audio.downloads
+                val localFeedback = store != null && store.status.value.ready && store.keepsFeedback(track.id)
+                if (!localFeedback && (account.offlineOnly || audio.downloads?.online == false)) {
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_INVALID_STATE))
+                }
                 val target = currentFavorite != true
                 currentFavorite = target
                 publishCustomLayout()
-                val store = audio.downloads
-                if (store != null && store.status.value.ready && store.keepsFeedback(track.id)) {
+                if (store != null && localFeedback) {
                     scope.launch { runCatching { store.edit(track.id, FeedbackField.Favorite, if (target) 1 else 0) } }
-                } else if (!account.offlineOnly) {
+                } else {
                     favoriteJob?.cancel()
                     favoriteJob = scope.launch {
                         val result = runCatching { account.favorite(track, target) }.getOrNull()
-                        if (favoriteTrackId == track.id && result != null) {
+                        if (feedbackTrackId == track.id && result != null) {
                             currentFavorite = result
+                            publishCustomLayout()
+                        }
+                    }
+                }
+            }
+            CMD_RATE -> {
+                val track = audio.current ?: return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_INVALID_STATE))
+                val store = audio.downloads
+                val localFeedback = store != null && store.status.value.ready && store.keepsFeedback(track.id)
+                if (!localFeedback && (account.offlineOnly || audio.downloads?.online == false)) {
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_INVALID_STATE))
+                }
+                val target = if (args.containsKey(EXTRA_STARS)) {
+                    args.getInt(EXTRA_STARS).coerceIn(0, 5)
+                } else {
+                    val current = (currentRating ?: 0).coerceIn(0, 5)
+                    if (current < 5) current + 1 else 0
+                }
+                currentRating = target
+                publishCustomLayout()
+                if (store != null && localFeedback) {
+                    scope.launch { runCatching { store.edit(track.id, FeedbackField.Rating, target) } }
+                } else {
+                    ratingJob?.cancel()
+                    ratingJob = scope.launch {
+                        val result = runCatching { account.rate(track, target) }.getOrNull()
+                        if (feedbackTrackId == track.id && result != null) {
+                            currentRating = result
                             publishCustomLayout()
                         }
                     }
@@ -306,19 +407,35 @@ internal class CarCatalog(private val context: Context, private val account: Dro
                 publishCustomLayout()
             }
             CMD_RADIO -> {
-                val track = audio.current ?: return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_INVALID_STATE))
-                val pin = track.pin().libraryRadio
-                    ?: return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED))
-                if (account.offlineOnly || carLayout.offlineOnly) {
-                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_INVALID_STATE))
-                }
-                radioJob?.cancel()
-                radioJob = scope.launch {
-                    val planned = runCatching { account.openRadio(pin) }.getOrNull().orEmpty()
-                    if (scope.isActive && planned.isNotEmpty()) {
-                        val combined = listOf(track) + planned.filterNot { it.id == track.id }
-                        audio.startStation(Station(pin), combined, 0)
-                        publishCustomLayout()
+                if (isOfflineMode()) {
+                    val djActive = audio.guestDJ.value == GuestDJMode.OfflineLocal
+                    if (!djActive && audio.current == null) {
+                        return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_INVALID_STATE))
+                    }
+                    audio.setGuestDJ(if (djActive) GuestDJMode.Off else GuestDJMode.OfflineLocal)
+                    publishCustomLayout()
+                } else {
+                    val track = audio.current ?: return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_INVALID_STATE))
+                    val pin = track.pin().libraryRadio
+                        ?: return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED))
+                    radioJob?.cancel()
+                    radioJob = scope.launch {
+                        val planned = try {
+                            account.openRadio(pin)
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) {
+                            if (scope.isActive && audio.downloads != null) {
+                                audio.setGuestDJ(GuestDJMode.OfflineLocal)
+                                publishCustomLayout()
+                            }
+                            return@launch
+                        }
+                        if (scope.isActive && planned.isNotEmpty()) {
+                            val combined = listOf(track) + planned.filterNot { it.id == track.id }
+                            audio.startStation(Station(pin), combined, 0)
+                            publishCustomLayout()
+                        }
                     }
                 }
             }
@@ -412,6 +529,7 @@ internal class CarCatalog(private val context: Context, private val account: Dro
         attachedSession = null
         observerJob?.cancel()
         favoriteJob?.cancel()
+        ratingJob?.cancel()
         radioJob?.cancel()
         scope.cancel()
         pending = null
@@ -420,9 +538,11 @@ internal class CarCatalog(private val context: Context, private val account: Dro
 
     companion object {
         internal const val CMD_FAVORITE = "app.otohari.car.FAVORITE"
+        internal const val CMD_RATE = "app.otohari.car.RATE"
         internal const val CMD_SHUFFLE = "app.otohari.car.SHUFFLE"
         internal const val CMD_REPEAT = "app.otohari.car.REPEAT"
         internal const val CMD_RADIO = "app.otohari.car.RADIO"
         internal const val CMD_SPEED = "app.otohari.car.SPEED"
+        internal const val EXTRA_STARS = "stars"
     }
 }

@@ -19,9 +19,10 @@ enum class CarTab(val key: String, val title: String) {
 
 enum class CarAction(val key: String, val title: String) {
     Favorite("favorite", "Favorite"),
+    Rate("rate", "Star rating"),
     Shuffle("shuffle", "Shuffle"),
     Repeat("repeat", "Repeat"),
-    TrackRadio("radio", "Track radio"),
+    TrackRadio("radio", "Track radio / Guest DJ"),
     Speed("speed", "Playback speed");
 }
 
@@ -103,7 +104,7 @@ data class CarLayout(
         const val MAX_TABS = 4
         const val MAX_ACTIONS = 4
         val defaultTabs = listOf(CarTab.Library, CarTab.Playlists, CarTab.Favorites, CarTab.Downloads)
-        val defaultActions = listOf(CarAction.Favorite, CarAction.Shuffle, CarAction.Repeat, CarAction.TrackRadio)
+        val defaultActions = listOf(CarAction.Favorite, CarAction.Rate, CarAction.TrackRadio, CarAction.Repeat)
 
         private fun sanitizeTabs(raw: List<CarTab>): List<CarTab> {
             val unique = raw.distinct().take(MAX_TABS)

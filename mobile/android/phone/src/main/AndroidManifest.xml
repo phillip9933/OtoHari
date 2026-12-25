@@ -42,6 +42,22 @@
             android:permission="android.permission.MEDIA_CONTENT_CONTROL">
             <intent-filter><action android:name="android.intent.action.MEDIA_BUTTON" /></intent-filter>
         </receiver>
+        <receiver android:name="app.otohari.phone.TaskerIntentReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="app.otohari.action.PLAY_PAUSE" />
+                <action android:name="app.otohari.action.PLAY" />
+                <action android:name="app.otohari.action.PAUSE" />
+                <action android:name="app.otohari.action.NEXT" />
+                <action android:name="app.otohari.action.PREVIOUS" />
+                <action android:name="app.otohari.action.STOP" />
+                <action android:name="app.otohari.action.PLAY_QUERY" />
+                <action android:name="app.otohari.action.START_RADIO" />
+                <action android:name="app.otohari.action.SET_GUEST_DJ" />
+                <action android:name="app.otohari.action.TOGGLE_FAVORITE" />
+                <action android:name="app.otohari.action.SET_RATING" />
+                <action android:name="app.otohari.action.SET_SLEEP_TIMER" />
+            </intent-filter>
+        </receiver>
         <service android:name="app.otohari.listening.PlaybackService"
             android:exported="false" android:foregroundServiceType="mediaPlayback" />
         <activity android:name="app.otohari.listening.VoiceSearchActivity" android:exported="true"

@@ -211,6 +211,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
     var fullPreview by remember(gridTarget) { mutableStateOf(false) }
     val overrideTarget by library.preferences.layoutOverride.collectAsState()
     val activeLayout = overrideTarget ?: windowTarget(television)
+    val adaptive = rememberAdaptiveLayoutMetrics(television)
     var confirmLogout by remember { mutableStateOf(false) }
     LaunchedEffect(offline?.expired) { if (offline?.expired == true) signOut() }
     if (confirmLogout) AlertDialog(onDismissRequest = { confirmLogout = false },
@@ -778,7 +779,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
     val grids by library.preferences.grids.collectAsState()
     val timeline by library.preferences.timeline.collectAsState()
     val custom = remember(activeLayout, grids, timeline, television) {
-        if (television) activeLayout.resolve(grids) else activeLayout.playerGrid(grids, timeline)
+        if (television) activeLayout.resolve(grids) else PlayerGrid.defaultGrid(activeLayout, grids, timeline)
     }
     val visual by library.preferences.visualizer.collectAsState()
     var fullVisual by remember(library, custom, current != null) { mutableStateOf<Visualizer?>(null) }
@@ -1170,9 +1171,11 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
     fun ColumnScope.discoveryDock(leave: () -> Unit) {
         if (current != null) MiniPlayer(account, library, current, playing, foreground, touch = true,
             expand = { expanded = true }, queue = { quickQueue = true }, restoreShortcut = false, restored = {})
-        PhoneNavigation(if (fromSearch) Destination.All else tab, account.offlineOnly,
-            requests = { leave(); requests = true }, settings = { settings = true },
-            downloads = store != null) { leave(); selectRoot(it) }
+        if (!adaptive.isTabletLayout) {
+            PhoneNavigation(if (fromSearch) Destination.All else tab, account.offlineOnly,
+                requests = { leave(); requests = true }, settings = { settings = true },
+                downloads = store != null) { leave(); selectRoot(it) }
+        }
     }
 
     @Composable
@@ -1206,7 +1209,11 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                 }, ::leave)
             }
             if (television) selector()
-            else BrowseDock(LocalInterface.current.floating, controls = { discoveryDock(::leave) }) { selector() }
+            else AdaptiveLibraryShell(adaptive, if (fromSearch) Destination.All else tab, account.offlineOnly,
+                store != null, inSettings = settings, requests = { leave(); requests = true },
+                settings = { settings = true }, go = { leave(); selectRoot(it) }) {
+                BrowseDock(LocalInterface.current.floating, controls = { discoveryDock(::leave) }) { selector() }
+            }
             return true
         }
         if (guideVisit != null && showDiscoveryPage && !expanded) {
@@ -1225,19 +1232,26 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                 guide = null
                 releasePages = emptyList()
             }
-            Explore(account, library, television, guide, chartStart, chartPeriod, releasePages, { releasePages = it }, home, { expanded = true }, signOut,
-                { pin ->
-                    if (guide?.genre != null && pin.key == detail?.key) leave()
-                    else { exploring = false; go(tab, pin) }
-                },
-                { songs, index -> library.play(songs, index); expanded = true },
-                { songs -> leave(); tool = PlaylistTool.Add(songs) },
-                trackActions = { leave(); shuffling = null; actions = it },
-                recommendationsChanged = { leave(); restored = null; retry++ },
-                close = {
-                    playlistDiscovery = guide?.block == DiscoverBlock.Playlist
-                    leave()
-                }, visit = guideVisit, dock = if (television) null else ({ discoveryDock(::leave) }))
+            val openExplore: @Composable ColumnScope.() -> Unit = {
+                Explore(account, library, television, guide, chartStart, chartPeriod, releasePages, { releasePages = it }, home, { expanded = true }, signOut,
+                    { pin ->
+                        if (guide?.genre != null && pin.key == detail?.key) leave()
+                        else { exploring = false; go(tab, pin) }
+                    },
+                    { songs, index -> library.play(songs, index); expanded = true },
+                    { songs -> leave(); tool = PlaylistTool.Add(songs) },
+                    trackActions = { leave(); shuffling = null; actions = it },
+                    recommendationsChanged = { leave(); restored = null; retry++ },
+                    close = {
+                        playlistDiscovery = guide?.block == DiscoverBlock.Playlist
+                        leave()
+                    }, visit = guideVisit, dock = if (television) null else ({ discoveryDock(::leave) }))
+            }
+            if (adaptive.isTabletLayout) {
+                AdaptiveLibraryShell(adaptive, if (fromSearch) Destination.All else tab, account.offlineOnly,
+                    store != null, inSettings = settings, requests = { leave(); requests = true },
+                    settings = { settings = true }, go = { leave(); selectRoot(it) }) { openExplore() }
+            } else openExplore()
             return true
         }
         return false
@@ -1283,11 +1297,18 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
             val scope = rememberCoroutineScope()
             val visit = remember(account, query, initialArtist) { CatalogVisit(initialArtist, scope) }
             if (showDiscoveryPage && !expanded) {
-                CatalogSearch(account, library, query, initialArtist, television, signOut,
-                    { leave(); go(tab, it) }, { songs, index -> library.play(songs, index); expanded = true },
-                    { leave(); tool = PlaylistTool.Recording(it) },
-                    ArtistSelectionActions(layout) { leave(); tool = PlaylistTool.Add(it) }, visit,
-                    dock = if (television) null else ({ discoveryDock(::leave) }), close = ::leave)
+                val openCatalog: @Composable ColumnScope.() -> Unit = {
+                    CatalogSearch(account, library, query, initialArtist, television, signOut,
+                        { leave(); go(tab, it) }, { songs, index -> library.play(songs, index); expanded = true },
+                        { leave(); tool = PlaylistTool.Recording(it) },
+                        ArtistSelectionActions(layout) { leave(); tool = PlaylistTool.Add(it) }, visit,
+                        dock = if (television) null else ({ discoveryDock(::leave) }), close = ::leave)
+                }
+                if (adaptive.isTabletLayout) {
+                    AdaptiveLibraryShell(adaptive, if (fromSearch) Destination.All else tab, account.offlineOnly,
+                        store != null, inSettings = settings, requests = { leave(); requests = true },
+                        settings = { settings = true }, go = { leave(); selectRoot(it) }) { openCatalog() }
+                } else openCatalog()
                 return true
             }
         }
@@ -1372,12 +1393,19 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
         }
         val visit = byEar
         if (visit != null && showDiscoveryPage && !expanded) {
-            ByEar(account, library, current, visit, television, signOut, { songs, index ->
-                library.play(songs, index)
-                if (television) visit.restoreFocus = ByEarVisit.Control.Play
-                expanded = true
-            }, { pin -> go(tab, pin) }, { byEar = null },
-                dock = if (television) null else ({ discoveryDock { byEar = null } }))
+            val openByEar: @Composable ColumnScope.() -> Unit = {
+                ByEar(account, library, current, visit, television, signOut, { songs, index ->
+                    library.play(songs, index)
+                    if (television) visit.restoreFocus = ByEarVisit.Control.Play
+                    expanded = true
+                }, { pin -> go(tab, pin) }, { byEar = null },
+                    dock = if (television) null else ({ discoveryDock { byEar = null } }))
+            }
+            if (adaptive.isTabletLayout) {
+                AdaptiveLibraryShell(adaptive, if (fromSearch) Destination.All else tab, account.offlineOnly,
+                    store != null, inSettings = settings, requests = { byEar = null; requests = true },
+                    settings = { settings = true }, go = { byEar = null; selectRoot(it) }) { openByEar() }
+            } else openByEar()
             return true
         }
         return false
@@ -2306,7 +2334,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
         else -> categoryOptions
     }
     val quickFilters = categoryMode && categoryPanel == CategoryPanel.Filters && source.filterable && source.account == null
-    val categoryColumns = resultDisplay.width
+    val categoryColumns = if (categoryGrid) adaptive.effectiveGridColumns(resultDisplay.width) else resultDisplay.width
     fun resizePage(columns: Int) {
         pages.save(mapOf(tab to pages[tab].copy(columns = columns)))
         scroll = LazyListState()
@@ -2338,6 +2366,8 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
             if (source.isHome && detail == null && !requests && fileSearch == null) {
                 PhoneHeader(account.offlineOnly || savedHome == true,
                     title = if (downloadedHome) null else LocalLanguage.current.active[InterfaceLabel.Home],
+                    showBrand = !adaptive.isTabletLayout,
+                    showSettings = !adaptive.isTabletLayout,
                     settings = { settings = true })
             } else return
         }
@@ -2372,16 +2402,25 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
     // The recap belongs to the phone's browse stack, below playback and settings.
     if (!television) recap?.let { year ->
         PhoneEdgeBack(year)
-        BrowseDock(floatingDock, controls = {
-            if (current != null) MiniPlayer(account, library, current, playing, foreground, touch = true,
-                expand = { expanded = true }, queue = { quickQueue = true }, restoreShortcut = false, restored = {})
-            PhoneNavigation(if (fromSearch) Destination.All else tab, account.offlineOnly,
-                requests = { recap = null; requests = true }, settings = { settings = true }, downloads = store != null) { selectRoot(it) }
-        }) {
-            YearReview(account, library, home, year, false, foreground, signOut,
-                open = { go(tab, it) }, close = { recap = null },
-                phone = YearActions({ settings = true }, { recap = it }))
+        val body: @Composable ColumnScope.() -> Unit = {
+            BrowseDock(floatingDock, controls = {
+                if (current != null) MiniPlayer(account, library, current, playing, foreground, touch = true,
+                    expand = { expanded = true }, queue = { quickQueue = true }, restoreShortcut = false, restored = {})
+                if (!adaptive.isTabletLayout) {
+                    PhoneNavigation(if (fromSearch) Destination.All else tab, account.offlineOnly,
+                        requests = { recap = null; requests = true }, settings = { settings = true }, downloads = store != null) { selectRoot(it) }
+                }
+            }) {
+                YearReview(account, library, home, year, false, foreground, signOut,
+                    open = { go(tab, it) }, close = { recap = null },
+                    phone = YearActions({ settings = true }, { recap = it }))
+            }
         }
+        if (adaptive.isTabletLayout) {
+            AdaptiveLibraryShell(adaptive, if (fromSearch) Destination.All else tab, account.offlineOnly,
+                store != null, inSettings = settings, requests = { recap = null; requests = true },
+                settings = { settings = true }, go = { selectRoot(it) }) { body() }
+        } else body()
         return
     }
     if (!television) {
@@ -2414,15 +2453,23 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
             }
         }
     }
-    browseHeader()
     if (requests) {
-        BrowseDock(floatingDock, controls = {
-            if (current != null) MiniPlayer(account, library, current, playing, foreground, touch = true,
-                expand = { expanded = true }, queue = { quickQueue = true }, restoreShortcut = false, restored = {})
-            PhoneNavigation(null, false, requests = {}, settings = { settings = true }, downloads = store != null) { selectRoot(it) }
-        }) {
-            RequestList(account, library, television, foreground, signOut) { requests = false }
+        val body: @Composable ColumnScope.() -> Unit = {
+            BrowseDock(floatingDock, controls = {
+                if (current != null) MiniPlayer(account, library, current, playing, foreground, touch = true,
+                    expand = { expanded = true }, queue = { quickQueue = true }, restoreShortcut = false, restored = {})
+                if (!adaptive.isTabletLayout) {
+                    PhoneNavigation(null, false, requests = {}, settings = { settings = true }, downloads = store != null) { selectRoot(it) }
+                }
+            }) {
+                RequestList(account, library, television, foreground, signOut) { requests = false }
+            }
         }
+        if (adaptive.isTabletLayout) {
+            AdaptiveLibraryShell(adaptive, null, account.offlineOnly,
+                store != null, inSettings = settings, requests = {},
+                settings = { settings = true }, go = { selectRoot(it) }) { body() }
+        } else body()
         return
     }
     // Separate composition scopes keep the toolbar, list builder and adaptive shell
@@ -2974,7 +3021,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                 }
                 if (source.isHome) {
                     val id = ShelfDisplay.PINS
-                    val display = home.displays[id]
+                    val display = home.displays[id]?.let { adaptive.adaptShelfDisplay(it) }
                     val pins = layout.pins.map { Pick(it, "Pinned") }
                     val restorePin = restored?.takeIf { it.shelf == "pins" }?.key
                     fun browsePin(pin: Pin, batch: List<Track>? = null) {
@@ -3129,8 +3176,8 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                     val dedicated = row?.block?.recommendation != null || shelf?.guidePreview == true
                     val single = cards.singleOrNull()?.takeIf { dedicated }
                     val style = if (row != null) home.discover.displays[row.block] else home.displays[id]
-                    val display = style ?: if (dedicated || !television && shelf == HomeShelf.Added)
-                        discoveryDisplay(television) else null
+                    val display = (style ?: if (dedicated || !television && shelf == HomeShelf.Added)
+                        discoveryDisplay(television) else null)?.let { adaptive.adaptShelfDisplay(it) }
                     val shortcut = shelf?.shortcut
                     if (shortcut != null) {
                         item(key = "shortcut:" + shortcut.key) {
@@ -3149,7 +3196,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                     }
                     val feature = row?.block?.preview ?: shelf?.takeIf { it.discovery }
                     if (feature != null || single != null) {
-                        val styleForCards = display ?: discoveryDisplay(television)
+                        val styleForCards = adaptive.adaptShelfDisplay(display ?: discoveryDisplay(television))
                         val heading = customName ?: feature?.titleFor(styleForCards.period, browseLanguage) ?: name
                         val data = single?.preview(styleForCards.capacity)
                             ?: if (requested == loadedShelves && periods[feature] == loadedPeriods[feature]) extras.previews[feature] else null
@@ -3285,7 +3332,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                             for (group in cards) Key(group.title) { guide = group }
                         }
                     } else if (playlistBrowser || phoneSearch && tab == Destination.Playlists) {
-                        val width = resultDisplay.width
+                        val width = if (categoryGrid) adaptive.effectiveGridColumns(resultDisplay.width) else resultDisplay.width
                         if (name != "Playlists") item { Heading(name) }
                         items((rows.size + width - 1) / width, key = { lineKey("rows:$rowID", it) }) { line ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -3368,7 +3415,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                 }
                 if (source.isHome) filteredAt(names.size)
                 if (discover && !television) item(key = "discover-links") { discoverLinks() }
-                val recentDisplay = if (source.isHome && layout.recent) home.displays[ShelfDisplay.RECENT] else null
+                val recentDisplay = if (source.isHome && layout.recent) home.displays[ShelfDisplay.RECENT]?.let { adaptive.adaptShelfDisplay(it) } else null
                 val previewRecent = recentDisplay != null && ShelfDisplay.RECENT !in opened
                 if (source.isHome || discover && requested.isNotEmpty()) {
                     if (loadingShelves) item { Text(boardLanguage[InterfaceLabel.HomeLoadingSections], color = muted) }
@@ -3693,7 +3740,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                         player = library,
                         state = inlineCatalog,
                         tab = tab,
-                        display = resultDisplay,
+                        display = if (categoryGrid && adaptive.isTabletLayout) resultDisplay.copy(columns = categoryColumns) else resultDisplay,
                         libraryArtistIds = libraryArtistIds,
                         expired = signOut,
                         openArtist = { artist -> initialArtist = artist; catalog = true },
@@ -3711,44 +3758,86 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
             }
         }
     }
-    BoxWithConstraints(Modifier.weight(1f)) {
-        val shelves = television && (onBoard || source.artistCollections || detail == null &&
-            (source.isHome || tab == Destination.All || tab == Destination.Discover || tab == Destination.Artists || tab == Destination.Albums || tab == Destination.Added || tab == Destination.Playlists))
-        // The outer constraints now include the phone tab bar. The split deck
-        // sits above it and still needs 370 dp of its own for all actions.
-        val splitHeight = if (television) 370.dp else 450.dp
-        val split = !shelves && current != null && maxWidth >= 760.dp && maxHeight >= splitHeight
-        val selecting = !categoryMode && inline?.rows != null
-        Column(Modifier.fillMaxSize()) {
-            PlayerReturnFocus(playerOrigin, split, current != null, headerFocus, consumed = { playerOrigin = null }) {
-                BrowseDock(floatingDock && !split && !selecting, controls = {
-                    if (!split && current != null) MiniPlayer(account, library, current, playing, foreground, touch = !television,
-                        expand = { openPlayerFrom(PlayerOrigin.Mini) }, queue = { restoreShortcut = television; quickQueue = true },
-                        restoreShortcut = restoreShortcut, restored = { restoreShortcut = false })
-                    if (!categoryMode && inline?.rows != null) {
-                        val removal = if (document != null && !localOnly && inline.rows === inlineSongs)
-                            remember(document, inlineSongs, playlistEdits) {
-                                document.visibleEntries(page.page?.playlistOrder, tracks, shownSongs)?.let { entries ->
-                                    PlaylistRemoval(document.pin.title, entries) { ids ->
-                                        playlistEdits.submit(document, PlaylistChange.RemoveRows(ids))
+    AdaptiveLibraryShell(
+        adaptive = adaptive,
+        tab = if (fromSearch || fileSearch != null) Destination.All else tab,
+        offline = account.offlineOnly || savedHome == true,
+        downloads = store != null,
+        inSettings = settings,
+        requests = { requests = true },
+        settings = { settings = true },
+        go = { selectRoot(it) }
+    ) {
+        browseHeader()
+        BoxWithConstraints(Modifier.weight(1f)) {
+            val availableWidth = maxWidth
+            val shelves = television && (onBoard || source.artistCollections || detail == null &&
+                (source.isHome || tab == Destination.All || tab == Destination.Discover || tab == Destination.Artists || tab == Destination.Albums || tab == Destination.Added || tab == Destination.Playlists))
+            // The outer constraints now include the phone tab bar. The split deck
+            // sits above it and still needs 370 dp of its own for all actions.
+            val wideSplit = !shelves && current != null && !television && adaptive.hasSplitPlayerPanel
+            val compactTabletSplit = !shelves && current != null && !television && !wideSplit &&
+                adaptive.isTabletLayout && adaptive.isLandscape && maxHeight >= 450.dp
+            val tvSplit = !shelves && current != null && television && maxWidth >= 760.dp && maxHeight >= 370.dp
+            val split = wideSplit || compactTabletSplit || tvSplit
+            val selecting = !categoryMode && inline?.rows != null
+            Column(Modifier.fillMaxSize()) {
+                PlayerReturnFocus(playerOrigin, split, current != null, headerFocus, consumed = { playerOrigin = null }) {
+                    BrowseDock(floatingDock && !split && !selecting, controls = {
+                        if (!split && current != null) MiniPlayer(account, library, current, playing, foreground, touch = !television,
+                            expand = { openPlayerFrom(PlayerOrigin.Mini) }, queue = { restoreShortcut = television; quickQueue = true },
+                            restoreShortcut = restoreShortcut, restored = { restoreShortcut = false })
+                        if (!categoryMode && inline?.rows != null) {
+                            val removal = if (document != null && !localOnly && inline.rows === inlineSongs)
+                                remember(document, inlineSongs, playlistEdits) {
+                                    document.visibleEntries(page.page?.playlistOrder, tracks, shownSongs)?.let { entries ->
+                                        PlaylistRemoval(document.pin.title, entries) { ids ->
+                                            playlistEdits.submit(document, PlaylistChange.RemoveRows(ids))
+                                        }
+                                    }
+                                } else null
+                            SelectionBar(inline, account, layout, library, signOut, { tool = PlaylistTool.Add(it) }, removal,
+                                manageDownloads = phoneOffline && inline.rows === inlineSongs)
+                        }
+                        else if (!television && !adaptive.isTabletLayout) PhoneNavigation(if (fromSearch || fileSearch != null) Destination.All else tab, account.offlineOnly || savedHome == true,
+                            requests = { requests = true }, settings = { settings = true }, downloads = store != null) { selectRoot(it) }
+                    }, allowDockedOverlay = !split && !selecting) {
+                        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                            Column(Modifier.weight(1.12f)) {
+                                browseControls()
+                                SelectionViewport(inline) { browseBody(shelves) }
+                            }
+                            if (wideSplit) {
+                                current?.let { track ->
+                                    TabletSplitPlayerPanel(
+                                        account = account,
+                                        library = library,
+                                        home = home,
+                                        track = track,
+                                        queue = queue,
+                                        index = now,
+                                        foreground = foreground,
+                                        quickQueue = quickQueue,
+                                        onExpand = { openPlayerFrom(PlayerOrigin.Expand) },
+                                        onLyrics = { openPlayerFrom(PlayerOrigin.Lyrics) },
+                                        onActions = { shuffling = null; actions = it },
+                                        onRate = { ratingTrack = it },
+                                        onFollow = ::follow,
+                                        onFeedbackChanged = ::feedbackChanged,
+                                        onSavePlaylist = { tool = PlaylistTool.Add(it) },
+                                        onSignOut = signOut,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            } else if (split) {
+                                val panelModifier = if (compactTabletSplit && availableWidth < 740.dp) Modifier.width(356.dp)
+                                    else Modifier.weight(1f)
+                                Column(panelModifier, horizontalAlignment = Alignment.CenterHorizontally) {
+                                    current?.let { track ->
+                                        Deck(account, library, track, home, false, { openPlayerFrom(PlayerOrigin.Expand) }, { openPlayerFrom(PlayerOrigin.Lyrics) },
+                                            { shuffling = null; actions = track }, rate = { ratingTrack = track }, follow = ::follow, feedbackChanged = ::feedbackChanged, touch = !television, visualActive = foreground && !quickQueue)
                                     }
                                 }
-                            } else null
-                        SelectionBar(inline, account, layout, library, signOut, { tool = PlaylistTool.Add(it) }, removal,
-                            manageDownloads = phoneOffline && inline.rows === inlineSongs)
-                    }
-                    else if (!television) PhoneNavigation(if (fromSearch || fileSearch != null) Destination.All else tab, account.offlineOnly || savedHome == true,
-                        requests = { requests = true }, settings = { settings = true }, downloads = store != null) { selectRoot(it) }
-                }, allowDockedOverlay = !split && !selecting) {
-                    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                        Column(Modifier.weight(1.12f)) {
-                            browseControls()
-                            SelectionViewport(inline) { browseBody(shelves) }
-                        }
-                        if (split) Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                            current?.let { track ->
-                                Deck(account, library, track, home, false, { openPlayerFrom(PlayerOrigin.Expand) }, { openPlayerFrom(PlayerOrigin.Lyrics) },
-                                    { shuffling = null; actions = track }, rate = { ratingTrack = track }, follow = ::follow, feedbackChanged = ::feedbackChanged, touch = !television, visualActive = foreground && !quickQueue)
                             }
                         }
                     }

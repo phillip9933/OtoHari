@@ -44,18 +44,20 @@ import app.otohari.core.InterfaceAppearance
 import app.otohari.core.PanelSurface
 
 @Composable
-internal fun PhoneHeader(offline: Boolean, title: String? = null, settings: () -> Unit) {
+internal fun PhoneHeader(offline: Boolean, title: String? = null, showBrand: Boolean = true,
+                         showSettings: Boolean = true, settings: () -> Unit) {
+    if (!showBrand && !showSettings && title == null && !offline) return
     val language = LocalLanguage.current.active
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Icon(painterResource(R.drawable.oh_symbol), "OtoHari", Modifier.size(40.dp, 26.dp), tint = lime)
+        if (showBrand) Icon(painterResource(R.drawable.oh_symbol), "OtoHari", Modifier.size(40.dp, 26.dp), tint = lime)
         if (title != null) Box(Modifier.weight(1f, fill = false)) { PageTitle(false, title) }
         Box(Modifier.weight(1f)) {
             if (offline) Text(language[InterfaceLabel.Offline],
                 Modifier.background(lime.copy(alpha = .12f), CircleShape).padding(horizontal = 10.dp, vertical = 4.dp),
                 color = lime, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        PhoneIcon(language[InterfaceLabel.Settings], R.drawable.oh_menu, settings)
+        if (showSettings) PhoneIcon(language[InterfaceLabel.Settings], R.drawable.oh_menu, settings)
     }
 }
 
@@ -265,6 +267,16 @@ internal fun Modifier.dockedBarPanel(fill: Color, style: InterfaceAppearance = L
     }
 }
 
+internal fun activePhoneTab(tab: Destination?, tabs: List<PhoneTab>, inSettings: Boolean): PhoneTab? = when {
+    inSettings -> PhoneTab.Settings
+    tab == null -> PhoneTab.Requests
+    else -> tabs.firstOrNull { it.route == tab } ?: when (tab) {
+        Destination.Artists, Destination.Tracks, Destination.Playlists, Destination.Genres, Destination.Albums,
+        Destination.Favorites, Destination.Added, Destination.Downloads -> PhoneTab.Library
+        else -> null
+    }
+}
+
 @Composable
 internal fun PhoneNavigation(tab: Destination?, offline: Boolean, requests: () -> Unit, settings: () -> Unit = {},
                              downloads: Boolean = true, inSettings: Boolean = false, go: (Destination) -> Unit) {
@@ -282,15 +294,7 @@ internal fun PhoneNavigation(tab: Destination?, offline: Boolean, requests: () -
             TextButton(onClick = { offlineNotice.value = false }) { Text(language[InterfaceLabel.Close]) }
         }
     )
-    val active = when {
-        inSettings -> PhoneTab.Settings
-        tab == null -> PhoneTab.Requests
-        else -> tabs.firstOrNull { it.route == tab } ?: when (tab) {
-            Destination.Artists, Destination.Tracks, Destination.Playlists, Destination.Genres, Destination.Albums,
-            Destination.Favorites, Destination.Added, Destination.Downloads -> PhoneTab.Library
-            else -> null
-        }
-    }
+    val active = activePhoneTab(tab, tabs, inSettings)
     val corners = LocalDeviceStyle.current?.corners ?: 12
     val floating = style.floating
     val bar = if (floating) Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp)
