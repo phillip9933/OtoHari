@@ -278,20 +278,51 @@ internal fun ColumnScope.LibraryBoard(
         val choices = remember(songs) { InlineRows(songs, offline = saved) }
         val activeRow = remember(songs, queue, now) { songs.playingRow(queue, now) }
         @Composable fun actions(batch: List<Track>) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (television) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Key(language[InterfaceLabel.Play]) { playRows(batch) }
                 Key(language[InterfaceLabel.Shuffle]) { playRows(batch, shuffle = true) }
-                if (television) Key(language[InterfaceLabel.SavedSelect]) { chooseTracks(TrackSelection(batch)) }
+                Key(language[InterfaceLabel.SavedSelect]) { chooseTracks(TrackSelection(batch)) }
+            } else Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                PrimaryButton(onClick = { playRows(batch) }, modifier = Modifier.weight(1f)) {
+                    Icon(painterResource(R.drawable.oh_play), null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(language[InterfaceLabel.Play])
+                }
+                SecondaryButton(onClick = { playRows(batch, shuffle = true) }) {
+                    Icon(painterResource(R.drawable.oh_shuffle), null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(language[InterfaceLabel.Shuffle])
+                }
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (television) Key(language[InterfaceLabel.Back]) { state.back() }
-            else TextButton(onClick = state::back, contentPadding = PaddingValues(end = 6.dp)) {
-                Icon(painterResource(R.drawable.oh_chevron_left), null, Modifier.size(20.dp), tint = lime)
-                Text(language[InterfaceLabel.Back], color = lime)
+        val titleText = selected?.pin?.title ?: row?.title ?: shelf?.name ?: layout.label(expanded, language)
+        if (television) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Key(language[InterfaceLabel.Back]) { state.back() }
+                Text(titleText, Modifier.weight(1f), color = lime, maxLines = 2, style = MaterialTheme.typography.titleLarge)
             }
-            Text(selected?.pin?.title ?: row?.title ?: shelf?.name ?: layout.label(expanded, language),
-                Modifier.weight(1f), color = lime, maxLines = 2, style = MaterialTheme.typography.titleLarge)
+        } else {
+            val eyebrow = when {
+                selected != null -> when {
+                    expanded == LibraryBlock.Genres || selected.pin.kind == Kind.Genre -> "Genre"
+                    selected.pin.kind == Kind.Album -> "Album"
+                    selected.pin.kind == Kind.Artist -> "Artist"
+                    selected.pin.kind in listOf(Kind.Playlist, Kind.Smart, Kind.LocalSmart) -> "Playlist"
+                    selected.pin.kind == Kind.Radio -> "Radio"
+                    selected.pin.kind == Kind.Mix -> "Mix"
+                    else -> layout.label(expanded, language)
+                }
+                saved -> language[InterfaceLabel.Downloads]
+                else -> language[InterfaceLabel.Library]
+            }
+            SubpageHeader(
+                title = titleText,
+                backLabel = language[InterfaceLabel.Back],
+                back = state::back,
+                eyebrow = eyebrow,
+                subtitle = if (selected != null && songs.isNotEmpty()) language.trackCount(songs.size) else null
+            )
         }
         if (canFilterOffline && saved) OfflineLibraryNotice { showOffline(false) }
         shelf?.note?.let { Text(language[it], color = muted) }
@@ -376,19 +407,28 @@ internal fun ColumnScope.LibraryBoard(
         return
     }
     if (query != null) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Key(language[InterfaceLabel.Back], click = closeSearch)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (television) Key(language[InterfaceLabel.Back], click = closeSearch)
+            else SubpageBackButton(language[InterfaceLabel.Back], closeSearch)
             OutlinedTextField(query, { state.search(it, scope) }, singleLine = true,
                 modifier = Modifier.weight(1f).remoteSearchNavigation(television),
                 label = { Text(language[InterfaceLabel.SearchDownloads]) },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { model.rememberSearch(query, scope?.destination ?: Destination.All) }))
-            if (query.isNotEmpty()) Key(language[InterfaceLabel.Clear]) { state.search("", scope) }
+            if (query.isNotEmpty()) {
+                if (television) Key(language[InterfaceLabel.Clear]) { state.search("", scope) }
+                else SubpagePillButton(language[InterfaceLabel.Clear], { state.search("", scope) }, icon = R.drawable.oh_x)
+            }
         }
+        Spacer(Modifier.height(6.dp))
         LazyRow(Modifier.ownHorizontalDrag(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            item { Key(language[InterfaceLabel.SavedAll], scope == null) { state.search(query, null) } }
+            item {
+                if (television) Key(language[InterfaceLabel.SavedAll], scope == null) { state.search(query, null) }
+                else SubpagePillButton(language[InterfaceLabel.SavedAll], { state.search(query, null) }, active = scope == null)
+            }
             for (category in DownloadSearch.categories) item {
-                Key(language[category.heading], scope == category) { state.search(query, category) }
+                if (television) Key(language[category.heading], scope == category) { state.search(query, category) }
+                else SubpagePillButton(language[category.heading], { state.search(query, category) }, active = scope == category)
             }
         }
         val recent = model.searches.rows.filter { it.destination == Destination.All || it.downloadCategory != null }

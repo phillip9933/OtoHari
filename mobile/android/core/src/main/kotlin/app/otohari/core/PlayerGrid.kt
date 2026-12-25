@@ -82,6 +82,29 @@ enum class Decorations { December, Always, Off;
 
 enum class TileAlign { Start, Center, End }
 
+enum class TileFontWeight(val key: String, val title: String) {
+    Regular("regular", "Regular"),
+    Medium("medium", "Medium"),
+    Semibold("semibold", "Semibold"),
+    Bold("bold", "Bold"),
+    Heavy("heavy", "Heavy")
+}
+
+enum class TileVisibility(val key: String, val title: String) {
+    Always("always", "Always visible"),
+    WhenPlaying("whenPlaying", "When playing"),
+    WhenLyricsHidden("whenLyricsHidden", "When lyrics hidden"),
+    WhenOnline("whenOnline", "When online")
+}
+
+enum class GridBackground(val key: String, val title: String) {
+    Theme("theme", "Theme default"),
+    AlbumBlur("albumBlur", "Album blur"),
+    AlbumGradient("albumGradient", "Album gradient"),
+    Mesh("mesh", "Color mesh"),
+    OledBlack("oledBlack", "OLED black")
+}
+
 /** Stable v3 placeholders. Both the editor and renderer use the same vocabulary. */
 enum class CaptionField(val token: String, val label: InterfaceLabel) {
     Title("{title}", InterfaceLabel.SortTrackTitle),
@@ -123,7 +146,13 @@ data class PlayerTile(val field: PlayerField, val x: Int, val y: Int, val w: Int
                       val clockFace: ClockFace? = null, val hands: ClockHands? = null,
                       val clockFormat: ClockFormat? = null, val seconds: Boolean? = null,
                       val decorations: Decorations? = null, val still: Boolean? = null, val crackle: Boolean? = null,
-                      val sectionTitle: String = "", val numberedTextId: String? = null) {
+                      val sectionTitle: String = "", val numberedTextId: String? = null,
+                      val fontWeight: String? = null, val letterSpacing: Float? = null,
+                      val textShadow: Boolean? = null, val textOutline: Boolean? = null,
+                      val marquee: Boolean? = null, val curveAngle: Float? = null, val curveRadius: Float? = null,
+                      val cornerRadius: Int? = null, val backgroundTint: String? = null,
+                      val backgroundOpacity: Int? = null, val borderWidth: Int? = null,
+                      val zIndex: Int? = null, val visibility: String? = null) {
     // 1.8 permits several independent captions. Never renumber surviving tiles after deletion.
     val id get() = numberedTextId ?: field.id
     val editorTitle get() = numberedTextId?.let { "Custom text " + it.substringAfterLast('-') } ?: field.title
@@ -175,6 +204,27 @@ data class PlayerTile(val field: PlayerField, val x: Int, val y: Int, val w: Int
     fun withSeekStyle(style: SeekStyle) = copy(rotary = false, timeline = timeline.copy(seekStyle = style))
 
     fun keyStyle(art: GridArtwork?) = if (field.button) buttonStyle ?: art?.defaultKey ?: DeckKeyStyle.Square.takeIf { appearance.buttonColor != null || appearance.buttonIconColor != null || appearance.showLabel == true } else null
+    val clampedCurveAngle: Float get() = (curveAngle?.takeIf { it.isFinite() } ?: 0f).coerceIn(MIN_CURVE_ANGLE, MAX_CURVE_ANGLE).let { if (it == 0f) 0f else it }
+    val clampedCurveRadius: Float get() = (curveRadius?.takeIf { it.isFinite() } ?: 1f).coerceIn(MIN_CURVE_RADIUS, MAX_CURVE_RADIUS)
+    val clampedLetterSpacing: Float? get() = letterSpacing?.takeIf { it.isFinite() }?.coerceIn(MIN_LETTER_SPACING, MAX_LETTER_SPACING)?.let { if (it == 0f) 0f else it }
+
+    fun clamped(): PlayerTile = copy(
+        letterSpacing = letterSpacing?.let { if (it.isFinite()) it.coerceIn(MIN_LETTER_SPACING, MAX_LETTER_SPACING).let { v -> if (v == 0f) 0f else v } else it },
+        curveAngle = curveAngle?.let { if (it.isFinite()) it.coerceIn(MIN_CURVE_ANGLE, MAX_CURVE_ANGLE).let { v -> if (v == 0f) 0f else v } else it },
+        curveRadius = curveRadius?.let { if (it.isFinite()) it.coerceIn(MIN_CURVE_RADIUS, MAX_CURVE_RADIUS) else it },
+        cornerRadius = cornerRadius?.coerceIn(0, 48),
+        backgroundOpacity = backgroundOpacity?.coerceIn(0, 100),
+        borderWidth = borderWidth?.coerceIn(0, 6),
+        zIndex = zIndex?.coerceIn(-50, 50)
+    )
+
+    fun isVisible(playing: Boolean, lyricsVisible: Boolean, online: Boolean): Boolean = when (visibility) {
+        TileVisibility.WhenPlaying.key -> playing
+        TileVisibility.WhenLyricsHidden.key -> !lyricsVisible
+        TileVisibility.WhenOnline.key -> online
+        else -> true
+    }
+
     val diameter get() = knobSize ?: iconSize ?: if (field == PlayerField.Volume) 48 else 38
     val valid get() = (numberedTextId == null || field == PlayerField.Text && numberedText.matches(numberedTextId)) &&
         (field == PlayerField.Clock || clockFace == null && hands == null && clockFormat == null && seconds == null) &&
@@ -190,7 +240,20 @@ data class PlayerTile(val field: PlayerField, val x: Int, val y: Int, val w: Int
         (field.adjustable || rotary == null && knobStyle == null && knobSize == null) &&
         (knobStyle == null || knobStyle == "listening-room") && diameter in 12..512 &&
         (field.progress || timeline == TimelineOptions()) &&
-        (iconSize == null || iconSize in 12..64) && (!playIcon || field in listOf(PlayerField.Toggle, PlayerField.Play, PlayerField.Pause, PlayerField.Transport))
+        (iconSize == null || iconSize in 12..64) && (!playIcon || field in listOf(PlayerField.Toggle, PlayerField.Play, PlayerField.Pause, PlayerField.Transport)) &&
+        (fontWeight == null || field.metadata && fontWeight in fontWeights) &&
+        (letterSpacing == null || field.metadata && letterSpacing.isFinite()) &&
+        (textShadow == null || field.metadata) &&
+        (textOutline == null || field.metadata) &&
+        (marquee == null || field.metadata) &&
+        (curveAngle == null || field.metadata && curveAngle.isFinite()) &&
+        (curveRadius == null || field.metadata && curveRadius.isFinite()) &&
+        (cornerRadius == null || cornerRadius in 0..48) &&
+        (backgroundTint == null || TileAppearance.color.matches(backgroundTint)) &&
+        (backgroundOpacity == null || backgroundOpacity in 0..100) &&
+        (borderWidth == null || borderWidth in 0..6) &&
+        (zIndex == null || zIndex in -50..50) &&
+        (visibility == null || visibility in visibilities)
     // Expand only for display. The editor and exported JSON retain a single grouped control.
     fun displayTiles(): List<PlayerTile> {
         val parts = field.children
@@ -237,11 +300,19 @@ data class PlayerTile(val field: PlayerField, val x: Int, val y: Int, val w: Int
         else -> field.title
     }
 
-    private companion object {
-        val numberedText = Regex("player-text-([2-9]|[1-9][0-9]+)")
-        val elapsed = TimelineOptions(showDuration = false)
-        val total = TimelineOptions(showElapsed = false)
-        val remaining = TimelineOptions(showElapsed = false, showDuration = false, showRemaining = true)
+    companion object {
+        const val MIN_LETTER_SPACING = -1f
+        const val MAX_LETTER_SPACING = 6f
+        const val MIN_CURVE_ANGLE = -180f
+        const val MAX_CURVE_ANGLE = 180f
+        const val MIN_CURVE_RADIUS = 0.6f
+        const val MAX_CURVE_RADIUS = 2.5f
+        internal val fontWeights = TileFontWeight.entries.mapTo(mutableSetOf()) { it.key }
+        internal val visibilities = TileVisibility.entries.mapTo(mutableSetOf()) { it.key }
+        private val numberedText = Regex("player-text-([2-9]|[1-9][0-9]+)")
+        private val elapsed = TimelineOptions(showDuration = false)
+        private val total = TimelineOptions(showElapsed = false)
+        private val remaining = TimelineOptions(showElapsed = false, showDuration = false, showRemaining = true)
     }
 }
 
@@ -251,7 +322,15 @@ data class DeckWindow(val left: Int, val top: Int, val right: Int, val bottom: I
                       val vertical: Boolean, val cropped: Boolean)
 
 /** Portable player grid. Editing uses integer cells so rotation never rounds the saved values. */
-class PlayerGrid private constructor(val tiles: List<PlayerTile>) {
+class PlayerGrid private constructor(
+    val tiles: List<PlayerTile>,
+    val backgroundTreatment: String? = null,
+    val backdropDim: Int? = null,
+    val backdropBlur: Int? = null
+) {
+    val effectiveBackground get() = GridBackground.entries.firstOrNull { it.key == backgroundTreatment } ?: GridBackground.Theme
+    val hasCustomBackground get() = (backgroundTreatment != null && backgroundTreatment != GridBackground.Theme.key) ||
+        (backdropDim != null && backdropDim > 0) || (backdropBlur != null && backdropBlur > 0)
     // A layout with just one dedicated key still needs an accessible way to do both.
     val displayTiles = tiles.flatMap { it.displayTiles() }
     private val hasToggle = displayTiles.any { it.field == PlayerField.Toggle }
@@ -292,13 +371,17 @@ class PlayerGrid private constructor(val tiles: List<PlayerTile>) {
     }
 
     fun putting(tile: PlayerTile): PlayerGrid? {
-        val next = when (tile.field) {
-            PlayerField.Volume -> if (tile.rotary == true) tile else tile.copy(knobOnly = false)
-            PlayerField.Artwork -> tile.copy(artwork = tile.artwork.compatibleColors())
-            else -> tile
+        val clamped = tile.clamped()
+        val next = when (clamped.field) {
+            PlayerField.Volume -> if (clamped.rotary == true) clamped else clamped.copy(knobOnly = false)
+            PlayerField.Artwork -> clamped.copy(artwork = clamped.artwork.compatibleColors())
+            else -> clamped
         }
         if (!accepts(next)) return null
-        return PlayerGrid(if (item(next.id) == null) tiles + next else tiles.map { if (it.id == next.id) next else it })
+        return PlayerGrid(
+            if (item(next.id) == null) tiles + next else tiles.map { if (it.id == next.id) next else it },
+            backgroundTreatment, backdropDim, backdropBlur
+        )
     }
 
     // Only explicit editor moves may displace an existing tile. Imports and normal
@@ -311,13 +394,34 @@ class PlayerGrid private constructor(val tiles: List<PlayerTile>) {
             it.id != tile.id && !it.backdrop && it.x == tile.x && it.y == tile.y && it.w == tile.w && it.h == tile.h
         } ?: return null
         val moved = partner.copy(x = old.x, y = old.y)
-        val result = PlayerGrid(tiles.map { if (it.id == partner.id) moved else it }).putting(tile) ?: return null
+        val result = PlayerGrid(tiles.map { if (it.id == partner.id) moved else it }, backgroundTreatment, backdropDim, backdropBlur).putting(tile) ?: return null
         return result.takeIf { it.accepts(moved) }
     }
 
     fun removing(field: PlayerField) = removing(field.id)
     fun removing(id: String): PlayerGrid? =
-        if (tiles.size == 1 || item(id) == null) null else PlayerGrid(tiles.filterNot { it.id == id })
+        if (tiles.size == 1 || item(id) == null) null else PlayerGrid(tiles.filterNot { it.id == id }, backgroundTreatment, backdropDim, backdropBlur)
+
+    fun withBackground(treatment: String? = backgroundTreatment, dim: Int? = backdropDim, blur: Int? = backdropBlur): PlayerGrid? {
+        if (treatment != null && treatment !in backgrounds) return null
+        if (dim != null && dim !in 0..100) return null
+        if (blur != null && blur !in 0..100) return null
+        return PlayerGrid(tiles, treatment, dim, blur)
+    }
+
+    override fun equals(other: Any?): Boolean = other is PlayerGrid &&
+        tiles == other.tiles &&
+        backgroundTreatment == other.backgroundTreatment &&
+        backdropDim == other.backdropDim &&
+        backdropBlur == other.backdropBlur
+
+    override fun hashCode(): Int {
+        var result = tiles.hashCode()
+        result = 31 * result + (backgroundTreatment?.hashCode() ?: 0)
+        result = 31 * result + (backdropDim ?: 0)
+        result = 31 * result + (backdropBlur ?: 0)
+        return result
+    }
 
     fun newTile(field: PlayerField): PlayerTile {
         val tile = PlayerTile(field, 0, 0, 5, 3)
@@ -419,27 +523,59 @@ class PlayerGrid private constructor(val tiles: List<PlayerTile>) {
             tile.timeline.showElapsed?.let { row.put("showElapsed", it) }
             tile.timeline.showDuration?.let { row.put("showDuration", it) }
             tile.timeline.showRemaining?.let { row.put("showRemaining", it) }
+            tile.fontWeight?.let { row.put("fontWeight", it) }
+            tile.clampedLetterSpacing?.let { row.put("letterSpacing", it.toDouble()) }
+            tile.textShadow?.let { row.put("textShadow", it) }
+            tile.textOutline?.let { row.put("textOutline", it) }
+            tile.marquee?.let { row.put("marquee", it) }
+            tile.curveAngle?.let { row.put("curveAngle", tile.clampedCurveAngle.toDouble()) }
+            tile.curveRadius?.let { row.put("curveRadius", tile.clampedCurveRadius.toDouble()) }
+            tile.cornerRadius?.let { row.put("cornerRadius", it) }
+            tile.backgroundTint?.let { row.put("backgroundTint", it) }
+            tile.backgroundOpacity?.let { row.put("backgroundOpacity", it) }
+            tile.borderWidth?.let { row.put("borderWidth", it) }
+            tile.zIndex?.let { row.put("zIndex", it) }
+            tile.visibility?.let { row.put("visibility", it) }
             sections.put(row)
         }
-        return JSONObject().put("format", FORMAT).put("version", if (tiles.any { it.field.ambient }) 4 else 3).put("sections", sections).toString()
+        return JSONObject().put("format", FORMAT).put("version", if (tiles.any { it.field.ambient }) 4 else 3).put("sections", sections).apply {
+            backgroundTreatment?.let { put("backgroundTreatment", it) }
+            backdropDim?.let { put("backdropDim", it) }
+            backdropBlur?.let { put("backdropBlur", it) }
+        }.toString()
     }
 
     companion object {
         private const val FORMAT = "droppedneedle-player-layout"
+        private val backgrounds = GridBackground.entries.mapTo(mutableSetOf()) { it.key }
+        private val rootFields = setOf("format", "version", "sections", "backgroundTreatment", "backdropDim", "backdropBlur")
         private val fields = setOf("clockFace", "hands", "clockFormat", "seconds", "decorations", "still", "crackle", "infoStyle", "buttonStyle", "buttonFinish", "id", "title", "preview", "grid", "align", "padding", "maxLines", "template", "iconSize", "icon",
-            "playerFinish", "lyricsMode", "rotary", "knobStyle", "knobSize", "seekStyle", "showElapsed", "showDuration", "showRemaining") + GridArtwork.keys + TileAppearance.keys
+            "playerFinish", "lyricsMode", "rotary", "knobStyle", "knobSize", "seekStyle", "showElapsed", "showDuration", "showRemaining",
+            "fontWeight", "letterSpacing", "textShadow", "textOutline", "marquee", "curveAngle", "curveRadius",
+            "cornerRadius", "backgroundTint", "backgroundOpacity", "borderWidth", "zIndex", "visibility") + GridArtwork.keys + TileAppearance.keys
         private fun JSONObject.only(keys: Set<String>) = keys().asSequence().all(keys::contains)
         private fun JSONObject.integer(key: String, default: Int? = null): Int =
             if (!has(key) && default != null) default else get(key) as Int
+        private fun JSONObject.optionalFloat(key: String): Float? {
+            if (!has(key)) return null
+            val raw = get(key)
+            require(raw is Number)
+            val parsed = raw.toFloat()
+            require(parsed.isFinite())
+            return if (parsed == 0f) 0f else parsed
+        }
 
         fun decode(raw: String?): PlayerGrid? = runCatching {
             require(raw != null && raw.length <= 65536 && raw.toByteArray().size <= 65536)
             val parser = org.json.JSONTokener(raw)
             val value = parser.nextValue() as JSONObject
             require(parser.nextClean().code == 0)
-            require(value.only(setOf("format", "version", "sections")) && value.get("format") == FORMAT)
+            require(value.only(rootFields) && value.get("format") == FORMAT)
             val version = value.integer("version")
             require(version in 2..4)
+            val backgroundTreatment = if (value.has("backgroundTreatment")) value.get("backgroundTreatment") as String else null
+            val backdropDim = if (value.has("backdropDim")) value.integer("backdropDim") else null
+            val backdropBlur = if (value.has("backdropBlur")) value.integer("backdropBlur") else null
             val rows = value.getJSONArray("sections")
             require(rows.length() in 1..(30 * 40 + 2))
             val tiles = List(rows.length()) { i ->
@@ -473,15 +609,36 @@ class PlayerGrid private constructor(val tiles: List<PlayerTile>) {
                     seconds = row.opt("seconds") as Boolean?,
                     decorations = row.opt("decorations")?.let { value -> Decorations.entries.first { it.name.lowercase() == value } },
                     still = row.opt("still") as Boolean?, crackle = row.opt("crackle") as Boolean?,
-                    sectionTitle = row.get("title") as String, numberedTextId = numbered)
+                    sectionTitle = row.get("title") as String, numberedTextId = numbered,
+                    fontWeight = if (row.has("fontWeight")) row.get("fontWeight") as String else null,
+                    letterSpacing = row.optionalFloat("letterSpacing")?.coerceIn(PlayerTile.MIN_LETTER_SPACING, PlayerTile.MAX_LETTER_SPACING),
+                    textShadow = flag("textShadow"),
+                    textOutline = flag("textOutline"),
+                    marquee = flag("marquee"),
+                    curveAngle = row.optionalFloat("curveAngle")?.coerceIn(PlayerTile.MIN_CURVE_ANGLE, PlayerTile.MAX_CURVE_ANGLE),
+                    curveRadius = row.optionalFloat("curveRadius")?.coerceIn(PlayerTile.MIN_CURVE_RADIUS, PlayerTile.MAX_CURVE_RADIUS),
+                    cornerRadius = if (row.has("cornerRadius")) row.integer("cornerRadius") else null,
+                    backgroundTint = if (row.has("backgroundTint")) row.get("backgroundTint") as String else null,
+                    backgroundOpacity = if (row.has("backgroundOpacity")) row.integer("backgroundOpacity") else null,
+                    borderWidth = if (row.has("borderWidth")) row.integer("borderWidth") else null,
+                    zIndex = if (row.has("zIndex")) row.integer("zIndex") else null,
+                    visibility = if (row.has("visibility")) row.get("visibility") as String else null)
             }
             require((version == 4) == tiles.any { it.field.ambient })
-            checked(tiles)
+            checked(tiles, backgroundTreatment, backdropDim, backdropBlur)
         }.getOrNull()
 
-        private fun checked(tiles: List<PlayerTile>): PlayerGrid {
+        private fun checked(
+            tiles: List<PlayerTile>,
+            backgroundTreatment: String? = null,
+            backdropDim: Int? = null,
+            backdropBlur: Int? = null
+        ): PlayerGrid {
             require(tiles.isNotEmpty() && tiles.all { it.valid } && tiles.distinctBy { it.id }.size == tiles.size)
-            return PlayerGrid(tiles).also { grid -> require(tiles.all(grid::accepts)) }
+            require(backgroundTreatment == null || backgroundTreatment in backgrounds)
+            require(backdropDim == null || backdropDim in 0..100)
+            require(backdropBlur == null || backdropBlur in 0..100)
+            return PlayerGrid(tiles, backgroundTreatment, backdropDim, backdropBlur).also { grid -> require(tiles.all(grid::accepts)) }
         }
 
         fun fireplace(wide: Boolean): PlayerGrid = checked(buildList {
@@ -830,7 +987,7 @@ class GridHistory(initial: PlayerGrid, private val past: List<PlayerGrid> = empt
     val grid = initial
     val canUndo get() = past.isNotEmpty()
     val canRedo get() = future.isNotEmpty()
-    fun edit(next: PlayerGrid) = if (next.tiles == grid.tiles) this else GridHistory(next, (past + grid).takeLast(40))
+    fun edit(next: PlayerGrid) = if (next == grid) this else GridHistory(next, (past + grid).takeLast(40))
     fun undo() = if (!canUndo) this else GridHistory(past.last(), past.dropLast(1), future + grid)
     fun redo() = if (!canRedo) this else GridHistory(future.last(), past + grid, future.dropLast(1))
 }

@@ -542,4 +542,138 @@ class PlayerGridTest {
         assertNull(read(row.replace("player-title", "player-future")))
         assertNull(read(row.replace("\"grid\"", "\"future\":1,\"grid\"")))
     }
+
+    @Test fun legacyLayoutsStayCleanWhileTextCurveBoxLayerAndBackdropRoundTrip() {
+        val legacy = PlayerGrid.starter(false)
+        val legacyJson = legacy.encode()
+        assertFalse(legacyJson.contains("backgroundTreatment"))
+        assertFalse(legacyJson.contains("curveAngle"))
+        assertFalse(legacyJson.contains("fontWeight"))
+        assertFalse(legacyJson.contains("visibility"))
+        assertNull(legacy.backgroundTreatment)
+        assertNull(legacy.backdropDim)
+        assertNull(legacy.backdropBlur)
+
+        val raw = """{"format":"droppedneedle-player-layout","version":3,"backgroundTreatment":"albumBlur","backdropDim":40,"backdropBlur":75,"sections":[
+            {"id":"player-artwork","title":"","preview":true,"grid":{"x":0,"y":0,"w":30,"h":22},"cornerRadius":18,"borderWidth":2,"zIndex":-1},
+            {"id":"player-title","title":"","preview":true,"grid":{"x":2,"y":22,"w":26,"h":4},"fontWeight":"semibold","letterSpacing":2.5,"textShadow":true,"textOutline":true,"marquee":true,"curveAngle":90,"curveRadius":1.5,"cornerRadius":12,"backgroundTint":"#123456","backgroundOpacity":65,"borderWidth":1,"zIndex":5,"visibility":"whenPlaying"},
+            {"id":"player-toggle","title":"","preview":true,"grid":{"x":12,"y":30,"w":6,"h":5},"cornerRadius":24,"backgroundTint":"#abcdef","backgroundOpacity":80,"zIndex":2,"visibility":"whenOnline"}]}"""
+        val grid = requireNotNull(PlayerGrid.decode(raw))
+        assertEquals("albumBlur", grid.backgroundTreatment)
+        assertEquals(GridBackground.AlbumBlur, grid.effectiveBackground)
+        assertEquals(40, grid.backdropDim)
+        assertEquals(75, grid.backdropBlur)
+
+        val title = requireNotNull(grid.item(PlayerField.Title))
+        assertEquals("semibold", title.fontWeight)
+        assertEquals(2.5f, title.letterSpacing!!, 0.001f)
+        assertEquals(true, title.textShadow)
+        assertEquals(true, title.textOutline)
+        assertEquals(true, title.marquee)
+        assertEquals(90f, title.curveAngle!!, 0.001f)
+        assertEquals(1.5f, title.curveRadius!!, 0.001f)
+        assertEquals(12, title.cornerRadius)
+        assertEquals("#123456", title.backgroundTint)
+        assertEquals(65, title.backgroundOpacity)
+        assertEquals(1, title.borderWidth)
+        assertEquals(5, title.zIndex)
+        assertEquals("whenPlaying", title.visibility)
+
+        assertEquals(grid, PlayerGrid.decode(grid.encode()))
+        assertEquals(grid, PlayerLayoutCode.read(requireNotNull(PlayerLayoutCode.encode(grid))))
+        assertEquals(grid, DeviceLayout.read(DeviceLayout.encode(grid, compact = true)))
+
+        val updated = requireNotNull(grid.putting(title.copy(zIndex = 8)))
+        assertEquals("albumBlur", updated.backgroundTreatment)
+        assertEquals(40, updated.backdropDim)
+        assertEquals(75, updated.backdropBlur)
+
+        val rethemed = requireNotNull(updated.withBackground(treatment = "mesh", dim = 20, blur = 90))
+        val history = GridHistory(updated).edit(rethemed)
+        assertTrue(history.canUndo)
+        assertEquals(updated, history.undo().grid)
+        assertEquals(rethemed, history.undo().redo().grid)
+
+        for (bad in listOf(
+            raw.replace("albumBlur", "neon"),
+            raw.replace("\"backdropDim\":40", "\"backdropDim\":101"),
+            raw.replace("\"backdropBlur\":75", "\"backdropBlur\":-1"),
+            raw.replace("semibold", "ultra"),
+            raw.replace("#123456", "blue"),
+            raw.replace("whenPlaying", "whenPaused"),
+            raw.replace("\"borderWidth\":1", "\"borderWidth\":7"),
+            raw.replace("\"zIndex\":5", "\"zIndex\":51"),
+            raw.replace("\"cornerRadius\":12", "\"cornerRadius\":49"),
+            raw.replace("\"backgroundOpacity\":65", "\"backgroundOpacity\":110"),
+            raw.replace("\"curveAngle\":90", "\"curveAngle\":\"wide\"")
+        )) {
+            assertNull(bad, PlayerGrid.decode(bad))
+        }
+        val toggle = requireNotNull(grid.item(PlayerField.Toggle))
+        assertNull(grid.putting(toggle.copy(curveAngle = 30f)))
+        assertNull(grid.putting(toggle.copy(fontWeight = "bold")))
+        assertNull(grid.putting(toggle.copy(marquee = true)))
+    }
+
+    @Test fun curveAngleCurveRadiusAndLetterSpacingAreClamped() {
+        val outOfRangeTile = PlayerTile(
+            PlayerField.Title, 0, 0, 20, 4,
+            letterSpacing = 12f,
+            curveAngle = 300f,
+            curveRadius = 0.1f
+        )
+        assertEquals(6f, outOfRangeTile.clampedLetterSpacing!!, 0.001f)
+        assertEquals(180f, outOfRangeTile.clampedCurveAngle, 0.001f)
+        assertEquals(0.6f, outOfRangeTile.clampedCurveRadius, 0.001f)
+
+        val negativeTile = PlayerTile(
+            PlayerField.Artist, 0, 4, 20, 4,
+            letterSpacing = -5f,
+            curveAngle = -270f,
+            curveRadius = 4.2f
+        )
+        assertEquals(-1f, negativeTile.clampedLetterSpacing!!, 0.001f)
+        assertEquals(-180f, negativeTile.clampedCurveAngle, 0.001f)
+        assertEquals(2.5f, negativeTile.clampedCurveRadius, 0.001f)
+
+        val base = PlayerGrid.starter(false)
+        val put = requireNotNull(base.putting(base.item(PlayerField.Title)!!.copy(
+            letterSpacing = 99f, curveAngle = -220f, curveRadius = 5f
+        )))
+        val stored = requireNotNull(put.item(PlayerField.Title))
+        assertEquals(6f, stored.letterSpacing!!, 0.001f)
+        assertEquals(-180f, stored.curveAngle!!, 0.001f)
+        assertEquals(2.5f, stored.curveRadius!!, 0.001f)
+
+        val raw = """{"format":"droppedneedle-player-layout","version":3,"sections":[
+            {"id":"player-title","title":"","preview":true,"grid":{"x":0,"y":0,"w":20,"h":4},"letterSpacing":-4.5,"curveAngle":240,"curveRadius":0.2}]}"""
+        val decoded = requireNotNull(PlayerGrid.decode(raw))
+        val decodedTitle = requireNotNull(decoded.item(PlayerField.Title))
+        assertEquals(-1f, decodedTitle.letterSpacing!!, 0.001f)
+        assertEquals(180f, decodedTitle.curveAngle!!, 0.001f)
+        assertEquals(0.6f, decodedTitle.curveRadius!!, 0.001f)
+
+        assertNull(base.putting(base.item(PlayerField.Title)!!.copy(curveAngle = Float.NaN)))
+        assertNull(base.putting(base.item(PlayerField.Title)!!.copy(letterSpacing = Float.POSITIVE_INFINITY)))
+    }
+
+    @Test fun visibilityConditionsEvaluatePlaybackLyricsAndConnectivity() {
+        val base = PlayerTile(PlayerField.Title, 0, 0, 20, 4)
+        val always = base.copy(visibility = "always")
+        val playingOnly = base.copy(visibility = "whenPlaying")
+        val lyricsHiddenOnly = base.copy(visibility = "whenLyricsHidden")
+        val onlineOnly = base.copy(visibility = "whenOnline")
+
+        for (playing in listOf(false, true)) {
+            for (lyricsVisible in listOf(false, true)) {
+                for (online in listOf(false, true)) {
+                    assertTrue(base.isVisible(playing, lyricsVisible, online))
+                    assertTrue(always.isVisible(playing, lyricsVisible, online))
+                    assertEquals(playing, playingOnly.isVisible(playing, lyricsVisible, online))
+                    assertEquals(!lyricsVisible, lyricsHiddenOnly.isVisible(playing, lyricsVisible, online))
+                    assertEquals(online, onlineOnly.isVisible(playing, lyricsVisible, online))
+                }
+            }
+        }
+    }
 }

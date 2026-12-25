@@ -16,8 +16,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -170,19 +168,15 @@ internal fun ColumnScope.PlaylistTools(session: DroppedNeedle.Session, tool: Pla
         }
         Text("DroppedNeedle account", color = muted)
     } else {
-        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (!busy) {
-                AlbumIcon(if (receipt == null) "Back" else "Done",
-                    if (receipt == null) R.drawable.oh_arrow_left else R.drawable.oh_check, raised = false, click = ::back)
-            }
-            Column(Modifier.weight(1f)) {
-                Text(headingText, Modifier.semantics { heading() }, color = lettering,
-                    style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("DroppedNeedle account", color = muted, style = MaterialTheme.typography.bodySmall)
-            }
-        }
+        SubpageHeader(
+            title = headingText,
+            backLabel = if (receipt == null) "Back" else "Done",
+            back = ::back,
+            eyebrow = "Playlist",
+            subtitle = doc?.pin?.title?.takeIf { !creating } ?: "DroppedNeedle account",
+            backIcon = if (receipt == null) R.drawable.oh_arrow_left else R.drawable.oh_check,
+            showBack = !busy
+        )
     }
     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     val problem = error

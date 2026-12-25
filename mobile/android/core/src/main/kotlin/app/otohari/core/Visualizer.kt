@@ -18,7 +18,11 @@ enum class Visualizer(val key: String, val title: String, val bands: Boolean = t
     Radial("radial", "Radial spectrum"),
     History("history", "Level history", false),
     Aurora("aurora", "Aurora ribbons"),
-    Prism("prism", "Prism bloom");
+    Prism("prism", "Prism bloom"),
+    WinampBars("winamp.bars", "Classic peak-hold bars"),
+    PhosphorScope("phosphor.scope", "Phosphor oscilloscope"),
+    PlasmaFlow("plasma.flow", "Plasma flow"),
+    AmbientHalo("ambient.halo", "Ambient halo");
 
     val turntable get() = this == Walnut || this == Studio || this == Ivory
     val cassette get() = this == Tape || this == Portable || this == Deck
@@ -34,6 +38,38 @@ enum class Visualizer(val key: String, val title: String, val bands: Boolean = t
         History -> language[InterfaceLabel.VisualHistory]
         Aurora -> language[InterfaceLabel.VisualAurora]
         Prism -> language[InterfaceLabel.VisualPrism]
+        WinampBars -> when (language) {
+            AppLanguage.en -> title
+            AppLanguage.fr -> "Barres à crête classique"
+            AppLanguage.es -> "Barras con pico clásico"
+            AppLanguage.de -> "Klassische Peak-Hold-Balken"
+            AppLanguage.it -> "Barre a picco classico"
+            AppLanguage.ja -> "クラシックピークバー"
+        }
+        PhosphorScope -> when (language) {
+            AppLanguage.en -> title
+            AppLanguage.fr -> "Oscilloscope phosphore"
+            AppLanguage.es -> "Osciloscopio de fósforo"
+            AppLanguage.de -> "Phosphor-Oszilloskop"
+            AppLanguage.it -> "Oscilloscopio al fosforo"
+            AppLanguage.ja -> "蛍光オシロスコープ"
+        }
+        PlasmaFlow -> when (language) {
+            AppLanguage.en -> title
+            AppLanguage.fr -> "Flux plasma"
+            AppLanguage.es -> "Flujo de plasma"
+            AppLanguage.de -> "Plasmafluss"
+            AppLanguage.it -> "Flusso al plasma"
+            AppLanguage.ja -> "プラズマフロー"
+        }
+        AmbientHalo -> when (language) {
+            AppLanguage.en -> title
+            AppLanguage.fr -> "Halo ambiant"
+            AppLanguage.es -> "Halo ambiental"
+            AppLanguage.de -> "Umgebungs-Halo"
+            AppLanguage.it -> "Alone ambientale"
+            AppLanguage.ja -> "アンビエントハロー"
+        }
         else -> title
     }
 
@@ -44,11 +80,17 @@ enum class Visualizer(val key: String, val title: String, val bands: Boolean = t
     }
 
     val nextSignal: Visualizer get() {
-        val modes = entries.filter { it.audioReactive }
-        return modes[(modes.indexOf(this) + 1) % modes.size]
+        val index = signalCycle.indexOf(this)
+        return if (index < 0) signalCycle.first() else signalCycle[(index + 1) % signalCycle.size]
     }
 
     companion object {
+        private val signalCycle = listOf(
+            Stereo, Spectrum, Mirror, Radial, History,
+            WinampBars, PhosphorScope, PlasmaFlow, AmbientHalo,
+            Aurora, Prism
+        )
+
         fun restore(key: String?) = entries.firstOrNull { it.key == key } ?: None
     }
 }
@@ -161,6 +203,81 @@ class VisualTrace(val mode: Visualizer) {
                     PlotPoint(500 + cos(angle) * radius, 500 + sin(angle) * radius)
                 }
                 paths.add(LightPath(trace, Light.Rainbow, 3.0 + layer, 0.34 + 0.21 * layer, fill = 0.045 + 0.036 * layer))
+            }
+            Visualizer.WinampBars -> {
+                val base = 840.0
+                val maxHeight = 680.0
+                line(68.0, base, 932.0, base, Light.Meter, 3.0, 0.45)
+                for (i in 0..23) {
+                    val t = i / 23.0
+                    val x = 94.0 + i * 35.3
+                    val level = curve(levels, t).pow(1.15)
+                    var peak = level
+                    val lookback = min(14, size - 1)
+                    for (age in 1..lookback) {
+                        val past = curve(frames[frames.lastIndex - age], t).pow(1.15) - age * 0.038
+                        if (past > peak) peak = past
+                    }
+                    val h = (level * maxHeight).coerceIn(0.0, maxHeight)
+                    val peakY = (base - 14.0 - peak.coerceIn(0.0, 1.0) * maxHeight).coerceIn(120.0, base - 12.0)
+                    if (h > 4.0) line(x, base - 6.0, x, base - 6.0 - h, Light.Meter, 22.0, 0.96, 28.0)
+                    line(x - 11.0, peakY, x + 11.0, peakY, Light.White, 6.0, 0.94)
+                }
+            }
+            Visualizer.PhosphorScope -> {
+                line(70.0, 500.0, 930.0, 500.0, Light.Cool, 2.0, 0.22)
+                for (age in min(4, size - 1) downTo 0) {
+                    val data = if (age == 0) levels else frames[frames.lastIndex - age]
+                    val decay = 1.0 - age * 0.2
+                    val trace = (0..84).map { idx ->
+                        val t = idx / 84.0
+                        val wave = data.indices.sumOf { band ->
+                            val freq = 1.0 + band * 1.4
+                            val amp = data[band] * (0.42 - band * 0.032)
+                            sin(t * PI * 2.0 * freq + age * 0.35 + band * 0.6) * amp
+                        }
+                        val y = (500.0 - wave * 320.0).coerceIn(80.0, 920.0)
+                        PlotPoint(75.0 + t * 850.0, y)
+                    }
+                    paths.add(LightPath(trace, if (age == 0) Light.Cool else Light.Meter, if (age == 0) 5.0 else 3.0, (0.28 + 0.68 * decay).coerceIn(0.0, 1.0)))
+                }
+            }
+            Visualizer.PlasmaFlow -> {
+                val bass = (levels[0] + levels[1]) * 0.5
+                val mid = (levels[2] + levels[3] + levels[4]) / 3.0
+                val treble = (levels[5] + levels[6] + levels[7]) / 3.0
+                for (layer in 0..2) {
+                    val light = when (layer) {
+                        0 -> Light.Cool
+                        1 -> Light.Warm
+                        else -> Light.Echo
+                    }
+                    val base = 680.0 - layer * 130.0
+                    val trace = (0..72).map { idx ->
+                        val t = idx / 72.0
+                        val carrier = sin(t * PI * (2.0 + layer) + bass * 2.4 + layer * 0.9) * (95.0 + 135.0 * bass)
+                        val harmonic = cos(t * PI * (5.0 + layer * 2) - treble * 3.1) * (40.0 + 95.0 * mid)
+                        val y = (base - curve(levels, t) * 180.0 + carrier + harmonic).coerceIn(70.0, 930.0)
+                        PlotPoint(65.0 + t * 870.0, y)
+                    }
+                    paths.add(LightPath(trace, light, 5.0 + layer, 0.55 + 0.15 * layer, fill = 0.09 + 0.04 * layer, base = 930.0))
+                }
+            }
+            Visualizer.AmbientHalo -> {
+                val bass = (levels[0] + levels[1]) * 0.5
+                val energy = levels.average()
+                for (ring in 0..3) {
+                    val baseRadius = 115.0 + ring * 82.0 + bass * 42.0
+                    val light = if (ring % 2 == 0) Light.Cool else Light.Rainbow
+                    val trace = (0..96).map { idx ->
+                        val t = idx / 96.0
+                        val angle = PI * (2.0 * t - 0.5)
+                        val petal = sin(angle * (6.0 + ring * 2)) * (12.0 + 38.0 * energy)
+                        val r = (baseRadius + curve(levels, t, true) * 58.0 + petal).coerceIn(40.0, 460.0)
+                        PlotPoint(500.0 + cos(angle) * r, 500.0 + sin(angle) * r)
+                    }
+                    paths.add(LightPath(trace, light, 3.0 + (3 - ring), (0.35 + 0.16 * (3 - ring)).coerceIn(0.0, 1.0), fill = 0.035 + 0.02 * ring))
+                }
             }
         }
         return paths

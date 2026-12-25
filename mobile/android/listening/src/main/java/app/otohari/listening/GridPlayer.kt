@@ -83,15 +83,19 @@ internal fun GridPlayer(grid: PlayerGrid, account: DroppedNeedle.Session, librar
     val swipe = Modifier.fillMaxSize().playerSwipe(PlayerPane.Playing, !television) {
         if (it == PlayerPane.Mini) close() else showQueue()
     }
+    val online = !account.offlineOnly
+    val visibleTiles = remember(grid, playing, lyricPanel.open, online) {
+        grid.displayTiles.filter { it.isVisible(playing, lyricPanel.open, online) }
+    }
     val body: @Composable ColumnScope.() -> Unit = {
-        PlayerCanvas(grid, Modifier.weight(1f).fillMaxWidth(), protectCutout = immersive && !television) { tile ->
+        PlayerCanvas(grid, Modifier.weight(1f).fillMaxWidth(), tiles = visibleTiles, protectCutout = immersive && !television) { tile ->
             val key = tile.keyStyle(art)?.let { DeckKey(it, tile.buttonFinish, tile) }
             val phoneButton = tile.takeIf { !television && key == null && it.hasPhoneFace }
             CompositionLocalProvider(LocalDeckKey provides key, LocalPhoneGridButton provides phoneButton) {
                 val surface = if (tile.showsFader)
                     Modifier.background(Color(0xff1b2328).copy(alpha = (tile.appearance.faderOpacity ?: 100) / 100f), RoundedCornerShape(6.dp))
                 else Modifier
-                Box(Modifier.fillMaxSize().padding(tile.padding.dp).then(surface), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxSize().padding(tile.padding.dp).tileBoxStyle(tile).then(surface), contentAlignment = Alignment.Center) {
                     when (tile.field) {
                         PlayerField.Fireplace -> Fireplace(tile, active, if (active) fireplaceVolume(tile, library) else 0f, immersive = immersive)
                         PlayerField.Clock -> PlayerClock(tile, active)
@@ -192,8 +196,8 @@ internal fun GridPlayer(grid: PlayerGrid, account: DroppedNeedle.Session, librar
                             }
                             val swipeLabel = Modifier.trackSwipe(library,
                                 !television && (tile.field == PlayerField.Title || tile.field == PlayerField.Artist))
-                            DeckCaption(tile, label, television, if (label.isBlank() || status != null) swipeLabel else
-                                swipeLabel.trackLabel(tile.field, track, details, follow), hearth)
+                            StyledPlayerCaption(tile, label, television, if (label.isBlank() || status != null) swipeLabel else
+                                swipeLabel.trackLabel(tile.field, track, details, follow), hearth, animateMarquee = active)
                         }
                     }
                 }
@@ -215,10 +219,17 @@ internal fun GridPlayer(grid: PlayerGrid, account: DroppedNeedle.Session, librar
         if (!immersive) StationControls(library)
     }
     if (television || immersive) {
-        Column(if (immersive && !television) swipe.semantics {
+        val colModifier = if (immersive && !television) swipe.semantics {
             dismiss(language[InterfaceLabel.ClosePlayer]) { close(); true }
-        } else swipe, content = body)
+        } else swipe
+        if (grid.hasCustomBackground) Box(Modifier.fillMaxSize()) {
+            GridBackgroundOverlay(grid, library, track, Modifier.matchParentSize())
+            Column(colModifier, content = body)
+        } else {
+            Column(colModifier, content = body)
+        }
     } else Box(swipe) {
+        if (grid.hasCustomBackground) GridBackgroundOverlay(grid, library, track, Modifier.matchParentSize())
         PhoneGridFrame(grid, grid.overlayHeader && mode == Visualizer.None && !lyricPanel.open, showQueue,
             header = { PhonePlaybackHeader(library, grid, close, timer, showQueue) }) {
             Column(Modifier.fillMaxSize(), content = body)

@@ -99,4 +99,51 @@ class VisualizerTest {
         trace.sample(DoubleArray(8))
         assertEquals(1, trace.paths().size)
     }
+
+    @Test fun nextSignalVisitsEveryAudioReactiveModeInSingleCycle() {
+        val reactive = Visualizer.entries.filter { it.audioReactive }.toSet()
+        val visited = mutableListOf<Visualizer>()
+        var current = Visualizer.Stereo
+        repeat(reactive.size) {
+            visited.add(current)
+            current = current.nextSignal
+        }
+        assertEquals(Visualizer.Stereo, current)
+        assertEquals(reactive, visited.toSet())
+        assertEquals(Visualizer.Stereo, Visualizer.Prism.nextSignal)
+        assertEquals(Visualizer.History, Visualizer.Radial.nextSignal)
+    }
+
+    @Test fun winampBarsHoldAndDecayPeaksOverQuietFrames() {
+        val trace = VisualTrace(Visualizer.WinampBars)
+        trace.sample(DoubleArray(8) { 1.0 })
+        val loudPaths = trace.paths()
+        val loudCapY = loudPaths[2].points.first().y
+        trace.sample(DoubleArray(8) { 0.0 })
+        val afterOneQuiet = trace.paths()
+        val capAfterOne = afterOneQuiet.first { it.light == Light.White }.points.first().y
+        assertTrue(capAfterOne < 800.0)
+        assertTrue(capAfterOne > loudCapY)
+        repeat(30) { trace.sample(DoubleArray(8) { 0.0 }) }
+        val settledCapY = trace.paths().first { it.light == Light.White }.points.first().y
+        assertTrue(settledCapY > capAfterOne)
+    }
+
+    @Test fun phosphorScopePlasmaAndHaloReactToSpectrumEnergy() {
+        val scope = VisualTrace(Visualizer.PhosphorScope)
+        scope.sample(DoubleArray(8) { 0.3 })
+        assertEquals(2, scope.paths().size)
+        repeat(4) { scope.sample(DoubleArray(8) { 0.8 }) }
+        assertEquals(6, scope.paths().size)
+
+        for (mode in listOf(Visualizer.PlasmaFlow, Visualizer.AmbientHalo)) {
+            val trace = VisualTrace(mode)
+            trace.sample(DoubleArray(8) { if (it < 2) 0.9 else 0.1 })
+            val bassHeavy = trace.paths()
+            trace.sample(null)
+            trace.sample(DoubleArray(8) { if (it >= 5) 0.9 else 0.1 })
+            val trebleHeavy = trace.paths()
+            assertNotEquals(bassHeavy, trebleHeavy)
+        }
+    }
 }

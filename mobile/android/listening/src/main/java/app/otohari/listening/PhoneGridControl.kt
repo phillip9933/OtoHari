@@ -65,7 +65,13 @@ internal fun PhoneGridControl(tile: PlayerTile, label: String, modifier: Modifie
                               transport: Transport? = null, active: Boolean = false,
                               enabled: Boolean = true, rating: Int? = null, click: () -> Unit) {
     val pulse = rememberPlayerPulse(tile)
-    IconButton(onClick = { pulse(); click() }, enabled = enabled, modifier = modifier.fillMaxSize().semantics {
+    val customBg = parseHexColor(tile.appearance.buttonColor)
+    val customIcon = parseHexColor(tile.appearance.buttonIconColor)
+    val bgModifier = if (customBg != null && tile.buttonStyle == null) {
+        val radius = (tile.cornerRadius ?: 12).dp
+        Modifier.background(customBg, androidx.compose.foundation.shape.RoundedCornerShape(radius))
+    } else Modifier
+    IconButton(onClick = { pulse(); click() }, enabled = enabled, modifier = modifier.fillMaxSize().then(bgModifier).semantics {
         contentDescription = label
         if (active || transport == Transport.Shuffle) selected = active
     }) {
@@ -73,7 +79,7 @@ internal fun PhoneGridControl(tile: PlayerTile, label: String, modifier: Modifie
         else PhoneGridFace(tile, transport, when {
             !enabled -> muted.copy(alpha = .4f)
             active -> lime
-            else -> lettering
+            else -> customIcon ?: lettering
         }, active)
     }
 }

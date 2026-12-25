@@ -118,13 +118,17 @@ internal fun PhoneAlbumHeader(session: DroppedNeedle.Session, pin: Pin, state: A
                 Box(Modifier.matchParentSize().background(Brush.verticalGradient(
                     0f to Color.Transparent, .52f to Color.Transparent, .92f to ink.copy(alpha = .95f), 1f to ink)))
                 Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) {
-                    AlbumIcon("Back", R.drawable.oh_arrow_left, click = back)
+                    SubpageBackButton(language[InterfaceLabel.Back], back, overMedia = true)
                     Spacer(Modifier.weight(1f))
-                    AlbumIcon(LocalLanguage.current.active[InterfaceLabel.Settings], R.drawable.oh_menu, click = settings)
+                    SubpageCircleButton(language[InterfaceLabel.Settings], R.drawable.oh_menu, overMedia = true, click = settings)
                 }
-                Text(pin.title, Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 18.dp),
-                    textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    color = lettering, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.headlineSmall)
+                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("ALBUM", color = muted, fontSize = 11.sp, lineHeight = 14.sp,
+                        fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp)
+                    Text(pin.title, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        color = lettering, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.headlineSmall)
+                }
             }
         }
         if (artist != null) TextButton(onClick = { open(artist) }) {
@@ -149,33 +153,42 @@ internal fun PhoneAlbumHeader(session: DroppedNeedle.Session, pin: Pin, state: A
         }
         if (tracks.isNotEmpty()) {
             var filtering by remember(pin.key) { mutableStateOf(false) }
-            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+            FlowRow(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
                 itemVerticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = reverse, contentPadding = PaddingValues(horizontal = 2.dp),
-                    modifier = Modifier.semantics { stateDescription = if (descending) "Descending" else "Ascending" }) {
-                    Text("Track number", color = lettering)
-                    Text(if (descending) " ↑" else " ↓", color = lettering, fontSize = 18.sp)
-                }
+                SubpagePillButton(
+                    label = "Track number",
+                    onClick = reverse,
+                    trailingText = if (descending) "↑" else "↓",
+                    modifier = Modifier.semantics { stateDescription = if (descending) "Descending" else "Ascending" }
+                )
                 Text((if (count == 1) "1 track" else "$count tracks") + (if (loadedOnly) " loaded" else ""),
                     color = muted, style = MaterialTheme.typography.bodyMedium)
-                TextButton(onClick = { stars.value = !stars.value }, modifier = Modifier.semantics { selected = stars.value },
-                    contentPadding = PaddingValues(horizontal = 2.dp)) {
-                    val color = if (stars.value) lime else lettering
-                    Icon(painterResource(if (stars.value) R.drawable.oh_star_filled else R.drawable.oh_star), null, Modifier.size(17.dp), tint = color)
-                    Spacer(Modifier.width(4.dp))
-                    Text("Ratings", color = color)
-                }
-                if (savedCount != null) AlbumIcon("Filter album tracks", R.drawable.oh_filter, false,
-                    filtering || availability != PlaylistAvailability.All) { filtering = !filtering }
+                SubpagePillButton(
+                    label = "Ratings",
+                    onClick = { stars.value = !stars.value },
+                    icon = if (stars.value) R.drawable.oh_star_filled else R.drawable.oh_star,
+                    active = stars.value
+                )
+                if (savedCount != null) SubpageCircleButton(
+                    label = "Filter album tracks",
+                    icon = R.drawable.oh_filter,
+                    raised = true,
+                    active = filtering || availability != PlaylistAvailability.All
+                ) { filtering = !filtering }
             }
             if (savedCount != null && filtering) {
                 Text("$savedCount available offline", color = muted)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (option in PlaylistAvailability.entries) FilterChip(availability == option, border = null, colors = phoneChipColors(),
                         onClick = { filter(option); filtering = false }, label = { Text(option.label) })
                 }
             } else if (availability != PlaylistAvailability.All) {
-                TextButton(onClick = { filter(PlaylistAvailability.All) }) { Text(availability.label + " ×") }
+                SubpagePillButton(
+                    label = availability.label + " ×",
+                    onClick = { filter(PlaylistAvailability.All) },
+                    active = true
+                )
             }
             if (count == 0) Text("No tracks match this availability.", color = muted)
         }
@@ -230,13 +243,15 @@ internal fun PhoneAlbumActions(close: () -> Unit, rows: @Composable ColumnScope.
 @Composable
 internal fun AlbumIcon(label: String, @DrawableRes image: Int, raised: Boolean = true, active: Boolean? = null, click: () -> Unit) {
     val choosing = LocalSelectingCell.current
-    IconButton(onClick = click, enabled = !choosing, modifier = Modifier.alpha(if (choosing) 0f else 1f)
-        .semantics { text = AnnotatedString(label); if (active != null) selected = active }) {
-        Box(Modifier.size(44.dp).background(if (raised) phoneRaised else Color.Transparent, CircleShape),
-            contentAlignment = Alignment.Center) {
-            Icon(painterResource(image), null, Modifier.size(20.dp), tint = if (active == true) lime else if (raised) lettering else muted)
-        }
-    }
+    SubpageCircleButton(
+        label = label,
+        icon = image,
+        raised = raised,
+        active = active,
+        enabled = !choosing,
+        modifier = Modifier.alpha(if (choosing) 0f else 1f),
+        click = click
+    )
 }
 
 @Composable

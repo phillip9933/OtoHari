@@ -1,6 +1,7 @@
 package app.otohari.listening
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -10,6 +11,7 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextAlign
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -17,9 +19,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -27,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import app.otohari.core.*
 import app.otohari.playback.PlaybackPreferences
 
@@ -73,8 +78,9 @@ private fun CanvasTiles(tiles: List<PlayerTile>, modifier: Modifier, headings: B
     BoxWithConstraints(modifier.clipToBounds()) {
         val dx = maxWidth / 30
         val dy = maxHeight / 40
-        for (tile in tiles.sortedBy { it.layer }) key(tile.id) {
+        for (tile in tiles.sortedWith(compareBy({ it.layer }, { it.zIndex ?: 0 }))) key(tile.id) {
             Box(Modifier.absoluteOffset(dx * tile.x, dy * tile.y).size(dx * tile.w, dy * tile.h)
+                .zIndex(((tile.layer * 100) + (tile.zIndex ?: 0)).toFloat())
                 .clipToBounds(), contentAlignment = Alignment.Center) {
                 // Leave the full hit area for small controls and editor drag handles.
                 val heading = tile.heading
@@ -105,6 +111,7 @@ internal fun GridEditor(prefs: PlaybackPreferences, initialProfile: LayoutTarget
         mutableStateOf(initial?.id ?: history.grid.tiles.first().id)
     }
     var editing by remember { mutableStateOf<PlayerTile?>(null) }
+    var backdropDraft by remember { mutableStateOf<PlayerGrid?>(null) }
     var preview by remember { mutableStateOf(false) }
     var discard by remember { mutableStateOf(false) }
     var reset by remember { mutableStateOf(false) }
@@ -126,12 +133,14 @@ internal fun GridEditor(prefs: PlaybackPreferences, initialProfile: LayoutTarget
     val placement = target?.let { if (add) grid.adding(it) else grid.placing(it) }
     val adjusted = placement != null && !grid.accepts(target)
     val swapping = adjusted && !add
+    val canvasGrid = backdropDraft ?: grid
     val display = placement?.tiles ?: if (target == null) grid.tiles else grid.tiles.filterNot { it.id == target.id } + target
 
     fun replace(next: GridHistory) {
         history = next
         prefs.keepDraft(profile, next.grid)
         editing = null
+        backdropDraft = null
         add = false
     }
     fun finish(save: Boolean) {
@@ -148,13 +157,14 @@ internal fun GridEditor(prefs: PlaybackPreferences, initialProfile: LayoutTarget
     fun leave(next: LayoutTarget? = null) {
         if (next == profile) return
         destination = next
-        if (grid.tiles != baseline.tiles) discard = true else finish(false)
+        if (grid != baseline) discard = true else finish(false)
     }
     fun back() {
         when {
             library -> library = false
             transfer -> transfer = false
             preview -> preview = false
+            backdropDraft != null -> backdropDraft = null
             editing != null -> editing = null
             add -> add = false
             else -> leave()
@@ -199,18 +209,18 @@ internal fun GridEditor(prefs: PlaybackPreferences, initialProfile: LayoutTarget
         confirmButton = { Key("Reset layout") { prefs.saveGrid(profile, null); close() } },
         dismissButton = { Key("Cancel") { reset = false } })
     val window = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
-    val compactTools = !television && !preview && !add && editing == null &&
+    val compactTools = !television && !preview && !add && editing == null && backdropDraft == null &&
         with(androidx.compose.ui.platform.LocalDensity.current) {
             window.width < window.height && window.width.toDp() >= 360.dp && window.height.toDp() >= 550.dp && fontScale <= 1.15f
         }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (preview) {
             if (television || grid.immersive) EditorBack("Back to editing", television, ::back)
-        } else if (editing == null && !add) {
+        } else if (editing == null && !add && backdropDraft == null) {
             val forced by prefs.layoutOverride.collectAsState()
             if (compactTools) PhoneEditorHeader(history, restored != null, ::replace) { preview = true }
             if (!television) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     EditorChoice("Screen", profile.title, LayoutTarget.entries.map { it.title }, Modifier.weight(1f),
                         extra = { dismiss ->
                             HorizontalDivider(color = muted.copy(alpha = .3f))
@@ -221,6 +231,16 @@ internal fun GridEditor(prefs: PlaybackPreferences, initialProfile: LayoutTarget
                         }) { leave(LayoutTarget.entries[it]) }
                     EditorChoice("Selected item", current.editorTitle, grid.tiles.map { it.editorTitle },
                         Modifier.weight(1f)) { selected = grid.tiles[it].id }
+                    IconButton(
+                        onClick = { backdropDraft = grid },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .phonePanel(phoneRaised, RoundedCornerShape(12.dp))
+                            .semantics { contentDescription = "Canvas backdrop" }
+                    ) {
+                        Icon(painterResource(R.drawable.oh_palette), null, Modifier.size(20.dp),
+                            tint = if (grid.hasCustomBackground) lime else lettering)
+                    }
                 }
             }
             if (!compactTools) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -228,6 +248,13 @@ internal fun GridEditor(prefs: PlaybackPreferences, initialProfile: LayoutTarget
                 if (television) Text(profile.title, color = lime)
                 Spacer(Modifier.weight(1f))
                 PrimaryButton({ finish(true) }) { Text("Apply layout") }
+            }
+        } else if (backdropDraft != null) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(::back, Modifier.editorEntry(television)) { Text("Cancel", color = lettering) }
+                Text("Canvas backdrop", Modifier.weight(1f), color = lime,
+                    style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                PrimaryButton({ backdropDraft?.let { replace(history.edit(it)) } }) { Text("Apply backdrop") }
             }
         } else {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -259,7 +286,7 @@ internal fun GridEditor(prefs: PlaybackPreferences, initialProfile: LayoutTarget
                 val ratio = profile.ratio
                 val width = if (full) maxWidth else minOf(maxWidth, maxHeight * ratio) * scale
                 val height = if (full) maxHeight else width / ratio
-                val gesture = if (television || preview || candidate != null || add) Modifier else Modifier.pointerInput(grid) {
+                val gesture = if (television || preview || candidate != null || add || backdropDraft != null) Modifier else Modifier.pointerInput(grid) {
                     var initial: PlayerTile? = null
                     var resize = false
                     var shift = Offset.Zero
@@ -269,7 +296,9 @@ internal fun GridEditor(prefs: PlaybackPreferences, initialProfile: LayoutTarget
                         val x = at.x / cellWidth
                         val y = at.y / cellHeight
                         shift = Offset.Zero
-                        initial = grid.tiles.sortedByDescending { it.layer }.firstOrNull { x >= it.x && x < it.x + it.w && y >= it.y && y < it.y + it.h }
+                        initial = grid.tiles.sortedWith(
+                            compareByDescending<PlayerTile> { it.layer }.thenByDescending { it.zIndex ?: 0 }
+                        ).firstOrNull { x >= it.x && x < it.x + it.w && y >= it.y && y < it.y + it.h }
                         initial?.let { tile ->
                             resize = selected == tile.id && x >= tile.x + tile.w * .70f && y >= tile.y + tile.h * .65f
                             selected = tile.id
@@ -293,6 +322,7 @@ internal fun GridEditor(prefs: PlaybackPreferences, initialProfile: LayoutTarget
                                 Box(Modifier.matchParentSize().background(Brush.linearGradient(listOf(
                                     Color(0xff393058), Color(0xff101527), Color(0xff204343)))))
                             } else FinishBackground(finish)
+                            GridBackgroundOverlay(canvasGrid, library = null, track = null, Modifier.matchParentSize(), isEditor = true)
                             val surface = if (preview || television) Modifier else Modifier.editorGuides(lettering)
                             // Shrink text and keys with the sheet preview. Keep gestures in window pixels.
                             val device = LocalDensity.current
@@ -301,12 +331,12 @@ internal fun GridEditor(prefs: PlaybackPreferences, initialProfile: LayoutTarget
                                 Density(device.density * (width.value / base).coerceIn(.05f, 1f), 1f)
                             }
                             CompositionLocalProvider(LocalDensity provides sample) {
-                                PlayerCanvas(grid, Modifier.fillMaxSize().then(surface), if (preview) grid.displayTiles else display, headings = preview) { tile ->
+                                PlayerCanvas(canvasGrid, Modifier.fillMaxSize().then(surface), if (preview) canvasGrid.displayTiles else display, headings = preview) { tile ->
                                     val style = tile.keyStyle(display.firstOrNull { it.field == PlayerField.Artwork }?.artwork)
                                     SampleTile(tile, style?.let { DeckKey(it, tile.buttonFinish, tile) }, preview, tile.id == (target?.id ?: current.id),
-                                        target == tile && placement == null, !television && !add && editing == null, phone = !television,
-                                        selectable = editing == null && !add) {
-                                        if (!preview && editing == null && !add) selected = tile.id
+                                        target == tile && placement == null, !television && !add && editing == null && backdropDraft == null, phone = !television,
+                                        selectable = editing == null && !add && backdropDraft == null) {
+                                        if (!preview && editing == null && !add && backdropDraft == null) selected = tile.id
                                     }
                                 }
                             }
@@ -322,14 +352,17 @@ internal fun GridEditor(prefs: PlaybackPreferences, initialProfile: LayoutTarget
             }
         }
         val controls: @Composable (Modifier) -> Unit = { modifier ->
-            key(add, candidate?.id) {
+            key(add, candidate?.id, backdropDraft != null) {
                 Column(modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     when {
+                        backdropDraft != null -> {
+                            BackdropControls(backdropDraft!!) { backdropDraft = it }
+                        }
                         candidate != null -> {
                             if (placement == null) Text(if (add) "No room here. Move or resize this item, or cancel and make space first."
                                 else "Check for overlap, group size or items outside the grid.", color = warning)
                             else if (add && adjusted) Text("Applying this item will shorten the queue panel.", color = lime)
-                            TileControls(candidate, grid.item(candidate.id)?.customTitle != null) { editing = it }
+                            TileControls(candidate, grid, grid.item(candidate.id)?.customTitle != null) { editing = it }
                             if (!add) grid.removing(candidate.id)?.let { result ->
                                 TextButton({ selected = result.tiles.first().id; replace(history.edit(result)) }) {
                                     Text("Remove " + candidate.editorTitle, color = warning)
@@ -358,6 +391,7 @@ internal fun GridEditor(prefs: PlaybackPreferences, initialProfile: LayoutTarget
                                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     EntryKey("Edit item", origin == EditorOrigin.Edit, selected = true) { origin = EditorOrigin.Edit; editing = current }
                                     EntryKey("Add item", origin == EditorOrigin.Add) { origin = EditorOrigin.Add; add = true }
+                                    EntryKey("Canvas backdrop", grid.hasCustomBackground) { backdropDraft = grid }
                                     grid.removing(current.id)?.let { result -> Key("Remove") { replace(history.edit(result)) } }
                                 }
                                 if (bar != null) EntryKey(LocalLanguage.current.active[InterfaceLabel.Timeline],
@@ -399,7 +433,7 @@ internal fun GridEditor(prefs: PlaybackPreferences, initialProfile: LayoutTarget
             canvas(Modifier.weight(1.2f).fillMaxHeight())
             controls(Modifier.weight(1f).fillMaxHeight())
         } else {
-            canvas(Modifier.weight(if (!television && !add && candidate == null) 2.95f else .80f).fillMaxWidth())
+            canvas(Modifier.weight(if (!television && !add && candidate == null && backdropDraft == null) 2.95f else .80f).fillMaxWidth())
             controls(Modifier.weight(1f).fillMaxWidth())
         }
     }
@@ -414,7 +448,157 @@ internal fun windowTarget(television: Boolean): LayoutTarget {
 }
 
 @Composable
-private fun TileControls(tile: PlayerTile, hadTitle: Boolean, change: (PlayerTile) -> Unit) {
+private fun BackdropControls(grid: PlayerGrid, change: (PlayerGrid) -> Unit) {
+    EditorProperties("Background treatment") {
+        val current = grid.effectiveBackground
+        EditorChoice("Treatment", current.title, GridBackground.entries.map { it.title }) {
+            val next = GridBackground.entries[it]
+            grid.withBackground(treatment = next.key.takeUnless { next == GridBackground.Theme })?.let(change)
+        }
+        val dimVal = grid.backdropDim ?: if (current in listOf(GridBackground.AlbumBlur, GridBackground.AlbumGradient, GridBackground.Mesh)) 35 else 0
+        EditorSlider(
+            label = "Backdrop dim",
+            value = dimVal.toFloat(),
+            range = 0f..100f,
+            display = if (grid.backdropDim == null) "Auto ($dimVal%)" else "$dimVal%",
+            onReset = if (grid.backdropDim != null) { { grid.withBackground(dim = null)?.let(change) } } else null
+        ) { next ->
+            grid.withBackground(dim = next.roundToInt().coerceIn(0, 100))?.let(change)
+        }
+        val blurVal = grid.backdropBlur ?: 50
+        EditorSlider(
+            label = "Backdrop blur",
+            value = blurVal.toFloat(),
+            range = 0f..100f,
+            display = if (grid.backdropBlur == null) "Auto ($blurVal%)" else "$blurVal%",
+            onReset = if (grid.backdropBlur != null) { { grid.withBackground(blur = null)?.let(change) } } else null
+        ) { next ->
+            grid.withBackground(blur = next.roundToInt().coerceIn(0, 100))?.let(change)
+        }
+        Text("Applies behind all tiles on the Now Playing canvas.", color = muted, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun CollapsibleSection(
+    title: String,
+    initiallyExpanded: Boolean = true,
+    summary: String? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    var expanded by remember(title) { mutableStateOf(initiallyExpanded) }
+    Surface(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        color = panel,
+        contentColor = lettering,
+        border = BorderStroke(1.dp, muted.copy(alpha = .18f)),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Column {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clickable { expanded = !expanded }
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                    .semantics {
+                        heading()
+                        stateDescription = if (expanded) "Expanded" else "Collapsed"
+                    },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(title, color = lime, style = MaterialTheme.typography.titleMedium)
+                    if (!expanded && !summary.isNullOrBlank()) {
+                        Text(summary, color = muted, style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                Icon(
+                    painterResource(R.drawable.oh_chevron_down),
+                    contentDescription = if (expanded) "Collapse $title" else "Expand $title",
+                    modifier = Modifier.size(18.dp).rotate(if (expanded) 180f else 0f),
+                    tint = muted
+                )
+            }
+            AnimatedVisibility(expanded) {
+                Column(
+                    Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    content = content
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditorSlider(
+    label: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    display: String,
+    onReset: (() -> Unit)? = null,
+    onValueChange: (Float) -> Unit
+) {
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, Modifier.weight(1f), color = lettering)
+            Text(display, color = lime, style = MaterialTheme.typography.bodySmall)
+            if (onReset != null) {
+                TextButton(onClick = onReset, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                    Text("Reset", color = muted, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+        Slider(
+            value = value.coerceIn(range.start, range.endInclusive),
+            onValueChange = onValueChange,
+            valueRange = range,
+            colors = SliderDefaults.colors(
+                thumbColor = lime,
+                activeTrackColor = lime,
+                inactiveTrackColor = muted.copy(alpha = 0.28f)
+            )
+        )
+    }
+}
+
+private fun matchRowWidth(grid: PlayerGrid, tile: PlayerTile): PlayerTile {
+    if (tile.backdrop) return tile.copy(x = 0, w = 30)
+    val rowEnd = tile.y + tile.h
+    val occupied = BooleanArray(30)
+    for (other in grid.tiles) {
+        if (other.id == tile.id || other.backdrop) continue
+        if (other.y < rowEnd && tile.y < other.y + other.h) {
+            for (c in other.x until (other.x + other.w).coerceAtMost(30)) {
+                occupied[c] = true
+            }
+        }
+    }
+    var bestStart = 0
+    var bestLen = 0
+    var curStart = -1
+    for (c in 0..30) {
+        val free = c < 30 && !occupied[c]
+        if (free && curStart < 0) {
+            curStart = c
+        } else if (!free && curStart >= 0) {
+            val len = c - curStart
+            val containsOrigin = tile.x in curStart until c
+            val bestContainsOrigin = tile.x in bestStart until (bestStart + bestLen)
+            if ((containsOrigin && !bestContainsOrigin) || (containsOrigin == bestContainsOrigin && len > bestLen)) {
+                bestStart = curStart
+                bestLen = len
+            }
+            curStart = -1
+        }
+    }
+    return if (bestLen > 0) tile.copy(x = bestStart, w = bestLen) else tile.copy(x = 0, w = 30)
+}
+
+@Composable
+private fun TileControls(tile: PlayerTile, grid: PlayerGrid, hadTitle: Boolean, change: (PlayerTile) -> Unit) {
     val field = tile.field
     if (field.adjustable) EditorProperties(if (field.progress) "Playback bar" else "Volume") {
         val styles = if (field.progress) SeekStyle.entries.map { it.title } else listOf("Slider")
@@ -489,12 +673,23 @@ private fun TileControls(tile: PlayerTile, hadTitle: Boolean, change: (PlayerTil
     if (field.ambient) EditorProperties(field.title) { AmbientControls(tile, change) }
     if (field == PlayerField.Artwork) ArtworkProperties(tile, change)
     if (field.button) ButtonProperties(tile, change)
-    if (field.metadata) EditorProperties("Text & alignment") {
+    if (field.metadata) CollapsibleSection(
+        title = "Typography & Curve",
+        initiallyExpanded = true,
+        summary = buildString {
+            append((tile.infoStyle ?: InfoStyle.Plain).name)
+            if (abs(tile.clampedCurveAngle) >= 1f) append(" · ${tile.clampedCurveAngle.roundToInt()}° arc")
+        }
+    ) {
         EditorChoice("Text style", (tile.infoStyle ?: InfoStyle.Plain).name, InfoStyle.entries.map { it.name }) {
             change(tile.copy(infoStyle = InfoStyle.entries[it]))
         }
         AppearanceChoices("Text size", listOf("small", "normal", "large"), tile.appearance.textSize) {
             change(tile.copy(appearance = tile.appearance.copy(textSize = it)))
+        }
+        val weightLabel = TileFontWeight.entries.firstOrNull { it.key == tile.fontWeight }?.title ?: "Automatic"
+        EditorChoice("Font weight", weightLabel, listOf("Automatic") + TileFontWeight.entries.map { it.title }) {
+            change(tile.copy(fontWeight = TileFontWeight.entries.getOrNull(it - 1)?.key))
         }
         EditorChoice("Horizontal alignment", tile.align.name, TileAlign.entries.map { it.name }) {
             change(tile.copy(align = TileAlign.entries[it]))
@@ -502,6 +697,20 @@ private fun TileControls(tile: PlayerTile, hadTitle: Boolean, change: (PlayerTil
         AppearanceChoices("Vertical alignment", listOf("start", "center", "end"), tile.appearance.vAlign) {
             change(tile.copy(appearance = tile.appearance.copy(vAlign = it)))
         }
+        val spacing = tile.clampedLetterSpacing ?: if (tile.infoStyle == InfoStyle.Engraved) 1f else 0f
+        EditorSlider(
+            label = "Letter spacing",
+            value = spacing,
+            range = PlayerTile.MIN_LETTER_SPACING..PlayerTile.MAX_LETTER_SPACING,
+            display = if (tile.letterSpacing == null) "Auto" else String.format(java.util.Locale.US, "%.1f sp", spacing),
+            onReset = if (tile.letterSpacing != null) { { change(tile.copy(letterSpacing = null)) } } else null
+        ) { next ->
+            val stepped = (next * 2f).roundToInt() / 2f
+            change(tile.copy(letterSpacing = stepped.coerceIn(PlayerTile.MIN_LETTER_SPACING, PlayerTile.MAX_LETTER_SPACING)))
+        }
+        EditorSwitch("Marquee scroll", tile.marquee == true) { change(tile.copy(marquee = it)) }
+        EditorSwitch("Text shadow", tile.textShadow == true) { change(tile.copy(textShadow = it)) }
+        EditorSwitch("Text outline", tile.textOutline == true) { change(tile.copy(textOutline = it)) }
         EditorSwitch("Vertical text", tile.appearance.textOrientation == "vertical") {
             change(tile.copy(appearance = tile.appearance.copy(textOrientation = if (it) "vertical" else "horizontal")))
         }
@@ -510,14 +719,125 @@ private fun TileControls(tile: PlayerTile, hadTitle: Boolean, change: (PlayerTil
         if (tile.maxLines > 1) EditorSwitch("Reserve all lines", tile.appearance.reserveLines == true) {
             change(tile.copy(appearance = tile.appearance.copy(reserveLines = it)))
         }
+        HorizontalDivider(color = muted.copy(alpha = .2f))
+        val angle = tile.clampedCurveAngle
+        val angleLabel = when {
+            abs(angle) < 1f -> "0° (Straight)"
+            angle > 0f -> "+${angle.roundToInt()}° (Top arc)"
+            else -> "${angle.roundToInt()}° (Bottom arc)"
+        }
+        EditorSlider(
+            label = "Curve angle",
+            value = angle,
+            range = PlayerTile.MIN_CURVE_ANGLE..PlayerTile.MAX_CURVE_ANGLE,
+            display = angleLabel,
+            onReset = if (abs(angle) >= 1f || tile.curveAngle != null) { { change(tile.copy(curveAngle = null, curveRadius = null)) } } else null
+        ) { next ->
+            val snapped = if (abs(next) < 3f) 0f else (next / 5f).roundToInt() * 5f
+            change(tile.copy(curveAngle = snapped.coerceIn(PlayerTile.MIN_CURVE_ANGLE, PlayerTile.MAX_CURVE_ANGLE)))
+        }
+        if (abs(angle) >= 1f) {
+            val radius = tile.clampedCurveRadius
+            EditorSlider(
+                label = "Curve radius",
+                value = radius,
+                range = PlayerTile.MIN_CURVE_RADIUS..PlayerTile.MAX_CURVE_RADIUS,
+                display = String.format(java.util.Locale.US, "%.2f×", radius),
+                onReset = if (tile.curveRadius != null) { { change(tile.copy(curveRadius = null)) } } else null
+            ) { next ->
+                val stepped = (next * 20f).roundToInt() / 20f
+                change(tile.copy(curveRadius = stepped.coerceIn(PlayerTile.MIN_CURVE_RADIUS, PlayerTile.MAX_CURVE_RADIUS)))
+            }
+        }
     }
-    EditorProperties("Size & position") {
+    CollapsibleSection(
+        title = "Box & Style",
+        initiallyExpanded = false,
+        summary = buildString {
+            append("${tile.cornerRadius ?: 6}dp radius")
+            tile.backgroundOpacity?.let { append(" · $it% fill") }
+            tile.borderWidth?.takeIf { it > 0 }?.let { append(" · ${it}dp border") }
+        }
+    ) {
+        Step("Corner radius (dp)", tile.cornerRadius ?: 6, 0..48) { change(tile.copy(cornerRadius = it)) }
+        KeyColor("Background tint", tile.backgroundTint) { change(tile.copy(backgroundTint = it)) }
+        val opacity = tile.backgroundOpacity ?: if (tile.backgroundTint != null) 100 else 0
+        EditorSlider(
+            label = "Background opacity",
+            value = opacity.toFloat(),
+            range = 0f..100f,
+            display = if (tile.backgroundOpacity == null && tile.backgroundTint == null) "Off" else "$opacity%",
+            onReset = if (tile.backgroundOpacity != null) { { change(tile.copy(backgroundOpacity = null)) } } else null
+        ) { next ->
+            change(tile.copy(backgroundOpacity = next.roundToInt().coerceIn(0, 100)))
+        }
+        Step("Border width (dp)", tile.borderWidth ?: 0, 0..6) { change(tile.copy(borderWidth = it)) }
+    }
+    CollapsibleSection(
+        title = "Position & Layer",
+        initiallyExpanded = false,
+        summary = "${tile.w} × ${tile.h} at (${tile.x + 1}, ${tile.y + 1}) · Layer ${tile.zIndex ?: 0}"
+    ) {
+        Text("Quick align", color = muted, style = MaterialTheme.typography.labelSmall)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SecondaryButton(onClick = { change(tile.copy(x = ((30 - tile.w) / 2).coerceIn(0, 30 - tile.w))) }) {
+                Text("Center H")
+            }
+            SecondaryButton(onClick = { change(tile.copy(y = ((40 - tile.h) / 2).coerceIn(0, 40 - tile.h))) }) {
+                Text("Center V")
+            }
+            SecondaryButton(onClick = { change(matchRowWidth(grid, tile)) }) {
+                Text("Match width")
+            }
+        }
+        HorizontalDivider(color = muted.copy(alpha = .2f))
         Step("Width", tile.w, 1..30) { change(tile.copy(w = it)) }
         Step("Height", tile.h, 1..40) { change(tile.copy(h = it)) }
         HorizontalDivider(color = muted.copy(alpha = .2f))
         Step("Column", tile.x + 1, 1..30) { change(tile.copy(x = it - 1)) }
         Step("Row", tile.y + 1, 1..40) { change(tile.copy(y = it - 1)) }
         Step("Padding", tile.padding, 0..32) { change(tile.copy(padding = it)) }
+        HorizontalDivider(color = muted.copy(alpha = .2f))
+        val z = tile.zIndex ?: 0
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Layer order  $z", Modifier.weight(1f))
+            if (z != 0) {
+                TextButton(onClick = { change(tile.copy(zIndex = null)) }) { Text("Reset", color = muted) }
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SecondaryButton(
+                onClick = { change(tile.copy(zIndex = (z - 1).coerceIn(-50, 50))) },
+                modifier = Modifier.weight(1f),
+                enabled = z > -50
+            ) { Text("Send backward") }
+            SecondaryButton(
+                onClick = { change(tile.copy(zIndex = (z + 1).coerceIn(-50, 50))) },
+                modifier = Modifier.weight(1f),
+                enabled = z < 50
+            ) { Text("Bring forward") }
+        }
+    }
+    val activeVisibility = TileVisibility.entries.firstOrNull { it.key == tile.visibility } ?: TileVisibility.Always
+    CollapsibleSection(
+        title = "Visibility",
+        initiallyExpanded = false,
+        summary = activeVisibility.title
+    ) {
+        EditorChoice("Show item", activeVisibility.title, TileVisibility.entries.map { it.title }) {
+            val next = TileVisibility.entries[it]
+            change(tile.copy(visibility = next.key.takeUnless { next == TileVisibility.Always }))
+        }
+        Text(
+            when (activeVisibility) {
+                TileVisibility.Always -> "Always shown on the Now Playing screen."
+                TileVisibility.WhenPlaying -> "Shown only while playback is active."
+                TileVisibility.WhenLyricsHidden -> "Hidden when inline lyrics are open over artwork."
+                TileVisibility.WhenOnline -> "Hidden when using offline-only mode."
+            },
+            color = muted,
+            style = MaterialTheme.typography.bodySmall
+        )
     }
 }
 
@@ -693,12 +1013,21 @@ private fun Step(label: String, n: Int, range: IntRange, change: (Int) -> Unit) 
     }
 }
 
+private fun sampleMetadataText(tile: PlayerTile, preview: Boolean): String = when (tile.field) {
+    PlayerField.Elapsed -> "1:24"
+    PlayerField.Duration -> "3:42"
+    PlayerField.Remaining -> "−2:18"
+    else -> if (preview) tile.caption("Midnight Lines", "Mira", "Night Signals", 0, 12, 84000, 222000)
+    else tile.caption("Track Title", "Artist Name", "Album Title", 0, 12, 84000, 222000)
+}
+
 @Composable
 internal fun SampleTile(tile: PlayerTile, deckKey: DeckKey?, preview: Boolean, selected: Boolean, invalid: Boolean, handle: Boolean, phone: Boolean = false, selectable: Boolean = true, choose: () -> Unit) {
     var focus by remember { mutableStateOf(false) }
     val color = when { invalid -> warning; selected || focus -> lime; phone -> muted.copy(alpha = .28f); else -> muted }
-    val shape = RoundedCornerShape(6.dp)
-    val modifier = if (preview) Modifier else Modifier.padding(1.dp).border(if (selected || focus) 2.dp else 1.dp, color, shape)
+    val shape = RoundedCornerShape((tile.cornerRadius ?: 6).dp)
+    val modifier = if (preview) Modifier.tileBoxStyle(tile) else Modifier.padding(1.dp).tileBoxStyle(tile)
+        .border(if (selected || focus) 2.dp else 1.dp, color, shape)
         .background(if (phone) Color.Transparent else if (focus) lime else panel, shape).onFocusChanged { focus = it.isFocused }
         .then(if (selectable) Modifier.clickable(onClick = choose) else Modifier).semantics { contentDescription = tile.editorTitle }
     Box(Modifier.fillMaxSize().then(modifier).padding(tile.padding.dp), contentAlignment = Alignment.Center) {
@@ -723,6 +1052,14 @@ internal fun SampleTile(tile: PlayerTile, deckKey: DeckKey?, preview: Boolean, s
                 Color(0xff1b2328).copy(alpha = (tile.appearance.faderOpacity ?: 100) / 100f) else Color.Transparent, shape)) {
                 PlaybackBarPreview(tile.timeline, tile = tile)
             }
+        } else if (tile.field == PlayerField.TrackInfo && (phone || preview)) {
+            Column(Modifier.fillMaxSize()) {
+                for (part in tile.displayTiles()) Box(Modifier.weight(part.h.toFloat()).fillMaxWidth()) {
+                    StyledPlayerCaption(part, sampleMetadataText(part, preview), television = false, animateMarquee = preview)
+                }
+            }
+        } else if (tile.field.metadata && (phone || preview || abs(tile.clampedCurveAngle) >= 1f)) {
+            StyledPlayerCaption(tile, sampleMetadataText(tile, preview), television = false, animateMarquee = preview)
         } else if (phone) PhoneTileSample(tile, deckKey, preview)
         else {
             val text = if (!preview) tile.displayTitle else when (tile.field) {
@@ -742,7 +1079,7 @@ internal fun SampleTile(tile: PlayerTile, deckKey: DeckKey?, preview: Boolean, s
                     val size = if (tile.appearance.iconMode == "fill") Modifier.fillMaxSize(.58f) else Modifier.size((tile.iconSize ?: 24).dp)
                     TransportGlyph(Transport.Visuals, fg, size.aspectRatio(1f), false)
                 } else Text(text, fontSize = 13.sp, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            } else if (preview && tile.field.metadata) DeckCaption(tile, text, television = false)
+            } else if (preview && tile.field.metadata) StyledPlayerCaption(tile, text, television = false, animateMarquee = true)
             else Text(text,
                 textAlign = if (!preview) TextAlign.Center else when (tile.align) {
                     TileAlign.Start -> TextAlign.Start
