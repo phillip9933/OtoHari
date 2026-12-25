@@ -3,6 +3,7 @@ package app.otohari.core
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -156,6 +157,8 @@ class DroppedNeedle private constructor(
         // This is process policy, never a flag read from a saved account or the server.
         @Volatile private var libraryOnly = false
         fun restrictToLibraryMedia() { libraryOnly = true }
+        internal fun isLocalHttpAllowed(clientID: String) =
+            !libraryOnly && (clientID == "otohari" || clientID == "otohari-tv")
 
         internal fun acquisitionRoute(path: List<String>): Boolean = when (path.firstOrNull()) {
             "requests" -> path != listOf("requests", "personal-mix", "refresh")
@@ -177,7 +180,11 @@ class DroppedNeedle private constructor(
             val configured = if (!saved.has("proxy")) client else saved.getJSONObject("proxy").let {
                 client.withProxy(it.get("id") as String, it.get("secret") as String)
             }
-            return configured.Session(token, saved.getString("device"))
+            val session = configured.Session(token, saved.getString("device"))
+            saved.optJSONObject("route")?.let { routeJson ->
+                runCatching { session.configureRoute(ServerRouteConfig.fromJson(routeJson)) }
+            }
+            return session
         }
     }
 
@@ -404,13 +411,26 @@ class DroppedNeedle private constructor(
     }
 
     inner class Session internal constructor(private val token: String, private val device: String) {
+        internal val routeController = ServerRouteController(
+            remoteURL = base,
+            clientID = clientID,
+            token = token,
+            remoteProxy = proxy,
+            liveEvents = liveEvents,
+            fetch = this@DroppedNeedle.request,
+            now = clock
+        )
+
+        private fun endpoint(path: String) = routeController.activeBaseURL.newBuilder().addPathSegments("api/v3/$path")
+
         @Volatile var libraryAccess: LibraryAccess? = null
             private set
         // Older servers ignore unknown query fields on downloads/clear. Never probe support with a write.
         internal suspend fun supportsAlbumDismissal(): Boolean {
-            val call = (proxy?.schema()?.newBuilder() ?: Request.Builder().url(base.newBuilder().addPathSegment("openapi.json").build()))
+            val call = Request.Builder().url(routeController.activeBaseURL.newBuilder().addPathSegment("openapi.json").build())
                 .header("Cache-Control", "no-cache").build()
-            val reply = request(call, 4_194_304)
+            val prepared = routeController.prepareRequest(call, schemaProbe = true)
+            val reply = routeExecute(prepared, 4_194_304, schemaProbe = true)
             if (reply.status != 200) return false
             return withContext(Dispatchers.Default) {
                 val parameters = reply.json().optJSONObject("paths")?.optJSONObject("/api/v3/downloads/clear")
@@ -503,12 +523,16 @@ class DroppedNeedle private constructor(
             if (cachedProfile.value && !offlineOnly) read("me")
         }
 
-        private val request: suspend (Request, Long) -> Reply = { call, limit ->
+        private suspend fun routeExecute(call: Request, limit: Long, schemaProbe: Boolean = false): Reply {
             if (offlineOnly) throw java.net.ConnectException("Offline mode")
-            val reply = this@DroppedNeedle.request(call, limit)
+            val reply = routeController.execute(call, limit, this@DroppedNeedle.request, schemaProbe)
             if (cachedProfile.value && !offlineOnly && call.method == "GET" &&
                 call.header("Authorization") != null && reply.status == 200) cachedProfile.value = false
-            reply
+            return reply
+        }
+
+        private val request: suspend (Request, Long) -> Reply = { call, limit ->
+            routeExecute(call, limit, schemaProbe = false)
         }
 
         fun requireStreaming() {
@@ -553,6 +577,36 @@ class DroppedNeedle private constructor(
             }.getOrNull()
         }
         val connectedAddress get() = serverAddress.trimEnd('/')
+        val activeAddress: String get() = routeController.state.activeAddress
+        val routeConfig: ServerRouteConfig get() = routeController.config
+        val routeState: ServerRouteState get() = routeController.state
+        val routeStateFlow: StateFlow<ServerRouteState> get() = routeController.stateFlow
+        val hasProxyCredentials: Boolean get() = proxy != null
+        val allowsLocalHttp: Boolean get() = isLocalHttpAllowed(clientID)
+
+        fun configureRoute(config: ServerRouteConfig) {
+            routeController.configure(config)
+        }
+
+        fun updateRouteNetwork(network: ServerRouteNetwork) {
+            routeController.updateNetwork(network)
+        }
+
+        suspend fun testRouteConnection(): ServerRouteProbeResult {
+            if (offlineOnly) {
+                val snapshot = routeController.state
+                return ServerRouteProbeResult(
+                    route = snapshot.activeRoute,
+                    url = snapshot.activeURL,
+                    reachable = false,
+                    statusCode = null,
+                    errorMessage = "Offline mode is enabled."
+                )
+            }
+            return routeController.testConnection()
+        }
+
+        internal fun replayHeaders(call: Request): Request = routeController.prepareReplayRequest(call)
 
         suspend fun serverVersion(): String {
             check(!offlineOnly)
@@ -593,22 +647,29 @@ class DroppedNeedle private constructor(
             get() = base.newBuilder().addPathSegment("profile").fragment("scrobbling").build().toString()
 
         private fun authenticated(url: HttpUrl): Request {
-            if (libraryOnly && acquisitionRoute(url.pathSegments.drop(base.pathSize + if (base.pathSegments.last().isEmpty()) 1 else 2)))
+            val activeBase = routeController.activeBaseURL
+            val baseSegments = activeBase.pathSize + if (activeBase.pathSegments.last().isEmpty()) 1 else 2
+            if (libraryOnly && acquisitionRoute(url.pathSegments.drop(baseSegments)))
                 throw IOException("Server music requests are unavailable in this distribution.")
-            return api(Request.Builder().url(url).header("Authorization", "Bearer $token").build())
+            return routeController.prepareRequest(
+                Request.Builder().url(url).header("Authorization", "Bearer $token").build()
+            )
         }
 
         fun saveToVault(store: (ByteArray) -> Unit) {
+            val config = routeController.config
             val data = JSONObject().put("server", base.toString()).put("client", clientID)
                 .put("localHttpAddress", if (!base.isHttps) base.toString() else null)
-                .put("device", device).put("token", token).put("proxy", proxy?.vaultRecord()).toString().toByteArray()
+                .put("device", device).put("token", token).put("proxy", proxy?.vaultRecord())
+                .apply { if (config != ServerRouteConfig()) put("route", config.toJson()) }
+                .toString().toByteArray()
             try { store(data) } finally { data.fill(0) }
         }
 
         suspend fun revoke() {
             val logout = authenticated(endpoint("auth/logout").build()).newBuilder()
                 .post(ByteArray(0).toRequestBody()).build()
-            if (this@DroppedNeedle.request(logout, 65536).status != 204) throw IOException()
+            if (routeController.execute(logout, 65536, this@DroppedNeedle.request).status != 204) throw IOException()
         }
 
         internal suspend fun preference(path: String, body: JSONObject, track: String? = null, limit: Long = 65536): JSONObject {
@@ -683,8 +744,10 @@ class DroppedNeedle private constructor(
 
         /** Called on the history worker. True only when it is safe to return the claim to disk. */
         fun retryOfflinePlay(body: String, permitted: () -> Boolean): Boolean =
-            app.droppedneedle.mobile.retryOffline({ call -> offlineCalls.newCall(api(call)) },
-                endpoint("scrobble/submit").build(), token, body) { !offlineOnly && permitted() }
+            app.droppedneedle.mobile.retryOffline(
+                { call -> offlineCalls.newCall(routeController.prepareReplayRequest(call)) },
+                endpoint("scrobble/submit").build(), token, body
+            ) { !offlineOnly && permitted() }
 
         /** True only for a confirmed addition to DN history. Never retry an ambiguous stop. */
         suspend fun report(event: Listen.Event): Boolean {
@@ -775,6 +838,8 @@ class DroppedNeedle private constructor(
             verifiedHomeKey = key
             return key
         }
+
+        suspend fun homeScope(): String = homeKey()
 
         suspend fun setLater(album: WeeklyAlbum, saved: Boolean) {
             require(if (saved) album.canSave else album.saved)

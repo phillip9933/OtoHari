@@ -29,9 +29,12 @@ import app.otohari.playback.LibraryPlayer
 import app.otohari.playback.PreviewState
 import androidx.media3.common.Player
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -60,6 +63,7 @@ internal class CatalogVisit(initial: CatalogArtist?, val scope: kotlinx.coroutin
     var selected by mutableStateOf(initial)
     var artistVisit: ArtistCatalogVisit? = null
     var result by mutableStateOf<CatalogMatches?>(null)
+    var onlineResult: Boolean? = null
     val scroll = LazyListState()
     val categories = androidx.compose.foundation.ScrollState(0)
     var returnSong: Int? = null
@@ -85,9 +89,17 @@ internal fun ColumnScope.CatalogSearch(account: DroppedNeedle.Session, player: L
                                        visit: CatalogVisit, dock: (@Composable ColumnScope.() -> Unit)? = null,
                                        close: () -> Unit) {
     val scope = visit.scope
-    val showRequests = serverRequestsAllowed
+    val forcedOffline by player.preferences.offlineOnly.collectAsState()
+    val route = rememberConnection()
+    val online = !account.offlineOnly && !forcedOffline && player.downloads?.online != false &&
+        route != DeviceReport.Connection.Offline
+    val store = player.downloads
+    val downloadsState = store?.status?.collectAsState()?.value
+    val feedbackState = store?.feedback?.collectAsState()?.value
+    val showRequests = serverRequestsAllowed && online
     val receipts = visit.receipts
     var confirm by remember(query) { mutableStateOf<CatalogRecording?>(null) }
+    if (!online && confirm != null) confirm = null
     var selected by visit::selected
     var result by visit::result
     val scroll = visit.scroll
@@ -105,12 +117,31 @@ internal fun ColumnScope.CatalogSearch(account: DroppedNeedle.Session, player: L
         retry++
     }
     BackHandler(onBack = close)
-    LaunchedEffect(account, query, retry) {
-        if (initial != null || retry == 0 && result != null) return@LaunchedEffect
+    LaunchedEffect(account, query, retry, online, downloadsState?.ready, downloadsState?.songs, downloadsState?.index, feedbackState) {
+        val modeChanged = visit.onlineResult != null && visit.onlineResult != online
+        val localChanged = !online && visit.onlineResult == false
+        if (initial != null || (!modeChanged && !localChanged && retry == 0 && result != null)) return@LaunchedEffect
         loading = true
         failed = false
         try {
-            val matches = account.catalogSearch(query, requested)
+            val page = if (modeChanged) requested?.copy(offset = 0)?.also { requested = it } else requested
+            val matches = if (online) {
+                account.catalogSearch(query, page)
+            } else {
+                val ready = if (store != null) {
+                    if (store.status.value.ready) store.status.value else store.status.first { it.ready }
+                } else null
+                val localLibrary = if (store != null && ready != null) {
+                    DownloadedLibrary(ready.songs.map { it.track }, ready.index,
+                        store.feedback.value, ready.played.orEmpty())
+                } else null
+                val smartMatches = if (store != null) {
+                    actions.layout.smart.associate { it.id to store.matches(it) }
+                } else emptyMap()
+                withContext(Dispatchers.Default) {
+                    QuickMusic.offlineCatalogSearch(query, localLibrary, page, actions.layout.smart, smartMatches)
+                }
+            }
             ensureActive()
             if (matches.page != result?.page) scroll.requestScrollToItem(0)
             restoreFocus = when {
@@ -118,9 +149,10 @@ internal fun ColumnScope.CatalogSearch(account: DroppedNeedle.Session, player: L
                 onPrevious && matches.page?.previous == null && matches.next != null -> nextFocus
                 else -> null
             }
+            visit.onlineResult = online
             result = matches
         } catch (e: CancellationException) { throw e }
-        catch (_: SessionExpired) { ensureActive(); expired() }
+        catch (_: SessionExpired) { ensureActive(); if (online) expired() else failed = true }
         catch (_: Exception) { ensureActive(); failed = true }
         finally { if (isActive) loading = false }
     }
@@ -131,6 +163,21 @@ internal fun ColumnScope.CatalogSearch(account: DroppedNeedle.Session, player: L
         restoreFocus = null
     }
     selected?.let { artist ->
+        if (!online) {
+            if (initial == null) {
+                LaunchedEffect(artist) { selected = null }
+                return
+            }
+            Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Key("Back") { close() }
+                Text(artist.name, fontWeight = FontWeight.Bold, color = lettering)
+                Text("Go online to view artist catalog releases.", color = muted)
+                artist.local?.let { localPin ->
+                    Key("Open in library") { open(localPin) }
+                }
+            }
+            return
+        }
         val chart = visit.artistVisit ?: ArtistCatalogVisit().also { visit.artistVisit = it }
         ArtistCatalog(account, artist, player, television, initial == null, expired, open, play, actions, chart, dock) {
             visit.artistVisit = null
@@ -139,7 +186,7 @@ internal fun ColumnScope.CatalogSearch(account: DroppedNeedle.Session, player: L
         return
     }
     if (!television) PhoneEdgeBack(visit)
-    val titleText = if (SongLink.present(query)) "Song matches" else "Beyond your library"
+    val titleText = if (SongLink.present(query)) "Song matches" else if (!online) "Downloaded matches" else "Beyond your library"
     if (television) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             val back = remember { FocusRequester() }
@@ -206,8 +253,8 @@ internal fun ColumnScope.CatalogSearch(account: DroppedNeedle.Session, player: L
     if (matches.incomplete) Text("Some results are unavailable or still loading. Refresh to check again.", color = muted)
     matches.notice?.let { Text(it, color = muted) }
     if (matches.notice == null && matches.local.isEmpty() && matches.collections.isEmpty() && matches.artists.isEmpty() && matches.items.isEmpty() && !loading)
-        Text("No catalog results.", color = muted)
-    confirm?.let { song ->
+        Text(if (!online) "No downloaded results." else "No catalog results.", color = muted)
+    if (online) confirm?.let { song ->
         val sendRequest: () -> Unit = {
             confirm = null
             if (receipts[song.id] == null) {
@@ -277,7 +324,8 @@ internal fun ColumnScope.CatalogSearch(account: DroppedNeedle.Session, player: L
                     color = panel, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
                     Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Cover(account, song.albumId, Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)))
+                        Cover(account, song.albumId, Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)),
+                            downloads = store, cacheOnly = !online, song = song)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(song.title, color = lettering, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(listOf(song.artist, song.album).filter { it.isNotBlank() }.joinToString(" · "),
@@ -297,7 +345,7 @@ internal fun ColumnScope.CatalogSearch(account: DroppedNeedle.Session, player: L
         itemsIndexed(matches.artists, key = { _, artist -> artist.id }) { _, artist ->
             if (television) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Cover(account, "", Modifier.size(76.dp), tile = "artist:" + artist.id)
+                    Cover(account, "", Modifier.size(76.dp), tile = "artist:" + artist.id, cacheOnly = !online)
                     Column(Modifier.weight(1f)) {
                         Text(artist.name, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         if (artist.detail.isNotBlank()) Text(artist.detail, color = muted)
@@ -313,7 +361,7 @@ internal fun ColumnScope.CatalogSearch(account: DroppedNeedle.Session, player: L
                     color = panel, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
                     Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Cover(account, "", Modifier.size(52.dp).clip(RoundedCornerShape(26.dp)), tile = "artist:" + artist.id)
+                        Cover(account, "", Modifier.size(52.dp).clip(RoundedCornerShape(26.dp)), tile = "artist:" + artist.id, cacheOnly = !online)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(artist.name, color = lettering, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             if (artist.detail.isNotBlank()) Text(artist.detail, color = muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -335,29 +383,29 @@ internal fun ColumnScope.CatalogSearch(account: DroppedNeedle.Session, player: L
                         Text(listOf(item.artist, item.context, if (showRequests && item.requested) "Requested" else "")
                             .filter { it.isNotBlank() }.joinToString(" · "), color = muted)
                     }
-                    Column {
+                    if (online) Column {
                         if (!loading) SampleButton(item, player, true, expired)
                         CatalogDetails(account, player, item, true, expired)
                     }
                 }
-                item.recording?.let { song ->
+                if (online) item.recording?.let { song ->
                     if (showRequests && song.canRequest && receipts[song.id] == null) Key("Request song") { confirm = song }
                     else if (!item.requested) receipts[song.id]?.let { Text(it, color = lime) }
                     Key("Add to playlist") { addRecording(song) }
                 }
             } else {
                 var showingDetails by remember(item) { mutableStateOf(false) }
-                if (showingDetails && item.kind == CatalogKind.Album && item.group != null) {
+                if (online && showingDetails && item.kind == CatalogKind.Album && item.group != null) {
                     CatalogAlbumDialog(account, player, item, false, expired) { showingDetails = false }
                 }
                 Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = panel,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(Modifier.fillMaxWidth().then(
-                            if (item.kind == CatalogKind.Album && item.group != null) Modifier.clickable { showingDetails = true } else Modifier
+                            if (online && item.kind == CatalogKind.Album && item.group != null) Modifier.clickable { showingDetails = true } else Modifier
                         ), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             val tile = item.group?.let { "group:$it" }
-                            if (tile != null) Cover(account, "", Modifier.size(54.dp).clip(RoundedCornerShape(8.dp)), tile = tile)
+                            if (tile != null) Cover(account, "", Modifier.size(54.dp).clip(RoundedCornerShape(8.dp)), tile = tile, cacheOnly = !online)
                             else Icon(painterResource(if (item.kind == CatalogKind.Album) R.drawable.oh_disc_3 else R.drawable.oh_eighth_note),
                                 null, Modifier.size(28.dp), tint = lime)
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -366,9 +414,9 @@ internal fun ColumnScope.CatalogSearch(account: DroppedNeedle.Session, player: L
                                     .filter { it.isNotBlank() }.joinToString(" · "),
                                     color = muted, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
-                            if (!loading) SampleButton(item, player, false, expired, headphones = true)
+                            if (!loading && online) SampleButton(item, player, false, expired, headphones = true)
                         }
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (online) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (item.kind == CatalogKind.Album && item.group != null) {
                                 SecondaryButton(onClick = { showingDetails = true }, shape = RoundedCornerShape(10.dp),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) { Text("Details") }

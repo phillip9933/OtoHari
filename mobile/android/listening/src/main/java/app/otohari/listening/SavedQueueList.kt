@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.text.style.TextOverflow
 import app.otohari.core.AppLanguage
+import app.otohari.core.DeviceReport
 import app.otohari.core.QueueSnapshot
 import app.otohari.core.QueueHit
 import app.otohari.core.QueuePlacement
@@ -34,6 +35,7 @@ import app.otohari.core.DroppedNeedle
 import app.otohari.core.SavedQueues
 import app.otohari.playback.LibraryPlayer
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 import java.util.UUID
 
 internal data class SavedQueuePosition(val id: UUID, val downloadsOnly: Boolean)
@@ -75,7 +77,12 @@ private fun SavedQueueContents(library: LibraryPlayer, store: SavedQueues,
     val naming = creating || editing != null
     var deleting by remember { mutableStateOf<QueueName?>(null) }
     var name by remember { mutableStateOf("") }
-    var onlyDownloads by remember { mutableStateOf(session.offlineOnly || downloadsOnly) }
+    val forcedOffline by library.preferences.offlineOnly.collectAsState()
+    val route = rememberConnection()
+    val offline = session.offlineOnly || forcedOffline || library.downloads?.online == false ||
+        route == DeviceReport.Connection.Offline
+    var onlyDownloads by remember(session.offlineOnly, downloadsOnly) { mutableStateOf(offline || downloadsOnly) }
+    val filterToLocal = session.offlineOnly || (offline && library.downloads != null) || onlyDownloads
     var review by remember { mutableStateOf<Pair<QueueName, QueueSnapshot>?>(null) }
     val savedScroll = rememberLazyListState()
     var returnToReview by remember(store) { mutableStateOf<UUID?>(null) }
@@ -107,11 +114,17 @@ private fun SavedQueueContents(library: LibraryPlayer, store: SavedQueues,
     }
 
     fun available() = library.downloads?.status?.value?.takeIf { it.ready }?.songs?.mapTo(hashSetOf()) { it.track.id }
+    suspend fun resolveAvailable(): Set<String>? {
+        val store = library.downloads ?: return null
+        val ready = if (store.status.value.ready) store.status.value
+        else withTimeoutOrNull(1000) { store.status.first { it.ready } }
+        return ready?.songs?.mapTo(hashSetOf()) { it.track.id }
+    }
     fun open(row: QueueName, preview: Boolean) {
         run {
             val queue = withContext(Dispatchers.IO) { store.load(row.id) }
-            val state = if (onlyDownloads) {
-                val ids = available()
+            val state = if (filterToLocal) {
+                val ids = resolveAvailable()
                 if (ids == null) {
                     error = language[InterfaceLabel.QueueChecking]
                     return@run
@@ -133,20 +146,20 @@ private fun SavedQueueContents(library: LibraryPlayer, store: SavedQueues,
     LaunchedEffect(store) { run(initial = true) {} }
     review?.let { (row, state) ->
         val origin = remember(row) { library.queueID }
-        QueueReview(library, onlyDownloads, row, state, television, { if (television) returnToReview = row.id; review = null },
-            if (session.offlineOnly || playlist == null) null else ({
+        QueueReview(library, filterToLocal, row, state, television, { if (television) returnToReview = row.id; review = null },
+            if (offline || playlist == null) null else ({
                 review = null
                 close()
-                playlist(state.tracks, SavedQueuePosition(row.id, onlyDownloads))
+                playlist(state.tracks, SavedQueuePosition(row.id, filterToLocal))
             }),
             if (library.current == null || library.stationStatus.value != null) null else ({ placement ->
                 review = null
-                val ids = if (onlyDownloads) available().orEmpty() else null
+                val ids = if (filterToLocal) available().orEmpty() else null
                 if (ids != null && state.tracks.any { it.id !in ids }) error = language[InterfaceLabel.QueueLocalChanged]
                 else if (library.enqueueQuick(origin, state.tracks, placement)) close()
                 else error = language[InterfaceLabel.QueuePlayChanged]
             })) { hit ->
-            val selected = state.savedStart(hit, if (onlyDownloads) available().orEmpty() else null)
+            val selected = state.savedStart(hit, if (filterToLocal) available().orEmpty() else null)
             review = null
             if (selected == null) error = language[InterfaceLabel.QueueLocalChanged]
             else {
@@ -171,7 +184,7 @@ private fun SavedQueueContents(library: LibraryPlayer, store: SavedQueues,
                 style = MaterialTheme.typography.titleMedium, maxLines = 2)
         } else Text(language[InterfaceLabel.SavedQueues], Modifier.weight(1f), color = lettering,
             fontWeight = FontWeight.Bold, fontSize = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        if (!session.offlineOnly) AccountQueueButton(session, library, !naming && !busy, expired, didLoad)
+        if (!offline) AccountQueueButton(session, library, !naming && !busy, expired, didLoad)
         if (!television) AlbumIcon(language[InterfaceLabel.Back],
             if (naming) R.drawable.oh_arrow_left else R.drawable.oh_x,
             click = ::back)
@@ -254,14 +267,14 @@ private fun SavedQueueContents(library: LibraryPlayer, store: SavedQueues,
                     TextButton(onClick = ::reset, enabled = !busy) { Text(language[InterfaceLabel.Cancel]) }
                 }
             }
-            if (session.offlineOnly) Text(language[InterfaceLabel.QueueOffline], color = muted)
+            if (session.offlineOnly || (offline && library.downloads != null)) Text(language[InterfaceLabel.QueueOffline], color = muted)
             else if (!naming && library.downloads != null && rows.isNotEmpty()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(language[InterfaceLabel.QueueLoadLocal], modifier = Modifier.weight(1f))
                     ListeningSwitch(onlyDownloads, { onlyDownloads = it; error = null }, enabled = !busy)
                 }
             }
-            if (browsing && !onlyDownloads && !busy) previous?.let { title ->
+            if (browsing && !filterToLocal && !busy) previous?.let { title ->
                 Key(language[InterfaceLabel.RestoreQueue]) {
                     library.restorePrevious()
                     didLoad()

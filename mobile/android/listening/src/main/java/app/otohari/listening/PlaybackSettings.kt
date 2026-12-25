@@ -6,23 +6,36 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Slider
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import kotlin.math.roundToInt
-import androidx.compose.material3.Text
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import kotlin.math.roundToInt
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,7 +45,10 @@ import app.otohari.playback.LibraryPlayer
 import app.otohari.playback.Equalization
 import java.util.Collections
 import java.util.WeakHashMap
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val rememberedCategories = Collections.synchronizedMap(WeakHashMap<MutableState<SettingsTab>, SettingsCategory?>())
 
@@ -80,9 +96,18 @@ internal fun PlaybackSettings(session: DroppedNeedle.Session, library: LibraryPl
         ListeningSettings(session, television, expired) { listening = false }
         return
     }
+    val prefs = library.preferences
+    val offline by prefs.offlineOnly.collectAsState()
+    var serverConnection by remember(session) { mutableStateOf(false) }
+    if (serverConnection) {
+        PhoneEdgeBack("server-connection")
+        ServerConnectionSettings(session, offline || session.offlineOnly, television) {
+            serverConnection = false
+        }
+        return
+    }
     val languages = LocalLanguage.current
     val language = languages.active
-    val prefs = library.preferences
     var editing by remember(session) { mutableStateOf<ThemeDraft?>(null) }
     editing?.let { draft ->
         ThemeEditor(draft, television, { prefs.setTheme(it); editing = null }, { editing = null })
@@ -92,7 +117,6 @@ internal fun PlaybackSettings(session: DroppedNeedle.Session, library: LibraryPl
     val layoutOverride by prefs.layoutOverride.collectAsState()
     val layoutTarget = layoutOverride ?: windowTarget(television)
     val speed by prefs.speed.collectAsState()
-    val offline by prefs.offlineOnly.collectAsState()
     val field = remember { FocusRequester() }
     val focus = LocalFocusManager.current
     fun clearSearch() {
@@ -144,7 +168,8 @@ internal fun PlaybackSettings(session: DroppedNeedle.Session, library: LibraryPl
                     ::clearSearch, back, navigate, layoutEditor, downloadOptions, expired, signOut,
                     activeTab = activeTab, onTabChange = { activeTab = it },
                     selectedCategory = selectedCategory, onCategoryChange = ::selectCategory,
-                    profileRevision = profileRevision) { topic ->
+                    profileRevision = profileRevision,
+                    openServerConnection = { focus.clearFocus(); serverConnection = true }) { topic ->
                     focus.clearFocus()
                     when (topic) {
                         SettingsTopic.Profile -> profile = true
@@ -196,7 +221,15 @@ internal fun PlaybackSettings(session: DroppedNeedle.Session, library: LibraryPl
         for ((title, destination) in layouts) key(destination) {
             Key(title) { layoutEditor?.invoke(destination) }
         }
-        if (matches.isEmpty() && layouts.isEmpty()) Text(language[InterfaceLabel.Empty], color = muted)
+        val routeState by session.routeStateFlow.collectAsState()
+        val tvRouteSearchMatch = television && SettingsTopic.Devices !in matches && query.isNotBlank() &&
+            query.trim().split(' ').filter { it.isNotBlank() }.all {
+                "server connection lan wan local remote url switch proxy cloudflare wifi ssid auto".contains(it, ignoreCase = true)
+            }
+        if (tvRouteSearchMatch) {
+            Key("Server connection · ${routeState.badgeTitle}") { serverConnection = true }
+        }
+        if (matches.isEmpty() && layouts.isEmpty() && !tvRouteSearchMatch) Text(language[InterfaceLabel.Empty], color = muted)
         for (topic in matches) key(topic) {
             when (topic) {
                 SettingsTopic.Language -> if (!television) {
@@ -231,7 +264,10 @@ internal fun PlaybackSettings(session: DroppedNeedle.Session, library: LibraryPl
                     }
                 }
                 SettingsTopic.Profile -> Key(language[InterfaceLabel.Profile] + " · DN") { profile = true }
-                SettingsTopic.Devices -> Key(language[InterfaceLabel.Devices] + " · DN") { access = true }
+                SettingsTopic.Devices -> {
+                    Key(language[InterfaceLabel.Devices] + " · DN") { access = true }
+                    if (television) Key("Server connection · ${routeState.badgeTitle}") { serverConnection = true }
+                }
                 SettingsTopic.Listening -> Key(language[InterfaceLabel.Listening] + " · DN") { listening = true }
                 SettingsTopic.Discover -> Key(language[InterfaceLabel.DiscoverHistory] + " · DN", click = history)
                 SettingsTopic.Screen -> if (television) ScreenSetting(prefs, true)
@@ -714,5 +750,493 @@ internal fun EqualizerControls(library: LibraryPlayer, television: Boolean) {
             Text("$level dB", color = lime, modifier = Modifier.width(64.dp))
             Key("+") { library.setOutputCurve(eq, sound.adjust(index, 1)) }
         }
+    }
+}
+
+private fun routeNetworkLabel(network: ServerRouteNetwork): String = when (network.transport) {
+    ServerRouteNetwork.Transport.Wifi -> network.ssid?.let { "Wi-Fi · $it" } ?: "Wi-Fi"
+    ServerRouteNetwork.Transport.Ethernet -> "Ethernet"
+    ServerRouteNetwork.Transport.Cellular -> "Cellular"
+    ServerRouteNetwork.Transport.Offline -> "Offline"
+    ServerRouteNetwork.Transport.Other -> "Other network"
+    ServerRouteNetwork.Transport.Unknown -> "Unknown"
+}
+
+@Composable
+private fun RouteFactRow(label: String, value: String, highlight: Boolean = false, monospace: Boolean = false) {
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(label, color = muted)
+        Text(
+            value,
+            Modifier.weight(1f),
+            color = if (highlight) lime else lettering,
+            fontWeight = if (highlight) FontWeight.SemiBold else FontWeight.Normal,
+            fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Default,
+            style = if (monospace) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.End
+        )
+    }
+}
+
+@Composable
+private fun RouteSectionPanel(television: Boolean, content: @Composable ColumnScope.() -> Unit) {
+    if (!television) {
+        StoragePanel(content = content)
+    } else {
+        Column(
+            Modifier.fillMaxWidth().phonePanel(panel, RoundedCornerShape(14.dp))
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            content = content
+        )
+    }
+}
+
+@Composable
+internal fun ServerConnectionSettings(
+    session: DroppedNeedle.Session,
+    offline: Boolean,
+    television: Boolean,
+    close: () -> Unit
+) {
+    val context = LocalContext.current
+    val vault = remember(context) { DeviceVault(context.applicationContext) }
+    val scope = rememberCoroutineScope()
+    val focus = LocalFocusManager.current
+    val language = LocalLanguage.current.active
+
+    val routeState by session.routeStateFlow.collectAsState()
+    val initialConfig = remember(session) { session.routeConfig }
+    var lanDraft by remember(session) { mutableStateOf(initialConfig.lanURL.orEmpty()) }
+    var allowLocalHTTP by remember(session) { mutableStateOf(initialConfig.allowLocalHTTP) }
+    var ssidsDraft by remember(session) { mutableStateOf(initialConfig.lanSSIDs.joinToString(", ")) }
+    var mode by remember(session) { mutableStateOf(initialConfig.mode) }
+    var bypassProxyOnLAN by remember(session) { mutableStateOf(initialConfig.bypassProxyOnLAN) }
+    var attachProxyOnWAN by remember(session) { mutableStateOf(initialConfig.attachProxyOnWAN) }
+
+    var testing by remember(session) { mutableStateOf(false) }
+    var saving by remember(session) { mutableStateOf(false) }
+    var probeResult by remember(session) { mutableStateOf<ServerRouteProbeResult?>(null) }
+    var errorMessage by remember(session) { mutableStateOf<String?>(null) }
+    var savedNote by remember(session) { mutableStateOf<String?>(null) }
+    var confirmClear by remember(session) { mutableStateOf(false) }
+
+    DisposableEffect(context, session) {
+        session.updateRouteNetwork(currentRouteNetwork(context))
+        val manager = runCatching { context.getSystemService(android.net.ConnectivityManager::class.java) }.getOrNull()
+        val callback = object : android.net.ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: android.net.Network) {
+                session.updateRouteNetwork(currentRouteNetwork(context))
+            }
+            override fun onCapabilitiesChanged(network: android.net.Network, capabilities: android.net.NetworkCapabilities) {
+                session.updateRouteNetwork(currentRouteNetwork(context))
+            }
+            override fun onLost(network: android.net.Network) {
+                session.updateRouteNetwork(currentRouteNetwork(context))
+            }
+        }
+        val registered = runCatching { manager?.registerDefaultNetworkCallback(callback) }.isSuccess
+        onDispose { if (registered) runCatching { manager?.unregisterNetworkCallback(callback) } }
+    }
+
+    fun runProbe() {
+        if (testing || offline) return
+        testing = true
+        scope.launch {
+            try {
+                probeResult = session.testRouteConnection()
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                testing = false
+            }
+        }
+    }
+
+    fun applyImmediatePolicy() {
+        val next = session.routeConfig.copy(
+            mode = mode,
+            bypassProxyOnLAN = bypassProxyOnLAN,
+            attachProxyOnWAN = attachProxyOnWAN
+        )
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { vault.saveRoute(next, session) }
+                errorMessage = null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                errorMessage = "Couldn’t save connection preferences."
+            }
+        }
+    }
+
+    fun saveDraft() {
+        if (saving) return
+        focus.clearFocus()
+        errorMessage = null
+        savedNote = null
+        probeResult = null
+        val trimmed = lanDraft.trim()
+        val effectiveAllowHttp = session.allowsLocalHttp && allowLocalHTTP
+        val candidate = ServerRouteConfig(
+            lanURL = trimmed.takeIf { it.isNotEmpty() },
+            allowLocalHTTP = effectiveAllowHttp,
+            mode = mode,
+            lanSSIDs = ServerRouteConfig.parseSSIDs(ssidsDraft),
+            bypassProxyOnLAN = bypassProxyOnLAN,
+            attachProxyOnWAN = attachProxyOnWAN
+        )
+        val validated = try {
+            candidate.validated()
+        } catch (_: IllegalArgumentException) {
+            errorMessage = if (!session.allowsLocalHttp) {
+                "Enter an HTTPS address."
+            } else if (allowLocalHTTP) {
+                "Enter an HTTPS address, or an HTTP private IPv4 (10.x, 172.16–31.x, 192.168.x) or .local address."
+            } else {
+                "Enter an HTTPS address, or allow unencrypted HTTP on LAN for a local address."
+            }
+            return
+        }
+        saving = true
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { vault.saveRoute(validated, session) }
+                val saved = session.routeConfig
+                lanDraft = saved.lanURL.orEmpty()
+                ssidsDraft = saved.lanSSIDs.joinToString(", ")
+                savedNote = if (saved.lanURL == null) {
+                    "LAN URL cleared."
+                } else {
+                    "Saved LAN settings. Offline library and queues stay unchanged."
+                }
+                if (saved.lanURL != null && !offline) {
+                    runProbe()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                errorMessage = "Couldn’t save LAN settings."
+            } finally {
+                saving = false
+            }
+        }
+    }
+
+    fun clearLANURL() {
+        confirmClear = false
+        lanDraft = ""
+        allowLocalHTTP = false
+        ssidsDraft = ""
+        mode = ServerRouteMode.Auto
+        probeResult = null
+        errorMessage = null
+        val next = ServerRouteConfig(
+            lanURL = null,
+            allowLocalHTTP = false,
+            mode = ServerRouteMode.Auto,
+            lanSSIDs = emptyList(),
+            bypassProxyOnLAN = bypassProxyOnLAN,
+            attachProxyOnWAN = attachProxyOnWAN
+        )
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { vault.saveRoute(next, session) }
+                savedNote = "LAN URL removed."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                errorMessage = "Couldn’t remove LAN URL."
+            }
+        }
+    }
+
+    BackHandler(enabled = !confirmClear) { close() }
+    if (!television) {
+        SettingsGesture(open = false, enabled = !confirmClear, preview = SwipeTarget.Settings()) { close() }
+    }
+
+    Column(
+        Modifier.fillMaxSize()
+            .imePadding()
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = 24.dp + LocalDockInset.current),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        if (!television) {
+            SettingsHeader(language[InterfaceLabel.Settings], close)
+            PhoneSettingTitle("Server connection")
+        } else {
+            Key(language[InterfaceLabel.Back], click = close)
+            Heading("Server connection")
+        }
+
+        RouteSectionPanel(television) {
+            Text("Active route", color = lime, style = MaterialTheme.typography.titleMedium)
+            RouteFactRow(
+                label = "Status",
+                value = routeState.badgeTitle,
+                highlight = routeState.activeRoute == ServerRouteKind.LAN
+            )
+            RouteFactRow("Active URL", routeState.activeAddress, monospace = true)
+            RouteFactRow("Primary (WAN)", routeState.remoteAddress, monospace = true)
+            RouteFactRow("Network", if (offline) "Offline mode" else routeNetworkLabel(routeState.network))
+            if (session.hasProxyCredentials) {
+                RouteFactRow(
+                    "Proxy headers",
+                    if (routeState.usingProxyHeaders) "Attached" else "Bypassed"
+                )
+            }
+            if (routeState.fallbackActive) {
+                Text(
+                    "Local (LAN) URL was unreachable; using Remote (WAN) URL.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = muted
+                )
+            }
+            val currentProbe = probeResult
+            if (currentProbe != null) {
+                val prefix = if (currentProbe.reachable) "Verified" else "Unreachable"
+                val code = currentProbe.statusCode?.let { " (HTTP $it)" }.orEmpty()
+                val detail = currentProbe.errorMessage?.let { " · $it" }.orEmpty()
+                Text(
+                    "$prefix ${currentProbe.route.label}$code$detail",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (currentProbe.reachable) lime else warning
+                )
+            } else if (!routeState.lastError.isNullOrBlank()) {
+                Text(
+                    routeState.lastError.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = muted
+                )
+            }
+            if (television) {
+                Key(if (testing) "Testing…" else "Test connection") {
+                    if (!testing && !offline) runProbe()
+                }
+            } else {
+                SecondaryButton(
+                    onClick = ::runProbe,
+                    enabled = !testing && !offline
+                ) {
+                    Text(if (testing) "Testing…" else "Test connection")
+                }
+            }
+        }
+
+        RouteSectionPanel(television) {
+            Text("Switching & proxy", color = lime, style = MaterialTheme.typography.titleMedium)
+            Text("Route mode", color = lettering)
+            if (!television) {
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    ServerRouteMode.entries.forEachIndexed { index, option ->
+                        SegmentedButton(
+                            selected = mode == option,
+                            onClick = {
+                                if (mode != option) {
+                                    mode = option
+                                    applyImmediatePolicy()
+                                }
+                            },
+                            shape = SegmentedButtonDefaults.itemShape(index, ServerRouteMode.entries.size),
+                            colors = phoneSegmentColors(),
+                            icon = {},
+                            label = { Text(option.label) }
+                        )
+                    }
+                }
+            } else {
+                Choices(ServerRouteMode.entries, mode, { it.label }) { option ->
+                    if (mode != option) {
+                        mode = option
+                        applyImmediatePolicy()
+                    }
+                }
+            }
+            Text(
+                "Use Local (LAN) on Wi-Fi or wired networks when reachable, and fall back immediately to Remote (WAN) on cellular or timeout.",
+                style = MaterialTheme.typography.bodySmall,
+                color = muted
+            )
+
+            HorizontalDivider(color = muted.copy(alpha = .35f))
+
+            if (!television) {
+                DownloadToggle("Bypass proxy headers on LAN", bypassProxyOnLAN) {
+                    bypassProxyOnLAN = it
+                    applyImmediatePolicy()
+                }
+            } else {
+                Key("Bypass proxy headers on LAN · " + if (bypassProxyOnLAN) "On" else "Off", bypassProxyOnLAN) {
+                    bypassProxyOnLAN = !bypassProxyOnLAN
+                    applyImmediatePolicy()
+                }
+            }
+            Text(
+                "Skip Cloudflare Access service headers when routing over LAN.",
+                style = MaterialTheme.typography.bodySmall,
+                color = muted
+            )
+
+            if (!television) {
+                DownloadToggle("Attach proxy headers on WAN", attachProxyOnWAN) {
+                    attachProxyOnWAN = it
+                    applyImmediatePolicy()
+                }
+            } else {
+                Key("Attach proxy headers on WAN · " + if (attachProxyOnWAN) "On" else "Off", attachProxyOnWAN) {
+                    attachProxyOnWAN = !attachProxyOnWAN
+                    applyImmediatePolicy()
+                }
+            }
+            Text(
+                if (session.hasProxyCredentials) {
+                    "Send configured Cloudflare Access service headers on Remote (WAN) requests."
+                } else {
+                    "Applies when Cloudflare Access proxy credentials are configured at sign-in."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = muted
+            )
+        }
+
+        RouteSectionPanel(television) {
+            Text("Local (LAN) URL", color = lime, style = MaterialTheme.typography.titleMedium)
+            OutlinedTextField(
+                value = lanDraft,
+                onValueChange = {
+                    lanDraft = it
+                    errorMessage = null
+                    savedNote = null
+                },
+                modifier = Modifier.fillMaxWidth().ownHorizontalDrag(),
+                singleLine = true,
+                label = { Text("Local (LAN) URL") },
+                placeholder = { Text("https://music.local or http://192.168.1.50:8688") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
+                trailingIcon = if (lanDraft.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { lanDraft = ""; errorMessage = null }) {
+                            Icon(painterResource(R.drawable.oh_x), "Clear LAN URL")
+                        }
+                    }
+                } else null
+            )
+
+            if (session.allowsLocalHttp) {
+                if (!television) {
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .toggleable(allowLocalHTTP, role = androidx.compose.ui.semantics.Role.Checkbox) {
+                                allowLocalHTTP = it
+                                errorMessage = null
+                            },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Allow unencrypted HTTP on LAN", Modifier.weight(1f), color = lettering)
+                        DraftCheck(allowLocalHTTP, null)
+                    }
+                } else {
+                    Key("Allow unencrypted HTTP on LAN · " + if (allowLocalHTTP) "On" else "Off", allowLocalHTTP) {
+                        allowLocalHTTP = !allowLocalHTTP
+                        errorMessage = null
+                    }
+                }
+                Text(
+                    "Use a private IPv4 address (10.x, 172.16–31.x, 192.168.x) or .local name. Proxy tokens are never sent over HTTP.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = muted
+                )
+            } else {
+                Text(
+                    "HTTPS only in this distribution.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = muted
+                )
+            }
+
+            OutlinedTextField(
+                value = ssidsDraft,
+                onValueChange = {
+                    ssidsDraft = it
+                    errorMessage = null
+                    savedNote = null
+                },
+                modifier = Modifier.fillMaxWidth().ownHorizontalDrag(),
+                singleLine = true,
+                label = { Text("LAN Wi-Fi SSIDs (optional)") },
+                placeholder = { Text("HomeWiFi, StudioWiFi") },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { focus.clearFocus() })
+            )
+            Text(
+                "Comma-separated Wi-Fi network names. Leave blank to check LAN on any Wi-Fi or wired network.",
+                style = MaterialTheme.typography.bodySmall,
+                color = muted
+            )
+            if (routeState.network.transport == ServerRouteNetwork.Transport.Wifi &&
+                routeState.network.ssid == null &&
+                ServerRouteConfig.parseSSIDs(ssidsDraft).isNotEmpty()
+            ) {
+                Text(
+                    "Wi-Fi network name is unavailable without location permission; leave SSIDs blank to allow any Wi-Fi network.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = muted
+                )
+            }
+
+            errorMessage?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = warning)
+            } ?: savedNote?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = lime)
+            }
+
+            if (television) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Key(if (saving) "Saving…" else "Save LAN settings", true) { saveDraft() }
+                    if (routeState.lanURL != null) {
+                        Key("Remove LAN URL") { confirmClear = true }
+                    }
+                }
+            } else {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PrimaryButton(
+                        onClick = ::saveDraft,
+                        enabled = !saving,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (saving) "Saving…" else "Save LAN settings")
+                    }
+                    if (routeState.lanURL != null) {
+                        SecondaryButton(
+                            onClick = { confirmClear = true },
+                            enabled = !saving
+                        ) {
+                            Text("Remove LAN URL", color = warning)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("Remove Local (LAN) URL?") },
+            text = { Text("The app will connect using only your primary Remote (WAN) URL. Downloads and queues stay intact.") },
+            confirmButton = {
+                TextButton(onClick = ::clearLANURL) { Text("Remove LAN URL", color = warning) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClear = false }) { Text("Cancel") }
+            }
+        )
     }
 }

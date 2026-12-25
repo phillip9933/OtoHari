@@ -18,7 +18,8 @@ class QuickSelection internal constructor(val tracks: List<Track>, val index: In
     suspend fun shuffledStart(session: DroppedNeedle.Session): QuickSelection {
         val origin = requireNotNull(next)
         require(index == 0 && station == null && !downloaded)
-        val page = session.tracks(origin.favorites, source = origin.source, term = origin.term,
+        val page = if (session.offlineOnly) return QuickSelection(tracks.shuffled(), 0, null, null, false)
+        else session.tracks(origin.favorites, source = origin.source, term = origin.term,
             shuffle = true, filter = origin.filter)
         if (page.tracks.isEmpty()) throw IOException()
         val more = page.next?.let { origin.copy(cursor = it, recent = false, shuffle = true, extent = page.extent) }
@@ -537,6 +538,101 @@ sealed class QuickMusic(val title: String) {
             return if (end == pins.size) items else items + QuickRow("More", folder = PinWindow(end))
         }
 
+        private val offlineShelves = setOf(
+            HomeShelf.Shuffle, HomeShelf.Tracks, HomeShelf.Favorites, HomeShelf.Rated,
+            HomeShelf.Listens, HomeShelf.Played, HomeShelf.LibraryAlbums, HomeShelf.LibraryArtists,
+            HomeShelf.LibraryGenres, HomeShelf.Genres, HomeShelf.Added, HomeShelf.Playlists,
+            HomeShelf.Smart, HomeShelf.SavedMixes
+        )
+
+        private fun offlinePlaylists(saved: DownloadedLibrary, layout: HomeLayout,
+                                     smartMatches: Map<String, List<String>> = emptyMap()): LibraryContents {
+            val base = saved.contents(LibraryBlock.Playlists).picks
+            val page = saved.playlistPage(layout.smart, smartMatches)
+            val combined = (page.picks + base).distinctBy { it.pin.key }
+                .sortedWith(compareBy({ it.pin.title.lowercase() }, { it.pin.key }))
+            return LibraryContents(combined, note = if (combined.isEmpty()) InterfaceLabel.SavedPlaylistHint else null)
+        }
+
+        private fun offlineAlbumGroups(tracks: List<Track>, saved: DownloadedLibrary, shelf: String): List<Pick> {
+            val groups = linkedMapOf<String, MutableList<Track>>()
+            for (track in tracks) {
+                val artist = track.albumArtistName?.takeIf { it.isNotBlank() } ?: track.artist
+                val key = track.albumId.takeIf(String::isNotEmpty)?.let { "id:$it" }
+                    ?: "name:${artist.length}:$artist${track.album}"
+                groups.getOrPut(key) { mutableListOf() }.add(track)
+            }
+            return groups.map { (id, group) ->
+                val first = group.first()
+                val artist = (first.albumArtistName ?: first.artist).ifBlank { "Unknown artist" }
+                Pick(Pin(Kind.Album, id, first.album.ifBlank { "Unknown album" }, artist), shelf, group.sortedWith(saved.albumOrder))
+            }.sortedWith(compareBy({ it.pin.title.lowercase() }, { it.pin.key }))
+        }
+
+        /** Search downloaded + playback-cached tracks, collections, and local smart playlists with zero network calls. */
+        suspend fun offlineCatalogSearch(
+            query: String,
+            downloads: DownloadedLibrary?,
+            page: CatalogPage? = null,
+            lists: List<DeviceList> = emptyList(),
+            smartMatches: Map<String, List<String>> = emptyMap()
+        ): CatalogMatches {
+            val term = query.trim()
+            if (term.isEmpty()) return CatalogMatches(emptyList(), false, page = page)
+            if (SongLink.present(term)) return CatalogMatches(emptyList(), false, notice = "Go online to look up song links.")
+            if (downloads == null) return CatalogMatches(emptyList(), false, page = page)
+            val playlists = LibraryContents(
+                (downloads.playlistPage(lists, smartMatches).picks + downloads.contents(LibraryBlock.Playlists).picks)
+                    .distinctBy { it.pin.key }
+                    .sortedWith(compareBy({ it.pin.title.lowercase() }, { it.pin.key }))
+            )
+            val hits = DownloadSearch.build(downloads, playlists).results(term)
+            val tracks = hits[LibraryBlock.Tracks]?.songs.orEmpty()
+            val artists = hits[LibraryBlock.Artists]?.picks.orEmpty()
+            val albums = hits[LibraryBlock.Albums]?.picks.orEmpty()
+            val genres = hits[LibraryBlock.Genres]?.picks.orEmpty()
+            val playlistHits = hits[LibraryBlock.Playlists]?.picks.orEmpty()
+            fun normalize(pin: Pin) = if ((pin.kind == Kind.Album || pin.kind == Kind.Artist) && pin.id.startsWith("id:"))
+                pin.copy(id = pin.id.removePrefix("id:")) else pin
+            if (page != null) {
+                val (local, collections, size) = when (page.bucket) {
+                    CatalogBucket.Tracks -> {
+                        val slice = if (page.offset >= tracks.size) emptyList() else tracks.drop(page.offset).take(CatalogPage.SIZE)
+                        Triple(slice, emptyList<Pin>(), slice.size)
+                    }
+                    CatalogBucket.Albums -> {
+                        val slice = if (page.offset >= albums.size) emptyList() else albums.drop(page.offset).take(CatalogPage.SIZE)
+                        Triple(emptyList<Track>(), slice.map { normalize(it.pin) }, slice.size)
+                    }
+                    CatalogBucket.Artists -> {
+                        val slice = if (page.offset >= artists.size) emptyList() else artists.drop(page.offset).take(CatalogPage.SIZE)
+                        Triple(emptyList<Track>(), slice.map { normalize(it.pin) }, slice.size)
+                    }
+                }
+                return CatalogMatches(emptyList(), false, local = local, collections = collections,
+                    page = page, next = page.next(size))
+            }
+            val collections = (artists + albums + playlistHits + genres).map { normalize(it.pin) }
+            val categories = buildList {
+                if (artists.isNotEmpty()) add(CatalogBucket.Artists)
+                if (albums.isNotEmpty()) add(CatalogBucket.Albums)
+                if (tracks.isNotEmpty()) add(CatalogBucket.Tracks)
+            }
+            return CatalogMatches(emptyList(), false, local = tracks, collections = collections, categories = categories)
+        }
+
+        private fun offlinePinRows(saved: DownloadedLibrary, layout: HomeLayout, displays: Map<String, ShelfDisplay>,
+                                   filters: List<FilteredSection>, smartMatches: Map<String, List<String>>,
+                                   offset: Int, limit: Int): List<QuickRow> {
+            require(limit in 2..100)
+            val picks = saved.home(layout, displays, filters, smartMatches)
+                .firstOrNull { it.key == ShelfDisplay.PINS }?.page?.picks.orEmpty()
+            if (offset >= picks.size) return emptyList()
+            val end = if (picks.size - offset > limit) offset + limit - 1 else picks.size
+            val items = collections(picks.subList(offset, end), downloaded = true)
+            return if (end == picks.size) items else items + QuickRow("More", folder = PinWindow(end))
+        }
+
         /** Limit the browser surface without truncating playback of long playlists. */
         fun window(rows: List<QuickRow>, limit: Int): List<QuickRow> {
             require(limit in 2..100)
@@ -565,31 +661,277 @@ sealed class QuickMusic(val title: String) {
         return first.tracks
     }
 
+    private fun QuickRow.isServerOnly(): Boolean {
+        if (sample != null) return true
+        return when (val route = folder) {
+            is Credits, is SoundMix, is Matches, is ArtistReleases, is ArtistAlbum,
+            is Chart, is GenrePicks, is ListeningGroups, is Members, is PlaylistChoices,
+            is Suggestions, is ByEar, is EarSeeds, is NextPick, is Arrivals, is Arrival,
+            is Replay, is Recommendation, is LibrarySongs, is Discover, is Board, is Later, is Catalog -> true
+            is Shelf -> route.shelf !in offlineShelves
+            is Browse -> route.source.destination == Destination.Discover ||
+                route.source.detail?.kind == Kind.Radio ||
+                route.source.detail?.kind == Kind.Similar ||
+                route.source.artistSection == ArtistSection.Related
+            is Group -> route.entries.isNotEmpty() && route.entries.all { it.isServerOnly() }
+            is More -> route.remaining.isNotEmpty() && route.remaining.all { it.isServerOnly() }
+            else -> false
+        }
+    }
+
+    private suspend fun offlineBrowse(source: BrowseSource, saved: DownloadedLibrary, layout: HomeLayout,
+                                      smartMatches: Map<String, List<String>>): List<QuickRow> {
+        if (source.section != null) {
+            val filtered = saved.filtered(source.section) ?: return emptyList()
+            return filtered.grouped?.let { collections(it.picks, downloaded = true) }
+                ?: songs(filtered.songs(), downloaded = true)
+        }
+        if (source.historyShelf != null) {
+            return when (source.historyShelf) {
+                HomeShelf.Listens -> songs(saved.recentPlays, downloaded = true)
+                HomeShelf.Played -> {
+                    val order = saved.recentPlays.map { it.albumId }.filter { it.isNotEmpty() }.distinct()
+                    if (order.isEmpty()) emptyList() else {
+                        val groups = saved.contents(LibraryBlock.Albums).picks.associateBy { it.tracks.first().albumId }
+                        collections(order.mapNotNull(groups::get), downloaded = true)
+                    }
+                }
+                else -> emptyList()
+            }
+        }
+        val pin = source.detail
+        if (pin != null) {
+            return when (pin.kind) {
+                Kind.Track -> songs(listOfNotNull(saved.byID[pin.id]), downloaded = true)
+                Kind.Album -> {
+                    val rawId = pin.id.removePrefix("id:")
+                    val tracks = saved.saved.filter { track ->
+                        track.albumId == rawId || (track.albumId.isEmpty() && run {
+                            val artist = track.albumArtistName?.takeIf { it.isNotBlank() } ?: track.artist
+                            "name:${artist.length}:$artist${track.album}" == pin.id || track.album == pin.title
+                        })
+                    }.sortedWith(saved.albumOrder)
+                    songs(tracks, downloaded = true)
+                }
+                Kind.CatalogAlbum -> songs(saved.saved.filter { it.seed?.album.equals(pin.id, true) }.sortedWith(saved.albumOrder), downloaded = true)
+                Kind.CatalogArtist -> songs(saved.saved.filter { it.seed?.artist.equals(pin.id, true) }.sortedWith(saved.sequence), downloaded = true)
+                Kind.Artist -> {
+                    if (source.artistSection == ArtistSection.Related) return emptyList()
+                    val rawId = pin.id.removePrefix("id:")
+                    val memberTracks = DownloadCollection.from(pin)?.key?.let { saved.index?.members?.get(it) }
+                        ?.filterNot { saved.index?.excludes(it) == true }?.mapNotNull(saved.byID::get)
+                    val tracks = memberTracks ?: saved.artistPage(ArtistScope.All).picks.find {
+                        it.pin.id == pin.id || it.pin.id == "id:$rawId" || it.pin.id.removePrefix("id:") == rawId
+                    }?.tracks ?: saved.saved.filter { it.artistId == rawId || it.albumArtistId == rawId }.sortedWith(saved.sequence)
+                    when (source.artistSection) {
+                        ArtistSection.Albums -> collections(offlineAlbumGroups(tracks, saved, pin.title), downloaded = true)
+                        ArtistSection.Appearances -> {
+                            val appearances = tracks.filter { track ->
+                                if (track.albumArtistId != null && rawId.isNotEmpty()) track.albumArtistId != rawId && track.artistId == rawId
+                                else track.albumArtistName?.let { !track.artist.equals(it, ignoreCase = true) } == true
+                            }
+                            collections(offlineAlbumGroups(appearances, saved, pin.title), downloaded = true)
+                        }
+                        ArtistSection.Favorites -> songs(tracks.filter { saved.feedback[it.id, FeedbackField.Favorite]?.value == 1 }, downloaded = true)
+                        ArtistSection.Rated -> songs(tracks.filter { (saved.feedback[it.id, FeedbackField.Rating]?.value ?: 0) >= 1 }, downloaded = true)
+                        else -> songs(tracks, downloaded = true)
+                    }
+                }
+                Kind.Genre -> songs(saved.saved.filter { it.seed?.genre.equals(pin.id, true) }.sortedWith(saved.sequence), downloaded = true)
+                Kind.Playlist, Kind.Smart, Kind.LocalSmart ->
+                    songs(offlinePlaylists(saved, layout, smartMatches).picks.find { it.pin.key == pin.key }?.tracks.orEmpty(), downloaded = true)
+                Kind.CustomMix ->
+                    songs(layout.mixes.find { it.id == pin.id }?.let { DownloadedMixIndex(saved.byID).songs(it) }.orEmpty(), downloaded = true)
+                Kind.Mix -> songs(pin.lastBatch.mapNotNull(saved.byID::get), downloaded = true)
+                Kind.Radio, Kind.Similar -> emptyList()
+            }
+        }
+        val term = if (source.searchable) source.query.trim() else ""
+        val folded = DownloadSearch.fold(term)
+        return when (source.destination) {
+            Destination.All -> {
+                val hits = DownloadSearch.build(saved, offlinePlaylists(saved, layout, smartMatches)).results(term)
+                val picks = listOf(LibraryBlock.Artists, LibraryBlock.Albums, LibraryBlock.Genres, LibraryBlock.Playlists)
+                    .flatMap { hits[it]?.picks.orEmpty() }
+                collections(picks, downloaded = true) + songs(hits[LibraryBlock.Tracks]?.songs.orEmpty(), downloaded = true)
+            }
+            Destination.Tracks -> {
+                val tracks = if (source.rules.count > 0 && source.playlistRules.canEvaluateSaved()) {
+                    source.playlistRules.savedIDs(saved.saved, saved.feedback, term, favoritesOnly = false, checkMissing = false) { false }
+                        .mapNotNull(saved.byID::get)
+                } else saved.saved.filter(DownloadSearch.matchesSong(term)).sortedBy { it.title.lowercase() }
+                songs(tracks, downloaded = true)
+            }
+            Destination.Favorites -> {
+                val tracks = if (source.rules.count > 0 && source.playlistRules.canEvaluateSaved()) {
+                    source.playlistRules.savedIDs(saved.saved, saved.feedback, term, favoritesOnly = true, checkMissing = false) { false }
+                        .mapNotNull(saved.byID::get)
+                } else saved.contents(LibraryBlock.Favorites).songs.filter(DownloadSearch.matchesSong(term))
+                songs(tracks, downloaded = true)
+            }
+            Destination.Albums -> {
+                val hits = DownloadSearch.build(saved).results(term, LibraryBlock.Albums)[LibraryBlock.Albums]?.picks.orEmpty()
+                collections(hits, downloaded = true)
+            }
+            Destination.Added -> {
+                val picks = saved.contents(LibraryBlock.Added).picks.filter {
+                    folded.isEmpty() || DownloadSearch.fold(it.pin.title).contains(folded) || DownloadSearch.fold(it.pin.detail).contains(folded)
+                }
+                collections(picks, downloaded = true)
+            }
+            Destination.Artists -> {
+                val picks = saved.artistPage(source.artistScope).picks.filter {
+                    folded.isEmpty() || DownloadSearch.fold(it.pin.title).contains(folded)
+                }
+                collections(picks, downloaded = true)
+            }
+            Destination.Genres -> {
+                val hits = DownloadSearch.build(saved).results(term, LibraryBlock.Genres)[LibraryBlock.Genres]?.picks.orEmpty()
+                collections(hits, downloaded = true)
+            }
+            Destination.Playlists -> {
+                val picks = offlinePlaylists(saved, layout, smartMatches).picks.filter {
+                    folded.isEmpty() || DownloadSearch.fold(it.pin.title).contains(folded)
+                }
+                collections(picks, downloaded = true)
+            }
+            Destination.Home -> songs(saved.saved.filter { it.dateAdded != null }.sortedByDescending { it.dateAdded }, downloaded = true)
+            Destination.Discover, Destination.Library, Destination.Queue, Destination.Downloads -> emptyList()
+        }
+    }
+
+    private fun offlineShelf(shelf: HomeShelf, saved: DownloadedLibrary, layout: HomeLayout,
+                             smartMatches: Map<String, List<String>>): List<QuickRow> = when (shelf) {
+        HomeShelf.Shuffle -> songs(saved.saved.shuffled(), downloaded = true)
+        HomeShelf.Tracks -> songs(saved.contents(LibraryBlock.Tracks).songs, downloaded = true)
+        HomeShelf.Favorites -> songs(saved.contents(LibraryBlock.Favorites).songs, downloaded = true)
+        HomeShelf.Rated -> songs(saved.saved.filter { (saved.feedback[it.id, FeedbackField.Rating]?.value ?: 0) >= 4 }
+            .sortedBy { it.title.lowercase() }, downloaded = true)
+        HomeShelf.Listens -> songs(saved.recentPlays, downloaded = true)
+        HomeShelf.Played -> {
+            val order = saved.recentPlays.map { it.albumId }.filter { it.isNotEmpty() }.distinct()
+            if (order.isEmpty()) emptyList() else {
+                val groups = saved.contents(LibraryBlock.Albums).picks.associateBy { it.tracks.first().albumId }
+                collections(order.mapNotNull(groups::get), downloaded = true)
+            }
+        }
+        HomeShelf.LibraryAlbums -> collections(saved.contents(LibraryBlock.Albums).picks, downloaded = true)
+        HomeShelf.LibraryArtists -> collections(saved.contents(LibraryBlock.Artists).picks, downloaded = true)
+        HomeShelf.Genres, HomeShelf.LibraryGenres -> collections(saved.contents(LibraryBlock.Genres).picks, downloaded = true)
+        HomeShelf.Added -> collections(saved.contents(LibraryBlock.Added).picks, downloaded = true)
+        HomeShelf.Playlists -> collections(saved.contents(LibraryBlock.Playlists).picks.filter { it.pin.kind == Kind.Playlist }, downloaded = true)
+        HomeShelf.Smart -> {
+            val device = layout.smart.mapNotNull { list ->
+                saved.deviceTracks(list, smartMatches[list.id].orEmpty()).takeIf { it.isNotEmpty() }
+                    ?.let { Pick(list.pin, HomeShelf.Smart.title, it) }
+            }
+            val synced = saved.contents(LibraryBlock.Playlists).picks.filter { it.pin.kind == Kind.Smart }
+            collections(device + synced, downloaded = true)
+        }
+        HomeShelf.SavedMixes -> {
+            val mixIndex = DownloadedMixIndex(saved.byID)
+            val mixes = layout.mixes.mapNotNull { mix ->
+                mixIndex.songs(mix).takeIf { it.isNotEmpty() }?.let { Pick(mix.pin, HomeShelf.SavedMixes.title, it) }
+            }
+            collections(mixes, downloaded = true)
+        }
+        else -> emptyList()
+    }
+
     suspend fun load(session: DroppedNeedle.Session, layout: HomeLayout, downloads: DownloadedLibrary? = null,
                      limit: Int = 41, discover: DiscoverLayout = DiscoverLayout(),
                      filters: List<FilteredSection> = emptyList(), displays: Map<String, ShelfDisplay> = emptyMap(),
                      playing: Track? = null, libraryLayout: LibraryLayout? = null,
-                     includeSamples: Boolean = false): List<QuickRow> {
-        return read(session, layout, downloads, limit, discover, filters, displays, playing, libraryLayout, includeSamples).rows
+                     includeSamples: Boolean = false,
+                     smartMatches: Map<String, List<String>> = emptyMap()): List<QuickRow> {
+        return read(session, layout, downloads, limit, discover, filters, displays, playing, libraryLayout, includeSamples,
+            smartMatches = smartMatches).rows
     }
 
     suspend fun read(session: DroppedNeedle.Session, layout: HomeLayout, downloads: DownloadedLibrary? = null,
                      limit: Int = 41, discover: DiscoverLayout = DiscoverLayout(),
                      filters: List<FilteredSection> = emptyList(), displays: Map<String, ShelfDisplay> = emptyMap(),
                      playing: Track? = null, libraryLayout: LibraryLayout? = null,
-                     includeSamples: Boolean = false, language: AppLanguage = AppLanguage.en): QuickRead {
+                     includeSamples: Boolean = false, language: AppLanguage = AppLanguage.en,
+                     smartMatches: Map<String, List<String>> = emptyMap()): QuickRead {
         var picks = emptyList<Pick>()
         var opened: Pin? = null
         var mix: DailyMix? = null
         if (session.offlineOnly) {
-            if (this === Library) return Files().read(session, layout, downloads, limit)
-            if (this is Search && block == LibraryBlock.Tracks) {
-                val term = requireNotNull(searchTerm(term))
-                val matches = requireNotNull(downloads).saved.filter(DownloadSearch.matchesSong(term))
-                return QuickRead(window(songs(matches, downloaded = true), limit))
+            val saved = downloads ?: return when (this) {
+                is Songs -> QuickRead(window(songs(tracks, downloaded = downloaded), limit))
+                is More -> QuickRead(window(remaining.filterNot { it.isServerOnly() }, limit))
+                is Group -> QuickRead(window(entries.filterNot { it.isServerOnly() }, limit))
+                is SongOptions -> {
+                    val song = choice.song
+                    QuickRead(window((listOf(QuickRow("Play from here", song.artist, selection = choice, homePin = song.pin())) +
+                        songRows(song)).filterNot { it.isServerOnly() }, limit))
+                }
+                is CollectionOptions -> QuickRead(window(collectionOptions(pin, false).filterNot { it.isServerOnly() }, limit))
+                Lists -> QuickRead(window(folders(buildList {
+                    add(Browse("Saved playlists", BrowseSource(Destination.Playlists)))
+                    add(Shelf(HomeShelf.Smart))
+                    if (layout.mixes.isNotEmpty()) add(Shelf(HomeShelf.SavedMixes))
+                }), limit))
+                else -> QuickRead()
             }
-            if (this is Shelf && shelf == HomeShelf.Shuffle)
-                return QuickRead(window(songs(requireNotNull(downloads).saved.shuffled(), downloaded = true), limit))
+            when (this) {
+                Library -> return Files().read(session, layout, saved, limit, smartMatches = smartMatches)
+                Discover, is Board, is Panel, is ListeningGroups, is Members, is PlaylistChoices, is Suggestions,
+                is ByEar, is EarSeeds, is SoundMix, is Matches, is ArtistReleases, is ArtistAlbum, is Chart,
+                is GenrePicks, is Credits, is LibrarySongs, is Recommendation, is NextPick, is Arrivals, is Arrival,
+                is Replay, is Later, Queue -> return QuickRead()
+                Lists -> return QuickRead(window(folders(buildList {
+                    add(Browse("Saved playlists", BrowseSource(Destination.Playlists)))
+                    add(Shelf(HomeShelf.Smart))
+                    if (layout.mixes.isNotEmpty()) add(Shelf(HomeShelf.SavedMixes))
+                }), limit))
+                Pins -> return QuickRead(offlinePinRows(saved, layout, displays, filters, smartMatches, 0, limit))
+                is PinWindow -> return QuickRead(offlinePinRows(saved, layout, displays, filters, smartMatches, offset, limit))
+                is Shelf -> return QuickRead(window(offlineShelf(shelf, saved, layout, smartMatches), limit))
+                is Search -> {
+                    val query = requireNotNull(searchTerm(term))
+                    require(block in searchBlocks)
+                    val rows = when (block) {
+                        LibraryBlock.Tracks -> songs(saved.saved.filter(DownloadSearch.matchesSong(query)), downloaded = true)
+                        LibraryBlock.Favorites -> songs(saved.contents(LibraryBlock.Favorites).songs.filter(DownloadSearch.matchesSong(query)), downloaded = true)
+                        LibraryBlock.Playlists -> {
+                            val hits = DownloadSearch.build(saved, offlinePlaylists(saved, layout, smartMatches)).results(query, block)[block]?.picks.orEmpty()
+                            collections(hits, downloaded = true)
+                        }
+                        else -> {
+                            val hits = DownloadSearch.build(saved).results(query, block)[block]?.picks.orEmpty()
+                            collections(hits, downloaded = true)
+                        }
+                    }
+                    return QuickRead(window(rows, limit))
+                }
+                is Browse -> return QuickRead(window(offlineBrowse(source, saved, layout, smartMatches), limit))
+                is Catalog -> {
+                    if (!includeSamples) return QuickRead()
+                    val hits = offlineCatalogSearch(term, saved, page, layout.smart, smartMatches)
+                    hits.notice?.let { throw QuickMenuNotice(it) }
+                    val playlists = offlinePlaylists(saved, layout, smartMatches)
+                    val searchHits = DownloadSearch.build(saved, playlists).results(term)
+                    val pickByKey = searchHits.values.flatMap { it.picks }.associateBy {
+                        val p = it.pin
+                        val normalized = if ((p.kind == Kind.Album || p.kind == Kind.Artist) && p.id.startsWith("id:"))
+                            p.copy(id = p.id.removePrefix("id:")) else p
+                        normalized.key
+                    }
+                    val folderRows = collections(hits.collections.mapNotNull { pickByKey[it.key] }, downloaded = true)
+                    return QuickRead(window(folderRows + songs(hits.local, downloaded = true), limit))
+                }
+                is Group -> return QuickRead(window(entries.filterNot { it.isServerOnly() }, limit))
+                is More -> return QuickRead(window(remaining.filterNot { it.isServerOnly() }, limit))
+                is SongOptions -> {
+                    val song = choice.song
+                    return QuickRead(window((listOf(QuickRow("Play from here", song.artist, selection = choice, homePin = song.pin())) +
+                        songRows(song)).filterNot { it.isServerOnly() }, limit))
+                }
+                is CollectionOptions -> return QuickRead(window(collectionOptions(pin, false).filterNot { it.isServerOnly() }, limit))
+                is Files, is Songs -> Unit
+            }
         }
         suspend fun browse(source: BrowseSource, cursor: String? = null): List<QuickRow> {
             val page = source.load(session, layout, cursor)
@@ -832,13 +1174,13 @@ sealed class QuickMusic(val title: String) {
             }
             is Queue -> emptyList()
             is Files -> {
-                val saved = requireNotNull(downloads)
+                val saved = downloads ?: return QuickRead()
                 if (block == null) {
                     val history = if (saved.recentPlays.isEmpty()) emptyList() else listOf(LibraryBlock.Played)
                     folders((history + listOf(LibraryBlock.Favorites, LibraryBlock.Playlists) + library).map { Files(it) })
                 }
                 else {
-                    val page = saved.contents(block)
+                    val page = if (block == LibraryBlock.Playlists) offlinePlaylists(saved, layout, smartMatches) else saved.contents(block)
                     if (block == LibraryBlock.Tracks || block == LibraryBlock.Favorites || block == LibraryBlock.Played)
                         songs(page.picks.mapNotNull { it.pin.directTrack }, downloaded = true)
                     else collections(page.picks, downloaded = true)

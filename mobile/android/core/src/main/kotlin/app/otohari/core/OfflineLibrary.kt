@@ -204,12 +204,21 @@ class OfflineLibrary(private val root: File) {
         check(companion(song, "cached").renameTo(companion(song, "automatic")))
     }
 
+    fun localLibrary(): DownloadedLibrary {
+        val songs = scan()
+        val index = runCatching { loadIndex() }.getOrNull()
+        val feedback = runCatching { loadFeedback() }.getOrDefault(FeedbackLedger())
+        val played = runCatching { loadPlayed(songs) }.getOrNull().orEmpty()
+        return DownloadedLibrary(songs.map { it.track }, index, feedback, played)
+    }
+
     suspend fun download(session: DroppedNeedle.Session, track: Track, automaticBudget: Long? = null,
                          quality: StreamQuality = StreamQuality(), progress: (Float) -> Unit): SavedTrack =
         downloadWith(http, session, track, automaticBudget, quality, progress)
 
     internal suspend fun downloadWith(client: okhttp3.Call.Factory, session: DroppedNeedle.Session, track: Track,
                                       automaticBudget: Long?, quality: StreamQuality, progress: (Float) -> Unit): SavedTrack {
+        if (session.offlineOnly) throw java.net.ConnectException("Offline mode")
         suspend fun attempt(profile: StreamQuality): SavedTrack? {
             val request = session.downloadRequest(track, profile)
             val converted = profile.codec != Codec.Original

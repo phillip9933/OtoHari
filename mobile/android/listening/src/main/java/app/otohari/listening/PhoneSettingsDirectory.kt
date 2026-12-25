@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
@@ -50,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import app.otohari.core.AppLanguage
 import app.otohari.core.Destination
 import app.otohari.core.InterfaceLabel
+import app.otohari.core.ServerRouteKind
 import app.otohari.core.SettingsTopic
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -333,8 +335,28 @@ internal fun PhoneSettingsDirectory(
     activeTab: SettingsTab = SettingsTab.Audio, onTabChange: (SettingsTab) -> Unit = {},
     selectedCategory: SettingsCategory? = null, onCategoryChange: (SettingsCategory?) -> Unit = {},
     profileRevision: Int = 0,
+    openServerConnection: () -> Unit = {},
     select: (SettingsTopic) -> Unit
 ) {
+    val context = LocalContext.current
+    val routeState by session.routeStateFlow.collectAsState()
+    DisposableEffect(context, session) {
+        session.updateRouteNetwork(currentRouteNetwork(context))
+        val manager = runCatching { context.getSystemService(android.net.ConnectivityManager::class.java) }.getOrNull()
+        val callback = object : android.net.ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: android.net.Network) {
+                session.updateRouteNetwork(currentRouteNetwork(context))
+            }
+            override fun onCapabilitiesChanged(network: android.net.Network, capabilities: android.net.NetworkCapabilities) {
+                session.updateRouteNetwork(currentRouteNetwork(context))
+            }
+            override fun onLost(network: android.net.Network) {
+                session.updateRouteNetwork(currentRouteNetwork(context))
+            }
+        }
+        val registered = runCatching { manager?.registerDefaultNetworkCallback(callback) }.isSuccess
+        onDispose { if (registered) runCatching { manager?.unregisterNetworkCallback(callback) } }
+    }
     val lang = LocalLanguage.current.active
     val labels = lang.settingsLabels()
     val prefs = player.preferences
@@ -500,6 +522,15 @@ internal fun PhoneSettingsDirectory(
             topic(SettingsTopic.Profile, InterfaceLabel.Profile, R.drawable.oh_user_round)
         }
         topic(SettingsTopic.Devices, InterfaceLabel.Devices, R.drawable.oh_smartphone)
+        val routeTerms = "server connection lan wan local remote url switch proxy cloudflare access wifi ssid auto"
+        if (!searching || words.all { routeTerms.contains(it, ignoreCase = true) }) {
+            add(SettingRow(
+                title = "Server connection",
+                icon = R.drawable.oh_wifi,
+                value = routeState.badgeTitle,
+                highlight = routeState.activeRoute == ServerRouteKind.LAN
+            ) { openServerConnection() })
+        }
         if (!offline) session.serverQrAddress?.let { address ->
             if (!searching || words.all { "show server qr code server address connect device".contains(it, ignoreCase = true) }) {
                 add(SettingRow("Show server QR code", R.drawable.oh_smartphone) { qrAddress = address })
@@ -566,7 +597,11 @@ internal fun PhoneSettingsDirectory(
         add(CategoryTile(
             SettingsCategory.Account,
             labels.account,
-            if (offline) lang[InterfaceLabel.SignOut] else "Devices & listening",
+            when {
+                offline -> lang[InterfaceLabel.SignOut]
+                routeState.lanURL != null -> "Devices, ${routeState.badgeTitle}"
+                else -> "Devices & listening"
+            },
             R.drawable.oh_headphones
         ))
         add(CategoryTile(

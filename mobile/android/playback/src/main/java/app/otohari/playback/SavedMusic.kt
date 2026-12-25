@@ -124,7 +124,7 @@ class SavedMusic internal constructor(private val context: android.content.Conte
 
     fun syncFeedback(manual: Boolean = false, only: String? = null) {
         if (feedbackWorker?.isActive == true || !scope.isActive || !state.value.ready) return
-        if (!online) {
+        if (offlineOnly || !online) {
             if (manual) editStatus.value = editStatus.value.copy(offline = true)
             return
         }
@@ -138,7 +138,7 @@ class SavedMusic internal constructor(private val context: android.content.Conte
             try {
                 for (edit in batch) {
                     ensureActive()
-                    if (!online) break
+                    if (offlineOnly || !online) break
                     if (edits.value[edit.id, edit.field] != edit) continue
                     val accepted = session.sendEdit(edit)
                     ensureActive()
@@ -187,7 +187,7 @@ class SavedMusic internal constructor(private val context: android.content.Conte
     }
 
     internal fun followQueue(queue: List<Track>, current: Int, one: Boolean, all: Boolean, sleep: Int) {
-        ahead.follow(queue, current, one, all, sleep, !editStatus.value.unreadable && !offlineOnly)
+        ahead.follow(queue, current, one, all, sleep, !editStatus.value.unreadable && !offlineOnly && online)
     }
 
     private var lastPlayed: AudioEntry? = null
@@ -229,6 +229,36 @@ class SavedMusic internal constructor(private val context: android.content.Conte
     }
 
     suspend fun matches(list: DeviceList) = withContext(matchIO) { disk.matches(list) }
+
+    fun localLibrary(): DownloadedLibrary {
+        val snapshot = state.value
+        return DownloadedLibrary(snapshot.songs.map { it.track }, snapshot.index ?: index, edits.value, snapshot.played.orEmpty())
+    }
+
+    suspend fun searchTracks(query: String): List<Track> = withContext(Dispatchers.Default) {
+        DownloadSearch.savedSongs(state.value.songs.map { it.track }, query)
+    }
+
+    suspend fun searchLocal(query: String, scope: LibraryBlock? = null,
+                            lists: List<DeviceList> = emptyList()): Map<LibraryBlock, LibraryContents> {
+        val library = localLibrary()
+        val confirmed = lists.associate { it.id to matches(it) }
+        return withContext(Dispatchers.Default) {
+            val playlists = if (scope == null || scope == LibraryBlock.Playlists) {
+                library.playlistPage(lists, confirmed)
+            } else null
+            DownloadSearch.build(library, playlists).results(query, scope)
+        }
+    }
+
+    fun smartMix(mix: LibraryMix, shuffleSeed: Int = kotlin.random.Random.nextInt()): List<Track> =
+        DownloadedMixIndex(local.mapValues { it.value.track }, shuffleSeed).songs(mix)
+
+    suspend fun smartPlaylist(list: DeviceList): List<Track> {
+        val library = localLibrary()
+        val confirmed = matches(list)
+        return withContext(Dispatchers.Default) { library.deviceTracks(list, confirmed) }
+    }
 
     fun rememberMatches(list: DeviceList, tracks: List<Track>) {
         scope.launch(matchIO) {
@@ -370,7 +400,9 @@ class SavedMusic internal constructor(private val context: android.content.Conte
         return if (failed == 0) Transfer.Done else Transfer.Failed
     }
 
-    fun refreshPlayed() = runBatch {
+    fun refreshPlayed() = runBatch(network = !offlineOnly && online) {
+        if (offlineOnly) return@runBatch "Turn off offline mode to update."
+        if (!online) return@runBatch "Waiting for a connection."
         val saved = local
         val times = mutableMapOf<String, Double>()
         val groups = withContext(Dispatchers.Default) { LibraryDetails.batches(saved.values.map { it.track }) }
@@ -391,7 +423,9 @@ class SavedMusic internal constructor(private val context: android.content.Conte
         "Cleared recent plays on this device."
     }
 
-    fun refreshDetails() = runBatch {
+    fun refreshDetails() = runBatch(network = !offlineOnly && online) {
+        if (offlineOnly) return@runBatch "Turn off offline mode to update."
+        if (!online) return@runBatch "Waiting for a connection."
         val saved = local
         var checked = 0
         var matched = 0
@@ -416,7 +450,9 @@ class SavedMusic internal constructor(private val context: android.content.Conte
             if (checked > matched) " No exact match for " + (checked - matched) + "." else ""
     }
 
-    fun refreshMarks() = runBatch {
+    fun refreshMarks() = runBatch(network = !offlineOnly && online) {
+        if (offlineOnly) return@runBatch "Turn off offline mode to update."
+        if (!online) return@runBatch "Waiting for a connection."
         val before = edits.value
         val tracks = state.value.songs.map { it.track }
         val favorites = session.favoriteIDs()
@@ -511,7 +547,7 @@ class SavedMusic internal constructor(private val context: android.content.Conte
     }
 
     fun syncIfDue(lists: List<DeviceList>, filters: List<FilteredSection>) {
-        if (session.offlineOnly) return
+        if (session.offlineOnly || !online) return
         val old = index ?: return
         val now = System.currentTimeMillis()
         if (!old.due(now, pauseUntil)) return
@@ -520,7 +556,7 @@ class SavedMusic internal constructor(private val context: android.content.Conte
         update(lists, filters)
     }
 
-    private fun allowed(policy: DownloadPolicy) = network.online && (!policy.unmetered || network.unmetered)
+    private fun allowed(policy: DownloadPolicy) = !offlineOnly && network.online && (!policy.unmetered || network.unmetered)
 
     // A cache change must not refresh collections or replace their current membership.
     fun changePlaybackCache(change: (DownloadPolicy) -> DownloadPolicy) = runBatch(network = false) {
@@ -546,12 +582,14 @@ class SavedMusic internal constructor(private val context: android.content.Conte
         }
     }
 
-    fun update(lists: List<DeviceList>, filters: List<FilteredSection>, next: DownloadPolicy? = null) = runBatch {
+    fun update(lists: List<DeviceList>, filters: List<FilteredSection>, next: DownloadPolicy? = null) = runBatch(network = !offlineOnly) {
         val original = requireNotNull(index)
         val old = next?.let { original.editing(it) } ?: original
         currentCoroutineContext().ensureActive()
         if (next != null) persistPolicy(original, old)
         currentCoroutineContext().ensureActive()
+        if (offlineOnly) return@runBatch if (old.policy.sources.isEmpty())
+            "Automatic downloads off." else "Turn off offline mode to download."
         network.pauseDownloads(session.offlineScope, 0)
         pauseUntil = System.currentTimeMillis() + 300000L
         if (old.policy.sources.isNotEmpty() && !allowed(old.policy)) {
