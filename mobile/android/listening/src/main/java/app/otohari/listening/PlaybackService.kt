@@ -32,6 +32,7 @@ internal class PlaybackService : MediaSessionService() {
     private var previewControls: Job? = null
     private var widgetControls: AutoCloseable? = null
     private var taskerControls: AutoCloseable? = null
+    private var wearControls: AutoCloseable? = null
     private var audio: LibraryPlayer? = null
     var account: DroppedNeedle.Session? = null
         private set
@@ -206,6 +207,7 @@ internal class PlaybackService : MediaSessionService() {
         previewControls = media?.followPreviews(library, serviceScope)
         widgetControls = widgets?.followQueue(library, serviceScope)
         taskerControls = tasker?.attach(this, session, library, serviceScope)
+        wearControls = WearHost.bridge.attach(this, session, library, serviceScope)
         return library
     }
 
@@ -228,6 +230,8 @@ internal class PlaybackService : MediaSessionService() {
         widgetControls = null
         taskerControls?.close()
         taskerControls = null
+        wearControls?.close()
+        wearControls = null
         audio?.player?.pause()
         media?.let {
             removeSession(it)

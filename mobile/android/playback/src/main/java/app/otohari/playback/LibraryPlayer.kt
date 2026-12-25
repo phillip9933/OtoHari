@@ -28,17 +28,8 @@ import app.otohari.core.AccountQueue
 import app.otohari.core.JamPage
 import app.otohari.core.JamHost
 import app.otohari.core.JamCommand
-import app.otohari.core.canHostHere
-import app.otohari.core.JamMove
-import app.otohari.core.JamFollow
-import app.otohari.core.jams
-import app.otohari.core.jamEvents
-import kotlinx.coroutines.channels.Channel
-import app.otohari.core.canListenAlong
-import app.otohari.core.Codec
 import app.otohari.core.AccountQueueChanged
 import app.otohari.core.recheckQueue
-import app.otohari.core.saveAccountQueue
 import app.otohari.core.canShareOnDN
 import app.otohari.core.SavedQueues
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,11 +39,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.distinctUntilChanged
 import app.otohari.core.Continuation
-import app.otohari.core.GuestDJContext
 import app.otohari.core.GuestDJMode
-import app.otohari.core.GuestDJPlanner
-import app.otohari.core.GuestDJSource
-import app.otohari.core.upcomingPage
 import app.otohari.core.QueuePlacement
 import app.otohari.core.QueueSuggestions
 import kotlinx.coroutines.*
@@ -60,21 +47,21 @@ import okhttp3.OkHttpClient
 
 /** One owner per signed-in session. Only local DN track IDs can become playback URLs. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session,
-                    private val rememberQueue: Boolean, background: Boolean = false) {
+class LibraryPlayer(context: Context, internal val session: DroppedNeedle.Session,
+                    internal val rememberQueue: Boolean, background: Boolean = false) {
     // Media3, Smart Fade and waveform reads use a separate transport from the API.
-    private val http = OkHttpClient.Builder().addNetworkInterceptor(app.otohari.core.ServerAddress.localRoute).followRedirects(false).followSslRedirects(false)
+    internal val http = OkHttpClient.Builder().addNetworkInterceptor(app.otohari.core.ServerAddress.localRoute).followRedirects(false).followSslRedirects(false)
         .addInterceptor { chain ->
             session.requireStreaming()
             chain.proceed(chain.request())
         }.build()
     private val processor = PlaybackSound.GainProcessor()
     private val outputMonitor = OutputMonitor(::updateOutput)
-    private val playingSong = PlayingSong(context.applicationContext.cacheDir)
+    internal val playingSong = PlayingSong(context.applicationContext.cacheDir)
     private val bufferControl = MusicLoadControl(
         context.applicationContext.getSystemService(android.app.ActivityManager::class.java)?.isLowRamDevice != false
     )
-    private val local = ExoPlayer.Builder(context.applicationContext,
+    internal val local = ExoPlayer.Builder(context.applicationContext,
         PlaybackSound.renderers(context.applicationContext, processor, outputMonitor))
         .setLoadControl(bufferControl)
         .setMediaSourceFactory(object : MediaSource.Factory by MediaSource.Factory.UNSUPPORTED {
@@ -86,7 +73,7 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
         if (background) setWakeMode(androidx.media3.common.C.WAKE_MODE_LOCAL)
     }
     val speakers = (context.applicationContext as? SpeakerHost)?.speakers(local, http, ::speakerMedia)
-    private val engine: Player = speakers?.player ?: local
+    internal val engine: Player = speakers?.player ?: local
     val player: Player get() = engine
     private val silentTrack: Boolean get() = speakers?.connected != true && !local.playWhenReady &&
         DecoderRecovery.missingAudio(local)
@@ -188,8 +175,8 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
     }
 
     var queue = emptyList<Track>()
-        private set
-    private val order = MutableStateFlow(UpcomingOrder(0))
+        internal set
+    internal val order = MutableStateFlow(UpcomingOrder(0))
     val upcoming = order.asStateFlow()
     val current: Track? get() = queue.getOrNull(player.currentMediaItemIndex)
 
@@ -210,26 +197,26 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
         return (engine.currentMediaItem?.localConfiguration?.tag as? AudioEntry)?.signal
     }
 
-    private val skippedHistory = MutableStateFlow(0)
+    internal val skippedHistory = MutableStateFlow(0)
     val windowStart = skippedHistory.asStateFlow()
     private val paged = MutableStateFlow(false)
     val hasMoreSongs = paged.asStateFlow()
     // Zero for a complete queue, null while the server total is unknown.
     private val pendingCount = MutableStateFlow<Int?>(0)
     val remainingSongs = pendingCount.asStateFlow()
-    private var continuation: Continuation? = null
+    internal var continuation: Continuation? = null
         set(value) {
             field = value
             pendingCount.value = if (value == null) 0 else value.extent?.remaining
             paged.value = value != null
         }
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     // A UI request can outlive the TV activity's visible interval. Keep this
     // independent of queueID so leaving TV never breaks paging or queue editing.
     class PlayRequest internal constructor()
     private var pendingPlay: PlayRequest? = null
-    private var advanceOccurrence: Long? = null
-    private var away = false
+    internal var advanceOccurrence: Long? = null
+    internal var away = false
 
     fun requestPlay(): PlayRequest = PlayRequest().also {
         if (!away && scope.isActive) {
@@ -270,10 +257,10 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
     }
 
     val preview = PreviewPlayer(context.applicationContext, session, scope, engine, ::beginPreview)
-    private val radio = QueueRadio(scope, session::autoplay)
+    internal val radio = QueueRadio(scope, session::autoplay)
     val radioStatus = radio.status
-    private var stationRetry: Job? = null
-    private val feed = StationFeed(scope) { station, songs -> station.next(session, songs) }
+    internal var stationRetry: Job? = null
+    internal val feed = StationFeed(scope) { station, songs -> station.next(session, songs) }
     val stationStatus = feed.status
     val sleep = PlayerSleep(engine, local, speakers, scope, ::smartAdvance, ::pauseForSleep) {
         canContinue() || pending?.isActive == true || feed.waiting
@@ -287,26 +274,11 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
         engine.pause()
     }
 
-
-    fun startStation(station: Station, tracks: List<Track>, index: Int = 0) {
-        if (index !in tracks.indices) return
-        replace(QueueSnapshot(tracks, index, 0, Player.REPEAT_MODE_OFF, null), null, true)
-        feed.attach(station)
-        checkpoint()
-        fillStation()
-    }
+    fun startStation(station: Station, tracks: List<Track>, index: Int = 0) = performStartStation(station, tracks, index)
 
     fun finishStation() {
         detachStation()
         checkpoint()
-    }
-
-    private fun detachStation() {
-        if (feed.active) advanceOccurrence = null
-        if (feed.waiting) sleep.abandonBoundary()
-        stationRetry?.cancel()
-        stationRetry = null
-        feed.attach(null)
     }
 
     fun steer(vote: StationVote? = null) {
@@ -314,64 +286,14 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
         fillStation(vote, retry = true)
     }
 
-    private fun fillStation(vote: StationVote? = null, retry: Boolean = false) {
-        if (session.offlineOnly || !feed.active || engine.repeatMode != Player.REPEAT_MODE_OFF ||
-            !retry && (!engine.playWhenReady || engine.playerError != null)) return
-        if (retry) stationRetry?.cancel()
-        // Media3 can retain playWhenReady after the final song has finished.
-        // A retry at that point loads the next song without authorizing playback.
-        val alreadyEnded = engine.playbackState == Player.STATE_ENDED
-        feed.request(queue, engine.currentMediaItemIndex, vote, retry, { engine.currentMediaItemIndex }) { songs, choice ->
-            val advance = advanceOccurrence == occurrence.value && canRequestStationNext
-            advanceOccurrence = null
-            if (songs == null) {
-                sleep.abandonBoundary()
-                if (feed.status.value?.phase == StationPhase.Failed) {
-                    stationRetry = scope.launch {
-                        delay(StationFeed.RETRY_DELAY_MS)
-                        stationRetry = null
-                        if (engine.isPlaying) fillStation()
-                    }
-                } else if (engine.isPlaying) {
-                    // A vote returned after the song changed. Recheck the new tail.
-                    fillStation()
-                }
-                return@request
-            }
-            val next = engine.currentMediaItemIndex + 1
-            val atEnd = engine.playbackState == Player.STATE_ENDED && next == queue.size
-            val resume = atEnd && !alreadyEnded && !away && engine.playWhenReady && engine.playerError == null &&
-                engine.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
-            if (songs.isNotEmpty()) {
-                val position = if (choice != null) next else queue.size
-                val media = items(songs)
-                order.value = order.value.inserted(position, songs.size, false)
-                queue = queue.toMutableList().apply { addAll(position, songs) }
-                if (atEnd && !resume) engine.pause()
-                engine.addMediaItems(position, media)
-                if (atEnd || advance) {
-                    engine.seekToDefaultPosition(next)
-                    if (engine.playWhenReady && (atEnd || engine.playbackState == Player.STATE_IDLE)) engine.prepare()
-                }
-                checkpoint()
-            } else {
-                sleep.abandonBoundary()
-                checkpoint()
-            }
-            if (choice == StationVote.Less && !atEnd && !(advance && songs.isNotEmpty()) && engine.playWhenReady) {
-                if (next in queue.indices) engine.seekToDefaultPosition(next) else engine.pause()
-            }
-        }
-    }
-
     enum class Refill { Loading, Retry }
-    private val refillState = MutableStateFlow<Refill?>(null)
+    internal val refillState = MutableStateFlow<Refill?>(null)
     val queueRefill = refillState.asStateFlow()
-    private var pending: Job? = null
+    internal var pending: Job? = null
     var queueID = 0L
-        private set
+        internal set
 
-    private val directory = context.applicationContext.noBackupFilesDir
+    internal val directory = context.applicationContext.noBackupFilesDir
     val preferences = PlaybackPreferences(context.applicationContext)
     init {
         if (rememberQueue && session.viewedMedia == null) {
@@ -392,7 +314,7 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
     val downloads = if (rememberQueue && background) SavedMusic(context.applicationContext, session, preferences, http) {
         queue.mapTo(hashSetOf()) { it.id }
     } else null
-    private val occurrenceId = MutableStateFlow(0L)
+    internal val occurrenceId = MutableStateFlow(0L)
     val occurrence = occurrenceId.asStateFlow()
     private val waveformCache = WaveformDiskCache(
         java.io.File(context.applicationContext.cacheDir, "waveforms-v2"),
@@ -403,9 +325,9 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
         { if (preferences.online) preferences.selected() else null }, { downloads?.waveform(it) },
         waveformCache, playingSong::scan, stream = session::stream,
     )
-    private val peaks = WaveformReader(waveformAudio::read)
+    internal val peaks = WaveformReader(waveformAudio::read)
     private val localWaveform = waveformAudio::readSaved
-    private var prefetchJob: Job? = null
+    internal var prefetchJob: Job? = null
 
     // The waveform can finish its first attempt before the download or
     // temporary playback file. Wait only while that song is still visible.
@@ -505,13 +427,13 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
     private val usbState = MutableStateFlow(UsbDacState())
     val usbDacState = usbState.asStateFlow()
 
-    private val smart = SmartTransition(context.applicationContext, scope, local, session, http,
+    internal val smart = SmartTransition(context.applicationContext, scope, local, session, http,
         preferences, downloads, processor, ::updateJoins)
     val smartFadeStatus get() = smart.status
     val smartFadeSummary get() = smart.summary
     private var advancingSpeaker = false
     private fun smartAdvance() = smart.advancing || advancingSpeaker
-    private val reporter = ListenReporter(engine, session, offlineHistory, ::smartAdvance, { duration }) { current }
+    internal val reporter = ListenReporter(engine, session, offlineHistory, ::smartAdvance, { duration }) { current }
     val historyRevision get() = reporter.historyRevision
     private val sound = SoundController(scope, session::loudness) { processor.frame = it }
 
@@ -661,7 +583,7 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
     }
 
     // Publish both sides before Media3 decodes the next period. The same file can be queued twice.
-    private fun updateJoins() {
+    internal fun updateJoins() {
         if (speakers?.connected == true) {
             smart.cancel()
             processor.joins = AlbumJoins()
@@ -677,7 +599,7 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
         processor.joins = if (smart.reconcile(from, to, album)) album.prepare(from, to, shuffled, smart = true) else album
     }
 
-    private fun refreshSound(transition: Boolean = false, tagsChanged: Boolean = false) {
+    internal fun refreshSound(transition: Boolean = false, tagsChanged: Boolean = false) {
         val options = preferences.effectiveSound()
         val tags = if (tagsChanged && options.gain != app.otohari.core.ReplayGain.Off)
             PlaybackSound.embedded(engine.currentTracks) else null
@@ -686,235 +608,49 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
             smart = preferences.smartFade.value > 0)
     }
 
-    private var cache: QueueCache? = null
-    private val saved = MutableStateFlow<SavedQueues?>(null)
+    internal var cache: QueueCache? = null
+    internal val saved = MutableStateFlow<SavedQueues?>(null)
     val savedQueues = saved.asStateFlow()
-    private val name = MutableStateFlow<QueueName?>(null)
+    internal val name = MutableStateFlow<QueueName?>(null)
     val queueName = name.asStateFlow()
 
-    private data class Previous(val state: QueueSnapshot, val label: QueueName?, val playing: Boolean)
-    private val previous = MutableStateFlow<Previous?>(null)
+    internal data class Previous(val state: QueueSnapshot, val label: QueueName?, val playing: Boolean)
+    internal val previous = MutableStateFlow<Previous?>(null)
     val previousTitle = previous.map { it?.let { p ->
         (if (p.playing) "Resume · " else "Paused · ") + (p.label?.name ?: p.state.tracks[p.state.index].title)
     } }
 
     // The live Jam borrows the normal engine and listen reporter. The personal queue
     // and its undo slot remain the only recovery data on disk.
-    private class Guest(val personal: Previous?, val undo: Previous?, val repeat: Int, val host: JamHost?) {
+    internal class Guest(val personal: Previous?, val undo: Previous?, val repeat: Int, val host: JamHost?) {
         var command: JamCommand = JamCommand.Check
         var job: Job? = null
         var song: Long? = null
         var driving = false
         var syncAgain = false
         var pausingForSync = false
-        val updates = Channel<Unit>(Channel.CONFLATED)
+        val updates = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
         var live = false
     }
-    private var guest: Guest? = null
-    private val following = MutableStateFlow<JamPage?>(null)
+    internal var guest: Guest? = null
+    internal val following = MutableStateFlow<JamPage?>(null)
     val listeningAlong = following.asStateFlow()
-    private val held = MutableStateFlow(false)
+    internal val held = MutableStateFlow(false)
     val jamPaused = held.asStateFlow()
 
-    private fun hostControl(command: JamCommand): Boolean {
-        val visit = guest ?: return false
-        if (visit.host == null) return false
-        if (!held.value && !visit.driving && visit.song != null) {
-            visit.command = command
-            visit.updates.trySend(Unit)
-        }
-        return true
-    }
-
-    fun listenAlong(page: JamPage, hosting: Boolean = false): Boolean {
-        val jam = page.jam ?: return false
-        if (if (hosting) !jam.canHostHere else !jam.canListenAlong) return false
-        if (guest != null || !scope.isActive || away || session.offlineOnly ||
-            speakers?.connected == true || engine.listeningSpeed != 1f || queueRestore?.isActive == true) return false
-        cancelPlayRequest()
-        preview.close()
-        shareOnPause()
-        engine.pause()
-        checkpoint()
-        val visit = Guest(capture()?.let { Previous(forStorage(it), name.value, false) }, previous.value,
-            engine.repeatMode, if (hosting) JamHost(page) else null)
-        guest = visit
-        following.value = page
-        visit.job = scope.launch {
-            val sync = JamFollow(jam.id)
-            var settleUntil = 0L
-            val events = launch {
-                session.jamEvents().collect {
-                    visit.live = true
-                    visit.updates.trySend(Unit)
-                }
-                if (visit.live) {
-                    visit.live = false
-                    visit.updates.trySend(Unit)
-                }
-            }
-            try {
-                while (isActive && guest === visit) {
-                    val started = android.os.SystemClock.elapsedRealtime()
-                    val remote = session.jams(following = page) ?: break
-                    ensureActive()
-                    if (guest !== visit || remote.jam?.id != jam.id || remote.jam?.host != hosting ||
-                        speakers?.connected == true || engine.listeningSpeed != 1f || session.offlineOnly) break
-                    val command = visit.command
-                    visit.command = JamCommand.Check
-                    val frame = visit.host?.update(session, remote, visit.song, engine.currentPosition.coerceAtLeast(0),
-                        held.value, engine.playbackState == Player.STATE_ENDED, engine.isPlaying, command)
-                    ensureActive()
-                    if (guest !== visit || speakers?.connected == true || engine.listeningSpeed != 1f || session.offlineOnly) break
-                    val fresh = frame?.page ?: remote
-                    following.value = fresh
-                    // A pause during transfer must not start audio or reclaim the player.
-                    if (frame != null && held.value && visit.song != fresh.jam?.upcoming?.first()?.id) break
-                    if (!held.value) {
-                        val rejoin = visit.syncAgain
-                        if (rejoin) {
-                            sync.rejoin()
-                            visit.syncAgain = false
-                        }
-                        val now = android.os.SystemClock.elapsedRealtime()
-                        val move = frame?.move ?: sync.next(fresh.jam, now, now - started, engine.currentPosition.coerceAtLeast(0),
-                            engine.isPlaying && seekable, preferences.selected().codec != Codec.Original,
-                            engine.playbackState == Player.STATE_ENDED)
-                        if (move == JamMove.Stop) break
-                        visit.driving = true
-                        try {
-                            when (move) {
-                                is JamMove.Start -> {
-                                    settleUntil = now + 2000L
-                                    val id = checkNotNull(fresh.jam).upcoming.first().id
-                                    if (id == visit.song && engine.playerError == null && seekable &&
-                                        engine.playbackState == Player.STATE_READY) {
-                                        seekPosition(move.offsetMs)
-                                        engine.play()
-                                    } else {
-                                        visit.song = id
-                                        replace(QueueSnapshot(listOf(move.track), 0, move.offsetMs, 0, null),
-                                            null, true, temporary = true)
-                                    }
-                                }
-                                JamMove.Wait -> {
-                                    if (hosting && engine.playbackState == Player.STATE_ENDED) break
-                                    engine.pause()
-                                }
-                                is JamMove.Seek -> {
-                                    seekPosition(move.offsetMs)
-                                    if (hosting && rejoin) engine.play()
-                                }
-                                JamMove.Stay -> if (hosting && rejoin && fresh.jam?.playing == true) {
-                                    if (engine.playerError != null) engine.prepare()
-                                    engine.play()
-                                }
-                                JamMove.Stop -> Unit
-                            }
-                        } finally { visit.driving = false }
-                    }
-                    // Coalesce bursts. Correct startup drift after the decoder settles, then
-                    // rely on events with an occasional full check in case a proxy buffers them.
-                    val remaining = settleUntil - android.os.SystemClock.elapsedRealtime()
-                    val interval = if (remaining > 0) remaining else if (visit.live) 15000L else 2000L
-                    withTimeoutOrNull(interval) { visit.updates.receive() }
-                    delay(100)
-                }
-            } catch (e: CancellationException) { throw e }
-              catch (_: Exception) { /* Never play stale host instructions after a failed read. */ }
-              finally {
-                  events.cancel()
-                  if (guest === visit) stopListeningAlong()
-                  // A late cleanup may only pause the exact player that this visit claimed.
-                  if (visit.host != null && !session.offlineOnly) withContext(NonCancellable) {
-                      withTimeoutOrNull(5000) { runCatching { visit.host.release(session) } }
-                  }
-              }
-        }
-        return true
-    }
-
-    fun playJamSong(jam: String, from: Long, song: Long) {
-        if (following.value?.jam?.id == jam && guest?.song == from)
-            hostControl(JamCommand.Select(from, song))
-    }
-
-    fun pauseJam(pause: Boolean) {
-        val visit = guest ?: return
-        held.value = pause
-        if (pause) {
-            engine.pause()
-            if (visit.host != null) visit.updates.trySend(Unit)
-        } else {
-            visit.syncAgain = true
-            visit.updates.trySend(Unit)
-        }
-    }
-
-    fun stopListeningAlong() {
-        val visit = guest ?: return
-        guest = null
-        following.value = null
-        held.value = false
-        visit.job?.cancel()
-        if (visit.song == null) return
-        val personal = visit.personal
-        if (personal != null) {
-            replace(personal.state, personal.label, false, temporary = true)
-        } else {
-            replacing = true
-            try {
-                reporter.finish()
-                engine.pause()
-                engine.stop()
-                queueID++
-                queue = emptyList()
-                order.value = UpcomingOrder(0)
-                engine.clearMediaItems()
-                engine.repeatMode = visit.repeat
-            } finally { replacing = false }
-        }
-        previous.value = visit.undo
-        checkpoint()
-    }
-
-    fun restorePrevious() {
-        stopListeningAlong()
-        val prior = previous.value ?: return
-        sleep.cancel()
-        replace(prior.state, prior.label, prior.playing)
-    }
-
-    private fun forStorage(state: QueueSnapshot): QueueSnapshot {
-        if (replacing || speakers?.connected == true || engine.playerError != null ||
-            (engine.playbackState != Player.STATE_READY && engine.playbackState != Player.STATE_ENDED) ||
-            engine.currentMediaItemIndex != state.index) return state
-        val entry = engine.currentMediaItem?.localConfiguration?.tag as? AudioEntry ?: return state
-        return state.withPlaybackDuration(entry.track.id, entry.mappedDurationMs)
-    }
+    fun listenAlong(page: JamPage, hosting: Boolean = false): Boolean = performListenAlong(page, hosting)
+    fun playJamSong(jam: String, from: Long, song: Long) = performPlayJamSong(jam, from, song)
+    fun pauseJam(pause: Boolean) = performPauseJam(pause)
+    fun stopListeningAlong() = performStopListeningAlong()
+    fun restorePrevious() = performRestorePrevious()
 
     // Only an explicit local save may take a partial queue. Account saves require the complete selection.
     fun snapshot(): QueueSnapshot? = if (continuation == null && skippedHistory.value == 0) loadedSnapshot() else null
 
     fun loadedSnapshot(): QueueSnapshot? = capture()?.loadedCopy()?.let(::forStorage)
 
-    private fun offlineIDs(): Set<String>? {
-        if (!scope.isActive || !session.offlineOnly || feed.active || radio.waiting) return null
-        return downloads?.status?.value?.takeIf { it.ready }?.songs?.mapTo(hashSetOf()) { it.track.id }
-    }
-
-    fun reviewOfflineQueue(): OfflineQueueReview? {
-        val ids = offlineIDs() ?: return null
-        return OfflineQueueReview.create(capture() ?: return null, queueID, occurrence.value, ids)
-    }
-
-    fun keepDownloads(review: OfflineQueueReview): Boolean {
-        val ids = offlineIDs() ?: return false
-        val state = review.confirm(capture() ?: return false, queueID, occurrence.value, ids) ?: return false
-        sleep.cancel()
-        replace(state, null, false)
-        return true
-    }
+    fun reviewOfflineQueue(): OfflineQueueReview? = performReviewOfflineQueue()
+    fun keepDownloads(review: OfflineQueueReview): Boolean = performKeepDownloads(review)
 
     // A linked player controls only the foreground listener's own local queue.
     // Preview, Jam, external receivers and a pending local play request take precedence.
@@ -926,26 +662,17 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
         engine.playbackState != Player.STATE_ENDED && engine.playerError == null &&
         engine.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
 
-    fun handoffSnapshot(): QueueSnapshot? {
-        if (!handoffReady || current == null || continuation != null || skippedHistory.value != 0 || feed.active) return null
-        val offset = if (engine.playbackState == Player.STATE_ENDED) 0 else engine.currentPosition.coerceAtLeast(0)
-        return QueueSnapshot(queue, engine.currentMediaItemIndex, offset, Player.REPEAT_MODE_OFF, null)
-    }
-
-    fun receiveHandoff(transfer: app.otohari.core.HandoffQueue) {
-        check(handoffReady)
-        sleep.cancel()
-        replace(transfer.snapshot.copy(repeatMode = engine.repeatMode), null, transfer.playing)
-    }
+    fun handoffSnapshot(): QueueSnapshot? = performHandoffSnapshot()
+    fun receiveHandoff(transfer: app.otohari.core.HandoffQueue) = performReceiveHandoff(transfer)
 
     fun accountSnapshot() = snapshot()?.takeIf { guest == null && !feed.active && !radio.waiting && it.canShareOnDN }
 
     // Permission lasts only for the queue the listener explicitly saved or loaded.
-    private val sharing = MutableStateFlow<AccountQueue?>(null)
+    internal val sharing = MutableStateFlow<AccountQueue?>(null)
     val sharedQueue = sharing.asStateFlow()
-    private val conflict = MutableStateFlow(false)
+    internal val conflict = MutableStateFlow(false)
     val sharingStopped = conflict.asStateFlow()
-    private var pauseSave: Job? = null
+    internal var pauseSave: Job? = null
 
     fun shareOnPause(remote: AccountQueue? = null) {
         pauseSave?.cancel()
@@ -954,46 +681,8 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
         sharing.value = remote
     }
 
-    private fun sharePausedPosition() {
-        val baseline = sharing.value ?: return
-        if (session.offlineOnly || replacing || engine.playerError != null || engine.playbackState != Player.STATE_READY) return
-        val snapshot = accountSnapshot() ?: return
-        if (pauseSave?.isActive == true) {
-            shareOnPause()
-            conflict.value = true
-            return
-        }
-        pauseSave = scope.launch {
-            try {
-                val saved = session.saveAccountQueue(baseline, snapshot)
-                ensureActive()
-                sharing.value = saved
-            } catch (e: CancellationException) { throw e }
-            catch (_: Exception) {
-                ensureActive()
-                sharing.value = null
-                conflict.value = true
-            }
-        }
-    }
-
     suspend fun resumeAccountQueue(before: AccountQueue) = loadCheckedQueue {
         session.recheckQueue(before).snapshot ?: throw AccountQueueChanged()
-    }
-
-    // Rechecking the source can take a network round trip. Do not replace a newer selection.
-    // Capture and commit on Media3's application thread even for a background
-    // caller. The server and archive readers dispatch their own blocking work.
-    private suspend fun loadCheckedQueue(read: suspend () -> QueueSnapshot) = withContext(Dispatchers.Main.immediate) {
-        val generation = queueID
-        val songs = queue
-        val index = engine.currentMediaItemIndex
-        val state = read()
-        currentCoroutineContext().ensureActive()
-        if (!scope.isActive || session.offlineOnly || generation != queueID || queue !== songs ||
-            index != engine.currentMediaItemIndex) throw AccountQueueChanged()
-        sleep.cancel()
-        replace(state, null, false)
     }
 
     fun nameIfCurrent(value: QueueName, source: List<Track>) {
@@ -1012,55 +701,17 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
         replace(state, value, false)
     }
 
-    private var queueRestore: Job? = null
+    internal var queueRestore: Job? = null
     suspend fun awaitQueueRestore() { queueRestore?.join() }
 
     fun connectQueue(owner: String) {
         preferences.connect(owner)
         refreshSound()
         processor.fades = preferences.fades.value
-        if (saved.value != null || !scope.isActive) return
-        if (!owner.substringAfterLast('.').matches(Regex("[0-9a-f]{64}"))) return
-        val names = SavedQueues(directory, owner)
-        saved.value = names
-        if (!rememberQueue) return
-        val store = QueueCache(directory, owner)
-        cache = store
-        // A queue can be opened and then emptied while the prior checkpoint is still loading.
-        val openingQueue = queueID
-        queueRestore = scope.launch {
-            val recovery = store.load() ?: return@launch
-            val saved = recovery.current
-            suspend fun header(state: QueueSnapshot) = state.savedID?.let { id ->
-                withContext(Dispatchers.IO) { runCatching { names.info(id) }.getOrNull() }
-            }
-            val label = header(saved)
-            val undo = recovery.previous?.let { Previous(it, header(it), false) }
-            if (queueID != openingQueue || queue.isNotEmpty() || cache !== store) return@launch
-            val media = runCatching { items(saved.tracks) }.getOrNull() ?: return@launch
-            queue = saved.tracks
-            order.value = saved.order ?: UpcomingOrder(queue.size)
-            skippedHistory.value = saved.windowStart
-            continuation = saved.next
-            name.value = label
-            previous.value = undo
-            // Never checkpoint an intermediate position while restoring repeat mode.
-            replacing = true
-            try {
-                engine.repeatMode = saved.repeatMode
-                feed.restore(saved.station)
-                engine.setMediaItems(media, saved.index, saved.offsetMs)
-            } finally { replacing = false }
-        }
+        performConnectQueue(owner)
     }
 
-    private var replacing = false
-    private fun capture(): QueueSnapshot? {
-        if (current == null) return null
-        val offset = if (engine.playbackState == Player.STATE_ENDED) 0 else engine.currentPosition.coerceAtLeast(0)
-        return QueueSnapshot(queue, engine.currentMediaItemIndex, offset, engine.repeatMode, continuation, order.value.snapshot(),
-            feed.snapshot, name.value?.id, skippedHistory.value)
-    }
+    internal var replacing = false
 
     fun checkpoint() {
         val store = cache ?: return
@@ -1070,200 +721,32 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
 
     /** Switching to downloads closes both decks and rebinds the same queue paused.
      * Keep the offset, cursor, shuffle order, station and previous queue for reconnect. */
-    fun setOfflineOnly(enabled: Boolean) {
-        val files = downloads ?: return
-        if (session.offlineOnly == enabled || !scope.isActive) return
-        if (enabled) {
-            stopListeningAlong()
-            shareOnPause()
-            speakers?.disconnect()
-            // Undo must not start a streaming item after switching to offline mode.
-            previous.value = previous.value?.copy(playing = false)
-        }
-        cancelPlayRequest()
-        preferences.setMode(session, enabled)
-        if (enabled) {
-            guestDjJob?.cancel()
-            guestDjJob = null
-            preview.close()
-            cancelRefill()
-            stationRetry?.cancel()
-            feed.restore(feed.snapshot)
-            stopRadio()
-            smart.cancel(clearCache = true)
-            prefetchJob?.cancel()
-            peaks.cancel()
-            playingSong.select(null)
-            engine.pause()
-            http.dispatcher.cancelAll()
-            reporter.finish()
-            val state = capture()
-            replacing = true
-            try {
-                engine.stop()
-                if (state != null) engine.setMediaItems(items(queue), state.index, state.offsetMs)
-            } finally { replacing = false }
-            checkpoint()
-        } else {
-            refreshSound(tagsChanged = true)
-            updateJoins()
-            if (engine.isPlaying) refill()
-        }
-        offlineHistory?.networkPolicyChanged()
-        files.networkPolicyChanged()
-    }
+    fun setOfflineOnly(enabled: Boolean) = performSetOfflineOnly(enabled)
 
-    fun forgetQueue() {
-        stopListeningAlong()
-        cancelPlayRequest()
-        guestDjJob?.cancel()
-        guestDjJob = null
-        guestDjState.value = GuestDJMode.Off
-        guestDjPrefs.edit().remove("${session.offlineScope}.guestDJ").apply()
-        guestDjInjectedIds.clear()
-        guestDjRecentIds.clear()
-        guestDjStreak = 0
-        if (downloads != null) preferences.forgetMode(session)
-        prefetchJob?.cancel()
-        peaks.close()
-        playingSong.select(null)
-        offlineHistory?.close(forget = true)
-        downloads?.close(forget = true)
-        previous.value = null
-        cache?.save(null)
-        cache = null
-    }
+    fun forgetQueue() = performForgetQueue()
 
-    private val guestDjPrefs = context.applicationContext.getSharedPreferences("guest-dj-v1", Context.MODE_PRIVATE)
-    private val guestDjState = MutableStateFlow(
+    internal val guestDjPrefs = context.applicationContext.getSharedPreferences("guest-dj-v1", Context.MODE_PRIVATE)
+    internal val guestDjState = MutableStateFlow(
         GuestDJMode.restore(guestDjPrefs.getString("${session.offlineScope}.guestDJ", null))
     )
     val guestDJ: kotlinx.coroutines.flow.StateFlow<GuestDJMode> = guestDjState.asStateFlow()
-    private var guestDjJob: Job? = null
-    private val guestDjRecentIds = ArrayDeque<String>()
-    private val guestDjInjectedIds = LinkedHashSet<String>()
-    private var guestDjStreak = 0
+    internal var guestDjJob: Job? = null
+    internal val guestDjRecentIds = ArrayDeque<String>()
+    internal val guestDjInjectedIds = LinkedHashSet<String>()
+    internal var guestDjStreak = 0
 
-    fun setGuestDJ(mode: GuestDJMode) {
-        val changed = guestDjState.value != mode
-        guestDjState.value = mode
-        guestDjPrefs.edit().putString("${session.offlineScope}.guestDJ", mode.key).apply()
-        guestDjJob?.cancel()
-        guestDjJob = null
-        if (!mode.active) {
-            guestDjStreak = 0
-            return
-        }
-        if (changed) {
-            shapeQueueForCurrentTrack(ignoreCurrentInjected = true)
-        }
-    }
-
-    private fun recordRecentTrack(id: String) {
-        if (id.isBlank()) return
-        guestDjRecentIds.remove(id)
-        guestDjRecentIds.addLast(id)
-        while (guestDjRecentIds.size > 200) guestDjRecentIds.removeFirst()
-    }
-
-    private fun shapeQueueForCurrentTrack(ignoreCurrentInjected: Boolean = false) {
-        val mode = guestDjState.value
-        if (!mode.active || !scope.isActive || away || replacing || guest != null ||
-            feed.active || radio.waiting || preview.status.value != null ||
-            engine.repeatMode == Player.REPEAT_MODE_ONE) return
-        val originTrack = current ?: return
-        val originIndex = engine.currentMediaItemIndex
-        val originQueueID = queueID
-        val originOccurrence = occurrence.value
-        recordRecentTrack(originTrack.id)
-        val currentInjected = !ignoreCurrentInjected && originTrack.id in guestDjInjectedIds
-        val nextTrack = queue.getOrNull(originIndex + 1)
-        val nextInjected = nextTrack != null && nextTrack.id in guestDjInjectedIds
-        if (currentInjected || nextInjected) return
-        val upcomingWindow = queue.drop(originIndex + 1).take(50)
-        val recentSnapshot = guestDjRecentIds.toSet()
-        val injectedSnapshot = guestDjInjectedIds.toSet()
-        val streakSnapshot = guestDjStreak
-        val localLibrary = downloads?.takeIf { it.status.value.ready }?.localLibrary()
-
-        guestDjJob?.cancel()
-        guestDjJob = scope.launch {
-            val effectiveMode = if (session.offlineOnly && mode.requiresNetwork) GuestDJMode.OfflineLocal else mode
-            val pool = try {
-                GuestDJSource.loadPool(session, effectiveMode, originTrack, localLibrary)
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (_: Exception) {
-                return@launch
-            }
-            ensureActive()
-            if (!isActive || guestDjState.value != mode || queueID != originQueueID ||
-                occurrence.value != originOccurrence || guest != null || away ||
-                feed.active || radio.waiting || engine.repeatMode == Player.REPEAT_MODE_ONE) return@launch
-            val planned = GuestDJPlanner.plan(
-                GuestDJContext(
-                    mode = effectiveMode,
-                    currentTrack = originTrack,
-                    upcomingQueue = upcomingWindow,
-                    recentTrackIds = recentSnapshot,
-                    injectedTrackIds = injectedSnapshot,
-                    currentWasInjected = false,
-                    nextWasInjected = false,
-                    streakCount = streakSnapshot
-                ),
-                pool
-            )
-            val picks = if (session.offlineOnly) {
-                planned.filter { downloads?.playable(it.id) != null }
-            } else {
-                planned
-            }
-            if (picks.isNotEmpty() && enqueueQuick(originQueueID, picks, QueuePlacement.Next)) {
-                picks.forEach { guestDjInjectedIds.add(it.id) }
-                guestDjStreak++
-                checkpoint()
-            }
-        }
-    }
+    fun setGuestDJ(mode: GuestDJMode) = performSetGuestDJ(mode)
 
     fun setAutoplay(enabled: Boolean) {
         preferences.setAutoplay(enabled)
         if (!enabled) stopRadio()
     }
 
-    private fun stopRadio() {
-        if (radio.waiting) sleep.abandonBoundary()
-        radio.cancel()
-    }
-
-    private fun canContinue() = canAutoplayNext && engine.playWhenReady &&
-        engine.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE && engine.playerError == null
-
     // A delayed tap must never act like Next on a replacement queue.
     fun retryAutoplay(origin: Long, token: Long) {
         if (origin != queueID || token != occurrence.value || away || !scope.isActive ||
             radioStatus.value?.canRetry != true || !canAutoplayNext) return
         startRadio(manual = engine.playbackState != Player.STATE_ENDED)
-    }
-
-    private fun startRadio(manual: Boolean = false) {
-        if (radio.waiting || !canAutoplayNext || (!manual && !canContinue())) return
-        val original = queue
-        val origin = occurrence.value
-        radio.start(original, {
-            original === queue && origin == occurrence.value && !away &&
-                (if (manual) canAutoplayNext else canContinue() && engine.playbackState == Player.STATE_ENDED)
-        },
-            { songs ->
-                val media = items(songs)
-                val start = queue.size
-                order.value = order.value.inserted(start, songs.size, false)
-                queue = queue + songs
-                engine.addMediaItems(media)
-                engine.seekToDefaultPosition(start)
-                // The original playWhenReady survives selection, including a paused skip.
-                engine.prepare()
-            }, sleep::abandonBoundary)
     }
 
     fun setSpeed(value: Float) {
@@ -1550,7 +1033,7 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
         })
     }
 
-    private fun items(tracks: List<Track>) = tracks.map { track ->
+    internal fun items(tracks: List<Track>) = tracks.map { track ->
         val request = session.stream(track)
         val metadata = MediaMetadata.Builder().setTitle(track.title).setArtist(track.artist)
             .setAlbumTitle(track.album).setArtworkUri(artwork.address(track.artworkId))
@@ -1577,41 +1060,10 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
         }
     }
 
-    fun playShuffled(tracks: List<Track>, next: Continuation? = null, server: Boolean = false) {
-        if (tracks.isEmpty()) return
-        val plan = preferences.shuffle.draw(tracks, server = server)
-        play(plan.map { tracks[it] }, 0, next)
-    }
+    fun playShuffled(tracks: List<Track>, next: Continuation? = null, server: Boolean = false) =
+        performPlayShuffled(tracks, next, server)
 
-    fun toggleShuffle() {
-        val current = engine.currentMediaItemIndex
-        val (next, indices) = order.value.toggle(current) {
-            preferences.shuffle.draw(queue, it, upcoming = true)
-        } ?: return
-        detachStation()
-        val first = indices.indices.firstOrNull { indices[it] != it }
-        if (first == null) {
-            order.value = next
-            updateJoins()
-            checkpoint()
-            return
-        }
-        val end = indices.indices.last { indices[it] != it } + 1
-        val updated = indices.map { queue[it] }
-        val replacement = items(updated.subList(first, end))
-        order.value = next
-        queue = updated
-        engine.replaceMediaItems(first, end, replacement)
-        checkpoint()
-    }
-
-    private fun cancelRefill() {
-        advanceOccurrence = null
-        pending?.cancel()
-        pending = null
-        refillState.value = null
-        sleep.abandonBoundary()
-    }
+    fun toggleShuffle() = performToggleShuffle()
 
     fun loadMoreSongs(origin: Long) {
         if (origin == queueID && refillState.value == null) refill(manual = true)
@@ -1619,78 +1071,6 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
 
     fun retryRefill() {
         if (refillState.value == Refill.Retry) refill(manual = true)
-    }
-
-    private fun refill(manual: Boolean = false) {
-        if (session.offlineOnly || !scope.isActive || pending?.isActive == true) return
-        val next = continuation ?: return
-        val threshold = if (skippedHistory.value > 0 || queue.size >= 2_000) 25 else 5
-        if (!manual && queue.size - player.currentMediaItemIndex > threshold) return
-        val generation = queueID
-        val alreadyEnded = engine.playbackState == Player.STATE_ENDED
-        pending = scope.launch(start = CoroutineStart.LAZY) {
-            refillState.value = Refill.Loading
-            val page = try {
-                next.upcomingPage({ queue }) {
-                    val result = it.load(session, limit = 100)
-                    ensureActive()
-                    result
-                }
-            } catch (cancel: CancellationException) { throw cancel }
-              catch (_: Exception) {
-                if (isActive && generation == queueID) {
-                    sleep.abandonBoundary()
-                    advanceOccurrence = null
-                    refillState.value = Refill.Retry
-                }
-                return@launch
-            }
-            if (!isActive || generation != queueID || session.offlineOnly) return@launch
-            val advance = advanceOccurrence == occurrence.value && nextNeedsPage
-            advanceOccurrence = null
-            val additions = page.additions
-            val atEnd = engine.playbackState == Player.STATE_ENDED && engine.currentMediaItemIndex == queue.lastIndex
-            if (additions.isEmpty()) {
-                continuation = page.next
-                refillState.value = if (page.next == null) null else Refill.Retry
-                checkpoint()
-                if (atEnd && !alreadyEnded && canContinue()) startRadio() else sleep.abandonBoundary()
-                if (advance && page.next == null && !atEnd && engine.repeatMode == Player.REPEAT_MODE_ALL)
-                    engine.seekToDefaultPosition(0)
-                return@launch
-            }
-            refillState.value = null
-            val trim = if (speakers?.connected == true || !engine.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)) 0
-                else order.value.removableHistory(engine.currentMediaItemIndex, additions.size, skippedHistory.value,
-                    engine.repeatMode == Player.REPEAT_MODE_ALL)
-            val start = queue.size - trim
-            val (nextOrder, indices) = order.value.dropHistory(trim).page(additions.size)
-            val pageTracks = indices.map { additions[it] }
-            val media = items(pageTracks)
-            // Keep Media3's active item and playback clock. Never checkpoint between timeline changes.
-            replacing = true
-            try {
-                if (trim > 0) {
-                    skippedHistory.value += trim
-                    queue = queue.drop(trim)
-                    engine.removeMediaItems(0, trim)
-                }
-                continuation = page.next
-                order.value = nextOrder
-                queue = queue + pageTracks
-                // An explicit retry after playback ended should cue, never restart audio.
-                if (atEnd && alreadyEnded) engine.pause()
-                engine.addMediaItems(media)
-            } finally { replacing = false }
-            checkpoint()
-            if (atEnd || advance) {
-                // The seek can synchronously request another page for a short batch.
-                pending = null
-                engine.seekToDefaultPosition(start)
-                if (engine.playWhenReady && (atEnd || engine.playbackState == Player.STATE_IDLE)) engine.prepare()
-            }
-        }
-        pending?.start()
     }
 
     fun play(tracks: List<Track>, index: Int, next: Continuation? = null) {
@@ -1712,53 +1092,6 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
         refill()
     }
 
-    private fun replace(state: QueueSnapshot, label: QueueName?, play: Boolean, temporary: Boolean = false) {
-        if (!temporary) stopListeningAlong()
-        require(state.index in state.tracks.indices)
-        val sources = items(state.tracks)
-        val prior = capture()?.let {
-            Previous(forStorage(it), name.value, !session.offlineOnly && engine.playWhenReady && engine.playbackState != Player.STATE_ENDED &&
-                engine.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE && engine.playerError == null)
-        }
-        replacing = true
-        try {
-            guestDjJob?.cancel()
-            guestDjJob = null
-            if (!temporary) {
-                guestDjInjectedIds.clear()
-                guestDjStreak = 0
-            }
-            smart.cancel(clearCache = true)
-            preview.close()
-            detachStation()
-            stopRadio()
-            cancelPlayRequest()
-            shareOnPause()
-            queueID++
-            cancelRefill()
-            reporter.finish()
-            if (!play) {
-                engine.pause()
-                engine.stop()
-            }
-            if (!temporary) previous.value = prior
-            queue = state.tracks
-            order.value = state.order ?: UpcomingOrder(queue.size)
-            name.value = label
-            skippedHistory.value = state.windowStart
-            continuation = state.next
-            engine.repeatMode = state.repeatMode
-            feed.restore(state.station)
-            engine.setMediaItems(sources, state.index, state.offsetMs)
-        } finally { replacing = false }
-        checkpoint()
-        if (play) {
-            engine.prepare()
-            engine.play()
-            refill()
-        }
-    }
-
     /** Capture once when a menu opens. enqueueQuick rechecks the live state at selection. */
     val manualQueueID: Long?
         get() = queueID.takeIf { current != null && guest == null && !feed.active && !radio.waiting }
@@ -1767,13 +1100,8 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
     fun enqueueQuick(origin: Long, song: Track, placement: QueuePlacement) =
         enqueueQuick(origin, listOf(song), placement)
 
-    fun enqueueQuick(origin: Long, tracks: List<Track>, placement: QueuePlacement): Boolean {
-        if (tracks.isEmpty() || guest != null) return false
-        val position = order.value.pickPosition(origin, queueID, queue.size, player.currentMediaItemIndex,
-            feed.active || radio.waiting, placement) ?: return false
-        insertTracks(tracks, position, placement)
-        return true
-    }
+    fun enqueueQuick(origin: Long, tracks: List<Track>, placement: QueuePlacement): Boolean =
+        performEnqueueQuick(origin, tracks, placement)
 
     /** Never start a new queue or detach a running station from a stale suggestions screen. */
     fun enqueueSuggestion(origin: Long, song: Track): Boolean {
@@ -1781,21 +1109,7 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
         return enqueueQuick(origin, song, QueuePlacement.UpNext)
     }
 
-    fun enqueue(tracks: List<Track>, placement: QueuePlacement) {
-        if (tracks.isEmpty()) return
-        stopListeningAlong()
-        if (queue.isEmpty()) return play(tracks, 0)
-        insertTracks(tracks, order.value.insertion(player.currentMediaItemIndex, placement), placement)
-    }
-
-    private fun insertTracks(tracks: List<Track>, position: Int, placement: QueuePlacement) {
-        stopRadio()
-        detachStation()
-        val media = items(tracks)
-        order.value = order.value.inserted(position, tracks.size, placement != QueuePlacement.End)
-        queue = queue.toMutableList().apply { addAll(position, tracks) }
-        engine.addMediaItems(position, media)
-    }
+    fun enqueue(tracks: List<Track>, placement: QueuePlacement) = performEnqueue(tracks, placement)
 
     fun moveUpcoming(from: Int, to: Int, prioritize: Boolean = false) {
         val target = UpcomingEdit.open(from, engine.currentMediaItemIndex, occurrence.value, queue, order.value) ?: return
@@ -1803,51 +1117,8 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
     }
 
     /** Keep the actual Media3 item when only its position changes, even across duplicate IDs. */
-    fun editQueue(target: UpcomingEdit, to: Int?, prioritize: Boolean = false): Boolean {
-        if (guest != null || !target.matches(engine.currentMediaItemIndex, occurrence.value, queue, order.value)) return false
-        val change = target.change(to, prioritize) ?: return false
-        if (change.index == null && continuation != null) return false
-        if (to == null || to != target.position) {
-            if (!engine.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)) return false
-        }
-        detachStation()
-        stopRadio()
-        if (change.index == null) {
-            replacing = true
-            try {
-                cancelPlayRequest()
-                cancelRefill()
-                sleep.cancel()
-                smart.cancel()
-                preview.close()
-                reporter.finish()
-                engine.pause()
-                engine.stop()
-                queueID++
-                previous.value = null
-                name.value = null
-                skippedHistory.value = 0
-                queue = emptyList()
-                order.value = UpcomingOrder(0)
-                engine.clearMediaItems()
-                cache?.save(null)
-            } finally { replacing = false }
-            return true
-        }
-        if (change.replaceCurrent) {
-            cancelPlayRequest()
-            smart.cancel()
-            // Removing the final item otherwise leaves Media3 ended. Cue its predecessor first.
-            if (target.position == queue.lastIndex) engine.seekToDefaultPosition(target.position - 1)
-        }
-        queue = change.queue
-        order.value = change.order
-        if (to == null) engine.removeMediaItem(target.position)
-        else if (to != target.position) engine.moveMediaItem(target.position, to)
-        checkpoint()
-        refill()
-        return true
-    }
+    fun editQueue(target: UpcomingEdit, to: Int?, prioritize: Boolean = false): Boolean =
+        performEditQueue(target, to, prioritize)
 
     fun jump(index: Int) {
         if (index !in queue.indices) return

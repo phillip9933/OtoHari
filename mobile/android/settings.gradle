@@ -1,6 +1,8 @@
 include ':core', ':home', ':playback', ':listening'
 if (providers.gradleProperty('otohari.tvOnly').getOrElse('false') == 'true') {
     include ':tv'
+} else if (providers.gradleProperty('otohari.wearOnly').getOrElse('false') == 'true') {
+    include ':wear'
 } else {
     include ':phone'
 }
