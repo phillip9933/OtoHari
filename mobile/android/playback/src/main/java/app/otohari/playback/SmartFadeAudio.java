@@ -7,12 +7,15 @@ import android.media.MediaExtractor;
 import android.media.MediaFormat;
 import android.net.Uri;
 import okhttp3.Request;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import okhttp3.OkHttpClient;
@@ -32,25 +35,32 @@ final class SmartFadeAudio {
             try (Response response = job.open(http, request.newBuilder().url(excerpt.toString()).build(), null)) {
                 if (response.isSuccessful() && response.body() != null && ConversionSource.converted(response.headers().toMultimap())) {
                     // Live conversions don't support byte seeks. Ask DN for its normal time seek and
-                    // consume at most a few seconds at the user's selected network bitrate.
-                    int kbps = 320;
-                    try { kbps = Math.max(64, Math.min(320, Integer.parseInt(selected.getQueryParameter("max_bitrate")))); }
-                    catch (NumberFormatException ignored) { }
-                    int budget = (window + 2500) * kbps / 8 + 65536;
-                    byte[] excerptBytes = new byte[budget];
+                    // consume at most a few seconds with headroom for VBR/FLAC and container headers.
+                    String format = selected.getQueryParameter("format");
+                    int kbps = "flac".equals(format) ? 4096 : 320;
+                    try {
+                        String bitrate = selected.getQueryParameter("max_bitrate");
+                        if (bitrate != null) kbps = Math.max(64, Math.min(320, Integer.parseInt(bitrate)));
+                    } catch (NumberFormatException ignored) { }
+                    int effectiveKbps = "flac".equals(format) ? Math.max(kbps, 3500) : Math.max(kbps * 2, 384);
+                    int budget = Math.min(16 * 1024 * 1024, (window + 4000) * effectiveKbps / 8 + 256 * 1024);
+                    ByteArrayOutputStream excerptStream = new ByteArrayOutputStream(Math.min(budget, 262144));
+                    byte[] chunk = new byte[32768];
                     int length = 0;
                     InputStream body = response.body().byteStream();
                     while (length < budget) {
                         job.check();
-                        int count = body.read(excerptBytes, length, budget - length);
+                        int count = body.read(chunk, 0, Math.min(chunk.length, budget - length));
                         if (count < 0) break;
+                        excerptStream.write(chunk, 0, count);
                         length += count;
                     }
-                    return decode(new Bytes(excerptBytes, length), duration, tail, true, limitMs, job);
+                    byte[] excerptBytes = excerptStream.toByteArray();
+                    return decode(new Bytes(excerptBytes, excerptBytes.length), duration, tail, true, limitMs, job);
                 }
                 // The server can pass a matching original through a requested conversion.
                 if (response.code() == 409) selected = ConversionSource.original(selected);
-                else if (!response.isSuccessful()) throw new IOException("Audio excerpt is unavailable.");
+                else if (!response.isSuccessful()) throw new IOException("Audio excerpt is unavailable (HTTP " + response.code() + ").");
             }
         }
         try (Ranges ranges = new Ranges(request.newBuilder().url(selected.toString()).build(), http, job)) {
@@ -124,10 +134,11 @@ final class SmartFadeAudio {
             int window = window(duration, limitMs);
             if (window < SmartFadePlan.BIN_MS) throw new IOException("Track is too short to measure.");
             long start = tail && !excerpt ? (duration - window) * 1000 : 0;
+            long seekUs = start > 0 ? Math.max(0L, start - 1_000_000L) : 0;
             source.selectTrack(track);
-            if (start > 0) source.seekTo(start, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
+            if (seekUs > 0) source.seekTo(seekUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
             Edge edge = new Edge(duration, window, start, tail);
-            EdgeDecoder.readPcm(source, format, mime, start + window * 1000L, EdgeDecoder.EDGE_PCM_BYTES, job, edge::sample);
+            EdgeDecoder.readPcm(source, format, mime, seekUs, start + window * 1000L, EdgeDecoder.EDGE_PCM_BYTES, job, edge::sample);
             edge.finish();
             return edge;
         }
@@ -224,21 +235,23 @@ final class SmartFadeAudio {
             int expected = frames * channels / rms.length;
             if (expected == 0 || repeatedBuffer) throw new IOException("Audio edge is incomplete.");
             // Real-world MP3/AAC/Opus/FLAC containers often report a header duration
-            // 20-180 ms longer than the final decoded PCM sample (frame padding / priming).
-            // On full analysis windows (>= 1 s), allow up to 2 outermost physical-EOF bins
-            // on the tail (and 1 priming bin on the head) to be partial/empty while still
+            // longer than the final decoded PCM sample (frame padding / priming).
+            // Allow contiguous outermost boundary bins to be partial/empty while still
             // rejecting interior gaps or duplicates.
-            int eofSlack = rms.length >= 10 ? (tail ? 2 : 1) : 0;
+            int eofSlack = rms.length >= 20 ? (tail ? 5 : 2) : (rms.length >= 10 ? (tail ? 2 : 1) : 0);
+            boolean atBoundary = true;
             for (int i = 0; i < rms.length; i++) {
                 if (counts[i] > expected * 1.25) throw new IOException("Audio edge is incomplete.");
                 if (counts[i] < expected * 0.75) {
-                    // A short penultimate bin followed by PCM is a gap, not EOF padding.
-                    if (i < eofSlack && (i == 0 || counts[0] == 0)) {
+                    // A short bin after non-empty PCM is an interior gap, not EOF padding.
+                    if (i < eofSlack && atBoundary) {
                         rms[i] = counts[i] > 0 ? (float) Math.sqrt(energy[i] / expected) : 0f;
+                        if (counts[i] > 0) atBoundary = false;
                         continue;
                     }
                     throw new IOException("Audio edge is incomplete.");
                 }
+                atBoundary = false;
                 rms[i] = (float) Math.sqrt(energy[i] / counts[i]);
             }
         }
@@ -262,45 +275,92 @@ final class SmartFadeAudio {
     /** Android's extractor may seek to container metadata. Serve validated DN ranges within a per-edge budget. */
     private static final class Ranges extends MediaDataSource {
         private static final int BLOCK = 256 * 1024;
+        private static final int MAX_CACHED_BLOCKS = 8;
+        private static final int MAX_FULL_FALLBACK = 8 * 1024 * 1024;
         private static final Pattern RANGE = Pattern.compile("bytes (\\d+)-(\\d+)/(\\d+)");
         private final Request request;
         private final OkHttpClient http;
         private final AnalysisJob job;
-        private byte[] bytes = new byte[0];
+        private final LinkedHashMap<Long, byte[]> blocks = new LinkedHashMap<Long, byte[]>(16, 0.75f, true) {
+            @Override protected boolean removeEldestEntry(Map.Entry<Long, byte[]> eldest) {
+                return size() > MAX_CACHED_BLOCKS;
+            }
+        };
         private int requests;
-        private long offset, total = -1, used;
+        private long total = -1, used;
         Ranges(Request request, OkHttpClient http, AnalysisJob job) {
             this.request = request; this.http = http; this.job = job;
         }
-        private void fill(long position) throws IOException {
+        private byte[] fill(long blockStart) throws IOException {
             job.check();
             if (++requests > 128 || used >= 24L * 1024 * 1024) throw new IOException("Range budget unavailable.");
-            try (Response response = job.open(http, request, "bytes=" + position + "-" + (position + BLOCK - 1))) {
+            try (Response response = job.open(http, request, "bytes=" + blockStart + "-" + (blockStart + BLOCK - 1))) {
+                if (blockStart == 0 && response.code() == 200 && response.body() != null) {
+                    long contentLength = response.body().contentLength();
+                    if (contentLength > MAX_FULL_FALLBACK) {
+                        throw new IOException("Track cannot be ranged (HTTP 200).");
+                    }
+                    ByteArrayOutputStream buffer = new ByteArrayOutputStream(
+                            contentLength > 0 ? (int) contentLength : 65536);
+                    byte[] chunk = new byte[32768];
+                    int readTotal = 0;
+                    InputStream stream = response.body().byteStream();
+                    while (readTotal <= MAX_FULL_FALLBACK) {
+                        job.check();
+                        int n = stream.read(chunk, 0, Math.min(chunk.length, MAX_FULL_FALLBACK - readTotal + 1));
+                        if (n < 0) break;
+                        readTotal += n;
+                        if (readTotal > MAX_FULL_FALLBACK) throw new IOException("Track cannot be ranged (HTTP 200).");
+                        buffer.write(chunk, 0, n);
+                    }
+                    byte[] full = buffer.toByteArray();
+                    if (full.length == 0 || (contentLength > 0 && full.length != contentLength)) {
+                        throw new IOException("Incomplete audio response.");
+                    }
+                    total = full.length;
+                    used += full.length;
+                    for (int pos = 0; pos < full.length; pos += BLOCK) {
+                        int len = Math.min(BLOCK, full.length - pos);
+                        byte[] slice = new byte[len];
+                        System.arraycopy(full, pos, slice, 0, len);
+                        blocks.put((long) pos, slice);
+                    }
+                    byte[] first = blocks.get(0L);
+                    if (first == null) throw new IOException("Audio stream empty.");
+                    return first;
+                }
                 Matcher range = RANGE.matcher(response.header("Content-Range", ""));
-                if (response.code() != 206 || response.body() == null || !range.matches()) throw new IOException("Track cannot be ranged.");
+                if (response.code() != 206 || response.body() == null || !range.matches()) {
+                    throw new IOException("Audio range request failed (HTTP " + response.code() + ").");
+                }
                 long start = Long.parseLong(range.group(1)), end = Long.parseLong(range.group(2)), length = Long.parseLong(range.group(3));
-                if (start != position || end < start || end - start >= BLOCK || end >= length || total > 0 && total != length)
+                if (start != blockStart || end < start || end - start >= BLOCK || end >= length || total > 0 && total != length)
                     throw new IOException("Invalid audio range.");
-                bytes = response.body().source().readByteArray(end - start + 1);
-                offset = start;
+                byte[] bytes = response.body().source().readByteArray(end - start + 1);
+                blocks.put(blockStart, bytes);
                 total = length;
                 used += bytes.length;
+                return bytes;
             }
         }
         @Override public synchronized long getSize() throws IOException {
-            if (total < 0) fill(0);
+            if (total < 0) fill(0L);
             return total;
         }
         @Override public synchronized int readAt(long position, byte[] dest, int off, int size) throws IOException {
             job.check();
             if (size == 0) return 0;
             if (position < 0 || position >= getSize()) return -1;
-            if (position < offset || position >= offset + bytes.length) fill(position);
-            int n = Math.min(size, bytes.length - (int) (position - offset));
-            System.arraycopy(bytes, (int) (position - offset), dest, off, n);
+            long blockStart = (position / BLOCK) * BLOCK;
+            byte[] bytes = blocks.get(blockStart);
+            if (bytes == null) bytes = fill(blockStart);
+            int inBlock = (int) (position - blockStart);
+            if (inBlock < 0 || inBlock >= bytes.length) return -1;
+            int n = Math.min(size, bytes.length - inBlock);
+            System.arraycopy(bytes, inBlock, dest, off, n);
             return n;
         }
-        @Override public void close() { bytes = new byte[0]; }
+        @Override public void close() { blocks.clear(); }
     }
     private SmartFadeAudio() {}
 }

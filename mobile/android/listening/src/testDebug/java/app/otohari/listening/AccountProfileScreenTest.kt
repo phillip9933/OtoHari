@@ -94,4 +94,14 @@ class AccountProfileScreenTest {
         ui.onNodeWithText("Refresh").assertIsFocused()
         assertEquals(0, server.profileWrites.get())
     }
+
+    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
+    fun phoneProfileFocusesOnIdentityAndExcludesMovedSettings() {
+        server.flameSetting = "all"
+        show(false)
+        ui.onNodeWithText("Account status").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Popular track flames").assertDoesNotExist()
+        ui.onNodeWithText("Show server QR code").assertDoesNotExist()
+        ui.onNodeWithText("One rating for every copy").assertDoesNotExist()
+    }
 }

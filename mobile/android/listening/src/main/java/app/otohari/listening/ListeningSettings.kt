@@ -78,7 +78,12 @@ internal fun ListeningSettings(session: DroppedNeedle.Session, television: Boole
         Heading("Listening preferences")
         when {
             busy -> LinearProgressIndicator(Modifier.fillMaxWidth())
-            notice.isNotEmpty() -> { Text(notice); Key("Reload") { request(false) } }
+            notice.isNotEmpty() -> Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(notice)
+                Key("Reload") { request(false) }
+                LibraryRatingSharingSection(session, expired)
+            }
             value != null -> Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Changes apply to your DroppedNeedle account on all devices.", color = muted)
@@ -133,6 +138,7 @@ internal fun ListeningSettings(session: DroppedNeedle.Session, television: Boole
                     Key("Refresh personal mix") { refreshMix() }
                     if (mixStatus.isNotEmpty()) Text(mixStatus, color = muted)
                 }
+                LibraryRatingSharingSection(session, expired)
             }
         }
     }
@@ -141,4 +147,13 @@ internal fun ListeningSettings(session: DroppedNeedle.Session, television: Boole
         text = { Text("DroppedNeedle can request music from your personal mix on your behalf. Your server may require approval.") },
         confirmButton = { Key("Enable and save") { confirm = false; request(true) } },
         dismissButton = { Key("Cancel") { confirm = false } })
+}
+
+@Composable
+private fun LibraryRatingSharingSection(session: DroppedNeedle.Session, expired: () -> Unit) {
+    if (session.libraryAccess == null || session.offlineOnly) return
+    HorizontalDivider()
+    Text("Library ratings", style = MaterialTheme.typography.titleMedium)
+    Text("Share one star rating across verified copies of the same recording.", color = muted)
+    RatingSharing(session, expired)
 }

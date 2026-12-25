@@ -1,9 +1,13 @@
 package app.otohari.listening
 
+import android.graphics.Bitmap
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -13,22 +17,29 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import app.otohari.core.AccountProfile
 import app.otohari.core.Codec
 import app.otohari.core.DroppedNeedle
 import app.otohari.core.ReplayGain
+import app.otohari.core.SessionExpired
 import app.otohari.core.StreamQuality
+import app.otohari.core.accountProfile
 import app.otohari.core.isServerAdmin
+import app.otohari.core.profilePhoto
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -40,8 +51,12 @@ import app.otohari.core.AppLanguage
 import app.otohari.core.Destination
 import app.otohari.core.InterfaceLabel
 import app.otohari.core.SettingsTopic
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 internal enum class SettingsTab { Audio, Appearance, Storage, General }
+
+internal enum class SettingsCategory { Audio, Appearance, Storage, Account, App, Server }
 
 internal data class SettingsLabels(
     val navigation: String, val appearance: String, val playback: String,
@@ -78,9 +93,73 @@ private class SettingRow(
     val open: () -> Unit
 )
 
+private class CategoryTile(
+    val category: SettingsCategory,
+    val title: String,
+    val summary: String,
+    @field:DrawableRes val icon: Int
+)
+
+internal fun profileInitials(name: String?): String? {
+    val parts = name?.trim()?.split(Regex("\\s+"))?.filter { it.isNotBlank() }.orEmpty()
+    if (parts.isEmpty()) return null
+    val letters = parts.take(2).mapNotNull { part -> part.firstOrNull { it.isLetterOrDigit() }?.uppercaseChar() }
+    return letters.takeIf { it.isNotEmpty() }?.joinToString("")
+}
+
 @Composable
-internal fun SettingsHeader(label: String, back: () -> Unit) {
-    Icon(painterResource(R.drawable.oh_symbol), "OtoHari", Modifier.size(54.dp, 34.dp), tint = lime)
+internal fun SettingsProfileAvatar(
+    label: String,
+    name: String?,
+    photo: Bitmap?,
+    onClick: () -> Unit
+) {
+    val initials = remember(name) { profileInitials(name) }
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.size(48.dp).semantics {
+            role = Role.Button
+            contentDescription = label
+        },
+        shape = CircleShape,
+        color = Color.Transparent
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier.size(40.dp)
+                    .phonePanel(phoneRaised, CircleShape)
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .55f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                when {
+                    photo != null -> Image(
+                        photo.asImageBitmap(),
+                        null,
+                        Modifier.fillMaxSize().clip(CircleShape),
+                        contentScale = ContentScale.Crop
+                    )
+                    initials != null -> Text(initials, color = lime, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    else -> Icon(painterResource(R.drawable.oh_user_round), null, Modifier.size(20.dp), tint = lime)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SettingsHeader(label: String, back: () -> Unit) = SettingsHeader(label, null, back)
+
+@Composable
+internal fun SettingsHeader(
+    label: String,
+    profileAction: (@Composable () -> Unit)?,
+    back: () -> Unit
+) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Icon(painterResource(R.drawable.oh_symbol), "OtoHari", Modifier.size(54.dp, 34.dp), tint = lime)
+        Spacer(Modifier.weight(1f))
+        profileAction?.invoke()
+    }
     Spacer(Modifier.height(16.dp))
     Surface(onClick = back, color = Color.Transparent) {
         Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
@@ -175,44 +254,58 @@ private fun SettingsGroup(title: String, rows: List<SettingRow>) {
 }
 
 @Composable
-private fun SettingsTabBar(selectedTab: SettingsTab, select: (SettingsTab) -> Unit) {
-    val lang = LocalLanguage.current.active
-    val tabs = listOf(
-        SettingsTab.Audio to lang[InterfaceLabel.SettingsTabAudio],
-        SettingsTab.Appearance to lang[InterfaceLabel.SettingsTabAppearance],
-        SettingsTab.Storage to lang[InterfaceLabel.SettingsTabStorage],
-        SettingsTab.General to lang[InterfaceLabel.SettingsTabGeneral]
-    )
-    Surface(
-        color = phoneRaised,
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, muted.copy(alpha = .2f)),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            for ((item, label) in tabs) {
-                val active = item == selectedTab
-                Surface(
-                    onClick = { select(item) },
-                    color = if (active) actionFill else Color.Transparent,
-                    contentColor = if (active) actionInk else muted,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.weight(1f).heightIn(min = 38.dp)
-                        .semantics { selected = active }
-                ) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp)) {
-                        Text(
-                            label,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            fontSize = 12.5.sp,
-                            fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold
-                        )
+private fun SettingsCategoryGrid(categories: List<CategoryTile>, select: (SettingsCategory) -> Unit) {
+    val shape = RoundedCornerShape((LocalDeviceStyle.current?.corners ?: 14).dp)
+    val line = MaterialTheme.colorScheme.outlineVariant
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        for (pair in categories.chunked(2)) {
+            Row(
+                Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                for (tile in pair) {
+                    Surface(
+                        onClick = { select(tile.category) },
+                        modifier = Modifier.weight(1f).fillMaxHeight().phonePanel(panel, shape),
+                        shape = shape,
+                        color = Color.Transparent,
+                        border = BorderStroke(1.dp, line.copy(alpha = .45f))
+                    ) {
+                        Column(
+                            Modifier.fillMaxWidth().heightIn(min = 98.dp).padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    Modifier.size(38.dp).phonePanel(phoneRaised, RoundedCornerShape(10.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(painterResource(tile.icon), null, Modifier.size(20.dp), tint = lime)
+                                }
+                                Spacer(Modifier.weight(1f))
+                                Icon(painterResource(R.drawable.oh_chevron_right), null, Modifier.size(16.dp), tint = muted)
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    tile.title,
+                                    color = lettering,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    tile.summary,
+                                    color = muted,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
         }
     }
@@ -238,6 +331,8 @@ internal fun PhoneSettingsDirectory(
     layoutEditor: ((Destination) -> Unit)?, downloadOptions: (() -> Unit)?,
     expired: () -> Unit, signOut: () -> Unit, preview: Boolean = false,
     activeTab: SettingsTab = SettingsTab.Audio, onTabChange: (SettingsTab) -> Unit = {},
+    selectedCategory: SettingsCategory? = null, onCategoryChange: (SettingsCategory?) -> Unit = {},
+    profileRevision: Int = 0,
     select: (SettingsTopic) -> Unit
 ) {
     val lang = LocalLanguage.current.active
@@ -253,6 +348,25 @@ internal fun PhoneSettingsDirectory(
     val uiStyle by prefs.interfaceAppearance.collectAsState()
     val downloadState = player.downloads?.status?.collectAsState()?.value
     val historyState = player.offlineHistory?.status?.collectAsState()?.value
+
+    var headerProfile by remember(session, offline, preview, profileRevision) { mutableStateOf<AccountProfile?>(null) }
+    var headerPhoto by remember(session, offline, preview, profileRevision) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(session, offline, preview, profileRevision) {
+        headerProfile = null
+        headerPhoto = null
+        if (!offline && !preview) {
+            try {
+                val loaded = session.accountProfile()
+                headerProfile = loaded
+                if (loaded.hasPhoto) {
+                    headerPhoto = withContext(Dispatchers.Default) {
+                        session.profilePhoto(loaded)?.let { portraitBitmap(it, square = true) }
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+              catch (_: Exception) { /* Keep fallback icon if profile metadata is unavailable. */ }
+        }
+    }
 
     val qualityValue = if (profiles.wifi == profiles.cellular) formatQuality(profiles.wifi)
         else "${formatQuality(profiles.wifi)} · ${formatQuality(profiles.cellular)}"
@@ -312,6 +426,9 @@ internal fun PhoneSettingsDirectory(
     // Appearance tab groups
     val appearanceTheme = buildList<SettingRow> {
         topic(SettingsTopic.Theme, InterfaceLabel.Theme, R.drawable.oh_palette, theme.title, true)
+        if (searching && !offline && words.all { "popular track flames album standouts listenbrainz".contains(it, ignoreCase = true) }) {
+            add(SettingRow("Popular track flames", R.drawable.oh_palette) { select(SettingsTopic.Theme) })
+        }
         topic(SettingsTopic.ButtonStyle, InterfaceLabel.ButtonStyle, R.drawable.oh_sliders_horizontal)
         topic(SettingsTopic.Start, InterfaceLabel.NavigationStart, R.drawable.oh_panel_bottom, dockValue)
     }
@@ -360,10 +477,39 @@ internal fun PhoneSettingsDirectory(
     val policy = LocalPlayPolicy.current
     var privacy by remember(session) { mutableStateOf<PrivacyPage?>(null) }
     if (policy != null) privacy?.let { PrivacyDialog(policy, it) { privacy = null } }
+    var qrAddress by remember(session) { mutableStateOf<String?>(null) }
+    qrAddress?.let { address ->
+        AlertDialog(
+            onDismissRequest = { qrAddress = null },
+            title = { Text("Server address") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    remember(address) { linkQR(address) }?.let {
+                        Image(it, "Server address QR code", Modifier.fillMaxWidth().aspectRatio(1f))
+                    }
+                    Text(address)
+                    Text("Only the address is shared. Sign in on the other device.")
+                }
+            },
+            confirmButton = { TextButton(onClick = { qrAddress = null }) { Text("Close") } }
+        )
+    }
     val account = buildList<SettingRow> {
-        topic(SettingsTopic.Profile, InterfaceLabel.Profile, R.drawable.oh_user_round)
+        if (searching && SettingsTopic.Profile in matches &&
+            words.any { !"popular track flames album standouts".contains(it, ignoreCase = true) }) {
+            topic(SettingsTopic.Profile, InterfaceLabel.Profile, R.drawable.oh_user_round)
+        }
         topic(SettingsTopic.Devices, InterfaceLabel.Devices, R.drawable.oh_smartphone)
+        if (!offline) session.serverQrAddress?.let { address ->
+            if (!searching || words.all { "show server qr code server address connect device".contains(it, ignoreCase = true) }) {
+                add(SettingRow("Show server QR code", R.drawable.oh_smartphone) { qrAddress = address })
+            }
+        }
         topic(SettingsTopic.Listening, InterfaceLabel.Listening, R.drawable.oh_headphones)
+        if (searching && !offline && session.libraryAccess != null &&
+            words.all { "one rating for every copy share ratings copies".contains(it, ignoreCase = true) }) {
+            add(SettingRow("One rating for every copy", R.drawable.oh_star) { select(SettingsTopic.Listening) })
+        }
         topic(SettingsTopic.Discover, InterfaceLabel.DiscoverHistory, R.drawable.oh_compass)
         if (policy != null) shortcut(PrivacyPage.Deletion.title, R.drawable.oh_user_round) { privacy = PrivacyPage.Deletion }
         shortcut(lang[InterfaceLabel.SignOut], R.drawable.oh_log_out, action = signOut)
@@ -392,9 +538,56 @@ internal fun PhoneSettingsDirectory(
         else AppPageDialog(it, session, offline, admin) { page = null }
     }
 
+    val profileAction: (@Composable () -> Unit)? = if (offline) null else ({
+        SettingsProfileAvatar(lang[InterfaceLabel.Profile], headerProfile?.name, headerPhoto) {
+            select(SettingsTopic.Profile)
+        }
+    })
+    val categories = buildList {
+        add(CategoryTile(
+            SettingsCategory.Audio,
+            lang[InterfaceLabel.SettingsTabAudio],
+            "$qualityValue · $speedValue · EQ $eqValue",
+            R.drawable.oh_audio_lines
+        ))
+        add(CategoryTile(
+            SettingsCategory.Appearance,
+            lang[InterfaceLabel.SettingsTabAppearance],
+            "${theme.title} · $dockValue",
+            R.drawable.oh_palette
+        ))
+        add(CategoryTile(
+            SettingsCategory.Storage,
+            lang[InterfaceLabel.SettingsTabStorage],
+            if (offline) listOfNotNull(lang[InterfaceLabel.Offline], savedCountValue).joinToString(" · ")
+            else listOfNotNull(savedCountValue, storageSizeValue).joinToString(" · ").ifEmpty { labels.storage },
+            R.drawable.oh_hard_drive
+        ))
+        add(CategoryTile(
+            SettingsCategory.Account,
+            labels.account,
+            if (offline) lang[InterfaceLabel.SignOut] else "Devices & listening",
+            R.drawable.oh_headphones
+        ))
+        add(CategoryTile(
+            SettingsCategory.App,
+            labels.app,
+            if (offered != null) "${lang.title} · $offered" else "${lang.title} · About & tools",
+            R.drawable.oh_sliders_horizontal
+        ))
+        if (admin) add(CategoryTile(
+            SettingsCategory.Server,
+            "Server",
+            "Scans, diagnostics & rules",
+            R.drawable.oh_list_checks
+        ))
+    }
+
     Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(bottom = 24.dp + LocalDockInset.current)) {
-        SettingsHeader(lang[InterfaceLabel.Back], back)
-        if (!searching) {
+        val headerLabel = if (!searching && selectedCategory != null) lang[InterfaceLabel.Settings] else lang[InterfaceLabel.Back]
+        val headerBack: () -> Unit = if (!searching && selectedCategory != null) ({ onCategoryChange(null) }) else back
+        SettingsHeader(headerLabel, profileAction = profileAction, back = headerBack)
+        if (!searching && selectedCategory == null) {
             Text(
                 labels.navigation,
                 Modifier.padding(start = 2.dp, bottom = 8.dp).semantics { heading() },
@@ -405,39 +598,41 @@ internal fun PhoneSettingsDirectory(
             SettingsDestinations(offline, navigate)
             Spacer(Modifier.height(18.dp))
         }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                lang[InterfaceLabel.Settings],
-                Modifier.weight(1f).semantics { heading() },
-                color = lime,
-                fontWeight = FontWeight.Bold,
-                fontSize = 26.sp,
-                lineHeight = 32.sp,
-                letterSpacing = (-.7).sp
-            )
-            Surface(
-                onClick = { if (player.downloads != null) onTabChange(SettingsTab.Storage) },
-                color = phoneRaised,
-                shape = RoundedCornerShape(999.dp),
-                border = BorderStroke(1.dp, if (offline) muted.copy(alpha = .35f) else lime.copy(alpha = .4f))
-            ) {
-                Row(
-                    Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+        if (searching || selectedCategory == null) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    lang[InterfaceLabel.Settings],
+                    Modifier.weight(1f).semantics { heading() },
+                    color = lime,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 26.sp,
+                    lineHeight = 32.sp,
+                    letterSpacing = (-.7).sp
+                )
+                Surface(
+                    onClick = { if (player.downloads != null) onCategoryChange(SettingsCategory.Storage) },
+                    color = phoneRaised,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, if (offline) muted.copy(alpha = .35f) else lime.copy(alpha = .4f))
                 ) {
-                    Box(Modifier.size(7.dp).clip(CircleShape).background(if (offline) muted else lime))
-                    Text(
-                        if (offline) lang[InterfaceLabel.Offline] else "Online",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = lettering
-                    )
+                    Row(
+                        Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(Modifier.size(7.dp).clip(CircleShape).background(if (offline) muted else lime))
+                        Text(
+                            if (offline) lang[InterfaceLabel.Offline] else "Online",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = lettering
+                        )
+                    }
                 }
             }
+            Spacer(Modifier.height(10.dp))
+            SettingsSearchBox(query, change, clear)
         }
-        Spacer(Modifier.height(10.dp))
-        SettingsSearchBox(query, change, clear)
 
         if (searching) {
             val allGroups = listOf(
@@ -452,21 +647,37 @@ internal fun PhoneSettingsDirectory(
                 Text(lang[InterfaceLabel.Empty], Modifier.padding(top = 16.dp), color = muted)
             }
             for ((title, rows) in allGroups) SettingsGroup(title, rows)
+        } else if (selectedCategory == null) {
+            Spacer(Modifier.height(16.dp))
+            SettingsCategoryGrid(categories) { category ->
+                onCategoryChange(category)
+                when (category) {
+                    SettingsCategory.Audio -> onTabChange(SettingsTab.Audio)
+                    SettingsCategory.Appearance -> onTabChange(SettingsTab.Appearance)
+                    SettingsCategory.Storage -> onTabChange(SettingsTab.Storage)
+                    SettingsCategory.Account, SettingsCategory.App, SettingsCategory.Server -> onTabChange(SettingsTab.General)
+                }
+            }
+            if (roleFailed) {
+                Spacer(Modifier.height(14.dp))
+                Text("Couldn’t check server permissions.", color = muted)
+                TextButton({ permissions++ }) { Text("Reload permissions") }
+            }
         } else {
-            Spacer(Modifier.height(12.dp))
-            SettingsTabBar(activeTab, onTabChange)
-            when (activeTab) {
-                SettingsTab.Audio -> {
+            val categoryTitle = categories.firstOrNull { it.category == selectedCategory }?.title ?: lang[InterfaceLabel.Settings]
+            PhoneSettingTitle(categoryTitle)
+            when (selectedCategory) {
+                SettingsCategory.Audio -> {
                     SettingsGroup(labels.playback, audioCore)
                     SettingsGroup(lang[InterfaceLabel.SignalProcessing], audioProcessing)
                 }
-                SettingsTab.Appearance -> {
+                SettingsCategory.Appearance -> {
                     SettingsGroup(labels.appearance, appearanceTheme)
                     SettingsGroup("Layouts", appearanceLayouts)
                 }
-                SettingsTab.Storage -> {
+                SettingsCategory.Storage -> {
                     if (player.downloads != null) {
-                        Spacer(Modifier.height(18.dp))
+                        Spacer(Modifier.height(6.dp))
                         val shape = RoundedCornerShape((LocalDeviceStyle.current?.corners ?: 14).dp)
                         Surface(Modifier.phonePanel(panel, shape), shape = shape, color = Color.Transparent) {
                             Row(
@@ -485,9 +696,13 @@ internal fun PhoneSettingsDirectory(
                     }
                     SettingsGroup(labels.storage, storage)
                 }
-                SettingsTab.General -> {
+                SettingsCategory.Account -> {
                     SettingsGroup(labels.account, account)
+                }
+                SettingsCategory.App -> {
                     SettingsGroup(labels.app, app)
+                }
+                SettingsCategory.Server -> {
                     SettingsGroup("Server administration", server)
                     if (roleFailed) {
                         Spacer(Modifier.height(12.dp))

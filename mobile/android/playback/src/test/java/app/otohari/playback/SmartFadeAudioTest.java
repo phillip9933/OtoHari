@@ -83,4 +83,30 @@ public class SmartFadeAudioTest {
         assertTrue(gapped.sample(partB, 8000, 1, pcm, 59500000)); // skips 59.3s..59.5s (interior)
         assertThrows(IOException.class, gapped::finish);
     }
+
+    @Test public void longWindowToleratesUpTo500MsEofPaddingWithoutAdmittingInteriorGaps() throws Exception {
+        // 4.0s tail window (40 bins) where the final 450ms ends early (container EOF padding).
+        SmartFadeAudio.Edge tail = new SmartFadeAudio.Edge(60000, 4000, 56000000, true);
+        int pcm = AudioFormat.ENCODING_PCM_16BIT;
+        ByteBuffer body = ByteBuffer.allocate(28400 * 2).order(ByteOrder.LITTLE_ENDIAN); // 3.55s at 8kHz mono
+        while (body.hasRemaining()) body.putShort((short) 10000);
+        body.flip();
+        assertTrue(tail.sample(body, 8000, 1, pcm, 56000000));
+        tail.finish();
+        for (int i = 0; i < 4; i++) assertEquals(0f, tail.rms[i], 0.0001f);
+        assertTrue(tail.rms[4] > 0f);
+        assertTrue(tail.rms[5] > 0.25f);
+
+        // Interior gap after a partial boundary bin must still fail.
+        SmartFadeAudio.Edge interiorGap = new SmartFadeAudio.Edge(60000, 4000, 56000000, true);
+        ByteBuffer first = ByteBuffer.allocate(24000 * 2).order(ByteOrder.LITTLE_ENDIAN); // 3.0s
+        while (first.hasRemaining()) first.putShort((short) 10000);
+        first.flip();
+        assertTrue(interiorGap.sample(first, 8000, 1, pcm, 56000000)); // 56.0s..59.0s
+        ByteBuffer end = ByteBuffer.allocate(3200 * 2).order(ByteOrder.LITTLE_ENDIAN); // 0.4s
+        while (end.hasRemaining()) end.putShort((short) 10000);
+        end.flip();
+        assertTrue(interiorGap.sample(end, 8000, 1, pcm, 59500000)); // 59.5s..59.9s (gap at 59.0..59.5 and 59.9..60.0)
+        assertThrows(IOException.class, interiorGap::finish);
+    }
 }

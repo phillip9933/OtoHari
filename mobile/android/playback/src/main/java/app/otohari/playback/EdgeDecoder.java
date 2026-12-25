@@ -49,16 +49,29 @@ final class EdgeDecoder {
 
     static boolean readPcm(MediaExtractor source, MediaFormat format, String mime, long endUs, long budget, AnalysisJob job,
                            PcmSink sink) throws IOException {
-        return readPcm(source, format, mime, endUs, budget, 4_000_000L, false, job, sink);
+        return readPcm(source, format, mime, 0L, endUs, budget, 4_000_000L, false, job, sink);
+    }
+
+    static boolean readPcm(MediaExtractor source, MediaFormat format, String mime, long skipUntilUs, long endUs, long budget,
+                           AnalysisJob job, PcmSink sink) throws IOException {
+        return readPcm(source, format, mime, skipUntilUs, endUs, budget, 4_000_000L, false, job, sink);
     }
 
     static boolean readWaveformPcm(MediaExtractor source, MediaFormat format, String mime, long endUs,
                                    AnalysisJob job, PcmSink sink) throws IOException {
-        return readPcm(source, format, mime, endUs, Long.MAX_VALUE, Long.MAX_VALUE, true, job, sink);
+        return readPcm(source, format, mime, 0L, endUs, Long.MAX_VALUE, Long.MAX_VALUE, true, job, sink);
     }
 
-    private static boolean readPcm(MediaExtractor source, MediaFormat format, String mime, long endUs, long budget,
+    private static boolean readPcm(MediaExtractor source, MediaFormat format, String mime, long skipUntilUs, long endUs, long budget,
                                    long framesLeft, boolean waveform, AnalysisJob job, PcmSink sink) throws IOException {
+        if (!waveform && skipUntilUs > 0) {
+            while (true) {
+                job.check();
+                long sampleTime = source.getSampleTime();
+                if (sampleTime < 0 || sampleTime >= skipUntilUs) break;
+                if (!source.advance()) break;
+            }
+        }
         int rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE), channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
         if (rate <= 0 || rate > 192000 || channels < 1 || channels > 8)
             throw new IOException("Audio layout exceeds analysis limits.");

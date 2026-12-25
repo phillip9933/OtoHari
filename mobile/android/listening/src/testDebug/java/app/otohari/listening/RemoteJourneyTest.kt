@@ -3240,7 +3240,7 @@ class RemoteJourneyTest {
             ui.onNodeWithText("Cancel").assertIsDisplayed()
             ui.onNodeWithText("Save layout").assertIsDisplayed()
             ui.onNodeWithText(action).performTouchInput { click() }
-            ui.onNodeWithText("Navigation").assertExists()
+            ui.onNodeWithText("Home layout").assertExists()
         }
         open("Home")
         sectionMenu("Favorite songs")
@@ -3639,7 +3639,7 @@ class RemoteJourneyTest {
             ui.onNodeWithContentDescription("Settings").performClick()
             capture("settings")
             for ((tabName, label, name) in listOf(
-                Triple("General", "App language", "settings-app-language"),
+                Triple("App", "App language", "settings-app-language"),
                 Triple("Appearance", "Themes", "themes"),
                 Triple("Appearance", "Mini-player", "settings-mini-player"),
                 Triple("Appearance", "Now Playing layout", "settings-now-playing-layout"),
@@ -3739,6 +3739,7 @@ class RemoteJourneyTest {
                     ui.onNodeWithText("Off").assertIsDisplayed()
                 }
                 ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
+                ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
                 ui.onNodeWithText("Navigation").assertExists()
             }
         }
@@ -3771,16 +3772,19 @@ class RemoteJourneyTest {
         }
         back()
         back()
+        back()
         tab("Albums").performClick().assertIsSelected()
         tab("Library").assertIsNotSelected()
         enter()
         for (name in listOf("Home", "Library", "Search", "Albums", "Discover")) switch(name).performClick()
         back()
         back()
+        back()
         tab("Home").assertDoesNotExist()
         tab("Albums").assertDoesNotExist()
         enter()
         ui.onNodeWithText("Restore navigation defaults").performScrollTo().performClick()
+        back()
         back()
         back()
         tab("Library").assertIsSelected()
@@ -3847,6 +3851,7 @@ class RemoteJourneyTest {
         lateinit var library: LibraryPlayer
         launchLibrary(false) { library = it }
         ui.onNodeWithContentDescription("Settings").performClick()
+        ui.onNodeWithText("Audio").performClick()
         ui.onNodeWithText("Track fades", substring = true).performScrollTo().performClick()
         val toggle = ui.onNodeWithContentDescription("Smart fades")
         toggle.assertIsOff().performClick()
@@ -3899,16 +3904,22 @@ class RemoteJourneyTest {
         server.discoverySource = "listenbrainz"
         launchLibrary(false)
         ui.onNodeWithContentDescription("Settings").performClick()
+        ui.onNodeWithContentDescription("Profile").performClick()
+        ui.waitUntilExactlyOneExists(hasText("Fixture"), 5000)
+        if (capturePhone) capture("account-profile")
+        ui.onNodeWithText("Popular track flames").assertDoesNotExist()
+        ui.onNodeWithText("Show server QR code").assertDoesNotExist()
+        ui.onNodeWithText("One rating for every copy").assertDoesNotExist()
+        ui.onNodeWithText("Back").performClick()
         val field = ui.onNode(hasSetTextAction())
         field.performTextReplacement("flames")
-        ui.onNodeWithText("Profile").performScrollTo().performClick()
+        ui.onNodeWithText("Popular track flames").performScrollTo().performClick()
         ui.waitUntilExactlyOneExists(hasText("All flames"), 5000)
-        if (capturePhone) capture("account-profile")
         ui.onNodeWithText("All flames").performScrollTo().performClick()
         ui.onNodeWithText("Album standouts").performClick()
         ui.waitUntil(5000) { server.flameSetting == "standouts" }
-        ui.waitUntilExactlyOneExists(hasText("Back"), 5000)
-        ui.onNodeWithText("Back").performClick()
+        ui.waitUntilExactlyOneExists(hasText("Settings"), 5000)
+        ui.onNodeWithText("Settings").performClick()
         field.performTextReplacement("discovery source")
         ui.onNodeWithText("Listening preferences").performScrollTo().performClick()
         ui.waitUntilExactlyOneExists(hasText("ListenBrainz"), 5000)
@@ -4216,7 +4227,8 @@ class RemoteJourneyTest {
         ui.onNodeWithText("Clear").performClick()
         ui.onNodeWithText("Playback bar").assertDoesNotExist()
         ui.onNodeWithText("Sleep timer").assertDoesNotExist()
-        ui.onNodeWithText("ReplayGain").assertExists()
+        ui.onNodeWithText("Audio").assertExists()
+        ui.onNodeWithText("Appearance").assertExists()
         field.performTextReplacement("autoplay")
         ui.onNodeWithText("Playback preferences").performScrollTo().performClick()
         ui.onNodeWithText("Playback speed").assertExists()
@@ -4499,6 +4511,56 @@ class RemoteJourneyTest {
         awaitPlayback(library) { library.downloads!!.status.value.ready }
         assertEquals(offline, session.offlineOnly)
         return library
+    }
+
+    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
+    fun phoneSettingsGridShowsTwoColumnsAndHeaderAvatarOpensProfile() {
+        server.profileName = "Fixture User"
+        server.flameSetting = "all"
+        server.discoverySource = "listenbrainz"
+        server.artistCapture = mapOf(
+            "/dn/api/v3/me" to """{"id":"listener","display_name":"Fixture User","username":"private-login","email":"private@dn.test","avatar_url":null,"role":"user","library_mode":"own","adds_need_approval":false}"""
+        )
+        launchLibrary(false)
+        ui.onNodeWithContentDescription("Settings").performClick()
+
+        val audioBounds = ui.onNodeWithText("Audio").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val appearanceBounds = ui.onNodeWithText("Appearance").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val storageBounds = ui.onNodeWithText("Storage").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val accountBounds = ui.onNodeWithText("Account").assertIsDisplayed().getUnclippedBoundsInRoot()
+        ui.onNodeWithText("App").performScrollTo().assertIsDisplayed()
+        assertEquals(audioBounds.top, appearanceBounds.top)
+        assertTrue(appearanceBounds.left > audioBounds.right)
+        assertEquals(storageBounds.top, accountBounds.top)
+        assertTrue(accountBounds.left > storageBounds.right)
+        assertTrue(storageBounds.top > audioBounds.bottom)
+
+        val avatar = ui.onNodeWithContentDescription("Profile").assertIsDisplayed()
+        ui.waitUntilExactlyOneExists(hasText("FU"), 5000)
+        val avatarBounds = avatar.getUnclippedBoundsInRoot()
+        val searchBounds = ui.onNode(hasSetTextAction()).getUnclippedBoundsInRoot()
+        assertTrue(avatarBounds.bottom <= searchBounds.top)
+        assertTrue(avatarBounds.left > audioBounds.right)
+
+        avatar.performClick()
+        ui.waitUntilExactlyOneExists(hasText("Personal library"), 5000)
+        ui.onNodeWithText("Account status").assertExists()
+        ui.onNodeWithText("Popular track flames").assertDoesNotExist()
+        ui.onNodeWithText("Show server QR code").assertDoesNotExist()
+        ui.onNodeWithText("One rating for every copy").assertDoesNotExist()
+        ui.onNodeWithText("Back").performClick()
+
+        ui.onNodeWithText("Account").performScrollTo().performClick()
+        ui.onNodeWithText("Profile").assertDoesNotExist()
+        ui.onNodeWithText("Show server QR code").performScrollTo().performClick()
+        ui.onNodeWithText("Server address").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Server address QR code").assertIsDisplayed()
+        ui.onNodeWithText("Close").performClick()
+
+        ui.onNodeWithText("Listening preferences").performScrollTo().performClick()
+        ui.waitUntilExactlyOneExists(hasText("One rating for every copy"), 5000)
+        ui.onNodeWithText("Cancel").performClick()
+        assertTrue(server.events.isEmpty())
     }
 
     @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
@@ -13498,7 +13560,7 @@ class RemoteJourneyTest {
             ui.onNodeWithText("Close").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
             ui.onNodeWithText("Signal path").assertIsFocused()
         } else {
-            ui.onNode(hasText("Close") and hasAnyAncestor(hasAnyDescendant(hasText("Audio processing")))).performClick()
+            ui.onNode(hasContentDescription("Close") and hasAnyAncestor(hasAnyDescendant(hasText("Audio processing")))).performClick()
             ui.onNodeWithText("Audio").assertIsDisplayed()
             ui.onNodeWithText("Signal path").assertIsDisplayed()
         }
@@ -13531,7 +13593,7 @@ class RemoteJourneyTest {
         ui.onNodeWithText(if (japanese) "オーディオ" else "Audio").performClick()
         ui.onNodeWithText(if (japanese) "信号経路" else "Signal path").performScrollTo().performClick()
         ui.onNodeWithText(if (japanese) "アルバムの曲間を維持" else "Preserving album timing").performScrollTo().assertIsDisplayed()
-        ui.onNodeWithText(if (japanese) "詳細を見る ›" else "Why this happened ›").performScrollTo().performClick()
+        ui.onNodeWithText(if (japanese) "スマートフェード" else "Smart fades").performScrollTo().performClick()
         ui.onNodeWithText(if (japanese) "スマートフェード計画" else "Smart Fade plan").assertIsDisplayed()
         ui.onNodeWithText(if (japanese) "切り替えモード" else "Transition mode").assertIsDisplayed()
         ui.onNodeWithText("Encore").assertIsDisplayed()
@@ -13541,11 +13603,11 @@ class RemoteJourneyTest {
         ui.onNodeWithText(if (japanese) "アルバムの曲間を維持" else "Preserving album timing").assertDoesNotExist()
         ui.onNodeWithText(if (japanese) "音声処理" else "Audio processing").assertExists()
         if (!japanese) {
-            ui.onNodeWithText("Track fades").performScrollTo().performClick()
-            ui.onNodeWithText("Manual fades").performScrollTo().assertIsDisplayed()
-            ui.onNodeWithText("Settings").performScrollTo().performClick()
-            ui.onNodeWithText("Audio").assertIsSelected()
-            ui.onNodeWithText("Manual fades").assertDoesNotExist()
+            ui.onNodeWithText("Track fades").assertDoesNotExist()
+            ui.onNodeWithText("Audio processing").performScrollTo().performClick()
+            ui.onNodeWithText("Bit-transparent bypass").assertIsDisplayed()
+            ui.onNodeWithText("Close").performClick()
+            ui.onNodeWithText("Bit-transparent bypass").assertDoesNotExist()
         }
     }
 

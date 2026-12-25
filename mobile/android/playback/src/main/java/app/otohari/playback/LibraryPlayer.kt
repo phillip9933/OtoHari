@@ -533,7 +533,7 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
     }
 
     fun setSmartFade(ms: Int) {
-        smart.cancel()
+        smart.cancel(clearCache = ms <= 0)
         preferences.setSmartFade(ms)
         refreshSound()
         updateJoins()
@@ -1011,7 +1011,7 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
             stationRetry?.cancel()
             feed.restore(feed.snapshot)
             stopRadio()
-            smart.cancel()
+            smart.cancel(clearCache = true)
             prefetchJob?.cancel()
             peaks.cancel()
             playingSong.select(null)
@@ -1526,7 +1526,7 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
         }
         replacing = true
         try {
-            smart.cancel()
+            smart.cancel(clearCache = true)
             preview.close()
             detachStation()
             stopRadio()

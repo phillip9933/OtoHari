@@ -6,8 +6,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
@@ -23,7 +27,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import app.otohari.core.*
@@ -37,7 +43,6 @@ internal fun AccountProfileScreen(session: DroppedNeedle.Session, television: Bo
     val scope = rememberCoroutineScope()
     var profile by remember { mutableStateOf<AccountProfile?>(null) }
     var connected by remember { mutableStateOf<ConnectedPlaylists?>(null) }
-    var flames by remember { mutableStateOf<AlbumFlameSetting?>(null) }
     var photo by remember { mutableStateOf<Bitmap?>(null) }
     var draftPhoto by remember { mutableStateOf<Bitmap?>(null) }
     var field by remember { mutableStateOf<ProfileField?>(null) }
@@ -81,12 +86,6 @@ internal fun AccountProfileScreen(session: DroppedNeedle.Session, television: Bo
         val fresh = session.accountProfile()
         profile = fresh
         photo = null
-        if (!television) {
-            flames = try { session.albumFlameSetting() }
-            catch (e: CancellationException) { throw e }
-            catch (e: SessionExpired) { throw e }
-            catch (_: Exception) { message = "Couldn’t load popular track flames. Refresh to try again."; null }
-        }
         connected = try { session.connectedPlaylists() }
         catch (e: CancellationException) { throw e }
         catch (e: SessionExpired) { throw e }
@@ -118,7 +117,6 @@ internal fun AccountProfileScreen(session: DroppedNeedle.Session, television: Bo
               catch (_: Exception) { message = "Choose a still image up to 12 MiB and 20 megapixels." }
         }
     }
-    var showAddress by remember { mutableStateOf(false) }
     val entry = profile
     val change = field
     val preview = draftPhoto
@@ -154,12 +152,20 @@ internal fun AccountProfileScreen(session: DroppedNeedle.Session, television: Bo
             }
             connected?.let { ConnectedPlaylistOptions(it, busy, television, ::savePlaylistOption) }
         } else if (entry != null) key(change, preview) {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).imePadding(),
-                verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .imePadding()
+                    .padding(bottom = 24.dp + LocalDockInset.current),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
                 when {
-                    change != null -> {
+                    change != null -> AccountCard {
+                        Text("Edit ${change.label.lowercase()}", style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold, color = lime)
                         OutlinedTextField(draft, { draft = it; message = "" }, enabled = !busy,
                             singleLine = true, label = { Text(change.label) }, modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
                             keyboardOptions = KeyboardOptions(keyboardType = if (change == ProfileField.Email)
                                 KeyboardType.Email else KeyboardType.Text))
                         val next = change.normalized(draft)
@@ -177,10 +183,12 @@ internal fun AccountProfileScreen(session: DroppedNeedle.Session, television: Bo
                             ProfileField.Name -> "Everyone on this DN server can see the name you save for Jam invitations and playlist sharing. Use up to 64 characters."
                             ProfileField.Username -> "Use 3–32 letters, digits, periods, underscores or hyphens. This changes your DN sign-in name."
                             ProfileField.Email -> "Leave blank to remove your email from DN."
-                        }, color = muted)
+                        }, color = muted, style = MaterialTheme.typography.bodyMedium)
                         if (change == ProfileField.Name && listed != null)
-                            Text(if (listed == true) "Listed in the listener directory" else "Your current name is private.", color = muted)
-                        PrimaryButton(enabled = !busy && next != null && (next != entry.value(change) || shareName), onClick = {
+                            Text(if (listed == true) "Listed in the listener directory" else "Your current name is private.",
+                                color = muted, style = MaterialTheme.typography.bodySmall)
+                        PrimaryButton(enabled = !busy && next != null && (next != entry.value(change) || shareName),
+                            modifier = Modifier.fillMaxWidth(), onClick = {
                             runChange(write = true) {
                                 val saved = session.updateProfile(entry, change, draft, shareCurrentName = shareName)
                                 if (saved.avatarChanged(entry)) photo = null
@@ -196,10 +204,13 @@ internal fun AccountProfileScreen(session: DroppedNeedle.Session, television: Bo
                             })
                         }
                     }
-                    preview != null -> {
-                        ProfilePhoto(preview)
-                        Text("This photo will replace your DN profile photo on all devices.")
-                        PrimaryButton(enabled = !busy, onClick = {
+                    preview != null -> AccountCard {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                            ProfilePhoto(preview)
+                        }
+                        Text("This photo will replace your DN profile photo on all devices.",
+                            color = muted, style = MaterialTheme.typography.bodyMedium)
+                        PrimaryButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = {
                             runChange(write = true) {
                                 profile = withContext(Dispatchers.Default) {
                                     val out = ByteArrayOutputStream()
@@ -213,13 +224,24 @@ internal fun AccountProfileScreen(session: DroppedNeedle.Session, television: Bo
                         }) { Text("Save photo to DN") }
                     }
                     else -> {
+                        val dividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .45f)
                         AccountCard {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                                photo?.let { ProfilePhoto(it) } ?: Surface(shape = CircleShape, color = lime.copy(alpha = .12f)) {
-                                    Icon(painterResource(R.drawable.oh_user_round), null, Modifier.size(72.dp).padding(18.dp), tint = lime)
+                                val initials = remember(entry.name) { profileInitials(entry.name) }
+                                if (photo != null) ProfilePhoto(checkNotNull(photo))
+                                else Box(
+                                    Modifier.size(80.dp)
+                                        .clip(CircleShape)
+                                        .background(phoneRaised)
+                                        .border(1.dp, dividerColor, CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (initials != null) Text(initials, style = MaterialTheme.typography.headlineSmall,
+                                        fontWeight = FontWeight.Bold, color = lime)
+                                    else Icon(painterResource(R.drawable.oh_user_round), null, Modifier.size(32.dp), tint = lime)
                                 }
-                                Column(Modifier.weight(1f)) {
-                                    Text(entry.name, style = MaterialTheme.typography.titleLarge)
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(entry.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                                     if (entry.photoSupported && picker != null && !busy) TextButton(onClick = {
                                         picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
                                     }, contentPadding = PaddingValues(0.dp)) { Text("Change photo") }
@@ -232,11 +254,11 @@ internal fun AccountProfileScreen(session: DroppedNeedle.Session, television: Bo
                             }
                             for (item in listOf(ProfileField.Username, ProfileField.Email)) {
                                 val value = entry.value(item) ?: continue
-                                HorizontalDivider(color = muted.copy(alpha = .2f))
+                                HorizontalDivider(color = dividerColor)
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Column(Modifier.weight(1f)) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text(item.label, color = muted, style = MaterialTheme.typography.labelMedium)
-                                        Text(value.ifBlank { "Not set" })
+                                        Text(value.ifBlank { "Not set" }, style = MaterialTheme.typography.bodyLarge)
                                     }
                                     if (!busy) EditProfileIcon(item) {
                                         resetDraft()
@@ -246,51 +268,25 @@ internal fun AccountProfileScreen(session: DroppedNeedle.Session, television: Bo
                                 }
                             }
                         }
-                        entry.libraryAccess?.let { access ->
-                            Text(if (access.own) "Personal library" else "Whole library", color = lettering,
-                                style = MaterialTheme.typography.titleMedium)
-                            Text(when {
-                                access.restricted -> "An admin must approve albums you add from this server."
-                                access.own -> "You can add albums from this server without approval."
-                                else -> "New albums appear automatically. Albums you remove stay on the server."
-                            }, color = muted, style = MaterialTheme.typography.bodyMedium)
+                        AccountCard {
+                            Text("Account status", Modifier.semantics { heading() },
+                                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = lime)
+                            entry.libraryAccess?.let { access ->
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(if (access.own) "Personal library" else "Whole library", color = lettering,
+                                        style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                    Text(when {
+                                        access.restricted -> "An admin must approve albums you add from this server."
+                                        access.own -> "You can add albums from this server without approval."
+                                        else -> "New albums appear automatically. Albums you remove stay on the server."
+                                    }, color = muted, style = MaterialTheme.typography.bodyMedium)
+                                }
+                                HorizontalDivider(color = dividerColor)
+                            }
+                            Text("Profile changes apply across your DroppedNeedle devices.", color = muted,
+                                style = MaterialTheme.typography.bodySmall)
                         }
                         connected?.let { AccountCard { ConnectedPlaylistOptions(it, busy, television, ::savePlaylistOption) } }
-                        RatingSharing(session, expired)
-                        Text("Profile changes apply across your DroppedNeedle devices.", color = muted,
-                            style = MaterialTheme.typography.bodySmall)
-                        session.serverQrAddress?.let { address ->
-                            SecondaryButton(onClick = { showAddress = true }, modifier = Modifier.fillMaxWidth()) {
-                                Text("Show server QR code")
-                            }
-                            if (showAddress) AlertDialog(onDismissRequest = { showAddress = false },
-                                title = { Text("Server address") }, text = {
-                                    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        remember(address) { linkQR(address) }?.let {
-                                            Image(it, "Server address QR code", Modifier.fillMaxWidth().aspectRatio(1f))
-                                        }
-                                        Text(address)
-                                        Text("Only the address is shared. Sign in on the other device.")
-                                    }
-                                }, confirmButton = { TextButton(onClick = { showAddress = false }) { Text("Close") } })
-                        }
-                        flames?.let { current ->
-                            HorizontalDivider()
-                            Text("Popular track flames", style = MaterialTheme.typography.titleMedium)
-                            Text("Use ListenBrainz play counts to highlight tracks in OtoHari and DN web.",
-                                color = muted, style = MaterialTheme.typography.bodyMedium)
-                            PhoneChoice("Popular track flames", AlbumFlameSetting.entries, current, { it.title }) { next ->
-                                if (next != current) runChange(write = true) {
-                                    try {
-                                        session.saveAlbumFlameSetting(current, next)
-                                        flames = next
-                                    } catch (_: AnswerChanged) {
-                                        flames = null
-                                        message = "Flames changed on another device. Refresh to see the latest setting."
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -300,7 +296,7 @@ internal fun AccountProfileScreen(session: DroppedNeedle.Session, television: Bo
 
 @Composable
 private fun ProfilePhoto(photo: Bitmap) {
-    Image(photo.asImageBitmap(), "Profile photo", Modifier.size(88.dp).clip(CircleShape))
+    Image(photo.asImageBitmap(), "Profile photo", Modifier.size(80.dp).clip(CircleShape), contentScale = ContentScale.Crop)
 }
 
 @Composable

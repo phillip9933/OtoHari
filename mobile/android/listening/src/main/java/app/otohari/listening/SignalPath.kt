@@ -11,10 +11,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.Icon
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -46,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.*
 import app.otohari.core.*
 import app.otohari.playback.LibraryPlayer
+import app.otohari.playback.SmartFadeAction
 import app.otohari.playback.SmartFadeKind
 import app.otohari.playback.SmartFadeSummary
 import app.otohari.playback.StreamInfo
@@ -57,6 +60,8 @@ import kotlinx.coroutines.launch
 internal val LocalOpenSetting = staticCompositionLocalOf<((SettingsTopic) -> Unit)?> { null }
 
 private enum class SignalTone { Lossless, Enhanced, Standard }
+
+private enum class SignalStep { SourceFile, Delivery, Processing, SmartFades, Output }
 
 private val signalAmber = Color(0xFFF0B44C)
 
@@ -105,10 +110,22 @@ private fun SignalStageNode(
     tone: SignalTone,
     badge: String?,
     last: Boolean,
+    onClick: (() -> Unit)? = null,
+    clickLabel: String? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val dot = tone.dotColor()
-    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    val rowModifier = Modifier
+        .fillMaxWidth()
+        .height(IntrinsicSize.Min)
+        .clip(RoundedCornerShape(10.dp))
+        .let { base ->
+            if (onClick != null) {
+                base.clickable(role = Role.Button, onClickLabel = clickLabel ?: title, onClick = onClick)
+            } else base
+        }
+        .padding(horizontal = 4.dp, vertical = 2.dp)
+    Row(rowModifier, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.width(20.dp).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
             Box(Modifier.padding(top = 4.dp).size(16.dp), contentAlignment = Alignment.Center) {
                 if (tone != SignalTone.Standard) {
@@ -124,6 +141,9 @@ private fun SignalStageNode(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(title, Modifier.weight(1f), color = lettering, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 if (badge != null) SignalPill(badge, tone)
+                if (onClick != null) {
+                    Icon(painterResource(R.drawable.oh_chevron_right), null, Modifier.size(15.dp), tint = muted)
+                }
             }
             content()
         }
@@ -162,7 +182,9 @@ internal fun SignalShortcut(session: DroppedNeedle.Session, player: LibraryPlaye
     var open by remember(occurrence) { mutableStateOf(false) }
     button(open) { open = true }
     if (!open) return
-    ReportDialog(LocalLanguage.current.active[InterfaceLabel.SignalPath], { open = false }, television) {
+    val close = { open = false }
+    val title = LocalLanguage.current.active[InterfaceLabel.SignalPath]
+    val header: @Composable () -> Unit = {
         Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Cover(session, track, Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)), player.downloads)
@@ -174,7 +196,57 @@ internal fun SignalShortcut(session: DroppedNeedle.Session, player: LibraryPlaye
                     color = muted, style = MaterialTheme.typography.bodySmall)
             }
         }
-        SignalDetails(session, player, track, current = true, dismiss = { open = false }, television = television)
+    }
+    if (television) {
+        ReportDialog(title, close, television = true) {
+            header()
+            SignalDetails(session, player, track, current = true, dismiss = close, television = true)
+        }
+    } else {
+        SignalPathSheet(title = title, close = close) {
+            header()
+            SignalDetails(session, player, track, current = true, dismiss = close, television = false)
+        }
+    }
+}
+
+@Composable
+private fun SignalPathSheet(title: String, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val language = LocalLanguage.current.active
+    val scroll = rememberScrollState()
+    Dialog(onDismissRequest = close) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            color = panel,
+            border = BorderStroke(1.dp, muted.copy(alpha = 0.25f))
+        ) {
+            Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 14.dp, bottom = 20.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        title,
+                        Modifier.weight(1f),
+                        color = lettering,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    IconButton(onClick = close) {
+                        Icon(
+                            painterResource(R.drawable.oh_x),
+                            contentDescription = language[InterfaceLabel.Close],
+                            tint = muted
+                        )
+                    }
+                }
+                Column(
+                    Modifier.fillMaxWidth().padding(end = 8.dp).verticalScroll(scroll),
+                    content = content
+                )
+            }
+        }
     }
 }
 
@@ -228,18 +300,31 @@ private fun DeliveryDetails(stream: StreamInfo) {
 @Composable
 private fun SignalDetails(session: DroppedNeedle.Session, player: LibraryPlayer, track: Track, current: Boolean,
                           dismiss: (() -> Unit)? = null, television: Boolean = LocalTelevision.current) {
+    val context = LocalContext.current
     val offline by player.preferences.offlineOnly.collectAsState()
     val language = LocalLanguage.current.active
     val openSetting = LocalOpenSetting.current
     var source by remember(session, track, offline, language) { mutableStateOf(language[InterfaceLabel.SignalChecking]) }
+    var trackReport by remember(session, track, offline) { mutableStateOf<TrackReport?>(null) }
+    var sourceFromLibrary by remember(session, track, offline) { mutableStateOf(false) }
+    var activeStep by remember(track.id) { mutableStateOf<SignalStep?>(null) }
     LaunchedEffect(session, track, offline, language) {
-        val remote = try { session.libraryAudio(track) }
+        val saved = player.downloads?.downloaded(listOf(track.id))?.firstOrNull()
+        val remote = try { session.trackReport(track, saved) }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { null }
+        val remoteAudio = remote?.audio?.takeIf { it.isNotBlank() }
         // The decoder may be playing a transcode. Only library tags describe the original file.
-        source = remote ?: run {
-            val saved = player.downloads?.downloaded(listOf(track.id))?.firstOrNull()
-            TrackReport(track, saved).audio.takeIf { it.isNotEmpty() }?.let { it + " · " + language[InterfaceLabel.SignalMetadata] } ?: language[InterfaceLabel.AppUnavailable]
+        if (remoteAudio != null) {
+            trackReport = remote
+            sourceFromLibrary = true
+            source = remoteAudio
+        } else {
+            val localReport = TrackReport(track, saved)
+            trackReport = localReport
+            sourceFromLibrary = false
+            source = localReport.audio.takeIf { it.isNotEmpty() }?.let { it + " · " + language[InterfaceLabel.SignalMetadata] }
+                ?: language[InterfaceLabel.AppUnavailable]
         }
     }
     val sourceLossless = isLosslessText(source)
@@ -251,8 +336,26 @@ private fun SignalDetails(session: DroppedNeedle.Session, player: LibraryPlayer,
         else -> null
     }
     if (!current) {
-        SignalStageNode(language[InterfaceLabel.SignalFile], sourceTone, sourceBadge, last = true) {
+        SignalStageNode(
+            title = language[InterfaceLabel.SignalFile],
+            tone = sourceTone,
+            badge = sourceBadge,
+            last = true,
+            onClick = { activeStep = SignalStep.SourceFile }
+        ) {
             Text(source, color = muted, style = MaterialTheme.typography.bodySmall)
+        }
+        if (activeStep == SignalStep.SourceFile) {
+            SourceFileStepDialog(
+                track = track,
+                source = source,
+                report = trackReport,
+                fromLibrary = sourceFromLibrary,
+                badge = sourceBadge,
+                tone = sourceTone,
+                sizeText = trackReport?.bytes?.let { android.text.format.Formatter.formatFileSize(context, it) },
+                close = { activeStep = null }
+            )
         }
         return
     }
@@ -260,15 +363,33 @@ private fun SignalDetails(session: DroppedNeedle.Session, player: LibraryPlayer,
     if (speaker != null) {
         val limit by player.preferences.smartFade.collectAsState()
         val stream = currentStream(player, track, true)
-        SignalStageNode(language[InterfaceLabel.SignalFile], sourceTone, sourceBadge, last = false) {
+        SignalStageNode(
+            title = language[InterfaceLabel.SignalFile],
+            tone = sourceTone,
+            badge = sourceBadge,
+            last = false,
+            onClick = { activeStep = SignalStep.SourceFile }
+        ) {
             Text(source, color = muted, style = MaterialTheme.typography.bodySmall)
         }
         if (limit > 0) {
-            SignalStageNode(language[InterfaceLabel.SmartFades], SignalTone.Standard, null, last = false) {
+            SignalStageNode(
+                title = language[InterfaceLabel.SmartFades],
+                tone = SignalTone.Standard,
+                badge = null,
+                last = false,
+                onClick = { activeStep = SignalStep.SmartFades }
+            ) {
                 Text(language[InterfaceLabel.FadeExternal], color = muted, style = MaterialTheme.typography.bodySmall)
             }
         }
-        SignalStageNode(language[InterfaceLabel.SignalSpeaker], SignalTone.Standard, "CAST", last = true) {
+        SignalStageNode(
+            title = language[InterfaceLabel.SignalSpeaker],
+            tone = SignalTone.Standard,
+            badge = "CAST",
+            last = true,
+            onClick = { activeStep = SignalStep.Output }
+        ) {
             Text(speaker, color = lettering, style = MaterialTheme.typography.bodyMedium)
             stream?.let {
                 Text(language.signalValue(it.source), color = muted, style = MaterialTheme.typography.bodySmall)
@@ -276,6 +397,31 @@ private fun SignalDetails(session: DroppedNeedle.Session, player: LibraryPlayer,
                 Text(language[InterfaceLabel.SignalReceiver] + " · " + it.format, color = muted, style = MaterialTheme.typography.bodySmall)
             }
             Text(language[InterfaceLabel.SignalDecoding], color = muted, style = MaterialTheme.typography.bodySmall)
+        }
+        when (activeStep) {
+            SignalStep.SourceFile -> SourceFileStepDialog(
+                track = track,
+                source = source,
+                report = trackReport,
+                fromLibrary = sourceFromLibrary,
+                badge = sourceBadge,
+                tone = sourceTone,
+                sizeText = trackReport?.bytes?.let { android.text.format.Formatter.formatFileSize(context, it) },
+                close = { activeStep = null }
+            )
+            SignalStep.SmartFades -> SmartFadeFallbackDialog(
+                statusText = language[InterfaceLabel.FadeExternal],
+                detail = "Audio is routed to \"$speaker\", where the network receiver manages playback timing directly.",
+                close = { activeStep = null }
+            )
+            SignalStep.Output -> OutputStepDialog(
+                deviceName = speaker,
+                outputFormat = stream?.format,
+                cast = true,
+                castSource = stream?.source?.let(language::signalValue),
+                close = { activeStep = null }
+            )
+            else -> Unit
         }
         return
     }
@@ -285,7 +431,6 @@ private fun SignalDetails(session: DroppedNeedle.Session, player: LibraryPlayer,
     val settings = eq.effective
     val phase by player.smartFadeStatus.collectAsState()
     val fadeSummary by player.smartFadeSummary.collectAsState()
-    var showFadePlan by remember(track.id, fadeSummary != null) { mutableStateOf(false) }
 
     val converted = stream?.delivery?.response?.contains("conversion", ignoreCase = true) == true
     val streamLossless = !converted && (isLosslessText(stream?.format) || (sourceLossless && stream?.format.isNullOrBlank()))
@@ -336,15 +481,34 @@ private fun SignalDetails(session: DroppedNeedle.Session, player: LibraryPlayer,
         }
     }
 
-    // Direction A: Connected vertical signal chain
-    SignalStageNode(language[InterfaceLabel.SignalFile], sourceTone, sourceBadge, last = false) {
+    // Connected vertical signal chain: tap any step to inspect its details.
+    SignalStageNode(
+        title = language[InterfaceLabel.SignalFile],
+        tone = sourceTone,
+        badge = sourceBadge,
+        last = false,
+        onClick = { activeStep = SignalStep.SourceFile }
+    ) {
         Text(source, color = muted, style = MaterialTheme.typography.bodySmall)
     }
-    SignalStageNode(stream?.source?.let(language::signalValue) ?: language[InterfaceLabel.SignalPlayback], deliveryTone, deliveryBadge, last = false) {
+    val deliveryTitle = stream?.source?.let(language::signalValue) ?: language[InterfaceLabel.SignalPlayback]
+    SignalStageNode(
+        title = deliveryTitle,
+        tone = deliveryTone,
+        badge = deliveryBadge,
+        last = false,
+        onClick = { activeStep = SignalStep.Delivery }
+    ) {
         Text(stream?.format?.takeIf { it.isNotBlank() } ?: language[InterfaceLabel.SignalFormat], color = muted, style = MaterialTheme.typography.bodySmall)
         if (stream != null) DeliveryDetails(stream)
     }
-    SignalStageNode(language[InterfaceLabel.SignalProcessing], processingTone, processingBadge, last = false) {
+    SignalStageNode(
+        title = language[InterfaceLabel.SignalProcessing],
+        tone = processingTone,
+        badge = processingBadge,
+        last = false,
+        onClick = { activeStep = SignalStep.Processing }
+    ) {
         Text(language[InterfaceLabel.Speed] + " · " + speedLabel(speed), color = muted, style = MaterialTheme.typography.bodySmall)
         Text(language[InterfaceLabel.SignalEqualizer] + " · " + if (settings.enabled) language[InterfaceLabel.SignalEnabled] else language[InterfaceLabel.SignalDisabled], color = muted, style = MaterialTheme.typography.bodySmall)
         Text(language[InterfaceLabel.SignalGain] + " · " + language.signalValue(settings.gain.name), color = muted, style = MaterialTheme.typography.bodySmall)
@@ -364,9 +528,17 @@ private fun SignalDetails(session: DroppedNeedle.Session, player: LibraryPlayer,
             SmartFadeKind.Excluded -> "PRESERVED"
             SmartFadeKind.Failed -> "SKIPPED"
             SmartFadeKind.Checking -> "SCANNING"
-            else -> null
+            SmartFadeKind.Waiting -> "WAITING"
+            null -> null
         }
-        SignalStageNode(language[InterfaceLabel.SmartFades], fadeTone, fadeBadge, last = false) {
+        SignalStageNode(
+            title = language[InterfaceLabel.SmartFades],
+            tone = fadeTone,
+            badge = fadeBadge,
+            last = false,
+            onClick = { activeStep = SignalStep.SmartFades },
+            clickLabel = language[if (summary?.hasPlan == true) InterfaceLabel.FadePlanInspect else InterfaceLabel.FadePlanWhy]
+        ) {
             Text(language[reason], color = muted, style = MaterialTheme.typography.bodySmall)
             if (summary != null) {
                 Text(
@@ -384,63 +556,96 @@ private fun SignalDetails(session: DroppedNeedle.Session, player: LibraryPlayer,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                if (!television) {
-                    Spacer(Modifier.height(4.dp))
-                    Surface(
-                        modifier = Modifier.clickable(role = Role.Button) { showFadePlan = true },
-                        shape = RoundedCornerShape(999.dp),
-                        color = phoneRaised,
-                        border = BorderStroke(1.dp, (if (summary.hasPlan) lime else muted).copy(alpha = 0.45f))
-                    ) {
-                        Text(
-                            "${language[if (summary.hasPlan) InterfaceLabel.FadePlanInspect else InterfaceLabel.FadePlanWhy]} ›",
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            color = if (summary.hasPlan) lime else lettering,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
             }
         }
     }
-    if (showFadePlan && !television) {
-        fadeSummary?.let { summary ->
-            SmartFadePlanDialog(
-                summary = summary,
-                close = { showFadePlan = false },
-                openSettings = openSetting?.let { open ->
-                    {
-                        showFadePlan = false
-                        dismiss?.invoke()
-                        open(SettingsTopic.Fades)
-                    }
-                }
-            )
-        }
-    }
     val outputTone = if (streamLossless) SignalTone.Lossless else SignalTone.Standard
-    SignalStageNode(eq.output?.let { language[InterfaceLabel.SignalDetected] + " · " + it.name } ?: language[InterfaceLabel.SignalOutput], outputTone, null, last = true) {
+    val outputTitle = eq.output?.let { language[InterfaceLabel.SignalDetected] + " · " + it.name } ?: language[InterfaceLabel.SignalOutput]
+    SignalStageNode(
+        title = outputTitle,
+        tone = outputTone,
+        badge = null,
+        last = true,
+        onClick = { activeStep = SignalStep.Output }
+    ) {
         Text(eq.output?.format?.takeIf { it.isNotBlank() } ?: language[InterfaceLabel.SignalOutputFormat], color = muted, style = MaterialTheme.typography.bodySmall)
         Text(language[InterfaceLabel.SignalAndroid], color = muted, style = MaterialTheme.typography.bodySmall)
     }
 
-    // Direction C: Quick-jump audio tools strip on phones
-    if (!television && openSetting != null) {
-        Spacer(Modifier.height(10.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            @Composable
-            fun jump(label: String, topic: SettingsTopic) {
-                SecondaryButton(
-                    onClick = { dismiss?.invoke(); openSetting(topic) },
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
-                ) { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp) }
+    when (activeStep) {
+        SignalStep.SourceFile -> SourceFileStepDialog(
+            track = track,
+            source = source,
+            report = trackReport,
+            fromLibrary = sourceFromLibrary,
+            badge = sourceBadge,
+            tone = sourceTone,
+            sizeText = trackReport?.bytes?.let { android.text.format.Formatter.formatFileSize(context, it) },
+            close = { activeStep = null }
+        )
+        SignalStep.Delivery -> DeliveryStepDialog(
+            title = deliveryTitle,
+            stream = stream,
+            badge = deliveryBadge,
+            tone = deliveryTone,
+            converted = converted,
+            openQuality = if (!television && openSetting != null) {
+                {
+                    activeStep = null
+                    dismiss?.invoke()
+                    openSetting(SettingsTopic.Quality)
+                }
+            } else null,
+            close = { activeStep = null }
+        )
+        SignalStep.Processing -> ProcessingStepDialog(
+            speed = speed,
+            eqEnabled = settings.enabled,
+            eqPreset = eq.music,
+            outputProfile = eq.output?.name?.takeIf { eq.assigned },
+            gainMode = settings.gain,
+            dspActive = dspActive,
+            badge = processingBadge,
+            tone = processingTone,
+            openEqualizer = if (!television && openSetting != null) {
+                {
+                    activeStep = null
+                    dismiss?.invoke()
+                    openSetting(SettingsTopic.Equalizer)
+                }
+            } else null,
+            close = { activeStep = null }
+        )
+        SignalStep.SmartFades -> {
+            val summary = fadeSummary
+            if (summary != null) {
+                SmartFadePlanDialog(
+                    summary = summary,
+                    close = { activeStep = null },
+                    openSettings = if (!television && openSetting != null) {
+                        {
+                            activeStep = null
+                            dismiss?.invoke()
+                            openSetting(SettingsTopic.Fades)
+                        }
+                    } else null
+                )
+            } else {
+                SmartFadeFallbackDialog(
+                    statusText = phase?.let { language[it] } ?: language[InterfaceLabel.SmartFades],
+                    detail = "Smart Fade analyzes the outgoing outro and incoming intro to trim silence or crossfade smoothly.",
+                    close = { activeStep = null }
+                )
             }
-            jump(language[InterfaceLabel.Equalizer], SettingsTopic.Equalizer)
-            jump(language[InterfaceLabel.Quality], SettingsTopic.Quality)
-            jump(language[InterfaceLabel.Fades], SettingsTopic.Fades)
         }
+        SignalStep.Output -> OutputStepDialog(
+            deviceName = eq.output?.name ?: language[InterfaceLabel.SignalOutput],
+            outputFormat = eq.output?.format?.takeIf { it.isNotBlank() },
+            cast = false,
+            castSource = null,
+            close = { activeStep = null }
+        )
+        null -> Unit
     }
 }
 
@@ -704,7 +909,7 @@ private fun SmartFadePlanDialog(
                     SmartFadeWaveformPlot(summary)
                 }
 
-                // Plain-English explanation
+                // Plain-English explanation & decision
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
@@ -714,15 +919,35 @@ private fun SmartFadePlanDialog(
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(summary.headline, color = if (summary.hasPlan) lime else lettering, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         Text(summary.explanation, color = muted, style = MaterialTheme.typography.bodySmall)
+                        val reason = summary.decisionReason?.takeIf { it.isNotBlank() && it != summary.detail && it != summary.explanation }
+                        if (reason != null) {
+                            Text(reason, color = lettering, style = MaterialTheme.typography.bodySmall)
+                        }
                     }
                 }
 
                 // Metrics breakdown
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Fact(language[InterfaceLabel.FadePlanMode], modeLabel)
-                    if (summary.overlapMs > 0) Fact(language[InterfaceLabel.FadePlanOverlap], SmartFadeSummary.formatMs(summary.overlapMs))
-                    if (summary.tailSilenceMs > 0) Fact(language[InterfaceLabel.FadePlanTailTrim], SmartFadeSummary.formatMs(summary.tailSilenceMs))
-                    if (summary.headSilenceMs > 0) Fact(language[InterfaceLabel.FadePlanHeadTrim], SmartFadeSummary.formatMs(summary.headSilenceMs))
+                    val actionLabel = when (summary.action) {
+                        SmartFadeAction.Crossfade -> "Crossfade overlap"
+                        SmartFadeAction.SilenceTrim -> "Silence trim + splice"
+                        SmartFadeAction.Gapless -> "Gapless / normal"
+                        SmartFadeAction.Pending -> "Pending"
+                        SmartFadeAction.Bypassed -> "Preserved / bypassed"
+                        SmartFadeAction.Unavailable -> "Fallback"
+                    }
+                    Fact(language[InterfaceLabel.FadePlanMode], "$modeLabel ($actionLabel)")
+                    if (summary.overlapMs > 0) {
+                        Fact(language[InterfaceLabel.FadePlanOverlap], SmartFadeSummary.formatMs(summary.overlapMs))
+                    } else if (summary.kind == SmartFadeKind.NoMatch) {
+                        Fact(language[InterfaceLabel.FadePlanOverlap], "0 ms (gapless)")
+                    }
+                    if (summary.tailSilenceMs > 0 || summary.hasPlan) {
+                        Fact(language[InterfaceLabel.FadePlanTailTrim], SmartFadeSummary.formatMs(summary.tailSilenceMs))
+                    }
+                    if (summary.headSilenceMs > 0 || summary.hasPlan) {
+                        Fact(language[InterfaceLabel.FadePlanHeadTrim], SmartFadeSummary.formatMs(summary.headSilenceMs))
+                    }
                     if (summary.tailSoftMs > 0 || summary.headSoftMs > 0) {
                         val tailPart = if (summary.tailSoftMs > 0) SmartFadeSummary.formatMs(summary.tailSoftMs) else "—"
                         val headPart = if (summary.headSoftMs > 0) SmartFadeSummary.formatMs(summary.headSoftMs) else "—"
@@ -732,10 +957,15 @@ private fun SmartFadePlanDialog(
                         Fact(language[InterfaceLabel.FadePlanRamps], "${SmartFadeSummary.formatMs(summary.fadeOutMs)} / ${SmartFadeSummary.formatMs(summary.fadeInMs)}")
                     }
                     Fact(language[InterfaceLabel.FadePlanCap], SmartFadeSummary.formatMs(summary.limitMs))
-                    if (summary.tailGainDb != null || summary.headGainDb != null) {
+                    if (summary.gainReference != null) {
+                        Fact(language[InterfaceLabel.SignalGain], summary.gainReference)
+                    } else if (summary.tailGainDb != null || summary.headGainDb != null) {
                         val outDb = summary.tailGainDb?.let { String.format(java.util.Locale.US, "%+.1f dB", it) } ?: "—"
                         val inDb = summary.headGainDb?.let { String.format(java.util.Locale.US, "%+.1f dB", it) } ?: "—"
                         Fact(language[InterfaceLabel.FadePlanReplayGain], "$outDb → $inDb")
+                    }
+                    if (!summary.analysisSource.isNullOrBlank()) {
+                        Fact("Edge source", summary.analysisSource)
                     }
                 }
 
@@ -900,5 +1130,220 @@ private fun SmartFadeWaveformPlot(summary: SmartFadeSummary) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SignalStepDialog(
+    title: String,
+    badge: String?,
+    tone: SignalTone,
+    headline: String,
+    explanation: String,
+    close: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit = {}
+) {
+    val language = LocalLanguage.current.active
+    val scroll = rememberScrollState()
+    AlertDialog(
+        onDismissRequest = close,
+        title = {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                if (badge != null) SignalPill(badge, tone)
+            }
+        },
+        text = {
+            Column(Modifier.verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = phoneRaised,
+                    border = BorderStroke(1.dp, tone.dotColor().copy(alpha = 0.28f))
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(headline, color = if (tone == SignalTone.Lossless) lime else lettering,
+                            style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(explanation, color = muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                content()
+            }
+        },
+        confirmButton = {
+            Key(language[InterfaceLabel.Close], click = close)
+        }
+    )
+}
+
+@Composable
+private fun SourceFileStepDialog(
+    track: Track,
+    source: String,
+    report: TrackReport?,
+    fromLibrary: Boolean,
+    badge: String?,
+    tone: SignalTone,
+    sizeText: String?,
+    close: () -> Unit
+) {
+    val language = LocalLanguage.current.active
+    val headline = report?.codec ?: source
+    val explanation = if (fromLibrary) {
+        "Original master file stored on DroppedNeedle before any streaming conversion, DSP, or device output resampling."
+    } else {
+        "Master file details from local metadata saved with this track."
+    }
+    SignalStepDialog(
+        title = language[InterfaceLabel.SignalFile],
+        badge = badge,
+        tone = tone,
+        headline = headline,
+        explanation = explanation,
+        close = close
+    ) {
+        Fact(language[InterfaceLabel.PinTrack], track.title)
+        if (track.artist.isNotBlank()) Fact(language[InterfaceLabel.MiniArtist], track.artist)
+        if (track.album.isNotBlank()) Fact(language[InterfaceLabel.MiniAlbum], track.album)
+        Fact(language[InterfaceLabel.SongFormat], source)
+        Fact(language[InterfaceLabel.SongFileSize], sizeText)
+        Fact(language[InterfaceLabel.SongRate], report?.sampleRate?.let { "$it Hz" })
+        Fact(language[InterfaceLabel.SongDepth], report?.depth?.let { "$it-bit" })
+        Fact(language[InterfaceLabel.AudioBitrate], report?.bitrate?.let { "$it kbps" })
+    }
+}
+
+@Composable
+private fun DeliveryStepDialog(
+    title: String,
+    stream: StreamInfo?,
+    badge: String?,
+    tone: SignalTone,
+    converted: Boolean,
+    openQuality: (() -> Unit)?,
+    close: () -> Unit
+) {
+    val language = LocalLanguage.current.active
+    val headline = stream?.format?.takeIf { it.isNotBlank() } ?: title
+    val explanation = when {
+        converted -> "DroppedNeedle transcoded this track on the fly to match your active streaming quality profile."
+        stream?.source?.contains("cache", ignoreCase = true) == true ||
+            stream?.source?.contains("download", ignoreCase = true) == true ->
+            "Audio is read directly from this device's offline storage or playback cache without using network data."
+        else -> "Audio bytes are streamed directly from the original file without server-side transcoding."
+    }
+    SignalStepDialog(
+        title = title,
+        badge = badge,
+        tone = tone,
+        headline = headline,
+        explanation = explanation,
+        close = close
+    ) {
+        if (stream != null) {
+            Fact(language[InterfaceLabel.SignalPlayback], language.signalValue(stream.source))
+            if (stream.format.isNotBlank()) Fact(language[InterfaceLabel.SongFormat], stream.format)
+            stream.delivery?.let { delivery ->
+                Fact(language[InterfaceLabel.SignalProfile], language.signalValue(delivery.profile))
+                Fact(language[InterfaceLabel.SignalRequested], language.signalValue(delivery.requested))
+                delivery.response?.let { Fact(language[InterfaceLabel.SignalResponse], language.signalValue(it)) }
+            }
+        }
+        if (openQuality != null) {
+            SecondaryButton(onClick = openQuality, modifier = Modifier.fillMaxWidth()) {
+                Text(language[InterfaceLabel.Quality])
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProcessingStepDialog(
+    speed: Float,
+    eqEnabled: Boolean,
+    eqPreset: String?,
+    outputProfile: String?,
+    gainMode: ReplayGain,
+    dspActive: Boolean,
+    badge: String?,
+    tone: SignalTone,
+    openEqualizer: (() -> Unit)?,
+    close: () -> Unit
+) {
+    val language = LocalLanguage.current.active
+    val headline = if (dspActive) "Active DSP chain" else "Bit-transparent bypass"
+    val explanation = if (dspActive) {
+        "Decoded PCM is adjusted in floating-point precision for speed, equalizer, or ReplayGain loudness normalization before reaching the audio output."
+    } else {
+        "Speed is 1.0× with Equalizer and ReplayGain off, so decoded samples pass directly to the output stage untouched."
+    }
+    SignalStepDialog(
+        title = language[InterfaceLabel.SignalProcessing],
+        badge = badge,
+        tone = tone,
+        headline = headline,
+        explanation = explanation,
+        close = close
+    ) {
+        Fact(language[InterfaceLabel.Speed], speedLabel(speed))
+        Fact(
+            language[InterfaceLabel.SignalEqualizer],
+            if (eqEnabled) {
+                val detail = outputProfile ?: eqPreset?.takeIf { it.isNotBlank() }
+                if (detail != null) "${language[InterfaceLabel.SignalEnabled]} · $detail" else language[InterfaceLabel.SignalEnabled]
+            } else language[InterfaceLabel.SignalDisabled]
+        )
+        Fact(language[InterfaceLabel.SignalGain], language.signalValue(gainMode.name))
+        if (openEqualizer != null) {
+            SecondaryButton(onClick = openEqualizer, modifier = Modifier.fillMaxWidth()) {
+                Text(language[InterfaceLabel.Equalizer])
+            }
+        }
+    }
+}
+
+@Composable
+private fun SmartFadeFallbackDialog(
+    statusText: String,
+    detail: String,
+    close: () -> Unit
+) {
+    val language = LocalLanguage.current.active
+    SignalStepDialog(
+        title = language[InterfaceLabel.SmartFades],
+        badge = null,
+        tone = SignalTone.Standard,
+        headline = statusText,
+        explanation = detail,
+        close = close
+    )
+}
+
+@Composable
+private fun OutputStepDialog(
+    deviceName: String,
+    outputFormat: String?,
+    cast: Boolean,
+    castSource: String?,
+    close: () -> Unit
+) {
+    val language = LocalLanguage.current.active
+    val headline = outputFormat ?: language[if (cast) InterfaceLabel.SignalDecoding else InterfaceLabel.SignalOutputFormat]
+    val explanation = if (cast) {
+        language[InterfaceLabel.SignalDecoding]
+    } else {
+        language[InterfaceLabel.SignalAndroid]
+    }
+    SignalStepDialog(
+        title = language[if (cast) InterfaceLabel.SignalSpeaker else InterfaceLabel.SignalOutput],
+        badge = if (cast) "CAST" else null,
+        tone = SignalTone.Standard,
+        headline = headline,
+        explanation = explanation,
+        close = close
+    ) {
+        Fact(language[if (cast) InterfaceLabel.SignalSpeaker else InterfaceLabel.SignalDetected], deviceName)
+        if (castSource != null) Fact(language[InterfaceLabel.SignalPlayback], castSource)
+        Fact(language[InterfaceLabel.SongFormat], outputFormat ?: language[InterfaceLabel.SignalOutputFormat])
     }
 }

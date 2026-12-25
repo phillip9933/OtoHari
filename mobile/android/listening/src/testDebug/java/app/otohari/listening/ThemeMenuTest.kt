@@ -22,6 +22,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
+@OptIn(ExperimentalTestApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w390dp-h840dp-port-mdpi")
 class ThemeMenuTest {
@@ -57,5 +58,28 @@ class ThemeMenuTest {
             assertEquals(DeviceTheme(ThemePreset.Light), library.preferences.theme.value)
             assertEquals(ArtworkScope.Player, library.preferences.artworkScope.value)
         }
+    }
+
+    @Test fun updatesPopularTrackFlamesFromThemeSettings() {
+        val server = JourneyServer().apply { flameSetting = "all" }
+        val session = runBlocking { server.client("otohari").link("fixture") {} }
+        lateinit var library: LibraryPlayer
+        ui.setContent {
+            val player = remember { LibraryPlayer(ui.activity, session, rememberQueue = false).also {
+                library = it
+                it.connectQueue("theme.flames.fixture")
+            } }
+            DisposableEffect(player) { onDispose { player.release() } }
+            MaterialTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    ThemeSettings(session, player.preferences, { error("Session expired") }, standalone = true) {}
+                }
+            }
+        }
+        ui.waitUntilExactlyOneExists(hasText("All flames"), 5000)
+        ui.onNodeWithText("Popular track flames").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("All flames").performScrollTo().performClick()
+        ui.onNodeWithText("Album standouts").performClick()
+        ui.waitUntil(5000) { server.flameSetting == "standouts" }
     }
 }

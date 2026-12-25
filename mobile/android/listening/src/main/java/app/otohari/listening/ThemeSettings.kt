@@ -34,6 +34,7 @@ import app.otohari.core.*
 import app.otohari.playback.PlaybackPreferences
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 
 internal val LocalDeviceStyle = staticCompositionLocalOf<ThemeDraft?> { null }
 internal val LocalTelevision = staticCompositionLocalOf { false }
@@ -320,6 +321,64 @@ internal fun ThemeSettings(session: DroppedNeedle.Session, prefs: PlaybackPrefer
     }
     if (notice.isNotEmpty()) Text(notice, color = muted)
     if (standalone) ThemeAction(language[InterfaceLabel.ThemeEditShare], R.drawable.oh_pencil, ::editTheme)
+    if (standalone && !session.offlineOnly) {
+        val scope = rememberCoroutineScope()
+        var flames by remember(session) { mutableStateOf<AlbumFlameSetting?>(null) }
+        var flameSaving by remember(session) { mutableStateOf(false) }
+        var flameMessage by remember(session) { mutableStateOf("") }
+        LaunchedEffect(session) {
+            flameMessage = ""
+            flames = try { session.albumFlameSetting() }
+            catch (e: CancellationException) { throw e }
+            catch (_: SessionExpired) { expired(); null }
+            catch (_: Exception) { flameMessage = "Couldn’t load popular track flames."; null }
+        }
+        if (flames != null || flameMessage.isNotEmpty()) {
+            val card = RoundedCornerShape((LocalDeviceStyle.current?.corners ?: 14).dp)
+            Spacer(Modifier.height(4.dp))
+            Column(
+                Modifier.fillMaxWidth().phonePanel(panel, card).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    "Popular track flames",
+                    Modifier.semantics { heading() },
+                    color = lettering,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    "Use ListenBrainz play counts to highlight tracks in OtoHari and DN web.",
+                    color = muted,
+                    style = MaterialTheme.typography.bodySmall
+                )
+                if (flameMessage.isNotEmpty()) {
+                    Text(flameMessage, color = muted, style = MaterialTheme.typography.bodySmall)
+                }
+                flames?.let { current ->
+                    PhoneChoice("Popular track flames", AlbumFlameSetting.entries, current, { it.title }) { next ->
+                        if (next != current && !flameSaving) {
+                            flameSaving = true
+                            flameMessage = ""
+                            scope.launch {
+                                try {
+                                    session.saveAlbumFlameSetting(current, next)
+                                    flames = next
+                                } catch (e: CancellationException) { throw e }
+                                catch (_: SessionExpired) { expired() }
+                                catch (_: AnswerChanged) {
+                                    flames = runCatching { session.albumFlameSetting() }.getOrNull()
+                                    flameMessage = "Flames changed on another device. Refresh to see the latest setting."
+                                } catch (_: Exception) {
+                                    flameMessage = "Couldn’t save popular track flames. Try again."
+                                } finally { flameSaving = false }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     if (importing) LaunchedEffect(session) {
         try {
             val copy = session.profileTheme(dark)

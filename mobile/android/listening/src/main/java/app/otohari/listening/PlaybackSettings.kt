@@ -30,7 +30,11 @@ import androidx.compose.ui.unit.dp
 import app.otohari.core.*
 import app.otohari.playback.LibraryPlayer
 import app.otohari.playback.Equalization
+import java.util.Collections
+import java.util.WeakHashMap
 import kotlinx.coroutines.launch
+
+private val rememberedCategories = Collections.synchronizedMap(WeakHashMap<MutableState<SettingsTab>, SettingsCategory?>())
 
 internal val phonePlaybackTopics = linkedSetOf(
     SettingsTopic.Speed, SettingsTopic.PlayQueue, SettingsTopic.Screen, SettingsTopic.Offline
@@ -46,11 +50,22 @@ internal fun PlaybackSettings(session: DroppedNeedle.Session, library: LibraryPl
     var query by remember(session) { mutableStateOf("") }
     var selection by settingsTopic
     var activeTab by settingsTab
+    var selectedCategory by remember(session, settingsTab) {
+        mutableStateOf(rememberedCategories[settingsTab])
+    }
+    fun selectCategory(category: SettingsCategory?) {
+        selectedCategory = category
+        rememberedCategories[settingsTab] = category
+    }
+    var profileRevision by remember(session) { mutableIntStateOf(0) }
     val directoryScroll = rememberScrollState()
     var profile by remember(session) { mutableStateOf(false) }
     if (profile) {
         PhoneEdgeBack(SettingsTopic.Profile)
-        AccountProfileScreen(session, television, expired) { profile = false }
+        AccountProfileScreen(session, television, expired) {
+            profile = false
+            profileRevision++
+        }
         return
     }
     var access by remember { mutableStateOf(false) }
@@ -91,27 +106,35 @@ internal fun PlaybackSettings(session: DroppedNeedle.Session, library: LibraryPl
     val detail = selection?.takeIf { it in topics("") }
     PhoneRouteMotion(detail)
     LaunchedEffect(detail, selection) { if (detail == null) selection = null }
-    BackHandler(detail != null || query.isNotEmpty()) {
-        if (detail != null) selection = null else clearSearch()
+    BackHandler(detail != null || query.isNotEmpty() || selectedCategory != null) {
+        when {
+            detail != null -> selection = null
+            query.isNotEmpty() -> clearSearch()
+            selectedCategory != null -> selectCategory(null)
+        }
     }
     if (!television) {
         // The whole page returns one level. A child scroll, slider or text
         // selection can consume the gesture before the route receives it.
         val destination = when {
             detail != null -> SwipeTarget.Settings(query, directoryScroll.value)
-            query.isNotEmpty() -> SwipeTarget.Settings()
+            query.isNotEmpty() || selectedCategory != null -> SwipeTarget.Settings()
             else -> SwipeTarget.Browse
         }
         SettingsGesture(open = false, enabled = true, preview = destination) {
             when {
                 detail != null -> selection = null
                 query.isNotEmpty() -> clearSearch()
+                selectedCategory != null -> selectCategory(null)
                 else -> back()
             }
         }
     }
     if (!television && detail == null) {
         val pinned = PhoneTab.Settings.key in LocalInterface.current.tabs
+        LaunchedEffect(selectedCategory) {
+            if (selectedCategory != null) directoryScroll.scrollTo(0)
+        }
         Column(Modifier.fillMaxSize()) {
             BrowseDock(pinned && LocalInterface.current.floating, controls = {
                 if (pinned) PhoneNavigation(null, offline || session.offlineOnly, requests = { navigate(null) },
@@ -119,7 +142,9 @@ internal fun PlaybackSettings(session: DroppedNeedle.Session, library: LibraryPl
             }) {
                 PhoneSettingsDirectory(session, library, directoryScroll, offline || session.offlineOnly, topics(query), query, { query = it },
                     ::clearSearch, back, navigate, layoutEditor, downloadOptions, expired, signOut,
-                    activeTab = activeTab, onTabChange = { activeTab = it }) { topic ->
+                    activeTab = activeTab, onTabChange = { activeTab = it },
+                    selectedCategory = selectedCategory, onCategoryChange = ::selectCategory,
+                    profileRevision = profileRevision) { topic ->
                     focus.clearFocus()
                     when (topic) {
                         SettingsTopic.Profile -> profile = true
