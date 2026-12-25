@@ -3,6 +3,54 @@ import SwiftUI
 import OtoHariCore
 import OtoHariPlayback
 
+enum LoudnessTargetPreset: String, CaseIterable {
+    case quiet, soft, normal, loud
+
+    var title: String {
+        switch self {
+        case .quiet: return "Quiet"
+        case .soft: return "Soft"
+        case .normal: return "Normal"
+        case .loud: return "Loud"
+        }
+    }
+
+    var lufsLabel: String {
+        switch self {
+        case .quiet: return "-18 LUFS"
+        case .soft: return "-16 LUFS"
+        case .normal: return "-14 LUFS"
+        case .loud: return "-11 LUFS"
+        }
+    }
+
+    var taggedPreampDB: Double {
+        switch self {
+        case .quiet: return -4.0
+        case .soft: return -2.0
+        case .normal: return 0.0
+        case .loud: return 3.0
+        }
+    }
+
+    var untaggedPreampDB: Double {
+        switch self {
+        case .quiet: return -6.0
+        case .soft: return -4.0
+        case .normal: return -2.0
+        case .loud: return 0.0
+        }
+    }
+
+    var preventClipping: Bool { true }
+
+    func matches(_ sound: SoundSettings) -> Bool {
+        abs(sound.replayGainPreampDB - taggedPreampDB) < 0.05 &&
+        abs(sound.untaggedPreampDB - untaggedPreampDB) < 0.05 &&
+        sound.preventClipping == preventClipping
+    }
+}
+
 @MainActor
 struct AudioDspSettingsScreen: View {
     @ObservedObject var player: LibraryPlayer
@@ -78,6 +126,71 @@ struct AudioDspSettingsScreen: View {
             }.padding(12)
         }
         #endif
+    }
+
+    private func applyLoudnessPreset(_ preset: LoudnessTargetPreset) {
+        player.setReplayGainPreamp(preset.taggedPreampDB)
+        player.setUntaggedPreamp(preset.untaggedPreampDB)
+        player.setPreventClipping(preset.preventClipping)
+    }
+
+    @ViewBuilder
+    private func loudnessPresetRow(sound: SoundSettings) -> some View {
+        let activePreset = LoudnessTargetPreset.allCases.first { $0.matches(sound) }
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("Loudness target")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(colors.text)
+                Spacer(minLength: 8)
+                Text(activePreset?.lufsLabel ?? "Custom")
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(activePreset != nil ? colors.accent : colors.muted)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: television ? 14 : 8) {
+                    ForEach(LoudnessTargetPreset.allCases, id: \.self) { preset in
+                        let active = activePreset == preset
+                        Button { applyLoudnessPreset(preset) } label: {
+                            VStack(spacing: 2) {
+                                Text(preset.title)
+                                    .font(.subheadline.weight(active ? .semibold : .medium))
+                                    .foregroundStyle(active ? colors.accent : colors.text)
+                                    .lineLimit(1)
+                                Text(preset.lufsLabel)
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(active ? colors.accent.opacity(0.9) : colors.muted)
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, television ? 18 : 12)
+                            .frame(minWidth: television ? 140 : 72, minHeight: television ? 58 : 44)
+                            .background {
+                                if active {
+                                    Capsule().fill(colors.accent.opacity(0.14))
+                                } else {
+                                    Color.clear.phoneSurface(colors.phoneRaised, in: Capsule(), role: .control)
+                                }
+                            }
+                            .overlay {
+                                Capsule().strokeBorder(
+                                    active ? colors.accent : (colors.controlEdge ?? colors.line).opacity(0.48),
+                                    lineWidth: active ? 1.5 : 1
+                                )
+                            }
+                            .contentShape(Capsule())
+                        }
+                        #if os(iOS)
+                        .buttonStyle(.plain)
+                        #else
+                        .buttonStyle(.card)
+                        #endif
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel("\(preset.title), \(preset.lufsLabel)")
+                        .accessibilityAddTraits(active ? .isSelected : [])
+                    }
+                }
+            }
+        }
     }
 
     var body: some View {
@@ -211,6 +324,8 @@ struct AudioDspSettingsScreen: View {
                         }
 
                         Divider()
+
+                        loudnessPresetRow(sound: sound)
 
                         stepRow(
                             title: "Tagged track preamp",

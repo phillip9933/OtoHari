@@ -303,6 +303,15 @@ struct LibraryBoard: View {
                     #if os(iOS)
                     Text(language[.home]).font(.largeTitle.bold()).foregroundStyle(uiColors.heading)
                     if !session.offlineOnly { savedNotice(showAll) }
+                    if let store = player.downloads {
+                        OfflineHomeSummaryCard(
+                            player: player,
+                            store: store,
+                            showAll: showAll,
+                            openDownloads: { browse(.downloads) },
+                            playShuffled: { tracks in playRows(tracks, shuffle: true) }
+                        )
+                    }
                     #else
                     Text(language[.savedHome]).font(.headline).foregroundStyle(.tint)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 132), spacing: 10)]) {
@@ -311,12 +320,23 @@ struct LibraryBoard: View {
                         Button(language[.searchDownloads], action: searchDownloads)
                         if model.canEdit { Button(language[.savedEditHome], action: edit) }
                     }
+                    if let store = player.downloads {
+                        OfflineHomeSummaryCard(
+                            player: player,
+                            store: store,
+                            showAll: showAll,
+                            openDownloads: { browse(.downloads) },
+                            playShuffled: { tracks in playRows(tracks, shuffle: true) }
+                        )
+                    }
                     #endif
                     if let homeRows {
                         if homeRows.isEmpty {
                             #if os(iOS)
-                            Text(language[.savedEmptyHome]).font(.body).foregroundStyle(.secondary)
-                            DirectoryLink(label: language[.savedOffline], icon: "download") { browse(.downloads) }
+                            if player.downloads?.songs.isEmpty != true {
+                                Text(language[.savedEmptyHome]).font(.body).foregroundStyle(.secondary)
+                                DirectoryLink(label: language[.savedOffline], icon: "download") { browse(.downloads) }
+                            }
                             #else
                             Text(language[.savedEmptyTV]).foregroundStyle(.secondary)
                             #endif
@@ -1090,6 +1110,157 @@ struct LibraryBoard: View {
             }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             CodecBadgePill(tracks: tracks, store: player.downloads, pin: pin)
         }
+    }
+}
+
+private struct OfflineHomeSummaryCard: View {
+    @Environment(\.listeningColors) private var uiColors
+    @Environment(\.appLanguage) private var language
+    @ObservedObject var player: LibraryPlayer
+    @ObservedObject var store: SavedMusic
+    let showAll: () -> Void
+    let openDownloads: () -> Void
+    let playShuffled: ([Track]) -> Void
+
+    private var downloadedCount: Int {
+        store.songs.reduce(0) { $0 + ($1.cached ? 0 : 1) }
+    }
+
+    private var cachedCount: Int {
+        store.songs.reduce(0) { $0 + ($1.cached ? 1 : 0) }
+    }
+
+    private var isManualOffline: Bool {
+        player.preferences.offlineOnly
+    }
+
+    var body: some View {
+        #if os(iOS)
+        StoragePanel {
+            cardContent
+        }
+        .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(uiColors.line.opacity(0.65), lineWidth: 1))
+        #else
+        VStack(alignment: .leading, spacing: 12) {
+            cardContent
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .phoneSurface(uiColors.surface, in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(uiColors.line.opacity(0.65), lineWidth: 1))
+        #endif
+    }
+
+    @ViewBuilder
+    private var cardContent: some View {
+        if store.ready && store.songs.isEmpty {
+            HStack(spacing: 10) {
+                AppGlyph(name: "download")
+                    .frame(width: 20, height: 20)
+                    .foregroundStyle(uiColors.accent)
+                Text("No offline tracks yet")
+                    .font(.headline)
+                    .foregroundStyle(uiColors.text)
+            }
+            Text("Download albums, playlists, or turn on playback caching to listen without a connection.")
+                .font(.subheadline)
+                .foregroundStyle(uiColors.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            actionGroup {
+                if isManualOffline {
+                    Button {
+                        player.setOfflineOnly(false)
+                        showAll()
+                    } label: {
+                        Label("Go online", systemImage: "wifi")
+                    }
+                    .listeningPrimary()
+                }
+                Button(action: openDownloads) {
+                    Label(language[.savedOffline], systemImage: "arrow.down.circle")
+                }
+                .listeningSecondary()
+            }
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                HStack(spacing: 8) {
+                    AppGlyph(name: "hard_drive")
+                        .frame(width: 18, height: 18)
+                        .foregroundStyle(uiColors.accent)
+                    Text("Offline Mode")
+                        .font(.headline)
+                        .foregroundStyle(uiColors.text)
+                }
+                Spacer(minLength: 8)
+                Text(store.ready ? "\(downloadedCount) downloaded · \(cachedCount) cached" : language[.savedChecking])
+                    .font(.caption.weight(.medium).monospacedDigit())
+                    .foregroundStyle(uiColors.muted)
+            }
+
+            if player.guestDJ == .offlineLocal {
+                Text("Offline Local DJ is active for your Up Next queue.")
+                    .font(.subheadline)
+                    .foregroundStyle(uiColors.accent)
+            } else {
+                Text("Playing from music saved on this device.")
+                    .font(.subheadline)
+                    .foregroundStyle(uiColors.muted)
+            }
+
+            let allTracks = store.songs.map(\.track)
+            actionGroup {
+                Button {
+                    playShuffled(allTracks)
+                } label: {
+                    Label("Shuffle offline", systemImage: "shuffle")
+                }
+                .listeningPrimary()
+                .disabled(!store.ready || allTracks.isEmpty)
+
+                Button {
+                    player.setGuestDJ(.offlineLocal)
+                    if player.current == nil, !allTracks.isEmpty {
+                        playShuffled(allTracks)
+                    }
+                } label: {
+                    Label(
+                        "Start Offline DJ",
+                        systemImage: player.guestDJ == .offlineLocal ? "checkmark.circle.fill" : "hifispeaker"
+                    )
+                }
+                .listeningSecondary()
+                .disabled(!store.ready || allTracks.isEmpty)
+                .accessibilityAddTraits(player.guestDJ == .offlineLocal ? .isSelected : [])
+
+                if isManualOffline {
+                    Button {
+                        player.setOfflineOnly(false)
+                        showAll()
+                    } label: {
+                        Label("Go online", systemImage: "wifi")
+                    }
+                    .listeningSecondary()
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func actionGroup<Actions: View>(@ViewBuilder _ actions: () -> Actions) -> some View {
+        #if os(iOS)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                actions()
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                actions()
+            }
+        }
+        #else
+        HStack(spacing: 12) {
+            actions()
+        }
+        #endif
     }
 }
 #endif

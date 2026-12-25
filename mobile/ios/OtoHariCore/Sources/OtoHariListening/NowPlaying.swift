@@ -68,6 +68,11 @@ struct NowPlaying: View {
 
     // Both progress controls share one decoder for this queue occurrence.
     @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #if os(iOS)
+    @State private var containerSize = CGSize.zero
+    @State private var orientationTick = 0
+    #endif
     @State private var waveform: PlaybackWaveform?
     private var request: UUID? {
         let builtIn = player.preferences.timeline.style == .waveform
@@ -80,6 +85,26 @@ struct NowPlaying: View {
 
     var body: some View {
         content.readWaveform(player, request: request, result: $waveform)
+            #if os(iOS)
+            .background {
+                GeometryReader { geo in
+                    Color.clear
+                        .onAppear { containerSize = geo.size }
+                        .onChange(of: geo.size) { next in
+                            if containerSize != .zero && next != containerSize {
+                                containerSize = next
+                                orientationTick &+= 1
+                            } else {
+                                containerSize = next
+                            }
+                        }
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+            .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.86), value: grid)
+            .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.86), value: orientationTick)
+            #endif
             .onPreferenceChange(LyricArea.self) { size in
                 area = size
                 if !canEmbed(size) { inlineLyrics = false }

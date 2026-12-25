@@ -233,4 +233,46 @@ final class VisualizerTests: XCTestCase {
             }
         }
     }
+
+    func testVisualPaletteAndSpeedPreferencesAndHelpers() {
+        XCTAssertEqual(VisualPalette.preference, "otohari.player.visualizer-palette")
+        XCTAssertEqual(VisualPalette.allCases, [.auto, .lime, .neon, .amber, .cyan])
+        XCTAssertEqual(Set(VisualPalette.allCases.map(\.rawValue)).count, VisualPalette.allCases.count)
+        XCTAssertEqual(Set(VisualPalette.allCases.map(\.title)).count, VisualPalette.allCases.count)
+
+        let fallbackPrimary = (0.1, 0.2, 0.3)
+        let fallbackSecondary = (0.4, 0.5, 0.6)
+        XCTAssertNil(VisualPalette.auto.primaryRGB)
+        XCTAssertNil(VisualPalette.auto.secondaryRGB)
+        XCTAssertNil(VisualPalette.auto.lightColors)
+        XCTAssertEqual(VisualPalette.auto.resolvedPrimaryRGB(fallback: fallbackPrimary).0, 0.1, accuracy: 1e-9)
+        XCTAssertEqual(VisualPalette.auto.resolvedSecondaryRGB(fallback: fallbackSecondary).2, 0.6, accuracy: 1e-9)
+
+        for palette in VisualPalette.allCases where palette != .auto {
+            let primary = try? XCTUnwrap(palette.primaryRGB)
+            let secondary = try? XCTUnwrap(palette.secondaryRGB)
+            XCTAssertNotNil(primary)
+            XCTAssertNotNil(secondary)
+            if let primary, let secondary {
+                for channel in [primary.0, primary.1, primary.2, secondary.0, secondary.1, secondary.2] {
+                    XCTAssertTrue((0...1).contains(channel))
+                }
+            }
+            XCTAssertFalse(palette.lightColors?.isEmpty ?? true)
+            XCTAssertNotEqual(palette.resolvedPrimaryRGB(fallback: fallbackPrimary).0, -1)
+        }
+        for palette in VisualPalette.allCases {
+            XCTAssertFalse(palette.title.isEmpty)
+            let hl = palette.highlightRGB
+            XCTAssertTrue((0...1).contains(hl.0) && (0...1).contains(hl.1) && (0...1).contains(hl.2))
+        }
+
+        XCTAssertEqual(VisualSpeed.preference, "otohari.player.visualizer-speed")
+        XCTAssertEqual(VisualSpeed.allCases, [.chill, .normal, .energetic])
+        XCTAssertEqual(Set(VisualSpeed.allCases.map(\.rawValue)).count, VisualSpeed.allCases.count)
+        XCTAssertEqual(Set(VisualSpeed.allCases.map(\.title)).count, VisualSpeed.allCases.count)
+        XCTAssertEqual(VisualSpeed.chill.multiplier, 0.6, accuracy: 1e-9)
+        XCTAssertEqual(VisualSpeed.normal.multiplier, 1.0, accuracy: 1e-9)
+        XCTAssertEqual(VisualSpeed.energetic.multiplier, 1.5, accuracy: 1e-9)
+    }
 }

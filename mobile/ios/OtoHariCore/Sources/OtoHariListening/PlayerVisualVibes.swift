@@ -24,34 +24,86 @@ enum PlayerVisualVibes {
     private static let solarAmber = Color(red: solarAmberRGB.0, green: solarAmberRGB.1, blue: solarAmberRGB.2)
     private static let prismMagenta = Color(red: prismMagentaRGB.0, green: prismMagentaRGB.1, blue: prismMagentaRGB.2)
 
+    private struct VibesTheme {
+        let primaryRGB: (Double, Double, Double)
+        let secondaryRGB: (Double, Double, Double)
+        let tertiaryRGB: (Double, Double, Double)
+        let warmRGB: (Double, Double, Double)
+        let deepRGB: (Double, Double, Double)
+        let farRGB: (Double, Double, Double)
+        let midRGB: (Double, Double, Double)
+        let ivoryRGB: (Double, Double, Double)
+        let accent: Color
+
+        var primary: Color { color(primaryRGB) }
+        var secondary: Color { color(secondaryRGB) }
+        var tertiary: Color { color(tertiaryRGB) }
+        var warm: Color { color(warmRGB) }
+        var deep: Color { color(deepRGB) }
+        var ivory: Color { color(ivoryRGB) }
+
+        init(palette: VisualPalette, accent: Color) {
+            if let p = palette.primaryRGB, let s = palette.secondaryRGB {
+                let hl = palette.highlightRGB
+                self.primaryRGB = p
+                self.secondaryRGB = s
+                self.tertiaryRGB = PlayerVisualVibes.mixRGB(p, hl, t: 0.45)
+                self.warmRGB = p
+                self.deepRGB = PlayerVisualVibes.mixRGB(obsidianRGB, s, t: 0.55)
+                self.farRGB = PlayerVisualVibes.mixRGB(obsidianRGB, s, t: 0.42)
+                self.midRGB = s
+                self.ivoryRGB = hl
+                self.accent = Color(red: p.0, green: p.1, blue: p.2)
+            } else {
+                self.primaryRGB = otoLimeRGB
+                self.secondaryRGB = electricCyanRGB
+                self.tertiaryRGB = prismMagentaRGB
+                self.warmRGB = solarAmberRGB
+                self.deepRGB = emeraldRGB
+                self.farRGB = indigoRGB
+                self.midRGB = oceanTealRGB
+                self.ivoryRGB = warmIvoryRGB
+                self.accent = accent
+            }
+        }
+
+        private func color(_ rgb: (Double, Double, Double)) -> Color {
+            Color(red: rgb.0, green: rgb.1, blue: rgb.2)
+        }
+    }
+
     static func draw(
         _ mode: Visualizer,
         context: GraphicsContext,
         size: CGSize,
         buffer: VisualLiveBuffer,
         accent: Color,
+        palette: VisualPalette = .auto,
+        speed: VisualSpeed = .normal,
         reduced: Bool
     ) {
         guard size.width > 1, size.height > 1 else { return }
+        let theme = VibesTheme(palette: palette, accent: accent)
+        let _ = speed
         switch mode {
         case .stargate3D:
-            drawStargate3D(context, size: size, buffer: buffer, accent: accent, reduced: reduced)
+            drawStargate3D(context, size: size, buffer: buffer, theme: theme, reduced: reduced)
         case .nebulaWarp:
-            drawNebulaWarp(context, size: size, buffer: buffer, accent: accent, reduced: reduced)
+            drawNebulaWarp(context, size: size, buffer: buffer, theme: theme, reduced: reduced)
         case .frequencyPeaks:
-            drawFrequencyPeaks(context, size: size, buffer: buffer, accent: accent, reduced: reduced)
+            drawFrequencyPeaks(context, size: size, buffer: buffer, theme: theme, reduced: reduced)
         case .silkPhase:
-            drawSilkPhase(context, size: size, buffer: buffer, accent: accent, reduced: reduced)
+            drawSilkPhase(context, size: size, buffer: buffer, theme: theme, reduced: reduced)
         case .coronaHalo:
-            drawCoronaHalo(context, size: size, buffer: buffer, accent: accent, reduced: reduced)
+            drawCoronaHalo(context, size: size, buffer: buffer, theme: theme, reduced: reduced)
         case .kaleidoscope:
-            drawKaleidoscope(context, size: size, buffer: buffer, accent: accent, reduced: reduced)
+            drawKaleidoscope(context, size: size, buffer: buffer, theme: theme, reduced: reduced)
         case .galaxyDrift:
-            drawGalaxyDrift(context, size: size, buffer: buffer, accent: accent, reduced: reduced)
+            drawGalaxyDrift(context, size: size, buffer: buffer, theme: theme, reduced: reduced)
         case .spectrogram:
-            drawSpectrogram(context, size: size, buffer: buffer, accent: accent, reduced: reduced)
+            drawSpectrogram(context, size: size, buffer: buffer, theme: theme, reduced: reduced)
         case .laserGrid:
-            drawLaserGrid(context, size: size, buffer: buffer, accent: accent, reduced: reduced)
+            drawLaserGrid(context, size: size, buffer: buffer, theme: theme, reduced: reduced)
         default:
             break
         }
@@ -61,9 +113,11 @@ enum PlayerVisualVibes {
         _ mode: Visualizer,
         context: GraphicsContext,
         size: CGSize,
-        accent: Color
+        accent: Color,
+        palette: VisualPalette = .auto
     ) {
         guard size.width > 1, size.height > 1 else { return }
+        let theme = VibesTheme(palette: palette, accent: accent)
         let w = size.width
         let h = size.height
         let rect = CGRect(origin: .zero, size: size)
@@ -78,7 +132,7 @@ enum PlayerVisualVibes {
                 for i in 0..<5 {
                     let frac = Double(i) / 4.0
                     let r = side * (0.10 + frac * 0.34)
-                    let tint = lerpRGB(electricCyanRGB, otoLimeRGB, t: frac)
+                    let tint = lerpRGB(theme.secondaryRGB, theme.primaryRGB, t: frac)
                     let ring = polygonRing(center: center, radius: r, sides: 24, ripple: 0.08 * (1 - frac * 0.4), phase: frac * 1.1)
                     glow.stroke(ring, with: .color(tint.opacity(0.30 + frac * 0.65)), lineWidth: 1.0 + frac * 1.4)
                 }
@@ -91,7 +145,7 @@ enum PlayerVisualVibes {
             ))
             context.drawLayer { glow in
                 glow.blendMode = .plusLighter
-                let tints = [prismMagenta, electricCyan, otoLime, accent]
+                let tints = [theme.tertiary, theme.secondary, theme.primary, theme.accent]
                 for (idx, tint) in tints.enumerated() {
                     var spiral = Path()
                     let base = Double(idx) * .pi * 0.5
@@ -127,7 +181,7 @@ enum PlayerVisualVibes {
                 fillPath.addLine(to: CGPoint(x: leftX + span, y: h))
                 fillPath.closeSubpath()
                 context.fill(fillPath, with: .color(obsidian.opacity(0.92)))
-                let tint = lerpRGB(emeraldRGB, otoLimeRGB, t: depth)
+                let tint = lerpRGB(theme.deepRGB, theme.primaryRGB, t: depth)
                 context.stroke(ridge, with: .color(tint.opacity(0.45 + depth * 0.55)), lineWidth: 1.4)
             }
 
@@ -135,7 +189,7 @@ enum PlayerVisualVibes {
             context.fill(Path(rect), with: .color(deepSlate))
             context.drawLayer { glow in
                 glow.blendMode = .plusLighter
-                for (layer, tint) in [(0, emerald), (1, electricCyan), (2, warmIvory)] {
+                for (layer, tint) in [(0, theme.deep), (1, theme.secondary), (2, theme.ivory)] {
                     var curve = Path()
                     let shift = Double(layer) * 0.24
                     for step in 0...64 {
@@ -162,10 +216,10 @@ enum PlayerVisualVibes {
                     var ray = Path()
                     ray.move(to: CGPoint(x: center.x + cos(a) * r1, y: center.y + sin(a) * r1))
                     ray.addLine(to: CGPoint(x: center.x + cos(a) * r2, y: center.y + sin(a) * r2))
-                    glow.stroke(ray, with: .color(lerpRGB(solarAmberRGB, otoLimeRGB, t: abs(sin(t * .pi * 3))).opacity(0.85)), lineWidth: 1.6)
+                    glow.stroke(ray, with: .color(lerpRGB(theme.warmRGB, theme.primaryRGB, t: abs(sin(t * .pi * 3))).opacity(0.85)), lineWidth: 1.6)
                 }
                 let core = Path(ellipseIn: CGRect(x: center.x - side * 0.17, y: center.y - side * 0.17, width: side * 0.34, height: side * 0.34))
-                glow.stroke(core, with: .color(warmIvory), lineWidth: 1.8)
+                glow.stroke(core, with: .color(theme.ivory), lineWidth: 1.8)
             }
 
         case .kaleidoscope:
@@ -182,7 +236,7 @@ enum PlayerVisualVibes {
                     petal.addLine(to: CGPoint(x: center.x + cos(base) * r2, y: center.y + sin(base) * r2))
                     petal.addLine(to: CGPoint(x: center.x + cos(base - 0.18) * (r2 * 0.68), y: center.y + sin(base - 0.18) * (r2 * 0.68)))
                     petal.closeSubpath()
-                    let tint = fold % 2 == 0 ? electricCyan : otoLime
+                    let tint = fold % 2 == 0 ? theme.secondary : theme.primary
                     glow.fill(petal, with: .color(tint.opacity(0.24)))
                     glow.stroke(petal, with: .color(tint.opacity(0.88)), lineWidth: 1.2)
                 }
@@ -195,7 +249,7 @@ enum PlayerVisualVibes {
                 let coreR = side * 0.22
                 glow.fill(
                     Path(ellipseIn: CGRect(x: center.x - coreR, y: center.y - coreR, width: coreR * 2, height: coreR * 2)),
-                    with: .radialGradient(Gradient(colors: [warmIvory.opacity(0.9), otoLime.opacity(0.35), .clear]), center: center, startRadius: 0, endRadius: coreR)
+                    with: .radialGradient(Gradient(colors: [theme.ivory.opacity(0.9), theme.primary.opacity(0.35), .clear]), center: center, startRadius: 0, endRadius: coreR)
                 )
                 for arm in 0..<3 {
                     let offset = Double(arm) * .pi * 2 / 3.0
@@ -207,7 +261,7 @@ enum PlayerVisualVibes {
                         let pt = CGPoint(x: center.x + cos(a) * r, y: center.y + sin(a) * r * 0.66)
                         if step == 0 { path.move(to: pt) } else { path.addLine(to: pt) }
                     }
-                    glow.stroke(path, with: .color((arm == 0 ? electricCyan : otoLime).opacity(0.82)), lineWidth: 2.0)
+                    glow.stroke(path, with: .color((arm == 0 ? theme.secondary : theme.primary).opacity(0.82)), lineWidth: 2.0)
                 }
             }
 
@@ -223,7 +277,7 @@ enum PlayerVisualVibes {
                     let tr = 1.0 - Double(r) / Double(rows - 1)
                     let val = max(0, min(1, 0.85 * exp(-pow((tr - 0.35 - 0.2 * sin(tc * 5.0)) * 2.4, 2)) + 0.25 * tc * (1 - tr)))
                     let cell = CGRect(x: CGFloat(c) * cw, y: CGFloat(r) * rh, width: cw + 0.5, height: rh + 0.5)
-                    context.fill(Path(cell), with: .color(heatmapColor(val)))
+                    context.fill(Path(cell), with: .color(heatmapColor(val, theme: theme)))
                 }
             }
 
@@ -237,7 +291,7 @@ enum PlayerVisualVibes {
             let sunCenter = CGPoint(x: center.x, y: horizonY - sunR * 0.22)
             context.fill(
                 Path(ellipseIn: CGRect(x: sunCenter.x - sunR, y: sunCenter.y - sunR, width: sunR * 2, height: sunR * 2)),
-                with: .linearGradient(Gradient(colors: [solarAmber, prismMagenta]), startPoint: CGPoint(x: center.x, y: sunCenter.y - sunR), endPoint: CGPoint(x: center.x, y: horizonY))
+                with: .linearGradient(Gradient(colors: [theme.warm, theme.tertiary]), startPoint: CGPoint(x: center.x, y: sunCenter.y - sunR), endPoint: CGPoint(x: center.x, y: horizonY))
             )
             context.fill(Path(CGRect(x: 0, y: horizonY, width: w, height: h - horizonY)), with: .color(obsidian.opacity(0.92)))
             context.drawLayer { glow in
@@ -248,13 +302,13 @@ enum PlayerVisualVibes {
                     var line = Path()
                     line.move(to: CGPoint(x: 0, y: y))
                     line.addLine(to: CGPoint(x: w, y: y))
-                    glow.stroke(line, with: .color(electricCyan.opacity(0.75)), lineWidth: 1.1)
+                    glow.stroke(line, with: .color(theme.secondary.opacity(0.75)), lineWidth: 1.1)
                 }
                 for col in -3...3 {
                     var ray = Path()
                     ray.move(to: CGPoint(x: center.x + CGFloat(col) * w * 0.045, y: horizonY))
                     ray.addLine(to: CGPoint(x: center.x + CGFloat(col) * w * 0.22, y: h))
-                    glow.stroke(ray, with: .color(otoLime.opacity(0.75)), lineWidth: 1.1)
+                    glow.stroke(ray, with: .color(theme.primary.opacity(0.75)), lineWidth: 1.1)
                 }
             }
 
@@ -269,7 +323,7 @@ enum PlayerVisualVibes {
         _ context: GraphicsContext,
         size: CGSize,
         buffer: VisualLiveBuffer,
-        accent: Color,
+        theme: VibesTheme,
         reduced: Bool
     ) {
         let w = size.width
@@ -289,7 +343,7 @@ enum PlayerVisualVibes {
         context.fill(
             Path(ellipseIn: CGRect(x: vanish.x - portalGlowR, y: vanish.y - portalGlowR, width: portalGlowR * 2, height: portalGlowR * 2)),
             with: .radialGradient(
-                Gradient(colors: [electricCyan.opacity(0.28 + energy.overall * 0.22), emerald.opacity(0.14), .clear]),
+                Gradient(colors: [theme.secondary.opacity(0.28 + energy.overall * 0.22), theme.deep.opacity(0.14), .clear]),
                 center: vanish, startRadius: 0, endRadius: portalGlowR
             )
         )
@@ -308,7 +362,7 @@ enum PlayerVisualVibes {
                 var ray = Path()
                 ray.move(to: CGPoint(x: vanish.x + cos(a) * inner, y: vanish.y + sin(a) * inner))
                 ray.addLine(to: CGPoint(x: vanish.x + cos(a) * outer, y: vanish.y + sin(a) * outer))
-                glow.stroke(ray, with: .color(electricCyan.opacity(0.10 + bVal * 0.22)), lineWidth: 1.2)
+                glow.stroke(ray, with: .color(theme.secondary.opacity(0.10 + bVal * 0.22)), lineWidth: 1.2)
             }
 
             // 18 receding concentric 3D portal rings
@@ -338,8 +392,8 @@ enum PlayerVisualVibes {
 
                 let nearFactor = 1.0 - z
                 let tint = nearFactor > 0.65
-                    ? lerpRGB(otoLimeRGB, warmIvoryRGB, t: (nearFactor - 0.65) / 0.35)
-                    : lerpRGB(indigoRGB, electricCyanRGB, t: nearFactor / 0.65)
+                    ? lerpRGB(theme.primaryRGB, theme.ivoryRGB, t: (nearFactor - 0.65) / 0.35)
+                    : lerpRGB(theme.farRGB, theme.secondaryRGB, t: nearFactor / 0.65)
                 let alpha = min(1.0, (0.12 + nearFactor * 0.85) * (1.0 - max(0, (perspective - 1.25) * 0.55)))
                 let width = max(1.0, 1.1 + nearFactor * 3.2)
                 return (z, ring, tint, alpha, width)
@@ -358,7 +412,7 @@ enum PlayerVisualVibes {
         _ context: GraphicsContext,
         size: CGSize,
         buffer: VisualLiveBuffer,
-        accent: Color,
+        theme: VibesTheme,
         reduced: Bool
     ) {
         let w = size.width
@@ -373,9 +427,9 @@ enum PlayerVisualVibes {
 
         // Soft fluid nebula washes
         let clouds: [(Color, Double, Double, Double)] = [
-            (prismMagenta, 0.38 + cos(p * 0.41) * 0.14, 0.42 + sin(p * 0.37) * 0.14, 0.42 + energy.bass * 0.16),
-            (electricCyan, 0.62 + sin(p * 0.33) * 0.15, 0.56 + cos(p * 0.45) * 0.14, 0.40 + energy.mid * 0.16),
-            (otoLime, 0.50 + sin(p * 0.53 + 1.2) * 0.12, 0.46 + cos(p * 0.39 + 0.7) * 0.12, 0.34 + energy.treble * 0.15)
+            (theme.tertiary, 0.38 + cos(p * 0.41) * 0.14, 0.42 + sin(p * 0.37) * 0.14, 0.42 + energy.bass * 0.16),
+            (theme.secondary, 0.62 + sin(p * 0.33) * 0.15, 0.56 + cos(p * 0.45) * 0.14, 0.40 + energy.mid * 0.16),
+            (theme.primary, 0.50 + sin(p * 0.53 + 1.2) * 0.12, 0.46 + cos(p * 0.39 + 0.7) * 0.12, 0.34 + energy.treble * 0.15)
         ]
         for (tint, nx, ny, nr) in clouds {
             let c = CGPoint(x: w * nx, y: h * ny)
@@ -388,7 +442,7 @@ enum PlayerVisualVibes {
 
         context.drawLayer { glow in
             glow.blendMode = .plusLighter
-            let palette: [Color] = [prismMagenta, electricCyan, otoLime, accent, warmIvory, Color(red: 0.52, green: 0.46, blue: 1.0)]
+            let palette: [Color] = [theme.tertiary, theme.secondary, theme.primary, theme.accent, theme.ivory, Color(red: theme.midRGB.0, green: theme.midRGB.1, blue: theme.midRGB.2)]
             let streamCount = 6
             let steps = 84
             for idx in 0..<streamCount {
@@ -418,7 +472,7 @@ enum PlayerVisualVibes {
                 let r = side * (0.09 + 0.32 * ((t + p * 0.12).truncatingRemainder(dividingBy: 1.0)))
                 let pt = CGPoint(x: center.x + cos(a) * r, y: center.y + sin(a) * r)
                 let dotR = 1.6 + energy.treble * 2.4
-                let tint = dot % 2 == 0 ? warmIvory : electricCyan
+                let tint = dot % 2 == 0 ? theme.ivory : theme.secondary
                 glow.fill(Path(ellipseIn: CGRect(x: pt.x - dotR, y: pt.y - dotR, width: dotR * 2, height: dotR * 2)),
                           with: .color(tint.opacity(0.75)))
             }
@@ -431,7 +485,7 @@ enum PlayerVisualVibes {
         _ context: GraphicsContext,
         size: CGSize,
         buffer: VisualLiveBuffer,
-        accent: Color,
+        theme: VibesTheme,
         reduced: Bool
     ) {
         let w = size.width
@@ -448,7 +502,7 @@ enum PlayerVisualVibes {
         let glowCenter = CGPoint(x: w * 0.5, y: horizonY)
         context.fill(
             Path(ellipseIn: CGRect(x: glowCenter.x - w * 0.45, y: glowCenter.y - h * 0.14, width: w * 0.90, height: h * 0.28)),
-            with: .radialGradient(Gradient(colors: [emerald.opacity(0.28 + energy.overall * 0.22), .clear]), center: glowCenter, startRadius: 0, endRadius: w * 0.45)
+            with: .radialGradient(Gradient(colors: [theme.deep.opacity(0.28 + energy.overall * 0.22), .clear]), center: glowCenter, startRadius: 0, endRadius: w * 0.45)
         )
 
         let maxSlices = min(24, frames.count)
@@ -485,8 +539,8 @@ enum PlayerVisualVibes {
             context.fill(occluder, with: .color(obsidian.opacity(0.95)))
 
             let ridgeTint = depth > 0.72
-                ? lerpRGB(otoLimeRGB, warmIvoryRGB, t: (depth - 0.72) / 0.28)
-                : lerpRGB(oceanTealRGB, emeraldRGB, t: depth / 0.72)
+                ? lerpRGB(theme.primaryRGB, theme.ivoryRGB, t: (depth - 0.72) / 0.28)
+                : lerpRGB(theme.midRGB, theme.deepRGB, t: depth / 0.72)
 
             context.stroke(ridge, with: .color(ridgeTint.opacity(0.18 + depth * 0.18)), lineWidth: 5.5)
             context.stroke(ridge, with: .color(ridgeTint.opacity(0.45 + depth * 0.55)), lineWidth: 1.2 + depth * 1.3)
@@ -499,7 +553,7 @@ enum PlayerVisualVibes {
         _ context: GraphicsContext,
         size: CGSize,
         buffer: VisualLiveBuffer,
-        accent: Color,
+        theme: VibesTheme,
         reduced: Bool
     ) {
         let w = size.width
@@ -510,7 +564,7 @@ enum PlayerVisualVibes {
         context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(deepSlate))
 
         // Phase graticule
-        let gridColor = electricCyan.opacity(0.09)
+        let gridColor = theme.secondary.opacity(0.09)
         for ratio in [0.18, 0.34] {
             let r = side * ratio
             context.stroke(Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)),
@@ -552,11 +606,11 @@ enum PlayerVisualVibes {
                 path.closeSubpath()
 
                 if isLive {
-                    glow.stroke(path, with: .color(electricCyan.opacity(0.24)), lineWidth: 9.0)
-                    glow.stroke(path, with: .color(otoLime.opacity(0.65)), lineWidth: 3.4)
-                    glow.stroke(path, with: .color(warmIvory.opacity(0.95)), lineWidth: 1.5)
+                    glow.stroke(path, with: .color(theme.secondary.opacity(0.24)), lineWidth: 9.0)
+                    glow.stroke(path, with: .color(theme.primary.opacity(0.65)), lineWidth: 3.4)
+                    glow.stroke(path, with: .color(theme.ivory.opacity(0.95)), lineWidth: 1.5)
                 } else {
-                    let tint = lerpRGB(emeraldRGB, electricCyanRGB, t: ageRatio)
+                    let tint = lerpRGB(theme.deepRGB, theme.secondaryRGB, t: ageRatio)
                     glow.stroke(path, with: .color(tint.opacity(0.06 + ageRatio * 0.26)), lineWidth: 1.8)
                 }
             }
@@ -569,7 +623,7 @@ enum PlayerVisualVibes {
         _ context: GraphicsContext,
         size: CGSize,
         buffer: VisualLiveBuffer,
-        accent: Color,
+        theme: VibesTheme,
         reduced: Bool
     ) {
         let w = size.width
@@ -586,7 +640,7 @@ enum PlayerVisualVibes {
         context.fill(
             Path(ellipseIn: CGRect(x: center.x - auraR, y: center.y - auraR, width: auraR * 2, height: auraR * 2)),
             with: .radialGradient(
-                Gradient(colors: [solarAmber.opacity(0.26 + energy.bass * 0.16), prismMagenta.opacity(0.08), .clear]),
+                Gradient(colors: [theme.warm.opacity(0.26 + energy.bass * 0.16), theme.tertiary.opacity(0.08), .clear]),
                 center: center, startRadius: side * 0.12, endRadius: auraR
             )
         )
@@ -611,7 +665,7 @@ enum PlayerVisualVibes {
                 ray.move(to: CGPoint(x: center.x + cos(angle) * r1, y: center.y + sin(angle) * r1))
                 ray.addLine(to: CGPoint(x: center.x + cos(angle) * r2, y: center.y + sin(angle) * r2))
 
-                let tint = i % 3 == 0 ? lerpRGB(solarAmberRGB, otoLimeRGB, t: val) : lerpRGB(solarAmberRGB, warmIvoryRGB, t: val)
+                let tint = i % 3 == 0 ? lerpRGB(theme.warmRGB, theme.primaryRGB, t: val) : lerpRGB(theme.warmRGB, theme.ivoryRGB, t: val)
                 glow.stroke(ray, with: .color(tint.opacity(0.24)), lineWidth: 5.5)
                 glow.stroke(ray, with: .color(tint.opacity(0.88)), lineWidth: 1.9)
             }
@@ -629,14 +683,14 @@ enum PlayerVisualVibes {
                 if s == 0 { plasma.move(to: pt) } else { plasma.addLine(to: pt) }
             }
             plasma.closeSubpath()
-            glow.stroke(plasma, with: .color(solarAmber.opacity(0.42)), lineWidth: 6.5)
-            glow.stroke(plasma, with: .color(warmIvory.opacity(0.95)), lineWidth: 2.0)
+            glow.stroke(plasma, with: .color(theme.warm.opacity(0.42)), lineWidth: 6.5)
+            glow.stroke(plasma, with: .color(theme.ivory.opacity(0.95)), lineWidth: 2.0)
         }
 
         // Crisp dark eclipse disc
         let eclipseCircle = Path(ellipseIn: CGRect(x: center.x - eclipseR, y: center.y - eclipseR, width: eclipseR * 2, height: eclipseR * 2))
         context.fill(eclipseCircle, with: .color(obsidian))
-        context.stroke(eclipseCircle, with: .color(warmIvory.opacity(0.85)), lineWidth: 1.6)
+        context.stroke(eclipseCircle, with: .color(theme.ivory.opacity(0.85)), lineWidth: 1.6)
     }
 
     // MARK: - 6. Crystal Kaleidoscope
@@ -645,7 +699,7 @@ enum PlayerVisualVibes {
         _ context: GraphicsContext,
         size: CGSize,
         buffer: VisualLiveBuffer,
-        accent: Color,
+        theme: VibesTheme,
         reduced: Bool
     ) {
         let w = size.width
@@ -662,7 +716,7 @@ enum PlayerVisualVibes {
             glow.blendMode = .plusLighter
             let folds = 8
             let wedge = (.pi * 2) / Double(folds)
-            let tierColors = [warmIvory, otoLime, electricCyan, prismMagenta]
+            let tierColors = [theme.ivory, theme.primary, theme.secondary, theme.tertiary]
 
             for tier in 0..<3 {
                 let tierFactor = Double(tier)
@@ -695,7 +749,7 @@ enum PlayerVisualVibes {
 
             let gemR = side * (0.042 + energy.bass * 0.022)
             glow.fill(Path(ellipseIn: CGRect(x: center.x - gemR, y: center.y - gemR, width: gemR * 2, height: gemR * 2)),
-                      with: .radialGradient(Gradient(colors: [warmIvory, otoLime.opacity(0.5), .clear]), center: center, startRadius: 0, endRadius: gemR))
+                      with: .radialGradient(Gradient(colors: [theme.ivory, theme.primary.opacity(0.5), .clear]), center: center, startRadius: 0, endRadius: gemR))
         }
     }
 
@@ -705,7 +759,7 @@ enum PlayerVisualVibes {
         _ context: GraphicsContext,
         size: CGSize,
         buffer: VisualLiveBuffer,
-        accent: Color,
+        theme: VibesTheme,
         reduced: Bool
     ) {
         let w = size.width
@@ -722,7 +776,7 @@ enum PlayerVisualVibes {
         context.fill(
             Path(ellipseIn: CGRect(x: center.x - coreGlowR, y: center.y - coreGlowR * 0.72, width: coreGlowR * 2, height: coreGlowR * 1.44)),
             with: .radialGradient(
-                Gradient(colors: [warmIvory.opacity(0.55), solarAmber.opacity(0.24), electricCyan.opacity(0.10), .clear]),
+                Gradient(colors: [theme.ivory.opacity(0.55), theme.warm.opacity(0.24), theme.secondary.opacity(0.10), .clear]),
                 center: center, startRadius: 0, endRadius: coreGlowR
             )
         )
@@ -733,7 +787,7 @@ enum PlayerVisualVibes {
             // 3 logarithmic spiral arms with tilted foreshortening
             let arms = 3
             let tiltY = 0.70
-            let armColors = [electricCyan, otoLime, Color(red: 0.58, green: 0.74, blue: 1.0)]
+            let armColors = [theme.secondary, theme.primary, theme.tertiary]
             for arm in 0..<arms {
                 let offset = Double(arm) * (.pi * 2 / Double(arms)) + p
                 for filament in 0..<2 {
@@ -761,7 +815,7 @@ enum PlayerVisualVibes {
                     let pt = CGPoint(x: center.x + cos(theta) * r, y: center.y + sin(theta) * r * tiltY)
                     let starR = 1.4 + bVal * 2.8 + energy.treble * 1.4
                     glow.fill(Path(ellipseIn: CGRect(x: pt.x - starR, y: pt.y - starR, width: starR * 2, height: starR * 2)),
-                              with: .color(warmIvory.opacity(0.45 + bVal * 0.55)))
+                              with: .color(theme.ivory.opacity(0.45 + bVal * 0.55)))
 
                     if star % 3 == 0 && (bVal > 0.35 || energy.treble > 0.25) {
                         let flareLen = starR * (2.6 + energy.treble * 2.2)
@@ -770,7 +824,7 @@ enum PlayerVisualVibes {
                         cross.addLine(to: CGPoint(x: pt.x + flareLen, y: pt.y))
                         cross.move(to: CGPoint(x: pt.x, y: pt.y - flareLen))
                         cross.addLine(to: CGPoint(x: pt.x, y: pt.y + flareLen))
-                        glow.stroke(cross, with: .color(warmIvory.opacity(0.65)), lineWidth: 1.0)
+                        glow.stroke(cross, with: .color(theme.ivory.opacity(0.65)), lineWidth: 1.0)
                     }
                 }
             }
@@ -783,7 +837,7 @@ enum PlayerVisualVibes {
         _ context: GraphicsContext,
         size: CGSize,
         buffer: VisualLiveBuffer,
-        accent: Color,
+        theme: VibesTheme,
         reduced: Bool
     ) {
         let w = size.width
@@ -815,7 +869,7 @@ enum PlayerVisualVibes {
                 let val = pow(sampledBand(frame, at: logT), 0.92)
                 let yPos = padY + plotH - CGFloat(bin + 1) * binH
                 let rect = CGRect(x: xPos, y: yPos, width: colW + 0.6, height: binH + 0.6)
-                context.fill(Path(rect), with: .color(heatmapColor(val)))
+                context.fill(Path(rect), with: .color(heatmapColor(val, theme: theme)))
             }
         }
 
@@ -825,7 +879,7 @@ enum PlayerVisualVibes {
             var line = Path()
             line.move(to: CGPoint(x: padX, y: y))
             line.addLine(to: CGPoint(x: padX + waterfallW, y: y))
-            context.stroke(line, with: .color(warmIvory.opacity(0.08)), lineWidth: 0.7)
+            context.stroke(line, with: .color(theme.ivory.opacity(0.08)), lineWidth: 0.7)
         }
 
         // Live spectrum profile trace on the right
@@ -847,14 +901,14 @@ enum PlayerVisualVibes {
         traceFill.closeSubpath()
 
         context.fill(traceFill, with: .linearGradient(
-            Gradient(colors: [otoLime.opacity(0.32), emerald.opacity(0.14)]),
+            Gradient(colors: [theme.primary.opacity(0.32), theme.deep.opacity(0.14)]),
             startPoint: CGPoint(x: traceX + traceW, y: padY),
             endPoint: CGPoint(x: traceX, y: padY)
         ))
         context.drawLayer { glow in
             glow.blendMode = .plusLighter
-            glow.stroke(trace, with: .color(otoLime.opacity(0.35)), lineWidth: 5.0)
-            glow.stroke(trace, with: .color(warmIvory), lineWidth: 1.8)
+            glow.stroke(trace, with: .color(theme.primary.opacity(0.35)), lineWidth: 5.0)
+            glow.stroke(trace, with: .color(theme.ivory), lineWidth: 1.8)
         }
     }
 
@@ -864,7 +918,7 @@ enum PlayerVisualVibes {
         _ context: GraphicsContext,
         size: CGSize,
         buffer: VisualLiveBuffer,
-        accent: Color,
+        theme: VibesTheme,
         reduced: Bool
     ) {
         let w = size.width
@@ -893,7 +947,7 @@ enum PlayerVisualVibes {
             sunLayer.fill(
                 sunCircle,
                 with: .linearGradient(
-                    Gradient(colors: [warmIvory, solarAmber, prismMagenta]),
+                    Gradient(colors: [theme.ivory, theme.warm, theme.tertiary]),
                     startPoint: CGPoint(x: sunCenter.x, y: sunCenter.y - sunR),
                     endPoint: CGPoint(x: sunCenter.x, y: horizonY)
                 )
@@ -924,15 +978,15 @@ enum PlayerVisualVibes {
                 let pt = CGPoint(x: t * w, y: y)
                 if s == 0 { skyArc.move(to: pt) } else { skyArc.addLine(to: pt) }
             }
-            glow.stroke(skyArc, with: .color(otoLime.opacity(0.28)), lineWidth: 5.5)
-            glow.stroke(skyArc, with: .color(otoLime.opacity(0.92)), lineWidth: 1.8)
+            glow.stroke(skyArc, with: .color(theme.primary.opacity(0.28)), lineWidth: 5.5)
+            glow.stroke(skyArc, with: .color(theme.primary.opacity(0.92)), lineWidth: 1.8)
 
             // Horizon laser beam
             var horizonLine = Path()
             horizonLine.move(to: CGPoint(x: 0, y: horizonY))
             horizonLine.addLine(to: CGPoint(x: w, y: horizonY))
-            glow.stroke(horizonLine, with: .color(prismMagenta.opacity(0.35)), lineWidth: 6.0)
-            glow.stroke(horizonLine, with: .color(warmIvory.opacity(0.95)), lineWidth: 1.8)
+            glow.stroke(horizonLine, with: .color(theme.tertiary.opacity(0.35)), lineWidth: 6.0)
+            glow.stroke(horizonLine, with: .color(theme.ivory.opacity(0.95)), lineWidth: 1.8)
 
             // Scrolling perspective horizontal grid lines
             let rows = 10
@@ -945,7 +999,7 @@ enum PlayerVisualVibes {
                 var line = Path()
                 line.move(to: CGPoint(x: 0, y: y))
                 line.addLine(to: CGPoint(x: w, y: y))
-                let tint = lerpRGB(prismMagentaRGB, electricCyanRGB, t: depth)
+                let tint = lerpRGB(theme.tertiaryRGB, theme.secondaryRGB, t: depth)
                 glow.stroke(line, with: .color(tint.opacity(0.20 + depth * 0.65)), lineWidth: 0.9 + depth * 1.4)
             }
 
@@ -958,7 +1012,7 @@ enum PlayerVisualVibes {
                 var ray = Path()
                 ray.move(to: CGPoint(x: xTop, y: horizonY))
                 ray.addLine(to: CGPoint(x: xBottom, y: h))
-                let tint = col == 0 ? otoLime : electricCyan
+                let tint = col == 0 ? theme.primary : theme.secondary
                 glow.stroke(ray, with: .color(tint.opacity(0.55)), lineWidth: col == 0 ? 1.6 : 1.1)
             }
         }
@@ -991,24 +1045,25 @@ enum PlayerVisualVibes {
         return path
     }
 
-    private static func lerpRGB(_ a: (Double, Double, Double), _ b: (Double, Double, Double), t: Double) -> Color {
+    private static func mixRGB(_ a: (Double, Double, Double), _ b: (Double, Double, Double), t: Double) -> (Double, Double, Double) {
         let u = min(1, max(0, t))
-        return Color(red: a.0 + (b.0 - a.0) * u, green: a.1 + (b.1 - a.1) * u, blue: a.2 + (b.2 - a.2) * u)
+        return (a.0 + (b.0 - a.0) * u, a.1 + (b.1 - a.1) * u, a.2 + (b.2 - a.2) * u)
+    }
+
+    private static func lerpRGB(_ a: (Double, Double, Double), _ b: (Double, Double, Double), t: Double) -> Color {
+        let blended = mixRGB(a, b, t: t)
+        return Color(red: blended.0, green: blended.1, blue: blended.2)
     }
 
     /// OtoHari spectrogram ramp: obsidian -> emerald -> OtoHari lime (#b8ef64) -> warm ivory.
-    private static func heatmapColor(_ level: Double) -> Color {
+    private static func heatmapColor(_ level: Double, theme: VibesTheme) -> Color {
         let v = min(1, max(0, level.isFinite ? level : 0))
-        let obs = (0.024, 0.036, 0.031)
-        let em = (0.06, 0.42, 0.28)
-        let lime = (0.722, 0.937, 0.392)
-        let ivory = (0.973, 0.961, 0.910)
         if v < 0.35 {
-            return lerpRGB(obs, em, t: v / 0.35)
+            return lerpRGB(obsidianRGB, theme.deepRGB, t: v / 0.35)
         } else if v < 0.72 {
-            return lerpRGB(em, lime, t: (v - 0.35) / 0.37)
+            return lerpRGB(theme.deepRGB, theme.primaryRGB, t: (v - 0.35) / 0.37)
         } else {
-            return lerpRGB(lime, ivory, t: (v - 0.72) / 0.28)
+            return lerpRGB(theme.primaryRGB, theme.ivoryRGB, t: (v - 0.72) / 0.28)
         }
     }
 }

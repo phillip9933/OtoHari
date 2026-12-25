@@ -566,6 +566,7 @@ struct PhoneArtistOverview<Shuffle: View>: View {
     @State private var similarArtists: [Pick]?
     @State private var discographyRevision = 0
     @State private var spotlightTab: ArtistSpotlightTab = .topSongs
+    @State private var showDownloadOptions = false
     @AppStorage("interface.artist.libraryOnly") private var libraryOnly = false
     @AppStorage(ArtistPageLayout.storageKey) private var savedLayoutData = Data()
 
@@ -669,6 +670,52 @@ struct PhoneArtistOverview<Shuffle: View>: View {
         .buttonStyle(.plain)
     }
 
+    private var downloadOptionsShortcut: some View {
+        Button {
+            showDownloadOptions = true
+        } label: {
+            HStack(spacing: 6) {
+                AppGlyph(name: "download").frame(width: 15, height: 15)
+                Text("Download options").font(.subheadline.weight(.semibold))
+            }
+            .foregroundStyle(colors.text)
+            .padding(.horizontal, 14)
+            .frame(minHeight: 38)
+            .phoneSurface(colors.surface, in: Capsule(), role: .control)
+            .overlay(Capsule().strokeBorder(colors.line.opacity(0.65), lineWidth: 1))
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Download options")
+    }
+
+    @ViewBuilder
+    private func shortcutCluster(proxy: ScrollViewProxy, showFullDiscography: Bool, hasDownloads: Bool) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                if showFullDiscography {
+                    fullDiscographyShortcut(proxy)
+                }
+                if hasDownloads {
+                    downloadOptionsShortcut
+                }
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            .frame(maxWidth: .infinity)
+
+            VStack(spacing: 8) {
+                if showFullDiscography {
+                    fullDiscographyShortcut(proxy)
+                }
+                if hasDownloads {
+                    downloadOptionsShortcut
+                }
+            }
+            .frame(maxWidth: .infinity)
+        }
+    }
+
     @ViewBuilder
     private var playPill: some View {
         Button(action: play) {
@@ -746,6 +793,11 @@ struct PhoneArtistOverview<Shuffle: View>: View {
                 Button(language[.artistRadio]) { open(station, []) }
             }
             Button("All songs", action: showSongs)
+            if ListeningRuntime.shared.account?.player.downloads != nil {
+                Button { showDownloadOptions = true } label: {
+                    Label("Download options", systemImage: "arrow.down.circle")
+                }
+            }
             if !libraryOnly && effectiveCatalog != nil {
                 Button("Refresh discography") { discographyRevision += 1 }
             }
@@ -1224,13 +1276,27 @@ struct PhoneArtistOverview<Shuffle: View>: View {
                 heroHeader
                     .id("artist-top")
                 actionCluster
-                if !libraryOnly && pageLayout.isVisible(.fullDiscography) {
-                    fullDiscographyShortcut(proxy)
-                        .frame(maxWidth: .infinity)
+                let showFullDiscography = !libraryOnly && pageLayout.isVisible(.fullDiscography)
+                let hasDownloads = ListeningRuntime.shared.account?.player.downloads != nil
+                if showFullDiscography || hasDownloads {
+                    shortcutCluster(proxy: proxy, showFullDiscography: showFullDiscography, hasDownloads: hasDownloads)
                 }
                 ForEach(visible) { widget in
                     widgetView(for: widget, proxy: proxy)
                 }
+            }
+        }
+        .adaptiveSheet(isPresented: $showDownloadOptions) {
+            if let store = ListeningRuntime.shared.account?.player.downloads {
+                ArtistDownloadOptionsSheet(
+                    session: session,
+                    artist: artist,
+                    model: model,
+                    store: store,
+                    topSongs: topSongs,
+                    expired: expired,
+                    close: { showDownloadOptions = false }
+                )
             }
         }
         .sheet(isPresented: $customizing) {
@@ -1409,6 +1475,228 @@ private struct ArtistLayoutSheet: View {
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.35)
         .accessibilityLabel(Text(label + " · " + widget.title))
+    }
+}
+
+private struct ArtistDownloadOptionsSheet: View {
+    @Environment(\.listeningColors) private var colors
+    @Environment(\.appLanguage) private var language
+    let session: DroppedNeedle.LibrarySession
+    let artist: Pin
+    @ObservedObject var model: HomeModel
+    @ObservedObject var store: SavedMusic
+    let topSongs: BrowsePage?
+    let expired: () -> Void
+    let close: () -> Void
+
+    @State private var resolvingMode: ArtistDownloadMode?
+    @State private var statusNotice: String?
+    @State private var resolveTask: Task<Void, Never>?
+
+    private var savedCounts: (downloaded: Int, cached: Int) {
+        var downloaded = 0
+        var cached = 0
+        for song in store.songs where matchesArtist(song.track) {
+            if song.cached { cached += 1 } else { downloaded += 1 }
+        }
+        return (downloaded, cached)
+    }
+
+    private func matchesArtist(_ track: Track) -> Bool {
+        if track.artistId == artist.key || track.albumArtistId == artist.key { return true }
+        if track.artistId == nil && track.albumArtistId == nil {
+            return track.artistName.caseInsensitiveCompare(artist.title) == .orderedSame
+                || track.albumArtistName?.caseInsensitiveCompare(artist.title) == .orderedSame
+        }
+        return false
+    }
+
+    var body: some View {
+        let counts = savedCounts
+        let controlsDisabled = session.offlineOnly || !store.ready || store.busy || resolvingMode != nil
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Download options")
+                    .font(.title2.bold())
+                    .foregroundStyle(colors.accent)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button(language[.close], action: close)
+                    .frame(minHeight: 44)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(artist.title)
+                    .font(.headline)
+                    .foregroundStyle(colors.text)
+                if !store.ready {
+                    Text("Checking offline library…")
+                        .font(.caption)
+                        .foregroundStyle(colors.muted)
+                } else if counts.downloaded > 0 || counts.cached > 0 {
+                    Text("\(counts.downloaded) downloaded · \(counts.cached) cached on this device")
+                        .font(.caption)
+                        .foregroundStyle(colors.muted)
+                } else {
+                    Text("Choose how much of this artist to save for offline playback.")
+                        .font(.caption)
+                        .foregroundStyle(colors.muted)
+                }
+            }
+
+            if store.busy {
+                StoragePanel {
+                    TransferStatus(store: store)
+                }
+                .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(colors.line.opacity(0.65), lineWidth: 1))
+            } else if session.offlineOnly {
+                StoragePanel {
+                    Text("Turn off offline mode to download.")
+                        .font(.subheadline)
+                        .foregroundStyle(colors.muted)
+                }
+                .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(colors.line.opacity(0.65), lineWidth: 1))
+            }
+
+            if let statusNotice {
+                Text(statusNotice)
+                    .font(.caption)
+                    .foregroundStyle(colors.muted)
+            } else if store.current == nil, let message = store.message {
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(colors.muted)
+            }
+
+            ScrollView {
+                StoragePanel {
+                    modeRow(.fullDiscography, primary: true, disabled: controlsDisabled)
+                    Rectangle().fill(colors.line).frame(height: 1)
+                    modeRow(.topTracks(limit: ArtistDownloadMode.defaultTopTracksLimit), primary: false, disabled: controlsDisabled)
+                    Rectangle().fill(colors.line).frame(height: 1)
+                    modeRow(.shuffledMix(limit: ArtistDownloadMode.defaultShuffledMixLimit), primary: false, disabled: controlsDisabled)
+                }
+                .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(colors.line.opacity(0.65), lineWidth: 1))
+            }
+        }
+        .padding(20)
+        .foregroundStyle(colors.text)
+        .background(colors.canvas.ignoresSafeArea())
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .onDisappear { resolveTask?.cancel() }
+    }
+
+    @ViewBuilder
+    private func modeRow(_ mode: ArtistDownloadMode, primary: Bool, disabled: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            let button = Button {
+                startDownload(mode)
+            } label: {
+                HStack(spacing: 8) {
+                    if resolvingMode == mode {
+                        ProgressView()
+                    } else {
+                        AppGlyph(name: "download").frame(width: 16, height: 16)
+                    }
+                    Text(mode.title)
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .disabled(disabled)
+            .accessibilityLabel(Text("Download " + mode.title))
+
+            if primary {
+                button.listeningPrimary()
+            } else {
+                button.listeningSecondary()
+            }
+
+            Text(mode.subtitle)
+                .font(.caption)
+                .foregroundStyle(colors.muted)
+        }
+    }
+
+    private func startDownload(_ mode: ArtistDownloadMode) {
+        guard !session.offlineOnly, store.ready, !store.busy, resolvingMode == nil else { return }
+        resolvingMode = mode
+        statusNotice = nil
+        resolveTask?.cancel()
+        resolveTask = Task { @MainActor in
+            defer {
+                if resolvingMode == mode { resolvingMode = nil }
+            }
+            do {
+                let candidateTracks: [Track]
+                switch mode {
+                case .topTracks(let limit):
+                    candidateTracks = try await fetchTopTracks(limit: limit)
+                case .fullDiscography, .shuffledMix:
+                    candidateTracks = try await fetchAllArtistTracks()
+                }
+                try Task.checkCancellation()
+                let seed = UInt64.random(in: 0 ... .max)
+                let selected = ArtistDownloadPlan.select(tracks: candidateTracks, mode: mode, seed: seed)
+                guard !selected.isEmpty else {
+                    statusNotice = "No tracks found to download for this artist."
+                    return
+                }
+                store.save(selected)
+                statusNotice = "Queued \(selected.count) \(selected.count == 1 ? "track" : "tracks") (\(mode.title))."
+            } catch DNError.signedOut {
+                if !Task.isCancelled { expired() }
+            } catch is CancellationError {
+            } catch {
+                if !Task.isCancelled {
+                    statusNotice = "Couldn’t load tracks for this artist. Try again."
+                }
+            }
+        }
+    }
+
+    private func fetchTopTracks(limit: Int) async throws -> [Track] {
+        if let topSongs, topSongs.tracks.count >= limit || topSongs.next == nil {
+            return topSongs.tracks
+        }
+        let source = BrowseSource(.artists, detail: artist, artistSection: .popularity)
+        let page = try await source.load(session, layout: model.layout)
+        if page.tracks.count >= limit || page.next == nil {
+            return page.tracks
+        }
+        var collected = page.tracks
+        var seen = Set(collected.map(\.id))
+        var cursor = page.next
+        var visited = Set<String>()
+        while let nextCursor = cursor, collected.count < limit {
+            guard visited.count < 100, visited.insert(nextCursor).inserted else { break }
+            try Task.checkCancellation()
+            let nextPage = try await session.tracks(favorites: false, cursor: nextCursor, source: artist, limit: 100)
+            for track in nextPage.items where seen.insert(track.id).inserted {
+                collected.append(track)
+            }
+            cursor = nextPage.next
+        }
+        return collected
+    }
+
+    private func fetchAllArtistTracks() async throws -> [Track] {
+        var collected = [Track]()
+        var seen = Set<String>()
+        var cursor: String?
+        var visited = Set<String>()
+        repeat {
+            try Task.checkCancellation()
+            let page = try await session.tracks(favorites: false, cursor: cursor, source: artist, limit: 100)
+            for track in page.items where seen.insert(track.id).inserted {
+                collected.append(track)
+            }
+            cursor = page.next
+            if let nextCursor = cursor {
+                guard visited.count < 100, visited.insert(nextCursor).inserted else { break }
+            }
+        } while cursor != nil
+        return collected
     }
 }
 #endif

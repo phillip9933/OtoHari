@@ -266,6 +266,92 @@ public enum Visualizer: String, CaseIterable, Sendable {
     }
 }
 
+public enum VisualPalette: String, CaseIterable, Sendable {
+    case auto, lime, neon, amber, cyan
+
+    public static let preference = "otohari.player.visualizer-palette"
+
+    public var title: String {
+        switch self {
+        case .auto: return "Auto"
+        case .lime: return "Lime"
+        case .neon: return "Neon"
+        case .amber: return "Amber"
+        case .cyan: return "Cyan"
+        }
+    }
+
+    public var primaryRGB: (Double, Double, Double)? {
+        switch self {
+        case .auto: return nil
+        case .lime: return (0.722, 0.937, 0.392)
+        case .neon: return (0.94, 0.31, 0.83)
+        case .amber: return (1.0, 0.73, 0.26)
+        case .cyan: return (0.24, 0.90, 1.0)
+        }
+    }
+
+    public var secondaryRGB: (Double, Double, Double)? {
+        switch self {
+        case .auto: return nil
+        case .lime: return (0.14, 0.76, 0.45)
+        case .neon: return (0.24, 0.90, 1.0)
+        case .amber: return (1.0, 0.42, 0.28)
+        case .cyan: return (0.36, 0.52, 0.98)
+        }
+    }
+
+    public var highlightRGB: (Double, Double, Double) {
+        switch self {
+        case .auto: return (0.973, 0.961, 0.910)
+        case .lime: return (0.94, 1.0, 0.84)
+        case .neon: return (1.0, 0.84, 0.98)
+        case .amber: return (1.0, 0.95, 0.80)
+        case .cyan: return (0.86, 0.98, 1.0)
+        }
+    }
+
+    public var lightColors: [Int]? {
+        switch self {
+        case .auto: return nil
+        case .lime: return [0x1ea866, 0x52f6b9, 0xb8ef64, 0xe8ffbd]
+        case .neon: return [0xf04fd4, 0x8f5cff, 0x3de6ff, 0xffd6fa]
+        case .amber: return [0xff6b47, 0xffba42, 0xffe485, 0xfff5cc]
+        case .cyan: return [0x5c85ff, 0x3de6ff, 0x74f9eb, 0xdbfaff]
+        }
+    }
+
+    public func resolvedPrimaryRGB(fallback: (Double, Double, Double)) -> (Double, Double, Double) {
+        primaryRGB ?? fallback
+    }
+
+    public func resolvedSecondaryRGB(fallback: (Double, Double, Double)) -> (Double, Double, Double) {
+        secondaryRGB ?? fallback
+    }
+}
+
+public enum VisualSpeed: String, CaseIterable, Sendable {
+    case chill, normal, energetic
+
+    public static let preference = "otohari.player.visualizer-speed"
+
+    public var title: String {
+        switch self {
+        case .chill: return "Chill"
+        case .normal: return "Normal"
+        case .energetic: return "Energetic"
+        }
+    }
+
+    public var multiplier: Double {
+        switch self {
+        case .chill: return 0.6
+        case .normal: return 1.0
+        case .energetic: return 1.5
+        }
+    }
+}
+
 public struct AudioEnergy: Sendable, Equatable {
     public let bass: Double
     public let mid: Double
