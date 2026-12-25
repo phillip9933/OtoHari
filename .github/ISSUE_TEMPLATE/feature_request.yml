@@ -1,0 +1,29 @@
+name: Feature Request
+description: Suggest a new feature or UX improvement for OtoHari
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Target Platform(s)
+      options:
+        - Both Android & Apple
+        - Android / Android TV / Wear OS
+        - iOS / iPadOS / tvOS / watchOS
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or goal
+      description: What workflow or listening experience would this improve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Share design ideas, mockups, or whether DroppedNeedle upstream changes may also be needed.
+    validations:
+      required: true
