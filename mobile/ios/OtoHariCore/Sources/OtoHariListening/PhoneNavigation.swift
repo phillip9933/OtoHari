@@ -173,14 +173,17 @@ struct PhoneHeader: View {
     @Environment(\.appLanguage) private var language
     @Environment(\.listeningColors) private var colors
     let offline: Bool
+    var tablet = false
     let settings: () -> Void
 
     var body: some View {
         HStack(spacing: 8) {
-            AppGlyph(name: "symbol").frame(width: 54, height: 34).foregroundStyle(colors.accent)
-                .accessibilityElement(children: .ignore).accessibilityLabel("OtoHari")
+            if !tablet {
+                AppGlyph(name: "symbol").frame(width: 54, height: 34).foregroundStyle(colors.accent)
+                    .accessibilityElement(children: .ignore).accessibilityLabel("OtoHari")
+            }
             Text(language[.home])
-                .font(.title2.bold())
+                .font((tablet ? Font.largeTitle : Font.title2).bold())
                 .foregroundStyle(colors.heading)
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
@@ -191,7 +194,9 @@ struct PhoneHeader: View {
                     .background(colors.accent.opacity(0.12), in: Capsule())
             }
             Spacer(minLength: 8)
-            PageAction(label: language[.settings], icon: "menu", action: settings)
+            if !tablet {
+                PageAction(label: language[.settings], icon: "menu", action: settings)
+            }
         }
     }
 }
@@ -310,13 +315,18 @@ struct PhoneNavigation: View {
             .filter { !offline || ($0.id != "requests" && $0.id != "discover") }
     }
 
-    private func activeID(_ visible: [Item]) -> String? {
+    static func activeID(for tab: Destination?, visible: [Item]) -> String? {
         guard let tab else { return "requests" }
         if let exact = visible.first(where: { $0.route == tab }) { return exact.id }
         switch tab {
-        case .added, .albums, .artists, .genres, .tracks, .playlists, .favorites, .downloads: return "library"
+        case .added, .albums, .artists, .genres, .tracks, .playlists, .favorites, .downloads:
+            return visible.contains(where: { $0.id == "library" }) ? "library" : nil
         default: return nil
         }
+    }
+
+    private func activeID(_ visible: [Item]) -> String? {
+        Self.activeID(for: tab, visible: visible)
     }
 
     var body: some View {

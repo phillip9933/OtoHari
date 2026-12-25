@@ -136,6 +136,7 @@ struct Library: View {
     @Environment(\.listeningColors) private var uiColors
     #if os(iOS)
     @Environment(\.dynamicTypeSize) private var searchTextSize
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
     let account: ListeningAccount
     private var session: DroppedNeedle.LibrarySession { account.session }
@@ -242,6 +243,9 @@ struct Library: View {
     @State private var timerOpen = false
     @State private var gridTarget: LayoutTarget?
     @State private var savedQueues: SavedQueues?
+    #if os(iOS)
+    @State private var tabletRailCollapsed: Bool?
+    #endif
     private enum QueueFilter { case all, downloaded }
     @State private var savedFilter: QueueFilter?
     @State private var quickQueue = false
@@ -732,9 +736,17 @@ struct Library: View {
         GeometryReader { geometry in
             let automaticLayout = windowTarget(geometry.size)
             let activeLayout = player.preferences.layoutOverride ?? automaticLayout
+            #if os(iOS)
+            let metrics = AdaptiveLayoutMetrics(horizontalSizeClass: horizontalSizeClass, size: geometry.size, television: television)
+            let split = !shelves && player.current != nil &&
+                (metrics.isTabletLayout ? metrics.showsSplitPlayer : (geometry.size.width >= 850 && geometry.size.height >= 650))
+            #else
+            let metrics = AdaptiveLayoutMetrics(regularWidth: false, width: Double(geometry.size.width),
+                                                height: Double(geometry.size.height), television: television)
             let split = !shelves && player.current != nil && geometry.size.width >= 850 && geometry.size.height >= 650
+            #endif
             VStack(spacing: theme.style.map { CGFloat($0.spacing) * (television ? 1.5 : 1) } ?? (television ? 24 : 10)) {
-                libraryRoutes(automaticLayout: automaticLayout, split: split)
+                libraryRoutes(automaticLayout: automaticLayout, split: split, metrics: metrics)
             }.padding(immersivePlayer(activeLayout) ? 0 : screenInset)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .alert("Song link", isPresented: Binding(get: { pendingSong != nil },
@@ -1089,7 +1101,7 @@ struct Library: View {
         AnyView(LibraryContent(make: content))
     }
 
-    private func libraryRoutes(automaticLayout: LayoutTarget, split: Bool) -> AnyView {
+    private func libraryRoutes(automaticLayout: LayoutTarget, split: Bool, metrics: AdaptiveLayoutMetrics) -> AnyView {
         if let style = fullVisual, player.current != nil {
             return routePage {
                 FullVisual(player: player, session: session, style: style, change: { fullVisual = $0 }, close: { fullVisual = nil })
@@ -1180,11 +1192,22 @@ struct Library: View {
                 }) { editions = false }
             }
         } else {
-            return discoveryRoutes(automaticLayout: automaticLayout, split: split)
+            return discoveryRoutes(automaticLayout: automaticLayout, split: split, metrics: metrics)
         }
     }
 
     #if os(iOS)
+    private func isTabletRailCollapsed(metrics: AdaptiveLayoutMetrics) -> Bool {
+        tabletRailCollapsed ?? !metrics.prefersExpandedSidebar
+    }
+
+    private func tabletRailCollapsedBinding(metrics: AdaptiveLayoutMetrics) -> Binding<Bool> {
+        Binding(
+            get: { isTabletRailCollapsed(metrics: metrics) },
+            set: { tabletRailCollapsed = $0 }
+        )
+    }
+
     private func artistSelection(_ source: String, leave: @escaping () -> Void) -> ArtistSelectionScope {
         ArtistSelectionScope(session: session, player: player, layout: model.layout, source: source,
                              expired: forget, add: { songs in
@@ -1194,26 +1217,26 @@ struct Library: View {
     }
     #endif
 
-    @ViewBuilder private var exploreDock: some View {
+    @ViewBuilder private func exploreDock(tablet: Bool) -> some View {
         #if os(iOS)
-        phoneDock(split: false)
+        phoneDock(split: false, tablet: tablet)
         #else
         EmptyView()
         #endif
     }
 
-    private func byEarPage(_ visit: ByEarVisit) -> AnyView {
+    private func byEarPage(_ visit: ByEarVisit, tablet: Bool = false) -> AnyView {
         routePage {
             ByEar(session: session, player: player, visit: visit, expired: forget, play: { tracks, index in
                 player.play(tracks, at: index, session: session)
                 if television { visit.returnControl = .play }
                 expanded = true
-            }, station: { go(tab, $0) }, close: { byEar = nil }, dock: exploreDock, inset: screenInset,
+            }, station: { go(tab, $0) }, close: { byEar = nil }, dock: exploreDock(tablet: tablet), inset: screenInset,
                   interactive: television || (!expanded && !quickQueue && actions == nil))
         }
     }
 
-    private func explorePage() -> AnyView {
+    private func explorePage(tablet: Bool = false) -> AnyView {
         return routePage {
             Explore(session: session, player: player, guide: guide, cursors: $releasePages, model: model, started: {
                 expanded = true
@@ -1237,7 +1260,7 @@ struct Library: View {
             }, close: {
                 playlistDiscovery = guide?.block == .playlist
                 leaveExplore()
-            }, section: chartStart, period: chartPeriod, dock: exploreDock,
+            }, section: chartStart, period: chartPeriod, dock: exploreDock(tablet: tablet),
                inset: screenInset, interactive: !expanded && !quickQueue && actions == nil)
             #if os(iOS)
             .modifier(artistSelection("explore", leave: leaveExplore))
@@ -1250,7 +1273,7 @@ struct Library: View {
         playlistChoices = nil
     }
 
-    private func playlistDiscoveryPage() -> AnyView {
+    private func playlistDiscoveryPage(tablet: Bool = false) -> AnyView {
         routePage {
             PlaylistDiscovery(session: session, last: lastSeed, choices: $playlistChoices, expired: forget, select: { id, result in
                 lastSeed = id
@@ -1258,12 +1281,12 @@ struct Library: View {
                 guide = result
             }, close: closePlaylistDiscovery)
             #if os(iOS)
-            .modifier(ArtistBrowseDock(controls: exploreDock, inset: screenInset))
+            .modifier(ArtistBrowseDock(controls: exploreDock(tablet: tablet), inset: screenInset))
             #endif
         }
     }
 
-    private func catalogPage() -> AnyView {
+    private func catalogPage(tablet: Bool = false) -> AnyView {
         routePage {
             CatalogSearch(session: session, player: player, query: lookup ?? source.query, initial: initialArtist, expired: forget,
                           open: { leaveCatalog(); go(tab, $0) }, play: { tracks, index in
@@ -1271,7 +1294,7 @@ struct Library: View {
                 expanded = true
             }, addRecording: { leaveCatalog(); playlistTool = .recording($0) }, close: leaveCatalog)
             #if os(iOS)
-            .modifier(ArtistBrowseDock(controls: exploreDock, inset: screenInset))
+            .modifier(ArtistBrowseDock(controls: exploreDock(tablet: tablet), inset: screenInset))
             .modifier(artistSelection("catalog", leave: leaveCatalog))
             #endif
         }
@@ -1282,7 +1305,7 @@ struct Library: View {
         else { catalogPage() }
     }
 
-    private func discoveryRoutes(automaticLayout: LayoutTarget, split: Bool) -> AnyView {
+    private func discoveryRoutes(automaticLayout: LayoutTarget, split: Bool, metrics: AdaptiveLayoutMetrics) -> AnyView {
         if television && playlistDiscovery {
             return playlistDiscoveryPage()
         } else if television && (exploring || guide != nil || catalog) {
@@ -1293,7 +1316,7 @@ struct Library: View {
                         .allowsHitTesting(!expanded).accessibilityHidden(expanded)
                     if expanded {
                         VStack(spacing: theme.style.map { CGFloat($0.spacing) * 1.5 } ?? 24) {
-                            playbackRoutes(automaticLayout: automaticLayout, split: split)
+                            playbackRoutes(automaticLayout: automaticLayout, split: split, metrics: metrics)
                         }
                     }
                 }
@@ -1329,11 +1352,11 @@ struct Library: View {
         } else if television, !expanded, let byEar {
             return byEarPage(byEar)
         } else {
-            return personalRoutes(automaticLayout: automaticLayout, split: split)
+            return personalRoutes(automaticLayout: automaticLayout, split: split, metrics: metrics)
         }
     }
 
-    private func personalRoutes(automaticLayout: LayoutTarget, split: Bool) -> AnyView {
+    private func personalRoutes(automaticLayout: LayoutTarget, split: Bool, metrics: AdaptiveLayoutMetrics) -> AnyView {
         if let first = choices {
             return routePage {
                 DiscoverChoicesScreen(session: session, initial: first, expired: forget) {
@@ -1410,7 +1433,7 @@ struct Library: View {
                 }
             }
         } else {
-            return playbackRoutes(automaticLayout: automaticLayout, split: split)
+            return playbackRoutes(automaticLayout: automaticLayout, split: split, metrics: metrics)
         }
     }
 
@@ -1432,6 +1455,7 @@ struct Library: View {
         byEar = nil
         if exploring || guide != nil { leaveExplore() }
         recap = nil
+        quickQueue = false
         requests = true
     }
 
@@ -1500,7 +1524,7 @@ struct Library: View {
         return { downloadDraft = policy }
     }
 
-    private func playbackRoutes(automaticLayout: LayoutTarget, split: Bool) -> AnyView {
+    private func playbackRoutes(automaticLayout: LayoutTarget, split: Bool, metrics: AdaptiveLayoutMetrics) -> AnyView {
         let activeLayout = player.preferences.layoutOverride ?? automaticLayout
         if settings {
             return routePage {
@@ -1565,7 +1589,7 @@ struct Library: View {
                 SleepPanel(player: player) { timerOpen = false }
             }
         } else {
-            return nowPlayingRoutes(automaticLayout: automaticLayout, split: split)
+            return nowPlayingRoutes(automaticLayout: automaticLayout, split: split, metrics: metrics)
         }
     }
 
@@ -1576,50 +1600,73 @@ struct Library: View {
     }
 
     #if os(iOS)
-    @ViewBuilder private func phoneBrowser(split: Bool) -> some View {
-        if playlistDiscovery { playlistDiscoveryPage() }
-        else if let byEar { byEarPage(byEar) }
-        else if exploring || guide != nil { explorePage() }
-        else if catalog { catalogPage() }
-        else { browsing(split: split && recap == nil) }
+    @ViewBuilder private func phoneBrowser(split: Bool, metrics: AdaptiveLayoutMetrics) -> some View {
+        if playlistDiscovery { playlistDiscoveryPage(tablet: metrics.isTabletLayout) }
+        else if let byEar { byEarPage(byEar, tablet: metrics.isTabletLayout) }
+        else if exploring || guide != nil { explorePage(tablet: metrics.isTabletLayout) }
+        else if catalog { catalogPage(tablet: metrics.isTabletLayout) }
+        else { browsing(split: split && recap == nil, metrics: metrics) }
     }
     #endif
 
-    private func nowPlayingRoutes(automaticLayout: LayoutTarget, split: Bool) -> AnyView {
+    private func nowPlayingRoutes(automaticLayout: LayoutTarget, split: Bool, metrics: AdaptiveLayoutMetrics) -> AnyView {
         let activeLayout = player.preferences.layoutOverride ?? automaticLayout
         #if os(iOS)
+        let activeRailTab: Destination? = requests ? nil : (fromSearch || fileSearch != nil ? .all : tab)
         return routePage {
             ZStack {
-                LibraryContent { self.phoneBrowser(split: split) }
-                    .onAppear { if player.current == nil { playerOrigin = nil } }
-                    .sectionSwipe(dockSwipePage(split: split)) { step in
-                        if let target = dockTarget(step: step) {
-                            selectDockItem(target)
-                        }
+                HStack(spacing: 0) {
+                    if metrics.isTabletLayout {
+                        TabletNavigationRail(
+                            tab: activeRailTab,
+                            offline: session.offlineOnly || savedHome == true,
+                            downloads: player.downloads != nil,
+                            corners: CGFloat(theme.style?.corners ?? 12),
+                            collapsed: tabletRailCollapsedBinding(metrics: metrics),
+                            requests: openRequestsTab,
+                            settings: { settings = true },
+                            go: selectRoot
+                        )
+                        .padding(.leading, -screenInset)
+                        .padding(.vertical, -screenInset)
                     }
-                    .background { playlistActionTarget }
-                    .opacity(quickQueue ? 0 : 1)
-                    .disabled(quickQueue || expanded)
-                    .accessibilityHidden(quickQueue || actions != nil || expanded)
-                    .allowsHitTesting(actions == nil && !expanded)
-                    .overlay {
-                        if let track = actions, !expanded {
-                            browseTrackMenu(track, target: activeLayout).padding(-screenInset).id(track.id)
+                    LibraryContent { self.phoneBrowser(split: split, metrics: metrics) }
+                        .padding(.leading, metrics.isTabletLayout ? screenInset : 0)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .onAppear { if player.current == nil { playerOrigin = nil } }
+                        .sectionSwipe(dockSwipePage(split: split || metrics.isTabletLayout)) { step in
+                            if let target = dockTarget(step: step) {
+                                selectDockItem(target)
+                            }
                         }
-                    }
-                    .overlay {
-                        if quickQueue && !expanded {
-                            VStack(alignment: .leading) {
-                                queuePanel
-                            }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .background { playlistActionTarget }
+                        .opacity(quickQueue ? 0 : 1)
+                        .disabled(quickQueue || expanded)
+                        .accessibilityHidden(quickQueue || actions != nil || expanded)
+                        .allowsHitTesting(actions == nil && !expanded)
+                        .overlay {
+                            if quickQueue && !expanded {
+                                VStack(alignment: .leading) {
+                                    queuePanel
+                                }
+                                .padding(.leading, metrics.isTabletLayout ? screenInset : 0)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                            }
                         }
+                }
+                .accessibilityHidden(actions != nil || expanded)
+                .allowsHitTesting(actions == nil && !expanded)
+                .overlay {
+                    if let track = actions, !expanded {
+                        browseTrackMenu(track, target: activeLayout).padding(-screenInset).id(track.id)
                     }
+                }
 
                 if expanded {
                     // The dock extends past the page inset. Size the sliding layer
                     // to the whole screen, keeping only its controls inset.
                     let inset = immersivePlayer(activeLayout) ? CGFloat.zero : screenInset
-                    let grid = activeLayout.playerGrid(player.preferences.grids, bar: player.preferences.timeline)
+                    let grid = PlayerGrid.defaultGrid(for: activeLayout, grids: player.preferences.grids, bar: player.preferences.timeline)
                     let overlay = grid.overlayHeader && !inlineLyrics && playerVisual == .none
                     phoneExpandedPlayer(automaticLayout: automaticLayout, activeLayout: activeLayout, grid: grid, overlay: overlay)
                         .padding(overlay ? 0 : inset)
@@ -1711,7 +1758,7 @@ struct Library: View {
             }
         } else {
             return routePage {
-                LibraryContent { self.browsing(split: split && self.recap == nil) }
+                LibraryContent { self.browsing(split: split && self.recap == nil, metrics: metrics) }
                     .onAppear { if player.current == nil { playerOrigin = nil } }
                     .opacity(quickQueue ? 0 : 1)
                     .disabled(quickQueue)
@@ -1757,7 +1804,7 @@ struct Library: View {
                 }.buttonStyle(.plain).foregroundStyle(uiColors.text)
             }) {
                 LibraryContent {
-                    self.playerPanel(target: activeLayout, portrait: automaticLayout == .phonePortrait, layout: grid)
+                    self.playerPanel(target: activeLayout, portrait: automaticLayout != .phoneLandscape && automaticLayout != .tv, layout: grid)
                 }
                 .background { PlayerScreen(player: player) }
                 .background { playlistActionTarget }
@@ -2303,9 +2350,9 @@ struct Library: View {
     }
     #endif
 
-    private var results: some View {
+    private func results(metrics: AdaptiveLayoutMetrics, split: Bool) -> some View {
         ScrollViewReader { proxy in
-            refreshableRows.observePicks(session).task(id: restored?.anchor) {
+            refreshableRows(metrics: metrics, split: split).observePicks(session).task(id: restored?.anchor) {
                 guard let anchor = restored?.anchor else { return }
                 await Task.yield()
                 guard !Task.isCancelled else { return }
@@ -2364,15 +2411,15 @@ struct Library: View {
         }
     }
 
-    @ViewBuilder private var refreshableRows: some View {
+    @ViewBuilder private func refreshableRows(metrics: AdaptiveLayoutMetrics, split: Bool) -> some View {
         #if os(iOS)
         if home || discover {
-            resultRows.refreshable {
+            resultRows(metrics: metrics, split: split).refreshable {
                 await refreshHome()
             }
-        } else { resultRows }
+        } else { resultRows(metrics: metrics, split: split) }
         #else
-        resultRows
+        resultRows(metrics: metrics, split: split)
         #endif
     }
 
@@ -2385,17 +2432,17 @@ struct Library: View {
         }
     }
 
-    private var resultRows: some View {
+    private func resultRows(metrics: AdaptiveLayoutMetrics, split: Bool) -> some View {
         ScrollView {
             LazyVStack(spacing: television ? 24 : 14) {
                 LibraryContent { self.resultIntro }
                 LibraryContent { self.resultFilters }
                 LibraryContent { self.resultCommands }
                 LibraryContent { self.resultDetail }
-                LibraryContent { self.resultShelves }
+                LibraryContent { self.resultShelves(metrics: metrics, split: split) }
                 LibraryContent { self.resultExtras }
                 LibraryContent { self.resultState }
-                LibraryContent { self.resultTracks }
+                LibraryContent { self.resultTracks(metrics: metrics, split: split) }
                 LibraryContent { self.resultFooter }
             }.padding(television ? 28 : 4)
             #if os(iOS)
@@ -2644,8 +2691,8 @@ struct Library: View {
         #endif
     }
 
-    @ViewBuilder private var homeResultShelves: some View {
-        homePins
+    @ViewBuilder private func homeResultShelves(metrics: AdaptiveLayoutMetrics, split: Bool) -> some View {
+        homePins(metrics: metrics, split: split)
         ForEach(Array(visible.enumerated()), id: \.element.rawValue) { position, shelf in
             customSections(position)
             if let shortcut = shelf.shortcut {
@@ -2667,24 +2714,25 @@ struct Library: View {
                     ? language[.savedPlayed] : model.layout.title(shelf, language)
                 sectionHeading(title, shelf.rawValue, expandable: true)
                 ListenShelf(session: session, model: model, data: data,
-                            display: style, expanded: opened.contains(shelf.rawValue),
+                            display: style.map { adaptiveDisplay($0, metrics: metrics, split: split) },
+                            expanded: opened.contains(shelf.rawValue),
                             restoreID: restored?.shelf == anchor ? restored?.pinID : nil,
                             restored: { restored = nil }, listen: lookupListen)
                     .id(anchor)
             } else if shelf.discovery || (requested == loadedShelves && shelf.guidePreview && extras.guides(shelf).count == 1) {
                 discoverySection(shelf, display: model.displays[shelf.rawValue], anchor: "rows:" + shelf.title,
-                                 chart: extras.guides(shelf).first)
-            } else { LibraryContent { self.homeSection(shelf) } }
+                                 chart: extras.guides(shelf).first, metrics: metrics, split: split)
+            } else { LibraryContent { self.homeSection(shelf, metrics: metrics, split: split) } }
         }
         customSections(visible.count)
     }
 
-    @ViewBuilder private var discoverResultShelves: some View {
-        discoverRows
+    @ViewBuilder private func discoverResultShelves(metrics: AdaptiveLayoutMetrics, split: Bool) -> some View {
+        discoverRows(metrics: metrics, split: split)
         if !television { discoverShortcuts }
     }
 
-    @ViewBuilder private var browseResultShelves: some View {
+    @ViewBuilder private func browseResultShelves(metrics: AdaptiveLayoutMetrics, split: Bool) -> some View {
         if television,
            let choices = CollectionSelection(picks) {
             Button { shuffling = nil; collections = choices } label: {
@@ -2693,9 +2741,9 @@ struct Library: View {
         }
         #if os(iOS)
         if phonePlaylists || (phoneSearch && tab == .playlists) {
-            if !picks.isEmpty { playlistGrid }
+            if !picks.isEmpty { playlistGrid(metrics: metrics, split: split) }
         } else if let page = phoneLibraryPage ?? searchPage, page != .tracks, page != .favorites, !picks.isEmpty {
-            phoneLibraryPicks(page)
+            phoneLibraryPicks(page, metrics: metrics, split: split)
         } else if phoneSearch && tab == .all {
             phoneLibraryHits
         } else { pickRows(picks) }
@@ -2704,19 +2752,19 @@ struct Library: View {
         #endif
     }
 
-    @ViewBuilder private var resultShelves: some View {
+    @ViewBuilder private func resultShelves(metrics: AdaptiveLayoutMetrics, split: Bool) -> some View {
         if let recentPlays {
             let anchor = "rows:" + HomeShelf.played.title
             ListenShelf(session: session, model: model, data: recentPlays, display: nil, expanded: true,
                         restoreID: restored?.shelf == anchor ? restored?.pinID : nil,
                         restored: { restored = nil }, listen: lookupListen)
         } else if home {
-            LibraryContent { self.homeResultShelves }
+            LibraryContent { self.homeResultShelves(metrics: metrics, split: split) }
         } else if discover {
-            LibraryContent { self.discoverResultShelves }
+            LibraryContent { self.discoverResultShelves(metrics: metrics, split: split) }
         }
         else {
-            LibraryContent { self.browseResultShelves }
+            LibraryContent { self.browseResultShelves(metrics: metrics, split: split) }
         }
     }
 
@@ -2791,7 +2839,7 @@ struct Library: View {
         }
     }
 
-    @ViewBuilder private var resultTracks: some View {
+    @ViewBuilder private func resultTracks(metrics: AdaptiveLayoutMetrics, split: Bool) -> some View {
         if tab == .all && detail == nil && !tracks.isEmpty { heading(phoneSearch ? (access == nil ? "Songs in your library" : "Songs on the server") : "Tracks") }
         if source.artistSection == .appearances && !tracks.isEmpty { heading("Guest tracks") }
         if detail?.kind == .artist && source.artistSection == .popularity && !tracks.isEmpty {
@@ -2799,14 +2847,15 @@ struct Library: View {
                 .font(.callout).foregroundStyle(.secondary)
         }
         if phoneArtist { Text("All songs").font(.headline).frame(maxWidth: .infinity, alignment: .leading).id("artist-songs") }
-        if home, let display = preview(ShelfDisplay.recent), !tracks.isEmpty {
+        if home, let rawDisplay = preview(ShelfDisplay.recent), !tracks.isEmpty {
+            let display = adaptiveDisplay(rawDisplay, metrics: metrics, split: split)
             ShelfPreview(session: session, model: model, display: display,
                          picks: tracks.prefix(display.capacity).map { Pick($0.pin, "Recently added") },
                          songActions: shelfSongActions) { index in
                 shuffling = nil
                 player.play(tracks, at: index, session: session, next: more)
             }
-        } else { LibraryContent { self.resultSongs } }
+        } else { LibraryContent { self.resultSongs(metrics: metrics, split: split) } }
     }
 
     private var inlineCatalogSuppressesEmpty: Bool {
@@ -2936,21 +2985,24 @@ struct Library: View {
         }
     }
 
-    @ViewBuilder private var discoverRows: some View {
+    @ViewBuilder private func discoverRows(metrics: AdaptiveLayoutMetrics, split: Bool) -> some View {
         let sections = model.discover.rows(picks, guides, extras: requested == loadedShelves ? extras : HomePicks(), phone: !television)
         if sections.isEmpty && discoverNotice == nil && !loading && !failed && (requested.isEmpty || (!loadingShelves && requested == loadedShelves && extras.unavailable.isEmpty)) {
             Text(language[.discoverEmpty]).foregroundStyle(.secondary)
         }
         ForEach(sections) { row in
-            let display = model.discover.displays[row.block] ??
+            let rawDisplay = model.discover.displays[row.block] ??
                 (row.block.recommendation == nil ? nil : ShelfDisplay.discovery(television: television))
+            let display = rawDisplay.map { adaptiveDisplay($0, metrics: metrics, split: split) }
             let name = "rows:" + row.id
             let title = row.block == .albums ? row.title : model.discover.label(row.block, language)
             if row.block == .genres { FindGenre(rows: row.rows) { guide = $0 } }
             if let feature = row.block.preview {
-                discoverySection(feature, display: display, anchor: name, customName: model.discover.titles[row.block])
+                discoverySection(feature, display: rawDisplay, anchor: name, customName: model.discover.titles[row.block],
+                                 metrics: metrics, split: split)
             } else if let shelf = row.block.recommendation, row.guides.count == 1 {
-                discoverySection(shelf, display: display, anchor: name, chart: row.guides.first, customName: model.discover.titles[row.block])
+                discoverySection(shelf, display: rawDisplay, anchor: name, chart: row.guides.first,
+                                 customName: model.discover.titles[row.block], metrics: metrics, split: split)
             } else {
                 if display != nil { sectionHeading(title, row.id, expandable: true) }
                 if let display, !opened.contains(row.id) {
@@ -3010,8 +3062,9 @@ struct Library: View {
     }
 
     @ViewBuilder private func discoverySection(_ shelf: HomeShelf, display: ShelfDisplay?, anchor: String,
-                                               chart: DiscoverGuide? = nil, customName: String? = nil) -> some View {
-        let style = display ?? .discovery(television: television)
+                                               chart: DiscoverGuide? = nil, customName: String? = nil,
+                                               metrics: AdaptiveLayoutMetrics, split: Bool) -> some View {
+        let style = adaptiveDisplay(display ?? .discovery(television: television), metrics: metrics, split: split)
         let current = requested == loadedShelves && periods[shelf] == loadedPeriods[shelf]
         let data = chart?.preview(capacity: style.capacity) ?? (current ? extras.previews[shelf] : nil)
         let label = customName ?? (home ? model.layout.titles[shelf] : nil) ?? shelf.titleFor(style.period, language: language)
@@ -3116,7 +3169,7 @@ struct Library: View {
         } else { heading(title) }
     }
 
-    @ViewBuilder private func homeSection(_ shelf: HomeShelf) -> some View {
+    @ViewBuilder private func homeSection(_ shelf: HomeShelf, metrics: AdaptiveLayoutMetrics, split: Bool) -> some View {
         let name = "rows:" + shelf.title
         let label = !television && shelf == .added && model.layout.titles[shelf] == nil ? language[.savedAdded] : model.layout.title(shelf, language)
         let all = picks.filter { $0.shelf == shelf.title }
@@ -3157,7 +3210,8 @@ struct Library: View {
             if preview && !loadingShelves && requested == loadedShelves && headings == loadedHeadings && extras.emptyPreview(shelf) {
                 Text(language[extras.historyFor(shelf)?.note ?? .emptyGuide]).foregroundStyle(.secondary)
             }
-        } else if !opened.contains(shelf.rawValue), let display = model.displays[shelf.rawValue] ?? chartDisplay {
+        } else if !opened.contains(shelf.rawValue), let rawDisplay = model.displays[shelf.rawValue] ?? chartDisplay {
+            let display = adaptiveDisplay(rawDisplay, metrics: metrics, split: split)
             ShelfPreview(session: session, model: model, display: display, picks: rows,
                          guides: charts,
                          restoreID: restored?.shelf == name ? restored?.pinID : nil,
@@ -3325,7 +3379,7 @@ struct Library: View {
         }
     }
 
-    @ViewBuilder private var homePins: some View {
+    @ViewBuilder private func homePins(metrics: AdaptiveLayoutMetrics, split: Bool) -> some View {
         let pins = model.layout.pins
         #if os(tvOS)
         HStack {
@@ -3390,7 +3444,8 @@ struct Library: View {
             if television || requested.isEmpty && !model.layout.recent && !model.filters.contains(where: { $0.home != nil }) {
                 Text(language[.pinHint]).font(.caption).foregroundStyle(.secondary)
             }
-        } else if let display = preview(ShelfDisplay.pins) {
+        } else if let rawDisplay = preview(ShelfDisplay.pins) {
+            let display = adaptiveDisplay(rawDisplay, metrics: metrics, split: split)
             ShelfPreview(session: session, model: model, display: display,
                          picks: pins.prefix(display.capacity).map { Pick($0, "Pinned") },
                          restoreID: restored?.shelf == "pins" ? restored?.pinID : nil,
@@ -3588,7 +3643,7 @@ struct Library: View {
     }
     #endif
 
-    @ViewBuilder private var resultSongs: some View {
+    @ViewBuilder private func resultSongs(metrics: AdaptiveLayoutMetrics, split: Bool) -> some View {
         if !editingPlaylist, let pin = detail, pin.kind == .playlist, !session.offlineOnly, player.downloads?.online != false,
            let playlistOrder, playlistOrder.contains(where: { slot in
                if case .missing(let track) = slot { return track.mayReview }
@@ -3606,9 +3661,9 @@ struct Library: View {
                                   edit: { changePlaylist(doc, change: $0) }).id(doc.pin.id)
         } else if let detail, detail.hasCoverEditor {
             playlistSongs(currentPlaylist?.pin ?? detail)
-        } else { songRows(tracks) }
+        } else { songRows(tracks, metrics: metrics, split: split) }
         #else
-        songRows(tracks)
+        songRows(tracks, metrics: metrics, split: split)
         #endif
     }
 
@@ -3838,18 +3893,38 @@ struct Library: View {
         }.pickerStyle(.menu)
     }
 
-    private func phoneLibraryPicks(_ page: LibraryBlock) -> some View {
+    #if os(iOS)
+    private func adaptiveDisplay(_ base: ShelfDisplay, metrics: AdaptiveLayoutMetrics?, split: Bool) -> ShelfDisplay {
+        guard let metrics, metrics.isTabletLayout, base.grid else { return base }
+        let collapsed = isTabletRailCollapsed(metrics: metrics)
+        let target = metrics.adaptiveColumns(splitActive: split, railExpanded: !collapsed)
+        guard base.columns < target else { return base }
+        var next = base
+        next.resize(target)
+        return next
+    }
+    #else
+    private func adaptiveDisplay(_ base: ShelfDisplay, metrics: AdaptiveLayoutMetrics?, split: Bool) -> ShelfDisplay {
+        base
+    }
+    #endif
+
+    private func phoneLibraryPicks(_ page: LibraryBlock, metrics: AdaptiveLayoutMetrics, split: Bool) -> some View {
         let rows = picks
+        let display = adaptiveDisplay(phoneSearch ? searchResultDisplay : model.library.pages[page],
+                                      metrics: metrics, split: split)
         return PhoneLibraryPicks(session: session, model: model,
-                          display: phoneSearch ? searchResultDisplay : model.library.pages[page], picks: rows,
+                          display: display, picks: rows,
                           remember: player.downloads != nil, open: { index in
             let pick = rows[index]
             choose(rows, at: index, shelf: "item:rows:" + pick.shelf, neighbors: rows.filter { $0.shelf == pick.shelf })
         })
     }
 
-    private func phoneLibraryTracks(_ rows: [Track], page: LibraryBlock) -> some View {
-        PhoneLibraryTracks(session: session, display: phoneSearch ? searchResultDisplay : model.library.pages[page], tracks: rows,
+    private func phoneLibraryTracks(_ rows: [Track], page: LibraryBlock, metrics: AdaptiveLayoutMetrics?, split: Bool) -> some View {
+        let display = adaptiveDisplay(phoneSearch ? searchResultDisplay : model.library.pages[page],
+                                      metrics: metrics, split: split)
+        return PhoneLibraryTracks(session: session, display: display, tracks: rows,
                            current: rows.playingRow(in: player.queue, at: player.index), subtitle: { track in
             let detail = album.subtitle(track, album: nil, stars: stars)
             guard let count = serverPlays[track.id] else { return detail }
@@ -3887,12 +3962,14 @@ struct Library: View {
         }
     }
 
-    private var playlistGrid: some View {
+    private func playlistGrid(metrics: AdaptiveLayoutMetrics, split: Bool) -> some View {
         let display = phoneSearch ? PhonePlaylistDisplay() : playlistDisplay
+        let page = adaptiveDisplay(phoneSearch ? searchResultDisplay : model.library.pages[.playlists],
+                                   metrics: metrics, split: split)
         return PhonePlaylistGrid(session: session, model: model, picks: picks, display: display,
                           remember: player.downloads != nil, open: { pick, rows in
             openCollection(pick, shelf: "item:rows:Playlists", neighbors: rows)
-        }, editSmart: editSmartPlaylist, player: player, expired: forget, page: phoneSearch ? searchResultDisplay : model.library.pages[.playlists])
+        }, editSmart: editSmartPlaylist, player: player, expired: forget, page: page)
     }
 
     private func smartEditor(_ pin: Pin, close: @escaping () -> Void) -> SmartPlaylists {
@@ -4055,7 +4132,7 @@ struct Library: View {
         }.font(.caption)
     }
 
-    @ViewBuilder private func songRows(_ tracks: [Track]) -> some View {
+    @ViewBuilder private func songRows(_ tracks: [Track], metrics: AdaptiveLayoutMetrics? = nil, split: Bool = false) -> some View {
         if (!phoneSearch || searchSongActions) && !tracks.isEmpty && (television || albumPin == nil) {
             #if os(iOS)
             if detail?.kind == .mix, daily != nil { phoneTransport(tracks, actionsLabel: "Mix actions") }
@@ -4081,9 +4158,9 @@ struct Library: View {
         } else {
             #if os(iOS)
             if detail?.kind == .radio || (phoneSearch && tab == .all) {
-                phoneLibraryTracks(tracks, page: .tracks)
+                phoneLibraryTracks(tracks, page: .tracks, metrics: metrics, split: split)
             } else if let page = phoneLibraryPage ?? searchPage, page == .tracks || page == .favorites {
-                phoneLibraryTracks(tracks, page: page)
+                phoneLibraryTracks(tracks, page: page, metrics: metrics, split: split)
             } else { regularSongRows(tracks) }
             #else
             regularSongRows(tracks)
@@ -4506,10 +4583,10 @@ struct Library: View {
         }
     }
 
-    @ViewBuilder private var browseHeader: some View {
+    @ViewBuilder private func browseHeader(tablet: Bool) -> some View {
         #if os(iOS)
         if home && !requests && fileSearch == nil {
-            PhoneHeader(offline: session.offlineOnly || savedHome == true, settings: { settings = true })
+            PhoneHeader(offline: session.offlineOnly || savedHome == true, tablet: tablet, settings: { settings = true })
         } else if recap != nil || (albumPin != nil && !requests && fileSearch == nil) {
             // The recap and phone album header carries Back and Settings over its artwork.
             EmptyView()
@@ -4566,7 +4643,7 @@ struct Library: View {
         #endif
     }
 
-    @ViewBuilder private var browseContent: some View {
+    @ViewBuilder private func browseContent(metrics: AdaptiveLayoutMetrics, split: Bool) -> some View {
         if let year = recap {
             YearReview(session: session, player: player, model: model, initial: year, expired: forget,
                        open: { go(tab, $0) }, phone: YearActions(settings: { settings = true },
@@ -4613,18 +4690,18 @@ struct Library: View {
                          edit: { downloadDraft = $0 }, play: { player.play($0, at: 0, session: session) }) {
                 songRows($0)
             }
-        } else { LibraryContent { self.results } }
+        } else { LibraryContent { self.results(metrics: metrics, split: split) } }
     }
 
-    private func browsing(split: Bool) -> some View {
+    private func browsing(split: Bool, metrics: AdaptiveLayoutMetrics) -> some View {
         VStack(spacing: television ? 24 : 6) {
-            LibraryContent { self.browseHeader }
-            HStack(spacing: 36) {
+            LibraryContent { self.browseHeader(tablet: metrics.isTabletLayout) }
+            HStack(spacing: television ? 36 : (metrics.isTabletLayout ? 20 : 36)) {
                 VStack {
                     if recap == nil && !requests && fileSearch == nil && source.searchable && source.section == nil && (television || tab != .downloads || detail != nil) {
                         LibraryContent { self.filters }
                     }
-                    LibraryContent { self.browseContent }
+                    LibraryContent { self.browseContent(metrics: metrics, split: split) }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 #if os(iOS)
                 .modifier(PhoneSelectionScope(session: session, player: player, layout: model.layout,
@@ -4633,13 +4710,31 @@ struct Library: View {
                                               manageDownloads: tab == .downloads && detail == nil && fileSearch == nil))
                 #endif
                 if split {
+                    #if os(iOS)
+                    if metrics.isTabletLayout {
+                        TabletSplitPlayerPanel(
+                            panelWidth: CGFloat(metrics.splitPanelWidth),
+                            playerContent: { size in
+                                playerPanel(target: player.preferences.layoutOverride ?? windowTarget(size))
+                            },
+                            queueContent: {
+                                queuePanel
+                            }
+                        )
+                    } else {
+                        GeometryReader { panel in
+                            playerPanel(target: player.preferences.layoutOverride ?? windowTarget(panel.size))
+                        }
+                    }
+                    #else
                     GeometryReader { panel in
                         playerPanel(target: player.preferences.layoutOverride ?? windowTarget(panel.size))
                     }
+                    #endif
                 }
             }
             #if os(iOS)
-            .modifier(PhoneDock(controls: phoneDock(split: split), inset: screenInset))
+            .modifier(PhoneDock(controls: phoneDock(split: split, tablet: metrics.isTabletLayout), inset: screenInset))
             #endif
             #if os(tvOS)
             if !split {
@@ -4659,16 +4754,18 @@ struct Library: View {
                 visible.category?.rawValue ?? "", requests ? "requests" : "", recap.map { String($0) } ?? ""]
     }
 
-    private func phoneDock(split: Bool, previewTab: Destination? = nil, previewRequests: Bool = false) -> some View {
+    private func phoneDock(split: Bool, tablet: Bool = false, previewTab: Destination? = nil, previewRequests: Bool = false) -> some View {
         let activeTab: Destination? = previewRequests ? nil : (previewTab ?? (requests ? nil : (fromSearch || fileSearch != nil ? .all : tab)))
         return PhoneDockStack {
             if !split {
                 MiniPlayer(session: session, player: player, prefs: player.preferences,
                            expand: { expanded = true }, quickQueue: $quickQueue, playerOrigin: $playerOrigin)
             }
-            PhoneNavigation(tab: activeTab, offline: session.offlineOnly || savedHome == true,
-                            downloads: player.downloads != nil, corners: CGFloat(theme.style?.corners ?? 12),
-                            requests: openRequestsTab, settings: { settings = true }, go: selectRoot)
+            if !tablet {
+                PhoneNavigation(tab: activeTab, offline: session.offlineOnly || savedHome == true,
+                                downloads: player.downloads != nil, corners: CGFloat(theme.style?.corners ?? 12),
+                                requests: openRequestsTab, settings: { settings = true }, go: selectRoot)
+            }
         }
         .preserveEdgeBackExclusion()
     }

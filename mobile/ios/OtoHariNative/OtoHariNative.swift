@@ -1,6 +1,14 @@
 import SwiftUI
 import UIKit
+import OtoHariCore
 import OtoHariListening
+import OtoHariPlayback
+#if os(iOS) && canImport(CarPlay)
+import CarPlay
+#endif
+#if os(iOS) && canImport(AppIntents)
+import AppIntents
+#endif
 
 @main
 @MainActor
@@ -23,9 +31,39 @@ struct OtoHariNative: App {
     }
 }
 
-#if canImport(CarPlay)
+#if os(iOS) && canImport(CarPlay)
 @MainActor
-final class CarPlaySceneDelegate: CarQueueScene {}
+final class CarPlaySceneDelegate: CarQueueScene {
+    private let quickActions = CarPlayNowPlayingCoordinator()
+    private var sceneTokens: [NSObjectProtocol] = []
+
+    override init() {
+        super.init()
+        let center = NotificationCenter.default
+        for name in [UIScene.willConnectNotification, UIScene.didActivateNotification] {
+            let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let scene = note.object as? CPTemplateApplicationScene
+                Task { @MainActor [weak self, weak scene] in
+                    guard let self, let scene, scene.delegate === self else { return }
+                    self.quickActions.connect(controller: scene.interfaceController)
+                }
+            }
+            sceneTokens.append(token)
+        }
+        let disconnect = center.addObserver(forName: UIScene.didDisconnectNotification, object: nil, queue: .main) { [weak self] note in
+            let scene = note.object as? CPTemplateApplicationScene
+            Task { @MainActor [weak self, weak scene] in
+                guard let self, let scene, scene.delegate === self else { return }
+                self.quickActions.disconnect()
+            }
+        }
+        sceneTokens.append(disconnect)
+    }
+
+    deinit {
+        for token in sceneTokens { NotificationCenter.default.removeObserver(token) }
+    }
+}
 #endif
 
 @MainActor
@@ -86,3 +124,297 @@ final class PhoneDelegate: NSObject, UIApplicationDelegate {
         return configuration
     }
 }
+
+#if os(iOS) && canImport(AppIntents)
+@available(iOS 16.0, *)
+enum OtoHariIntentPlaybackActionAppEnum: String, AppEnum {
+    case toggle
+    case play
+    case pause
+
+    static var typeDisplayRepresentation: TypeDisplayRepresentation { "Playback Action" }
+    static var caseDisplayRepresentations: [Self: DisplayRepresentation] {
+        [
+            .toggle: "Play or Pause",
+            .play: "Play",
+            .pause: "Pause"
+        ]
+    }
+
+    var commandAction: OtoHariIntentPlaybackAction {
+        switch self {
+        case .toggle: return .toggle
+        case .play: return .play
+        case .pause: return .pause
+        }
+    }
+}
+
+@available(iOS 16.0, *)
+enum OtoHariIntentMediaKindAppEnum: String, AppEnum {
+    case any
+    case artist
+    case album
+    case playlist
+
+    static var typeDisplayRepresentation: TypeDisplayRepresentation { "Music Category" }
+    static var caseDisplayRepresentations: [Self: DisplayRepresentation] {
+        [
+            .any: "Any",
+            .artist: "Artist",
+            .album: "Album",
+            .playlist: "Playlist"
+        ]
+    }
+
+    var mediaKind: OtoHariIntentMediaKind {
+        switch self {
+        case .any: return .any
+        case .artist: return .artist
+        case .album: return .album
+        case .playlist: return .playlist
+        }
+    }
+}
+
+@available(iOS 16.0, *)
+enum OtoHariIntentMixModeAppEnum: String, AppEnum {
+    case trackRadio
+    case twofer
+    case stretch
+    case deepCuts
+    case artistMix
+    case offlineLocal
+    case off
+
+    static var typeDisplayRepresentation: TypeDisplayRepresentation { "Radio or Guest DJ Mode" }
+    static var caseDisplayRepresentations: [Self: DisplayRepresentation] {
+        [
+            .trackRadio: "Track Radio",
+            .twofer: "DJ Twofer",
+            .stretch: "DJ Stretch",
+            .deepCuts: "DJ Deep Cuts",
+            .artistMix: "DJ Artist Journey",
+            .offlineLocal: "Offline Local DJ",
+            .off: "Turn Off Guest DJ"
+        ]
+    }
+
+    var mixMode: OtoHariIntentMixMode {
+        switch self {
+        case .trackRadio: return .trackRadio
+        case .twofer: return .twofer
+        case .stretch: return .stretch
+        case .deepCuts: return .deepCuts
+        case .artistMix: return .artistMix
+        case .offlineLocal: return .offlineLocal
+        case .off: return .off
+        }
+    }
+}
+
+@available(iOS 16.0, *)
+enum OtoHariIntentSleepModeAppEnum: String, AppEnum {
+    case minutes
+    case endOfSong
+    case off
+
+    static var typeDisplayRepresentation: TypeDisplayRepresentation { "Sleep Timer Mode" }
+    static var caseDisplayRepresentations: [Self: DisplayRepresentation] {
+        [
+            .minutes: "After Minutes",
+            .endOfSong: "End of Current Song",
+            .off: "Turn Off"
+        ]
+    }
+
+    var sleepMode: OtoHariIntentSleepMode {
+        switch self {
+        case .minutes: return .minutes
+        case .endOfSong: return .endOfSong
+        case .off: return .off
+        }
+    }
+}
+
+@available(iOS 16.0, *)
+struct PlayPauseOtoHariIntent: AppIntent {
+    static var title: LocalizedStringResource = "Play or Pause OtoHari"
+    static var description = IntentDescription("Toggle, resume, or pause playback in OtoHari.")
+    static var openAppWhenRun: Bool = false
+
+    @Parameter(title: "Action", default: .toggle)
+    var action: OtoHariIntentPlaybackActionAppEnum
+
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let outcome = await OtoHariIntentBridge.shared.execute(.playPause(action.commandAction))
+        return .result(dialog: IntentDialog(stringLiteral: outcome.message))
+    }
+}
+
+@available(iOS 16.0, *)
+struct NextTrackOtoHariIntent: AppIntent {
+    static var title: LocalizedStringResource = "Next Track in OtoHari"
+    static var description = IntentDescription("Skip to the next song in your OtoHari queue.")
+    static var openAppWhenRun: Bool = false
+
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let outcome = await OtoHariIntentBridge.shared.execute(.nextTrack)
+        return .result(dialog: IntentDialog(stringLiteral: outcome.message))
+    }
+}
+
+@available(iOS 16.0, *)
+struct PreviousTrackOtoHariIntent: AppIntent {
+    static var title: LocalizedStringResource = "Previous Track in OtoHari"
+    static var description = IntentDescription("Go back to the previous song in your OtoHari queue.")
+    static var openAppWhenRun: Bool = false
+
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let outcome = await OtoHariIntentBridge.shared.execute(.previousTrack)
+        return .result(dialog: IntentDialog(stringLiteral: outcome.message))
+    }
+}
+
+@available(iOS 16.0, *)
+struct PlayMusicOtoHariIntent: AppIntent {
+    static var title: LocalizedStringResource = "Play Music in OtoHari"
+    static var description = IntentDescription("Play an artist, album, or playlist by name in OtoHari.")
+    static var openAppWhenRun: Bool = false
+
+    @Parameter(title: "Artist, Album, or Playlist")
+    var query: String
+
+    @Parameter(title: "Category", default: .any)
+    var kind: OtoHariIntentMediaKindAppEnum
+
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let outcome = await OtoHariIntentBridge.shared.execute(.playMusic(query: query, kind: kind.mediaKind))
+        return .result(dialog: IntentDialog(stringLiteral: outcome.message))
+    }
+}
+
+@available(iOS 16.0, *)
+struct StartRadioOrGuestDJIntent: AppIntent {
+    static var title: LocalizedStringResource = "Start Radio or Guest DJ"
+    static var description = IntentDescription("Start Track Radio or choose a Guest DJ mode in OtoHari.")
+    static var openAppWhenRun: Bool = false
+
+    @Parameter(title: "Mode", default: .trackRadio)
+    var mode: OtoHariIntentMixModeAppEnum
+
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let outcome = await OtoHariIntentBridge.shared.execute(.startRadioOrGuestDJ(mode: mode.mixMode))
+        return .result(dialog: IntentDialog(stringLiteral: outcome.message))
+    }
+}
+
+@available(iOS 16.0, *)
+struct FavoriteCurrentTrackIntent: AppIntent {
+    static var title: LocalizedStringResource = "Favorite Current Track"
+    static var description = IntentDescription("Favorite or toggle favorite status for the currently playing track.")
+    static var openAppWhenRun: Bool = false
+
+    @Parameter(title: "Favorite")
+    var enabled: Bool?
+
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let outcome = await OtoHariIntentBridge.shared.execute(.favoriteCurrentTrack(enabled: enabled))
+        return .result(dialog: IntentDialog(stringLiteral: outcome.message))
+    }
+}
+
+@available(iOS 16.0, *)
+struct RateCurrentTrackIntent: AppIntent {
+    static var title: LocalizedStringResource = "Rate Current Track"
+    static var description = IntentDescription("Rate the currently playing track from 1 to 5 stars.")
+    static var openAppWhenRun: Bool = false
+
+    @Parameter(title: "Stars", default: 5, inclusiveRange: (1, 5))
+    var stars: Int
+
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let outcome = await OtoHariIntentBridge.shared.execute(.rateCurrentTrack(stars: stars))
+        return .result(dialog: IntentDialog(stringLiteral: outcome.message))
+    }
+}
+
+@available(iOS 16.0, *)
+struct SetSleepTimerIntent: AppIntent {
+    static var title: LocalizedStringResource = "Set OtoHari Sleep Timer"
+    static var description = IntentDescription("Set a sleep timer in minutes, for the end of the song, or turn it off.")
+    static var openAppWhenRun: Bool = false
+
+    @Parameter(title: "Mode", default: .minutes)
+    var mode: OtoHariIntentSleepModeAppEnum
+
+    @Parameter(title: "Minutes", default: 15, inclusiveRange: (1, 240))
+    var minutes: Int?
+
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let outcome = await OtoHariIntentBridge.shared.execute(.setSleepTimer(mode: mode.sleepMode, minutes: minutes))
+        return .result(dialog: IntentDialog(stringLiteral: outcome.message))
+    }
+}
+
+@available(iOS 16.0, *)
+struct OtoHariAppShortcuts: AppShortcutsProvider {
+    static var appShortcuts: [AppShortcut] {
+        AppShortcut(
+            intent: PlayPauseOtoHariIntent(),
+            phrases: [
+                "Play or pause \(.applicationName)",
+                "Toggle playback in \(.applicationName)"
+            ]
+        )
+        AppShortcut(
+            intent: NextTrackOtoHariIntent(),
+            phrases: [
+                "Next track in \(.applicationName)",
+                "Skip song in \(.applicationName)"
+            ]
+        )
+        AppShortcut(
+            intent: PreviousTrackOtoHariIntent(),
+            phrases: [
+                "Previous track in \(.applicationName)",
+                "Go back a song in \(.applicationName)"
+            ]
+        )
+        AppShortcut(
+            intent: PlayMusicOtoHariIntent(),
+            phrases: [
+                "Play music in \(.applicationName)",
+                "Play \(\.$kind) in \(.applicationName)"
+            ]
+        )
+        AppShortcut(
+            intent: StartRadioOrGuestDJIntent(),
+            phrases: [
+                "Start \(\.$mode) in \(.applicationName)",
+                "Start radio in \(.applicationName)"
+            ]
+        )
+        AppShortcut(
+            intent: FavoriteCurrentTrackIntent(),
+            phrases: [
+                "Favorite this song in \(.applicationName)",
+                "Like current track in \(.applicationName)"
+            ]
+        )
+        AppShortcut(
+            intent: RateCurrentTrackIntent(),
+            phrases: [
+                "Rate this song in \(.applicationName)"
+            ]
+        )
+        AppShortcut(
+            intent: SetSleepTimerIntent(),
+            phrases: [
+                "Set sleep timer in \(.applicationName)",
+                "Set \(\.$mode) sleep timer in \(.applicationName)"
+            ]
+        )
+    }
+}
+#endif

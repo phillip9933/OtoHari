@@ -110,6 +110,18 @@ public final class LibraryPlayer: ObservableObject {
         peakCache.removeAll { $0.key == key }
         peakCache.append((key, peaks))
         if peakCache.count > 64 { peakCache.removeFirst() }
+        let length = duration > 0 ? duration : (current?.durationSeconds ?? 0)
+        if let current, length > 0, current.waveformKey(duration: length) == key {
+            publish()
+        }
+    }
+
+    var cachedMiniWaveform: [Double] {
+        let length = duration > 0 ? duration : (current?.durationSeconds ?? 0)
+        guard let current, length > 0 else { return [] }
+        let key = current.waveformKey(duration: length)
+        guard let cached = peakCache.first(where: { $0.key == key }) else { return [] }
+        return MiniWaveform.downsample(cached.peaks)
     }
 
     private func isNext(_ key: String, at position: Int, after token: UUID) -> Bool {
@@ -959,6 +971,7 @@ public final class LibraryPlayer: ObservableObject {
         }
     }
     private var session: DroppedNeedle.LibrarySession?
+    var activeSession: DroppedNeedle.LibrarySession? { session }
     private let artwork = PlaybackCover()
     package let queueCovers = QueueCovers<QueueCoverKey, CGImage>()
     // Grid cards can be up to 512px across. Keep enough entries for a full visible grid
@@ -1021,6 +1034,8 @@ public final class LibraryPlayer: ObservableObject {
     }
 
     public var lyricPosition: Double { playbackPosition }
+
+    var currentPlaybackPosition: Double { playbackPosition }
 
     private var playbackPosition: Double {
         guard let active, engine.currentItem === active.item, !seekState.awaitingMedia else { return position }
@@ -1131,6 +1146,7 @@ public final class LibraryPlayer: ObservableObject {
            let mode = GuestDJMode(rawValue: storedDJ) {
             guestDJ = mode
         }
+        OtoHariIntentBridge.shared.attach(self)
     }
 
     private var downloadSession: DroppedNeedle.LibrarySession?
@@ -1226,6 +1242,9 @@ public final class LibraryPlayer: ObservableObject {
             queueName = header
             feed.restore(saved.station)
             repeatMode = saved.repeatMode
+            if OtoHariIntentBridge.shared.pendingCommand != nil {
+                Task { @MainActor in _ = await OtoHariIntentBridge.shared.drainPendingCommand() }
+            }
         }
     }
 
@@ -2602,6 +2621,7 @@ public final class LibraryPlayer: ObservableObject {
         reporter = nil
         session = nil
         current = nil
+        if forget { OtoHariIntentBridge.shared.detach(self) }
     }
 }
 #endif

@@ -878,4 +878,136 @@ final class PlayerGridTests: XCTestCase {
         XCTAssertGreaterThan(title.layer, art.layer)
         XCTAssertGreaterThan(art.layer, fire.layer)
     }
+
+    func testDefaultTabletAndTVPresetsAreValidNonOverlappingAndComplete() throws {
+        let targets: [LayoutTarget] = [.tabletPortrait, .tabletLandscape, .tv]
+        for target in targets {
+            let grid = PlayerGrid.starter(for: target)
+            let tiles = grid.displayTiles
+            for tile in tiles {
+                XCTAssertTrue(tile.valid, "\(target.rawValue) tile \(tile.id) invalid")
+                XCTAssertGreaterThanOrEqual(tile.x, 0)
+                XCTAssertGreaterThanOrEqual(tile.y, 0)
+                XCTAssertLessThanOrEqual(tile.x + tile.w, 30)
+                XCTAssertLessThanOrEqual(tile.y + tile.h, 40)
+            }
+            for i in tiles.indices {
+                for j in (i + 1)..<tiles.count where !tiles[i].backdrop && !tiles[j].backdrop {
+                    XCTAssertFalse(tiles[i].overlaps(tiles[j]),
+                                   "\(target.rawValue): \(tiles[i].id) overlaps \(tiles[j].id)")
+                }
+            }
+            for required: PlayerField in [.artwork, .title, .artist, .album, .timeline, .toggle, .previous, .next, .queue, .more] {
+                XCTAssertNotNil(grid.item(required), "\(target.rawValue) missing \(required.rawValue)")
+            }
+            XCTAssertFalse(grid.needsToggle)
+            XCTAssertFalse(grid.needsQueueShortcut)
+            XCTAssertEqual(try PlayerGrid.decode(try grid.encode()), grid)
+            XCTAssertEqual(PlayerLayoutCode.read(try XCTUnwrap(PlayerLayoutCode.encode(grid))), grid)
+        }
+
+        let portrait = PlayerGrid.tabletPortrait()
+        XCTAssertEqual(portrait.backgroundTreatment, .albumGradient)
+        XCTAssertTrue(portrait.usesWaveform)
+        XCTAssertFalse(try XCTUnwrap(portrait.item(.artwork)).phoneCoverFade)
+        XCTAssertTrue(try XCTUnwrap(portrait.item(.timeline)).phoneTimesBelow)
+        XCTAssertNotNil(portrait.item(.shuffle))
+        XCTAssertNotNil(portrait.item(.repeatMode))
+        XCTAssertNotNil(portrait.item(.favorite))
+        XCTAssertNotNil(portrait.item(.lyrics))
+        XCTAssertNotNil(portrait.item(.output))
+
+        let landscape = PlayerGrid.tabletLandscape()
+        XCTAssertEqual(landscape.backgroundTreatment, .albumGradient)
+        XCTAssertTrue(landscape.usesWaveform)
+        XCTAssertTrue(try XCTUnwrap(landscape.item(.upNext)).preview)
+        XCTAssertLessThan(try XCTUnwrap(landscape.item(.artwork)).x + try XCTUnwrap(landscape.item(.artwork)).w,
+                          try XCTUnwrap(landscape.item(.title)).x)
+        XCTAssertNotNil(landscape.item(.shuffle))
+        XCTAssertNotNil(landscape.item(.repeatMode))
+        XCTAssertNotNil(landscape.item(.favorite))
+        XCTAssertNotNil(landscape.item(.lyrics))
+        XCTAssertNotNil(landscape.item(.output))
+
+        let tv = PlayerGrid.tvStarter()
+        let prev = try XCTUnwrap(tv.item(.previous))
+        let toggle = try XCTUnwrap(tv.item(.toggle))
+        let next = try XCTUnwrap(tv.item(.next))
+        XCTAssertEqual(prev.y, toggle.y)
+        XCTAssertEqual(toggle.y, next.y)
+        XCTAssertLessThan(prev.x, toggle.x)
+        XCTAssertLessThan(toggle.x, next.x)
+        for utility: PlayerField in [.lyrics, .queue, .favorite, .quality, .more] {
+            XCTAssertNotNil(tv.item(utility), "tv missing \(utility.rawValue)")
+        }
+    }
+
+    func testDefaultGridPreservesCustomLayoutsAndAppliesTimelinePreferences() throws {
+        let custom = PlayerGrid.dials(wide: true)
+        let savedGrids: [LayoutTarget: PlayerGrid] = [.tabletLandscape: custom]
+        XCTAssertEqual(PlayerGrid.defaultGrid(for: .tabletLandscape, grids: savedGrids, bar: TimelineOptions()), custom)
+
+        // Fallback custom layout on phoneLandscape is preserved for tabletLandscape.
+        let fallbackGrids: [LayoutTarget: PlayerGrid] = [.phoneLandscape: custom]
+        XCTAssertEqual(PlayerGrid.defaultGrid(for: .tabletLandscape, grids: fallbackGrids, bar: TimelineOptions()), custom)
+
+        // Empty custom grids return elevated defaults and preserve waveform on tablet unless overridden.
+        let defaultTablet = PlayerGrid.defaultGrid(for: .tabletLandscape, grids: [:], bar: TimelineOptions())
+        XCTAssertEqual(defaultTablet, PlayerGrid.tabletLandscape())
+        XCTAssertTrue(defaultTablet.usesWaveform)
+
+        let customBar = TimelineOptions(seekStyle: .animated, showElapsed: false, showDuration: true, showRemaining: true)
+        let overridden = PlayerGrid.defaultGrid(for: .tabletPortrait, grids: [:], bar: customBar)
+        XCTAssertEqual(overridden.item(.timeline)?.timeline, customBar)
+
+        XCTAssertEqual(PlayerGrid.defaultGrid(for: .phonePortrait, grids: [:], bar: customBar),
+                       LayoutTarget.phonePortrait.playerGrid([:], bar: customBar))
+        XCTAssertEqual(PlayerGrid.defaultGrid(for: .phoneLandscape, grids: [:], bar: customBar),
+                       LayoutTarget.phoneLandscape.playerGrid([:], bar: customBar))
+    }
+
+    func testAdaptiveLayoutMetricsTransitionsAndMultiColumnCounts() {
+        let phone = AdaptiveLayoutMetrics(regularWidth: false, width: 390, height: 844)
+        XCTAssertFalse(phone.isTabletLayout)
+        XCTAssertFalse(phone.showsSplitPlayer)
+        XCTAssertEqual(phone.gridColumns, 2)
+
+        let phoneLandscape = AdaptiveLayoutMetrics(regularWidth: false, width: 844, height: 390)
+        XCTAssertFalse(phoneLandscape.isTabletLayout)
+        XCTAssertFalse(phoneLandscape.showsSplitPlayer)
+        XCTAssertEqual(phoneLandscape.gridColumns, 2)
+
+        let narrowRegular = AdaptiveLayoutMetrics(regularWidth: true, width: 759, height: 1024)
+        XCTAssertFalse(narrowRegular.isTabletLayout)
+        XCTAssertEqual(narrowRegular.gridColumns, 2)
+
+        let ipadPortrait = AdaptiveLayoutMetrics(regularWidth: true, width: 834, height: 1112)
+        XCTAssertTrue(ipadPortrait.isTabletLayout)
+        XCTAssertFalse(ipadPortrait.showsSplitPlayer)
+        XCTAssertFalse(ipadPortrait.prefersExpandedSidebar)
+        XCTAssertEqual(ipadPortrait.gridColumns, 3)
+
+        let largePortrait = AdaptiveLayoutMetrics(regularWidth: true, width: 1024, height: 1366)
+        XCTAssertTrue(largePortrait.isTabletLayout)
+        XCTAssertFalse(largePortrait.showsSplitPlayer)
+        XCTAssertTrue(largePortrait.prefersExpandedSidebar)
+        XCTAssertEqual(largePortrait.gridColumns, 4)
+
+        let ipadLandscape = AdaptiveLayoutMetrics(regularWidth: true, width: 1194, height: 834)
+        XCTAssertTrue(ipadLandscape.isTabletLayout)
+        XCTAssertTrue(ipadLandscape.showsSplitPlayer)
+        XCTAssertTrue(ipadLandscape.prefersExpandedSidebar)
+        XCTAssertTrue((3...5).contains(ipadLandscape.adaptiveColumns(splitActive: false)))
+        XCTAssertTrue((3...5).contains(ipadLandscape.adaptiveColumns(splitActive: true)))
+
+        let largeLandscape = AdaptiveLayoutMetrics(regularWidth: true, width: 1366, height: 1024)
+        XCTAssertTrue(largeLandscape.showsSplitPlayer)
+        XCTAssertEqual(largeLandscape.adaptiveColumns(splitActive: false, railExpanded: true), 5)
+        XCTAssertTrue((3...5).contains(largeLandscape.adaptiveColumns(splitActive: true, railExpanded: true)))
+
+        let tv = AdaptiveLayoutMetrics(regularWidth: true, width: 1920, height: 1080, television: true)
+        XCTAssertFalse(tv.isTabletLayout)
+        XCTAssertFalse(tv.showsSplitPlayer)
+        XCTAssertEqual(tv.gridColumns, 2)
+    }
 }

@@ -29,8 +29,9 @@ final class NativeWidget: WidgetSink {
         if song.replaces(previous) { publisher.clear() }
         previous = song
         publisher.publish(server: namespace, user: owner,
-                          track: ["id": song.id, "title": song.title, "artist": song.artist],
-                          index: song.index, playing: song.playing, canNext: song.canNext, art: artwork)
+                          track: ["id": song.id, "title": song.title, "artist": song.artist, "album": song.album],
+                          index: song.index, playing: song.playing, canNext: song.canNext, art: artwork,
+                          position: song.position, duration: song.duration, miniWaveform: song.miniWaveform)
     }
 
     func action(_ url: URL, owner: String, song: WidgetSong) -> String? {

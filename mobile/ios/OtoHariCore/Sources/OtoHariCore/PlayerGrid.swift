@@ -1294,6 +1294,211 @@ public struct PlayerGrid: Equatable, Sendable {
         }
         return Self(tiles)
     }
+
+    public static func tabletPortrait() -> Self {
+        var tiles = [PlayerTile]()
+        func put(_ field: PlayerField, _ x: Int, _ y: Int, _ w: Int, _ h: Int, configure: (inout PlayerTile) -> Void = { _ in }) {
+            var tile = PlayerTile(field, x, y, w, h)
+            configure(&tile)
+            tiles.append(tile)
+        }
+        put(.artwork, 5, 1, 20, 17)
+        put(.title, 2, 19, 26, 3) {
+            $0.fontWeight = .bold
+            $0.appearance.textSize = "large"
+            $0.align = .center
+            $0.maxLines = 1
+        }
+        put(.artist, 2, 22, 26, 2) {
+            $0.fontWeight = .medium
+            $0.appearance.textSize = "large"
+            $0.align = .center
+            $0.maxLines = 1
+        }
+        put(.album, 2, 24, 26, 2) {
+            $0.align = .center
+            $0.maxLines = 1
+        }
+        put(.timeline, 2, 26, 26, 4) {
+            $0.timeline = TimelineOptions(seekStyle: .waveform, showElapsed: true, showDuration: true)
+        }
+        put(.shuffle, 2, 31, 4, 4) { $0.iconSize = 22 }
+        put(.previous, 7, 30, 4, 6) { $0.iconSize = 30 }
+        put(.toggle, 12, 30, 6, 6)
+        put(.next, 19, 30, 4, 6) { $0.iconSize = 30 }
+        put(.repeatMode, 24, 31, 4, 4) { $0.iconSize = 22 }
+        put(.favorite, 2, 36, 5, 4) { $0.iconSize = 22 }
+        put(.lyrics, 7, 36, 5, 4) { $0.iconSize = 22 }
+        put(.queue, 12, 36, 6, 4) { $0.iconSize = 22 }
+        put(.output, 18, 36, 5, 4) { $0.iconSize = 22 }
+        put(.more, 23, 36, 5, 4) { $0.iconSize = 22 }
+        return Self(tiles, backgroundTreatment: .albumGradient, backdropDim: 0.22, backdropBlur: 0.35)
+    }
+
+    public static func tabletLandscape() -> Self {
+        var tiles = [PlayerTile]()
+        func put(_ field: PlayerField, _ x: Int, _ y: Int, _ w: Int, _ h: Int, configure: (inout PlayerTile) -> Void = { _ in }) {
+            var tile = PlayerTile(field, x, y, w, h)
+            configure(&tile)
+            tiles.append(tile)
+        }
+        put(.artwork, 1, 1, 12, 24)
+        put(.upNext, 1, 26, 12, 13) {
+            $0.preview = true
+            $0.cornerRadius = 14
+            $0.backgroundOpacity = 0.08
+        }
+        put(.title, 14, 2, 15, 5) {
+            $0.fontWeight = .bold
+            $0.appearance.textSize = "large"
+            $0.align = .start
+            $0.appearance.vAlign = "end"
+            $0.maxLines = 2
+        }
+        put(.artist, 14, 7, 15, 4) {
+            $0.fontWeight = .medium
+            $0.appearance.textSize = "large"
+            $0.align = .start
+            $0.appearance.vAlign = "center"
+            $0.maxLines = 1
+        }
+        put(.album, 14, 11, 15, 3) {
+            $0.align = .start
+            $0.appearance.vAlign = "start"
+            $0.maxLines = 1
+        }
+        put(.timeline, 14, 15, 15, 6) {
+            $0.timeline = TimelineOptions(seekStyle: .waveform, showElapsed: true, showDuration: true)
+        }
+        put(.shuffle, 14, 23, 3, 5) { $0.iconSize = 22 }
+        put(.previous, 17, 22, 3, 7) { $0.iconSize = 30 }
+        put(.toggle, 20, 22, 3, 7)
+        put(.next, 23, 22, 3, 7) { $0.iconSize = 30 }
+        put(.repeatMode, 26, 23, 3, 5) { $0.iconSize = 22 }
+        put(.favorite, 14, 31, 3, 6) { $0.iconSize = 22 }
+        put(.lyrics, 17, 31, 3, 6) { $0.iconSize = 22 }
+        put(.queue, 20, 31, 3, 6) { $0.iconSize = 22 }
+        put(.output, 23, 31, 3, 6) { $0.iconSize = 22 }
+        put(.more, 26, 31, 3, 6) { $0.iconSize = 22 }
+        return Self(tiles, backgroundTreatment: .albumGradient, backdropDim: 0.22, backdropBlur: 0.35)
+    }
+
+    public static func tvStarter() -> Self {
+        var tiles = [PlayerTile]()
+        func put(_ field: PlayerField, _ x: Int, _ y: Int, _ w: Int, _ h: Int, configure: (inout PlayerTile) -> Void = { _ in }) {
+            var tile = PlayerTile(field, x, y, w, h)
+            configure(&tile)
+            tiles.append(tile)
+        }
+        put(.artwork, 1, 3, 12, 34)
+        put(.title, 14, 4, 15, 5) {
+            $0.fontWeight = .bold
+            $0.appearance.textSize = "large"
+            $0.align = .start
+            $0.appearance.vAlign = "end"
+            $0.maxLines = 2
+        }
+        put(.artist, 14, 9, 15, 4) {
+            $0.fontWeight = .medium
+            $0.appearance.textSize = "large"
+            $0.align = .start
+            $0.appearance.vAlign = "center"
+            $0.maxLines = 1
+        }
+        put(.album, 14, 13, 15, 3) {
+            $0.align = .start
+            $0.appearance.vAlign = "start"
+            $0.maxLines = 1
+        }
+        put(.timeline, 14, 17, 15, 5) {
+            $0.timeline = TimelineOptions(seekStyle: .standard, showElapsed: true, showDuration: true)
+        }
+        put(.previous, 14, 23, 5, 7) { $0.iconSize = 36 }
+        put(.toggle, 19, 23, 5, 7) { $0.iconSize = 48 }
+        put(.next, 24, 23, 5, 7) { $0.iconSize = 36 }
+        put(.lyrics, 14, 32, 3, 5) { $0.iconSize = 26 }
+        put(.queue, 17, 32, 3, 5) { $0.iconSize = 26 }
+        put(.favorite, 20, 32, 3, 5) { $0.iconSize = 26 }
+        put(.quality, 23, 32, 3, 5) { $0.iconSize = 24 }
+        put(.more, 26, 32, 3, 5) { $0.iconSize = 26 }
+        return Self(tiles, backgroundTreatment: .albumGradient, backdropDim: 0.25, backdropBlur: 0.35)
+    }
+
+    public static func starter(for target: LayoutTarget, focus: Bool = false) -> Self {
+        if focus { return starter(wide: target.wide, focus: true) }
+        switch target {
+        case .phonePortrait: return starter(wide: false)
+        case .phoneLandscape: return starter(wide: true)
+        case .tabletPortrait: return tabletPortrait()
+        case .tabletLandscape: return tabletLandscape()
+        case .tv: return tvStarter()
+        }
+    }
+
+    /// Resolves a user-saved layout (or its fallback) untouched, or returns the
+    /// target-appropriate default preset with the active timeline options merged in.
+    public static func defaultGrid(for target: LayoutTarget, grids: [LayoutTarget: PlayerGrid], bar: TimelineOptions) -> Self {
+        if let saved = target.resolve(grids) { return saved }
+        let grid = starter(for: target)
+        guard var tile = grid.item(.timeline) else { return grid }
+        var resolved = tile.timeline
+        if let seekStyle = bar.seekStyle { resolved.seekStyle = seekStyle }
+        if let showElapsed = bar.showElapsed { resolved.showElapsed = showElapsed }
+        if let showDuration = bar.showDuration { resolved.showDuration = showDuration }
+        if let showRemaining = bar.showRemaining { resolved.showRemaining = showRemaining }
+        guard resolved != tile.timeline else { return grid }
+        tile.timeline = resolved
+        return grid.placing(tile) ?? grid
+    }
+}
+
+/// Adaptive layout metrics for switching between compact phone navigation,
+/// persistent tablet navigation rail/split player, and multi-column grids.
+public struct AdaptiveLayoutMetrics: Equatable, Sendable {
+    public static let tabletMinimumWidth: Double = 760
+    public static let splitMinimumWidth: Double = 1024
+    public static let splitMinimumHeight: Double = 600
+    public static let expandedSidebarWidth: Double = 220
+    public static let compactRailWidth: Double = 72
+
+    public let regularWidth: Bool
+    public let width: Double
+    public let height: Double
+    public let television: Bool
+
+    public init(regularWidth: Bool, width: Double, height: Double, television: Bool = false) {
+        self.regularWidth = regularWidth
+        self.width = width.isFinite ? max(0, width) : 0
+        self.height = height.isFinite ? max(0, height) : 0
+        self.television = television
+    }
+
+    /// Regular-width non-TV viewports >= 760pt switch from phone bottom tabs to the tablet rail.
+    public var isTabletLayout: Bool { !television && regularWidth && width >= Self.tabletMinimumWidth }
+
+    /// Wide landscape tablet viewports (>= 1024pt) show a split right-hand Now Playing / Queue panel.
+    public var showsSplitPlayer: Bool {
+        isTabletLayout && width >= Self.splitMinimumWidth && height >= Self.splitMinimumHeight && width > height
+    }
+
+    /// Sidebar defaults to expanded (220pt) at >= 1024pt and compact (72pt) on narrower tablet viewports.
+    public var prefersExpandedSidebar: Bool { isTabletLayout && width >= Self.splitMinimumWidth }
+
+    /// Width of the right-hand split Now Playing / Queue panel.
+    public var splitPanelWidth: Double { min(420, max(340, width * 0.34)) }
+
+    /// Target grid columns: 3–5 columns on tablet viewports, 2 on compact/phone viewports.
+    public func adaptiveColumns(splitActive: Bool = false, railExpanded: Bool? = nil) -> Int {
+        guard isTabletLayout else { return 2 }
+        let rail = (railExpanded ?? prefersExpandedSidebar) ? Self.expandedSidebarWidth : Self.compactRailWidth
+        let split = splitActive && showsSplitPlayer ? splitPanelWidth : 0
+        let available = max(320, width - rail - split)
+        if available >= 1000 { return 5 }
+        if available >= 780 { return 4 }
+        return 3
+    }
+
+    public var gridColumns: Int { adaptiveColumns() }
 }
 
 public struct GridHistory: Sendable {
