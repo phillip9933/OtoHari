@@ -1,24 +1,29 @@
 package app.otohari.listening
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.otohari.core.CrossfeedMode
 import app.otohari.core.InterfaceLabel
 import app.otohari.core.ReplayGain
@@ -28,6 +33,105 @@ import app.otohari.playback.UsbDacState
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+internal enum class LoudnessTarget(
+    val title: String,
+    val lufsLabel: String,
+    val taggedPreampDb: Float,
+    val untaggedPreampDb: Float,
+    val limiter: Boolean
+) {
+    Quiet("Quiet", "-18 LUFS", -4f, -6f, true),
+    Soft("Soft", "-16 LUFS", -2f, -4f, true),
+    Normal("Normal", "-14 LUFS", 0f, -2f, true),
+    Loud("Loud", "-11 LUFS", 3f, 0f, true);
+
+    fun matches(dsp: AudioDspConfig): Boolean =
+        abs(dsp.replayGainPreampDb - taggedPreampDb) < 0.05f &&
+            abs(dsp.untaggedPreampDb - untaggedPreampDb) < 0.05f &&
+            dsp.preventClipping == limiter
+
+    companion object {
+        fun matching(dsp: AudioDspConfig): LoudnessTarget? =
+            entries.firstOrNull { it.matches(dsp) }
+    }
+}
+
+@Composable
+private fun LoudnessTargetSelector(
+    dsp: AudioDspConfig,
+    television: Boolean,
+    onSelect: (LoudnessTarget) -> Unit
+) {
+    val activePreset = LoudnessTarget.matching(dsp)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Loudness target", Modifier.weight(1f), color = lettering)
+            Text(
+                activePreset?.lufsLabel ?: "Custom",
+                color = if (activePreset != null) lime else muted,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = FontFamily.Monospace
+            )
+        }
+        if (!television) {
+            Row(
+                Modifier.fillMaxWidth().selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                for (preset in LoudnessTarget.entries) {
+                    val active = activePreset == preset
+                    Surface(
+                        onClick = { onSelect(preset) },
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { selected = active },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (active) actionFill else phoneRaised,
+                        contentColor = if (active) actionInk else lettering,
+                        border = BorderStroke(
+                            1.dp,
+                            if (active) actionFill else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                        )
+                    ) {
+                        Column(
+                            Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(1.dp)
+                        ) {
+                            Text(
+                                preset.title,
+                                maxLines = 1,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold
+                            )
+                            Text(
+                                preset.lufsLabel,
+                                maxLines = 1,
+                                fontSize = 10.sp,
+                                color = if (active) actionInk.copy(alpha = 0.85f) else muted
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            Row(
+                Modifier.ownHorizontalDrag().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                for (preset in LoudnessTarget.entries) {
+                    Key("${preset.title} · ${preset.lufsLabel}", activePreset == preset) {
+                        onSelect(preset)
+                    }
+                }
+            }
+        }
+        Text(
+            "Sets tagged/untagged ReplayGain preamps and soft-knee limiter.",
+            style = MaterialTheme.typography.bodySmall,
+            color = muted
+        )
+    }
+}
 
 internal fun formatBalanceLabel(balance: Float): String {
     if (abs(balance) < 0.01f) return "Center"
@@ -258,6 +362,18 @@ internal fun AudioDspSettingsScreen(
                     color = muted
                 )
             }
+
+            LoudnessTargetSelector(dsp, television) { preset ->
+                library.setDspConfig(
+                    dsp.copy(
+                        replayGainPreampDb = preset.taggedPreampDb,
+                        untaggedPreampDb = preset.untaggedPreampDb,
+                        preventClipping = preset.limiter
+                    )
+                )
+            }
+
+            HorizontalDivider(color = muted.copy(alpha = 0.35f))
 
             DspSliderControl(
                 title = "ReplayGain preamp (tagged)",

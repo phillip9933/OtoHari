@@ -1,10 +1,13 @@
 package app.otohari.listening
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.foundation.lazy.LazyColumn
@@ -531,6 +534,12 @@ internal fun ColumnScope.LibraryBoard(
     }
     if (showAllHome != null) {
         var playedPin by remember(state, store) { mutableStateOf<String?>(null) }
+        val forcedOffline by player.preferences.offlineOnly.collectAsState()
+        val offlineSongs = offline?.songs.orEmpty()
+        val downloadedCount = remember(offlineSongs) { offlineSongs.count { !it.cached } }
+        val cachedCount = remember(offlineSongs) { offlineSongs.count { it.cached } }
+        val playableOfflineTracks = remember(offlineSongs) { offlineSongs.map { it.track }.distinctBy { it.id } }
+        val guestDj by player.guestDJ.collectAsState()
         LazyColumn(Modifier.weight(1f), state = state.scroll, contentPadding = PaddingValues(bottom = LocalDockInset.current), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             item {
                 if (television) {
@@ -544,6 +553,33 @@ internal fun ColumnScope.LibraryBoard(
                 } else {
                     PageTitle(false, language[InterfaceLabel.Home])
                     if (!account.offlineOnly) OfflineLibraryNotice(showAllHome)
+                    OfflineHomeSummaryCard(
+                        downloadedCount = downloadedCount,
+                        cachedCount = cachedCount,
+                        ready = offline?.ready == true,
+                        forcedOffline = forcedOffline,
+                        offlineDjActive = guestDj == GuestDJMode.OfflineLocal,
+                        hasPlayableTracks = playableOfflineTracks.isNotEmpty(),
+                        onShuffleOffline = {
+                            val batch = store?.selection(playableOfflineTracks, null)?.tracks ?: playableOfflineTracks
+                            if (batch.isNotEmpty()) player.playShuffled(batch)
+                        },
+                        onStartOfflineDj = {
+                            player.setGuestDJ(GuestDJMode.OfflineLocal)
+                            val current = player.current
+                            val currentOfflineReady = current != null && playableOfflineTracks.any { it.id == current.id }
+                            if (current == null || !currentOfflineReady) {
+                                val batch = store?.selection(playableOfflineTracks, null)?.tracks ?: playableOfflineTracks
+                                if (batch.isNotEmpty()) player.playShuffled(batch)
+                            } else if (!player.player.isPlaying && !player.player.playWhenReady) {
+                                player.resume()
+                            }
+                        },
+                        onGoOnline = {
+                            player.setOfflineOnly(false)
+                            showAllHome()
+                        }
+                    )
                 }
                 if (homeRows == null) Text(language[InterfaceLabel.SavedChecking], color = muted)
                 else if (homeRows.isNullOrEmpty()) {
@@ -752,10 +788,96 @@ internal fun ColumnScope.LibraryBoard(
                     else if (data.count == 0) Text(language[data.note ?: InterfaceLabel.SavedNoMusic], color = muted)
                 }
             }
-            if (display.preview && data != null) {
+                    if (display.preview && data != null) {
                 shelfPreview(account, model, display, television, data.picks, listens = data.listens, listenMenu = listen, shelf = block.key,
                     local = if (saved) store else null, songMenu = shelfSongMenu, restoreKey = state.focus.takeIf { state.from == block },
                     restored = { state.focus = null }) { activate(block, data, it) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OfflineHomeSummaryCard(
+    downloadedCount: Int,
+    cachedCount: Int,
+    ready: Boolean,
+    forcedOffline: Boolean,
+    offlineDjActive: Boolean,
+    hasPlayableTracks: Boolean,
+    onShuffleOffline: () -> Unit,
+    onStartOfflineDj: () -> Unit,
+    onGoOnline: () -> Unit
+) {
+    val cardShape = RoundedCornerShape(14.dp)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .phonePanel(panel, cardShape)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, cardShape)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                painterResource(R.drawable.oh_download),
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                tint = lime
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    "Ready offline",
+                    color = lettering,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    "$downloadedCount downloaded · $cachedCount cached",
+                    color = muted,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            if (forcedOffline) {
+                TextButton(onClick = onGoOnline) {
+                    Text("Go online", color = lime, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+        when {
+            hasPlayableTracks -> {
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    PrimaryButton(onClick = onShuffleOffline) {
+                        Icon(painterResource(R.drawable.oh_shuffle), null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Shuffle offline", fontWeight = FontWeight.SemiBold)
+                    }
+                    SecondaryButton(onClick = onStartOfflineDj) {
+                        Icon(painterResource(R.drawable.oh_headphones), null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "Start Offline DJ",
+                            color = if (offlineDjActive) lime else lettering,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+            ready -> {
+                Text(
+                    "Download albums or playlists from your library, or enable Playback cache in Settings to stream and keep songs ready offline.",
+                    color = muted,
+                    style = MaterialTheme.typography.bodySmall
+                )
             }
         }
     }

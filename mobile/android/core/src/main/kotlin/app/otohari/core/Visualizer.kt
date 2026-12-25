@@ -178,6 +178,34 @@ enum class Visualizer(val key: String, val title: String, val bands: Boolean = t
     }
 }
 
+enum class VisualPalette(
+    val key: String,
+    val title: String,
+    val primaryArgb: Int?,
+    val secondaryArgb: Int?,
+    val glowArgb: Int?
+) {
+    Auto("auto", "Theme", null, null, null),
+    Lime("lime", "OtoHari Lime", 0xFFB8EF64.toInt(), 0xFF52F6B9.toInt(), 0xFFD1FA69.toInt()),
+    Neon("neon", "Electric Neon", 0xFF49D5FF.toInt(), 0xFFFF6CD2.toInt(), 0xFFB266FF.toInt()),
+    Amber("amber", "Warm Amber", 0xFFFFC253.toInt(), 0xFFFF6555.toInt(), 0xFFFFE082.toInt()),
+    Cyan("cyan", "Ice Cyan", 0xFF58E0FF.toInt(), 0xFF6D69FF.toInt(), 0xFF74F9EB.toInt());
+
+    companion object {
+        fun restore(key: String?) = entries.firstOrNull { it.key == key } ?: Auto
+    }
+}
+
+enum class VisualSpeed(val key: String, val title: String, val multiplier: Float) {
+    Chill("chill", "Chill · 0.6×", 0.6f),
+    Normal("normal", "Normal · 1.0×", 1.0f),
+    Energetic("energetic", "Energetic · 1.5×", 1.5f);
+
+    companion object {
+        fun restore(key: String?) = entries.firstOrNull { it.key == key } ?: Normal
+    }
+}
+
 enum class Light(val colors: List<Int>) {
     Rainbow(listOf(0xff6555, 0xffc253, 0xd1fa69, 0x52f6b9, 0x49d5ff, 0x5e7eff, 0xb266ff, 0xff6cd2)),
     Cool(listOf(0x6d69ff, 0x63b8ff, 0x74f9eb)),

@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
+import app.otohari.core.VisualPalette
 import app.otohari.core.Visualizer
 import kotlin.math.*
 
@@ -33,35 +34,65 @@ internal fun vibeBackdrop(mode: Visualizer): Color = when (mode) {
     else -> Color(0xff070b15)
 }
 
-internal fun DrawScope.drawVibeVisualizer(mode: Visualizer, frame: LiveVisualFrame, accent: Color) {
+internal fun DrawScope.drawVibeVisualizer(
+    mode: Visualizer,
+    frame: LiveVisualFrame,
+    accent: Color,
+    palette: VisualPalette = VisualPalette.Auto
+) {
     when (mode) {
-        Visualizer.Stargate3D -> drawStargate3D(frame, accent)
-        Visualizer.NebulaWarp -> drawNebulaWarp(frame, accent)
-        Visualizer.FrequencyPeaks -> drawFrequencyPeaks(frame, accent)
-        Visualizer.SilkPhase -> drawSilkPhase(frame, accent)
-        Visualizer.CoronaHalo -> drawCoronaHalo(frame, accent)
-        Visualizer.Kaleidoscope -> drawKaleidoscope(frame, accent)
-        Visualizer.GalaxyDrift -> drawGalaxyDrift(frame, accent)
-        Visualizer.Spectrogram -> drawSpectrogram(frame, accent)
-        Visualizer.LaserGrid -> drawLaserGrid(frame, accent)
+        Visualizer.Stargate3D -> drawStargate3D(frame, accent, palette)
+        Visualizer.NebulaWarp -> drawNebulaWarp(frame, accent, palette)
+        Visualizer.FrequencyPeaks -> drawFrequencyPeaks(frame, accent, palette)
+        Visualizer.SilkPhase -> drawSilkPhase(frame, accent, palette)
+        Visualizer.CoronaHalo -> drawCoronaHalo(frame, accent, palette)
+        Visualizer.Kaleidoscope -> drawKaleidoscope(frame, accent, palette)
+        Visualizer.GalaxyDrift -> drawGalaxyDrift(frame, accent, palette)
+        Visualizer.Spectrogram -> drawSpectrogram(frame, accent, palette)
+        Visualizer.LaserGrid -> drawLaserGrid(frame, accent, palette)
         else -> Unit
     }
 }
 
-internal fun DrawScope.drawVibeSwatch(mode: Visualizer, accent: Color): Boolean {
+internal fun DrawScope.drawVibeSwatch(
+    mode: Visualizer,
+    accent: Color,
+    palette: VisualPalette = VisualPalette.Auto
+): Boolean {
     when (mode) {
-        Visualizer.Stargate3D -> swatchStargate3D(accent)
-        Visualizer.NebulaWarp -> swatchNebulaWarp(accent)
-        Visualizer.FrequencyPeaks -> swatchFrequencyPeaks(accent)
-        Visualizer.SilkPhase -> swatchSilkPhase(accent)
-        Visualizer.CoronaHalo -> swatchCoronaHalo(accent)
-        Visualizer.Kaleidoscope -> swatchKaleidoscope(accent)
-        Visualizer.GalaxyDrift -> swatchGalaxyDrift(accent)
-        Visualizer.Spectrogram -> swatchSpectrogram(accent)
-        Visualizer.LaserGrid -> swatchLaserGrid(accent)
+        Visualizer.Stargate3D -> swatchStargate3D(accent, palette)
+        Visualizer.NebulaWarp -> swatchNebulaWarp(accent, palette)
+        Visualizer.FrequencyPeaks -> swatchFrequencyPeaks(accent, palette)
+        Visualizer.SilkPhase -> swatchSilkPhase(accent, palette)
+        Visualizer.CoronaHalo -> swatchCoronaHalo(accent, palette)
+        Visualizer.Kaleidoscope -> swatchKaleidoscope(accent, palette)
+        Visualizer.GalaxyDrift -> swatchGalaxyDrift(accent, palette)
+        Visualizer.Spectrogram -> swatchSpectrogram(accent, palette)
+        Visualizer.LaserGrid -> swatchLaserGrid(accent, palette)
         else -> return false
     }
     return true
+}
+
+private data class ResolvedVibeColors(
+    val primary: Color,
+    val secondary: Color,
+    val glow: Color
+)
+
+private fun resolveVibeColors(
+    palette: VisualPalette,
+    defaultPrimary: Color,
+    defaultSecondary: Color,
+    defaultGlow: Color
+): ResolvedVibeColors = if (palette == VisualPalette.Auto) {
+    ResolvedVibeColors(defaultPrimary, defaultSecondary, defaultGlow)
+} else {
+    ResolvedVibeColors(
+        primary = palette.primaryArgb?.let(::Color) ?: defaultPrimary,
+        secondary = palette.secondaryArgb?.let(::Color) ?: defaultSecondary,
+        glow = palette.glowArgb?.let(::Color) ?: defaultGlow
+    )
 }
 
 private fun lerpf(a: Float, b: Float, t: Float): Float = a + (b - a) * t
@@ -78,13 +109,15 @@ private fun sampleBand(bands: FloatArray, t: Float, loop: Boolean = false): Floa
     return lerpf(bands[i0], bands[i1], smooth)
 }
 
-private fun spectrogramColor(value: Float, accent: Color): Color {
+private fun spectrogramColor(value: Float, accent: Color, palette: VisualPalette = VisualPalette.Auto): Color {
     val v = value.coerceIn(0f, 1f)
+    val colors = resolveVibeColors(palette, lerp(VibeLime, accent, 0.35f), VibeMint, Color(0xff0f3524))
+    val shadow = if (palette == VisualPalette.Auto) Color(0xff0f3524) else lerp(Color(0xff060c09), colors.glow, 0.35f)
     return when {
-        v < 0.22f -> lerp(Color(0xff060c09), Color(0xff0f3524), v / 0.22f)
-        v < 0.54f -> lerp(Color(0xff0f3524), VibeMint, (v - 0.22f) / 0.32f)
-        v < 0.82f -> lerp(VibeMint, lerp(VibeLime, accent, 0.35f), (v - 0.54f) / 0.28f)
-        else -> lerp(lerp(VibeLime, accent, 0.35f), VibeIvory, (v - 0.82f) / 0.18f)
+        v < 0.22f -> lerp(Color(0xff060c09), shadow, v / 0.22f)
+        v < 0.54f -> lerp(shadow, colors.secondary, (v - 0.22f) / 0.32f)
+        v < 0.82f -> lerp(colors.secondary, colors.primary, (v - 0.54f) / 0.28f)
+        else -> lerp(colors.primary, VibeIvory, (v - 0.82f) / 0.18f)
     }
 }
 
@@ -103,7 +136,8 @@ private fun buildPolygonPath(cx: Float, cy: Float, radius: Float, sides: Int, ro
 // ---------------------------------------------------------------------------
 // 1. Stargate 3D — 10 receding 3D perspective portal rings
 // ---------------------------------------------------------------------------
-private fun DrawScope.drawStargate3D(frame: LiveVisualFrame, accent: Color) {
+private fun DrawScope.drawStargate3D(frame: LiveVisualFrame, accent: Color, palette: VisualPalette) {
+    val colors = resolveVibeColors(palette, lerp(VibeLime, accent, 0.35f), VibeCyan, VibeEmerald)
     val minDim = size.minDimension
     val swayX = sin(frame.time * 1.15f) * minDim * 0.035f * (0.3f + frame.bass)
     val swayY = cos(frame.time * 0.90f) * minDim * 0.025f * (0.3f + frame.mid)
@@ -115,8 +149,8 @@ private fun DrawScope.drawStargate3D(frame: LiveVisualFrame, accent: Color) {
     drawCircle(
         Brush.radialGradient(
             listOf(
-                VibeCyan.copy(alpha = 0.24f + 0.22f * frame.bass),
-                VibeEmerald.copy(alpha = 0.14f + 0.12f * frame.energy),
+                colors.secondary.copy(alpha = 0.24f + 0.22f * frame.bass),
+                colors.glow.copy(alpha = 0.14f + 0.12f * frame.energy),
                 Color.Transparent
             ),
             center,
@@ -133,7 +167,7 @@ private fun DrawScope.drawStargate3D(frame: LiveVisualFrame, accent: Color) {
         val inner = minDim * 0.06f
         val outer = minDim * (0.48f + 0.08f * frame.bass)
         drawLine(
-            VibeCyan.copy(alpha = rayAlpha),
+            colors.secondary.copy(alpha = rayAlpha),
             Offset(cx + cos(a) * inner, cy + sin(a) * inner),
             Offset(cx + cos(a) * outer, cy + sin(a) * outer),
             strokeWidth = 1.4f
@@ -148,7 +182,6 @@ private fun DrawScope.drawStargate3D(frame: LiveVisualFrame, accent: Color) {
         RingSpec(0.05f + raw * 0.95f, idx)
     }.sortedByDescending { it.z }
 
-    val limeAccent = lerp(VibeLime, accent, 0.35f)
     for ((z, idx) in rings) {
         val persp = 1f / (0.28f + z * 2.05f)
         val band = sampleBand(frame.bands, idx / 9f)
@@ -157,9 +190,9 @@ private fun DrawScope.drawStargate3D(frame: LiveVisualFrame, accent: Color) {
         val depthFade = ((1f - z) * 1.15f).coerceIn(0f, 1f) * ((z - 0.05f) / 0.09f).coerceIn(0f, 1f)
         val rot = (if (idx % 2 == 0) 1f else -1f) * (frame.phase * 0.24f + frame.mid * 0.65f) + idx * 0.26f
         val color = when {
-            z > 0.62f -> lerp(VibeEmerald, VibeCyan, (1f - z) / 0.38f)
-            z > 0.28f -> lerp(VibeCyan, limeAccent, (0.62f - z) / 0.34f)
-            else -> lerp(limeAccent, VibeIvory, (0.28f - z) / 0.23f)
+            z > 0.62f -> lerp(colors.glow, colors.secondary, (1f - z) / 0.38f)
+            z > 0.28f -> lerp(colors.secondary, colors.primary, (0.62f - z) / 0.34f)
+            else -> lerp(colors.primary, VibeIvory, (0.28f - z) / 0.23f)
         }
         val strokeW = (1.6f + persp * 1.8f).coerceIn(1.2f, 5.5f)
         val alpha = (depthFade * (0.58f + 0.38f * frame.energy)).coerceIn(0.08f, 0.96f)
@@ -195,7 +228,7 @@ private fun DrawScope.drawStargate3D(frame: LiveVisualFrame, accent: Color) {
     // Center singularity portal spark
     val coreR = minDim * (0.045f + 0.03f * frame.beatPulse)
     drawCircle(
-        Brush.radialGradient(listOf(VibeIvory.copy(alpha = 0.85f), VibeCyan.copy(alpha = 0.35f), Color.Transparent), center, coreR * 2.2f),
+        Brush.radialGradient(listOf(VibeIvory.copy(alpha = 0.85f), colors.secondary.copy(alpha = 0.35f), Color.Transparent), center, coreR * 2.2f),
         coreR * 2.2f,
         center
     )
@@ -204,7 +237,8 @@ private fun DrawScope.drawStargate3D(frame: LiveVisualFrame, accent: Color) {
 // ---------------------------------------------------------------------------
 // 2. Nebula Warp — MilkDrop Geiss / Fluid Vortex
 // ---------------------------------------------------------------------------
-private fun DrawScope.drawNebulaWarp(frame: LiveVisualFrame, accent: Color) {
+private fun DrawScope.drawNebulaWarp(frame: LiveVisualFrame, accent: Color, palette: VisualPalette) {
+    val colors = resolveVibeColors(palette, lerp(VibeLime, accent, 0.3f), VibeCyan, VibeViolet)
     val cx = size.width * 0.5f
     val cy = size.height * 0.5f
     val center = Offset(cx, cy)
@@ -212,12 +246,12 @@ private fun DrawScope.drawNebulaWarp(frame: LiveVisualFrame, accent: Color) {
     val maxR = minDim * 0.48f
 
     // Glassy chromatic core (kept crisp and focused)
-    val coreColor = lerp(VibeCyan, VibeViolet, frame.centroid.coerceIn(0f, 1f))
+    val coreColor = lerp(colors.secondary, colors.glow, frame.centroid.coerceIn(0f, 1f))
     drawCircle(
         Brush.radialGradient(
             listOf(
                 VibeIvory.copy(alpha = 0.35f + 0.25f * frame.beatPulse),
-                lerp(VibeLime, accent, 0.3f).copy(alpha = 0.26f + 0.20f * frame.bass),
+                colors.primary.copy(alpha = 0.26f + 0.20f * frame.bass),
                 coreColor.copy(alpha = 0.16f + 0.14f * frame.mid),
                 Color.Transparent
             ),
@@ -228,11 +262,19 @@ private fun DrawScope.drawNebulaWarp(frame: LiveVisualFrame, accent: Color) {
         center
     )
 
-    val ribbonBrushes = listOf(
-        Brush.radialGradient(listOf(VibeIvory, VibeLime, VibeCyan), center, maxR),
-        Brush.radialGradient(listOf(VibeCyan, VibeMint, VibeViolet), center, maxR),
-        Brush.radialGradient(listOf(VibeGold, VibeMagenta, VibeCyan), center, maxR)
-    )
+    val ribbonBrushes = if (palette == VisualPalette.Auto) {
+        listOf(
+            Brush.radialGradient(listOf(VibeIvory, VibeLime, VibeCyan), center, maxR),
+            Brush.radialGradient(listOf(VibeCyan, VibeMint, VibeViolet), center, maxR),
+            Brush.radialGradient(listOf(VibeGold, VibeMagenta, VibeCyan), center, maxR)
+        )
+    } else {
+        listOf(
+            Brush.radialGradient(listOf(VibeIvory, colors.primary, colors.secondary), center, maxR),
+            Brush.radialGradient(listOf(colors.secondary, colors.glow, colors.primary), center, maxR),
+            Brush.radialGradient(listOf(colors.glow, colors.primary, colors.secondary), center, maxR)
+        )
+    }
 
     // 6 swirling spiral curl ribbons
     val arms = 6
@@ -267,7 +309,7 @@ private fun DrawScope.drawNebulaWarp(frame: LiveVisualFrame, accent: Color) {
         val py = cy + sin(theta) * r
         val tangent = theta + PI.toFloat() * 0.42f
         val streak = minDim * (0.012f + 0.024f * frame.treble + 0.014f * frame.beatPulse)
-        val col = if (p % 3 == 0) VibeLime else if (p % 3 == 1) VibeCyan else VibeIvory
+        val col = if (p % 3 == 0) colors.primary else if (p % 3 == 1) colors.secondary else VibeIvory
         val fade = (sin(orbit * PI.toFloat())).coerceIn(0.15f, 1f)
         drawLine(
             col.copy(alpha = fade * (0.55f + 0.4f * frame.treble)),
@@ -282,18 +324,20 @@ private fun DrawScope.drawNebulaWarp(frame: LiveVisualFrame, accent: Color) {
 // ---------------------------------------------------------------------------
 // 3. 3D Frequency Peaks — Vibralizer Peaks 3D scrolling ridge topography
 // ---------------------------------------------------------------------------
-private fun DrawScope.drawFrequencyPeaks(frame: LiveVisualFrame, accent: Color) {
+private fun DrawScope.drawFrequencyPeaks(frame: LiveVisualFrame, accent: Color, palette: VisualPalette) {
     val w = size.width
     val h = size.height
     val cx = w * 0.5f
     val yHorizon = h * 0.22f
     val yNear = h * 0.86f
-    val limeColor = lerp(VibeLime, accent, 0.3f)
+    val colors = resolveVibeColors(palette, lerp(VibeLime, accent, 0.3f), VibeMint, VibeEmerald)
+    val horizonGlow = if (palette == VisualPalette.Auto) Color(0xff10291c) else lerp(VibeObsidian, colors.glow, 0.20f)
+    val ridgeTint = if (palette == VisualPalette.Auto) Color(0xff10261b) else lerp(VibeObsidian, colors.glow, 0.16f)
 
     // Atmospheric obsidian-emerald glow behind horizon
     drawRect(
         Brush.verticalGradient(
-            listOf(Color(0xff060a08), Color(0xff10291c), Color(0xff07100c), Color(0xff050807)),
+            listOf(Color(0xff060a08), horizonGlow, Color(0xff07100c), Color(0xff050807)),
             startY = 0f,
             endY = h
         )
@@ -346,7 +390,7 @@ private fun DrawScope.drawFrequencyPeaks(frame: LiveVisualFrame, accent: Color) 
         fill.close()
 
         val fillAlpha = lerpf(0.92f, 0.55f, z)
-        val fillTop = lerp(Color(0xff10261b), Color(0xff07110d), z)
+        val fillTop = lerp(ridgeTint, Color(0xff07110d), z)
         drawPath(
             fill,
             Brush.verticalGradient(listOf(fillTop.copy(alpha = fillAlpha), VibeObsidian.copy(alpha = 0.96f)))
@@ -357,7 +401,7 @@ private fun DrawScope.drawFrequencyPeaks(frame: LiveVisualFrame, accent: Color) 
             val ribAlpha = (1f - z) * 0.16f
             for (c in 0..cols step 4) {
                 drawLine(
-                    VibeMint.copy(alpha = ribAlpha),
+                    colors.secondary.copy(alpha = ribAlpha),
                     Offset(ridgeXs[row][c], ridgeYs[row][c]),
                     Offset(ridgeXs[row + 1][c], ridgeYs[row + 1][c]),
                     strokeWidth = 1f
@@ -366,9 +410,9 @@ private fun DrawScope.drawFrequencyPeaks(frame: LiveVisualFrame, accent: Color) 
         }
 
         val crestColor = when {
-            row == 0 -> limeColor
-            z < 0.45f -> lerp(limeColor, VibeMint, z / 0.45f)
-            else -> lerp(VibeMint, VibeEmerald, (z - 0.45f) / 0.55f)
+            row == 0 -> colors.primary
+            z < 0.45f -> lerp(colors.primary, colors.secondary, z / 0.45f)
+            else -> lerp(colors.secondary, colors.glow, (z - 0.45f) / 0.55f)
         }
         val lineAlpha = lerpf(0.96f, 0.24f, z.pow(0.8f))
         if (row <= 2) {
@@ -388,14 +432,15 @@ private fun DrawScope.drawFrequencyPeaks(frame: LiveVisualFrame, accent: Color) 
 // ---------------------------------------------------------------------------
 // 4. Silk Phase Scope — Vibralizer Phase 3D Lissajous silk ribbons
 // ---------------------------------------------------------------------------
-private fun DrawScope.drawSilkPhase(frame: LiveVisualFrame, accent: Color) {
+private fun DrawScope.drawSilkPhase(frame: LiveVisualFrame, accent: Color, palette: VisualPalette) {
+    val colors = resolveVibeColors(palette, lerp(VibeLime, accent, 0.35f), VibeCyan, VibeViolet)
     val cx = size.width * 0.5f
     val cy = size.height * 0.5f
     val minDim = size.minDimension
     val radius = minDim * 0.41f
 
     // Precision studio phase reticle
-    val reticle = VibeCyan.copy(alpha = 0.09f)
+    val reticle = colors.secondary.copy(alpha = 0.09f)
     drawCircle(reticle, radius * 0.92f, Offset(cx, cy), style = Stroke(1f))
     drawCircle(reticle, radius * 0.52f, Offset(cx, cy), style = Stroke(1f))
     drawLine(reticle, Offset(cx - radius, cy), Offset(cx + radius, cy), 1f)
@@ -403,8 +448,8 @@ private fun DrawScope.drawSilkPhase(frame: LiveVisualFrame, accent: Color) {
 
     val rows = frame.historyRows
     val echoCount = rows.size.coerceIn(1, 6)
-    val limeAccent = lerp(VibeLime, accent, 0.35f)
-    val silkBrush = Brush.linearGradient(listOf(VibeCyan, VibeMint, limeAccent, VibeIvory))
+    val midTint = if (palette == VisualPalette.Auto) VibeMint else lerp(colors.secondary, colors.primary, 0.5f)
+    val silkBrush = Brush.linearGradient(listOf(colors.secondary, midTint, colors.primary, VibeIvory))
 
     for (age in echoCount - 1 downTo 0) {
         val spectrum = if (age < rows.size) rows[age] else frame.bands
@@ -439,7 +484,7 @@ private fun DrawScope.drawSilkPhase(frame: LiveVisualFrame, accent: Color) {
             drawPath(path, silkBrush, alpha = 0.88f, style = Stroke(2.8f, cap = StrokeCap.Round, join = StrokeJoin.Round))
             drawPath(path, VibeIvory, alpha = 0.45f + 0.4f * frame.treble, style = Stroke(1.1f, cap = StrokeCap.Round))
         } else {
-            val echoCol = lerp(VibeViolet, VibeCyan, decay)
+            val echoCol = lerp(colors.glow, colors.secondary, decay)
             drawPath(path, echoCol.copy(alpha = decay * 0.34f), style = Stroke(1.8f, cap = StrokeCap.Round))
         }
     }
@@ -448,7 +493,8 @@ private fun DrawScope.drawSilkPhase(frame: LiveVisualFrame, accent: Color) {
 // ---------------------------------------------------------------------------
 // 5. Solar Corona — Vibralizer Corona 3D radial flares around eclipse core
 // ---------------------------------------------------------------------------
-private fun DrawScope.drawCoronaHalo(frame: LiveVisualFrame, accent: Color) {
+private fun DrawScope.drawCoronaHalo(frame: LiveVisualFrame, accent: Color, palette: VisualPalette) {
+    val colors = resolveVibeColors(palette, VibeGold, VibeAmber, lerp(VibeLime, accent, 0.3f))
     val cx = size.width * 0.5f
     val cy = size.height * 0.5f
     val center = Offset(cx, cy)
@@ -460,9 +506,9 @@ private fun DrawScope.drawCoronaHalo(frame: LiveVisualFrame, accent: Color) {
     drawCircle(
         Brush.radialGradient(
             listOf(
-                VibeGold.copy(alpha = 0.38f + 0.24f * frame.energy),
-                VibeAmber.copy(alpha = 0.20f + 0.15f * frame.bass),
-                lerp(VibeLime, accent, 0.3f).copy(alpha = 0.08f),
+                colors.primary.copy(alpha = 0.38f + 0.24f * frame.energy),
+                colors.secondary.copy(alpha = 0.20f + 0.15f * frame.bass),
+                colors.glow.copy(alpha = 0.08f),
                 Color.Transparent
             ),
             center,
@@ -492,12 +538,12 @@ private fun DrawScope.drawCoronaHalo(frame: LiveVisualFrame, accent: Color) {
     drawPath(
         coronaPath,
         Brush.radialGradient(
-            listOf(VibeIvory.copy(alpha = 0.52f), VibeGold.copy(alpha = 0.38f), VibeAmber.copy(alpha = 0.16f), Color.Transparent),
+            listOf(VibeIvory.copy(alpha = 0.52f), colors.primary.copy(alpha = 0.38f), colors.secondary.copy(alpha = 0.16f), Color.Transparent),
             center,
             maxFlareR
         )
     )
-    drawPath(coronaPath, VibeGold.copy(alpha = 0.28f), style = Stroke(8f, join = StrokeJoin.Round))
+    drawPath(coronaPath, colors.primary.copy(alpha = 0.28f), style = Stroke(8f, join = StrokeJoin.Round))
     drawPath(coronaPath, VibeIvory.copy(alpha = 0.72f), style = Stroke(1.8f, join = StrokeJoin.Round))
 
     // Individual radial corona filaments
@@ -505,13 +551,13 @@ private fun DrawScope.drawCoronaHalo(frame: LiveVisualFrame, accent: Color) {
         val angle = (i / rays.toFloat()) * 2f * PI.toFloat() - PI.toFloat() * 0.5f
         val start = Offset(cx + cos(angle) * (coreR * 1.03f), cy + sin(angle) * (coreR * 1.03f))
         val end = rayEnds[i]
-        val col = if (i % 4 == 0) VibeIvory else VibeGold
+        val col = if (i % 4 == 0) VibeIvory else colors.primary
         drawLine(col.copy(alpha = 0.42f + 0.35f * frame.treble), start, end, strokeWidth = 1.4f, cap = StrokeCap.Round)
     }
 
     // Nested inner plasma ring + 8 harmonic nodes
     val innerR = coreR * 1.24f
-    drawCircle(lerp(VibeLime, VibeGold, 0.5f).copy(alpha = 0.55f), innerR, center, style = Stroke(1.6f))
+    drawCircle(lerp(colors.glow, colors.primary, 0.5f).copy(alpha = 0.55f), innerR, center, style = Stroke(1.6f))
     for (n in 0 until 8) {
         val a = n * (PI.toFloat() / 4f) + frame.phase * 0.45f
         val nx = cx + cos(a) * innerR
@@ -521,7 +567,7 @@ private fun DrawScope.drawCoronaHalo(frame: LiveVisualFrame, accent: Color) {
 
     // Deep obsidian eclipse core with sharp rim
     drawCircle(Color(0xff050609), coreR, center)
-    drawCircle(VibeAmber.copy(alpha = 0.55f), coreR, center, style = Stroke(4f))
+    drawCircle(colors.secondary.copy(alpha = 0.55f), coreR, center, style = Stroke(4f))
     drawCircle(VibeIvory.copy(alpha = 0.92f), coreR, center, style = Stroke(1.5f))
 
     // Orbiting corona sparks
@@ -530,23 +576,23 @@ private fun DrawScope.drawCoronaHalo(frame: LiveVisualFrame, accent: Color) {
         val orbitR = coreR * 1.35f + (s % 5) * minDim * 0.036f
         val sx = cx + cos(base) * orbitR
         val sy = cy + sin(base) * orbitR * 0.86f
-        drawCircle(VibeGold.copy(alpha = 0.4f + 0.5f * frame.treble), 1.6f + frame.beatPulse * 1.4f, Offset(sx, sy))
+        drawCircle(colors.primary.copy(alpha = 0.4f + 0.5f * frame.treble), 1.6f + frame.beatPulse * 1.4f, Offset(sx, sy))
     }
 }
 
 // ---------------------------------------------------------------------------
 // 6. Crystal Kaleidoscope — 8-fold symmetry faceted petals & mirrored arcs
 // ---------------------------------------------------------------------------
-private fun DrawScope.drawKaleidoscope(frame: LiveVisualFrame, accent: Color) {
+private fun DrawScope.drawKaleidoscope(frame: LiveVisualFrame, accent: Color, palette: VisualPalette) {
+    val colors = resolveVibeColors(palette, lerp(VibeLime, accent, 0.35f), VibeCyan, VibeViolet)
     val cx = size.width * 0.5f
     val cy = size.height * 0.5f
     val center = Offset(cx, cy)
     val minDim = size.minDimension
     val maxR = minDim * 0.45f
-    val limeAccent = lerp(VibeLime, accent, 0.35f)
 
     // Subtle jewel ambient center
-    val jewelTint = lerp(VibeCyan, VibeViolet, frame.centroid.coerceIn(0f, 1f))
+    val jewelTint = lerp(colors.secondary, colors.glow, frame.centroid.coerceIn(0f, 1f))
     drawCircle(
         Brush.radialGradient(listOf(jewelTint.copy(alpha = 0.26f), Color.Transparent), center, maxR),
         maxR,
@@ -558,10 +604,11 @@ private fun DrawScope.drawKaleidoscope(frame: LiveVisualFrame, accent: Color) {
     val baseRot = frame.phase * 0.16f + frame.centroid * 0.6f
 
     // 3 crystal layers mirrored inside each of the 8 sectors
+    val midCrystal = if (palette == VisualPalette.Auto) VibeMint else colors.primary
     val layerColors = listOf(
-        lerp(VibeCyan, limeAccent, frame.centroid),
-        lerp(VibeMint, VibeViolet, 1f - frame.centroid * 0.5f),
-        lerp(limeAccent, VibeIvory, 0.4f)
+        lerp(colors.secondary, colors.primary, frame.centroid),
+        lerp(midCrystal, colors.glow, 1f - frame.centroid * 0.5f),
+        lerp(colors.primary, VibeIvory, 0.4f)
     )
 
     for (layer in 0..2) {
@@ -612,7 +659,8 @@ private fun DrawScope.drawKaleidoscope(frame: LiveVisualFrame, accent: Color) {
 // ---------------------------------------------------------------------------
 // 7. Spiral Galaxy — 3-arm logarithmic spiral with nebula dust & starfield
 // ---------------------------------------------------------------------------
-private fun DrawScope.drawGalaxyDrift(frame: LiveVisualFrame, accent: Color) {
+private fun DrawScope.drawGalaxyDrift(frame: LiveVisualFrame, accent: Color, palette: VisualPalette) {
+    val colors = resolveVibeColors(palette, lerp(VibeLime, accent, 0.35f), VibeCyan, VibeViolet)
     val cx = size.width * 0.5f
     val cy = size.height * 0.5f
     val center = Offset(cx, cy)
@@ -622,7 +670,6 @@ private fun DrawScope.drawGalaxyDrift(frame: LiveVisualFrame, accent: Color) {
     val diskAngle = -0.24f
     val cosD = cos(diskAngle)
     val sinD = sin(diskAngle)
-    val limeAccent = lerp(VibeLime, accent, 0.35f)
 
     fun projectGalaxy(r: Float, theta: Float): Offset {
         val lx = cos(theta) * r
@@ -635,8 +682,8 @@ private fun DrawScope.drawGalaxyDrift(frame: LiveVisualFrame, accent: Color) {
         Brush.radialGradient(
             listOf(
                 VibeIvory.copy(alpha = 0.48f + 0.32f * frame.beatPulse),
-                limeAccent.copy(alpha = 0.26f + 0.20f * frame.bass),
-                VibeCyan.copy(alpha = 0.14f + 0.12f * frame.mid),
+                colors.primary.copy(alpha = 0.26f + 0.20f * frame.bass),
+                colors.secondary.copy(alpha = 0.14f + 0.12f * frame.mid),
                 Color.Transparent
             ),
             center,
@@ -649,7 +696,7 @@ private fun DrawScope.drawGalaxyDrift(frame: LiveVisualFrame, accent: Color) {
     // 3 logarithmic spiral arms
     val arms = 3
     val steps = 40
-    val armColors = listOf(VibeCyan, limeAccent, VibeViolet)
+    val armColors = listOf(colors.secondary, colors.primary, colors.glow)
     for (arm in 0 until arms) {
         val armOffset = arm * (2f * PI.toFloat() / arms) + frame.phase * 0.20f
         val path = Path()
@@ -678,9 +725,9 @@ private fun DrawScope.drawGalaxyDrift(frame: LiveVisualFrame, accent: Color) {
         val twinkle = 0.45f + 0.55f * sin(frame.time * (2.5f + s % 4) + s).absoluteValue
         val starCol = when (s % 4) {
             0 -> VibeIvory
-            1 -> VibeCyan
-            2 -> limeAccent
-            else -> VibeGold
+            1 -> colors.secondary
+            2 -> colors.primary
+            else -> if (palette == VisualPalette.Auto) VibeGold else colors.glow
         }
         val starR = (1.1f + (s % 3) * 0.65f + frame.treble * 1.1f) * (0.6f + 0.4f * twinkle)
         drawCircle(starCol.copy(alpha = (0.35f + 0.6f * twinkle) * (1f - t * 0.25f)), starR, pt)
@@ -697,7 +744,8 @@ private fun DrawScope.drawGalaxyDrift(frame: LiveVisualFrame, accent: Color) {
 // ---------------------------------------------------------------------------
 // 8. Hi-res Spectrogram — scrolling waterfall heatmap + live trace overlay
 // ---------------------------------------------------------------------------
-private fun DrawScope.drawSpectrogram(frame: LiveVisualFrame, accent: Color) {
+private fun DrawScope.drawSpectrogram(frame: LiveVisualFrame, accent: Color, palette: VisualPalette) {
+    val colors = resolveVibeColors(palette, lerp(VibeLime, accent, 0.35f), VibeMint, VibeEmerald)
     val padX = size.width * 0.06f
     val padTop = size.height * 0.09f
     val padBottom = size.height * 0.14f
@@ -712,7 +760,6 @@ private fun DrawScope.drawSpectrogram(frame: LiveVisualFrame, accent: Color) {
     val cols = 32
     val cellW = areaW / cols
     val rowH = waterfallH / rowCount
-    val limeAccent = lerp(VibeLime, accent, 0.35f)
 
     // Waterfall heatmap: newest row at bottom (just above live trace), scrolling upward
     for (r in 0 until rowCount) {
@@ -723,7 +770,7 @@ private fun DrawScope.drawSpectrogram(frame: LiveVisualFrame, accent: Color) {
         for (c in 0 until cols) {
             val u = (c + 0.5f) / cols
             val valBand = sampleBand(spectrum, u)
-            val color = spectrogramColor(valBand, accent).copy(alpha = ageFade)
+            val color = spectrogramColor(valBand, accent, palette).copy(alpha = ageFade)
             drawRect(
                 color = color,
                 topLeft = Offset(padX + c * cellW, y),
@@ -734,14 +781,14 @@ private fun DrawScope.drawSpectrogram(frame: LiveVisualFrame, accent: Color) {
 
     // Studio border & subtle frequency grid lines
     drawRect(
-        VibeMint.copy(alpha = 0.22f),
+        colors.secondary.copy(alpha = 0.22f),
         Offset(padX, padTop),
         Size(areaW, waterfallH),
         style = Stroke(1f)
     )
     for (tick in 1..3) {
         val gx = padX + areaW * (tick / 4f)
-        drawLine(VibeMint.copy(alpha = 0.12f), Offset(gx, padTop), Offset(gx, padTop + waterfallH), 1f)
+        drawLine(colors.secondary.copy(alpha = 0.12f), Offset(gx, padTop), Offset(gx, padTop + waterfallH), 1f)
     }
 
     // Razor-sharp live frequency trace overlay below waterfall
@@ -768,24 +815,24 @@ private fun DrawScope.drawSpectrogram(frame: LiveVisualFrame, accent: Color) {
 
     drawPath(
         fillPath,
-        Brush.verticalGradient(listOf(limeAccent.copy(alpha = 0.34f), VibeEmerald.copy(alpha = 0.05f)), traceTop, baseY)
+        Brush.verticalGradient(listOf(colors.primary.copy(alpha = 0.34f), colors.glow.copy(alpha = 0.05f)), traceTop, baseY)
     )
-    drawPath(tracePath, limeAccent.copy(alpha = 0.24f), style = Stroke(7f, cap = StrokeCap.Round))
-    drawPath(tracePath, limeAccent, style = Stroke(2.2f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    drawPath(tracePath, colors.primary.copy(alpha = 0.24f), style = Stroke(7f, cap = StrokeCap.Round))
+    drawPath(tracePath, colors.primary, style = Stroke(2.2f, cap = StrokeCap.Round, join = StrokeJoin.Round))
     drawPath(tracePath, VibeIvory.copy(alpha = 0.8f), style = Stroke(0.9f, cap = StrokeCap.Round))
-    drawLine(VibeMint.copy(alpha = 0.35f), Offset(padX, baseY), Offset(padX + areaW, baseY), 1.2f)
+    drawLine(colors.secondary.copy(alpha = 0.35f), Offset(padX, baseY), Offset(padX + areaW, baseY), 1.2f)
 }
 
 // ---------------------------------------------------------------------------
 // 9. Synthwave Grid — MilkDrop Horizon Grid + segmented bass sun + sky arcs
 // ---------------------------------------------------------------------------
-private fun DrawScope.drawLaserGrid(frame: LiveVisualFrame, accent: Color) {
+private fun DrawScope.drawLaserGrid(frame: LiveVisualFrame, accent: Color, palette: VisualPalette) {
+    val colors = resolveVibeColors(palette, lerp(VibeLime, accent, 0.3f), VibeCyan, VibeMagenta)
     val w = size.width
     val h = size.height
     val cx = w * 0.5f
     val yHorizon = h * 0.45f
     val minDim = size.minDimension
-    val limeAccent = lerp(VibeLime, accent, 0.3f)
 
     // Twilight sky backdrop
     drawRect(
@@ -813,7 +860,7 @@ private fun DrawScope.drawLaserGrid(frame: LiveVisualFrame, accent: Color) {
                 .coerceIn(h * 0.06f, yHorizon - 4f)
             if (i == 0) arcPath.moveTo(x, y) else arcPath.lineTo(x, y)
         }
-        val arcCol = if (layer == 0) VibeCyan else limeAccent
+        val arcCol = if (layer == 0) colors.secondary else colors.primary
         drawPath(arcPath, arcCol.copy(alpha = 0.20f), style = Stroke(7f, cap = StrokeCap.Round))
         drawPath(arcPath, arcCol.copy(alpha = 0.78f), style = Stroke(1.8f, cap = StrokeCap.Round))
     }
@@ -821,9 +868,14 @@ private fun DrawScope.drawLaserGrid(frame: LiveVisualFrame, accent: Color) {
     // Pulsing segmented bass sun clipped above horizon
     val sunR = minDim * (0.185f + 0.045f * frame.bass + 0.025f * frame.beatPulse)
     val sunCenter = Offset(cx, yHorizon - sunR * 0.14f)
+    val sunStops = if (palette == VisualPalette.Auto) {
+        listOf(VibeIvory, VibeGold, Color(0xffff5e7e), VibeViolet)
+    } else {
+        listOf(VibeIvory, colors.primary, colors.glow, colors.secondary)
+    }
     clipRect(0f, 0f, w, yHorizon) {
         drawCircle(
-            Brush.radialGradient(listOf(VibeMagenta.copy(alpha = 0.35f + 0.25f * frame.bass), Color.Transparent), sunCenter, sunR * 1.65f),
+            Brush.radialGradient(listOf(colors.glow.copy(alpha = 0.35f + 0.25f * frame.bass), Color.Transparent), sunCenter, sunR * 1.65f),
             sunR * 1.65f,
             sunCenter
         )
@@ -833,7 +885,7 @@ private fun DrawScope.drawLaserGrid(frame: LiveVisualFrame, accent: Color) {
         clipPath(sunPath) {
             drawRect(
                 Brush.verticalGradient(
-                    listOf(VibeIvory, VibeGold, Color(0xffff5e7e), VibeViolet),
+                    sunStops,
                     startY = sunCenter.y - sunR,
                     endY = sunCenter.y + sunR
                 ),
@@ -866,7 +918,7 @@ private fun DrawScope.drawLaserGrid(frame: LiveVisualFrame, accent: Color) {
     for (i in -rayCount / 2..rayCount / 2) {
         val norm = i / (rayCount / 2f)
         val bottomX = cx + norm * w * 1.05f
-        val col = if (i % 2 == 0) VibeCyan else VibeMagenta
+        val col = if (i % 2 == 0) colors.secondary else colors.glow
         drawLine(
             col.copy(alpha = 0.45f + 0.25f * frame.energy),
             Offset(cx, yHorizon),
@@ -882,27 +934,28 @@ private fun DrawScope.drawLaserGrid(frame: LiveVisualFrame, accent: Color) {
         val frac = ((r / gridRows.toFloat()) + travel / gridRows) % 1f
         val y = yHorizon + (h - yHorizon) * (frac * frac)
         val alpha = (0.18f + frac * 0.72f).coerceIn(0f, 0.92f)
-        val rowCol = lerp(VibeMagenta, VibeCyan, frac)
+        val rowCol = lerp(colors.glow, colors.secondary, frac)
         drawLine(rowCol.copy(alpha = alpha), Offset(0f, y), Offset(w, y), strokeWidth = 1.1f + frac * 1.4f)
     }
 
     // Glowing horizon laser line
-    drawLine(VibeMagenta.copy(alpha = 0.32f), Offset(0f, yHorizon), Offset(w, yHorizon), strokeWidth = 10f)
-    drawLine(VibeCyan.copy(alpha = 0.90f), Offset(0f, yHorizon), Offset(w, yHorizon), strokeWidth = 2.4f)
+    drawLine(colors.glow.copy(alpha = 0.32f), Offset(0f, yHorizon), Offset(w, yHorizon), strokeWidth = 10f)
+    drawLine(colors.secondary.copy(alpha = 0.90f), Offset(0f, yHorizon), Offset(w, yHorizon), strokeWidth = 2.4f)
     drawLine(VibeIvory.copy(alpha = 0.75f), Offset(0f, yHorizon), Offset(w, yHorizon), strokeWidth = 1.0f)
 }
 
 // ---------------------------------------------------------------------------
 // Miniature Preview Swatches for the 2-column Picker
 // ---------------------------------------------------------------------------
-private fun DrawScope.swatchStargate3D(accent: Color) {
+private fun DrawScope.swatchStargate3D(accent: Color, palette: VisualPalette) {
+    val colors = resolveVibeColors(palette, lerp(VibeLime, accent, 0.3f), VibeCyan, VibeEmerald)
     drawRect(VibeDeepSpace)
     val c = Offset(size.width * 0.5f, size.height * 0.5f)
-    drawCircle(Brush.radialGradient(listOf(VibeCyan.copy(alpha = 0.32f), Color.Transparent), c, size.height * 0.6f), size.height * 0.6f, c)
+    drawCircle(Brush.radialGradient(listOf(colors.secondary.copy(alpha = 0.32f), Color.Transparent), c, size.height * 0.6f), size.height * 0.6f, c)
     val radii = floatArrayOf(0.42f, 0.31f, 0.21f, 0.12f)
     for ((i, rf) in radii.withIndex()) {
         val r = size.height * rf
-        val col = if (i % 2 == 0) VibeCyan else lerp(VibeLime, accent, 0.3f)
+        val col = if (i % 2 == 0) colors.secondary else colors.primary
         val alpha = 0.92f - i * 0.16f
         if (i % 2 == 0) {
             drawPath(buildPolygonPath(c.x, c.y, r, 8, i * 0.2f), col.copy(alpha = alpha), style = Stroke(1.8f))
@@ -912,11 +965,12 @@ private fun DrawScope.swatchStargate3D(accent: Color) {
     }
 }
 
-private fun DrawScope.swatchNebulaWarp(accent: Color) {
+private fun DrawScope.swatchNebulaWarp(accent: Color, palette: VisualPalette) {
+    val colors = resolveVibeColors(palette, lerp(VibeLime, accent, 0.3f), VibeCyan, VibeViolet)
     drawRect(VibeDeepSpace)
     val c = Offset(size.width * 0.5f, size.height * 0.5f)
     val maxR = size.height * 0.44f
-    drawCircle(Brush.radialGradient(listOf(VibeIvory.copy(alpha = 0.35f), VibeViolet.copy(alpha = 0.22f), Color.Transparent), c, maxR), maxR, c)
+    drawCircle(Brush.radialGradient(listOf(VibeIvory.copy(alpha = 0.35f), colors.glow.copy(alpha = 0.22f), Color.Transparent), c, maxR), maxR, c)
     for (arm in 0 until 5) {
         val base = arm * (2f * PI.toFloat() / 5f)
         val path = Path()
@@ -928,16 +982,16 @@ private fun DrawScope.swatchNebulaWarp(accent: Color) {
             val y = c.y + sin(theta) * r
             if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
         }
-        val col = if (arm % 2 == 0) VibeCyan else lerp(VibeLime, accent, 0.3f)
+        val col = if (arm % 2 == 0) colors.secondary else colors.primary
         drawPath(path, col.copy(alpha = 0.85f), style = Stroke(1.8f, cap = StrokeCap.Round))
     }
 }
 
-private fun DrawScope.swatchFrequencyPeaks(accent: Color) {
+private fun DrawScope.swatchFrequencyPeaks(accent: Color, palette: VisualPalette) {
+    val colors = resolveVibeColors(palette, lerp(VibeLime, accent, 0.3f), VibeMint, VibeEmerald)
     drawRect(VibeObsidian)
     val w = size.width
     val h = size.height
-    val limeCol = lerp(VibeLime, accent, 0.3f)
     for (row in 4 downTo 0) {
         val z = row / 4f
         val baseY = lerpf(h * 0.84f, h * 0.34f, z)
@@ -950,12 +1004,13 @@ private fun DrawScope.swatchFrequencyPeaks(accent: Color) {
             val y = baseY - heights[i] * h * 0.28f * (1f - z * 0.45f)
             if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
         }
-        val col = lerp(limeCol, VibeEmerald, z)
+        val col = lerp(colors.primary, colors.glow, z)
         drawPath(path, col.copy(alpha = 0.95f - z * 0.55f), style = Stroke(2.0f - z * 0.8f, cap = StrokeCap.Round))
     }
 }
 
-private fun DrawScope.swatchSilkPhase(accent: Color) {
+private fun DrawScope.swatchSilkPhase(accent: Color, palette: VisualPalette) {
+    val colors = resolveVibeColors(palette, lerp(VibeLime, accent, 0.3f), VibeCyan, VibeViolet)
     drawRect(Color(0xff060a0f))
     val cx = size.width * 0.5f
     val cy = size.height * 0.5f
@@ -970,21 +1025,22 @@ private fun DrawScope.swatchSilkPhase(accent: Color) {
             if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
         }
         path.close()
-        val col = if (echo == 0) lerp(VibeCyan, lerp(VibeLime, accent, 0.3f), 0.4f) else VibeViolet.copy(alpha = 0.35f)
+        val col = if (echo == 0) lerp(colors.secondary, colors.primary, 0.4f) else colors.glow.copy(alpha = 0.35f)
         drawPath(path, col, style = Stroke(if (echo == 0) 2.2f else 1.2f))
     }
 }
 
-private fun DrawScope.swatchCoronaHalo(accent: Color) {
+private fun DrawScope.swatchCoronaHalo(accent: Color, palette: VisualPalette) {
+    val colors = resolveVibeColors(palette, VibeGold, VibeAmber, lerp(VibeLime, accent, 0.3f))
     drawRect(Color(0xff08060a))
     val c = Offset(size.width * 0.5f, size.height * 0.5f)
     val coreR = size.height * 0.16f
-    drawCircle(Brush.radialGradient(listOf(VibeGold.copy(alpha = 0.45f), Color.Transparent), c, size.height * 0.48f), size.height * 0.48f, c)
+    drawCircle(Brush.radialGradient(listOf(colors.primary.copy(alpha = 0.45f), Color.Transparent), c, size.height * 0.48f), size.height * 0.48f, c)
     for (i in 0 until 20) {
         val a = i * (2f * PI.toFloat() / 20f)
         val len = size.height * (0.28f + 0.14f * sin(i * 1.9f).absoluteValue)
         drawLine(
-            if (i % 2 == 0) VibeGold else VibeIvory,
+            if (i % 2 == 0) colors.primary else VibeIvory,
             Offset(c.x + cos(a) * coreR, c.y + sin(a) * coreR),
             Offset(c.x + cos(a) * len, c.y + sin(a) * len),
             1.6f,
@@ -995,12 +1051,12 @@ private fun DrawScope.swatchCoronaHalo(accent: Color) {
     drawCircle(VibeIvory, coreR, c, style = Stroke(1.3f))
 }
 
-private fun DrawScope.swatchKaleidoscope(accent: Color) {
+private fun DrawScope.swatchKaleidoscope(accent: Color, palette: VisualPalette) {
+    val colors = resolveVibeColors(palette, lerp(VibeLime, accent, 0.3f), VibeCyan, VibeViolet)
     drawRect(Color(0xff080710))
     val c = Offset(size.width * 0.5f, size.height * 0.5f)
     val rOuter = size.height * 0.42f
     val rMid = size.height * 0.24f
-    val limeCol = lerp(VibeLime, accent, 0.3f)
     for (k in 0 until 8) {
         val a = k * (PI.toFloat() / 4f)
         val p = Path().apply {
@@ -1010,17 +1066,18 @@ private fun DrawScope.swatchKaleidoscope(accent: Color) {
             lineTo(c.x + cos(a + 0.2f) * rMid, c.y + sin(a + 0.2f) * rMid)
             close()
         }
-        val col = if (k % 2 == 0) VibeCyan else limeCol
+        val col = if (k % 2 == 0) colors.secondary else colors.primary
         drawPath(p, col.copy(alpha = 0.22f))
         drawPath(p, col.copy(alpha = 0.88f), style = Stroke(1.4f))
     }
 }
 
-private fun DrawScope.swatchGalaxyDrift(accent: Color) {
+private fun DrawScope.swatchGalaxyDrift(accent: Color, palette: VisualPalette) {
+    val colors = resolveVibeColors(palette, lerp(VibeLime, accent, 0.3f), VibeCyan, VibeViolet)
     drawRect(VibeDeepSpace)
     val c = Offset(size.width * 0.5f, size.height * 0.5f)
     val maxR = size.height * 0.44f
-    drawCircle(Brush.radialGradient(listOf(VibeIvory.copy(alpha = 0.6f), VibeCyan.copy(alpha = 0.2f), Color.Transparent), c, maxR), maxR, c)
+    drawCircle(Brush.radialGradient(listOf(VibeIvory.copy(alpha = 0.6f), colors.secondary.copy(alpha = 0.2f), Color.Transparent), c, maxR), maxR, c)
     for (arm in 0 until 3) {
         val offset = arm * (2f * PI.toFloat() / 3f)
         val path = Path()
@@ -1032,12 +1089,13 @@ private fun DrawScope.swatchGalaxyDrift(accent: Color) {
             val y = c.y + sin(theta) * r * 0.72f
             if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
         }
-        val col = if (arm == 0) VibeCyan else lerp(VibeLime, accent, 0.3f)
+        val col = if (arm == 0) colors.secondary else colors.primary
         drawPath(path, col.copy(alpha = 0.85f), style = Stroke(2.2f, cap = StrokeCap.Round))
     }
 }
 
-private fun DrawScope.swatchSpectrogram(accent: Color) {
+private fun DrawScope.swatchSpectrogram(accent: Color, palette: VisualPalette) {
+    val colors = resolveVibeColors(palette, lerp(VibeLime, accent, 0.3f), VibeMint, VibeEmerald)
     drawRect(VibeObsidian)
     val padX = 10f
     val padY = 8f
@@ -1051,7 +1109,7 @@ private fun DrawScope.swatchSpectrogram(accent: Color) {
         for (c in 0 until cols) {
             val energy = (0.25f + 0.65f * sin(c * 0.6f + r * 0.5f).absoluteValue).coerceIn(0f, 1f)
             drawRect(
-                spectrogramColor(energy, accent),
+                spectrogramColor(energy, accent, palette),
                 Offset(padX + c * cw, padY + r * rh),
                 Size((cw - 1f).coerceAtLeast(1f), (rh - 1f).coerceAtLeast(1f))
             )
@@ -1065,10 +1123,11 @@ private fun DrawScope.swatchSpectrogram(accent: Color) {
         val y = base - sin(u * PI.toFloat() * 2.2f).absoluteValue * (h * 0.22f)
         if (c == 0) trace.moveTo(x, y) else trace.lineTo(x, y)
     }
-    drawPath(trace, lerp(VibeLime, accent, 0.3f), style = Stroke(1.8f, cap = StrokeCap.Round))
+    drawPath(trace, colors.primary, style = Stroke(1.8f, cap = StrokeCap.Round))
 }
 
-private fun DrawScope.swatchLaserGrid(accent: Color) {
+private fun DrawScope.swatchLaserGrid(accent: Color, palette: VisualPalette) {
+    val colors = resolveVibeColors(palette, lerp(VibeLime, accent, 0.3f), VibeCyan, VibeMagenta)
     val w = size.width
     val h = size.height
     val cx = w * 0.5f
@@ -1076,10 +1135,15 @@ private fun DrawScope.swatchLaserGrid(accent: Color) {
     drawRect(Brush.verticalGradient(listOf(Color(0xff080614), Color(0xff231036))), Offset.Zero, Size(w, yH))
     drawRect(Color(0xff070813), Offset(0f, yH), Size(w, h - yH))
     val sunR = h * 0.24f
+    val sunStops = if (palette == VisualPalette.Auto) {
+        listOf(VibeGold, Color(0xffff5e7e), VibeViolet)
+    } else {
+        listOf(colors.primary, colors.glow, colors.secondary)
+    }
     clipRect(0f, 0f, w, yH) {
         drawCircle(
             Brush.verticalGradient(
-                listOf(VibeGold, Color(0xffff5e7e), VibeViolet),
+                sunStops,
                 startY = yH - sunR,
                 endY = yH
             ),
@@ -1088,12 +1152,12 @@ private fun DrawScope.swatchLaserGrid(accent: Color) {
         )
     }
     for (i in -3..3) {
-        drawLine(VibeCyan.copy(alpha = 0.7f), Offset(cx, yH), Offset(cx + i * w * 0.24f, h), 1.2f)
+        drawLine(colors.secondary.copy(alpha = 0.7f), Offset(cx, yH), Offset(cx + i * w * 0.24f, h), 1.2f)
     }
     for (r in 1..3) {
         val f = r / 3f
         val y = yH + (h - yH) * f * f
-        drawLine(VibeMagenta.copy(alpha = 0.7f), Offset(0f, y), Offset(w, y), 1.2f)
+        drawLine(colors.glow.copy(alpha = 0.7f), Offset(0f, y), Offset(w, y), 1.2f)
     }
-    drawLine(VibeCyan, Offset(0f, yH), Offset(w, yH), 1.6f)
+    drawLine(colors.secondary, Offset(0f, yH), Offset(w, yH), 1.6f)
 }

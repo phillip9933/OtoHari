@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.sp
 import app.otohari.core.*
 import app.otohari.home.HomeModel
 import app.otohari.playback.LibraryPlayer
+import app.otohari.playback.SavedMusic
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -56,6 +57,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.WeakHashMap
+import kotlin.random.Random
 
 private const val ARTIST_PREFS = ArtistPageLayout.PREFS_NAME
 private const val ARTIST_LIBRARY_ONLY_KEY = "interface.artist.library_only"
@@ -248,8 +250,10 @@ internal fun PhoneArtistHeader(
     val section = source.artistSection
     val language = LocalLanguage.current.active
     val context = LocalContext.current
+    val store = LocalCoverPlayer.current?.downloads
     val state = rememberArtistPageState(account, artist.id)
     var options by remember(artist.id, section) { mutableStateOf(false) }
+    var downloadOptionsOpen by remember(artist.id) { mutableStateOf(false) }
     var reading by remember(artist.id) { mutableStateOf(false) }
     val topBringIntoView = remember { BringIntoViewRequester() }
 
@@ -312,6 +316,16 @@ internal fun PhoneArtistHeader(
         )
     }
 
+    if (downloadOptionsOpen && store != null) {
+        ArtistDownloadOptionsSheet(
+            account = account,
+            artist = artist,
+            store = store,
+            expired = expired,
+            onDismiss = { downloadOptionsOpen = false }
+        )
+    }
+
     Column(
         Modifier.fillMaxWidth().bringIntoViewRequester(topBringIntoView),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -357,6 +371,13 @@ internal fun PhoneArtistHeader(
                         }
                         DropdownMenuItem(text = { Text("Play queue") }, onClick = { options = false; queue() })
                         downloads { options = false }
+                        if (store != null && count > 0) {
+                            DropdownMenuItem(
+                                text = { Text("Download options") },
+                                leadingIcon = { Icon(painterResource(R.drawable.oh_download), null, Modifier.size(18.dp)) },
+                                onClick = { options = false; downloadOptionsOpen = true }
+                            )
+                        }
                         effectiveSettings?.let { openSettings ->
                             DropdownMenuItem(
                                 text = { Text(language[InterfaceLabel.Settings]) },
@@ -1782,6 +1803,262 @@ internal fun DiscographyReleaseRow(
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+private enum class ArtistDownloadChoice(
+    val mode: ArtistDownloadMode,
+    val title: String,
+    val subtitle: String
+) {
+    Full(
+        ArtistDownloadMode.FullDiscography,
+        "Full discography",
+        "Download all available artist tracks"
+    ),
+    Top20(
+        ArtistDownloadMode.TopTracks(ArtistDownloadPlan.DEFAULT_TOP_TRACKS_LIMIT),
+        "Top 20 tracks",
+        "Prioritize favorites, highest-rated, and most-played"
+    ),
+    Shuffled25(
+        ArtistDownloadMode.ShuffledMix(ArtistDownloadPlan.DEFAULT_SHUFFLED_MIX_LIMIT),
+        "Shuffled 25-track mix",
+        "A fresh randomized mix of up to 25 tracks"
+    )
+}
+
+private suspend fun loadArtistDownloadSelection(
+    account: DroppedNeedle.Session,
+    artist: Pin,
+    store: SavedMusic,
+    mode: ArtistDownloadMode
+): List<Track> {
+    val allTracks = mutableListOf<Track>()
+    val playCounts = mutableMapOf<String, Long>()
+    val seenCursors = mutableSetOf<String>()
+    var cursor: String? = null
+    for (pageIndex in 0 until 20) {
+        currentCoroutineContext().ensureActive()
+        val page = account.tracks(false, cursor = cursor, source = artist, limit = 100)
+        allTracks.addAll(page.tracks)
+        playCounts.putAll(page.serverPlays)
+        val next = page.next ?: break
+        if (!seenCursors.add(next)) break
+        cursor = next
+    }
+    val uniqueTracks = allTracks.distinctBy { it.id }
+    val signals = if (mode is ArtistDownloadMode.TopTracks && uniqueTracks.isNotEmpty()) {
+        val ledger = store.feedback.value
+        val serverFavorites = runCatching { account.favoriteIDs() }.getOrElse { e ->
+            if (e is CancellationException || e is SessionExpired) throw e
+            emptySet()
+        }
+        val favorites = buildSet {
+            addAll(serverFavorites)
+            for (track in uniqueTracks) {
+                val edit = ledger[track.id, FeedbackField.Favorite]
+                if (edit?.value == 1) add(track.id) else if (edit?.value == 0) remove(track.id)
+            }
+        }
+        val serverRatings = runCatching { account.ratings(uniqueTracks) }.getOrElse { e ->
+            if (e is CancellationException || e is SessionExpired) throw e
+            emptyMap()
+        }
+        val ratings = buildMap {
+            putAll(serverRatings)
+            for (track in uniqueTracks) {
+                ledger[track.id, FeedbackField.Rating]?.value?.let { put(track.id, it) }
+            }
+        }
+        val popularityPage = runCatching {
+            BrowseSource(Destination.Artists, artist, artistSection = ArtistSection.Popularity)
+                .load(account, HomeLayout.restore())
+                .page
+        }.getOrElse { e ->
+            if (e is CancellationException || e is SessionExpired) throw e
+            null
+        }
+        popularityPage?.serverPlays?.forEach { (id, count) ->
+            playCounts[id] = maxOf(playCounts[id] ?: 0L, count)
+        }
+        ArtistTrackSignals(
+            favoritedIds = favorites,
+            ratings = ratings,
+            playCounts = playCounts,
+            popularityOrder = popularityPage?.tracks.orEmpty().map { it.id }
+        )
+    } else {
+        ArtistTrackSignals()
+    }
+    return ArtistDownloadPlan.select(
+        tracks = uniqueTracks,
+        mode = mode,
+        seed = Random.nextLong(),
+        signals = signals
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ArtistDownloadOptionsSheet(
+    account: DroppedNeedle.Session,
+    artist: Pin,
+    store: SavedMusic,
+    expired: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val language = LocalLanguage.current.active
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    val downloadState by store.status.collectAsState()
+    val offline = account.offlineOnly || store.offlineOnly
+    var selected by remember(artist.id) { mutableStateOf(ArtistDownloadChoice.Full) }
+    var preparing by remember(artist.id) { mutableStateOf(false) }
+    var errorMessage by remember(artist.id) { mutableStateOf<String?>(null) }
+    val card = RoundedCornerShape(12.dp)
+    val dividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .46f)
+
+    ModalBottomSheet(
+        onDismissRequest = { if (!preparing) onDismiss() },
+        sheetState = sheetState,
+        containerColor = panel,
+        contentColor = lettering
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                "Download options",
+                color = lettering,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                artist.title,
+                color = muted,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            if (offline) {
+                Text(
+                    "Turn off offline mode to download.",
+                    color = muted,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+
+            Column(Modifier.fillMaxWidth().phonePanel(ink, card).selectableGroup()) {
+                ArtistDownloadChoice.entries.forEachIndexed { index, choice ->
+                    if (index > 0) HorizontalDivider(color = dividerColor)
+                    val active = selected == choice
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .selectable(
+                                selected = active,
+                                enabled = !preparing,
+                                role = Role.RadioButton
+                            ) {
+                                selected = choice
+                                errorMessage = null
+                            }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        RadioButton(
+                            selected = active,
+                            onClick = null,
+                            enabled = !preparing,
+                            colors = RadioButtonDefaults.colors(
+                                selectedColor = lime,
+                                unselectedColor = muted
+                            )
+                        )
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(choice.title, color = lettering, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                choice.subtitle,
+                                color = muted,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (preparing) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    LinearProgressIndicator(Modifier.weight(1f), color = lime)
+                    Text("Preparing…", color = muted, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+
+            errorMessage?.let { message ->
+                Text(message, color = warning, style = MaterialTheme.typography.bodySmall)
+            }
+
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SecondaryButton(
+                    onClick = onDismiss,
+                    enabled = !preparing
+                ) {
+                    Text(language[InterfaceLabel.Cancel])
+                }
+                PrimaryButton(
+                    onClick = {
+                        if (preparing || offline || downloadState.busy) return@PrimaryButton
+                        preparing = true
+                        errorMessage = null
+                        scope.launch {
+                            try {
+                                val tracks = loadArtistDownloadSelection(account, artist, store, selected.mode)
+                                if (tracks.isEmpty()) {
+                                    errorMessage = "No tracks available to download."
+                                } else {
+                                    store.save(tracks)
+                                    onDismiss()
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: SessionExpired) {
+                                onDismiss()
+                                expired()
+                            } catch (_: Exception) {
+                                errorMessage = "Couldn’t load artist tracks right now."
+                            } finally {
+                                preparing = false
+                            }
+                        }
+                    },
+                    enabled = !preparing && !offline && !downloadState.busy
+                ) {
+                    Icon(painterResource(R.drawable.oh_download), null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (downloadState.busy) "Busy…" else "Download",
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }

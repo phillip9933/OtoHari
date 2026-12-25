@@ -14,6 +14,8 @@ import app.otohari.core.StreamQuality
 import app.otohari.core.DownloadPolicy
 import app.otohari.core.AheadProfile
 import app.otohari.core.Visualizer
+import app.otohari.core.VisualPalette
+import app.otohari.core.VisualSpeed
 import app.otohari.core.RecordSpeed
 import app.otohari.core.MiniLayout
 import app.otohari.core.StartScreen
@@ -96,6 +98,22 @@ class PlaybackPreferences internal constructor(
         rememberSignal(if (style.audioReactive) style else old)
         visual.value = style
         prefs.edit().putString("visualizer", style.key).apply()
+    }
+
+    private val paletteState = MutableStateFlow(VisualPalette.restore(prefs.getString("visualPalette", null)))
+    val visualPalette = paletteState.asStateFlow()
+
+    fun setVisualPalette(value: VisualPalette) {
+        paletteState.value = value
+        prefs.edit().putString("visualPalette", value.key).apply()
+    }
+
+    private val speedState = MutableStateFlow(VisualSpeed.restore(prefs.getString("visualSpeed", null)))
+    val visualSpeed = speedState.asStateFlow()
+
+    fun setVisualSpeed(value: VisualSpeed) {
+        speedState.value = value
+        prefs.edit().putString("visualSpeed", value.key).apply()
     }
 
     private val level = MutableStateFlow(prefs.getInt("volumePercent", 100).coerceIn(0, 100))

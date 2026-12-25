@@ -198,4 +198,33 @@ class VisualizerTest {
         repeat(8) { waterfall.sample(DoubleArray(8) { 0.5 }) }
         assertEquals(8, waterfall.paths().size)
     }
+
+    @Test fun visualPaletteAndSpeedRestoreAndExposeExpectedValues() {
+        assertEquals(VisualPalette.Auto, VisualPalette.restore(null))
+        assertEquals(VisualPalette.Auto, VisualPalette.restore("missing"))
+        assertEquals(5, VisualPalette.entries.size)
+        assertEquals(VisualPalette.entries.size, VisualPalette.entries.map { it.key }.distinct().size)
+        assertNull(VisualPalette.Auto.primaryArgb)
+        assertNull(VisualPalette.Auto.secondaryArgb)
+        assertNull(VisualPalette.Auto.glowArgb)
+        for (palette in VisualPalette.entries) {
+            assertEquals(palette, VisualPalette.restore(palette.key))
+            if (palette != VisualPalette.Auto) {
+                assertNotNull(palette.primaryArgb)
+                assertNotNull(palette.secondaryArgb)
+                assertNotNull(palette.glowArgb)
+            }
+        }
+
+        assertEquals(VisualSpeed.Normal, VisualSpeed.restore(null))
+        assertEquals(VisualSpeed.Normal, VisualSpeed.restore("missing"))
+        assertEquals(3, VisualSpeed.entries.size)
+        assertEquals(VisualSpeed.entries.size, VisualSpeed.entries.map { it.key }.distinct().size)
+        for (speed in VisualSpeed.entries) {
+            assertEquals(speed, VisualSpeed.restore(speed.key))
+        }
+        assertEquals(0.6f, VisualSpeed.Chill.multiplier, 1e-6f)
+        assertEquals(1.0f, VisualSpeed.Normal.multiplier, 1e-6f)
+        assertEquals(1.5f, VisualSpeed.Energetic.multiplier, 1e-6f)
+    }
 }
