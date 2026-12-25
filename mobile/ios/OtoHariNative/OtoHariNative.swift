@@ -6,6 +6,9 @@ import OtoHariPlayback
 #if os(iOS) && canImport(CarPlay)
 import CarPlay
 #endif
+#if os(iOS) && canImport(WatchConnectivity)
+import WatchConnectivity
+#endif
 #if os(iOS) && canImport(AppIntents)
 import AppIntents
 #endif
@@ -112,6 +115,9 @@ final class PhoneDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         PhoneDownloadRefresh.register()
+        #if os(iOS) && canImport(WatchConnectivity)
+        PhoneWatchSessionBridge.shared.start()
+        #endif
         return true
     }
 
