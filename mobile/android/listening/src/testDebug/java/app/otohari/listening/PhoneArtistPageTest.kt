@@ -37,6 +37,7 @@ class PhoneArtistPageTest {
     private val groupRequested = "44444444-4444-4444-8444-444444444444"
     private val groupEp = "55555555-5555-4555-8555-555555555555"
     private val groupSingle = "66666666-6666-4666-8666-666666666666"
+    private val similarMbid = "77777777-7777-4777-8777-777777777777"
 
     private fun startServer(): JourneyServer = JourneyServer().also { server ->
         server.artistCapture = mapOf(
@@ -72,7 +73,7 @@ class PhoneArtistPageTest {
 
     private fun mountArtistPage(
         server: JourneyServer,
-        openedAlbums: MutableList<String> = mutableListOf(),
+        openedPins: MutableList<String> = mutableListOf(),
         playedTracks: MutableList<String> = mutableListOf(),
         offline: Boolean = false
     ): Pair<DroppedNeedle.Session, LibraryPlayer> {
@@ -118,7 +119,7 @@ class PhoneArtistPageTest {
                             revision = 0,
                             current = null,
                             expired = {},
-                            open = { albumPin, _ -> openedAlbums.add(albumPin.id) },
+                            open = { targetPin, _ -> openedPins.add(targetPin.id) },
                             change = { _, _ -> },
                             play = { songs, index, _ -> playedTracks.add(songs[index].title) },
                             more = {},
@@ -131,109 +132,198 @@ class PhoneArtistPageTest {
         return account to library
     }
 
-    @Test fun heroHeaderAndInYourLibraryRenderImmediatelyWithoutDiscographySubTabs() {
+    @Test fun heroHeaderAndStackedDefaultLayoutRenderImmediately() {
         val server = startServer()
-        try {
-            val prefs = ui.activity.getSharedPreferences("install", Context.MODE_PRIVATE)
-            prefs.edit().clear().apply()
-            val played = CopyOnWriteArrayList<String>()
-            mountArtistPage(server, playedTracks = played)
+        ui.activity.getSharedPreferences("install", Context.MODE_PRIVATE).edit().clear().apply()
+        File(ui.activity.cacheDir, "artist-discography").deleteRecursively()
+        val played = CopyOnWriteArrayList<String>()
+        mountArtistPage(server, playedTracks = played)
 
-            ui.waitUntilExactlyOneExists(hasText("3 albums · 28 tracks in your library"), 5000)
-            ui.onAllNodesWithText("Full discography", useUnmergedTree = true).onFirst().assertIsDisplayed()
-            ui.onNodeWithText("Play").assertIsDisplayed()
-            ui.onNodeWithText("Shuffle").assertIsDisplayed()
-            ui.onNodeWithText("Artist radio").assertIsDisplayed()
+        ui.waitUntilExactlyOneExists(hasText("3 albums · 28 tracks in your library"), 5000)
+        ui.onNodeWithContentDescription("Back").assertIsDisplayed()
+        ui.onNodeWithContentDescription("More artist options").assertIsDisplayed()
+        ui.onNodeWithText("Play").assertIsDisplayed()
+        ui.onNodeWithText("Shuffle").assertIsDisplayed()
+        ui.onNodeWithText("Artist radio").assertIsDisplayed()
+        ui.onAllNodesWithText("Full discography", useUnmergedTree = true).onFirst().assertIsDisplayed()
 
-            // In your library is active immediately with Your albums + Your tracks directly below.
-            ui.onNode(hasText("In your library") and isSelected()).assertExists()
-            ui.waitUntilExactlyOneExists(hasText("OK Computer"), 5000)
-            ui.waitUntilExactlyOneExists(hasText("Paranoid Android"), 5000)
-            ui.onNodeWithText("EPs").assertDoesNotExist()
-            ui.onNodeWithText("Singles").assertDoesNotExist()
-        } finally {
-        }
+        // In your library with inline Library only checkbox and horizontal album strip.
+        ui.onNodeWithText("In your library").assertIsDisplayed()
+        ui.onNode(hasText("Library only") and isToggleable()).assertIsDisplayed().assertIsOff()
+        ui.waitUntilAtLeastOneExists(hasText("OK Computer"), 5000)
+
+        // Swipeable TrackSpotlight chips and track row.
+        ui.onNode(hasText("Top Songs") and isSelected()).assertIsDisplayed()
+        ui.onNodeWithText("My Favorites").assertIsDisplayed()
+        ui.onNodeWithText("My Rated").assertIsDisplayed()
+        ui.waitUntilExactlyOneExists(hasText("Paranoid Android"), 5000)
+
+        // Full discography stacked directly below with back-to-top and segmented pills.
+        ui.waitUntilExactlyOneExists(hasText("In Rainbows"), 5000)
+        ui.onNode(hasText("Full discography") and isHeading()).performScrollTo().assertIsDisplayed()
+        ui.onNodeWithContentDescription("Back to top").assertIsDisplayed()
+        ui.onNodeWithText("Albums").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("EPs").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Singles").performScrollTo().assertIsDisplayed()
+
+        // Artist bio widget renders cleanly below.
+        ui.onNodeWithText("Artist bio").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("English rock band formed in Abingdon.").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Alternative rock").performScrollTo().assertIsDisplayed()
     }
 
-    @Test fun fullDiscographyShortcutAndSegmentedPillsShowOwnedMissingAndPendingStates() {
+    @Test fun fullDiscographyShortcutBackToTopAndSegmentedPillsWork() {
         val server = startServer()
-        try {
-            ui.activity.getSharedPreferences("install", Context.MODE_PRIVATE).edit().clear().apply()
-            File(ui.activity.cacheDir, "artist-discography").deleteRecursively()
-            val opened = mutableListOf<String>()
-            mountArtistPage(server, openedAlbums = opened)
+        ui.activity.getSharedPreferences("install", Context.MODE_PRIVATE).edit().clear().apply()
+        File(ui.activity.cacheDir, "artist-discography").deleteRecursively()
+        val opened = mutableListOf<String>()
+        mountArtistPage(server, openedPins = opened)
 
-            ui.waitUntilExactlyOneExists(hasText("3 albums · 28 tracks in your library"), 5000)
-            // Click the compact Full discography shortcut near the header.
-            ui.onAllNodesWithText("Full discography").onFirst().performScrollTo().performClick()
+        ui.waitUntilExactlyOneExists(hasText("3 albums · 28 tracks in your library"), 5000)
+        // Click the prominent Full discography ↓ shortcut below the hero action cluster.
+        ui.onAllNodesWithText("Full discography").onFirst().performScrollTo().performClick()
 
-            // Segmented pill bar appears under Full discography.
-            ui.waitUntilExactlyOneExists(hasText("In Rainbows"), 5000)
-            ui.onNodeWithText("Albums").assertIsDisplayed()
-            ui.onNodeWithText("EPs").assertIsDisplayed()
-            ui.onNodeWithText("Singles").assertIsDisplayed()
+        ui.waitUntilExactlyOneExists(hasText("In Rainbows"), 5000)
+        ui.onNodeWithText("In library").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithContentDescription("Play OK Computer").assertIsDisplayed()
+        ui.onNodeWithText("2007").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithContentDescription("Request album In Rainbows").assertIsDisplayed()
+        ui.onNodeWithText("2011 · Requested").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithContentDescription("The King of Limbs Requested").assertIsDisplayed()
 
-            // Owned, missing, and requested states render cleanly.
-            ui.onNodeWithText("In library").performScrollTo().assertIsDisplayed()
-            ui.onNodeWithContentDescription("Play OK Computer").assertIsDisplayed()
-            ui.onNodeWithText("2007").performScrollTo().assertIsDisplayed()
-            ui.onNodeWithContentDescription("Request album In Rainbows").assertIsDisplayed()
-            ui.onNodeWithText("2011 · Requested").performScrollTo().assertIsDisplayed()
-            ui.onNodeWithContentDescription("The King of Limbs Requested").assertIsDisplayed()
+        // Tapping owned row opens the library album.
+        ui.onAllNodesWithText("OK Computer").onLast().performScrollTo().performClick()
+        assertEquals(listOf("alb01"), opened)
 
-            // Tapping owned row opens the library album.
-            ui.onNodeWithText("OK Computer").performScrollTo().performClick()
-            assertEquals(listOf("alb01"), opened)
+        // Switch to EPs and Singles.
+        ui.onNodeWithText("EPs").performScrollTo().performClick()
+        ui.waitUntilExactlyOneExists(hasText("Airbag / How Am I Driving?"), 5000)
+        ui.onNodeWithText("Singles").performScrollTo().performClick()
+        ui.waitUntilExactlyOneExists(hasText("Creep"), 5000)
 
-            // Switch to EPs and Singles.
-            ui.onNodeWithText("EPs").performScrollTo().performClick()
-            ui.waitUntilExactlyOneExists(hasText("Airbag / How Am I Driving?"), 5000)
-            ui.onNodeWithText("Singles").performScrollTo().performClick()
-            ui.waitUntilExactlyOneExists(hasText("Creep"), 5000)
-        } finally {
-        }
+        // Tap ↑ back-to-top button.
+        ui.onNodeWithContentDescription("Back to top").performScrollTo().performClick()
+        ui.waitForIdle()
+        ui.onNodeWithText("Play").assertIsDisplayed()
     }
 
-    @Test fun libraryOnlyTogglePersistsInSharedPreferencesAndBlocksDiscographyTab() {
+    @Test fun trackSpotlightSwitchesBetweenTopSongsFavoritesAndRated() {
         val server = startServer()
-        try {
-            val prefs = ui.activity.getSharedPreferences("install", Context.MODE_PRIVATE)
-            prefs.edit().clear().apply()
-            mountArtistPage(server)
+        ui.activity.getSharedPreferences("install", Context.MODE_PRIVATE).edit().clear().apply()
+        File(ui.activity.cacheDir, "artist-discography").deleteRecursively()
+        mountArtistPage(server)
 
-            ui.waitUntilExactlyOneExists(hasText("OK Computer"), 5000)
-            ui.onNodeWithText("Library only").performScrollTo().performClick()
-            ui.waitForIdle()
-            assertTrue(prefs.getBoolean("interface.artist.library_only", false))
-            ui.onNode(hasText("Full discography") and isSelectable()).assertIsNotEnabled()
-        } finally {
-        }
+        ui.waitUntilExactlyOneExists(hasText("Paranoid Android"), 5000)
+        ui.onNode(hasText("Top Songs") and isSelected()).assertExists()
+
+        ui.onNodeWithText("My Favorites").performScrollTo().performClick()
+        ui.waitUntilExactlyOneExists(hasText("My Favorites") and isSelected(), 5000)
+        ui.waitUntilExactlyOneExists(hasText("Paranoid Android"), 5000)
+
+        ui.onNodeWithText("My Rated").performScrollTo().performClick()
+        ui.waitUntilExactlyOneExists(hasText("My Rated") and isSelected(), 5000)
+        ui.waitUntilExactlyOneExists(hasText("Paranoid Android"), 5000)
+    }
+
+    @Test fun libraryOnlyCheckboxPersistsAndHidesFullDiscographySection() {
+        val server = startServer()
+        val prefs = ui.activity.getSharedPreferences("install", Context.MODE_PRIVATE)
+        prefs.edit().clear().apply()
+        mountArtistPage(server)
+
+        ui.waitUntilAtLeastOneExists(hasText("OK Computer"), 5000)
+        ui.onNode(hasText("Library only") and isToggleable()).performScrollTo().performClick()
+        ui.waitForIdle()
+
+        assertTrue(prefs.getBoolean("interface.artist.library_only", false))
+        ui.onAllNodesWithText("Full discography").assertCountEquals(0)
+        ui.onNodeWithText("EPs").assertDoesNotExist()
+
+        // Unchecking restores Full discography.
+        ui.onNode(hasText("Library only") and isToggleable()).performScrollTo().performClick()
+        ui.waitUntilExactlyOneExists(hasText("In Rainbows"), 5000)
+        assertFalse(prefs.getBoolean("interface.artist.library_only", true))
     }
 
     @Test fun diskCacheRendersImmediatelyWhileOfflineAndFailureNoticeKeepsLibraryUsable() {
         val server = startServer()
-        try {
-            ui.activity.getSharedPreferences("install", Context.MODE_PRIVATE).edit().clear().apply()
-            val cacheDir = File(ui.activity.cacheDir, "artist-discography").apply { deleteRecursively() }
-            val cache = ArtistDiscographyCache(cacheDir)
-            val preloaded = parseArtistDiscography(
-                org.json.JSONObject(
-                    """{"albums":[{"id":"$groupMissing","title":"Cached Moon Shaped Pool","year":2016,"in_library":false,"requested":false}],"eps":[],"singles":[]}"""
-                ),
-                "Radiohead"
+        ui.activity.getSharedPreferences("install", Context.MODE_PRIVATE).edit().clear().apply()
+        val cacheDir = File(ui.activity.cacheDir, "artist-discography").apply { deleteRecursively() }
+        val cache = ArtistDiscographyCache(cacheDir)
+        val preloaded = parseArtistDiscography(
+            org.json.JSONObject(
+                """{"albums":[{"id":"$groupMissing","title":"Cached Moon Shaped Pool","year":2016,"in_library":false,"requested":false}],"eps":[],"singles":[]}"""
+            ),
+            "Radiohead"
+        )
+        val account = runBlocking { server.client("otohari").link("Phone") {} }
+        cache.write(account.connectedAddress, artistMbid, preloaded)
+
+        // Simulate MusicBrainz / releases failure while online.
+        server.artistCapture = server.artistCapture + ("/dn/api/v3/artists/$artistMbid/releases" to "missing")
+        mountArtistPage(server)
+
+        ui.waitUntilAtLeastOneExists(hasText("OK Computer"), 5000)
+        ui.waitUntilExactlyOneExists(hasText("Paranoid Android"), 5000)
+        ui.waitUntilExactlyOneExists(hasText("Cached Moon Shaped Pool"), 5000)
+        ui.onNodeWithText("Couldn’t refresh discography. Showing saved copy.").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun customizeArtistPageReordersTogglesPersistsAndResets() {
+        val server = startServer()
+        val prefs = ui.activity.getSharedPreferences("install", Context.MODE_PRIVATE)
+        prefs.edit().clear().apply()
+        File(ui.activity.cacheDir, "artist-discography").deleteRecursively()
+        mountArtistPage(server)
+
+        ui.waitUntilExactlyOneExists(hasText("Artist bio"), 5000)
+
+        // Open Customize artist page from More Actions (⋮) menu.
+        ui.onNodeWithContentDescription("More artist options").performClick()
+        ui.onNodeWithText("Customize artist page").performClick()
+
+        // Toggle Artist bio OFF, enable standalone My favorites, and move Full discography up.
+        ui.onNode(hasText("Artist bio") and isToggleable()).performScrollTo().performClick()
+        ui.onNode(hasText("My favorites") and isToggleable()).performScrollTo().performClick()
+        ui.onNodeWithContentDescription("Move up · Full discography").performScrollTo().performClick()
+        ui.onNodeWithText("Done").performClick()
+        ui.waitForIdle()
+
+        // Verify persisted layout and live UI updates.
+        val saved = ArtistPageLayout.decode(prefs.getString(ArtistPageLayout.PREFS_KEY, null))
+        assertFalse(saved.isVisible(ArtistWidget.Bio))
+        assertTrue(saved.isVisible(ArtistWidget.Favorites))
+        assertEquals(ArtistWidget.FullDiscography, saved.widgets[1])
+        ui.onNode(hasText("Artist bio") and isHeading()).assertDoesNotExist()
+        ui.onNode(hasText("My favorites") and isHeading()).performScrollTo().assertIsDisplayed()
+
+        // Re-open from subtle bottom edit button and reset to defaults.
+        ui.onNodeWithText("Edit layout").performScrollTo().performClick()
+        ui.onNodeWithText("Reset to defaults").performClick()
+        ui.onNodeWithText("Done").performClick()
+        ui.waitForIdle()
+
+        val restored = ArtistPageLayout.decode(prefs.getString(ArtistPageLayout.PREFS_KEY, null))
+        assertEquals(ArtistPageLayout.default(), restored)
+        ui.onNode(hasText("Artist bio") and isHeading()).performScrollTo().assertIsDisplayed()
+        ui.onNode(hasText("My favorites") and isHeading()).assertDoesNotExist()
+    }
+
+    @Test fun similarArtistsRendersWhenAvailableAndOpensTargetArtist() {
+        val server = startServer()
+        server.artistCapture = server.artistCapture + (
+            "/dn/api/v3/artists/$artistMbid/similar" to
+                """{"similar_artists":[{"local_id":"artist02","name":"Thom Yorke","musicbrainz_id":"$similarMbid"}]}"""
             )
-            val account = runBlocking { server.client("otohari").link("Phone") {} }
-            cache.write(account.connectedAddress, artistMbid, preloaded)
+        ui.activity.getSharedPreferences("install", Context.MODE_PRIVATE).edit().clear().apply()
+        File(ui.activity.cacheDir, "artist-discography").deleteRecursively()
+        val opened = mutableListOf<String>()
+        mountArtistPage(server, openedPins = opened)
 
-            // Simulate MusicBrainz / releases failure while online.
-            server.artistCapture = server.artistCapture + ("/dn/api/v3/artists/$artistMbid/releases" to "missing")
-            mountArtistPage(server)
-
-            ui.waitUntilExactlyOneExists(hasText("OK Computer"), 5000)
-            ui.onNode(hasText("Full discography") and isSelectable()).performScrollTo().performClick()
-            ui.waitUntilExactlyOneExists(hasText("Cached Moon Shaped Pool"), 5000)
-            ui.onNodeWithText("Couldn’t refresh discography. Showing saved copy.").performScrollTo().assertIsDisplayed()
-        } finally {
-        }
+        ui.waitUntilExactlyOneExists(hasText("Similar artists"), 5000)
+        ui.waitUntilExactlyOneExists(hasText("Thom Yorke"), 5000)
+        ui.onNodeWithText("Edit layout").performScrollTo()
+        ui.onNodeWithText("Thom Yorke").performClick()
+        assertEquals(listOf("artist02"), opened)
     }
 }

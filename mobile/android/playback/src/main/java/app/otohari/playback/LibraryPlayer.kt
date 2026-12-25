@@ -4,6 +4,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
 import androidx.media3.common.AudioAttributes
@@ -496,6 +498,9 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
     val bitmapLoader: androidx.media3.common.util.BitmapLoader get() = artwork
 
     val offlineHistory = downloads?.let { app.droppedneedle.mobile.OfflineListening(context.applicationContext, session) }
+    private val usbState = MutableStateFlow(UsbDacState())
+    val usbDacState = usbState.asStateFlow()
+
     private val smart = SmartTransition(context.applicationContext, scope, local, session, http,
         preferences, downloads, processor, ::updateJoins)
     val smartFadeStatus get() = smart.status
@@ -577,6 +582,74 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
         applySound()
     }
 
+    fun setDspConfig(config: AudioDspConfig) {
+        val clean = config.sanitized
+        val previous = preferences.dsp.value
+        preferences.setDsp(clean)
+        processor.usbExclusiveMode = clean.usbExclusiveMode
+        if (previous.usbExclusiveMode != clean.usbExclusiveMode) {
+            refreshUsbDacState()
+        }
+        applySound()
+    }
+
+    private fun refreshUsbDacState() {
+        val manager = application.getSystemService(AudioManager::class.java)
+        val usb = PrecisionAudioSink.findUsbDevice(manager)
+        val exclusive = preferences.dsp.value.usbExclusiveMode
+        if (usb == null) {
+            processor.usbDacConnected = false
+            processor.usbDeviceName = null
+            if (!exclusive) {
+                processor.bitPerfectBypass = false
+                processor.usbFallbackReason = null
+            }
+            usbState.value = UsbDacState(
+                connected = false,
+                deviceName = null,
+                exclusiveRequested = exclusive,
+                bitPerfectActive = false,
+                fallbackReason = if (exclusive) "No USB DAC connected" else null
+            )
+            return
+        }
+        val name = usb.productName?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: "USB Audio DAC"
+        processor.usbDacConnected = true
+        processor.usbDeviceName = name
+        val rate = processor.activeSampleRate
+        val depth = processor.activeBitDepth
+        val encoding = processor.activeEncodingLabel
+        val speedNotUnity = kotlin.math.abs(local.playbackParameters.speed - 1f) > 0.01f
+        val active: Boolean
+        val fallback: String?
+        if (!exclusive) {
+            active = false
+            fallback = null
+        } else if (speedNotUnity) {
+            active = false
+            fallback = "Playback speed must be 1.0× for bit-perfect mode"
+        } else if (rate > 0) {
+            active = processor.bitPerfectBypass
+            fallback = if (active) null else processor.usbFallbackReason
+        } else {
+            val probe = PrecisionAudioSink.probeAndroidUsb(
+                application, 48_000, 2, androidx.media3.common.C.ENCODING_PCM_16BIT
+            )
+            active = probe.supported
+            fallback = if (active) null else probe.fallbackReason
+        }
+        usbState.value = UsbDacState(
+            connected = true,
+            deviceName = name,
+            exclusiveRequested = exclusive,
+            bitPerfectActive = active,
+            fallbackReason = fallback,
+            sampleRateHz = rate,
+            bitDepth = depth,
+            encodingLabel = encoding
+        )
+    }
+
     private fun applySound() {
         smart.cancel()
         refreshSound(tagsChanged = true)
@@ -601,7 +674,7 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
     }
 
     private fun refreshSound(transition: Boolean = false, tagsChanged: Boolean = false) {
-        val options = preferences.equalizer.value.effective
+        val options = preferences.effectiveSound()
         val tags = if (tagsChanged && options.gain != app.otohari.core.ReplayGain.Off)
             PlaybackSound.embedded(engine.currentTracks) else null
         sound.update(current, queue.getOrNull(engine.nextMediaItemIndex), options, tags, transition,
@@ -1089,8 +1162,10 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
     }
 
     fun setSpeed(value: Float) {
-        if (value in preferences.speeds && local.playbackParameters.speed != value)
+        if (value in preferences.speeds && local.playbackParameters.speed != value) {
             local.setPlaybackSpeed(value)
+            refreshUsbDacState()
+        }
     }
 
     private fun followQueue() {
@@ -1180,7 +1255,16 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
         }
     }
 
+    private val usbDeviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) = refreshUsbDacState()
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) = refreshUsbDacState()
+    }
+
     init {
+        processor.usbExclusiveMode = preferences.dsp.value.usbExclusiveMode
+        processor.usbStateListener = Runnable { refreshUsbDacState() }
+        application.getSystemService(AudioManager::class.java)?.registerAudioDeviceCallback(usbDeviceCallback, null)
+        refreshUsbDacState()
         val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
         if (Build.VERSION.SDK_INT >= 33) application.registerReceiver(routeLoss, filter, Context.RECEIVER_NOT_EXPORTED)
         else application.registerReceiver(routeLoss, filter)
@@ -1689,6 +1773,8 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
         shareOnPause()
         cancelRecovery()
         application.unregisterReceiver(routeLoss)
+        application.getSystemService(AudioManager::class.java)?.unregisterAudioDeviceCallback(usbDeviceCallback)
+        processor.usbStateListener = null
         cancelPlayRequest()
         prefetchJob?.cancel()
         peaks.close()

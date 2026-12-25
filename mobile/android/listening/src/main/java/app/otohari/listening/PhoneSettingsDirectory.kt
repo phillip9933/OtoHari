@@ -336,6 +336,7 @@ internal fun PhoneSettingsDirectory(
     selectedCategory: SettingsCategory? = null, onCategoryChange: (SettingsCategory?) -> Unit = {},
     profileRevision: Int = 0,
     openServerConnection: () -> Unit = {},
+    openAudioDsp: () -> Unit = {},
     select: (SettingsTopic) -> Unit
 ) {
     val context = LocalContext.current
@@ -365,6 +366,8 @@ internal fun PhoneSettingsDirectory(
     val fades by prefs.fades.collectAsState()
     val speed by prefs.speed.collectAsState()
     val eq by prefs.equalizer.collectAsState()
+    val dsp by prefs.dsp.collectAsState()
+    val usbDac by player.usbDacState.collectAsState()
     val volume by prefs.volume.collectAsState()
     val theme by prefs.theme.collectAsState()
     val uiStyle by prefs.interfaceAppearance.collectAsState()
@@ -442,6 +445,15 @@ internal fun PhoneSettingsDirectory(
     val audioProcessing = buildList<SettingRow> {
         topic(SettingsTopic.Equalizer, InterfaceLabel.Equalizer, R.drawable.oh_sliders_horizontal, eqValue, eq.effective.enabled)
         topic(SettingsTopic.Gain, InterfaceLabel.Gain, R.drawable.oh_audio_lines, gainValue, eq.effective.gain != ReplayGain.Off)
+        val dspTerms = "audio dsp output crossfeed mono downmix balance left right preamp replaygain headroom limiter clipping silence skip usb dac bit-perfect exclusive"
+        if (!searching || words.all { dspTerms.contains(it, ignoreCase = true) }) {
+            add(SettingRow(
+                title = "Audio DSP & Output",
+                icon = R.drawable.oh_sliders_horizontal,
+                value = audioDspSummaryValue(dsp, usbDac),
+                highlight = usbDac.bitPerfectActive || dsp.hasAnyDsp
+            ) { openAudioDsp() })
+        }
         topic(SettingsTopic.Volume, InterfaceLabel.Volume, R.drawable.oh_volume_2, "$volume%")
     }
 

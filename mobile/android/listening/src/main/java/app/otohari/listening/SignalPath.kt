@@ -52,6 +52,7 @@ import app.otohari.playback.SmartFadeAction
 import app.otohari.playback.SmartFadeKind
 import app.otohari.playback.SmartFadeSummary
 import app.otohari.playback.StreamInfo
+import app.otohari.playback.UsbDacState
 import app.otohari.playback.playbackSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -419,6 +420,8 @@ private fun SignalDetails(session: DroppedNeedle.Session, player: LibraryPlayer,
                 outputFormat = stream?.format,
                 cast = true,
                 castSource = stream?.source?.let(language::signalValue),
+                usbDac = UsbDacState(),
+                openDsp = null,
                 close = { activeStep = null }
             )
             else -> Unit
@@ -426,9 +429,11 @@ private fun SignalDetails(session: DroppedNeedle.Session, player: LibraryPlayer,
         return
     }
     val eq by player.preferences.equalizer.collectAsState()
+    val dsp by player.preferences.dsp.collectAsState()
+    val usbDac by player.usbDacState.collectAsState()
     val stream = currentStream(player, track, true)
     val speed by player.preferences.speed.collectAsState()
-    val settings = eq.effective
+    val settings = dsp.applyTo(eq.effective)
     val phase by player.smartFadeStatus.collectAsState()
     val fadeSummary by player.smartFadeSummary.collectAsState()
 
@@ -441,15 +446,27 @@ private fun SignalDetails(session: DroppedNeedle.Session, player: LibraryPlayer,
         streamLossless -> "DIRECT"
         else -> null
     }
-    val dspActive = settings.enabled || settings.gain != ReplayGain.Off || kotlin.math.abs(speed - 1f) > 0.01f
+    val bitPerfectBypass = usbDac.bitPerfectActive
+    val hasSpeed = kotlin.math.abs(speed - 1f) > 0.01f
+    val hasRg = settings.gain != ReplayGain.Off
+    val hasCrossfeed = settings.effectiveCrossfeed != CrossfeedMode.Off
+    val hasBalance = kotlin.math.abs(settings.balance) >= 0.01f
+    val dspActive = !bitPerfectBypass && (settings.enabled || hasRg || hasSpeed || hasCrossfeed ||
+        settings.monoDownmix || hasBalance || settings.skipSilence)
     val processingTone = if (dspActive) SignalTone.Enhanced else SignalTone.Lossless
-    val processingBadge = if (dspActive) "ENHANCED" else "BYPASSED"
+    val processingBadge = when {
+        bitPerfectBypass -> "BIT-PERFECT"
+        dspActive -> "ENHANCED"
+        else -> "BYPASSED"
+    }
     val overallTone = when {
         !streamLossless -> SignalTone.Standard
         dspActive -> SignalTone.Enhanced
         else -> SignalTone.Lossless
     }
     val overallLabel = when {
+        overallTone == SignalTone.Lossless && bitPerfectBypass && sourceHiRes -> "Hi-Res Bit-Perfect"
+        overallTone == SignalTone.Lossless && bitPerfectBypass -> "Bit-Perfect"
         overallTone == SignalTone.Lossless && sourceHiRes -> "Hi-Res Lossless"
         overallTone == SignalTone.Lossless -> "Lossless"
         overallTone == SignalTone.Enhanced -> "Enhanced"
@@ -459,6 +476,7 @@ private fun SignalDetails(session: DroppedNeedle.Session, player: LibraryPlayer,
 
     // Overall path quality pill banner
     val summaryDetail = when {
+        bitPerfectBypass -> usbDac.deviceName ?: "USB DAC direct"
         overallTone == SignalTone.Lossless -> "Direct lossless"
         overallTone == SignalTone.Enhanced -> "DSP active"
         converted -> "Server stream"
@@ -509,9 +527,36 @@ private fun SignalDetails(session: DroppedNeedle.Session, player: LibraryPlayer,
         last = false,
         onClick = { activeStep = SignalStep.Processing }
     ) {
-        Text(language[InterfaceLabel.Speed] + " · " + speedLabel(speed), color = muted, style = MaterialTheme.typography.bodySmall)
-        Text(language[InterfaceLabel.SignalEqualizer] + " · " + if (settings.enabled) language[InterfaceLabel.SignalEnabled] else language[InterfaceLabel.SignalDisabled], color = muted, style = MaterialTheme.typography.bodySmall)
-        Text(language[InterfaceLabel.SignalGain] + " · " + language.signalValue(settings.gain.name), color = muted, style = MaterialTheme.typography.bodySmall)
+        if (bitPerfectBypass) {
+            Text("Bypassed for USB DAC bit-perfect output", color = lime, style = MaterialTheme.typography.bodySmall)
+        } else {
+            Text(language[InterfaceLabel.Speed] + " · " + speedLabel(speed), color = muted, style = MaterialTheme.typography.bodySmall)
+            Text(language[InterfaceLabel.SignalEqualizer] + " · " + if (settings.enabled) language[InterfaceLabel.SignalEnabled] else language[InterfaceLabel.SignalDisabled], color = muted, style = MaterialTheme.typography.bodySmall)
+            val rgDetail = buildString {
+                append(language[InterfaceLabel.SignalGain]).append(" · ").append(language.signalValue(settings.gain.name))
+                if (hasRg) {
+                    val preamps = buildList {
+                        if (settings.replayGainPreampDb != 0f) add("RG ${formatDbSigned(settings.replayGainPreampDb)}")
+                        if (settings.untaggedPreampDb != 0f) add("Untagged ${formatDbSigned(settings.untaggedPreampDb)}")
+                    }
+                    if (preamps.isNotEmpty()) append(" (").append(preamps.joinToString(", ")).append(")")
+                    if (settings.preventClipping) append(" · Limiter")
+                }
+            }
+            Text(rgDetail, color = muted, style = MaterialTheme.typography.bodySmall)
+            if (hasCrossfeed) {
+                Text("Crossfeed · ${settings.effectiveCrossfeed.title}", color = muted, style = MaterialTheme.typography.bodySmall)
+            }
+            if (settings.monoDownmix) {
+                Text("Mono downmix · On", color = muted, style = MaterialTheme.typography.bodySmall)
+            }
+            if (hasBalance) {
+                Text("L/R balance · ${formatBalanceLabel(settings.balance)}", color = muted, style = MaterialTheme.typography.bodySmall)
+            }
+            if (settings.skipSilence) {
+                Text("Silence skip · ${settings.silenceThresholdDb.toInt()} dB / ${settings.silenceMinMs} ms", color = muted, style = MaterialTheme.typography.bodySmall)
+            }
+        }
     }
     phase?.let { reason ->
         val summary = fadeSummary
@@ -559,17 +604,47 @@ private fun SignalDetails(session: DroppedNeedle.Session, player: LibraryPlayer,
             }
         }
     }
-    val outputTone = if (streamLossless) SignalTone.Lossless else SignalTone.Standard
-    val outputTitle = eq.output?.let { language[InterfaceLabel.SignalDetected] + " · " + it.name } ?: language[InterfaceLabel.SignalOutput]
+    val outputTone = when {
+        usbDac.bitPerfectActive -> SignalTone.Lossless
+        usbDac.exclusiveRequested && usbDac.connected -> SignalTone.Enhanced
+        streamLossless -> SignalTone.Lossless
+        else -> SignalTone.Standard
+    }
+    val outputBadge = when {
+        usbDac.bitPerfectActive -> "BIT-PERFECT"
+        usbDac.exclusiveRequested && usbDac.connected -> "FALLBACK"
+        else -> null
+    }
+    val outputTitle = when {
+        usbDac.connected && !usbDac.deviceName.isNullOrBlank() ->
+            language[InterfaceLabel.SignalDetected] + " · " + usbDac.deviceName
+        else -> eq.output?.let { language[InterfaceLabel.SignalDetected] + " · " + it.name }
+            ?: language[InterfaceLabel.SignalOutput]
+    }
     SignalStageNode(
         title = outputTitle,
         tone = outputTone,
-        badge = null,
+        badge = outputBadge,
         last = true,
         onClick = { activeStep = SignalStep.Output }
     ) {
-        Text(eq.output?.format?.takeIf { it.isNotBlank() } ?: language[InterfaceLabel.SignalOutputFormat], color = muted, style = MaterialTheme.typography.bodySmall)
-        Text(language[InterfaceLabel.SignalAndroid], color = muted, style = MaterialTheme.typography.bodySmall)
+        Text(
+            usbDac.formatSummary()?.takeIf { usbDac.connected }
+                ?: eq.output?.format?.takeIf { it.isNotBlank() }
+                ?: language[InterfaceLabel.SignalOutputFormat],
+            color = muted,
+            style = MaterialTheme.typography.bodySmall
+        )
+        val fallback = usbDac.fallbackReason
+        Text(
+            when {
+                usbDac.bitPerfectActive -> "USB DAC direct PCM handoff"
+                usbDac.exclusiveRequested && usbDac.connected && !fallback.isNullOrBlank() -> fallback
+                else -> language[InterfaceLabel.SignalAndroid]
+            },
+            color = if (usbDac.bitPerfectActive) lime else muted,
+            style = MaterialTheme.typography.bodySmall
+        )
     }
 
     when (activeStep) {
@@ -600,11 +675,11 @@ private fun SignalDetails(session: DroppedNeedle.Session, player: LibraryPlayer,
         )
         SignalStep.Processing -> ProcessingStepDialog(
             speed = speed,
-            eqEnabled = settings.enabled,
+            settings = settings,
             eqPreset = eq.music,
             outputProfile = eq.output?.name?.takeIf { eq.assigned },
-            gainMode = settings.gain,
             dspActive = dspActive,
+            bitPerfectBypass = bitPerfectBypass,
             badge = processingBadge,
             tone = processingTone,
             openEqualizer = if (!television && openSetting != null) {
@@ -612,6 +687,13 @@ private fun SignalDetails(session: DroppedNeedle.Session, player: LibraryPlayer,
                     activeStep = null
                     dismiss?.invoke()
                     openSetting(SettingsTopic.Equalizer)
+                }
+            } else null,
+            openDsp = if (!television && openSetting != null) {
+                {
+                    activeStep = null
+                    dismiss?.invoke()
+                    openSetting(SettingsTopic.Gain)
                 }
             } else null,
             close = { activeStep = null }
@@ -639,10 +721,18 @@ private fun SignalDetails(session: DroppedNeedle.Session, player: LibraryPlayer,
             }
         }
         SignalStep.Output -> OutputStepDialog(
-            deviceName = eq.output?.name ?: language[InterfaceLabel.SignalOutput],
-            outputFormat = eq.output?.format?.takeIf { it.isNotBlank() },
+            deviceName = usbDac.deviceName?.takeIf { usbDac.connected } ?: eq.output?.name ?: language[InterfaceLabel.SignalOutput],
+            outputFormat = usbDac.formatSummary()?.takeIf { usbDac.connected } ?: eq.output?.format?.takeIf { it.isNotBlank() },
             cast = false,
             castSource = null,
+            usbDac = usbDac,
+            openDsp = if (!television && openSetting != null) {
+                {
+                    activeStep = null
+                    dismiss?.invoke()
+                    openSetting(SettingsTopic.Gain)
+                }
+            } else null,
             close = { activeStep = null }
         )
         null -> Unit
@@ -1260,22 +1350,27 @@ private fun DeliveryStepDialog(
 @Composable
 private fun ProcessingStepDialog(
     speed: Float,
-    eqEnabled: Boolean,
+    settings: SoundSettings,
     eqPreset: String?,
     outputProfile: String?,
-    gainMode: ReplayGain,
     dspActive: Boolean,
+    bitPerfectBypass: Boolean,
     badge: String?,
     tone: SignalTone,
     openEqualizer: (() -> Unit)?,
+    openDsp: (() -> Unit)?,
     close: () -> Unit
 ) {
     val language = LocalLanguage.current.active
-    val headline = if (dspActive) "Active DSP chain" else "Bit-transparent bypass"
-    val explanation = if (dspActive) {
-        "Decoded PCM is adjusted in floating-point precision for speed, equalizer, or ReplayGain loudness normalization before reaching the audio output."
-    } else {
-        "Speed is 1.0× with Equalizer and ReplayGain off, so decoded samples pass directly to the output stage untouched."
+    val headline = when {
+        bitPerfectBypass -> "USB bit-perfect bypass"
+        dspActive -> "Active DSP chain"
+        else -> "Bit-transparent bypass"
+    }
+    val explanation = when {
+        bitPerfectBypass -> "USB DAC exclusive bit-perfect mode is active. Software EQ, ReplayGain, preamp, crossfeed, mono, balance, and silence skipping are bypassed so decoded PCM reaches the DAC untouched."
+        dspActive -> "Decoded PCM is processed in floating-point precision through enabled DSP stages (EQ, ReplayGain/preamp, crossfeed, mono, balance, headroom limiter, or silence skipping) before output."
+        else -> "Speed is 1.0× with all software DSP stages off, so decoded samples pass directly to the output stage untouched."
     }
     SignalStepDialog(
         title = language[InterfaceLabel.SignalProcessing],
@@ -1288,12 +1383,41 @@ private fun ProcessingStepDialog(
         Fact(language[InterfaceLabel.Speed], speedLabel(speed))
         Fact(
             language[InterfaceLabel.SignalEqualizer],
-            if (eqEnabled) {
+            if (settings.enabled && !bitPerfectBypass) {
                 val detail = outputProfile ?: eqPreset?.takeIf { it.isNotBlank() }
                 if (detail != null) "${language[InterfaceLabel.SignalEnabled]} · $detail" else language[InterfaceLabel.SignalEnabled]
-            } else language[InterfaceLabel.SignalDisabled]
+            } else if (bitPerfectBypass && settings.enabled) "Bypassed (USB bit-perfect)" else language[InterfaceLabel.SignalDisabled]
         )
-        Fact(language[InterfaceLabel.SignalGain], language.signalValue(gainMode.name))
+        Fact(
+            language[InterfaceLabel.SignalGain],
+            if (bitPerfectBypass && settings.gain != ReplayGain.Off) "Bypassed (${language.signalValue(settings.gain.name)})"
+            else language.signalValue(settings.gain.name)
+        )
+        Fact("Tagged preamp", formatDbSigned(settings.replayGainPreampDb))
+        Fact("Untagged preamp", formatDbSigned(settings.untaggedPreampDb))
+        Fact("Clipping limiter", if (settings.preventClipping) "Peak tag + soft-knee" else "Off")
+        Fact(
+            "Crossfeed",
+            when {
+                bitPerfectBypass && settings.crossfeed != CrossfeedMode.Off -> "Bypassed (USB bit-perfect)"
+                settings.monoDownmix && settings.crossfeed != CrossfeedMode.Off -> "Bypassed (Mono)"
+                else -> settings.effectiveCrossfeed.title
+            }
+        )
+        Fact("Mono downmix", if (settings.monoDownmix) (if (bitPerfectBypass) "Bypassed (USB)" else "On") else "Off")
+        Fact("L/R balance", formatBalanceLabel(settings.balance))
+        Fact(
+            "Silence skipping",
+            if (settings.skipSilence) {
+                if (bitPerfectBypass) "Bypassed (USB)"
+                else "${settings.silenceThresholdDb.toInt()} dB · ${settings.silenceMinMs} ms"
+            } else "Off"
+        )
+        if (openDsp != null) {
+            SecondaryButton(onClick = openDsp, modifier = Modifier.fillMaxWidth()) {
+                Text("Audio DSP & Output")
+            }
+        }
         if (openEqualizer != null) {
             SecondaryButton(onClick = openEqualizer, modifier = Modifier.fillMaxWidth()) {
                 Text(language[InterfaceLabel.Equalizer])
@@ -1325,19 +1449,37 @@ private fun OutputStepDialog(
     outputFormat: String?,
     cast: Boolean,
     castSource: String?,
+    usbDac: UsbDacState,
+    openDsp: (() -> Unit)?,
     close: () -> Unit
 ) {
     val language = LocalLanguage.current.active
-    val headline = outputFormat ?: language[if (cast) InterfaceLabel.SignalDecoding else InterfaceLabel.SignalOutputFormat]
-    val explanation = if (cast) {
-        language[InterfaceLabel.SignalDecoding]
-    } else {
-        language[InterfaceLabel.SignalAndroid]
+    val headline = when {
+        usbDac.bitPerfectActive -> outputFormat ?: "Bit-perfect USB DAC handoff"
+        else -> outputFormat ?: language[if (cast) InterfaceLabel.SignalDecoding else InterfaceLabel.SignalOutputFormat]
+    }
+    val explanation = when {
+        cast -> language[InterfaceLabel.SignalDecoding]
+        usbDac.bitPerfectActive -> "Direct PCM handoff to ${usbDac.deviceName ?: "USB DAC"} is active without software DSP resampling."
+        usbDac.exclusiveRequested && usbDac.connected && !usbDac.fallbackReason.isNullOrBlank() ->
+            "USB bit-perfect mode fell back to standard Android audio routing: ${usbDac.fallbackReason}"
+        else -> language[InterfaceLabel.SignalAndroid]
+    }
+    val badge = when {
+        cast -> "CAST"
+        usbDac.bitPerfectActive -> "BIT-PERFECT"
+        usbDac.exclusiveRequested && usbDac.connected -> "FALLBACK"
+        else -> null
+    }
+    val tone = when {
+        usbDac.bitPerfectActive -> SignalTone.Lossless
+        usbDac.exclusiveRequested && usbDac.connected -> SignalTone.Enhanced
+        else -> SignalTone.Standard
     }
     SignalStepDialog(
         title = language[if (cast) InterfaceLabel.SignalSpeaker else InterfaceLabel.SignalOutput],
-        badge = if (cast) "CAST" else null,
-        tone = SignalTone.Standard,
+        badge = badge,
+        tone = tone,
         headline = headline,
         explanation = explanation,
         close = close
@@ -1345,5 +1487,25 @@ private fun OutputStepDialog(
         Fact(language[if (cast) InterfaceLabel.SignalSpeaker else InterfaceLabel.SignalDetected], deviceName)
         if (castSource != null) Fact(language[InterfaceLabel.SignalPlayback], castSource)
         Fact(language[InterfaceLabel.SongFormat], outputFormat ?: language[InterfaceLabel.SignalOutputFormat])
+        if (!cast && usbDac.connected) {
+            Fact(
+                "USB bit-perfect",
+                when {
+                    usbDac.bitPerfectActive -> "Active"
+                    usbDac.exclusiveRequested -> "Fallback"
+                    else -> "Off"
+                }
+            )
+            usbDac.fallbackReason?.takeIf { usbDac.exclusiveRequested && !usbDac.bitPerfectActive }?.let { reason ->
+                Fact("Fallback reason", reason)
+            }
+            if (usbDac.sampleRateHz > 0) Fact("Sample rate", "${usbDac.sampleRateHz} Hz")
+            if (usbDac.bitDepth > 0) Fact("Bit depth", "${usbDac.bitDepth}-bit")
+        }
+        if (!cast && openDsp != null) {
+            SecondaryButton(onClick = openDsp, modifier = Modifier.fillMaxWidth()) {
+                Text("Audio DSP & Output")
+            }
+        }
     }
 }

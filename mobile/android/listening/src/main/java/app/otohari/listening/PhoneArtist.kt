@@ -3,11 +3,16 @@ package app.otohari.listening
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
@@ -21,8 +26,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -32,7 +37,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -51,20 +55,28 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.WeakHashMap
 
-private const val ARTIST_PREFS = "install"
+private const val ARTIST_PREFS = ArtistPageLayout.PREFS_NAME
 private const val ARTIST_LIBRARY_ONLY_KEY = "interface.artist.library_only"
 
-internal enum class ArtistPageTab { InLibrary, FullDiscography }
+private class ArtistTitleCallbacks(val back: () -> Unit, val settings: () -> Unit)
 
-internal class PhoneArtistPageState(initialLibraryOnly: Boolean) {
-    var activeTab by mutableStateOf(ArtistPageTab.InLibrary)
+private val artistTitleCallbacks = mutableStateMapOf<String, ArtistTitleCallbacks>()
+private val mountedArtistHeaders = mutableStateMapOf<String, Int>()
+
+internal class PhoneArtistPageState(
+    initialLibraryOnly: Boolean,
+    initialLayout: ArtistPageLayout
+) {
     var discographyGroup by mutableStateOf(DiscographyGroup.Albums)
     var libraryOnly by mutableStateOf(initialLibraryOnly)
+    var layout by mutableStateOf(initialLayout)
+    var customizingLayout by mutableStateOf(false)
     var profile by mutableStateOf<ArtistProfile?>(null)
     var profileLoaded by mutableStateOf(false)
     var profileFailed by mutableStateOf(false)
     var hasHeader by mutableStateOf(false)
     var scrollToDiscographyToken by mutableIntStateOf(0)
+    var scrollToTopToken by mutableIntStateOf(0)
     var accountKey by mutableStateOf<String?>(null)
 }
 
@@ -76,9 +88,10 @@ private fun rememberArtistPageState(account: DroppedNeedle.Session, artistId: St
     return remember(account, artistId) {
         val prefs = context.getSharedPreferences(ARTIST_PREFS, Context.MODE_PRIVATE)
         val libraryOnly = prefs.getBoolean(ARTIST_LIBRARY_ONLY_KEY, false)
+        val layout = ArtistPageLayout.decode(prefs.getString(ArtistPageLayout.PREFS_KEY, null))
         synchronized(artistPageStates) {
             val map = artistPageStates.getOrPut(account) { mutableMapOf() }
-            map.getOrPut(artistId) { PhoneArtistPageState(libraryOnly) }
+            map.getOrPut(artistId) { PhoneArtistPageState(libraryOnly, layout) }
         }
     }
 }
@@ -86,10 +99,22 @@ private fun rememberArtistPageState(account: DroppedNeedle.Session, artistId: St
 @Composable
 internal fun ArtistTitle(artist: Pin, back: () -> Unit, settings: () -> Unit) {
     val language = LocalLanguage.current.active
+    DisposableEffect(artist.id, back, settings) {
+        artistTitleCallbacks[artist.id] = ArtistTitleCallbacks(back, settings)
+        onDispose { artistTitleCallbacks.remove(artist.id) }
+    }
+    if ((mountedArtistHeaders[artist.id] ?: 0) > 0) return
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         AlbumIcon(language[InterfaceLabel.Back], R.drawable.oh_arrow_left, raised = true, click = back)
-        Text(artist.title, Modifier.weight(1f).padding(horizontal = 8.dp), color = lettering,
-            fontWeight = FontWeight.SemiBold, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            artist.title,
+            Modifier.weight(1f).padding(horizontal = 8.dp),
+            color = lettering,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 17.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
         PhoneIcon(language[InterfaceLabel.Settings], R.drawable.oh_menu, settings)
     }
 }
@@ -179,8 +204,8 @@ internal fun ArtistHeroBackdrop(
                 Modifier.matchParentSize().background(
                     Brush.verticalGradient(
                         0f to Color.Transparent,
-                        .38f to Color.Transparent,
-                        .84f to ink.copy(alpha = .92f),
+                        .36f to Color.Transparent,
+                        .82f to ink.copy(alpha = .92f),
                         1f to ink
                     )
                 )
@@ -207,17 +232,37 @@ internal fun PhoneArtistHeader(
     expired: () -> Unit, radio: (Pin) -> Unit, browse: (CatalogArtist) -> Unit,
     play: () -> Unit, shuffle: () -> Unit, more: () -> Unit, queue: () -> Unit,
     downloads: @Composable (() -> Unit) -> Unit,
-    change: (ArtistSection, LibraryRelease) -> Unit
+    change: (ArtistSection, LibraryRelease) -> Unit,
+    back: (() -> Unit)? = null
 ) {
     val section = source.artistSection
     val language = LocalLanguage.current.active
+    val context = LocalContext.current
     val state = rememberArtistPageState(account, artist.id)
     var options by remember(artist.id, section) { mutableStateOf(false) }
     var reading by remember(artist.id) { mutableStateOf(false) }
+    val topBringIntoView = remember { BringIntoViewRequester() }
+
+    DisposableEffect(artist.id) {
+        mountedArtistHeaders[artist.id] = (mountedArtistHeaders[artist.id] ?: 0) + 1
+        onDispose {
+            val next = (mountedArtistHeaders[artist.id] ?: 1) - 1
+            if (next <= 0) mountedArtistHeaders.remove(artist.id) else mountedArtistHeaders[artist.id] = next
+        }
+    }
 
     LaunchedEffect(account, artist.id, home.storageKey) {
         state.hasHeader = true
         state.accountKey = home.storageKey
+        val prefs = context.getSharedPreferences(ARTIST_PREFS, Context.MODE_PRIVATE)
+        state.libraryOnly = prefs.getBoolean(ARTIST_LIBRARY_ONLY_KEY, false)
+        state.layout = ArtistPageLayout.decode(prefs.getString(ArtistPageLayout.PREFS_KEY, null))
+    }
+
+    LaunchedEffect(state.scrollToTopToken) {
+        if (state.scrollToTopToken > 0) {
+            topBringIntoView.bringIntoView()
+        }
     }
 
     LaunchedEffect(account, artist.id) {
@@ -234,6 +279,10 @@ internal fun PhoneArtistHeader(
             state.profileLoaded = true
         }
     }
+
+    val titleCallbacks = artistTitleCallbacks[artist.id]
+    val effectiveBack = back ?: titleCallbacks?.back
+    val effectiveSettings = titleCallbacks?.settings
 
     val profile = state.profile
     val stats = remember(profile, count, artist.detail) {
@@ -253,16 +302,29 @@ internal fun PhoneArtistHeader(
         )
     }
 
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(
+        Modifier.fillMaxWidth().bringIntoViewRequester(topBringIntoView),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
         ArtistHeroBackdrop(
             account = account,
             name = artist.title,
             artistPin = artist,
             mbid = artist.seed?.artist ?: profile?.catalog?.id,
+            topLeft = effectiveBack?.let { onBack ->
+                {
+                    HeroFloatingButton(language[InterfaceLabel.Back], R.drawable.oh_arrow_left, onBack)
+                }
+            },
             topRight = {
                 Box {
                     HeroFloatingButton("More artist options", R.drawable.oh_ellipsis_vertical) { options = true }
                     ListeningMenu(options, { options = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Customize artist page") },
+                            leadingIcon = { Icon(painterResource(R.drawable.oh_sliders_horizontal), null, Modifier.size(18.dp)) },
+                            onClick = { options = false; state.customizingLayout = true }
+                        )
                         PinButton(artist, home) { label, click ->
                             DropdownMenuItem(text = { Text(label) }, onClick = { options = false; click() })
                         }
@@ -285,6 +347,12 @@ internal fun PhoneArtistHeader(
                         }
                         DropdownMenuItem(text = { Text("Play queue") }, onClick = { options = false; queue() })
                         downloads { options = false }
+                        effectiveSettings?.let { openSettings ->
+                            DropdownMenuItem(
+                                text = { Text(language[InterfaceLabel.Settings]) },
+                                onClick = { options = false; openSettings() }
+                            )
+                        }
                     }
                 }
             }
@@ -310,51 +378,11 @@ internal fun PhoneArtistHeader(
             )
         }
 
-        if (bio.isNotBlank() || tags.isNotBlank()) {
-            Text(
-                bio.ifBlank { tags },
-                color = muted,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                lineHeight = 20.sp,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClickLabel = language[InterfaceLabel.AppAbout], role = Role.Button) { reading = true }
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
-            )
-        }
-
-        if (!state.libraryOnly && !account.offlineOnly) {
-            Surface(
-                onClick = {
-                    state.activeTab = ArtistPageTab.FullDiscography
-                    if (section != ArtistSection.Songs) change(ArtistSection.Songs, LibraryRelease.All)
-                    state.scrollToDiscographyToken++
-                },
-                shape = RoundedCornerShape(20.dp),
-                color = phoneRaised,
-                contentColor = lettering,
-                modifier = Modifier.padding(top = 6.dp).heightIn(min = 40.dp)
-            ) {
-                Row(
-                    Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(painterResource(R.drawable.oh_disc_3), null, Modifier.size(16.dp), tint = lime)
-                    Text("Full discography", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                    Icon(painterResource(R.drawable.oh_chevron_down), null, Modifier.size(14.dp), tint = muted)
-                }
-            }
-        }
-
         val station = profile?.radio ?: artist.libraryRadio
         val catalog = profile?.catalog
         if (count > 0 || station != null || catalog != null) {
             FlowRow(
-                Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 itemVerticalAlignment = Alignment.CenterVertically
@@ -376,6 +404,35 @@ internal fun PhoneArtistHeader(
                 }
                 catalog?.let {
                     LovedArtistButton(account, it, expired, compact = true)
+                }
+            }
+        }
+
+        if (!state.libraryOnly && state.layout.isVisible(ArtistWidget.FullDiscography)) {
+            Surface(
+                onClick = {
+                    if (section != ArtistSection.Songs) change(ArtistSection.Songs, LibraryRelease.All)
+                    state.scrollToDiscographyToken++
+                },
+                shape = RoundedCornerShape(20.dp),
+                color = phoneRaised,
+                border = BorderStroke(1.dp, lime.copy(alpha = .55f)),
+                contentColor = lime,
+                modifier = Modifier.padding(top = 2.dp, bottom = 8.dp).heightIn(min = 42.dp)
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(painterResource(R.drawable.oh_disc_3), null, Modifier.size(16.dp), tint = lime)
+                    Text(
+                        "Full discography",
+                        color = lime,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Icon(painterResource(R.drawable.oh_chevron_down), null, Modifier.size(15.dp), tint = lime)
                 }
             }
         }
@@ -413,24 +470,89 @@ private fun ArtistReleasePicker(release: LibraryRelease, select: (LibraryRelease
     }
 }
 
-// These bounded previews never replace the artist-wide song cursor used for playback.
+private class ArtistSectionResult(
+    val page: BrowsePage? = null,
+    val loading: Boolean = false,
+    val failed: Boolean = false
+)
+
 @Composable
-private fun ArtistPreviewPage(
-    account: DroppedNeedle.Session, source: BrowseSource, layout: HomeLayout,
-    revision: Int, expired: () -> Unit, rows: @Composable (BrowsePage) -> Unit
-) {
+private fun rememberArtistSection(
+    account: DroppedNeedle.Session,
+    source: BrowseSource,
+    layout: HomeLayout,
+    revision: Int,
+    expired: () -> Unit,
+    silentFailure: Boolean = false
+): Pair<ArtistSectionResult, () -> Unit> {
     var page by remember(account, source) { mutableStateOf<BrowsePage?>(null) }
     var failed by remember(account, source) { mutableStateOf(false) }
+    var loading by remember(account, source) { mutableStateOf(true) }
     var retry by remember(account, source) { mutableIntStateOf(0) }
     LaunchedEffect(account, source, revision, retry) {
+        loading = true
         failed = false
-        try { page = source.load(account, layout) }
-        catch (e: CancellationException) { throw e }
-        catch (_: SessionExpired) { expired() }
-        catch (_: Exception) { failed = true }
+        try {
+            page = source.load(account, layout)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: SessionExpired) {
+            expired()
+        } catch (_: Exception) {
+            if (!silentFailure) failed = true
+        } finally {
+            loading = false
+        }
     }
-    if (failed) TextButton(onClick = { retry++ }) { Text("Retry " + source.artistSection.label) }
-    else page?.let { rows(it) } ?: Text("Loading…", color = muted)
+    return ArtistSectionResult(page, loading, failed) to { retry++ }
+}
+
+@Composable
+private fun ArtistPreviewPage(
+    account: DroppedNeedle.Session,
+    source: BrowseSource,
+    layout: HomeLayout,
+    revision: Int,
+    expired: () -> Unit,
+    rows: @Composable (BrowsePage) -> Unit
+) {
+    val (result, retry) = rememberArtistSection(account, source, layout, revision, expired)
+    when {
+        result.failed -> TextButton(onClick = retry) { Text("Retry " + source.artistSection.label) }
+        result.page != null -> rows(result.page)
+        else -> Text("Loading…", color = muted)
+    }
+}
+
+@Composable
+private fun ArtistSectionHeading(
+    title: String,
+    modifier: Modifier = Modifier,
+    trailing: (@Composable () -> Unit)? = null
+) {
+    Row(
+        modifier.fillMaxWidth().padding(top = 6.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            title,
+            color = lettering,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).semantics { heading() }
+        )
+        trailing?.invoke()
+    }
+}
+
+private fun Pin.albumYearLabel(): String {
+    year?.let { return it.toString() }
+    val tail = detail.substringAfterLast(" · ").trim()
+    if (tail.length == 4 && tail.all(Char::isDigit)) return tail
+    return detail
 }
 
 @Composable
@@ -448,28 +570,38 @@ internal fun PhoneArtistOverview(
     val state = rememberArtistPageState(account, artist.id)
     val scope = rememberCoroutineScope()
     val line = muted.copy(alpha = .35f)
-    val tabBarBringIntoView = remember { BringIntoViewRequester() }
+    val discographyBringIntoView = remember { BringIntoViewRequester() }
 
-    // If mounted standalone in tests without PhoneArtistHeader, load profile so MBID resolves.
+    fun saveLayout(next: ArtistPageLayout) {
+        state.layout = next
+        prefs.edit().putString(ArtistPageLayout.PREFS_KEY, next.encode()).apply()
+    }
+
+    // If mounted standalone in tests without PhoneArtistHeader, load profile & prefs so MBID and layout resolve.
     LaunchedEffect(account, artist.id, state.hasHeader) {
-        if (!state.hasHeader && !state.profileLoaded) {
-            try {
-                state.profile = account.artistProfile(artist)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: SessionExpired) {
-                expired()
-            } catch (_: Exception) {
-                state.profileFailed = true
-            } finally {
-                state.profileLoaded = true
+        if (!state.hasHeader) {
+            state.libraryOnly = prefs.getBoolean(ARTIST_LIBRARY_ONLY_KEY, false)
+            state.layout = ArtistPageLayout.decode(prefs.getString(ArtistPageLayout.PREFS_KEY, null))
+            if (!state.profileLoaded) {
+                try {
+                    state.profile = account.artistProfile(artist)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: SessionExpired) {
+                    expired()
+                } catch (_: Exception) {
+                    state.profileFailed = true
+                } finally {
+                    state.profileLoaded = true
+                }
             }
         }
     }
 
-    LaunchedEffect(state.scrollToDiscographyToken) {
-        if (state.scrollToDiscographyToken > 0) {
-            tabBarBringIntoView.bringIntoView()
+    val discographyVisible = !state.libraryOnly && state.layout.isVisible(ArtistWidget.FullDiscography)
+    LaunchedEffect(state.scrollToDiscographyToken, discographyVisible) {
+        if (state.scrollToDiscographyToken > 0 && discographyVisible) {
+            discographyBringIntoView.bringIntoView()
         }
     }
 
@@ -487,11 +619,38 @@ internal fun PhoneArtistOverview(
     var requestBusy by remember(account, artist.id) { mutableStateOf(false) }
     var requestNotice by remember(account, artist.id) { mutableStateOf<String?>(null) }
     var openingRelease by remember(account, artist.id) { mutableStateOf<String?>(null) }
+    var readingBio by remember(artist.id) { mutableStateOf(false) }
 
     discographyDetails?.let { item ->
         if (player != null) {
             CatalogAlbumDialog(account, player, item, false, expired) { discographyDetails = null }
         }
+    }
+
+    if (readingBio) {
+        val profile = state.profile
+        val info = listOf(
+            profile?.summary.orEmpty().ifBlank { artist.detail },
+            profile?.biography.orEmpty(),
+            profile?.tags.orEmpty().joinToString(" · ")
+        ).filter { it.isNotBlank() }
+        if (info.isNotEmpty()) {
+            AlertDialog(
+                onDismissRequest = { readingBio = false },
+                title = { Text(artist.title) },
+                text = { Text(info.joinToString("\n\n"), Modifier.verticalScroll(rememberScrollState())) },
+                confirmButton = { Key(language[InterfaceLabel.Close]) { readingBio = false } }
+            )
+        }
+    }
+
+    if (state.customizingLayout) {
+        ArtistLayoutEditorSheet(
+            layout = state.layout,
+            onChange = ::saveLayout,
+            onReset = { saveLayout(ArtistPageLayout.default()) },
+            onDismiss = { state.customizingLayout = false }
+        )
     }
 
     confirmingRequest?.let { release ->
@@ -534,8 +693,8 @@ internal fun PhoneArtistOverview(
     }
 
     // Independent parallel fetch + disk cache so library view & playback never block.
-    LaunchedEffect(account, artist.id, artistMbid, state.libraryOnly, revision, discographyRetry) {
-        if (state.libraryOnly || artistMbid == null) {
+    LaunchedEffect(account, artist.id, artistMbid, discographyVisible, revision, discographyRetry) {
+        if (!discographyVisible || artistMbid == null) {
             discographyLoading = false
             return@LaunchedEffect
         }
@@ -567,146 +726,589 @@ internal fun PhoneArtistOverview(
         }
     }
 
-    HorizontalDivider(Modifier.padding(top = 8.dp), color = line)
-
-    // Underlined 2-tab switch (In your library | Full discography)
-    val effectiveTab = if (state.libraryOnly) ArtistPageTab.InLibrary else state.activeTab
-    Row(
-        Modifier.fillMaxWidth().bringIntoViewRequester(tabBarBringIntoView).selectableGroup()
-    ) {
-        ArtistTabItem(
-            label = "In your library",
-            selected = effectiveTab == ArtistPageTab.InLibrary,
-            enabled = true,
-            modifier = Modifier.weight(1f)
-        ) {
-            state.activeTab = ArtistPageTab.InLibrary
-        }
-        ArtistTabItem(
-            label = "Full discography",
-            selected = effectiveTab == ArtistPageTab.FullDiscography,
-            enabled = !state.libraryOnly,
-            modifier = Modifier.weight(1f)
-        ) {
-            state.activeTab = ArtistPageTab.FullDiscography
-        }
-    }
-    HorizontalDivider(color = line)
-
-    // Visible Library only toggle persisted in SharedPreferences.
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .toggleable(state.libraryOnly, role = Role.Switch) { next ->
-                state.libraryOnly = next
-                prefs.edit().putBoolean(ARTIST_LIBRARY_ONLY_KEY, next).apply()
-                if (next) state.activeTab = ArtistPageTab.InLibrary
-            }
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(language[InterfaceLabel.LibraryOnly], color = lettering, style = MaterialTheme.typography.bodyMedium)
-        ListeningSwitch(state.libraryOnly, null)
-    }
-
-    if (effectiveTab == ArtistPageTab.InLibrary) {
-        var release by remember(source.detail?.id) { mutableStateOf(LibraryRelease.All) }
-        ArtistReleasePicker(release) { release = it }
-        ArtistPreviewPage(account, source.copy(artistSection = ArtistSection.Albums, release = release), layout, 0, expired) { page ->
-            val albums = page.picks.map { it.pin }
-            if (albums.isEmpty()) Text(
-                if (page.next != null) "Check more releases for matches." else "No library releases of this type.",
-                color = muted
-            )
-            for (row in albums.take(6).chunked(3)) Row(
-                Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                repeat(3) { index ->
-                    val album = row.getOrNull(index)
-                    if (album == null) Spacer(Modifier.weight(1f))
-                    else Column(Modifier.weight(1f).clickable(role = Role.Button) { open(album, albums) }) {
-                        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(10.dp))) {
-                            Cover(account, album.id, Modifier.fillMaxSize())
-                            Icon(
-                                painterResource(R.drawable.oh_library_big), "In library",
-                                Modifier.align(Alignment.TopEnd).padding(4.dp).size(22.dp)
-                                    .background(ink, CircleShape).padding(4.dp),
-                                tint = lime
-                            )
-                        }
-                        Text(album.title, Modifier.padding(top = 4.dp), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(album.detail, color = muted, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
+    val visibleWidgets = state.layout.visibleWidgets
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        visibleWidgets.forEachIndexed { widgetIndex, widget ->
+            val showDivider = widgetIndex > 0 && !(widget == ArtistWidget.FullDiscography && !discographyVisible)
+            when (widget) {
+                ArtistWidget.InLibrary -> {
+                    if (showDivider) HorizontalDivider(color = line)
+                    InLibraryWidget(
+                        account = account,
+                        source = source,
+                        layout = layout,
+                        revision = revision,
+                        libraryOnly = state.libraryOnly,
+                        onToggleLibraryOnly = { next ->
+                            state.libraryOnly = next
+                            prefs.edit().putBoolean(ARTIST_LIBRARY_ONLY_KEY, next).apply()
+                        },
+                        expired = expired,
+                        open = open,
+                        change = change
+                    )
                 }
-            }
-            if (page.owned?.partial == true) Text("Some release types are missing. Look under Unknown.", color = muted)
-            if (albums.size > 6 || page.next != null) TextButton(onClick = { change(ArtistSection.Albums, release) }) {
-                Text("View all albums")
-            }
-        }
-        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = line)
-        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Your tracks", Modifier.padding(vertical = 12.dp), fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            Row(Modifier.selectableGroup().phonePanel(panel, RoundedCornerShape(12.dp)).padding(3.dp)) {
-                for (choice in listOf(ArtistSection.Favorites, ArtistSection.Rated)) {
-                    val selected = personal.value == choice
-                    val color = if (selected) actionInk else lettering
-                    Row(
-                        Modifier.clip(RoundedCornerShape(10.dp)).background(if (selected) actionFill else panel)
-                            .selectable(selected, role = Role.Tab) {
-                                personal.value = choice
-                                prefs.edit().putBoolean("interface.artist.rated", choice == ArtistSection.Rated).apply()
+
+                ArtistWidget.TrackSpotlight -> {
+                    if (showDivider) HorizontalDivider(color = line)
+                    TrackSpotlightWidget(
+                        account = account,
+                        source = source,
+                        layout = layout,
+                        personal = personal,
+                        revision = revision,
+                        current = current,
+                        expired = expired,
+                        play = play,
+                        more = more,
+                        change = change
+                    )
+                }
+
+                ArtistWidget.FullDiscography -> if (discographyVisible) {
+                    if (showDivider) HorizontalDivider(color = line)
+                    FullDiscographyWidget(
+                        account = account,
+                        artist = artist,
+                        artistMbid = artistMbid,
+                        profileLoaded = state.profileLoaded,
+                        profileFailed = state.profileFailed,
+                        discography = discography,
+                        discographyLoading = discographyLoading,
+                        discographyError = discographyError,
+                        discographyMoreLoading = discographyMoreLoading,
+                        discographyGroup = state.discographyGroup,
+                        openingRelease = openingRelease,
+                        requestNotice = requestNotice,
+                        player = player,
+                        bringIntoViewRequester = discographyBringIntoView,
+                        expired = expired,
+                        onBackToTop = { state.scrollToTopToken++ },
+                        onSelectGroup = { state.discographyGroup = it },
+                        onRetry = { discographyRetry++ },
+                        onOpenCatalog = { item -> discographyDetails = item },
+                        onRequest = { rel -> confirmingRequest = rel },
+                        onOpenOwned = { release ->
+                            val key = release.id ?: release.localAlbumId ?: release.title
+                            if (openingRelease == null) {
+                                openingRelease = key
+                                scope.launch {
+                                    try {
+                                        val pin = account.resolveDiscographyAlbum(release)
+                                        open(pin, listOf(pin))
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (_: SessionExpired) {
+                                        expired()
+                                    } catch (_: Exception) {
+                                        requestNotice = language[InterfaceLabel.ArtistOpenFailed]
+                                    } finally {
+                                        openingRelease = null
+                                    }
+                                }
                             }
-                            .heightIn(min = 44.dp).padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            painterResource(if (choice == ArtistSection.Rated) R.drawable.oh_star else R.drawable.oh_heart),
-                            null, Modifier.size(16.dp), tint = color
+                        },
+                        onPlayOwned = { release ->
+                            val key = release.id ?: release.localAlbumId ?: release.title
+                            if (openingRelease == null) {
+                                openingRelease = key
+                                scope.launch {
+                                    try {
+                                        val pin = account.resolveDiscographyAlbum(release)
+                                        val albumPage = account.tracks(false, source = pin)
+                                        if (albumPage.tracks.isNotEmpty()) {
+                                            val next = BrowseSource(Destination.Albums, pin).continuation(albumPage.next, albumPage.extent)
+                                            play(albumPage.tracks, 0, next)
+                                        } else {
+                                            open(pin, listOf(pin))
+                                        }
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (_: SessionExpired) {
+                                        expired()
+                                    } catch (_: Exception) {
+                                        requestNotice = language[InterfaceLabel.ArtistOpenFailed]
+                                    } finally {
+                                        openingRelease = null
+                                    }
+                                }
+                            }
+                        },
+                        onLoadMore = { nextOffset ->
+                            val currentData = discography ?: return@FullDiscographyWidget
+                            if (!discographyMoreLoading && artistMbid != null) {
+                                discographyMoreLoading = true
+                                scope.launch {
+                                    try {
+                                        val morePage = account.artistDiscography(artistMbid, artist.title, offset = nextOffset)
+                                        val merged = currentData.append(morePage)
+                                        discography = merged
+                                        withContext(Dispatchers.IO) { cache.write(accountKey, artistMbid, merged) }
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (_: SessionExpired) {
+                                        expired()
+                                    } catch (_: Exception) {
+                                        discographyError = true
+                                    } finally {
+                                        discographyMoreLoading = false
+                                    }
+                                }
+                            }
+                        }
+                    )
+                }
+
+                ArtistWidget.Bio -> {
+                    val bio = state.profile?.biography.orEmpty()
+                    val tags = state.profile?.tags.orEmpty()
+                    val summary = state.profile?.summary.orEmpty()
+                    if (bio.isNotBlank() || tags.isNotEmpty()) {
+                        if (showDivider) HorizontalDivider(color = line)
+                        ArtistBioWidget(
+                            summary = summary,
+                            bio = bio,
+                            tags = tags,
+                            onReadMore = { readingBio = true }
                         )
-                        Text(choice.label, Modifier.padding(start = 4.dp), color = color, style = MaterialTheme.typography.labelLarge)
                     }
                 }
-            }
-        }
-        val query = source.copy(artistSection = personal.value)
-        ArtistPreviewPage(account, query, layout, revision, expired) { page ->
-            val tracks = page.page?.tracks.orEmpty()
-            val preview = tracks.take(4)
-            var ratings by remember(query, preview, revision) { mutableStateOf(emptyMap<String, Int>()) }
-            LaunchedEffect(query, preview, revision) {
-                if (query.artistSection == ArtistSection.Rated && preview.isNotEmpty())
-                    ratings = optional(expired) { account.ratings(preview) }.orEmpty()
-            }
-            if (tracks.isEmpty()) Text(
-                if (personal.value == ArtistSection.Rated) "No rated tracks." else "No favorite tracks.",
-                color = muted
-            )
-            val choices = remember(preview) { InlineRows(preview) }
-            preview.forEachIndexed { index, track ->
-                SelectionCell(choices, index) { hold ->
-                    PhonePlaylistTrack(
-                        track, index, track.id == current, null, rating = ratings[track.id],
-                        play = { play(tracks, index, query.continuation(page.next, page.page?.extent)) },
-                        select = hold, more = { more(track) }
+
+                ArtistWidget.Favorites -> {
+                    if (showDivider) HorizontalDivider(color = line)
+                    StandaloneTrackSectionWidget(
+                        title = "My favorites",
+                        emptyMessage = "No favorite tracks.",
+                        seeAllLabel = "View all favorites",
+                        section = ArtistSection.Favorites,
+                        account = account,
+                        source = source,
+                        layout = layout,
+                        revision = revision,
+                        current = current,
+                        expired = expired,
+                        play = play,
+                        more = more,
+                        change = change
+                    )
+                }
+
+                ArtistWidget.Rated -> {
+                    if (showDivider) HorizontalDivider(color = line)
+                    StandaloneTrackSectionWidget(
+                        title = "My rated",
+                        emptyMessage = "No rated tracks.",
+                        seeAllLabel = "View all rated tracks",
+                        section = ArtistSection.Rated,
+                        account = account,
+                        source = source,
+                        layout = layout,
+                        revision = revision,
+                        current = current,
+                        expired = expired,
+                        play = play,
+                        more = more,
+                        change = change
+                    )
+                }
+
+                ArtistWidget.SimilarArtists -> {
+                    SimilarArtistsWidget(
+                        account = account,
+                        source = source,
+                        layout = layout,
+                        revision = revision,
+                        showDivider = showDivider,
+                        dividerColor = line,
+                        expired = expired,
+                        open = open
                     )
                 }
             }
-            if (tracks.size > 4 || page.next != null) TextButton(onClick = { change(personal.value, LibraryRelease.All) }) {
-                Text(if (personal.value == ArtistSection.Rated) "View all rated tracks" else "View all favorites")
+        }
+
+        // Subtle customization trigger at the bottom of the stacked page as well as in the ⋮ menu.
+        Row(
+            Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp),
+            horizontalArrangement = Arrangement.Center
+        ) {
+            TextButton(onClick = { state.customizingLayout = true }) {
+                Icon(painterResource(R.drawable.oh_sliders_horizontal), null, Modifier.size(16.dp), tint = muted)
+                Spacer(Modifier.width(6.dp))
+                Text("Edit layout", color = muted, style = MaterialTheme.typography.labelLarge)
             }
         }
+    }
+}
+
+@Composable
+private fun InLibraryWidget(
+    account: DroppedNeedle.Session,
+    source: BrowseSource,
+    layout: HomeLayout,
+    revision: Int,
+    libraryOnly: Boolean,
+    onToggleLibraryOnly: (Boolean) -> Unit,
+    expired: () -> Unit,
+    open: (Pin, List<Pin>) -> Unit,
+    change: (ArtistSection, LibraryRelease) -> Unit
+) {
+    val language = LocalLanguage.current.active
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ArtistSectionHeading(
+            title = "In your library",
+            trailing = {
+                Row(
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .toggleable(libraryOnly, role = Role.Checkbox, onValueChange = onToggleLibraryOnly)
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    DraftCheck(libraryOnly, onCheckedChange = null)
+                    Text(
+                        language[InterfaceLabel.LibraryOnly],
+                        color = muted,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            }
+        )
+
+        ArtistPreviewPage(account, source.copy(artistSection = ArtistSection.Albums, release = LibraryRelease.All), layout, revision, expired) { page ->
+            val albums = page.picks.map { it.pin }
+            if (albums.isEmpty()) {
+                Text("No library albums.", color = muted, style = MaterialTheme.typography.bodyMedium)
+            } else {
+                LazyRow(
+                    Modifier.fillMaxWidth().ownHorizontalDrag(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(albums, key = { it.key }) { album ->
+                        Column(
+                            Modifier
+                                .width(124.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(role = Role.Button) { open(album, albums) }
+                        ) {
+                            Box(Modifier.size(124.dp).clip(RoundedCornerShape(12.dp)).background(phoneRaised)) {
+                                Cover(account, album.id, Modifier.fillMaxSize())
+                            }
+                            Text(
+                                album.title,
+                                Modifier.padding(top = 6.dp),
+                                color = lettering,
+                                fontWeight = FontWeight.SemiBold,
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val yearLabel = album.albumYearLabel()
+                            if (yearLabel.isNotBlank()) {
+                                Text(
+                                    yearLabel,
+                                    color = muted,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+                if (page.owned?.partial == true) {
+                    Text("Some release types are missing. Look under Unknown.", color = muted, style = MaterialTheme.typography.bodySmall)
+                }
+                if (albums.size > 6 || page.next != null) {
+                    TextButton(
+                        onClick = { change(ArtistSection.Albums, LibraryRelease.All) },
+                        contentPadding = PaddingValues(horizontal = 0.dp)
+                    ) {
+                        Text("View all albums", color = lime)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private enum class SpotlightTab(val title: String, val section: ArtistSection, val emptyText: String, val seeAllText: String) {
+    TopSongs("Top Songs", ArtistSection.Popularity, "No top songs found.", "View all top songs"),
+    Favorites("My Favorites", ArtistSection.Favorites, "No favorite tracks.", "View all favorites"),
+    Rated("My Rated", ArtistSection.Rated, "No rated tracks.", "View all rated tracks")
+}
+
+@Composable
+private fun TrackSpotlightWidget(
+    account: DroppedNeedle.Session,
+    source: BrowseSource,
+    layout: HomeLayout,
+    personal: MutableState<ArtistSection>,
+    revision: Int,
+    current: String?,
+    expired: () -> Unit,
+    play: (List<Track>, Int, Continuation?) -> Unit,
+    more: (Track) -> Unit,
+    change: (ArtistSection, LibraryRelease) -> Unit
+) {
+    val tabs = SpotlightTab.entries
+    val initialPage = remember(source.detail?.id) {
+        if (personal.value == ArtistSection.Rated) 2 else 0
+    }
+    val pagerState = rememberPagerState(initialPage = initialPage) { tabs.size }
+    val scope = rememberCoroutineScope()
+
+    val topSongsQuery = remember(source) { source.copy(artistSection = ArtistSection.Popularity) }
+    val favoritesQuery = remember(source) { source.copy(artistSection = ArtistSection.Favorites) }
+    val ratedQuery = remember(source) { source.copy(artistSection = ArtistSection.Rated) }
+
+    val (topResult, retryTop) = rememberArtistSection(account, topSongsQuery, layout, revision, expired)
+    val (favResult, retryFav) = rememberArtistSection(account, favoritesQuery, layout, revision, expired)
+    val (ratedResult, retryRated) = rememberArtistSection(account, ratedQuery, layout, revision, expired)
+
+    LaunchedEffect(pagerState.currentPage) {
+        when (tabs[pagerState.currentPage]) {
+            SpotlightTab.Favorites -> personal.value = ArtistSection.Favorites
+            SpotlightTab.Rated -> personal.value = ArtistSection.Rated
+            SpotlightTab.TopSongs -> Unit
+        }
+    }
+
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                Modifier
+                    .weight(1f)
+                    .selectableGroup()
+                    .phonePanel(panel, RoundedCornerShape(12.dp))
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                tabs.forEachIndexed { index, tab ->
+                    val selected = pagerState.currentPage == index
+                    val textColor = if (selected) actionInk else lettering
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (selected) actionFill else Color.Transparent)
+                            .selectable(selected = selected, role = Role.Tab) {
+                                scope.launch { pagerState.animateScrollToPage(index) }
+                            }
+                            .heightIn(min = 42.dp)
+                            .padding(horizontal = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            tab.title,
+                            color = textColor,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            Row(
+                Modifier.padding(start = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                repeat(tabs.size) { index ->
+                    val active = pagerState.currentPage == index
+                    Box(
+                        Modifier
+                            .size(if (active) 8.dp else 6.dp)
+                            .clip(CircleShape)
+                            .background(if (active) lime else muted.copy(alpha = .38f))
+                    )
+                }
+            }
+        }
+
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.fillMaxWidth().ownHorizontalDrag(),
+            verticalAlignment = Alignment.Top
+        ) { pageIndex ->
+            val tab = tabs[pageIndex]
+            val (query, result, retry) = when (tab) {
+                SpotlightTab.TopSongs -> Triple(topSongsQuery, topResult, retryTop)
+                SpotlightTab.Favorites -> Triple(favoritesQuery, favResult, retryFav)
+                SpotlightTab.Rated -> Triple(ratedQuery, ratedResult, retryRated)
+            }
+            Column(Modifier.fillMaxWidth()) {
+                when {
+                    result.failed -> TextButton(onClick = retry) { Text("Retry " + tab.title) }
+                    result.page == null -> Text("Loading…", color = muted)
+                    else -> ArtistTrackRows(
+                        account = account,
+                        query = query,
+                        page = result.page,
+                        revision = revision,
+                        current = current,
+                        emptyMessage = tab.emptyText,
+                        seeAllLabel = tab.seeAllText,
+                        fetchRatings = tab == SpotlightTab.Rated,
+                        expired = expired,
+                        play = play,
+                        more = more,
+                        seeAll = { change(tab.section, LibraryRelease.All) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StandaloneTrackSectionWidget(
+    title: String,
+    emptyMessage: String,
+    seeAllLabel: String,
+    section: ArtistSection,
+    account: DroppedNeedle.Session,
+    source: BrowseSource,
+    layout: HomeLayout,
+    revision: Int,
+    current: String?,
+    expired: () -> Unit,
+    play: (List<Track>, Int, Continuation?) -> Unit,
+    more: (Track) -> Unit,
+    change: (ArtistSection, LibraryRelease) -> Unit
+) {
+    val query = remember(source, section) { source.copy(artistSection = section) }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        ArtistSectionHeading(title)
+        ArtistPreviewPage(account, query, layout, revision, expired) { page ->
+            ArtistTrackRows(
+                account = account,
+                query = query,
+                page = page,
+                revision = revision,
+                current = current,
+                emptyMessage = emptyMessage,
+                seeAllLabel = seeAllLabel,
+                fetchRatings = section == ArtistSection.Rated,
+                expired = expired,
+                play = play,
+                more = more,
+                seeAll = { change(section, LibraryRelease.All) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun ArtistTrackRows(
+    account: DroppedNeedle.Session,
+    query: BrowseSource,
+    page: BrowsePage,
+    revision: Int,
+    current: String?,
+    emptyMessage: String,
+    seeAllLabel: String,
+    fetchRatings: Boolean,
+    expired: () -> Unit,
+    play: (List<Track>, Int, Continuation?) -> Unit,
+    more: (Track) -> Unit,
+    seeAll: () -> Unit
+) {
+    val tracks = page.page?.tracks.orEmpty()
+    val preview = tracks.take(5)
+    var ratings by remember(query, preview, revision) { mutableStateOf(emptyMap<String, Int>()) }
+    LaunchedEffect(query, preview, revision, fetchRatings) {
+        if (fetchRatings && preview.isNotEmpty()) {
+            ratings = optional(expired) { account.ratings(preview) }.orEmpty()
+        }
+    }
+    if (tracks.isEmpty()) {
+        Text(emptyMessage, color = muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 6.dp))
     } else {
-        // Full discography section
-        Spacer(Modifier.height(6.dp))
+        val choices = remember(preview) { InlineRows(preview) }
+        preview.forEachIndexed { index, track ->
+            SelectionCell(choices, index) { hold ->
+                PhonePlaylistTrack(
+                    track,
+                    index,
+                    track.id == current,
+                    null,
+                    rating = ratings[track.id],
+                    play = { play(tracks, index, query.continuation(page.next, page.page?.extent)) },
+                    select = hold,
+                    more = { more(track) }
+                )
+            }
+        }
+        if (tracks.size > 5 || page.next != null) {
+            TextButton(onClick = seeAll, contentPadding = PaddingValues(horizontal = 0.dp)) {
+                Text(seeAllLabel, color = lime)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FullDiscographyWidget(
+    account: DroppedNeedle.Session,
+    artist: Pin,
+    artistMbid: String?,
+    profileLoaded: Boolean,
+    profileFailed: Boolean,
+    discography: ArtistDiscography?,
+    discographyLoading: Boolean,
+    discographyError: Boolean,
+    discographyMoreLoading: Boolean,
+    discographyGroup: DiscographyGroup,
+    openingRelease: String?,
+    requestNotice: String?,
+    player: LibraryPlayer?,
+    bringIntoViewRequester: BringIntoViewRequester,
+    expired: () -> Unit,
+    onBackToTop: () -> Unit,
+    onSelectGroup: (DiscographyGroup) -> Unit,
+    onRetry: () -> Unit,
+    onOpenCatalog: (CatalogItem) -> Unit,
+    onRequest: (DiscographyRelease) -> Unit,
+    onOpenOwned: (DiscographyRelease) -> Unit,
+    onPlayOwned: (DiscographyRelease) -> Unit,
+    onLoadMore: (Int) -> Unit
+) {
+    val language = LocalLanguage.current.active
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ArtistSectionHeading(
+            title = "Full discography",
+            modifier = Modifier.bringIntoViewRequester(bringIntoViewRequester),
+            trailing = {
+                IconButton(onClick = onBackToTop, modifier = Modifier.size(48.dp)) {
+                    Box(
+                        Modifier.size(36.dp).background(phoneRaised, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            painterResource(R.drawable.oh_arrow_left),
+                            contentDescription = "Back to top",
+                            modifier = Modifier.size(16.dp).rotate(90f),
+                            tint = lettering
+                        )
+                    }
+                }
+            }
+        )
+
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
             DiscographyGroup.entries.forEachIndexed { index, group ->
                 SegmentedButton(
-                    selected = state.discographyGroup == group,
-                    onClick = { state.discographyGroup = group },
+                    selected = discographyGroup == group,
+                    onClick = { onSelectGroup(group) },
                     shape = SegmentedButtonDefaults.itemShape(index, DiscographyGroup.entries.size),
                     colors = phoneSegmentColors(),
                     icon = {}
@@ -717,28 +1319,27 @@ internal fun PhoneArtistOverview(
         }
 
         requestNotice?.let { note ->
-            Text(note, color = lime, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+            Text(note, color = lime, style = MaterialTheme.typography.bodySmall)
         }
 
-        val currentData = discography
         when {
-            discographyLoading && currentData == null -> {
+            discographyLoading && discography == null -> {
                 DiscographyLoadingPlaceholders()
             }
-            artistMbid == null && !state.profileLoaded -> {
+            artistMbid == null && !profileLoaded -> {
                 DiscographyLoadingPlaceholders()
             }
             artistMbid == null -> {
                 Text(
-                    if (state.profileFailed) "External discography is unavailable right now. Your library remains ready."
+                    if (profileFailed) "External discography is unavailable right now. Your library remains ready."
                     else "No MusicBrainz discography match found for this artist.",
                     color = muted,
                     style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(vertical = 12.dp)
+                    modifier = Modifier.padding(vertical = 8.dp)
                 )
             }
-            currentData == null && (discographyError || account.offlineOnly) -> {
-                Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            discography == null && (discographyError || account.offlineOnly) -> {
+                Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         if (account.offlineOnly) "Full discography is unavailable offline. Your library remains ready."
                         else "Full discography couldn’t be loaded right now. Your library remains ready.",
@@ -746,7 +1347,7 @@ internal fun PhoneArtistOverview(
                         style = MaterialTheme.typography.bodyMedium
                     )
                     if (!account.offlineOnly) {
-                        SecondaryButton(onClick = { discographyRetry++ }, shape = RoundedCornerShape(12.dp)) {
+                        SecondaryButton(onClick = onRetry, shape = RoundedCornerShape(12.dp)) {
                             Text(language[InterfaceLabel.TryAgain])
                         }
                     }
@@ -755,7 +1356,7 @@ internal fun PhoneArtistOverview(
             else -> {
                 if (discographyError) {
                     Row(
-                        Modifier.fillMaxWidth().padding(top = 8.dp),
+                        Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -765,19 +1366,18 @@ internal fun PhoneArtistOverview(
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.weight(1f)
                         )
-                        TextButton(onClick = { discographyRetry++ }) { Text(language[InterfaceLabel.Retry]) }
+                        TextButton(onClick = onRetry) { Text(language[InterfaceLabel.Retry]) }
                     }
                 } else if (account.offlineOnly) {
                     Text(
                         "Offline · showing saved discography.",
                         color = muted,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(top = 8.dp)
+                        style = MaterialTheme.typography.bodySmall
                     )
                 }
-                if (currentData?.warming == true) {
+                if (discography?.warming == true) {
                     Row(
-                        Modifier.fillMaxWidth().padding(top = 6.dp),
+                        Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -787,20 +1387,20 @@ internal fun PhoneArtistOverview(
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.weight(1f)
                         )
-                        TextButton(onClick = { discographyRetry++ }) { Text(language[InterfaceLabel.Refresh]) }
+                        TextButton(onClick = onRetry) { Text(language[InterfaceLabel.Refresh]) }
                     }
                 }
 
-                val rows = currentData?.entriesFor(state.discographyGroup).orEmpty()
+                val rows = discography?.entriesFor(discographyGroup).orEmpty()
                 if (rows.isEmpty()) {
                     Text(
-                        "No ${language[state.discographyGroup.label].lowercase()} found.",
+                        "No ${language[discographyGroup.label].lowercase()} found.",
                         color = muted,
                         style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(vertical = 12.dp)
+                        modifier = Modifier.padding(vertical = 8.dp)
                     )
                 } else {
-                    Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         for (release in rows) {
                             DiscographyReleaseRow(
                                 account = account,
@@ -808,94 +1408,25 @@ internal fun PhoneArtistOverview(
                                 player = player,
                                 opening = openingRelease == (release.id ?: release.localAlbumId ?: release.title),
                                 expired = expired,
-                                onOpenOwned = {
-                                    val key = release.id ?: release.localAlbumId ?: release.title
-                                    if (openingRelease == null) {
-                                        openingRelease = key
-                                        scope.launch {
-                                            try {
-                                                val pin = account.resolveDiscographyAlbum(release)
-                                                open(pin, listOf(pin))
-                                            } catch (e: CancellationException) {
-                                                throw e
-                                            } catch (_: SessionExpired) {
-                                                expired()
-                                            } catch (_: Exception) {
-                                                requestNotice = language[InterfaceLabel.ArtistOpenFailed]
-                                            } finally {
-                                                openingRelease = null
-                                            }
-                                        }
-                                    }
-                                },
-                                onPlayOwned = {
-                                    val key = release.id ?: release.localAlbumId ?: release.title
-                                    if (openingRelease == null) {
-                                        openingRelease = key
-                                        scope.launch {
-                                            try {
-                                                val pin = account.resolveDiscographyAlbum(release)
-                                                val albumPage = account.tracks(false, source = pin)
-                                                if (albumPage.tracks.isNotEmpty()) {
-                                                    val next = BrowseSource(Destination.Albums, pin).continuation(albumPage.next, albumPage.extent)
-                                                    play(albumPage.tracks, 0, next)
-                                                } else {
-                                                    open(pin, listOf(pin))
-                                                }
-                                            } catch (e: CancellationException) {
-                                                throw e
-                                            } catch (_: SessionExpired) {
-                                                expired()
-                                            } catch (_: Exception) {
-                                                requestNotice = language[InterfaceLabel.ArtistOpenFailed]
-                                            } finally {
-                                                openingRelease = null
-                                            }
-                                        }
-                                    }
-                                },
+                                onOpenOwned = { onOpenOwned(release) },
+                                onPlayOwned = { onPlayOwned(release) },
                                 onOpenCatalog = {
                                     if (release.id != null && player != null) {
-                                        discographyDetails = release.catalogItem
+                                        onOpenCatalog(release.catalogItem)
                                     }
                                 },
-                                onRequest = {
-                                    confirmingRequest = release
-                                }
+                                onRequest = { onRequest(release) }
                             )
                         }
                     }
                 }
 
-                val nextOffset = currentData?.nextOffset
-                if (currentData?.hasMore == true && nextOffset != null && !account.offlineOnly) {
+                val nextOffset = discography?.nextOffset
+                if (discography?.hasMore == true && nextOffset != null && !account.offlineOnly) {
                     if (discographyMoreLoading) {
                         LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp), color = lime)
                     } else {
-                        TextButton(
-                            onClick = {
-                                if (!discographyMoreLoading) {
-                                    discographyMoreLoading = true
-                                    scope.launch {
-                                        try {
-                                            val morePage = account.artistDiscography(artistMbid, artist.title, offset = nextOffset)
-                                            val merged = (discography ?: currentData).append(morePage)
-                                            discography = merged
-                                            withContext(Dispatchers.IO) { cache.write(accountKey, artistMbid, merged) }
-                                        } catch (e: CancellationException) {
-                                            throw e
-                                        } catch (_: SessionExpired) {
-                                            expired()
-                                        } catch (_: Exception) {
-                                            discographyError = true
-                                        } finally {
-                                            discographyMoreLoading = false
-                                        }
-                                    }
-                                }
-                            },
-                            modifier = Modifier.padding(top = 4.dp)
-                        ) {
+                        TextButton(onClick = { onLoadMore(nextOffset) }) {
                             Text(language[InterfaceLabel.LoadMore])
                         }
                     }
@@ -906,34 +1437,210 @@ internal fun PhoneArtistOverview(
 }
 
 @Composable
-private fun ArtistTabItem(
-    label: String,
-    selected: Boolean,
-    enabled: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
+private fun ArtistBioWidget(
+    summary: String,
+    bio: String,
+    tags: List<String>,
+    onReadMore: () -> Unit
 ) {
-    Column(
-        modifier
-            .heightIn(min = 48.dp)
-            .selectable(selected = selected, enabled = enabled, role = Role.Tab, onClick = onClick)
-            .alpha(if (enabled) 1f else .45f),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Box(Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
-            Text(
-                label,
-                color = if (selected) lime else muted,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                style = MaterialTheme.typography.titleSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ArtistSectionHeading("Artist bio")
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .phonePanel(panel, RoundedCornerShape(12.dp))
+                .clickable(role = Role.Button, onClick = onReadMore)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (summary.isNotBlank()) {
+                Text(summary, color = muted, style = MaterialTheme.typography.bodySmall)
+            }
+            if (bio.isNotBlank()) {
+                Text(
+                    bio,
+                    color = lettering,
+                    style = MaterialTheme.typography.bodyMedium,
+                    lineHeight = 20.sp,
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (tags.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    tags.take(6).forEach { tag ->
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(phoneRaised)
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Text(tag, color = muted, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
         }
-        Box(
-            Modifier.fillMaxWidth().height(2.5.dp)
-                .background(if (selected) lime else Color.Transparent)
-        )
+    }
+}
+
+@Composable
+private fun SimilarArtistsWidget(
+    account: DroppedNeedle.Session,
+    source: BrowseSource,
+    layout: HomeLayout,
+    revision: Int,
+    showDivider: Boolean,
+    dividerColor: Color,
+    expired: () -> Unit,
+    open: (Pin, List<Pin>) -> Unit
+) {
+    val similarQuery = remember(source) { source.copy(artistSection = ArtistSection.Related) }
+    val (result, _) = rememberArtistSection(account, similarQuery, layout, revision, expired, silentFailure = true)
+    val similar = result.page?.picks?.map { it.pin }.orEmpty()
+    if (similar.isEmpty()) return
+
+    if (showDivider) HorizontalDivider(color = dividerColor)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ArtistSectionHeading("Similar artists")
+        LazyRow(
+            Modifier.fillMaxWidth().ownHorizontalDrag(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            items(similar, key = { it.key }) { item ->
+                Column(
+                    Modifier
+                        .width(96.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(role = Role.Button) { open(item, similar) },
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Cover(account, "", Modifier.size(84.dp).clip(CircleShape), artist = item)
+                    Text(
+                        item.title,
+                        Modifier.padding(top = 6.dp),
+                        color = lettering,
+                        fontWeight = FontWeight.Medium,
+                        style = MaterialTheme.typography.bodySmall,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ArtistLayoutEditorSheet(
+    layout: ArtistPageLayout,
+    onChange: (ArtistPageLayout) -> Unit,
+    onReset: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val language = LocalLanguage.current.active
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val card = RoundedCornerShape(12.dp)
+    val dividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .46f)
+    val ordered = layout.allOrderedWidgets
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = panel,
+        contentColor = lettering
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                "Customize artist page",
+                color = lettering,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                "Show, hide, or reorder sections on artist pages.",
+                color = muted,
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Column(Modifier.fillMaxWidth().phonePanel(ink, card)) {
+                ordered.forEachIndexed { index, widget ->
+                    key(widget.key) {
+                        if (index > 0) HorizontalDivider(color = dividerColor)
+                        val visible = layout.isVisible(widget)
+                        val inOrderIndex = layout.widgets.indexOf(widget)
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 56.dp)
+                                    .toggleable(visible, role = Role.Switch) {
+                                        onChange(layout.toggle(widget))
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(widget.title, color = lettering, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        widget.subtitle,
+                                        color = muted,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                ListeningSwitch(visible, onCheckedChange = null)
+                            }
+                            if (inOrderIndex >= 0) {
+                                for (step in listOf(-1, 1)) {
+                                    val action = language[if (step < 0) InterfaceLabel.MoveUp else InterfaceLabel.MoveDown]
+                                    val canMove = inOrderIndex + step in layout.widgets.indices
+                                    IconButton(
+                                        enabled = canMove,
+                                        onClick = { onChange(layout.move(widget, step)) }
+                                    ) {
+                                        Icon(
+                                            painterResource(R.drawable.oh_arrow_left),
+                                            contentDescription = "$action · ${widget.title}",
+                                            modifier = Modifier.size(18.dp).rotate(if (step < 0) 90f else -90f),
+                                            tint = if (canMove) lettering else muted.copy(alpha = .35f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = onReset) {
+                    Text("Reset to defaults", color = lime)
+                }
+                PrimaryButton(onClick = onDismiss) {
+                    Text("Done", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
     }
 }
 

@@ -165,6 +165,19 @@ class PlaybackPreferences internal constructor(
     private val soundState = MutableStateFlow(Equalization(loadCurve("")))
     val equalizer = soundState.asStateFlow()
 
+    private val dspKey = "audio.dsp"
+    private val dspState = MutableStateFlow(AudioDspConfig.fromJson(prefs.getString(dspKey, null)))
+    val dsp = dspState.asStateFlow()
+
+    fun setDsp(config: AudioDspConfig) {
+        val clean = config.sanitized
+        if (clean == dspState.value) return
+        prefs.edit().putString(dspKey, clean.json().toString()).apply()
+        dspState.value = clean
+    }
+
+    fun effectiveSound(): SoundSettings = dspState.value.applyTo(soundState.value.effective)
+
     internal fun output(device: AudioOutput) {
         val previous = soundState.value
         if (previous.output == device) return

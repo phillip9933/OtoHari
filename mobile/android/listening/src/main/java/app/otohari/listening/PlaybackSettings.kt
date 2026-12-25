@@ -106,6 +106,14 @@ internal fun PlaybackSettings(session: DroppedNeedle.Session, library: LibraryPl
         }
         return
     }
+    var audioDsp by remember(session) { mutableStateOf(false) }
+    if (audioDsp) {
+        PhoneEdgeBack("audio-dsp")
+        AudioDspSettingsScreen(library, television) {
+            audioDsp = false
+        }
+        return
+    }
     val languages = LocalLanguage.current
     val language = languages.active
     var editing by remember(session) { mutableStateOf<ThemeDraft?>(null) }
@@ -169,7 +177,8 @@ internal fun PlaybackSettings(session: DroppedNeedle.Session, library: LibraryPl
                     activeTab = activeTab, onTabChange = { activeTab = it },
                     selectedCategory = selectedCategory, onCategoryChange = ::selectCategory,
                     profileRevision = profileRevision,
-                    openServerConnection = { focus.clearFocus(); serverConnection = true }) { topic ->
+                    openServerConnection = { focus.clearFocus(); serverConnection = true },
+                    openAudioDsp = { focus.clearFocus(); audioDsp = true }) { topic ->
                     focus.clearFocus()
                     when (topic) {
                         SettingsTopic.Profile -> profile = true
@@ -229,7 +238,16 @@ internal fun PlaybackSettings(session: DroppedNeedle.Session, library: LibraryPl
         if (tvRouteSearchMatch) {
             Key("Server connection · ${routeState.badgeTitle}") { serverConnection = true }
         }
-        if (matches.isEmpty() && layouts.isEmpty() && !tvRouteSearchMatch) Text(language[InterfaceLabel.Empty], color = muted)
+        val tvDspSearchMatch = television && query.isNotBlank() &&
+            query.trim().split(' ').filter { it.isNotBlank() }.all {
+                "audio dsp output crossfeed mono downmix balance preamp replaygain headroom limiter clipping silence skip usb dac bit-perfect exclusive".contains(it, ignoreCase = true)
+            }
+        if (tvDspSearchMatch) {
+            val dsp by prefs.dsp.collectAsState()
+            val usb by library.usbDacState.collectAsState()
+            Key("Audio DSP & Output · ${audioDspSummaryValue(dsp, usb)}") { audioDsp = true }
+        }
+        if (matches.isEmpty() && layouts.isEmpty() && !tvRouteSearchMatch && !tvDspSearchMatch) Text(language[InterfaceLabel.Empty], color = muted)
         for (topic in matches) key(topic) {
             when (topic) {
                 SettingsTopic.Language -> if (!television) {
@@ -351,8 +369,8 @@ internal fun PlaybackSettings(session: DroppedNeedle.Session, library: LibraryPl
                     AutoplaySetting(library, hint)
                 }
                 SettingsTopic.Fades -> FadeControls(library, standalone = !television)
-                SettingsTopic.Gain -> GainControls(library, television)
-                SettingsTopic.Equalizer -> EqualizerControls(library, television)
+                SettingsTopic.Gain -> GainControls(library, television) { audioDsp = true }
+                SettingsTopic.Equalizer -> EqualizerControls(library, television) { audioDsp = true }
                 SettingsTopic.History -> library.offlineHistory?.let { HistorySettings(it) }
                 SettingsTopic.Quality -> {
                     if (television) Heading(language[InterfaceLabel.Quality]) else PhoneSettingTitle(language[InterfaceLabel.Quality])
@@ -689,18 +707,30 @@ internal fun FadeControls(library: LibraryPlayer, standalone: Boolean) {
 }
 
 @Composable
-private fun GainControls(library: LibraryPlayer, television: Boolean) {
+private fun GainControls(library: LibraryPlayer, television: Boolean, openAudioDsp: () -> Unit) {
     val eq by library.preferences.equalizer.collectAsState()
+    val dsp by library.preferences.dsp.collectAsState()
+    val usb by library.usbDacState.collectAsState()
     val sound = eq.curve
     val title = LocalLanguage.current.active[InterfaceLabel.Gain]
     if (television) Heading(title) else PhoneSettingTitle(title)
     Text("Balance track volume or preserve differences within an album.", color = muted)
     SettingChoice(television, title, ReplayGain.entries, sound.gain, { it.name }, library::setReplayGain)
+    if (television) {
+        Key("Audio DSP & Output · ${audioDspSummaryValue(dsp, usb)}") { openAudioDsp() }
+    } else {
+        Spacer(Modifier.height(6.dp))
+        SecondaryButton(onClick = openAudioDsp, modifier = Modifier.fillMaxWidth()) {
+            Text("Audio DSP & Output · ${audioDspSummaryValue(dsp, usb)}")
+        }
+    }
 }
 
 @Composable
-internal fun EqualizerControls(library: LibraryPlayer, television: Boolean) {
+internal fun EqualizerControls(library: LibraryPlayer, television: Boolean, openAudioDsp: () -> Unit = {}) {
     val eq by library.preferences.equalizer.collectAsState()
+    val dsp by library.preferences.dsp.collectAsState()
+    val usb by library.usbDacState.collectAsState()
     val language = LocalLanguage.current.active
     if (!television) {
         PhoneSettingTitle(language[InterfaceLabel.Equalizer])
@@ -733,7 +763,17 @@ internal fun EqualizerControls(library: LibraryPlayer, television: Boolean) {
     } else DownloadToggle("Enable output EQ", sound.enabled) {
         library.setOutputCurve(eq, sound.copy(enabled = it))
     }
-    if (!sound.enabled) return
+    if (!sound.enabled) {
+        if (television) {
+            Key("Audio DSP & Output · ${audioDspSummaryValue(dsp, usb)}") { openAudioDsp() }
+        } else {
+            Spacer(Modifier.height(6.dp))
+            SecondaryButton(onClick = openAudioDsp, modifier = Modifier.fillMaxWidth()) {
+                Text("Audio DSP & Output · ${audioDspSummaryValue(dsp, usb)}")
+            }
+        }
+        return
+    }
     if (eq.music != null) Text("Both curves are combined with headroom for boosts.", color = muted)
     val selected = presets.entries.firstOrNull { it.value == sound.levels }?.key ?: "Custom"
     if (television) Text(selected, color = lime) else Text("Output preset")

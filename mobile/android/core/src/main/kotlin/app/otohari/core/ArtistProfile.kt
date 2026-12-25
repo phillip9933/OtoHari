@@ -325,7 +325,7 @@ internal suspend fun DroppedNeedle.Session.artistCollections(pin: Pin, section: 
     if (section == ArtistSection.Related) {
         val id = pin.seed?.artist ?: artistSummary(pin).mbid("artist_mbid") ?: return BrowsePage()
         val data = read("artists/$id/similar", params = mapOf("count" to "12"))
-        val picks = data.getJSONArray("similar_artists").objects().mapNotNull { row ->
+        val picks = data.optJSONArray("similar_artists")?.objects().orEmpty().mapNotNull { row ->
             val local = row.field("local_id")
             val name = row.field("name")
             if (local == pin.id || name.isEmpty() || runCatching { identifier(local) }.isFailure) return@mapNotNull null

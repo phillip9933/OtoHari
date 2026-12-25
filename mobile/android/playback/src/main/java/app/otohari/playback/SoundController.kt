@@ -13,12 +13,37 @@ internal class StreamSound(val entry: AudioEntry) {
     private companion object { val sequence = AtomicLong() }
 }
 
-internal class FilterSettings(@JvmField val levels: List<Int>, @JvmField val scale: Double, @JvmField val occurrence: Long)
+internal class FilterSettings(
+    @JvmField val levels: List<Int>,
+    @JvmField val scale: Double,
+    @JvmField val occurrence: Long,
+    @JvmField val crossfeed: CrossfeedMode = CrossfeedMode.Off,
+    @JvmField val monoDownmix: Boolean = false,
+    @JvmField val balance: Float = 0.0f,
+    @JvmField val preventClipping: Boolean = false,
+    @JvmField val skipSilence: Boolean = false,
+    @JvmField val silenceThresholdDb: Float = -46f,
+    @JvmField val silenceMinMs: Int = 300
+) {
+    constructor(levels: List<Int>, scale: Double, occurrence: Long) : this(
+        levels, scale, occurrence,
+        CrossfeedMode.Off, false, 0.0f, false, false, -46f, 300
+    )
+
+    fun withScale(newScale: Double) = FilterSettings(
+        levels, newScale, occurrence,
+        crossfeed, monoDownmix, balance,
+        preventClipping, skipSilence, silenceThresholdDb, silenceMinMs
+    )
+}
 
 /** Immutable main-to-render-thread publication. The decoder can be ahead of the player clock. */
 internal class SoundFrame(private val options: SoundSettings, private val analysis: Map<String, Loudness>,
                           private val current: Track?, private val tags: Loudness, private val occurrence: Long) {
     val mode get() = options.gain
+    val replayGainPreampDb get() = options.replayGainPreampDb
+    val untaggedPreampDb get() = options.untaggedPreampDb
+    val preventClipping get() = options.preventClipping
 
     fun loudness(track: Track): Loudness = (analysis[track.id] ?: Loudness())
         .filling(track.loudness).filling(if (track.id == current?.id) tags else Loudness())
@@ -27,7 +52,18 @@ internal class SoundFrame(private val options: SoundSettings, private val analys
         val track = source?.track ?: current
         val values = if (track == null) Loudness() else (analysis[track.id] ?: Loudness())
             .filling(track.loudness).filling(if (source == null) tags else embedded)
-        return FilterSettings(options.active, values.factor(options.gain), source?.occurrence ?: occurrence)
+        return FilterSettings(
+            options.active,
+            values.factor(options),
+            source?.occurrence ?: occurrence,
+            options.crossfeed,
+            options.monoDownmix,
+            options.balance,
+            options.preventClipping,
+            options.skipSilence,
+            options.silenceThresholdDb,
+            options.silenceMinMs
+        )
     }
 }
 
