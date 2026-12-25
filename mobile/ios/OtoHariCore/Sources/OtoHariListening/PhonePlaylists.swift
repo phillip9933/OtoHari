@@ -64,9 +64,7 @@ struct PhonePlaylistToolbar<Options: View>: View {
     let options: Options
 
     private func icon(_ name: String, active: Bool = false) -> some View {
-        AppGlyph(name: name).frame(width: 18, height: 18)
-            .foregroundStyle(active ? colors.accent : colors.text)
-            .frame(width: 44, height: 44).contentShape(Rectangle())
+        SubpageIconBadge(icon: name, active: active, glyphSize: 18)
     }
 
     private func prominent(_ label: String, _ glyph: String, _ action: @escaping () -> Void) -> some View {
@@ -91,10 +89,12 @@ struct PhonePlaylistToolbar<Options: View>: View {
                                 AppGlyph(name: "upload").frame(width: 18, height: 18)
                                 Text("Import").font(.subheadline.bold())
                             }.fixedSize().padding(.horizontal, 12)
+                                .frame(minHeight: 44)
+                                .foregroundStyle(colors.text)
+                                .phoneSurface(colors.phoneRaised, in: Capsule(), role: .control)
+                                .overlay(Capsule().strokeBorder((colors.controlEdge ?? colors.line).opacity(0.48), lineWidth: 1))
                             icon("upload")
-                        }.frame(minWidth: 44, minHeight: 44)
-                            .foregroundStyle(colors.text)
-                            .phoneSurface(colors.phoneRaised, in: Capsule(), role: .control)
+                        }
                     }.accessibilityLabel("Import playlist")
                 }
                 Menu {
@@ -108,8 +108,10 @@ struct PhonePlaylistToolbar<Options: View>: View {
             }.padding(.vertical, 8)
             Rectangle().fill(colors.line).frame(height: 1)
             HStack(spacing: 8) {
-                Button(display.ascending ? "Title ↑" : "Title ↓") { display.ascending.toggle() }
-                    .font(.subheadline).foregroundStyle(colors.muted).frame(minHeight: 44)
+                Button { display.ascending.toggle() } label: {
+                    Text(display.ascending ? "Title ↑" : "Title ↓")
+                        .subpagePill(active: !display.ascending)
+                }
                     .accessibilityHint("Reverse sort order")
                 Spacer(minLength: 0)
                 Menu {
@@ -125,12 +127,14 @@ struct PhonePlaylistToolbar<Options: View>: View {
                 Button {
                     display.searching = !searching
                     if searching { clear() }
-                } label: { icon(searching ? "x" : "search") }
+                } label: { icon(searching ? "x" : "search", active: searching) }
                     .accessibilityLabel(searching ? "Close search" : "Search playlists")
             }
             if let shelf = display.shelf {
-                Button { display.shelf = nil } label: { Label(display.filterLabel(shelf), systemImage: "xmark.circle") }
-                    .foregroundStyle(colors.accent).frame(minHeight: 44)
+                Button { display.shelf = nil } label: {
+                    Label(display.filterLabel(shelf), systemImage: "xmark.circle")
+                        .subpagePill(active: true)
+                }
             }
         }.buttonStyle(.plain)
     }
@@ -387,28 +391,12 @@ struct PhonePlaylistTitle: View {
     private var cleanName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Button(action: back) {
-                HStack(spacing: 8) {
-                    AppGlyph(name: "arrow_left").frame(width: 17, height: 17)
-                    Text(backTitle).font(.body.weight(.semibold))
-                }.frame(minHeight: 44).foregroundStyle(colors.accent)
-            }.accessibilityLabel("Back")
-            HStack(spacing: 12) {
-                CollectionCover(session: session, parts: parts, side: artworkTracks == nil ? 60 : 72, pin: pin, landscape: pin.kind != .radio)
-                    .overlay(alignment: .bottomTrailing) {
-                        if let artworkTracks {
-                            PlaylistCoverButton(session: session, pin: pin, tracks: artworkTracks,
-                                                expired: expired, pencil: true, changed: changed).buttonStyle(.plain)
-                        }
-                    }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(pin.title).font(.largeTitle.bold()).foregroundStyle(colors.heading)
-                        .lineLimit(3).minimumScaleFactor(0.75).accessibilityAddTraits(.isHeader)
-                    if pin.kind == .radio { Text(pin.caption(language)).font(.subheadline).foregroundStyle(colors.muted) }
-                }
+        VStack(alignment: .leading, spacing: 10) {
+            SubpageHeader(title: pin.title, eyebrow: pin.label(language),
+                          subtitle: pin.kind == .radio ? pin.caption(language) : nil,
+                          backLabel: backTitle, back: back) {
                 if let rename {
-                    PhoneAlbumButton(label: "Rename playlist", icon: "pencil", raised: false) {
+                    SubpageIconButton(label: "Rename playlist", icon: "pencil") {
                         name = pin.title
                         renaming = true
                     }
@@ -421,14 +409,28 @@ struct PhonePlaylistTitle: View {
                     }
                 }
                 if let pinModel, pinModel.canPin {
-                    Spacer(minLength: 0)
                     let pinned = pinModel.layout.contains(pin)
                     let pinLabel: InterfaceLabel = pin.kind == .radio
                         ? (pinned ? .unpinStation : .pinStation)
                         : (pinned ? .unpinHome : .pinHome)
-                    PhoneAlbumButton(label: language[pinLabel], icon: "pin", active: pinned) {
+                    SubpageIconButton(label: language[pinLabel], icon: "pin", active: pinned) {
                         pinModel.toggle(pin)
                     }
+                }
+            }
+            HStack(spacing: 12) {
+                CollectionCover(session: session, parts: parts, side: artworkTracks == nil ? 64 : 76, pin: pin, landscape: pin.kind != .radio)
+                    .overlay(alignment: .bottomTrailing) {
+                        if let artworkTracks {
+                            PlaylistCoverButton(session: session, pin: pin, tracks: artworkTracks,
+                                                expired: expired, pencil: true, changed: changed).buttonStyle(.plain)
+                        }
+                    }
+                if !pin.detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, pin.kind != .radio {
+                    Text(pin.caption(language))
+                        .font(.subheadline)
+                        .foregroundStyle(colors.muted)
+                        .lineLimit(2)
                 }
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
@@ -701,11 +703,13 @@ struct PhonePlaylistSongs<Actions: View, Shuffle: View>: View {
                     fallback
                 }
                 if let refresh {
-                    PageAction(label: language[refreshing ? .discoverRefresh : .homeRefreshMatches], icon: "refresh_cw", action: refresh)
-                        .disabled(refreshing)
+                    SubpageIconButton(label: language[refreshing ? .discoverRefresh : .homeRefreshMatches], icon: "refresh_cw") {
+                        refresh()
+                    }
+                    .disabled(refreshing)
                 }
                 Spacer(minLength: 0)
-                PageAction(label: "Playlist actions", icon: "ellipsis_vertical") { expanded = true }
+                SubpageIconButton(label: "Playlist actions", icon: "ellipsis_vertical") { expanded = true }
             }
             .sheet(isPresented: $expanded, onDismiss: { editingSmart = false }) {
                 // Switch within the current sheet instead of competing with a dismissal.

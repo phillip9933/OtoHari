@@ -107,4 +107,96 @@ final class VisualizerTests: XCTestCase {
         trace.sample(Array(repeating: 0, count: 8))
         XCTAssertEqual(trace.paths().count, 1)
     }
+
+    func testExistingRawValuesAndPickerGroupsRemainCompatible() {
+        let legacyRawValues: [(Visualizer, String)] = [
+            (.none, "none"), (.walnut, "vinyl.walnut"), (.studio, "vinyl.studio"), (.ivory, "vinyl.ivory"),
+            (.tape, "tape.original"), (.portable, "tape.portable"), (.deck, "tape.deck"),
+            (.clearCD, "cd.clear"), (.portableCD, "cd.portable"),
+            (.stereo, "stereo"), (.spectrum, "spectrum"), (.mirror, "mirror"),
+            (.radial, "radial"), (.history, "history"), (.aurora, "aurora"), (.prism, "prism")
+        ]
+        for (mode, raw) in legacyRawValues {
+            XCTAssertEqual(mode.rawValue, raw)
+            XCTAssertEqual(Visualizer(rawValue: raw), mode)
+        }
+        let added: [Visualizer] = [.winampBars, .phosphorScope, .plasmaFlow, .ambientHalo]
+        for mode in added {
+            XCTAssertTrue(mode.audioReactive)
+            XCTAssertTrue(mode.bands)
+            XCTAssertFalse(mode.tagline.isEmpty)
+        }
+        XCTAssertEqual(Visualizer.winampBars.pickerGroup, .retro)
+        XCTAssertEqual(Visualizer.phosphorScope.pickerGroup, .retro)
+        XCTAssertEqual(Visualizer.plasmaFlow.pickerGroup, .modern)
+        XCTAssertEqual(Visualizer.ambientHalo.pickerGroup, .modern)
+        for mode in Visualizer.allCases {
+            XCTAssertFalse(mode.tagline.isEmpty)
+            if mode.pickerGroup != .artwork {
+                XCTAssertTrue(mode.audioReactive)
+            }
+        }
+    }
+
+    func testAudioEnergySplitsBassMidTrebleSafely() {
+        let bassHeavy = AudioEnergy(bands: [1, 1, 0, 0, 0, 0, 0, 0])
+        XCTAssertEqual(bassHeavy.bass, 1, accuracy: 1e-6)
+        XCTAssertEqual(bassHeavy.mid, 0, accuracy: 1e-6)
+        XCTAssertEqual(bassHeavy.treble, 0, accuracy: 1e-6)
+        XCTAssertEqual(bassHeavy.overall, 0.25, accuracy: 1e-6)
+
+        let trebleHeavy = AudioEnergy(bands: [0, 0, 0, 0, 0, 1, 1, 1])
+        XCTAssertEqual(trebleHeavy.bass, 0, accuracy: 1e-6)
+        XCTAssertEqual(trebleHeavy.treble, 1, accuracy: 1e-6)
+
+        let clamped = AudioEnergy(bands: [.nan, 2.5, -1, 0.5, 0.5, 0.5, 0.5, 0.5])
+        XCTAssertTrue((0...1).contains(clamped.bass))
+        XCTAssertTrue((0...1).contains(clamped.overall))
+        XCTAssertEqual(AudioEnergy(bands: []), AudioEnergy(bands: Array(repeating: 0, count: 8)))
+    }
+
+    func testPeakHoldMeterHoldsAndFallsWithGravity() {
+        var meter = PeakHoldMeter(count: 16)
+        for _ in 0..<10 {
+            meter.update(bands: Array(repeating: 1.0, count: 8), dt: 0.05)
+        }
+        XCTAssertGreaterThan(meter.peaks[0], 0.9)
+
+        // Immediately after dropping to silence, peaks remain held near the top.
+        meter.update(bands: Array(repeating: 0.0, count: 8), dt: 0.05)
+        let heldPeak = meter.peaks[0]
+        XCTAssertGreaterThan(heldPeak, meter.bars[0])
+
+        // After the hold window expires, gravity accelerates the peak downward.
+        for _ in 0..<25 {
+            meter.update(bands: Array(repeating: 0.0, count: 8), dt: 0.05)
+        }
+        XCTAssertLessThan(meter.peaks[0], heldPeak)
+        XCTAssertGreaterThanOrEqual(meter.peaks[0], meter.bars[0])
+
+        // Reduce motion snaps bars and peaks directly with no lingering hold.
+        var reduced = PeakHoldMeter(count: 16)
+        reduced.update(bands: Array(repeating: 0.8, count: 8), dt: 0.016, reducedMotion: true)
+        XCTAssertEqual(reduced.peaks[0], reduced.bars[0], accuracy: 1e-6)
+        reduced.update(bands: Array(repeating: 0.2, count: 8), dt: 0.016, reducedMotion: true)
+        XCTAssertEqual(reduced.peaks[0], reduced.bars[0], accuracy: 1e-6)
+    }
+
+    func testNewVisualizersRespondToDynamicSpectrumShapes() {
+        let bass = [1.0, 0.9, 0.2, 0.1, 0.0, 0.0, 0.0, 0.0]
+        let treble = [0.0, 0.0, 0.0, 0.1, 0.2, 0.8, 0.95, 1.0]
+        for mode in [Visualizer.winampBars, .phosphorScope, .plasmaFlow, .ambientHalo] {
+            var bassTrace = VisualTrace(mode)
+            var trebleTrace = VisualTrace(mode)
+            for _ in 0..<6 {
+                bassTrace.sample(bass)
+                trebleTrace.sample(treble)
+            }
+            let bassPaths = bassTrace.paths()
+            let treblePaths = trebleTrace.paths()
+            XCTAssertFalse(bassPaths.isEmpty)
+            XCTAssertFalse(treblePaths.isEmpty)
+            XCTAssertNotEqual(bassPaths.map(\.points), treblePaths.map(\.points))
+        }
+    }
 }

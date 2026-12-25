@@ -6,6 +6,7 @@ public enum Visualizer: String, CaseIterable, Sendable {
     case tape = "tape.original", portable = "tape.portable", deck = "tape.deck"
     case clearCD = "cd.clear", portableCD = "cd.portable"
     case stereo, spectrum, mirror, radial, history, aurora, prism
+    case winampBars, phosphorScope, plasmaFlow, ambientHalo
     public var cassette: Bool { self == .tape || self == .portable || self == .deck }
     public var disc: Bool { self == .clearCD || self == .portableCD }
     public var turntable: Bool { self == .walnut || self == .studio || self == .ivory }
@@ -24,6 +25,42 @@ public enum Visualizer: String, CaseIterable, Sendable {
         case .history: return language[.visualHistory]
         case .aurora: return language[.visualAurora]
         case .prism: return language[.visualPrism]
+        case .winampBars:
+            switch language {
+            case .en: return title
+            case .fr: return "Barres rétro à crête"
+            case .es: return "Barras clásicas con pico"
+            case .de: return "Klassische Peak-Hold-Balken"
+            case .it: return "Barre classiche peak-hold"
+            case .ja: return "クラシックピークホールド"
+            }
+        case .phosphorScope:
+            switch language {
+            case .en: return title
+            case .fr: return "Oscilloscope phosphore"
+            case .es: return "Osciloscopio de fósforo"
+            case .de: return "Phosphor-Oszilloskop"
+            case .it: return "Oscilloscopio al fosforo"
+            case .ja: return "蛍光オシロスコープ"
+            }
+        case .plasmaFlow:
+            switch language {
+            case .en: return title
+            case .fr: return "Flux plasma"
+            case .es: return "Flujo de plasma"
+            case .de: return "Plasmafluss"
+            case .it: return "Flusso plasma"
+            case .ja: return "プラズマフロー"
+            }
+        case .ambientHalo:
+            switch language {
+            case .en: return title
+            case .fr: return "Halo ambiant"
+            case .es: return "Halo ambiental"
+            case .de: return "Ambient-Halo"
+            case .it: return "Alone ambientale"
+            case .ja: return "アンビエントハロー"
+            }
         default: return title
         }
     }
@@ -62,6 +99,139 @@ public enum Visualizer: String, CaseIterable, Sendable {
         case .history: return "Level history"
         case .aurora: return "Aurora ribbons"
         case .prism: return "Prism bloom"
+        case .winampBars: return "Classic peak-hold bars"
+        case .phosphorScope: return "Phosphor oscilloscope"
+        case .plasmaFlow: return "Plasma flow"
+        case .ambientHalo: return "Ambient halo"
+        }
+    }
+
+    public enum PickerGroup: CaseIterable, Sendable {
+        case artwork, retro, modern
+
+        public var title: String {
+            switch self {
+            case .artwork: return "Artwork & Media"
+            case .retro: return "Retro / Winamp-Inspired"
+            case .modern: return "Modern Reactive"
+            }
+        }
+    }
+
+    public var pickerGroup: PickerGroup {
+        switch self {
+        case .none, .walnut, .studio, .ivory, .tape, .portable, .deck, .clearCD, .portableCD:
+            return .artwork
+        case .winampBars, .phosphorScope, .stereo, .spectrum, .mirror:
+            return .retro
+        case .plasmaFlow, .ambientHalo, .aurora, .prism, .radial, .history:
+            return .modern
+        }
+    }
+
+    public var tagline: String {
+        switch self {
+        case .none: return "Follow saved layout"
+        case .walnut: return "Warm wood deck"
+        case .studio: return "Matte slate platter"
+        case .ivory: return "Cream minimalist deck"
+        case .tape: return "Classic smoke shell"
+        case .portable: return "Vertical Walkman deck"
+        case .deck: return "Brushed aluminum deck"
+        case .clearCD: return "Transparent jewel lid"
+        case .portableCD: return "Compact disc player"
+        case .winampBars: return "LED segments & peak caps"
+        case .phosphorScope: return "CRT wave & glow trails"
+        case .stereo: return "Dual-channel VU bars"
+        case .spectrum: return "48-band analyzer"
+        case .mirror: return "Symmetrical equalizer"
+        case .plasmaFlow: return "Swirling MilkDrop ribbons"
+        case .ambientHalo: return "Breathing rings & petals"
+        case .aurora: return "Layered harmonic curtains"
+        case .prism: return "Expanding floral waves"
+        case .radial: return "Circular bar burst"
+        case .history: return "Rolling stereo trace"
+        }
+    }
+}
+
+public struct AudioEnergy: Sendable, Equatable {
+    public let bass: Double
+    public let mid: Double
+    public let treble: Double
+    public let overall: Double
+
+    public init(bands: [Double]) {
+        func clamped(_ value: Double) -> Double {
+            value.isFinite ? min(1, max(0, value)) : 0
+        }
+        guard !bands.isEmpty else {
+            bass = 0; mid = 0; treble = 0; overall = 0
+            return
+        }
+        let safe = bands.map(clamped)
+        let n = safe.count
+        let bassEnd = max(1, n / 4)
+        let midEnd = max(bassEnd + 1, (n * 5) / 8)
+        let bassSlice = safe[0..<bassEnd]
+        let midSlice = safe[bassEnd..<min(midEnd, n)]
+        let trebleSlice = safe[min(midEnd, n)..<n]
+        bass = bassSlice.reduce(0, +) / Double(bassSlice.count)
+        mid = midSlice.isEmpty ? bass : midSlice.reduce(0, +) / Double(midSlice.count)
+        treble = trebleSlice.isEmpty ? mid : trebleSlice.reduce(0, +) / Double(trebleSlice.count)
+        overall = safe.reduce(0, +) / Double(n)
+    }
+}
+
+public struct PeakHoldMeter: Sendable, Equatable {
+    public private(set) var bars: [Double]
+    public private(set) var peaks: [Double]
+    private var velocities: [Double]
+    private var holdTimers: [Double]
+
+    public init(count: Int = 20) {
+        let safeCount = max(1, count)
+        bars = Array(repeating: 0, count: safeCount)
+        peaks = Array(repeating: 0, count: safeCount)
+        velocities = Array(repeating: 0, count: safeCount)
+        holdTimers = Array(repeating: 0, count: safeCount)
+    }
+
+    public mutating func update(bands: [Double], dt: Double, reducedMotion: Bool = false) {
+        guard !bands.isEmpty else { return }
+        let safeDt = dt.isFinite ? min(0.1, max(0, dt)) : 0
+        let n = bars.count
+        for i in 0..<n {
+            let t = n > 1 ? Double(i) / Double(n - 1) : 0
+            let pos = t * Double(max(1, bands.count - 1))
+            let left = Int(pos)
+            let u = pos - Double(left)
+            let a = bands[min(left, bands.count - 1)]
+            let b = bands[min(left + 1, bands.count - 1)]
+            let raw = a + (b - a) * u * u * (3 - 2 * u)
+            let target = pow(raw.isFinite ? min(1, max(0, raw)) : 0, 1.08)
+
+            if reducedMotion || safeDt == 0 {
+                bars[i] = target
+                peaks[i] = target
+                velocities[i] = 0
+                holdTimers[i] = 0
+                continue
+            }
+
+            let alpha = target > bars[i] ? min(1, safeDt * 24) : min(1, safeDt * 11)
+            bars[i] += (target - bars[i]) * alpha
+
+            if bars[i] >= peaks[i] {
+                peaks[i] = bars[i]
+                velocities[i] = 0
+                holdTimers[i] = 0.26
+            } else if holdTimers[i] > 0 {
+                holdTimers[i] = max(0, holdTimers[i] - safeDt)
+            } else {
+                velocities[i] += 2.6 * safeDt
+                peaks[i] = max(bars[i], peaks[i] - velocities[i] * safeDt)
+            }
         }
     }
 }
@@ -192,6 +362,75 @@ public struct VisualTrace: Sendable {
                 }
                 paths.append(LightPath(points: trace, light: .rainbow, width: 3 + layer, alpha: 0.34 + 0.21 * layer,
                                        fill: 0.045 + 0.036 * layer))
+            }
+        case .winampBars:
+            let barCount = 20
+            let baseline = 860.0
+            let maxHeight = 680.0
+            for i in 0..<barCount {
+                let t = Double(i) / Double(barCount - 1)
+                let x = 90.0 + t * 820.0
+                let current = pow(curve(levels, t), 1.08)
+                var peak = current
+                for age in 1...min(10, size - 1) {
+                    let decay = Double(age) * 0.045
+                    peak = max(peak, pow(curve(frames[size - 1 - age], t), 1.08) - decay)
+                }
+                let h = max(12.0, current * maxHeight)
+                line(x, baseline, x, baseline - h, .meter, 26, 0.96, 36)
+                let capY = max(140.0, min(baseline - 8, baseline - peak * maxHeight - 10))
+                line(x - 12, capY, x + 12, capY, .white, 7, 0.95)
+            }
+        case .phosphorScope:
+            for age in (0...min(4, size - 1)).reversed() {
+                let data = age == 0 ? levels : frames[size - 1 - age]
+                let energy = AudioEnergy(bands: data)
+                let trace = (0...96).map { i -> CGPoint in
+                    let t = Double(i) / 96
+                    let x = 70 + t * 860
+                    let harmonic = (0..<4).reduce(0.0) { sum, band in
+                        let weight = curve(data, Double(band) / 3.0)
+                        let freq = Double(band + 1) * 2.0 * Double.pi
+                        return sum + sin(t * freq + energy.mid * 3.0 + Double(band)) * weight
+                    }
+                    let y = min(920, max(80, 500 + (harmonic / 4.0) * 340))
+                    return CGPoint(x: x, y: y)
+                }
+                let fade = 1.0 - Double(age) * 0.2
+                paths.append(LightPath(points: trace, light: age == 0 ? .white : .meter,
+                                       width: age == 0 ? 5 : 3, alpha: max(0.15, fade)))
+            }
+        case .plasmaFlow:
+            let energy = AudioEnergy(bands: levels)
+            for layer in 0..<4 {
+                let phase = Double(layer) * 0.9 + energy.bass * 2.2
+                let base = 660.0 - Double(layer) * 95.0
+                let trace = (0...72).map { i -> CGPoint in
+                    let t = Double(i) / 72
+                    let x = 70 + t * 860
+                    let wave = sin(t * Double.pi * (2.5 + Double(layer) * 0.6) + phase) * (40 + 180 * energy.mid)
+                    let shimmer = cos(t * Double.pi * 6.0 - phase) * (20 + 110 * energy.treble)
+                    let y = min(920, max(80, base - energy.overall * 180 + wave + shimmer))
+                    return CGPoint(x: x, y: y)
+                }
+                paths.append(LightPath(points: trace, light: layer % 2 == 0 ? .echo : .rainbow,
+                                       width: 5 - Double(layer) * 0.7, alpha: 0.9 - Double(layer) * 0.16,
+                                       fill: 0.14 - Double(layer) * 0.025, base: 920))
+            }
+        case .ambientHalo:
+            let energy = AudioEnergy(bands: levels)
+            for ring in 0..<3 {
+                let radius = 140.0 + Double(ring) * 95.0 + energy.bass * 45.0
+                let trace = (0...72).map { n -> CGPoint in
+                    let t = Double(n) / 72
+                    let angle = t * 2.0 * Double.pi
+                    let petal = curve(levels, abs(t * 2.0 - 1.0)) * (35.0 + Double(ring) * 28.0)
+                    let r = min(450, max(60, radius + petal))
+                    return CGPoint(x: 500 + cos(angle) * r, y: 500 + sin(angle) * r)
+                }
+                paths.append(LightPath(points: trace, light: ring == 0 ? .white : .cool,
+                                       width: 5.5 - Double(ring), alpha: 0.9 - Double(ring) * 0.22,
+                                       fill: 0.08))
             }
         }
         return paths

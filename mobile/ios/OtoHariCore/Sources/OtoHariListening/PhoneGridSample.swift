@@ -213,7 +213,7 @@ struct PhoneGridSample: View {
         } else if part.field == .rating {
             PhoneGridStars(tile: part, rating: 3).padding(CGFloat(part.padding))
         } else if part.field.metadata {
-            DeckCaption(tile: part, text: caption(part)).padding(CGFloat(part.padding))
+            StyledDeckCaption(tile: part, text: caption(part)).padding(CGFloat(part.padding))
         } else if part.phoneTimesBelow {
             PlaybackBarPreview(options: part.timeline, tile: part).padding(CGFloat(part.padding))
         } else if let icon = part.phoneGlyph() {

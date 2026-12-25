@@ -149,14 +149,31 @@ struct NowPlaying: View {
     }
 
     private func customPlayer(_ track: Track, _ layout: PlayerGrid) -> some View {
-        let backdrop = layout.immersive ? layout.item(.fireplace) : nil
+        let playing = player.playing
+        let lyricsVisible = inlineLyrics
+        let online = !session.offlineOnly
+        let fireplaceTile = layout.immersive ? layout.item(.fireplace) : nil
+        let backdrop = fireplaceTile.flatMap { $0.isVisible(playing: playing, lyricsVisible: lyricsVisible, online: online) ? $0 : nil }
+        let visibleTiles = layout.displayTiles.filter {
+            ($0.field != .fireplace || fireplaceTile == nil) &&
+                $0.isVisible(playing: playing, lyricsVisible: lyricsVisible, online: online)
+        }
         let fallback = layout.needsToggle && !embeddedTransport
-        let art = layout.item(.artwork)?.artwork
+        let artTile = layout.item(.artwork)
+        let art = artTile?.artwork
         let deck = art?.hasTransport == true
+        let treatment = layout.backgroundTreatment ?? .theme
+        let hasCustomBackdrop = treatment != .theme || layout.backdropDim != nil || layout.backdropBlur != nil
+        let artKey = track.artworkKey
+        let artLimit = television ? 2048 : 1536
+        let visibleArt: UIImage? = (self.art?.key == artKey ? self.art?.image : nil)
+            ?? player.cachedCurrentArtwork(artKey, limit: artLimit).map { UIImage(cgImage: $0) }
+        let oledFallback = treatment == .oledBlack && !uiColors.dark
+        let resolvedColors = oledFallback ? ListeningColors(ThemePreset.dark.resolve(dark: true)) : uiColors
         return VStack(spacing: 0) {
             // The grid clips tiles to its bounds. Draw a full-size fireplace behind
             // it so the image reaches the edges while controls stay inside the safe area.
-            PlayerCanvas(grid: layout, tiles: backdrop == nil ? nil : layout.displayTiles.filter { $0.field != .fireplace }) { tile in
+            PlayerCanvas(grid: layout, tiles: visibleTiles) { tile in
                 gridItem(track, tile)
                     .environment(\.deckArtwork, tile.field == .artwork && tile.artwork.hasTransport ? tile : nil)
                     .font(.system(size: CGFloat(tile.iconSize ?? (television ? 28 : 20))))
@@ -165,7 +182,18 @@ struct NowPlaying: View {
                     .padding(CGFloat(tile.padding))
             }
             .background {
-                if let backdrop { fireplace(backdrop).ignoresSafeArea(.container) }
+                if let backdrop {
+                    fireplace(backdrop).ignoresSafeArea(.container)
+                } else if hasCustomBackdrop {
+                    GridBackdropLayer(
+                        treatment: treatment,
+                        dim: layout.backdropDim,
+                        blur: layout.backdropBlur,
+                        artworkImage: visibleArt,
+                        finish: artTile?.playerFinish ?? .theme
+                    )
+                    .ignoresSafeArea(.container)
+                }
             }
             if !layout.immersive && (fallback || layout.item(.more) == nil) {
                 HStack {
@@ -183,7 +211,25 @@ struct NowPlaying: View {
             if !layout.immersive {
                 StationControls(player: player)
             }
-        }.onPreferenceChange(EmbeddedTransport.self) { embeddedTransport = $0 }
+        }
+        .environment(\.listeningColors, resolvedColors)
+        .foregroundStyle(resolvedColors.text, resolvedColors.muted)
+        .tint(resolvedColors.accent)
+        .transformEnvironment(\.colorScheme) { if oledFallback { $0 = .dark } }
+        .onPreferenceChange(EmbeddedTransport.self) { embeddedTransport = $0 }
+        .task(id: (treatment == .albumBlur || treatment == .albumGradient) ? artKey : "") {
+            guard treatment == .albumBlur || treatment == .albumGradient else { return }
+            if (self.art?.key == artKey ? self.art?.image : nil) != nil { return }
+            if let hit = player.cachedCurrentArtwork(artKey, limit: artLimit) {
+                self.art = (artKey, UIImage(cgImage: hit))
+                return
+            }
+            if let data = await player.currentArtwork(artKey),
+               let image = await AlbumThumbnail.decode(data, limit: artLimit), !Task.isCancelled {
+                player.cacheCurrentArtwork(image, for: artKey, limit: artLimit)
+                self.art = (artKey, UIImage(cgImage: image))
+            }
+        }
         .task(id: embeddedTransport) {
             await Task.yield()
             guard television, !Task.isCancelled, !embeddedTransport else { return }
@@ -334,7 +380,7 @@ struct NowPlaying: View {
             .accessibilityValue(Text(grid?.item(.artwork) == nil ? language[.fullScreen] : visual.label(language)))
         default:
             metadata(track, field: tile.field) {
-                DeckCaption(tile: tile, text: gridCaption(track, tile), hearth: grid?.item(.fireplace) != nil)
+                StyledDeckCaption(tile: tile, text: gridCaption(track, tile), hearth: grid?.item(.fireplace) != nil)
             }
             #if os(iOS)
             .trackSwipe(player, session: session)

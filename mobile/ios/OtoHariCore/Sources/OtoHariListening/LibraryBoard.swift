@@ -391,8 +391,7 @@ struct LibraryBoard: View {
             Menu {
                 Toggle(language[.savedShowOffline], isOn: Binding(get: { saved }, set: showOffline))
             } label: {
-                AppGlyph(name: "filter").frame(width: 20, height: 20).frame(width: 44, height: 44)
-                    .foregroundStyle(saved ? Color.accentColor : Color.primary).contentShape(Rectangle())
+                SubpageIconBadge(icon: "filter", active: saved)
             }.accessibilityLabel(language[.savedLibraryFilters]).accessibilityAddTraits(saved ? .isSelected : [])
         }
         #endif
@@ -644,21 +643,48 @@ struct LibraryBoard: View {
     @ViewBuilder private var searchResults: some View {
         let query = state.deviceQuery ?? ""
         HStack {
+            #if os(iOS)
+            SubpageBackButton(label: language[.back], action: closeSearch)
+            #else
             Button(language[.back], action: closeSearch)
+            #endif
             TextField(language[.searchDownloads], text: Binding(get: { state.deviceQuery ?? "" },
                 set: { state.search($0, state.category) }))
                 .onSubmit { model.rememberSearch(query, state.category?.destination ?? .all) }
                 .listeningInput()
-            if !query.isEmpty { Button(language[.clear]) { state.search("", state.category) } }
+            if !query.isEmpty {
+                #if os(iOS)
+                Button { state.search("", state.category) } label: {
+                    Text(language[.clear]).subpagePill()
+                }.buttonStyle(.plain)
+                #else
+                Button(language[.clear]) { state.search("", state.category) }
+                #endif
+            }
         }
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack {
+            HStack(spacing: 8) {
+                #if os(iOS)
+                Button { state.search(query, nil) } label: {
+                    Text(language[.savedAll]).subpagePill(active: state.category == nil)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(state.category == nil ? .isSelected : [])
+                ForEach(DownloadSearch.categories, id: \.self) { category in
+                    Button { state.search(query, category) } label: {
+                        Text(language[category.heading]).subpagePill(active: state.category == category)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(state.category == category ? .isSelected : [])
+                }
+                #else
                 Button(language[.savedAll]) { state.search(query, nil) }
                     .underline(state.category == nil)
                 ForEach(DownloadSearch.categories, id: \.self) { category in
                     Button(language[category.heading]) { state.search(query, category) }
                         .underline(state.category == category)
                 }
+                #endif
             }.frame(minHeight: 44)
         }.fixedSize(horizontal: false, vertical: true)
         let recent = model.searches.rows.filter { $0.destination == .all || $0.downloadCategory != nil }
@@ -778,21 +804,18 @@ struct LibraryBoard: View {
         let songs = state.selected == nil ? page?.songs ?? [] : selected?.tracks ?? []
         let run = selected.flatMap { DetailSequence($0.pin, pins: page?.picks.map(\.pin) ?? []) }
         return VStack {
+            #if os(iOS)
+            let headerTitle = selected?.pin.title ?? row?.title ?? shelf?.name ?? model.library.label(block, language)
+            let headerEyebrow = selected?.pin.label(language) ?? (saved ? language[.downloads] : language[.library])
+            SubpageHeader(title: headerTitle, eyebrow: headerEyebrow, backLabel: language[.back], back: state.back)
+            #else
             HStack {
-                #if os(iOS)
-                Button(action: state.back) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "chevron.left").accessibilityHidden(true)
-                        Text(language[.back])
-                    }.frame(minHeight: 44)
-                }.buttonStyle(.plain).foregroundStyle(.tint)
-                #else
                 Button(language[.back], action: state.back)
-                #endif
                 Text(selected?.pin.title ?? row?.title ?? shelf?.name ?? model.library.label(block, language))
                     .font(.title3.bold()).lineLimit(2).foregroundStyle(.tint)
                 Spacer()
             }
+            #endif
             offlineNotice
             if scopeArtists && state.selected == nil {
                 ArtistScopeChoices(scope: state.savedArtists) { option in
@@ -901,11 +924,35 @@ struct LibraryBoard: View {
     }
 
     private func songActions(_ songs: [Track]) -> some View {
+        #if os(iOS)
+        HStack(spacing: 8) {
+            Button { playRows(songs) } label: {
+                HStack(spacing: 5) {
+                    AppGlyph(name: "play").frame(width: 16, height: 16)
+                    Text(language[.play])
+                }
+            }.listeningPrimary()
+            Button { playRows(songs, shuffle: true) } label: {
+                HStack(spacing: 5) {
+                    AppGlyph(name: "shuffle").frame(width: 16, height: 16)
+                    Text(language[.shuffle])
+                }.subpagePill()
+            }.buttonStyle(.plain)
+            Button { chooseTracks(TrackSelection(songs)) } label: {
+                HStack(spacing: 5) {
+                    AppGlyph(name: "list_checks").frame(width: 16, height: 16)
+                    Text(language[.savedSelect])
+                }.subpagePill()
+            }.buttonStyle(.plain)
+            Spacer(minLength: 0)
+        }
+        #else
         HStack {
             Button(language[.play]) { playRows(songs) }
             Button(language[.shuffle]) { playRows(songs, shuffle: true) }
             Button(language[.savedSelect]) { chooseTracks(TrackSelection(songs)) }
         }
+        #endif
     }
 
     @ViewBuilder private func songRows(_ songs: [Track]) -> some View {
@@ -928,7 +975,11 @@ struct LibraryBoard: View {
                     Button("Select tracks") { chooseTracks(TrackSelection(songs, start: i)) }
                 }
                 #endif
+                #if os(iOS)
+                PhoneAlbumButton(label: language[.morePick] + " for " + song.title, icon: "ellipsis_vertical", raised: false) { more(song) }
+                #else
                 Button(language[.morePick]) { more(song) }
+                #endif
             }
         }
     }

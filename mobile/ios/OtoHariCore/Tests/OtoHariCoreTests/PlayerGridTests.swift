@@ -694,4 +694,188 @@ final class PlayerGridTests: XCTestCase {
         XCTAssertNil(read(row.replacingOccurrences(of: "player-title", with: "player-future")))
         XCTAssertNil(read(row.replacingOccurrences(of: "\"grid\"", with: "\"future\":1,\"grid\"")))
     }
+
+    func testTextCurveBoxLayerVisibilityAndBackdropRoundTripAndLegacyCompatibility() throws {
+        // Legacy v3 layout without any new keys decodes cleanly with nil defaults.
+        let legacyRaw = """
+        {"format":"droppedneedle-player-layout","version":3,"sections":[
+        {"id":"player-title","title":"","preview":true,"grid":{"x":0,"y":0,"w":30,"h":4}},
+        {"id":"player-toggle","title":"","preview":true,"grid":{"x":12,"y":30,"w":6,"h":5}}]}
+        """
+        let legacy = try XCTUnwrap(PlayerGrid.decode(Data(legacyRaw.utf8)))
+        XCTAssertNil(legacy.backgroundTreatment)
+        XCTAssertNil(legacy.backdropDim)
+        XCTAssertNil(legacy.backdropBlur)
+        let legacyTitle = try XCTUnwrap(legacy.item(.title))
+        XCTAssertNil(legacyTitle.fontWeight)
+        XCTAssertNil(legacyTitle.letterSpacing)
+        XCTAssertNil(legacyTitle.curveAngle)
+        XCTAssertNil(legacyTitle.curveRadius)
+        XCTAssertNil(legacyTitle.visibility)
+        XCTAssertTrue(legacyTitle.isVisible(playing: false, lyricsVisible: true, online: false))
+        let legacyJSON = String(decoding: try legacy.encode(), as: UTF8.self)
+        XCTAssertFalse(legacyJSON.contains("backgroundTreatment"))
+        XCTAssertFalse(legacyJSON.contains("curveAngle"))
+
+        // Expanded v3 layout with all new text, curve, box, layer, visibility, and backdrop fields.
+        var grid = legacy
+        grid.backgroundTreatment = .albumBlur
+        grid.backdropDim = 0.45
+        grid.backdropBlur = 0.8
+        var title = legacyTitle
+        title.fontWeight = .semibold
+        title.letterSpacing = 2.5
+        title.textShadow = true
+        title.textOutline = true
+        title.marquee = false
+        title.curveAngle = 95
+        title.curveRadius = 1.4
+        title.cornerRadius = 16
+        title.backgroundTint = "#247976"
+        title.backgroundOpacity = 0.65
+        title.borderWidth = 2.0
+        title.zIndex = -3
+        title.visibility = .whenPlaying
+
+        let updated = try XCTUnwrap(grid.putting(title))
+        XCTAssertEqual(updated.backgroundTreatment, .albumBlur)
+        XCTAssertEqual(updated.backdropDim, 0.45)
+        XCTAssertEqual(updated.backdropBlur, 0.8)
+
+        let decoded = try XCTUnwrap(PlayerGrid.decode(try updated.encode()))
+        XCTAssertEqual(decoded, updated)
+        XCTAssertEqual(decoded, PlayerLayoutCode.read(try XCTUnwrap(PlayerLayoutCode.encode(updated))))
+
+        let decodedTitle = try XCTUnwrap(decoded.item(.title))
+        XCTAssertEqual(decodedTitle.fontWeight, .semibold)
+        XCTAssertEqual(decodedTitle.letterSpacing, 2.5)
+        XCTAssertEqual(decodedTitle.textShadow, true)
+        XCTAssertEqual(decodedTitle.textOutline, true)
+        XCTAssertEqual(decodedTitle.marquee, false)
+        XCTAssertEqual(decodedTitle.curveAngle, 95)
+        XCTAssertEqual(decodedTitle.curveRadius, 1.4)
+        XCTAssertEqual(decodedTitle.cornerRadius, 16)
+        XCTAssertEqual(decodedTitle.backgroundTint, "#247976")
+        XCTAssertEqual(decodedTitle.backgroundOpacity, 0.65)
+        XCTAssertEqual(decodedTitle.borderWidth, 2.0)
+        XCTAssertEqual(decodedTitle.zIndex, -3)
+        XCTAssertEqual(decodedTitle.visibility, .whenPlaying)
+        XCTAssertFalse(decodedTitle.backdrop)
+        XCTAssertEqual(decodedTitle.layer, -3)
+
+        // All enum cases round-trip, and unknown enum values or invalid tint hex fail closed.
+        for weight in TileFontWeight.allCases {
+            var copy = decodedTitle
+            copy.fontWeight = weight
+            XCTAssertEqual(try PlayerGrid.decode(try XCTUnwrap(updated.putting(copy)).encode())?.item(.title)?.fontWeight, weight)
+        }
+        for treatment in GridBackgroundTreatment.allCases {
+            var copy = updated
+            copy.backgroundTreatment = treatment
+            XCTAssertEqual(try PlayerGrid.decode(try copy.encode())?.backgroundTreatment, treatment)
+        }
+        for vis in TileVisibility.allCases {
+            var copy = decodedTitle
+            copy.visibility = vis
+            XCTAssertEqual(try PlayerGrid.decode(try XCTUnwrap(updated.putting(copy)).encode())?.item(.title)?.visibility, vis)
+        }
+        var badTint = decodedTitle
+        badTint.backgroundTint = "red"
+        XCTAssertNil(updated.putting(badTint))
+
+        let encodedString = String(decoding: try updated.encode(), as: UTF8.self)
+        XCTAssertNil(PlayerGrid.decode(Data(encodedString.replacingOccurrences(of: "albumBlur", with: "invalidTreatment").utf8)))
+        XCTAssertNil(PlayerGrid.decode(Data(encodedString.replacingOccurrences(of: "whenPlaying", with: "invalidVisibility").utf8)))
+        XCTAssertNil(PlayerGrid.decode(Data(encodedString.replacingOccurrences(of: "semibold", with: "ultraThin").utf8)))
+        XCTAssertNil(PlayerGrid.decode(Data(encodedString.replacingOccurrences(of: "#247976", with: "#123").utf8)))
+    }
+
+    func testCurveLetterSpacingBoxAndBackdropValuesClampSafely() throws {
+        var tile = PlayerTile(.title, 0, 0, 30, 4)
+        tile.curveAngle = 320
+        XCTAssertEqual(tile.curveAngle, 180)
+        tile.curveAngle = -275
+        XCTAssertEqual(tile.curveAngle, -180)
+        tile.curveAngle = .nan
+        XCTAssertEqual(tile.curveAngle, 0)
+
+        tile.curveRadius = 0.1
+        XCTAssertEqual(tile.curveRadius, 0.6)
+        tile.curveRadius = 9.0
+        XCTAssertEqual(tile.curveRadius, 2.5)
+
+        tile.letterSpacing = -4.5
+        XCTAssertEqual(tile.letterSpacing, -1)
+        tile.letterSpacing = 14
+        XCTAssertEqual(tile.letterSpacing, 6)
+
+        tile.cornerRadius = -5
+        XCTAssertEqual(tile.cornerRadius, 0)
+        tile.cornerRadius = 120
+        XCTAssertEqual(tile.cornerRadius, 48)
+
+        tile.backgroundOpacity = -0.3
+        XCTAssertEqual(tile.backgroundOpacity, 0)
+        tile.backgroundOpacity = 1.8
+        XCTAssertEqual(tile.backgroundOpacity, 1)
+
+        tile.borderWidth = -2
+        XCTAssertEqual(tile.borderWidth, 0)
+        tile.borderWidth = 20
+        XCTAssertEqual(tile.borderWidth, 8)
+
+        tile.zIndex = -99
+        XCTAssertEqual(tile.zIndex, -20)
+        tile.zIndex = 99
+        XCTAssertEqual(tile.zIndex, 20)
+
+        // Decoding JSON with out-of-range numeric values clamps cleanly.
+        let outOfRangeJSON = """
+        {"format":"droppedneedle-player-layout","version":3,"backgroundTreatment":"mesh","backdropDim":2.5,"backdropBlur":-0.4,"sections":[
+        {"id":"player-title","title":"","preview":true,"grid":{"x":0,"y":0,"w":30,"h":4},
+         "letterSpacing":15.0,"curveAngle":-240.0,"curveRadius":0.2,"cornerRadius":80.0,"backgroundOpacity":3.0,"borderWidth":12.0,"zIndex":50}]}
+        """
+        let decoded = try XCTUnwrap(PlayerGrid.decode(Data(outOfRangeJSON.utf8)))
+        XCTAssertEqual(decoded.backdropDim, 1)
+        XCTAssertEqual(decoded.backdropBlur, 0)
+        let decodedTitle = try XCTUnwrap(decoded.item(.title))
+        XCTAssertEqual(decodedTitle.letterSpacing, 6)
+        XCTAssertEqual(decodedTitle.curveAngle, -180)
+        XCTAssertEqual(decodedTitle.curveRadius, 0.6)
+        XCTAssertEqual(decodedTitle.cornerRadius, 48)
+        XCTAssertEqual(decodedTitle.backgroundOpacity, 1)
+        XCTAssertEqual(decodedTitle.borderWidth, 8)
+        XCTAssertEqual(decodedTitle.zIndex, 20)
+    }
+
+    func testVisibilityConditionEvaluationAndBackdropOrdering() {
+        var title = PlayerTile(.title, 0, 0, 20, 4)
+        XCTAssertTrue(title.isVisible(playing: false, lyricsVisible: true, online: false))
+
+        title.visibility = .always
+        XCTAssertTrue(title.isVisible(playing: false, lyricsVisible: true, online: false))
+
+        title.visibility = .whenPlaying
+        XCTAssertTrue(title.isVisible(playing: true, lyricsVisible: true, online: false))
+        XCTAssertFalse(title.isVisible(playing: false, lyricsVisible: false, online: true))
+
+        title.visibility = .whenLyricsHidden
+        XCTAssertTrue(title.isVisible(playing: false, lyricsVisible: false, online: false))
+        XCTAssertFalse(title.isVisible(playing: true, lyricsVisible: true, online: true))
+
+        title.visibility = .whenOnline
+        XCTAssertTrue(title.isVisible(playing: false, lyricsVisible: true, online: true))
+        XCTAssertFalse(title.isVisible(playing: true, lyricsVisible: false, online: false))
+
+        // Negative zIndex on a normal tile never turns it into a backdrop or puts it behind artwork/fireplace.
+        title.zIndex = -20
+        var art = PlayerTile(.artwork, 0, 0, 30, 40)
+        art.artwork.behind = true
+        let fire = PlayerTile(.fireplace, 0, 0, 30, 40)
+        XCTAssertFalse(title.backdrop)
+        XCTAssertTrue(art.backdrop)
+        XCTAssertTrue(fire.backdrop)
+        XCTAssertGreaterThan(title.layer, art.layer)
+        XCTAssertGreaterThan(art.layer, fire.layer)
+    }
 }

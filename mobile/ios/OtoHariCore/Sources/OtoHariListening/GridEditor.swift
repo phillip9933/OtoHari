@@ -64,15 +64,18 @@ struct PlayerCanvas<Content: View>: View {
     let tiles: [PlayerTile]
     private let draw: (PlayerTile) -> Content
     private let headings: Bool
+    private let applyBoxStyle: Bool
 
     private let showDeckKeys: Bool
     private let deckWindow: PlayerGrid.DeckWindow?
 
-    init(grid: PlayerGrid, tiles: [PlayerTile]? = nil, headings: Bool = true, @ViewBuilder draw: @escaping (PlayerTile) -> Content) {
+    init(grid: PlayerGrid, tiles: [PlayerTile]? = nil, headings: Bool = true, applyBoxStyle: Bool = true,
+         @ViewBuilder draw: @escaping (PlayerTile) -> Content) {
         self.tiles = tiles ?? grid.displayTiles
         self.showDeckKeys = grid.needsToggle
         self.deckWindow = grid.deckWindow
         self.headings = headings
+        self.applyBoxStyle = applyBoxStyle
         self.draw = draw
     }
 
@@ -81,23 +84,34 @@ struct PlayerCanvas<Content: View>: View {
             let dx = area.size.width / 30, dy = area.size.height / 40
             ZStack(alignment: .topLeading) {
                 ForEach(tiles.sorted { $0.layer < $1.layer }) { tile in
-                    Group {
-                        if headings, let title = tile.heading, !tile.backdrop,
-                           dy * CGFloat(tile.h) - CGFloat(tile.padding * 2) >= (television ? 104 : 72) {
-                            VStack(spacing: 0) {
-                                Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                    .frame(maxHeight: television ? 30 : 22)
-                                draw(tile).frame(maxWidth: .infinity, maxHeight: .infinity)
-                            }
-                        } else { draw(tile) }
-                    }
+                    tileBody(tile, dy: dy)
                         .frame(width: dx * CGFloat(tile.w), height: dy * CGFloat(tile.h))
                         .clipped()
                         .position(x: dx * (CGFloat(tile.x) + CGFloat(tile.w) / 2),
                                   y: dy * (CGFloat(tile.y) + CGFloat(tile.h) / 2))
+                        .zIndex(Double(tile.layer))
                 }
             }.frame(width: area.size.width, height: area.size.height)
         }.clipped().environment(\.showsDeckKeys, showDeckKeys).environment(\.deckWindow, deckWindow)
+    }
+
+    @ViewBuilder
+    private func tileBody(_ tile: PlayerTile, dy: CGFloat) -> some View {
+        let base = Group {
+            if headings, let title = tile.heading, !tile.backdrop,
+               dy * CGFloat(tile.h) - CGFloat(tile.padding * 2) >= (television ? 104 : 72) {
+                VStack(spacing: 0) {
+                    Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        .frame(maxHeight: television ? 30 : 22)
+                    draw(tile).frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            } else { draw(tile) }
+        }
+        if applyBoxStyle {
+            base.modifier(TileBoxStyleModifier(tile: tile))
+        } else {
+            base
+        }
     }
 }
 
@@ -114,6 +128,7 @@ struct GridEditor: View {
     @State private var history: GridHistory
     @State private var selected: String
     @State private var editing: PlayerTile?
+    @State private var backdropDraft: PlayerGrid?
     @State private var preview = false
     @State private var add = false
     @State private var category: ItemCategory?
@@ -149,6 +164,7 @@ struct GridEditor: View {
     }
 
     private var grid: PlayerGrid { history.grid }
+    private var activeGrid: PlayerGrid { backdropDraft ?? grid }
     private var current: PlayerTile { grid.item(id: selected) ?? grid.tiles[0] }
     private var bar: PlayerTile? { current.field.progress ? current : grid.tiles.first { $0.field.progress } }
     private func placement(for tile: PlayerTile) -> PlayerGrid? {
@@ -164,6 +180,7 @@ struct GridEditor: View {
         if transfer { transfer = false }
         else if preview { preview = false }
         else if editing != nil { editing = nil }
+        else if backdropDraft != nil { backdropDraft = nil }
         else if add { add = false }
         else { leave() }
     }
@@ -200,6 +217,7 @@ struct GridEditor: View {
         history.edit(value)
         prefs.keepDraft(profile, history.grid)
         editing = nil
+        backdropDraft = nil
         add = false
     }
 
@@ -217,17 +235,18 @@ struct GridEditor: View {
                         Spacer()
                     }
                 }
-            } else if editing != nil || add {
+            } else if editing != nil || add || backdropDraft != nil {
                 HStack {
                     Button("Cancel", action: back)
                         #if os(iOS)
                         .buttonStyle(.plain).frame(minHeight: 44)
                         #else
                         .focused($editorFocus, equals: .cancel)
-                        .id(editing?.id)
-                        .onAppear { if editing != nil { editorFocus = .cancel } }
+                        .id(editing?.id ?? (backdropDraft != nil ? "backdrop" : nil))
+                        .onAppear { if editing != nil || backdropDraft != nil { editorFocus = .cancel } }
                         #endif
-                    Text(editing?.editorTitle ?? "Add item").font(.headline).foregroundStyle(.tint)
+                    Text(backdropDraft != nil ? "Backdrop" : (editing?.editorTitle ?? "Add item"))
+                        .font(.headline).foregroundStyle(.tint)
                     Spacer()
                     if let editing {
                         let next = placement(for: editing)
@@ -235,6 +254,13 @@ struct GridEditor: View {
                             if let next { selected = editing.id; edit(next) }
                         }
                         .disabled(next == nil)
+                        #if os(iOS)
+                        .listeningPrimary()
+                        #endif
+                    } else if let draft = backdropDraft {
+                        Button("Apply backdrop") {
+                            edit(draft)
+                        }
                         #if os(iOS)
                         .listeningPrimary()
                         #endif
@@ -289,7 +315,7 @@ struct GridEditor: View {
                     }
                 } else {
                     VStack(spacing: 12) {
-                        fitted.frame(height: area.size.height * (editing == nil && !add ? 0.52 : 0.44))
+                        fitted.frame(height: area.size.height * (editing == nil && !add && backdropDraft == nil ? 0.52 : 0.44))
                         controls
                     }
                 }
@@ -301,7 +327,7 @@ struct GridEditor: View {
         Group {
             #if os(iOS)
             GeometryReader { area in
-                if !preview && !add && editing == nil &&
+                if !preview && !add && editing == nil && backdropDraft == nil &&
                     area.size.width >= 310 && area.size.height >= 480 && area.size.width < area.size.height &&
                     textSize <= .xxLarge {
                     phoneEditor
@@ -453,6 +479,7 @@ struct GridEditor: View {
             tool("Add item", "plus") { add = true }
             tool("Edit item", "pencil", highlighted: true) { editing = current }
                 .accessibilityValue(Text(current.editorTitle + " · \(current.w) × \(current.h)"))
+            tool("Backdrop", "sliders_horizontal") { backdropDraft = grid }
         }.buttonStyle(.plain)
     }
 
@@ -504,8 +531,13 @@ struct GridEditor: View {
         let artwork = display.first(where: { $0.field == .artwork })
         let finish = artwork?.playerFinish ?? .theme
         let palette = finish == .frosted ? PlayerFinish.graphite.palette : finish.palette
-        let colors = palette.map(ListeningColors.init) ?? uiColors
-        return PlayerCanvas(grid: grid, tiles: preview ? nil : display, headings: preview) { tile in
+        let baseColors = palette.map(ListeningColors.init) ?? uiColors
+        let treatment = activeGrid.backgroundTreatment ?? .theme
+        let hasCustomBackdrop = treatment != .theme || activeGrid.backdropDim != nil || activeGrid.backdropBlur != nil
+        let colors = (treatment == .oledBlack && !baseColors.dark)
+            ? ListeningColors(ThemePreset.dark.resolve(dark: true))
+            : baseColors
+        return PlayerCanvas(grid: activeGrid, tiles: preview ? nil : display, headings: preview, applyBoxStyle: preview) { tile in
             if preview {
                 #if os(iOS)
                 PhoneGridSample(tile: tile, artwork: artwork?.artwork)
@@ -526,12 +558,13 @@ struct GridEditor: View {
                     #if os(iOS)
                     PhoneGridSample(tile: tile, artwork: artwork?.artwork)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .modifier(TileBoxStyleModifier(tile: tile))
                         .contentShape(Rectangle())
                         .overlay(RoundedRectangle(cornerRadius: 4)
                             .strokeBorder(invalid ? Color.red : highlight ? colors.accent : colors.line.opacity(0.55),
                                           lineWidth: highlight ? 1.5 : 0.5))
                         .overlay(alignment: .bottomTrailing) {
-                            if highlight && !add && editing == nil {
+                            if highlight && !add && editing == nil && backdropDraft == nil {
                                 Image(systemName: "arrow.up.right.and.arrow.down.left")
                                     .font(.system(size: 9, weight: .bold))
                                     .foregroundStyle(colors.onAccent).frame(width: 16, height: 16)
@@ -543,16 +576,17 @@ struct GridEditor: View {
                     SampleTile(tile: tile, preview: false)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(colors.surface)
+                        .modifier(TileBoxStyleModifier(tile: tile))
                         .overlay(RoundedRectangle(cornerRadius: 6)
                             .strokeBorder(invalid ? Color.red : highlight ? colors.accent : .gray, lineWidth: highlight ? 2 : 1))
                         .overlay(alignment: .bottomTrailing) {
-                            if !television && highlight && !add && editing == nil {
+                            if !television && highlight && !add && editing == nil && backdropDraft == nil {
                                 Rectangle().fill(invalid ? Color.red : colors.accent).frame(width: 11, height: 11)
                             }
                         }
                     #endif
                 }
-                .buttonStyle(GridKeyStyle()).disabled(add || editing != nil)
+                .buttonStyle(GridKeyStyle()).disabled(add || editing != nil || backdropDraft != nil)
                 .accessibilityLabel(Text(tile.editorTitle))
                 #if os(iOS)
                 .accessibilityAddTraits(highlight ? .isSelected : [])
@@ -573,7 +607,15 @@ struct GridEditor: View {
         .foregroundStyle(colors.text, colors.muted)
         .tint(colors.accent)
         .background {
-            if finish == .frosted {
+            if hasCustomBackdrop {
+                GridBackdropLayer(
+                    treatment: treatment,
+                    dim: activeGrid.backdropDim,
+                    blur: activeGrid.backdropBlur,
+                    artworkImage: GridBackdropLayer.sampleCover,
+                    finish: finish
+                )
+            } else if finish == .frosted {
                 LinearGradient(colors: [0x393058, 0x101527, 0x204343].map(ListeningColors.rgb),
                                startPoint: .topLeading, endPoint: .bottomTrailing)
             } else { FinishBackground(finish: finish) }
@@ -594,10 +636,17 @@ struct GridEditor: View {
                     } else if add && !grid.accepts(value) {
                         Text("Applying this item will shorten the queue panel.").foregroundStyle(.tint)
                     }
-                    GridMeasurements(tile: tile, hadTitle: grid.item(id: value.id)?.customTitle != nil)
+                    let matchTarget = grid.item(.artwork).flatMap { $0.id == value.id ? nil : $0 }
+                        ?? grid.item(.timeline).flatMap { $0.id == value.id ? nil : $0 }
+                    GridMeasurements(tile: tile, hadTitle: grid.item(id: value.id)?.customTitle != nil, matchTarget: matchTarget)
                     if !add, let next = grid.removing(id: value.id) {
                         Button("Remove " + value.editorTitle, role: .destructive) { selected = next.tiles[0].id; edit(next) }
                     }
+                } else if backdropDraft != nil {
+                    GridBackdropControls(grid: Binding(
+                        get: { backdropDraft ?? grid },
+                        set: { backdropDraft = $0 }
+                    ))
                 } else if add {
                     EditorAddItems(grid: grid, selected: $category, returning: returning) { field in
                         returning = field
@@ -605,7 +654,7 @@ struct GridEditor: View {
                     }
                 } else { mainControls }
             }.frame(maxWidth: .infinity, alignment: .leading).padding(television ? 20 : 4)
-        }.id(editing?.id ?? (add ? "add" : "main"))
+        }.id(editing?.id ?? (backdropDraft != nil ? "backdrop" : (add ? "add" : "main")))
     }
 
     @ViewBuilder private var mainControls: some View {
@@ -637,6 +686,7 @@ struct GridEditor: View {
                 .focused($editorFocus, equals: .edit)
             Button("Add item") { origin = .add; add = true }
                 .focused($editorFocus, equals: .add)
+            Button("Backdrop") { backdropDraft = grid }
         }
         #endif
         #if os(tvOS)
@@ -834,9 +884,145 @@ private struct KeyColor: View {
     }
 }
 
+private struct CollapsibleEditorSection<Content: View>: View {
+    @Environment(\.listeningColors) private var colors
+    let title: String
+    @State private var expanded: Bool
+    @ViewBuilder let content: () -> Content
+
+    init(title: String, initiallyExpanded: Bool = true, @ViewBuilder content: @escaping () -> Content) {
+        self.title = title
+        _expanded = State(initialValue: initiallyExpanded)
+        self.content = content
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: television ? 22 : 12) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.18)) { expanded.toggle() }
+            } label: {
+                HStack {
+                    Text(title).font(.headline).foregroundStyle(colors.accent)
+                    Spacer()
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(colors.muted)
+                }
+                .frame(minHeight: 32)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityValue(Text(expanded ? "Expanded" : "Collapsed"))
+            if expanded {
+                content()
+            }
+        }
+        .padding(television ? 22 : 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(colors.surface, in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(colors.line.opacity(0.42)).allowsHitTesting(false))
+    }
+}
+
+private struct EditorDoubleSlider: View {
+    @Environment(\.listeningColors) private var colors
+    let title: String
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let step: Double
+    let formatted: (Double) -> String
+    var reset: (() -> Void)? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(title)
+                Spacer()
+                Text(formatted(value)).monospacedDigit().foregroundStyle(colors.muted)
+                if let reset {
+                    Button("Reset", action: reset)
+                        .font(.caption)
+                        .foregroundStyle(colors.accent)
+                }
+            }
+            #if os(iOS)
+            Slider(value: $value, in: range, step: step)
+                .tint(colors.action)
+                .accessibilityLabel(Text(title))
+                .accessibilityValue(Text(formatted(value)))
+            #else
+            HStack {
+                Button {
+                    value = max(range.lowerBound, value - step)
+                } label: {
+                    Image(systemName: "minus").frame(minWidth: 44, minHeight: 44)
+                }
+                .disabled(value <= range.lowerBound + step * 0.01)
+                .accessibilityLabel(Text("Decrease " + title))
+                Spacer()
+                Button {
+                    value = min(range.upperBound, value + step)
+                } label: {
+                    Image(systemName: "plus").frame(minWidth: 44, minHeight: 44)
+                }
+                .disabled(value >= range.upperBound - step * 0.01)
+                .accessibilityLabel(Text("Increase " + title))
+            }
+            #endif
+        }
+    }
+}
+
+private struct GridBackdropControls: View {
+    @Binding var grid: PlayerGrid
+
+    var body: some View {
+        EditorProperties(title: "Background treatment") {
+            let treatments = GridBackgroundTreatment.allCases
+            let current = grid.backgroundTreatment ?? .theme
+            EditorMenu(title: "Style", value: current.title, choices: treatments.map(\.title)) { index in
+                let chosen = treatments[index]
+                grid.backgroundTreatment = chosen == .theme ? nil : chosen
+            }
+            EditorDoubleSlider(
+                title: "Backdrop dim",
+                value: Binding(
+                    get: { grid.backdropDim ?? (current == .albumBlur ? 0.35 : current == .albumGradient ? 0.25 : current == .mesh ? 0.20 : 0) },
+                    set: { grid.backdropDim = $0 }
+                ),
+                range: 0...1,
+                step: 0.05,
+                formatted: { "\(Int(($0 * 100).rounded()))%" },
+                reset: grid.backdropDim != nil ? { grid.backdropDim = nil } : nil
+            )
+            EditorDoubleSlider(
+                title: "Backdrop blur",
+                value: Binding(
+                    get: { grid.backdropBlur ?? (current == .albumBlur ? 0.55 : current == .albumGradient ? 0.35 : current == .mesh ? 0.30 : 0) },
+                    set: { grid.backdropBlur = $0 }
+                ),
+                range: 0...1,
+                step: 0.05,
+                formatted: { "\(Int(($0 * 100).rounded()))%" },
+                reset: grid.backdropBlur != nil ? { grid.backdropBlur = nil } : nil
+            )
+            if grid.backgroundTreatment != nil || grid.backdropDim != nil || grid.backdropBlur != nil {
+                Button("Reset backdrop") {
+                    grid.backgroundTreatment = nil
+                    grid.backdropDim = nil
+                    grid.backdropBlur = nil
+                }
+                .listeningSecondary()
+            }
+        }
+    }
+}
+
 private struct GridMeasurements: View {
     @Binding var tile: PlayerTile
     let hadTitle: Bool
+    var matchTarget: PlayerTile? = nil
 
     var body: some View {
         if tile.field.adjustable { dial; controlColors }
@@ -859,14 +1045,9 @@ private struct GridMeasurements: View {
         if tile.field == .artwork { GridArtworkControls(tile: $tile) }
         if tile.field.button { buttonAppearance }
         if tile.field.metadata { textAppearance }
-        EditorProperties(title: "Size & position") {
-            step("Width", $tile.w, 1...30)
-            step("Height", $tile.h, 1...40)
-            Divider()
-            step("Column", $tile.x, 0...29, offset: 1)
-            step("Row", $tile.y, 0...39, offset: 1)
-            step("Padding", $tile.padding, 0...32)
-        }
+        boxAndStyle
+        positionAndLayer
+        visibilitySection
     }
 
     private var controlColors: some View {
@@ -965,20 +1146,176 @@ private struct GridMeasurements: View {
     }
 
     private var textAppearance: some View {
-        EditorProperties(title: "Text & alignment") {
+        CollapsibleEditorSection(title: "Typography & Curve", initiallyExpanded: true) {
             EditorMenu(title: "Text style", value: (tile.infoStyle ?? .plain).rawValue.capitalized,
                        choices: InfoStyle.allCases.map { $0.rawValue.capitalized }) { tile.infoStyle = InfoStyle.allCases[$0] }
             AppearanceChoices(title: "Text size", options: ["small", "normal", "large"], value: $tile.appearance.textSize)
+            let weights = TileFontWeight.allCases
+            EditorMenu(title: "Font weight", value: tile.fontWeight?.title ?? "Automatic",
+                       choices: ["Automatic"] + weights.map(\.title)) { index in
+                tile.fontWeight = index == 0 ? nil : weights[index - 1]
+            }
             EditorMenu(title: "Horizontal alignment", value: tile.align.rawValue.capitalized,
                        choices: TileAlign.allCases.map { $0.rawValue.capitalized }) { tile.align = TileAlign.allCases[$0] }
             AppearanceChoices(title: "Vertical alignment", options: ["start", "center", "end"], value: $tile.appearance.vAlign)
-            Toggle("Vertical text", isOn: Binding(get: { tile.appearance.textOrientation == "vertical" },
-                   set: { tile.appearance.textOrientation = $0 ? "vertical" : "horizontal" }))
             let limits = ["Unlimited"] + (1...8).map { String($0) }
             EditorMenu(title: "Maximum lines", value: limits[tile.maxLines], choices: limits) { tile.maxLines = $0 }
             if tile.maxLines > 1 {
                 Toggle("Reserve all lines", isOn: Binding(get: { tile.appearance.reserveLines == true },
                        set: { tile.appearance.reserveLines = $0 }))
+            }
+            if abs(tile.curveAngle ?? 0) < 0.5 {
+                Toggle("Vertical text", isOn: Binding(
+                    get: { tile.appearance.textOrientation == "vertical" },
+                    set: {
+                        tile.appearance.textOrientation = $0 ? "vertical" : "horizontal"
+                        if $0 { tile.curveAngle = nil; tile.curveRadius = nil }
+                    }
+                ))
+            }
+            Divider()
+            EditorDoubleSlider(
+                title: "Letter spacing",
+                value: Binding(get: { tile.letterSpacing ?? 0 }, set: { tile.letterSpacing = $0 }),
+                range: -1...6,
+                step: 0.5,
+                formatted: { String(format: "%.1f pt", $0) },
+                reset: tile.letterSpacing != nil ? { tile.letterSpacing = nil } : nil
+            )
+            Toggle("Text shadow", isOn: Binding(
+                get: { tile.textShadow == true },
+                set: { tile.textShadow = $0 ? true : nil }
+            ))
+            Toggle("Text outline", isOn: Binding(
+                get: { tile.textOutline == true },
+                set: { tile.textOutline = $0 ? true : nil }
+            ))
+            if abs(tile.curveAngle ?? 0) < 0.5 {
+                Toggle("Scroll marquee", isOn: Binding(
+                    get: { tile.marquee == true },
+                    set: { tile.marquee = $0 ? true : nil }
+                ))
+            }
+            Divider()
+            EditorDoubleSlider(
+                title: "Curve angle",
+                value: Binding(get: { tile.curveAngle ?? 0 }, set: { tile.curveAngle = $0 == 0 ? nil : $0 }),
+                range: -180...180,
+                step: 5,
+                formatted: {
+                    let deg = Int($0.rounded())
+                    if deg == 0 { return "Straight" }
+                    return deg > 0 ? "+\(deg)° arch" : "\(deg)° bowl"
+                },
+                reset: (tile.curveAngle ?? 0) != 0 ? { tile.curveAngle = nil; tile.curveRadius = nil } : nil
+            )
+            if abs(tile.curveAngle ?? 0) >= 0.5 {
+                EditorDoubleSlider(
+                    title: "Curve radius",
+                    value: Binding(get: { tile.curveRadius ?? 1.0 }, set: { tile.curveRadius = $0 }),
+                    range: 0.6...2.5,
+                    step: 0.05,
+                    formatted: { String(format: "%.2fx", $0) },
+                    reset: tile.curveRadius != nil ? { tile.curveRadius = nil } : nil
+                )
+            }
+        }
+    }
+
+    private var boxAndStyle: some View {
+        CollapsibleEditorSection(title: "Box & Style", initiallyExpanded: false) {
+            EditorDoubleSlider(
+                title: "Corner radius",
+                value: Binding(get: { tile.cornerRadius ?? 0 }, set: { tile.cornerRadius = $0 == 0 ? nil : $0 }),
+                range: 0...48,
+                step: 1,
+                formatted: { "\(Int($0.rounded())) pt" },
+                reset: tile.cornerRadius != nil ? { tile.cornerRadius = nil } : nil
+            )
+            KeyColor(title: "Background tint", value: $tile.backgroundTint)
+            EditorDoubleSlider(
+                title: "Background opacity",
+                value: Binding(get: { tile.backgroundOpacity ?? (tile.backgroundTint != nil ? 0.35 : 0) }, set: { tile.backgroundOpacity = $0 }),
+                range: 0...1,
+                step: 0.05,
+                formatted: { "\(Int(($0 * 100).rounded()))%" },
+                reset: tile.backgroundOpacity != nil ? { tile.backgroundOpacity = nil } : nil
+            )
+            EditorDoubleSlider(
+                title: "Border width",
+                value: Binding(get: { tile.borderWidth ?? 0 }, set: { tile.borderWidth = $0 == 0 ? nil : $0 }),
+                range: 0...8,
+                step: 0.5,
+                formatted: { String(format: "%.1f pt", $0) },
+                reset: tile.borderWidth != nil ? { tile.borderWidth = nil } : nil
+            )
+        }
+    }
+
+    private var positionAndLayer: some View {
+        CollapsibleEditorSection(title: "Position & Layer", initiallyExpanded: !tile.field.metadata) {
+            HStack(spacing: 6) {
+                Button { tile.x = max(0, (30 - tile.w) / 2) } label: {
+                    Text("Center X").lineLimit(1).minimumScaleFactor(0.75)
+                }
+                .listeningSecondary()
+                Button { tile.y = max(0, (40 - tile.h) / 2) } label: {
+                    Text("Center Y").lineLimit(1).minimumScaleFactor(0.75)
+                }
+                .listeningSecondary()
+                Button {
+                    if let ref = matchTarget, tile.w != ref.w || tile.x != ref.x {
+                        tile.w = ref.w
+                        tile.x = min(30 - ref.w, ref.x)
+                    } else {
+                        tile.x = 0
+                        tile.w = 30
+                    }
+                } label: {
+                    Text("Match width").lineLimit(1).minimumScaleFactor(0.75)
+                }
+                .listeningSecondary()
+            }
+            Divider()
+            step("Width", $tile.w, 1...30)
+            step("Height", $tile.h, 1...40)
+            Divider()
+            step("Column", $tile.x, 0...29, offset: 1)
+            step("Row", $tile.y, 0...39, offset: 1)
+            step("Padding", $tile.padding, 0...32)
+            Divider()
+            HStack {
+                Text("Layer z-order  \(tile.zIndex ?? 0)").monospacedDigit()
+                Spacer()
+                Button {
+                    tile.zIndex = PlayerTile.clampZIndex((tile.zIndex ?? 0) - 1)
+                } label: {
+                    Image(systemName: "arrow.down").frame(minWidth: 40, minHeight: 44)
+                }
+                .disabled((tile.zIndex ?? 0) <= -20)
+                .accessibilityLabel(Text("Send backward"))
+                Button {
+                    tile.zIndex = PlayerTile.clampZIndex((tile.zIndex ?? 0) + 1)
+                } label: {
+                    Image(systemName: "arrow.up").frame(minWidth: 40, minHeight: 44)
+                }
+                .disabled((tile.zIndex ?? 0) >= 20)
+                .accessibilityLabel(Text("Bring forward"))
+            }
+        }
+    }
+
+    private var visibilitySection: some View {
+        CollapsibleEditorSection(title: "Visibility", initiallyExpanded: false) {
+            let options = TileVisibility.allCases
+            let current = tile.visibility ?? .always
+            EditorMenu(title: "Show item", value: current.title, choices: options.map(\.title)) { index in
+                let chosen = options[index]
+                tile.visibility = chosen == .always ? nil : chosen
+            }
+            if current != .always {
+                Text("Hidden items remain visible in the editor so you can adjust or remove them.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
     }
@@ -1080,8 +1417,8 @@ struct SampleTile: View {
             } else if preview && tile.field == .levels {
                 Image(systemName: "waveform").resizable().scaledToFit()
                     .frame(maxWidth: tile.appearance.iconMode == "fill" ? nil : CGFloat(tile.iconSize ?? 24))
-            } else if preview && tile.field.metadata {
-                DeckCaption(tile: tile, text: caption)
+            } else if (preview || tile.hasCustomTextEffects) && tile.field.metadata {
+                StyledDeckCaption(tile: tile, text: caption)
             } else {
                 Text(caption).font(preview ? .body : .system(size: television ? 17 : 10)).minimumScaleFactor(0.55)
                     .lineLimit(tile.field == .queuePanel || tile.field == .upNext ? 8 : (tile.maxLines == 0 ? nil : tile.maxLines))

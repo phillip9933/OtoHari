@@ -218,6 +218,55 @@ public enum Decorations: String, Codable, CaseIterable, Sendable {
 
 public enum TileAlign: String, CaseIterable, Sendable { case start, center, end }
 
+public enum TileFontWeight: String, Codable, CaseIterable, Sendable {
+    case regular, medium, semibold, bold, heavy
+
+    public var title: String { rawValue.capitalized }
+}
+
+public enum TileVisibility: String, Codable, CaseIterable, Sendable {
+    case always
+    case whenPlaying
+    case whenLyricsHidden
+    case whenOnline
+
+    public var title: String {
+        switch self {
+        case .always: return "Always"
+        case .whenPlaying: return "When playing"
+        case .whenLyricsHidden: return "When lyrics hidden"
+        case .whenOnline: return "When online"
+        }
+    }
+
+    public func isVisible(playing: Bool, lyricsVisible: Bool, online: Bool) -> Bool {
+        switch self {
+        case .always: return true
+        case .whenPlaying: return playing
+        case .whenLyricsHidden: return !lyricsVisible
+        case .whenOnline: return online
+        }
+    }
+}
+
+public enum GridBackgroundTreatment: String, Codable, CaseIterable, Sendable {
+    case theme
+    case albumBlur
+    case albumGradient
+    case mesh
+    case oledBlack
+
+    public var title: String {
+        switch self {
+        case .theme: return "Theme"
+        case .albumBlur: return "Album blur"
+        case .albumGradient: return "Album gradient"
+        case .mesh: return "Mesh"
+        case .oledBlack: return "OLED black"
+        }
+    }
+}
+
 // The strings are part of the v3 layout format. Only the picker labels are localized.
 package enum PlayerCaptionField: String, CaseIterable, Sendable {
     case title = "{title}", artist = "{artist}", album = "{album}"
@@ -302,6 +351,115 @@ public struct PlayerTile: Equatable, Sendable, Identifiable {
     public var clockFace: ClockFace?, hands: ClockHands?, clockFormat: ClockFormat?, seconds: Bool?
     public var decorations: Decorations?, still: Bool?, crackle: Bool?
 
+    // 4.7 Text & Curved Text controls
+    public var fontWeight: TileFontWeight?
+    public var letterSpacing: Double? {
+        didSet {
+            if let v = letterSpacing {
+                let c = Self.clampLetterSpacing(v)
+                if c != v { letterSpacing = c }
+            }
+        }
+    }
+    public var textShadow: Bool?
+    public var textOutline: Bool?
+    public var marquee: Bool?
+    public var curveAngle: Double? {
+        didSet {
+            if let v = curveAngle {
+                let c = Self.clampCurveAngle(v)
+                if c != v { curveAngle = c }
+            }
+        }
+    }
+    public var curveRadius: Double? {
+        didSet {
+            if let v = curveRadius {
+                let c = Self.clampCurveRadius(v)
+                if c != v { curveRadius = c }
+            }
+        }
+    }
+
+    // 4.8 Symfonium-grade Box, Layer & Visibility controls
+    public var cornerRadius: Double? {
+        didSet {
+            if let v = cornerRadius {
+                let c = Self.clampCornerRadius(v)
+                if c != v { cornerRadius = c }
+            }
+        }
+    }
+    public var backgroundTint: String?
+    public var backgroundOpacity: Double? {
+        didSet {
+            if let v = backgroundOpacity {
+                let c = Self.clampUnit(v)
+                if c != v { backgroundOpacity = c }
+            }
+        }
+    }
+    public var borderWidth: Double? {
+        didSet {
+            if let v = borderWidth {
+                let c = Self.clampBorderWidth(v)
+                if c != v { borderWidth = c }
+            }
+        }
+    }
+    public var zIndex: Int? {
+        didSet {
+            if let v = zIndex {
+                let c = Self.clampZIndex(v)
+                if c != v { zIndex = c }
+            }
+        }
+    }
+    public var visibility: TileVisibility?
+
+    public static func clampLetterSpacing(_ value: Double) -> Double {
+        guard value.isFinite else { return 0 }
+        return min(6, max(-1, value))
+    }
+
+    public static func clampCurveAngle(_ value: Double) -> Double {
+        guard value.isFinite else { return 0 }
+        return min(180, max(-180, value))
+    }
+
+    public static func clampCurveRadius(_ value: Double) -> Double {
+        guard value.isFinite else { return 1 }
+        return min(2.5, max(0.6, value))
+    }
+
+    public static func clampCornerRadius(_ value: Double) -> Double {
+        guard value.isFinite else { return 0 }
+        return min(48, max(0, value))
+    }
+
+    public static func clampBorderWidth(_ value: Double) -> Double {
+        guard value.isFinite else { return 0 }
+        return min(8, max(0, value))
+    }
+
+    public static func clampUnit(_ value: Double) -> Double {
+        guard value.isFinite else { return 0 }
+        return min(1, max(0, value))
+    }
+
+    public static func clampZIndex(_ value: Int) -> Int {
+        min(20, max(-20, value))
+    }
+
+    public func isVisible(playing: Bool, lyricsVisible: Bool, online: Bool) -> Bool {
+        (visibility ?? .always).isVisible(playing: playing, lyricsVisible: lyricsVisible, online: online)
+    }
+
+    public var hasCustomTextEffects: Bool {
+        fontWeight != nil || letterSpacing != nil || textShadow == true ||
+            textOutline == true || marquee == true || (curveAngle ?? 0) != 0
+    }
+
     // Follow the listener's level, not the two changing deck gains in a crossfade.
     public func fireplaceVolume(rendering: Bool, localVolume: Int?) -> Float {
         guard field == .fireplace, still != true, crackle == true, rendering,
@@ -309,11 +467,14 @@ public struct PlayerTile: Equatable, Sendable, Identifiable {
         return 0.22 * (Float(localVolume) / 100)
     }
 
-    public var layer: Int {
-        if field == .fireplace { return -2 }
-        return field == .artwork && artwork.behind == true ? -1 : 0
+    public var backdrop: Bool {
+        field == .fireplace || (field == .artwork && artwork.behind == true)
     }
-    public var backdrop: Bool { layer < 0 }
+    public var layer: Int {
+        if field == .fireplace { return -1000 }
+        if field == .artwork && artwork.behind == true { return -999 }
+        return zIndex ?? 0
+    }
     // v3 stores only the two finishes. Infer the link without rewriting imported defaults.
     private var hardware: Bool { field == .artwork && (artwork.hasTransport || artwork.style == "turntable") }
     public var extendMaterial: PlayerFinish? {
@@ -389,6 +550,13 @@ public struct PlayerTile: Equatable, Sendable, Identifiable {
             && (knobStyle == nil || knobStyle == "listening-room") && (12...512).contains(diameter)
             && (field.progress || timeline == TimelineOptions())
             && (12...64).contains(iconSize ?? 24) && (!playIcon || [.toggle, .play, .pause, .transport].contains(field))
+            && (letterSpacing.map(\.isFinite) ?? true)
+            && (curveAngle.map(\.isFinite) ?? true)
+            && (curveRadius.map(\.isFinite) ?? true)
+            && (cornerRadius.map(\.isFinite) ?? true)
+            && (backgroundOpacity.map(\.isFinite) ?? true)
+            && (borderWidth.map(\.isFinite) ?? true)
+            && (backgroundTint.map(TileAppearance.validColor) ?? true)
     }
 
     // Expand only for display. Editing and export keep the original grouped field.
@@ -470,8 +638,37 @@ public struct PlayerTile: Equatable, Sendable, Identifiable {
 
 public struct PlayerGrid: Equatable, Sendable {
     public let tiles: [PlayerTile]
+    public var backgroundTreatment: GridBackgroundTreatment?
+    public var backdropDim: Double? {
+        didSet {
+            if let v = backdropDim {
+                let c = Self.clampUnit(v)
+                if c != v { backdropDim = c }
+            }
+        }
+    }
+    public var backdropBlur: Double? {
+        didSet {
+            if let v = backdropBlur {
+                let c = Self.clampUnit(v)
+                if c != v { backdropBlur = c }
+            }
+        }
+    }
     private static let format = "droppedneedle-player-layout"
-    private init(_ tiles: [PlayerTile]) { self.tiles = tiles }
+    private init(_ tiles: [PlayerTile], backgroundTreatment: GridBackgroundTreatment? = nil, backdropDim: Double? = nil, backdropBlur: Double? = nil) {
+        self.tiles = tiles
+        self.backgroundTreatment = backgroundTreatment
+        self.backdropDim = backdropDim.map(Self.clampUnit)
+        self.backdropBlur = backdropBlur.map(Self.clampUnit)
+    }
+    private func replacing(tiles: [PlayerTile]) -> Self {
+        Self(tiles, backgroundTreatment: backgroundTreatment, backdropDim: backdropDim, backdropBlur: backdropBlur)
+    }
+    public static func clampUnit(_ value: Double) -> Double {
+        guard value.isFinite else { return 0 }
+        return min(1, max(0, value))
+    }
     public var displayTiles: [PlayerTile] { tiles.flatMap(\.displayTiles) }
     private var hasToggle: Bool { item(.toggle) != nil || item(.transport) != nil }
     public var splitTransport: Bool { !hasToggle && item(.play) != nil && item(.pause) != nil }
@@ -518,7 +715,7 @@ public struct PlayerGrid: Equatable, Sendable {
 
     public func putting(_ tile: PlayerTile) -> Self? {
         guard accepts(tile) else { return nil }
-        return Self(item(id: tile.id) == nil ? tiles + [tile] : tiles.map { $0.id == tile.id ? tile : $0 })
+        return replacing(tiles: item(id: tile.id) == nil ? tiles + [tile] : tiles.map { $0.id == tile.id ? tile : $0 })
     }
 
     /// Only the editor may exchange two equal rectangles. Imports stay strict.
@@ -530,7 +727,7 @@ public struct PlayerGrid: Equatable, Sendable {
               }) else { return nil }
         partner.x = old.x
         partner.y = old.y
-        guard let result = Self(tiles.map { $0.id == partner.id ? partner : $0 }).putting(tile),
+        guard let result = replacing(tiles: tiles.map { $0.id == partner.id ? partner : $0 }).putting(tile),
               result.accepts(partner) else { return nil }
         return result
     }
@@ -539,7 +736,7 @@ public struct PlayerGrid: Equatable, Sendable {
 
     public func removing(id: String) -> Self? {
         guard tiles.count > 1, item(id: id) != nil else { return nil }
-        return Self(tiles.filter { $0.id != id })
+        return replacing(tiles: tiles.filter { $0.id != id })
     }
 
     public func newTile(_ field: PlayerField) -> PlayerTile {
@@ -645,13 +842,33 @@ public struct PlayerGrid: Equatable, Sendable {
             row["showElapsed"] = tile.timeline.showElapsed
             row["showDuration"] = tile.timeline.showDuration
             row["showRemaining"] = tile.timeline.showRemaining
+            row["fontWeight"] = tile.fontWeight?.rawValue
+            row["letterSpacing"] = tile.letterSpacing
+            row["textShadow"] = tile.textShadow
+            row["textOutline"] = tile.textOutline
+            row["marquee"] = tile.marquee
+            row["curveAngle"] = tile.curveAngle
+            row["curveRadius"] = tile.curveRadius
+            row["cornerRadius"] = tile.cornerRadius
+            row["backgroundTint"] = tile.backgroundTint
+            row["backgroundOpacity"] = tile.backgroundOpacity
+            row["borderWidth"] = tile.borderWidth
+            row["zIndex"] = tile.zIndex
+            row["visibility"] = tile.visibility?.rawValue
             return row
         }
-        return try JSONSerialization.data(withJSONObject: ["format": Self.format, "version": tiles.contains { $0.field.ambient } ? 4 : 3, "sections": sections], options: [.sortedKeys])
+        var payload: [String: Any] = ["format": Self.format, "version": tiles.contains { $0.field.ambient } ? 4 : 3, "sections": sections]
+        if let backgroundTreatment { payload["backgroundTreatment"] = backgroundTreatment.rawValue }
+        if let backdropDim { payload["backdropDim"] = Self.clampUnit(backdropDim) }
+        if let backdropBlur { payload["backdropBlur"] = Self.clampUnit(backdropBlur) }
+        return try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
     }
 
     private struct Layout: Decodable {
         let format: String, version: Int, sections: [Row]
+        let backgroundTreatment: GridBackgroundTreatment?
+        let backdropDim: Double?
+        let backdropBlur: Double?
         struct Row: Decodable {
             let id: String, title: String, preview: Bool, grid: [String: Int]
             let clockFace: ClockFace?, hands: ClockHands?, clockFormat: ClockFormat?, seconds: Bool?
@@ -666,19 +883,34 @@ public struct PlayerGrid: Equatable, Sendable {
             let showElapsed, showDuration, showRemaining: Bool?
             let iconSize: Int?, icon: String?
             let padding: Int?, align: String?, maxLines: Int?, template: String?
+            let fontWeight: TileFontWeight?
+            let letterSpacing: Double?
+            let textShadow: Bool?, textOutline: Bool?, marquee: Bool?
+            let curveAngle: Double?, curveRadius: Double?
+            let cornerRadius: Double?, backgroundTint: String?, backgroundOpacity: Double?, borderWidth: Double?
+            let zIndex: Int?
+            let visibility: TileVisibility?
         }
     }
 
     public static func decode(_ data: Data?) -> Self? {
+        let allowedRootKeys: Set<String> = ["format", "version", "sections", "backgroundTreatment", "backdropDim", "backdropBlur"]
         guard let data, data.count <= 65536,
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              root.count == 3, let rows = root["sections"] as? [[String: Any]],
+              Set(root.keys).isSubset(of: allowedRootKeys),
+              root["format"] != nil, root["version"] != nil, root["sections"] != nil,
+              !root.values.contains(where: { $0 is NSNull }),
+              let rows = root["sections"] as? [[String: Any]],
               (1...(30 * 40 + 2)).contains(rows.count),
               let layout = try? JSONDecoder().decode(Layout.self, from: data),
-              layout.format == format, [2, 3, 4].contains(layout.version) else { return nil }
+              layout.format == format, [2, 3, 4].contains(layout.version),
+              layout.backdropDim.map(\.isFinite) ?? true,
+              layout.backdropBlur.map(\.isFinite) ?? true else { return nil }
         let keys: Set<String> = ["clockFace", "hands", "clockFormat", "seconds", "decorations", "still", "crackle", "infoStyle", "buttonStyle", "buttonFinish", "id", "title", "preview", "grid", "padding", "align", "maxLines", "template", "iconSize", "icon",
-                                 "playerFinish", "lyricsMode", "rotary", "knobStyle", "knobSize", "seekStyle", "showElapsed", "showDuration", "showRemaining"]
-        var grid = Self([])
+                                 "playerFinish", "lyricsMode", "rotary", "knobStyle", "knobSize", "seekStyle", "showElapsed", "showDuration", "showRemaining",
+                                 "fontWeight", "letterSpacing", "textShadow", "textOutline", "marquee", "curveAngle", "curveRadius",
+                                 "cornerRadius", "backgroundTint", "backgroundOpacity", "borderWidth", "zIndex", "visibility"]
+        var grid = Self([], backgroundTreatment: layout.backgroundTreatment, backdropDim: layout.backdropDim, backdropBlur: layout.backdropBlur)
         let scale = layout.version == 2 ? 2 : 1
         for (row, fields) in zip(layout.sections, rows) {
             let numbered = row.id.hasPrefix("player-text-")
@@ -693,6 +925,12 @@ public struct PlayerGrid: Equatable, Sendable {
                   row.icon == nil || row.icon == "play",
                   row.template == nil || field == .text, let align = TileAlign(rawValue: row.align ?? "start"),
                   row.grid.count == 4, row.grid.values.allSatisfy({ (0...40).contains($0) }),
+                  (row.letterSpacing.map(\.isFinite) ?? true),
+                  (row.curveAngle.map(\.isFinite) ?? true),
+                  (row.curveRadius.map(\.isFinite) ?? true),
+                  (row.cornerRadius.map(\.isFinite) ?? true),
+                  (row.backgroundOpacity.map(\.isFinite) ?? true),
+                  (row.borderWidth.map(\.isFinite) ?? true),
                   let x = row.grid["x"], let y = row.grid["y"], let w = row.grid["w"], let h = row.grid["h"] else { return nil }
             var tile = PlayerTile(field, x * scale, y * scale, w * scale, h * scale)
             if numbered { tile.numberedTextID = row.id }
@@ -726,6 +964,19 @@ public struct PlayerGrid: Equatable, Sendable {
             tile.padding = row.padding ?? 0
             tile.align = align
             tile.maxLines = row.maxLines ?? (layout.version == 3 && field.metadata ? 0 : 1)
+            tile.fontWeight = row.fontWeight
+            tile.letterSpacing = row.letterSpacing.map(PlayerTile.clampLetterSpacing)
+            tile.textShadow = row.textShadow
+            tile.textOutline = row.textOutline
+            tile.marquee = row.marquee
+            tile.curveAngle = row.curveAngle.map(PlayerTile.clampCurveAngle)
+            tile.curveRadius = row.curveRadius.map(PlayerTile.clampCurveRadius)
+            tile.cornerRadius = row.cornerRadius.map(PlayerTile.clampCornerRadius)
+            tile.backgroundTint = row.backgroundTint
+            tile.backgroundOpacity = row.backgroundOpacity.map(PlayerTile.clampUnit)
+            tile.borderWidth = row.borderWidth.map(PlayerTile.clampBorderWidth)
+            tile.zIndex = row.zIndex.map(PlayerTile.clampZIndex)
+            tile.visibility = row.visibility
             if let text = row.template { tile.template = text }
             guard let next = grid.putting(tile) else { return nil }
             grid = next

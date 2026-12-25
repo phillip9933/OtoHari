@@ -106,7 +106,7 @@ struct PhoneAlbumBar<Actions: View>: View {
     var body: some View {
         if pinned == (width == .regular) {
             HStack {
-                PhoneAlbumButton(label: language[.back], icon: "arrow_left", action: back)
+                SubpageBackButton(label: language[.back], translucent: !pinned, action: back)
                     .accessibilityIdentifier("album-navigation-back")
                 Spacer()
                 actions()
@@ -124,16 +124,24 @@ struct PhoneAlbumButton: View {
     let icon: String
     var active = false
     var raised = true
+    var translucent = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            AppGlyph(name: icon).frame(width: 20, height: 20)
-                .foregroundStyle(active ? colors.accent : raised ? colors.text : colors.muted)
-                .frame(width: 44, height: 44)
-                .phoneSurface(colors.raised, in: Circle(), role: .control, visible: raised)
-                .contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityLabel(Text(label)).opacity(choosing ? 0 : 1)
+            if raised || active {
+                SubpageIconBadge(icon: icon, active: active, translucent: translucent)
+            } else {
+                AppGlyph(name: icon).frame(width: 20, height: 20)
+                    .foregroundStyle(colors.muted)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(label))
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .opacity(choosing ? 0 : 1)
     }
 }
 
@@ -231,12 +239,19 @@ struct PhoneAlbumHeader<Shuffle: View>: View {
             }
             .overlay(alignment: .top) {
                 PhoneAlbumBar(pinned: false, back: { action(.back) }) {
-                    PhoneAlbumButton(label: language[.settings], icon: "menu") { action(.settings) }
+                    PhoneAlbumButton(label: language[.settings], icon: "menu", translucent: true) { action(.settings) }
                 }
             }
             .overlay(alignment: .bottom) {
-                Text(pin.title).font(.title2.bold()).lineLimit(2).padding(.horizontal, 16)
-                    .accessibilityAddTraits(.isHeader)
+                VStack(spacing: 2) {
+                    Text(pin.label(language).uppercased())
+                        .font(.caption.weight(.semibold))
+                        .tracking(0.7)
+                        .foregroundStyle(colors.muted)
+                    Text(pin.title).font(.title2.bold()).foregroundStyle(colors.heading).lineLimit(2)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                .padding(.horizontal, 16)
             }
             .padding(.horizontal, -18)
     }
@@ -254,7 +269,8 @@ struct PhoneAlbumHeader<Shuffle: View>: View {
             }.buttonStyle(.plain)
         }
         if let store = player.downloads, !tracks.isEmpty {
-            PhoneAlbumButton(label: "Save album offline", icon: "download") {
+            let allSaved = tracks.allSatisfy { saved.contains($0.id) }
+            PhoneAlbumButton(label: "Save album offline", icon: "download", active: allSaved) {
                 guard store.ready, !store.busy, !store.offlineOnly else { menu = true; return }
                 if paged { store.savePagedAlbum(pin, loaded: tracks) }
                 else if tracks.contains(where: { !saved.contains($0.id) }) { store.save(tracks) }
@@ -270,7 +286,7 @@ struct PhoneAlbumHeader<Shuffle: View>: View {
             HStack(spacing: 4) {
                 Text("Track number")
                 Image(systemName: reversed ? "arrow.up" : "arrow.down")
-            }.frame(minHeight: 44)
+            }.subpagePill(active: reversed)
         }.accessibilityValue(reversed ? "Descending" : "Ascending")
         Spacer(minLength: 2)
         Text((count == 1 ? "1 track" : "\(count) tracks") + (paged ? " loaded" : "")).foregroundStyle(colors.muted)
@@ -278,10 +294,10 @@ struct PhoneAlbumHeader<Shuffle: View>: View {
             HStack(spacing: 4) {
                 AppGlyph(name: stars ? "star_filled" : "star").frame(width: 17, height: 17)
                 Text("Ratings")
-            }.foregroundStyle(stars ? colors.accent : colors.text).frame(minHeight: 44)
+            }.subpagePill(active: stars)
         }.accessibilityAddTraits(stars ? .isSelected : [])
         if ready {
-            PhoneAlbumButton(label: "Filter album tracks", icon: "filter", active: filter || availability != .all, raised: false) {
+            PhoneAlbumButton(label: "Filter album tracks", icon: "filter", active: filter || availability != .all) {
                 filter.toggle()
             }
         }
@@ -420,7 +436,9 @@ struct PhoneAlbumHeader<Shuffle: View>: View {
                         ForEach(Availability.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }.pickerStyle(.menu)
                 } else if availability != .all {
-                    Button(availability.rawValue + " ×") { availability = .all }
+                    Button { availability = .all } label: {
+                        Text(availability.rawValue + " ×").subpagePill(active: true)
+                    }.buttonStyle(.plain)
                 }
                 if songs.isEmpty { Text("No tracks match this availability.").foregroundStyle(colors.muted) }
             }
@@ -525,8 +543,14 @@ struct AlbumFooter: View {
                     #endif
                 }
                     .fullScreenCover(isPresented: $reading) {
-                        VStack {
+                        VStack(alignment: .leading, spacing: 14) {
+                            #if os(iOS)
+                            SubpageHeader(title: "About this album", eyebrow: "Album", backLabel: "Close") {
+                                reading = false
+                            }
+                            #else
                             Button("Close") { reading = false }
+                            #endif
                             ScrollView {
                                 Text(text).frame(maxWidth: .infinity, alignment: .leading)
                                 #if os(tvOS)
@@ -534,6 +558,9 @@ struct AlbumFooter: View {
                                 #endif
                             }
                         }.padding(television ? 64 : 24)
+                        #if os(iOS)
+                        .listeningSheetSurface()
+                        #endif
                         #if os(tvOS)
                         .onExitCommand { reading = false }
                         #endif
