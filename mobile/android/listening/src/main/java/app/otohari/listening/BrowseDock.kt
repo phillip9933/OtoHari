@@ -21,8 +21,8 @@ import androidx.compose.ui.unit.dp
 import app.otohari.core.InterfaceAppearance
 import app.otohari.core.PanelSurface
 
-internal fun InterfaceAppearance.blurBehindDock(floatingDock: Boolean, sdk: Int): Boolean =
-    floatingDock && surface == PanelSurface.Blur && blur > 0 && sdk >= 31
+internal fun InterfaceAppearance.blurBehindDock(overlay: Boolean, sdk: Int): Boolean =
+    overlay && surface == PanelSurface.Blur && blur > 0 && sdk >= 31
 
 private class DockBackdrop(val page: GraphicsLayer) {
     var origin by mutableStateOf(Offset.Zero)
@@ -77,6 +77,7 @@ internal val LocalDockInset = compositionLocalOf { 0.dp }
 internal fun ColumnScope.BrowseDock(
     floating: Boolean,
     controls: @Composable ColumnScope.() -> Unit,
+    allowDockedOverlay: Boolean = true,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val imeHost = LocalDockImeHost.current
@@ -86,16 +87,18 @@ internal fun ColumnScope.BrowseDock(
             onDispose { imeHost.activeCount-- }
         } else onDispose {}
     }
+    val style = LocalInterface.current
+    val overlay = floating || (allowDockedOverlay && style.surface != PanelSurface.Solid)
     var height by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
     val controlsHeight = with(density) { height.toDp() }
     val imeBottom = with(density) {
         WindowInsets.ime.exclude(WindowInsets.systemBars).getBottom(this).coerceAtLeast(0).toDp()
     }
-    val dockInset = if (floating && height > 0) controlsHeight + 8.dp else 0.dp
-    val imeInset = if (floating) imeBottom else (imeBottom - controlsHeight).coerceAtLeast(0.dp)
+    val dockInset = if (overlay && height > 0) controlsHeight + (if (floating) 8.dp else 0.dp) else 0.dp
+    val imeInset = if (overlay) imeBottom else (imeBottom - controlsHeight).coerceAtLeast(0.dp)
     val inset = maxOf(dockInset, imeInset)
-    val backdrop = if (LocalInterface.current.blurBehindDock(floating, android.os.Build.VERSION.SDK_INT)) {
+    val backdrop = if (style.blurBehindDock(overlay, android.os.Build.VERSION.SDK_INT)) {
         val page = rememberGraphicsLayer()
         remember(page) { DockBackdrop(page) }
     } else null
@@ -104,9 +107,9 @@ internal fun ColumnScope.BrowseDock(
             CompositionLocalProvider(LocalDockInset provides inset) {
                 Column(Modifier.fillMaxWidth().weight(1f).capturePage(backdrop), content = content)
             }
-            if (!floating) Column(Modifier.fillMaxWidth().onSizeChanged { height = it.height }, content = controls)
+            if (!overlay) Column(Modifier.fillMaxWidth().onSizeChanged { height = it.height }, content = controls)
         }
-        if (floating) CompositionLocalProvider(LocalBackdrop provides backdrop) {
+        if (overlay) CompositionLocalProvider(LocalBackdrop provides backdrop) {
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                 .onSizeChanged { height = it.height }, content = controls)
         }

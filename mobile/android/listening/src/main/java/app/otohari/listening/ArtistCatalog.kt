@@ -14,9 +14,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.LazyListState
@@ -31,9 +35,12 @@ import androidx.compose.ui.unit.sp
 import app.otohari.core.*
 import app.otohari.playback.LibraryPlayer
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 internal class ArtistSelectionActions(val layout: HomeLayout, val playlist: (List<Track>) -> Unit)
 
@@ -163,15 +170,47 @@ internal fun ColumnScope.ArtistCatalog(account: DroppedNeedle.Session, artist: C
         catch (_: Exception) { follow = null; warning = InterfaceLabel.ArtistCheckFailed }
         finally { checkingFollow = false }
     }
+    val context = LocalContext.current
+    val discographyCache = remember(context) { ArtistDiscographyCache(File(context.cacheDir, "artist-discography")) }
+    var requestedIds by remember(artist, revision) { mutableStateOf(emptySet<String>()) }
+    var confirmingRequest by remember(section, revision) { mutableStateOf<CatalogItem?>(null) }
+    var requestBusy by remember(section, revision) { mutableStateOf(false) }
+    var requestNotice by remember(section, revision) { mutableStateOf<String?>(null) }
+    var playingAlbum by remember(section, revision) { mutableStateOf<ArtistEntry?>(null) }
+    var heroOptions by remember(artist, revision) { mutableStateOf(false) }
     LaunchedEffect(section, revision, offset, retry) {
         if (chart.loadedOffset == offset) return@LaunchedEffect
+        val releaseSection = section in listOf(Discography.All, Discography.Albums, Discography.EPs, Discography.Singles)
+        var usedCache = false
+        if (!television && releaseSection && offset == 0 && entries.isEmpty()) {
+            val cached = withContext(Dispatchers.IO) {
+                discographyCache.read(account.connectedAddress, artist.id, artist.name)
+            }
+            if (cached != null) {
+                val cachedEntries = when (section) {
+                    Discography.Albums -> cached.discography.albums
+                    Discography.EPs -> cached.discography.eps
+                    Discography.Singles -> cached.discography.singles
+                    else -> cached.discography.albums + cached.discography.eps + cached.discography.singles
+                }.map { it.toArtistEntry() }
+                if (cachedEntries.isNotEmpty()) {
+                    entries = cachedEntries
+                    usedCache = true
+                }
+            }
+        }
         loading = true
         failed = false
         try {
             val page = account.artistPage(artist, section, offset)
             currentCoroutineContext().ensureActive()
-            val seen = entries.mapNotNull { it.group }.toMutableSet()
-            entries = entries + page.entries.filter { section == Discography.TopSongs || it.group?.let(seen::add) != false }
+            if (offset == 0 && usedCache) {
+                val seen = mutableSetOf<String>()
+                entries = page.entries.filter { section == Discography.TopSongs || it.group?.let(seen::add) != false }
+            } else {
+                val seen = entries.mapNotNull { it.group }.toMutableSet()
+                entries = entries + page.entries.filter { section == Discography.TopSongs || it.group?.let(seen::add) != false }
+            }
             next = page.next
             notice = page.message
             chart.loadedOffset = offset
@@ -198,7 +237,7 @@ internal fun ColumnScope.ArtistCatalog(account: DroppedNeedle.Session, artist: C
     val selection = if (!television && actions != null && songs.isNotEmpty())
         remember(section, revision, rows) { InlineSelection(scroll) } else null
     val choosing = selection?.rows != null
-    if (!television) PhoneEdgeBack(visit, enabled = { !choosing && !about && !confirm && details == null })
+    if (!television) PhoneEdgeBack(visit, enabled = { !choosing && !about && !confirm && details == null && confirmingRequest == null })
     val summaryText = profile?.summary.orEmpty().ifBlank { artist.detail }
     val bioText = profile?.biography.orEmpty()
     val tagsText = profile?.tags.orEmpty().take(5).joinToString(" · ")
@@ -210,6 +249,39 @@ internal fun ColumnScope.ArtistCatalog(account: DroppedNeedle.Session, artist: C
             text = { Text(fullInfo.joinToString("\n\n"), Modifier.verticalScroll(rememberScrollState())) },
             confirmButton = { Key(language[InterfaceLabel.Close]) { about = false } })
     }
+    if (!television) confirmingRequest?.let { item ->
+        AlertDialog(
+            onDismissRequest = { if (!requestBusy) confirmingRequest = null },
+            title = { Text("Request ${item.title} on DN?") },
+            text = { Text(listOf(item.artist, item.context).filter(String::isNotBlank).joinToString("\n")) },
+            dismissButton = { Key(language[InterfaceLabel.Cancel]) { if (!requestBusy) confirmingRequest = null } },
+            confirmButton = {
+                Key(language[InterfaceLabel.Requests]) {
+                    if (!requestBusy) {
+                        val target = item
+                        confirmingRequest = null
+                        requestBusy = true
+                        requestNotice = null
+                        scope.launch {
+                            try {
+                                val receipt = account.requestAlbum(target, null)
+                                target.group?.let { groupId ->
+                                    requestedIds = requestedIds + groupId
+                                    withContext(Dispatchers.IO) {
+                                        discographyCache.markRequested(account.connectedAddress, artist.id, artist.name, groupId)
+                                    }
+                                }
+                                requestNotice = receipt
+                            } catch (e: CancellationException) { throw e }
+                            catch (_: SessionExpired) { expired() }
+                            catch (_: Exception) { requestNotice = language[InterfaceLabel.PickFailed] }
+                            finally { requestBusy = false }
+                        }
+                    }
+                }
+            }
+        )
+    }
     if (television) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Key(language[InterfaceLabel.Back], click = close)
@@ -218,20 +290,10 @@ internal fun ColumnScope.ArtistCatalog(account: DroppedNeedle.Session, artist: C
             if (!changing && !confirm) Key(language[InterfaceLabel.Refresh]) { revision++ }
             CatalogPinAction(artist.homePin, true)
         }
-    } else {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            AlbumIcon(language[InterfaceLabel.Back], R.drawable.oh_arrow_left, raised = false) {
-                if (choosing) selection?.close() else close()
-            }
-            Text(artist.name, Modifier.weight(1f), color = lime, fontWeight = FontWeight.Bold, fontSize = 23.sp,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (!choosing) CatalogPinAction(artist.homePin, false)
-            if (!changing && !confirm && !choosing) PhoneIcon(language[InterfaceLabel.Refresh], R.drawable.oh_refresh_cw) { revision++ }
-        }
     }
     ArtistViewport(selection, dock) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = scroll,
-            contentPadding = PaddingValues(top = 12.dp, bottom = 12.dp + LocalDockInset.current),
+            contentPadding = PaddingValues(top = if (television) 12.dp else 0.dp, bottom = 12.dp + LocalDockInset.current),
             verticalArrangement = Arrangement.spacedBy(if (television) 16.dp else 10.dp)) {
             item {
                 if (television) {
@@ -249,17 +311,76 @@ internal fun ColumnScope.ArtistCatalog(account: DroppedNeedle.Session, artist: C
                         }
                     }
                 } else {
-                    Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        ArtistPicture(account, artist.name, 98.dp, false, profile?.portrait, tile = "artist:" + artist.id)
-                        if (fullInfo.isNotEmpty()) {
-                            Column(Modifier.weight(1f).clickable(onClickLabel = language[InterfaceLabel.AppAbout], role = Role.Button) { about = true }) {
-                                if (summaryText.isNotEmpty()) Text(summaryText, color = muted,
-                                    maxLines = if (bioText.isBlank()) 2 else 1, style = MaterialTheme.typography.bodyMedium,
-                                    overflow = TextOverflow.Ellipsis)
-                                if (bioText.isNotBlank() || tagsText.isNotBlank()) Text(bioText.ifBlank { tagsText },
-                                    color = muted, maxLines = 3, lineHeight = 22.sp, overflow = TextOverflow.Ellipsis)
+                    val catalogHome = LocalCatalogHome.current
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                        ArtistHeroBackdrop(
+                            account = account,
+                            name = artist.name,
+                            artistPin = artist.local,
+                            mbid = artist.id,
+                            topLeft = {
+                                HeroFloatingButton(language[InterfaceLabel.Back], R.drawable.oh_arrow_left) {
+                                    if (choosing) selection?.close() else close()
+                                }
+                            },
+                            topRight = {
+                                if (!choosing) Box {
+                                    HeroFloatingButton("More artist options", R.drawable.oh_ellipsis_vertical) { heroOptions = true }
+                                    ListeningMenu(heroOptions, { heroOptions = false }) {
+                                        catalogHome?.let { home ->
+                                            PinButton(artist.homePin, home) { label, click ->
+                                                DropdownMenuItem(text = { Text(label) }, onClick = { heroOptions = false; click() })
+                                            }
+                                        }
+                                        if (fullInfo.isNotEmpty()) {
+                                            DropdownMenuItem(text = { Text(language[InterfaceLabel.AppAbout]) }, onClick = { heroOptions = false; about = true })
+                                        }
+                                        if (showLibrary) artist.local?.let { pin ->
+                                            DropdownMenuItem(text = { Text(language[InterfaceLabel.ExploreOwnedBadge]) }, onClick = { heroOptions = false; open(pin) })
+                                        }
+                                        DropdownMenuItem(text = { Text(language[InterfaceLabel.ArtistRadio]) }, onClick = { heroOptions = false; open(artist.radio) })
+                                        if (!changing && !confirm) {
+                                            DropdownMenuItem(text = { Text(language[InterfaceLabel.Refresh]) }, onClick = { heroOptions = false; revision++ })
+                                        }
+                                    }
+                                }
                             }
+                        ) {
+                            Text(
+                                artist.name,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                color = lettering,
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.headlineMedium
+                            )
+                        }
+                        if (summaryText.isNotEmpty()) {
+                            Text(
+                                summaryText,
+                                color = muted,
+                                textAlign = TextAlign.Center,
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                        }
+                        if (bioText.isNotBlank() || tagsText.isNotBlank()) {
+                            Text(
+                                bioText.ifBlank { tagsText },
+                                color = muted,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                lineHeight = 20.sp,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(onClickLabel = language[InterfaceLabel.AppAbout], role = Role.Button) { about = true }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
                         }
                     }
                 }
@@ -275,7 +396,8 @@ internal fun ColumnScope.ArtistCatalog(account: DroppedNeedle.Session, artist: C
                 } else {
                     val buttonPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
                     val localPin = if (showLibrary) artist.local else null
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                         itemVerticalAlignment = Alignment.CenterVertically) {
                         if (localPin != null) {
                             PrimaryButton(onClick = { open(localPin) }, contentPadding = buttonPadding,
@@ -284,13 +406,7 @@ internal fun ColumnScope.ArtistCatalog(account: DroppedNeedle.Session, artist: C
                                 Spacer(Modifier.width(6.dp))
                                 Text(language[InterfaceLabel.ExploreOwnedBadge], fontWeight = FontWeight.Bold)
                             }
-                            SecondaryButton(onClick = { open(artist.radio) }, contentPadding = buttonPadding,
-                                modifier = Modifier.heightIn(min = 48.dp),
-                                colors = ButtonDefaults.buttonColors(phoneRaised, lettering)) {
-                                Icon(painterResource(R.drawable.oh_radio), null, Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(language[InterfaceLabel.ArtistRadio])
-                            }
+                            AlbumIcon(language[InterfaceLabel.ArtistRadio], R.drawable.oh_radio) { open(artist.radio) }
                         } else {
                             PrimaryButton(onClick = { open(artist.radio) }, contentPadding = buttonPadding,
                                 modifier = Modifier.heightIn(min = 48.dp)) {
@@ -299,6 +415,7 @@ internal fun ColumnScope.ArtistCatalog(account: DroppedNeedle.Session, artist: C
                                 Text(language[InterfaceLabel.ArtistRadio], fontWeight = FontWeight.Bold)
                             }
                         }
+                        LovedArtistButton(account, artist, expired, compact = true)
                         followLabel?.let { label ->
                             SecondaryButton(onClick = followAction, contentPadding = buttonPadding,
                                 modifier = Modifier.heightIn(min = 48.dp),
@@ -306,11 +423,11 @@ internal fun ColumnScope.ArtistCatalog(account: DroppedNeedle.Session, artist: C
                                 Text(language[label])
                             }
                         }
-                        LovedArtistButton(account, artist, expired, compact = true)
                     }
                     HorizontalDivider(Modifier.padding(top = 12.dp), color = muted.copy(alpha = .35f))
                 }
                 warning?.let { Text(language[it], color = muted) }
+                requestNotice?.let { Text(it, color = lime, style = MaterialTheme.typography.bodySmall) }
             }
             if (view == ArtistView.Releases && highlights.isNotEmpty()) item("highlights") {
                 ArtistHighlights(account, highlights, television, pending, missing, seeAll = {
@@ -355,8 +472,9 @@ internal fun ColumnScope.ArtistCatalog(account: DroppedNeedle.Session, artist: C
             itemsIndexed(entries) { index, entry ->
                 val indexInQueue = if (entry.song != null) entries.take(index).count { it.song != null } else null
                 val item = entry.sample
+                val isRequested = item.requested || (item.group != null && item.group in requestedIds)
                 val detail = listOf(item.artist.takeUnless { it == artist.name }.orEmpty(), item.context,
-                    if (entry.owned) (entry.place?.label ?: language[InterfaceLabel.ExploreOwnedBadge]) else if (item.requested) language[InterfaceLabel.PickRequested] else "")
+                    if (entry.owned) (entry.place?.label ?: language[InterfaceLabel.ExploreOwnedBadge]) else if (isRequested) language[InterfaceLabel.PickRequested] else "")
                     .filter(String::isNotBlank).joinToString(" · ")
                 if (television) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -400,31 +518,71 @@ internal fun ColumnScope.ArtistCatalog(account: DroppedNeedle.Session, artist: C
                             entry.group?.let { group ->
                                 Box(Modifier.size(56.dp).clip(RoundedCornerShape(10.dp))) {
                                     Cover(account, entry.albumID.orEmpty(), Modifier.fillMaxSize(), tile = "group:$group")
-                                    if (entry.owned) Icon(painterResource(R.drawable.oh_library_big), entry.place?.label ?: language[InterfaceLabel.ExploreOwnedBadge],
-                                        Modifier.align(Alignment.TopEnd).padding(3.dp).size(20.dp)
-                                            .background(ink, CircleShape).padding(3.dp), tint = lime)
                                 }
                             }
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(item.title, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = lettering,
                                     maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                if (pending == entry) Text(language[InterfaceLabel.ArtistOpening], fontSize = 14.sp, color = lime)
-                                else if (detail.isNotEmpty()) Text(detail, fontSize = 14.sp, color = muted,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                when {
+                                    pending == entry || playingAlbum == entry -> Text(language[InterfaceLabel.ArtistOpening], fontSize = 14.sp, color = lime)
+                                    entry.owned && item.kind == CatalogKind.Album -> {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            val meta = listOf(item.artist.takeUnless { it == artist.name }.orEmpty(), item.context)
+                                                .filter(String::isNotBlank).joinToString(" · ")
+                                            if (meta.isNotEmpty()) Text("$meta · ", fontSize = 13.sp, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Icon(painterResource(R.drawable.oh_check), null, Modifier.size(14.dp), tint = lime)
+                                            Text(entry.place?.label ?: language[InterfaceLabel.ExploreOwnedBadge], fontSize = 13.sp, color = lime, fontWeight = FontWeight.Medium)
+                                        }
+                                    }
+                                    detail.isNotEmpty() -> Text(detail, fontSize = 14.sp, color = muted,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
                             }
                             when {
                                 choosing -> Spacer(Modifier.size(if (entry.song != null) 32.dp else 48.dp))
                                 entry.song != null -> Icon(painterResource(R.drawable.oh_play), language[InterfaceLabel.Play] + " " + item.title,
                                     Modifier.width(32.dp).height(18.dp), tint = lime)
-                                entry.owned -> Icon(painterResource(R.drawable.oh_chevron_right), null,
-                                    Modifier.size(18.dp), tint = muted)
-                                else -> Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Box(Modifier.width(48.dp)) {
-                                        SampleButton(item, player, false, expired, headphones = true)
+                                entry.owned -> IconButton(
+                                    onClick = {
+                                        if (playingAlbum == null && pending == null) {
+                                            playingAlbum = entry
+                                            scope.launch {
+                                                try {
+                                                    val album = account.libraryAlbum(entry)
+                                                    val albumTracks = account.tracks(false, source = album).tracks
+                                                    if (albumTracks.isNotEmpty()) play(albumTracks, 0) else open(album)
+                                                } catch (e: CancellationException) { throw e }
+                                                catch (_: SessionExpired) { expired() }
+                                                catch (_: Exception) { missing = entry }
+                                                finally { playingAlbum = null }
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Box(Modifier.size(40.dp).background(phoneRaised, CircleShape), contentAlignment = Alignment.Center) {
+                                        Icon(painterResource(R.drawable.oh_play_filled), language[InterfaceLabel.Play] + " " + item.title,
+                                            Modifier.size(17.dp), tint = lettering)
                                     }
-                                    if (item.kind == CatalogKind.Album && item.group != null) {
-                                        Icon(painterResource(R.drawable.oh_chevron_right), null,
-                                            Modifier.size(18.dp), tint = muted)
+                                }
+                                else -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    SampleButton(item, player, false, expired, headphones = true)
+                                    if (item.kind == CatalogKind.Album && isRequested) {
+                                        Box(
+                                            Modifier.size(44.dp).semantics { contentDescription = "${item.title} ${language[InterfaceLabel.PickRequested]}" },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Box(Modifier.size(40.dp).background(phoneRaised, CircleShape), contentAlignment = Alignment.Center) {
+                                                Icon(painterResource(R.drawable.oh_timer), null, Modifier.size(18.dp), tint = muted)
+                                            }
+                                        }
+                                    } else if (item.kind == CatalogKind.Album && serverRequestsAllowed && item.requestable && !isRequested) {
+                                        IconButton(onClick = { confirmingRequest = item }, modifier = Modifier.size(48.dp)) {
+                                            Box(Modifier.size(40.dp).background(phoneRaised, CircleShape), contentAlignment = Alignment.Center) {
+                                                Icon(painterResource(R.drawable.oh_plus), "${language[InterfaceLabel.PickRequest]} ${item.title}",
+                                                    Modifier.size(18.dp), tint = lettering)
+                                            }
+                                        }
                                     }
                                 }
                             }

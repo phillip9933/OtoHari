@@ -3,7 +3,10 @@ package app.otohari.core
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.security.MessageDigest
 
 enum class ArtistSection(val label: String) {
     Songs("Songs"), Popularity("By popularity"), Albums("Albums"), Appearances("Appears on"), Favorites("Favorites"), Rated("Rated"), Related("Similar artists");
@@ -14,9 +17,226 @@ enum class ArtistSection(val label: String) {
 }
 
 data class ArtistProfile(val summary: String, val tags: List<String>, val biography: String, val radio: Pin?, val catalog: CatalogArtist?,
-                         val portrait: PortraitLink? = null)
+                         val portrait: PortraitLink? = null, val albumCount: Int? = null, val trackCount: Int? = null)
+
+enum class DiscographyGroup(val label: InterfaceLabel, internal val bucket: String) {
+    Albums(InterfaceLabel.NavAlbums, "albums"),
+    EPs(InterfaceLabel.ArtistEPs, "eps"),
+    Singles(InterfaceLabel.ArtistSingles, "singles")
+}
+
+data class DiscographyRelease(
+    val id: String?,
+    val title: String,
+    val artistName: String,
+    val type: String,
+    val year: Int?,
+    val inLibrary: Boolean,
+    val localAlbumId: String?,
+    val requested: Boolean,
+    val group: DiscographyGroup
+) {
+    val requestable: Boolean get() = !inLibrary && !requested && id != null
+    val catalogItem: CatalogItem
+        get() = CatalogItem(
+            CatalogKind.Album, title, artistName,
+            listOf(type, year?.toString().orEmpty()).filter(String::isNotEmpty).joinToString(" · "),
+            requested, id, requestable
+        )
+
+    fun toArtistEntry(): ArtistEntry = ArtistEntry(
+        catalogItem, id, inLibrary && (id != null || localAlbumId != null), localAlbumId
+    )
+
+    internal fun toJson(): JSONObject = JSONObject()
+        .put("id", id)
+        .put("title", title)
+        .put("artist_name", artistName)
+        .put("type", type)
+        .put("year", year)
+        .put("in_library", inLibrary)
+        .put("local_album_id", localAlbumId)
+        .put("requested", requested)
+}
+
+data class ArtistDiscography(
+    val albums: List<DiscographyRelease>,
+    val eps: List<DiscographyRelease>,
+    val singles: List<DiscographyRelease>,
+    val warming: Boolean = false,
+    val hasMore: Boolean = false,
+    val nextOffset: Int? = null
+) {
+    fun entriesFor(group: DiscographyGroup): List<DiscographyRelease> = when (group) {
+        DiscographyGroup.Albums -> albums
+        DiscographyGroup.EPs -> eps
+        DiscographyGroup.Singles -> singles
+    }
+
+    val isEmpty: Boolean get() = albums.isEmpty() && eps.isEmpty() && singles.isEmpty()
+
+    fun append(more: ArtistDiscography): ArtistDiscography {
+        fun merge(existing: List<DiscographyRelease>, incoming: List<DiscographyRelease>): List<DiscographyRelease> {
+            val seenIds = existing.mapNotNullTo(mutableSetOf()) { it.id }
+            val extra = incoming.filter { it.id == null || seenIds.add(it.id) }
+            return existing + extra
+        }
+        return ArtistDiscography(
+            albums = merge(albums, more.albums),
+            eps = merge(eps, more.eps),
+            singles = merge(singles, more.singles),
+            warming = more.warming,
+            hasMore = more.hasMore,
+            nextOffset = more.nextOffset
+        )
+    }
+
+    fun markRequested(releaseId: String): ArtistDiscography {
+        fun update(list: List<DiscographyRelease>) = list.map {
+            if (it.id == releaseId && !it.inLibrary) it.copy(requested = true) else it
+        }
+        return copy(albums = update(albums), eps = update(eps), singles = update(singles))
+    }
+
+    fun toJson(): JSONObject = JSONObject()
+        .put("albums", JSONArray(albums.map { it.toJson() }))
+        .put("eps", JSONArray(eps.map { it.toJson() }))
+        .put("singles", JSONArray(singles.map { it.toJson() }))
+        .put("warming", warming)
+        .put("has_more", hasMore)
+        .apply { if (nextOffset != null) put("next_offset", nextOffset) }
+}
+
+data class CachedArtistDiscography(val discography: ArtistDiscography, val savedAtMs: Long)
+
+fun artistLibraryStats(albumCount: Int?, trackCount: Int?, fallbackTracks: Int? = null): String {
+    val albums = albumCount?.takeIf { it >= 0 }
+    val tracks = (trackCount ?: fallbackTracks)?.takeIf { it >= 0 }
+    val parts = buildList {
+        if (albums != null) add("$albums " + if (albums == 1) "album" else "albums")
+        if (tracks != null) add("$tracks " + if (tracks == 1) "track" else "tracks")
+    }
+    if (parts.isEmpty()) return ""
+    return parts.joinToString(" · ") + " in your library"
+}
 
 private fun JSONObject.field(name: String) = (opt(name) as? String)?.trim().orEmpty()
+private fun JSONObject.safeLibraryId(key: String) = (opt(key) as? String)?.let { runCatching { identifier(it) }.getOrNull() }
+
+private fun JSONObject.discographyRelease(artistName: String, group: DiscographyGroup): DiscographyRelease? {
+    val title = field("title").ifEmpty { return null }
+    val id = mbid("id")
+    val inLibrary = opt("in_library") == true
+    val localAlbumId = safeLibraryId("local_album_id") ?: if (inLibrary) safeLibraryId("local_id") else null
+    val year = optInt("year").takeIf { it in 1..9999 }
+    val requested = opt("requested") == true
+    return DiscographyRelease(
+        id = id,
+        title = title,
+        artistName = field("artist_name").ifEmpty { artistName },
+        type = field("type"),
+        year = year,
+        inLibrary = inLibrary && (id != null || localAlbumId != null),
+        localAlbumId = localAlbumId,
+        requested = requested,
+        group = group
+    )
+}
+
+fun parseArtistDiscography(data: JSONObject, artistName: String, expectedOffset: Int? = null): ArtistDiscography {
+    if (expectedOffset != null) require(data.optInt("offset", expectedOffset) == expectedOffset)
+    fun bucket(group: DiscographyGroup): List<DiscographyRelease> =
+        data.optJSONArray(group.bucket)?.objects()?.mapNotNull { it.discographyRelease(artistName, group) }.orEmpty()
+    val hasMore = data.opt("has_more") == true
+    val nextOffset = if (hasMore) data.optInt("next_offset", -1).takeIf { it >= 0 } else null
+    return ArtistDiscography(
+        albums = bucket(DiscographyGroup.Albums),
+        eps = bucket(DiscographyGroup.EPs),
+        singles = bucket(DiscographyGroup.Singles),
+        warming = data.opt("warming") == true,
+        hasMore = hasMore && nextOffset != null,
+        nextOffset = nextOffset
+    )
+}
+
+/** Per-account, per-artist disk cache for full discography JSON responses. */
+class ArtistDiscographyCache(private val directory: File) {
+    private val lock = Any()
+
+    private fun fileFor(accountKey: String, artistId: String): File? {
+        val cleanId = artistId.trim().lowercase()
+        if (accountKey.isBlank() || !cleanId.matches(mbid)) return null
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest("$accountKey\u0000$cleanId".toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        return File(directory, "$digest.json")
+    }
+
+    fun read(accountKey: String, artistId: String, artistName: String): CachedArtistDiscography? = synchronized(lock) {
+        val target = fileFor(accountKey, artistId) ?: return null
+        if (!target.isFile) return null
+        return try {
+            val envelope = JSONObject(target.readText())
+            val savedAt = envelope.optLong("saved_at", 0L)
+            val payload = envelope.optJSONObject("payload") ?: return null
+            CachedArtistDiscography(parseArtistDiscography(payload, artistName), savedAt)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun write(accountKey: String, artistId: String, discography: ArtistDiscography, savedAtMs: Long = System.currentTimeMillis()) {
+        synchronized(lock) {
+            val target = fileFor(accountKey, artistId) ?: return
+            if (!directory.isDirectory && !directory.mkdirs()) return
+            val envelope = JSONObject()
+                .put("saved_at", savedAtMs)
+                .put("payload", discography.toJson())
+                .toString()
+            val temp = File.createTempFile("discog-", ".tmp", directory)
+            try {
+                temp.writeText(envelope)
+                if (!temp.renameTo(target)) {
+                    target.writeText(envelope)
+                    temp.delete()
+                }
+            } catch (e: Exception) {
+                temp.delete()
+                throw e
+            }
+        }
+    }
+
+    fun markRequested(accountKey: String, artistId: String, artistName: String, releaseId: String) {
+        synchronized(lock) {
+            val existing = read(accountKey, artistId, artistName) ?: return
+            write(accountKey, artistId, existing.discography.markRequested(releaseId), existing.savedAtMs)
+        }
+    }
+}
+
+suspend fun DroppedNeedle.Session.artistDiscography(
+    artistId: String,
+    artistName: String,
+    offset: Int = 0,
+    limit: Int = 100
+): ArtistDiscography {
+    val cleanId = artistId.trim().lowercase()
+    require(cleanId.matches(mbid) && offset >= 0 && limit in 1..100)
+    val data = read("artists/$cleanId/releases", params = mapOf("offset" to offset.toString(), "limit" to limit.toString()))
+    val parsed = parseArtistDiscography(data, artistName, offset)
+    if (parsed.hasMore) require((parsed.nextOffset ?: -1) > offset)
+    return parsed
+}
+
+suspend fun DroppedNeedle.Session.resolveDiscographyAlbum(release: DiscographyRelease): Pin {
+    require(release.inLibrary)
+    val album = release.localAlbumId ?: matchedAlbumID(requireNotNull(release.id))
+    return Pin(
+        Kind.Album, album, release.title, release.artistName,
+        year = release.year, seed = release.id?.let { RadioSeed(null, it, null, null) }
+    )
+}
 
 private suspend fun DroppedNeedle.Session.artistSummary(pin: Pin): JSONObject {
     require(pin.kind == Kind.Artist)
@@ -40,19 +260,28 @@ private suspend fun DroppedNeedle.Session.artistDetails(local: JSONObject, catal
     val id = catalog?.id
     val info = if (id == null) JSONObject() else optionalInfo("artists/$id")
     val extended = if (id == null) JSONObject() else optionalInfo("artists/$id/extended")
+    val albumCount = local.optInt("album_count", -1).takeIf { it >= 0 }
+    val trackCount = local.optInt("track_count", -1).takeIf { it >= 0 }
     val summary = buildList {
         add(info.field("disambiguation").ifEmpty { local.field("disambiguation").ifEmpty { catalog?.detail.orEmpty() } })
         add(info.field("type"))
         add(info.field("country"))
-        for (name in listOf("album", "track")) {
-            val count = local.optInt(name + "_count", -1)
-            if (count >= 0) add("$count " + if (count == 1) name else name + "s")
-        }
+        if (albumCount != null) add("$albumCount " + if (albumCount == 1) "album" else "albums")
+        if (trackCount != null) add("$trackCount " + if (trackCount == 1) "track" else "tracks")
     }.filter(String::isNotEmpty).joinToString(" · ")
     val tags = info.optJSONArray("tags")
-    return ArtistProfile(summary, (0 until (tags?.length() ?: 0)).mapNotNull {
-        (tags?.opt(it) as? String)?.trim()?.takeIf(String::isNotEmpty)
-    }.distinct(), extended.field("description"), catalog?.radio, catalog, PortraitLink.parse(extended.field("image")))
+    return ArtistProfile(
+        summary,
+        (0 until (tags?.length() ?: 0)).mapNotNull {
+            (tags?.opt(it) as? String)?.trim()?.takeIf(String::isNotEmpty)
+        }.distinct(),
+        extended.field("description"),
+        catalog?.radio,
+        catalog,
+        PortraitLink.parse(extended.field("image")),
+        albumCount = albumCount,
+        trackCount = trackCount
+    )
 }
 
 // Rank only owned occurrences, never the remote chart entries themselves. Fetch

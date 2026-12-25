@@ -33,6 +33,7 @@ import kotlin.math.abs
 internal sealed interface SwipeTarget {
     data class Settings(val query: String = "", val scroll: Int = 0) : SwipeTarget
     data object Browse : SwipeTarget
+    data class Section(val tab: PhoneTab, val offline: Boolean, val home: app.otohari.home.HomeModel?) : SwipeTarget
     data class Detail(val pin: Pin, val albumTurn: AlbumTurn?) : SwipeTarget
     data class Song(val step: Int) : SwipeTarget
     data class Player(val pane: PlayerPane) : SwipeTarget
@@ -57,6 +58,7 @@ internal class PhoneMotion {
     var slide by mutableStateOf<PhoneSlide?>(null)
     var offset by mutableFloatStateOf(0f)
     var settingsAction by mutableStateOf<SettingsAction?>(null)
+    var sectionAction by mutableStateOf<SectionAction?>(null)
     var edgeAction by mutableStateOf<EdgeAction?>(null)
     var browse: @Composable ColumnScope.(LibraryPlayer?) -> Unit = {}
     var childOwnsHorizontal = false
@@ -70,6 +72,39 @@ internal class PhoneMotion {
 
 internal val LocalPhoneMotion = staticCompositionLocalOf<PhoneMotion?> { null }
 internal class SettingsAction(val open: Boolean, val preview: SwipeTarget, val perform: () -> Unit)
+
+internal class SectionAction(
+    val current: PhoneTab,
+    val tabs: List<PhoneTab>,
+    val offline: Boolean,
+    val home: app.otohari.home.HomeModel?,
+    val perform: (PhoneTab) -> Unit
+) {
+    fun target(step: Int): PhoneTab? {
+        val index = tabs.indexOf(current)
+        if (index < 0) return null
+        return tabs.getOrNull(index + step)
+    }
+}
+
+@Composable
+internal fun SectionGesture(
+    current: PhoneTab?,
+    tabs: List<PhoneTab>,
+    offline: Boolean,
+    home: app.otohari.home.HomeModel?,
+    enabled: Boolean,
+    perform: (PhoneTab) -> Unit
+) {
+    val host = LocalPhoneMotion.current ?: return
+    if (!enabled || current == null || current !in tabs) return
+    val action by rememberUpdatedState(perform)
+    DisposableEffect(host, current, tabs, offline, home) {
+        val binding = SectionAction(current, tabs, offline, home) { action(it) }
+        host.sectionAction = binding
+        onDispose { if (host.sectionAction === binding) host.sectionAction = null }
+    }
+}
 
 /** Back and the collapse key settle the same route as a completed downward drag. */
 @Composable
@@ -159,10 +194,23 @@ internal fun ListeningColumn(player: LibraryPlayer?, television: Boolean, modifi
             accepts = { action === host.edgeAction && action.enabled() && dispatcher.hasEnabledCallbacks() },
             move = { dispatcher.onBackPressed() }, host = host)
         val settings = host.settingsAction
-        val swipe = if (settings == null) Modifier else Modifier.dragPage(settings,
-            target = { settings.preview },
-            accepts = { settings === host.settingsAction && it == (if (settings.open) 1 else -1) },
-            move = { settings.perform() }, host = host)
+        val section = host.sectionAction
+        val swipe = when {
+            settings != null -> Modifier.dragPage(settings,
+                target = { settings.preview },
+                accepts = { settings === host.settingsAction && it == (if (settings.open) 1 else -1) },
+                move = { settings.perform() }, host = host)
+            section != null -> Modifier.dragPage(section,
+                target = { step ->
+                    section.target(step)?.let {
+                        if (it == PhoneTab.Settings) SwipeTarget.Settings()
+                        else SwipeTarget.Section(it, section.offline, section.home)
+                    }
+                },
+                accepts = { step -> section === host.sectionAction && section.target(step) != null },
+                move = { step -> section.target(step)?.let(section.perform) }, host = host)
+            else -> Modifier
+        }
         Column(edge.then(swipe).then(modifier), content = content)
     }
 }
@@ -246,10 +294,10 @@ internal fun Modifier.dragPage(
         awaitEachGesture {
             // Register the leading pointer before the first move. Sliders,
             // scrolling lists and mini-player gestures keep first refusal.
-            val settings = id is SettingsAction
-            val pass = if (settings) PointerEventPass.Initial else PointerEventPass.Main
+            val fullPageHorizontal = id is SettingsAction || id is SectionAction
+            val pass = if (fullPageHorizontal) PointerEventPass.Initial else PointerEventPass.Main
             val down = awaitFirstDown(requireUnconsumed = false, pass = pass)
-            if (settings) host.childOwnsHorizontal = false
+            if (fullPageHorizontal) host.childOwnsHorizontal = false
             if (id is EdgeAction) {
                 val distance = if (backStep == 1) size.width - down.position.x else down.position.x
                 id.leadingDown = down.id.takeIf { distance <= 24.dp.toPx() && id.enabled() }
@@ -268,7 +316,7 @@ internal fun Modifier.dragPage(
             try {
                 while (true) {
                     val touch = awaitPointerEvent(pass).changes.singleOrNull() ?: break
-                    if (settings && (host.childOwnsHorizontal || active == null &&
+                    if (fullPageHorizontal && (host.childOwnsHorizontal || active == null &&
                         touch.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis)) break
                     if (touch.id != down.id || touch.isConsumed) break
                     // The child moves underneath the pointer. Use changes in the same coordinate frame.
@@ -286,7 +334,7 @@ internal fun Modifier.dragPage(
                         if (!valid(step)) break
                         if (id is EdgeAction && (step != backStep || abs(along) < abs(across) * 1.4f)) break
                         val destination = preview(step)
-                        if (destination is SwipeTarget.Detail && step == backStep && host.edgeAction?.leadingDown == down.id) break
+                        if ((destination is SwipeTarget.Detail || id is SectionAction) && step == backStep && host.edgeAction?.leadingDown == down.id) break
                         active = PhoneSlide(owner, if (duration > 0) destination else null, step, vertical, region)
                         host.slide = active
                     }

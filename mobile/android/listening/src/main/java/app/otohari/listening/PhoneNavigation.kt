@@ -16,7 +16,12 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -39,14 +44,16 @@ import app.otohari.core.InterfaceAppearance
 import app.otohari.core.PanelSurface
 
 @Composable
-internal fun PhoneHeader(offline: Boolean, settings: () -> Unit) {
+internal fun PhoneHeader(offline: Boolean, title: String? = null, settings: () -> Unit) {
     val language = LocalLanguage.current.active
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Icon(painterResource(R.drawable.oh_symbol), "OtoHari", Modifier.size(54.dp, 34.dp), tint = lime)
-        Box(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Icon(painterResource(R.drawable.oh_symbol), "OtoHari", Modifier.size(40.dp, 26.dp), tint = lime)
+        if (title != null) Box(Modifier.weight(1f, fill = false)) { PageTitle(false, title) }
+        Box(Modifier.weight(1f)) {
             if (offline) Text(language[InterfaceLabel.Offline],
-                Modifier.background(lime.copy(alpha = .12f), CircleShape).padding(horizontal = 10.dp, vertical = 5.dp),
-                color = lime, style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Modifier.background(lime.copy(alpha = .12f), CircleShape).padding(horizontal = 10.dp, vertical = 4.dp),
+                color = lime, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         PhoneIcon(language[InterfaceLabel.Settings], R.drawable.oh_menu, settings)
     }
@@ -69,7 +76,8 @@ internal val phoneRaised @Composable get() = MaterialTheme.colorScheme.run {
 @Composable
 internal fun PageTitle(television: Boolean, title: String) {
     if (television) Heading(title) else Text(title, color = headingInk, fontWeight = FontWeight.Bold,
-        style = MaterialTheme.typography.headlineLarge, letterSpacing = (-1.1).sp)
+        fontSize = 24.sp, lineHeight = 28.sp, letterSpacing = (-0.6).sp,
+        maxLines = 2, overflow = TextOverflow.Ellipsis)
 }
 
 // Keep the native TV key and its focus order. Phone action sheets use labeled, full-width rows.
@@ -150,9 +158,9 @@ internal val LibraryBlock.icon get() = when (this) {
 
 @Composable
 internal fun PhoneSection(label: String, expanded: Boolean? = null, click: () -> Unit) {
-    Surface(onClick = click, color = androidx.compose.ui.graphics.Color.Transparent) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(label, Modifier.weight(1f), color = lettering, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+    Surface(onClick = click, color = Color.Transparent) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, Modifier.weight(1f), color = lettering, fontSize = 17.sp, fontWeight = FontWeight.Bold)
             Icon(painterResource(R.drawable.oh_chevron_right), LocalLanguage.current.active[if (expanded == true) InterfaceLabel.HomeShowLess else InterfaceLabel.HomeShowAll],
                 Modifier.size(18.dp).rotate(when (expanded) { true -> -90f; false -> 90f; null -> 0f }), tint = muted)
         }
@@ -237,12 +245,33 @@ private fun InterfaceAppearance.phoneTabs(downloads: Boolean) =
     tabs.map { PhoneTab.from(it) }.filter { downloads || it != PhoneTab.Downloads }
 
 @Composable
+internal fun InterfaceAppearance.visiblePhoneTabs(downloads: Boolean, requestsAllowed: Boolean = serverRequestsAllowed): List<PhoneTab> =
+    phoneTabs(downloads).filter { requestsAllowed || it != PhoneTab.Requests }
+
+@Composable
+internal fun Modifier.dockedBarPanel(fill: Color, style: InterfaceAppearance = LocalInterface.current): Modifier {
+    val hairline = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .45f)
+    val base = clipToBounds()
+    val surfaced = when (style.surface) {
+        PanelSurface.Solid -> base.background(fill)
+        PanelSurface.Glass -> base.background(fill.copy(alpha = .82f))
+            .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = .08f), Color.Transparent)))
+        PanelSurface.Blur -> base.dockBlur(style.blur)
+            .background(fill.copy(alpha = .77f + style.blur * .005f))
+            .background(Brush.verticalGradient(listOf(lime.copy(alpha = .045f), Color.Transparent)))
+    }
+    return surfaced.drawBehind {
+        drawLine(hairline, Offset.Zero, Offset(size.width, 0f), strokeWidth = 0.5.dp.toPx().coerceAtLeast(1f))
+    }
+}
+
+@Composable
 internal fun PhoneNavigation(tab: Destination?, offline: Boolean, requests: () -> Unit, settings: () -> Unit = {},
                              downloads: Boolean = true, inSettings: Boolean = false, go: (Destination) -> Unit) {
     val language = LocalLanguage.current.active
     val style = LocalInterface.current
     val showRequests = serverRequestsAllowed
-    val tabs = style.phoneTabs(downloads).filter { showRequests || it != PhoneTab.Requests }
+    val tabs = style.visiblePhoneTabs(downloads, showRequests)
     if (tabs.isEmpty()) return
     val offlineNotice = remember(offline) { mutableStateOf(false) }
     if (offlineNotice.value) AlertDialog(
@@ -263,34 +292,37 @@ internal fun PhoneNavigation(tab: Destination?, offline: Boolean, requests: () -
         }
     }
     val corners = LocalDeviceStyle.current?.corners ?: 12
-    val base = Modifier.fillMaxWidth().padding(top = 4.dp)
-    val bar = if (style.floating) base.padding(bottom = 6.dp)
+    val floating = style.floating
+    val bar = if (floating) Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp)
         .phonePanel(phoneRaised, RoundedCornerShape((corners + 10).dp)).padding(5.dp)
-    else base.phonePanel(phoneRaised, RoundedCornerShape(corners.dp)).padding(5.dp)
+    else Modifier.fillMaxWidth().dockedBarPanel(phoneRaised, style)
+    val gap = if (floating) 2.dp else 0.dp
     BoxWithConstraints(bar.selectableGroup()) {
-        // Reflow only when 48 dp targets and their two-dp gaps cannot fit.
+        // Reflow only when targets and their gaps cannot fit.
         // A narrow multi-window pane can require more than two rows.
-        val columns = ((maxWidth + 2.dp) / 50.dp).toInt().coerceIn(1, tabs.size)
+        val minTarget = if (floating) 50.dp else 48.dp
+        val columns = ((maxWidth + gap) / minTarget).toInt().coerceIn(1, tabs.size)
         val rows = (tabs.size + columns - 1) / columns
         val perRow = (tabs.size + rows - 1) / rows
-        val cell = (maxWidth - 2.dp * (perRow - 1)) / perRow
+        val cell = (maxWidth - gap * (perRow - 1)) / perRow
         val compact = cell < 68.dp
         val iconsOnly = cell.value / LocalDensity.current.fontScale < 44
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        val tabShape = if (floating) RoundedCornerShape((corners + 5).dp) else RectangleShape
+        Column(verticalArrangement = Arrangement.spacedBy(gap)) {
             for (line in tabs.chunked(perRow)) {
-                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(gap)) {
                     for (item in line) {
                         val selected = item == active
                         // Muted labels can lose contrast as bright covers pass behind the bar.
                         val color = if (selected) actionInk else if (style.surface == PanelSurface.Solid) muted else lettering
-                        Column(Modifier.weight(1f).fillMaxHeight().heightIn(min = 50.dp)
-                            .clip(RoundedCornerShape(if (style.floating) (corners + 5).dp else (corners * .8f).dp))
-                            .background(if (selected) actionFill else androidx.compose.ui.graphics.Color.Transparent)
+                        Column(Modifier.weight(1f).fillMaxHeight().heightIn(min = minTarget)
+                            .clip(tabShape)
+                            .background(if (selected) actionFill else Color.Transparent)
                             .drawBehind {
                                 if (selected) {
-                                    val y = size.height - 4.dp.toPx()
-                                    drawLine(color, androidx.compose.ui.geometry.Offset(center.x - 6.5.dp.toPx(), y),
-                                        androidx.compose.ui.geometry.Offset(center.x + 6.5.dp.toPx(), y),
+                                    val y = size.height - (if (floating) 4.dp else 2.5.dp).toPx()
+                                    drawLine(color, Offset(center.x - 6.5.dp.toPx(), y),
+                                        Offset(center.x + 6.5.dp.toPx(), y),
                                         2.dp.toPx(), androidx.compose.ui.graphics.StrokeCap.Round)
                                 }
                             }
@@ -303,11 +335,12 @@ internal fun PhoneNavigation(tab: Destination?, offline: Boolean, requests: () -
                                     else -> go(checkNotNull(item.route))
                                 }
                             }
-                            .padding(top = 4.dp, bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)) {
+                            .padding(top = if (floating) 4.dp else 2.dp, bottom = if (floating) 8.dp else 3.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(if (floating) 3.dp else 2.dp, Alignment.CenterVertically)) {
                             val label = language[item.label]
-                            val glyph = if (iconsOnly) Modifier.size(26.dp).semantics { text = AnnotatedString(label) }
-                                else Modifier.size(21.dp)
+                            val glyph = if (iconsOnly) Modifier.size(if (floating) 26.dp else 24.dp).semantics { text = AnnotatedString(label) }
+                                else Modifier.size(if (floating) 21.dp else 19.dp)
                             Icon(painterResource(item.icon), null, glyph, tint = color)
                             if (!iconsOnly) Text(label, color = color, fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
                                 style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center,

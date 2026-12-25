@@ -12,6 +12,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
@@ -48,32 +49,43 @@ internal fun MiniPlayer(account: DroppedNeedle.Session, library: LibraryPlayer, 
         else -> layout.secondary.display(track.artist, track.album)
     }
     var focused by remember { mutableStateOf(false) }
+    val style = LocalInterface.current
+    val docked = touch && !style.floating
     val radius = if (touch) (LocalDeviceStyle.current?.corners ?: 12).dp else 16.dp
-    Surface(modifier = if (touch) Modifier.ownHorizontalDrag().phonePanel(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(radius)) else Modifier,
+    val shape = if (docked) RectangleShape else RoundedCornerShape(radius)
+    val surfaceModifier = when {
+        !touch -> Modifier
+        docked -> Modifier.ownHorizontalDrag().dockedBarPanel(MaterialTheme.colorScheme.surfaceContainerHigh, style)
+        else -> Modifier.ownHorizontalDrag().phonePanel(MaterialTheme.colorScheme.surfaceContainerHigh, shape)
+    }
+    Surface(modifier = surfaceModifier,
         color = if (touch) Color.Transparent else panel,
-        shape = RoundedCornerShape(radius)) {
+        shape = shape) {
         Box {
             Column {
-                Row(Modifier.padding(if (touch) PaddingValues(start = 10.dp, top = 7.dp, end = 5.dp, bottom = 7.dp)
-                    else PaddingValues(4.dp))
+                Row(Modifier.padding(when {
+                    docked -> PaddingValues(start = 8.dp, top = 2.dp, end = 4.dp, bottom = 2.dp)
+                    touch -> PaddingValues(start = 10.dp, top = 7.dp, end = 5.dp, bottom = 7.dp)
+                    else -> PaddingValues(4.dp)
+                })
                     .playerSwipe(PlayerPane.Mini, touch) { expand() }.trackSwipe(library, touch),
                     verticalAlignment = Alignment.CenterVertically) {
                     Surface(onClick = expand, color = if (focused) lime else Color.Transparent,
-                        shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)
+                        shape = if (docked) RectangleShape else RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)
                             .playerReturnFocus(PlayerOrigin.Mini)
                             .onFocusChanged { focused = it.isFocused }
                             .semantics { onClick(label = language[InterfaceLabel.ExpandPlayer], action = null) }) {
-                        Row(Modifier.heightIn(min = 48.dp).padding(start = if (touch) 0.dp else 6.dp, end = 6.dp),
+                        Row(Modifier.heightIn(min = if (docked) 44.dp else 48.dp).padding(start = if (touch) 0.dp else 6.dp, end = 6.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             if (layout.artwork) {
-                                Cover(account, track, Modifier.size(if (touch) 46.dp else 42.dp), library.downloads)
-                                Spacer(Modifier.width(if (touch) 12.dp else 8.dp))
+                                Cover(account, track, Modifier.size(if (docked) 40.dp else if (touch) 46.dp else 42.dp), library.downloads)
+                                Spacer(Modifier.width(if (docked) 10.dp else if (touch) 12.dp else 8.dp))
                             }
                             Column(Modifier.weight(1f)) {
                                 Text(track.title, color = if (focused) ink else lettering, fontWeight = FontWeight.Bold,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 if (subtitle.isNotBlank()) Text(subtitle, color = if (focused) ink else if (touch) lettering else muted,
-                                    maxLines = 1, fontSize = 13.sp, lineHeight = if (touch) 20.sp else 24.sp, overflow = TextOverflow.Ellipsis)
+                                    maxLines = 1, fontSize = 13.sp, lineHeight = if (docked) 16.sp else if (touch) 20.sp else 24.sp, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -87,11 +99,11 @@ internal fun MiniPlayer(account: DroppedNeedle.Session, library: LibraryPlayer, 
                     MiniKey(label, icon, touch, click = library::toggle)
                     Shortcut(layout.after, library, queue, focus, touch)
                 }
-                if (!touch && layout.progress && foreground) MiniProgress(library, track, playing, touch)
+                if (!touch && layout.progress && foreground) MiniProgress(library, track, playing, touch, docked)
             }
             if (touch && layout.progress && foreground) {
                 Box(Modifier.align(Alignment.BottomCenter)) {
-                    MiniProgress(library, track, playing, touch)
+                    MiniProgress(library, track, playing, touch, docked)
                 }
             }
         }
@@ -99,7 +111,7 @@ internal fun MiniPlayer(account: DroppedNeedle.Session, library: LibraryPlayer, 
 }
 
 @Composable
-private fun MiniProgress(library: LibraryPlayer, track: Track, playing: Boolean, touch: Boolean) {
+private fun MiniProgress(library: LibraryPlayer, track: Track, playing: Boolean, touch: Boolean, docked: Boolean) {
     val player = library.player
     var fraction by remember(track) { mutableFloatStateOf(0f) }
     var elapsed by remember(track) { mutableStateOf("") }
@@ -117,13 +129,14 @@ private fun MiniProgress(library: LibraryPlayer, track: Track, playing: Boolean,
         LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth().height(3.dp),
             color = lime, trackColor = muted.copy(alpha = 0.2f))
     } else if (elapsed.isNotEmpty()) {
-        Box(Modifier.padding(horizontal = 9.dp).fillMaxWidth().height(2.dp)
-            .background(MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(1.dp))
+        val barShape = if (docked) RectangleShape else RoundedCornerShape(1.dp)
+        Box(Modifier.then(if (docked) Modifier else Modifier.padding(horizontal = 9.dp)).fillMaxWidth().height(2.dp)
+            .background(MaterialTheme.colorScheme.outlineVariant, barShape)
             .progressSemantics(fraction).semantics {
                 contentDescription = "Track progress"
                 stateDescription = elapsed
             }) {
-            Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(lime, RoundedCornerShape(1.dp)))
+            Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(lime, barShape))
         }
     }
 }

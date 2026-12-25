@@ -2315,15 +2315,20 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 AlbumIcon(boardLanguage[InterfaceLabel.Back], R.drawable.oh_chevron_left, raised = false, click = ::leaveSection)
                 Text(layout.title(recent, boardLanguage), Modifier.weight(1f), color = lime, fontWeight = FontWeight.Bold,
-                    fontSize = 23.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                PhoneIcon(boardLanguage[InterfaceLabel.Settings], R.drawable.oh_menu) { settings = true }
+                    fontSize = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         } else if (phoneArtist) ArtistTitle(detail, ::backToList) { settings = true }
         else if (categoryHeader) LibraryCategoryHeader(tab, store != null,
             back = { if (source.returnHome) leaveSection() else go(Destination.Library) },
             choose = { go(it) }, queue = { quickQueue = true }, settings = { settings = true },
             downloads = { openFiles(search) }, year = { recap = 0 })
-        else if (!television) PhoneHeader(account.offlineOnly || savedHome == true, settings = { settings = true })
+        else if (!television) {
+            if (source.isHome && detail == null && !requests && fileSearch == null) {
+                PhoneHeader(account.offlineOnly || savedHome == true,
+                    title = if (downloadedHome) null else LocalLanguage.current.active[InterfaceLabel.Home],
+                    settings = { settings = true })
+            } else return
+        }
         else Row(verticalAlignment = Alignment.CenterVertically) {
             if (current != null) {
                 Box(Modifier.focusRequester(headerFocus)) {
@@ -2349,7 +2354,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
             Spacer(Modifier.weight(1f))
             Key(LocalLanguage.current.active[InterfaceLabel.Settings]) { settings = true }
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(if (television) 8.dp else 4.dp))
     }
     val floatingDock = !television && LocalInterface.current.floating
     // The recap belongs to the phone's browse stack, below playback and settings.
@@ -2375,8 +2380,27 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                 categoryPanel == null && inline?.rows == null && !playlistEdits.editing
             }
         }
-        BrowseGesture(account, source, requests, picks, if (downloadedHome) null else home, blocked = !requests &&
-            (sequence != null || selectedBoard?.selected != null || categoryPanel != null)) { settings = true }
+        val style = LocalInterface.current
+        val dockOffline = account.offlineOnly || savedHome == true
+        val allDockTabs = style.visiblePhoneTabs(downloads = store != null)
+        val swipeTabs = if (dockOffline) allDockTabs.filterNot { it == PhoneTab.Discover || it == PhoneTab.Requests } else allDockTabs
+        val onMainSection = detail == null && fileSearch == null && source.section == null && !source.returnHome &&
+            selectedBoard?.block == null && selectedBoard?.selected == null && selectedBoard?.deviceQuery == null &&
+            categoryPanel == null && inline?.rows == null && !playlistEdits.editing && !editing && sequence == null
+        val activeDockTab = when {
+            requests -> PhoneTab.Requests
+            onMainSection -> swipeTabs.firstOrNull { it.route == (if (fromSearch) Destination.All else tab) }
+            else -> null
+        }
+        BrowseGesture(account, source, requests, picks, if (downloadedHome) null else home,
+            currentTab = activeDockTab, tabs = swipeTabs, offline = dockOffline,
+            blocked = activeDockTab == null) { nextTab ->
+            when (nextTab) {
+                PhoneTab.Requests -> requests = true
+                PhoneTab.Settings -> settings = true
+                else -> selectRoot(checkNotNull(nextTab.route))
+            }
+        }
     }
     browseHeader()
     if (requests) {
@@ -2756,7 +2780,8 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                 }
                 if (discover) {
                     item {
-                        Row(Modifier.fillMaxWidth().padding(vertical = if (television) 0.dp else 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth().padding(top = if (television) 0.dp else 2.dp, bottom = if (television) 0.dp else 6.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
                             val language = LocalLanguage.current.active
                             PageTitle(television, language[InterfaceLabel.Discover])
                             Spacer(Modifier.weight(1f))
@@ -2966,13 +2991,12 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                         } else pin.directTrack?.let { library.play(listOf(it), 0) } ?: browsePin(pin)
                     }
                     item(key = "home-editor") {
-                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (!television) {
-                                PageTitle(false, LocalLanguage.current.active[InterfaceLabel.Home])
-                                Spacer(Modifier.weight(1f))
-                            } else if (display != null && pins.isNotEmpty()) {
-                                SectionKey(LocalLanguage.current.active[InterfaceLabel.HomePinned], id in opened) { toggleSection(id) }
-                            } else Heading(LocalLanguage.current.active[InterfaceLabel.HomePinned])
+                        if (television || (!home.canEdit && ready)) FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (television) {
+                                if (display != null && pins.isNotEmpty()) {
+                                    SectionKey(LocalLanguage.current.active[InterfaceLabel.HomePinned], id in opened) { toggleSection(id) }
+                                } else Heading(LocalLanguage.current.active[InterfaceLabel.HomePinned])
+                            }
                             if (television && ready && home.canEdit && (requested.isNotEmpty() || layout.recent || positions.isNotEmpty() || pinCovers != null)) {
                                 PageAction(television, LocalLanguage.current.active[if (refreshing || loadingShelves || loadingMore) InterfaceLabel.DiscoverRefresh else InterfaceLabel.Refresh], R.drawable.oh_refresh_cw, ::refreshBoard)
                             }
@@ -3703,7 +3727,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                     }
                     else if (!television) PhoneNavigation(if (fromSearch || fileSearch != null) Destination.All else tab, account.offlineOnly || savedHome == true,
                         requests = { requests = true }, settings = { settings = true }, downloads = store != null) { selectRoot(it) }
-                }) {
+                }, allowDockedOverlay = !split && !selecting) {
                     Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                         Column(Modifier.weight(1.12f)) {
                             browseControls()

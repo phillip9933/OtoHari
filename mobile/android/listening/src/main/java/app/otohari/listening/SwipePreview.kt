@@ -32,12 +32,45 @@ internal fun LibraryLayout.previewKeys(filters: List<FilteredSection>): List<Str
         else filters.sectionKeys(keys, false).take(7)
 }
 
+@Composable
+private fun LibraryDirectoryPreview(home: app.otohari.home.HomeModel?, language: AppLanguage) {
+    val layout = home?.library ?: LibraryLayout().forPhone(null, false)
+    val filters = home?.filters.orEmpty()
+    for (key in layout.previewKeys(filters)) {
+        val block = LibraryBlock.entries.find { it.key == key }
+        if (block != null) {
+            DirectoryLink(layout.label(block, language), block.icon, category = block.category) {}
+        } else filters.find { it.key == key }?.let {
+            DirectoryLink(it.name, R.drawable.oh_sliders_horizontal) {}
+        }
+    }
+}
+
+@Composable
+private fun PreviewDock(tab: Destination?, offline: Boolean, account: DroppedNeedle.Session, player: LibraryPlayer?) {
+    player?.current?.let { song ->
+        MiniPlayer(account, player, song, player.player.playWhenReady, foreground = false, touch = true,
+            expand = {}, queue = {}, restoreShortcut = false, restored = {})
+    }
+    PhoneNavigation(tab, offline, {}) {}
+}
+
 /** Keep a small description of the return destination, never a second live player or library. */
 @Composable
-internal fun BrowseGesture(account: DroppedNeedle.Session, source: BrowseSource, requests: Boolean,
-                          picks: List<Pick>, home: app.otohari.home.HomeModel?, blocked: Boolean, settings: () -> Unit) {
+internal fun BrowseGesture(
+    account: DroppedNeedle.Session,
+    source: BrowseSource,
+    requests: Boolean,
+    picks: List<Pick>,
+    home: app.otohari.home.HomeModel?,
+    currentTab: PhoneTab?,
+    tabs: List<PhoneTab>,
+    offline: Boolean,
+    blocked: Boolean,
+    navigateTab: (PhoneTab) -> Unit
+) {
     val host = LocalPhoneMotion.current ?: return
-    SettingsGesture(true, !blocked, perform = settings)
+    SectionGesture(currentTab, tabs, offline, home, !blocked, perform = navigateTab)
     val language = LocalLanguage.current.active
     val title = source.destination.previewTitle(requests, language)
     val showingHome = !requests && source.isHome
@@ -52,30 +85,22 @@ internal fun BrowseGesture(account: DroppedNeedle.Session, source: BrowseSource,
         host.browse = { player ->
             if (source.detail != null) DetailPreview(account, source.detail!!)
             else {
-                PhoneHeader(account.offlineOnly) {}
+                if (showingHome) PhoneHeader(account.offlineOnly, title = title) {}
                 Column(Modifier.weight(1f).fillMaxWidth()) {
-                    if (showingHome) Spacer(Modifier.height(8.dp))
                     if (offer != null) {
                         HomeTicket(offer.year, {}, {})
                     }
-                    Row(Modifier.fillMaxWidth().padding(vertical = if (showingHome) 0.dp else 12.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        PageTitle(false, title)
-                        Spacer(Modifier.weight(1f))
-                        if (!requests && source.destination == Destination.Library)
-                            PhoneIcon(language[InterfaceLabel.SavedEditLibrary], R.drawable.oh_pencil) {}
+                    if (!showingHome) {
+                        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            PageTitle(false, title)
+                            Spacer(Modifier.weight(1f))
+                            if (!requests && source.destination == Destination.Library)
+                                PhoneIcon(language[InterfaceLabel.SavedEditLibrary], R.drawable.oh_pencil) {}
+                        }
                     }
                     if (!requests && source.destination == Destination.Library) {
-                        val layout = home?.library ?: LibraryLayout().forPhone(null, false)
-                        val filters = home?.filters.orEmpty()
-                        for (key in layout.previewKeys(filters)) {
-                            val block = LibraryBlock.entries.find { it.key == key }
-                            if (block != null) {
-                                DirectoryLink(layout.label(block, language), block.icon, category = block.category) {}
-                            } else filters.find { it.key == key }?.let {
-                                DirectoryLink(it.name, R.drawable.oh_sliders_horizontal) {}
-                            }
-                        }
+                        LibraryDirectoryPreview(home, language)
                     } else if (!requests) {
                         if (pins.isNotEmpty()) {
                             Heading(language[InterfaceLabel.HomePinned])
@@ -98,11 +123,7 @@ internal fun BrowseGesture(account: DroppedNeedle.Session, source: BrowseSource,
                         } else for (pick in sample) PreviewLine(account, pick.pin)
                     }
                 }
-                player?.current?.let { song ->
-                    MiniPlayer(account, player, song, player.player.playWhenReady, foreground = false, touch = true,
-                        expand = {}, queue = {}, restoreShortcut = false, restored = {})
-                }
-                PhoneNavigation(if (requests) null else source.destination, account.offlineOnly, {}) {}
+                PreviewDock(if (requests) null else source.destination, account.offlineOnly, account, player)
             }
         }
     }
@@ -174,6 +195,7 @@ internal fun SwipePreview(target: SwipeTarget, account: DroppedNeedle.Session, l
     Column(Modifier.fillMaxSize().background(ink)) {
         when (target) {
             SwipeTarget.Browse -> browse(null)
+            is SwipeTarget.Section -> SectionPreview(target.tab, target.offline, target.home, account, library)
             is SwipeTarget.Settings -> {
                 val offline = library.preferences.offlineOnly.collectAsState().value || account.offlineOnly
                 val topics = SettingsTopic.matching(target.query, downloads = library.downloads != null,
@@ -223,4 +245,41 @@ internal fun SwipePreview(target: SwipeTarget, account: DroppedNeedle.Session, l
             }
         }
     }
+}
+
+@Composable
+private fun ColumnScope.SectionPreview(
+    tab: PhoneTab,
+    offline: Boolean,
+    home: app.otohari.home.HomeModel?,
+    account: DroppedNeedle.Session,
+    library: LibraryPlayer
+) {
+    val language = LocalLanguage.current.active
+    val title = language[tab.label]
+    if (tab == PhoneTab.Home) {
+        PhoneHeader(offline, title = title) {}
+    }
+    Column(Modifier.weight(1f).fillMaxWidth()) {
+        if (tab != PhoneTab.Home) {
+            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                PageTitle(false, title)
+                Spacer(Modifier.weight(1f))
+                if (tab == PhoneTab.Library)
+                    PhoneIcon(language[InterfaceLabel.SavedEditLibrary], R.drawable.oh_pencil) {}
+            }
+        }
+        when (tab) {
+            PhoneTab.Home -> {
+                val pins = home?.layout?.pins.orEmpty().take(6)
+                if (pins.isNotEmpty()) {
+                    Heading(language[InterfaceLabel.HomePinned])
+                    pins.forEach { PreviewLine(account, it) }
+                }
+            }
+            PhoneTab.Library -> LibraryDirectoryPreview(home, language)
+            else -> Unit
+        }
+    }
+    PreviewDock(if (tab == PhoneTab.Requests) null else tab.route, offline, account, library)
 }

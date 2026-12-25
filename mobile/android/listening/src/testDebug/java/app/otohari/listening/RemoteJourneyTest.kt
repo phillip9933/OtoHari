@@ -2912,27 +2912,89 @@ class RemoteJourneyTest {
         // Exercise the same cache-only artwork path used by the returning Home preview.
         launchLibrary(false, rememberQueue = true)
         ui.waitUntilExactlyOneExists(hasText("Signals"), 5000)
-        for (label in listOf("Home", "Library")) {
-            ui.onNode(hasText(label) and isSelectable()).performClick()
-            horizontalDrag(true, 25f)
-            ui.onNodeWithText("Navigation").assertDoesNotExist()
-            ui.onRoot().performTouchInput {
-                down(center.copy(x = 333f))
-                moveBy(androidx.compose.ui.geometry.Offset(-210f, 54f))
-            }
-            capture("swipe-open-" + label)
-            ui.onRoot().performTouchInput { up() }
-            ui.waitForIdle()
-            ui.onNodeWithText("Navigation").assertExists()
-            ui.onRoot().performTouchInput {
-                down(center.copy(x = 36f))
-                moveBy(androidx.compose.ui.geometry.Offset(230f, 0f))
-            }
-            capture("swipe-close-" + label)
-            ui.onRoot().performTouchInput { up() }
-            ui.waitForIdle()
-            ui.onNode(hasText(label) and isSelectable()).assertIsSelected()
+        ui.onNodeWithContentDescription("Settings").performClick()
+        ui.waitForIdle()
+        ui.onNodeWithText("Appearance").assertExists()
+        ui.onRoot().performTouchInput {
+            down(center.copy(x = 36f))
+            moveBy(androidx.compose.ui.geometry.Offset(230f, 0f))
         }
+        capture("swipe-close-Home")
+        ui.onRoot().performTouchInput { up() }
+        ui.waitForIdle()
+        ui.onNode(hasText("Home") and isSelectable()).assertIsSelected()
+    }
+
+    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
+    fun phoneSwipeNavigatesPinnedSectionsInDockOrder() {
+        val account = runBlocking { server.client("otohari").link("Phone") {} }
+        homeFixture(account)
+        lateinit var player: LibraryPlayer
+        launchLibrary(false, account = account, rememberQueue = true) { player = it }
+        ui.waitUntilExactlyOneExists(hasText("Signals"), 5000)
+        fun tab(label: String) = ui.onNode(hasText(label) and isSelectable() and hasClickAction())
+
+        // Default dock order: Home -> Library -> Search -> Discover -> Requests
+        tab("Home").assertIsSelected()
+        horizontalDrag(false)
+        tab("Home").assertIsSelected()
+        horizontalDrag(true)
+        tab("Library").assertIsSelected()
+        horizontalDrag(true)
+        tab("Search").assertIsSelected()
+        horizontalDrag(false)
+        tab("Library").assertIsSelected()
+        horizontalDrag(false)
+        tab("Home").assertIsSelected()
+
+        // Custom dock order: Discover -> Home -> Albums -> Library
+        ui.runOnIdle {
+            player.preferences.setInterface(
+                player.preferences.interfaceAppearance.value.copy(tabs = listOf("discover", "home", "albums", "library"))
+            )
+        }
+        ui.waitForIdle()
+        tab("Discover").performClick().assertIsSelected()
+        horizontalDrag(true)
+        tab("Home").assertIsSelected()
+        horizontalDrag(true)
+        tab("Albums").assertIsSelected()
+        horizontalDrag(true)
+        tab("Library").assertIsSelected()
+        horizontalDrag(false)
+        tab("Albums").assertIsSelected()
+    }
+
+    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
+    fun phoneHomeHeaderPlacesLogoNextToTitleAndHidesHeaderOnInnerSections() {
+        val account = runBlocking { server.client("otohari").link("Phone") {} }
+        homeFixture(account)
+        launchLibrary(false, account = account, rememberQueue = true)
+        ui.waitUntilExactlyOneExists(hasText("Signals"), 5000)
+        fun tab(label: String) = ui.onNode(hasText(label) and isSelectable() and hasClickAction())
+
+        val logo = ui.onNodeWithContentDescription("OtoHari").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val homeTitle = ui.onNode(hasText("Home") and !isSelectable()).assertIsDisplayed().getUnclippedBoundsInRoot()
+        ui.onNodeWithContentDescription("Settings").assertIsDisplayed()
+        assertTrue(logo.right <= homeTitle.left)
+        assertTrue(logo.top < homeTitle.bottom && homeTitle.top < logo.bottom)
+
+        tab("Library").performClick().assertIsSelected()
+        ui.onNode(hasText("Library") and !isSelectable()).assertIsDisplayed()
+        ui.onNodeWithContentDescription("OtoHari").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Settings").assertDoesNotExist()
+
+        tab("Search").performClick().assertIsSelected()
+        ui.onNodeWithContentDescription("OtoHari").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Settings").assertDoesNotExist()
+
+        tab("Discover").performClick().assertIsSelected()
+        ui.onNodeWithContentDescription("OtoHari").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Settings").assertDoesNotExist()
+
+        tab("Requests").performClick().assertIsSelected()
+        ui.onNodeWithContentDescription("OtoHari").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Settings").assertDoesNotExist()
     }
 
     @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
@@ -3523,8 +3585,8 @@ class RemoteJourneyTest {
             ui.waitUntilExactlyOneExists(hasText("Northbound"), 5000)
             ui.waitUntilExactlyOneExists(hasText("Signals"), 5000)
             ui.waitUntilExactlyOneExists(hasText("contemporary jazz", substring = true), 5000)
-            ui.onNodeWithText("Play all").assertIsDisplayed()
-            ui.onNodeWithText("Shuffle all").assertIsDisplayed()
+            ui.onNodeWithText("Play").assertIsDisplayed()
+            ui.onNodeWithText("Shuffle").assertIsDisplayed()
             capture("artist")
             ui.onNodeWithText("Rated").performClick().assertIsSelected()
             ui.onNodeWithText("Favorites").performClick().assertIsSelected()
@@ -4250,6 +4312,69 @@ class RemoteJourneyTest {
         assertFalse(style.copy(blur = 0).blurBehindDock(true, 35))
         assertFalse(style.copy(surface = app.otohari.core.PanelSurface.Glass).blurBehindDock(true, 35))
         assertFalse(style.copy(surface = app.otohari.core.PanelSurface.Solid).blurBehindDock(true, 35))
+    }
+
+    @Test @Config(qualifiers = "w390dp-h640dp-port-mdpi")
+    fun phoneDockedAppearanceIsCompactFlushAndOverlaysBlurAndGlass() {
+        val account = runBlocking { server.client("otohari").link("Phone") {} }
+        homeFixture(account)
+        server.favorites = """{"items":[{"id":"1","title":"Northbound","artist_name":"The Slow Hours",
+            "album_id":"record01","album_title":"Signals","file_format":"wav","duration_seconds":12}]}"""
+        val track = app.otohari.core.Track("1", "Morning", "The Slow Hours", "Signals", "record01", 120.0)
+        lateinit var library: LibraryPlayer
+        launchLibrary(false, account = account, rememberQueue = true) {
+            library = it
+            it.load(
+                app.otohari.core.QueueName(java.util.UUID.randomUUID(), "Morning", 1),
+                app.otohari.core.QueueSnapshot(listOf(track), 0, 0, 0, null)
+            )
+        }
+        ui.waitUntilExactlyOneExists(hasText("Signals"), 5000)
+        val miniMatcher = SemanticsMatcher("Expand player") {
+            it.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsActions.OnClick) { null }?.label == "Expand player"
+        }
+        fun navBounds() = ui.onNode(hasText("Home") and isSelectable()).getUnclippedBoundsInRoot()
+        fun miniBounds() = ui.onNode(miniMatcher).getUnclippedBoundsInRoot()
+        fun feedNode() = ui.onNode(
+            SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange) and
+                hasAnyDescendant(hasText("Starboard"))
+        )
+
+        val dockedNav = navBounds()
+        val dockedMini = miniBounds()
+        assertTrue(dockedNav.bottom - dockedNav.top >= 48.dp)
+        assertTrue(dockedNav.top >= dockedMini.bottom && (dockedNav.top - dockedMini.bottom) <= 2.dp)
+        assertTrue(feedNode().fetchSemanticsNode().boundsInRoot.bottom <= ui.onNode(miniMatcher).fetchSemanticsNode().boundsInRoot.bottom)
+
+        ui.runOnIdle {
+            library.preferences.setInterface(library.preferences.interfaceAppearance.value.copy(floating = true))
+        }
+        ui.waitForIdle()
+        val floatingNav = navBounds()
+        val floatingMini = miniBounds()
+        assertTrue((floatingNav.bottom - floatingMini.top) > (dockedNav.bottom - dockedMini.top))
+
+        for (surface in listOf(app.otohari.core.PanelSurface.Glass, app.otohari.core.PanelSurface.Blur)) {
+            ui.runOnIdle {
+                library.preferences.setInterface(
+                    library.preferences.interfaceAppearance.value.copy(floating = false, surface = surface)
+                )
+            }
+            ui.waitForIdle()
+            val mini = ui.onNode(miniMatcher).fetchSemanticsNode().boundsInRoot
+            val feed = feedNode()
+            assertTrue(feed.fetchSemanticsNode().boundsInRoot.bottom > mini.bottom)
+            feed.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.ScrollBy) { it(0f, 1000f) }
+            ui.waitForIdle()
+            val last = ui.onAllNodes(
+                hasText("Signals") and hasAnyAncestor(
+                    SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange)
+                )
+            ).onLast().fetchSemanticsNode().boundsInRoot
+            assertTrue(last.bottom <= mini.top)
+            feed.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.ScrollBy) { it(0f, -1000f) }
+            ui.waitForIdle()
+        }
     }
 
     @Test @Config(qualifiers = "w340dp-h640dp-port-mdpi")

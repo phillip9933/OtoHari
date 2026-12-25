@@ -28,4 +28,19 @@ class SwipePreviewTest {
         assertEquals(listOf(top.key, "playlists", second.key, "artists", "albums", "tracks", "genres"),
             layout.previewKeys(listOf(hidden, second, top)))
     }
+
+    @Test fun sectionActionNavigatesInConfiguredDockOrder() {
+        val tabs = listOf(PhoneTab.Discover, PhoneTab.Home, PhoneTab.Albums, PhoneTab.Library)
+        val atStart = SectionAction(PhoneTab.Discover, tabs, offline = false, home = null) {}
+        assertNull(atStart.target(-1))
+        assertEquals(PhoneTab.Home, atStart.target(1))
+
+        val middle = SectionAction(PhoneTab.Albums, tabs, offline = false, home = null) {}
+        assertEquals(PhoneTab.Home, middle.target(-1))
+        assertEquals(PhoneTab.Library, middle.target(1))
+
+        val atEnd = SectionAction(PhoneTab.Library, tabs, offline = false, home = null) {}
+        assertEquals(PhoneTab.Albums, atEnd.target(-1))
+        assertNull(atEnd.target(1))
+    }
 }
