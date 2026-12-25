@@ -61,6 +61,7 @@ private struct SavedTrackFacts: View {
 
 private struct TrackFacts: View {
     @Environment(\.appLanguage) private var language
+    @Environment(\.listeningColors) private var colors
     let session: DroppedNeedle.LibrarySession
     @ObservedObject var player: LibraryPlayer
     let track: Track
@@ -74,6 +75,7 @@ private struct TrackFacts: View {
     @State private var removing = false
     @State private var removedReceipt: RemovalReceipt?
     @State private var removalMessage = ""
+    @State private var showCredits = false
 
     @ViewBuilder
     private func fact(_ label: InterfaceLabel, _ value: String?, _ icon: String) -> some View {
@@ -144,6 +146,37 @@ private struct TrackFacts: View {
                     .foregroundStyle(.secondary)
             }
             file(info, current: player.current?.id == track.id)
+            Button {
+                showCredits = true
+            } label: {
+                HStack(spacing: 10) {
+                    AppGlyph(name: "users_round").frame(width: television ? 24 : 18, height: television ? 24 : 18)
+                        .foregroundStyle(colors.accent)
+                    Text("Credits & liner notes")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(colors.text)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(colors.muted)
+                        .accessibilityHidden(true)
+                }
+                .padding(.horizontal, 14)
+                .frame(minHeight: 48)
+                .contentShape(Rectangle())
+                #if os(iOS)
+                .phoneSurface(colors.phoneRaised, in: RoundedRectangle(cornerRadius: 12), role: .control)
+                #endif
+            }
+            #if os(iOS)
+            .buttonStyle(.plain)
+            #else
+            .listeningSecondary()
+            #endif
+            .padding(.top, 8)
+            .sheet(isPresented: $showCredits) {
+                TrackCreditsSheet(session: session, track: track, stored: saved?.track)
+            }
             if !television && !session.offlineOnly && canCurate {
                 Divider().padding(.top, 8)
                 Text("Library file management").font(.headline).foregroundStyle(.tint)

@@ -58,7 +58,7 @@ public struct DownloadCollection: Codable, Sendable, Identifiable, Equatable {
 }
 
 public struct DownloadPolicy: Codable, Equatable, Sendable {
-    public static let limits = [128, 256, 512, 1024, 2048, 4096]
+    public static let limits = [128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768]
     public var sources = [DownloadCollection]()
     public var limitMiB = 512
     public var unmetered = true

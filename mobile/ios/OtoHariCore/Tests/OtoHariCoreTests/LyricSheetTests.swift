@@ -1,5 +1,8 @@
 import XCTest
 @testable import OtoHariCore
+#if os(tvOS) || os(iOS)
+@testable import OtoHariListening
+#endif
 
 final class LyricSheetTests: XCTestCase {
     func testBrowseUsesTimedRowsAndCannotSeekPastAnEarlierEndingEdition() {
@@ -84,4 +87,44 @@ final class LyricSheetTests: XCTestCase {
         XCTAssertEqual(rows.map(\.text), ["AB", "CD", "E <00:72>F"])
         XCTAssertTrue(rows.allSatisfy { $0.phrases.isEmpty })
     }
+
+    #if os(tvOS) || os(iOS)
+    func testKaraokeWordPhaseAndProgressInterpolation() {
+        let rows = [
+            LyricLine(text: "<00:01.000>One <00:02.000>two <00:03.000>three<00:04.000>", start: 1.0),
+            LyricLine(text: "Line only", start: 5.0),
+            LyricLine(text: "<00:06.000>Final", start: 6.0)
+        ].lyricSheet()
+
+        let beforeStart = karaokeLineState(for: rows[0], at: 0.9, fallbackWord: nil)
+        XCTAssertEqual(beforeStart.phases, [.upcoming, .upcoming, .upcoming])
+        XCTAssertFalse(beforeStart.completed)
+
+        let midSecond = karaokeLineState(for: rows[0], at: 2.5, fallbackWord: 1)
+        XCTAssertFalse(midSecond.completed)
+        XCTAssertEqual(midSecond.activeWord, 1)
+        XCTAssertEqual(midSecond.phases.count, 3)
+        XCTAssertEqual(midSecond.phases[0], .past)
+        if case .current(let progress) = midSecond.phases[1] {
+            XCTAssertEqual(progress, 0.5, accuracy: 0.001)
+        } else {
+            XCTFail("Expected current phase for word 1")
+        }
+        XCTAssertEqual(midSecond.phases[2], .upcoming)
+
+        let afterLast = karaokeLineState(for: rows[0], at: 4.2, fallbackWord: nil)
+        XCTAssertEqual(afterLast.phases, [.past, .past, .past])
+        XCTAssertTrue(afterLast.completed)
+
+        let lineTimed = karaokeLineState(for: rows[1], at: 5.2, fallbackWord: nil)
+        XCTAssertTrue(lineTimed.phases.isEmpty)
+
+        let unbounded = karaokeLineState(for: rows[2], at: 6.225, fallbackWord: 0)
+        if case .current(let progress) = unbounded.phases.first {
+            XCTAssertEqual(progress, 0.5, accuracy: 0.01)
+        } else {
+            XCTFail("Expected smooth bounded progress for final phrase")
+        }
+    }
+    #endif
 }

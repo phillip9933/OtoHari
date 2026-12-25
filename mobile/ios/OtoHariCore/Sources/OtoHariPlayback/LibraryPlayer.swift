@@ -808,6 +808,90 @@ public final class LibraryPlayer: ObservableObject {
     private let radio = QueueRadio()
     @Published public private(set) var radioStatus: RadioStatus?
 
+    private static let guestDJKey = "playback.guestDJ"
+    @Published public private(set) var guestDJ: GuestDJMode = .off
+    private var guestDJTask: Task<Void, Never>?
+    private var guestDJInjectedIDs = Set<String>()
+    private var guestDJLastOccurrence: UUID?
+
+    public func setGuestDJ(_ mode: GuestDJMode) {
+        guard guestDJ != mode else { return }
+        guestDJ = mode
+        UserDefaults.standard.set(mode.rawValue, forKey: Self.guestDJKey)
+        guestDJTask?.cancel()
+        guestDJTask = nil
+        guestDJLastOccurrence = nil
+        if mode == .off {
+            guestDJInjectedIDs.removeAll()
+        } else {
+            scheduleGuestDJForCurrentTrack()
+        }
+    }
+
+    private func cancelGuestDJ(resetInjected: Bool = false) {
+        guestDJTask?.cancel()
+        guestDJTask = nil
+        guestDJLastOccurrence = nil
+        if resetInjected { guestDJInjectedIDs.removeAll() }
+    }
+
+    private func scheduleGuestDJForCurrentTrack() {
+        let mode = guestDJ
+        guard mode != .off, guest == nil, stationStatus == nil, radioStatus != .finding,
+              preview.target == .queue, let session, let current, queue.indices.contains(index),
+              guestDJLastOccurrence != occurrence else { return }
+        guestDJLastOccurrence = occurrence
+        guestDJTask?.cancel()
+        guestDJTask = nil
+
+        let generation = queueID
+        let token = occurrence
+        let seedTrack = current
+        let offlineOnly = !mode.requiresNetwork || session.offlineOnly || !preferences.online
+        if offlineOnly {
+            let candidates = GuestDJCandidates(localLibrary: downloads?.downloadedLibrary)
+            applyGuestDJPicks(mode: mode, current: seedTrack, candidates: candidates, offlineOnly: true)
+            return
+        }
+
+        guestDJTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { if self.guestDJTask != nil && self.occurrence == token { self.guestDJTask = nil } }
+            do {
+                var candidates = try await session.guestDJCandidates(for: seedTrack, mode: mode)
+                guard !Task.isCancelled else { return }
+                guard self.guestDJ == mode, self.guest == nil, self.stationStatus == nil,
+                      self.radioStatus != .finding, self.queueID == generation, self.occurrence == token,
+                      self.queue.indices.contains(self.index), self.queue[self.index].id == seedTrack.id else { return }
+                candidates.localLibrary = self.downloads?.downloadedLibrary
+                let nowOffline = !mode.requiresNetwork || session.offlineOnly || !self.preferences.online
+                self.applyGuestDJPicks(mode: mode, current: seedTrack, candidates: candidates, offlineOnly: nowOffline)
+            } catch {
+                // Keep playback uninterrupted if a Guest DJ lookup fails or is cancelled.
+            }
+        }
+    }
+
+    private func applyGuestDJPicks(mode: GuestDJMode, current: Track, candidates: GuestDJCandidates, offlineOnly: Bool) {
+        guard guest == nil, stationStatus == nil, radioStatus != .finding,
+              queue.indices.contains(index), queue[index].id == current.id else { return }
+        let historyIDs = Set(queue.prefix(index + 1).map(\.id))
+        let upcoming = Array(queue.dropFirst(index + 1))
+        let context = GuestDJContext(
+            mode: mode,
+            current: current,
+            upcoming: upcoming,
+            historyIDs: historyIDs,
+            injectedIDs: guestDJInjectedIDs,
+            offlineOnly: offlineOnly
+        )
+        let picks = GuestDJPlanner.plan(context, candidates: candidates)
+        guard !picks.isEmpty, queue.count + picks.count <= 10_000,
+              let slot = upcomingOrder.insertion(current: index, placement: .upNext) else { return }
+        guestDJInjectedIDs.formUnion(picks.map(\.id))
+        insertTracks(picks, position: slot, placement: .upNext)
+    }
+
     public func setAutoplay(_ enabled: Bool) {
         preferences.setAutoplay(enabled)
         if !enabled { stopRadio() }
@@ -1043,6 +1127,10 @@ public final class LibraryPlayer: ObservableObject {
         applyVolume()
         let rate = UserDefaults.standard.float(forKey: "playback.speed")
         if Self.speeds.contains(rate) { speed = rate; engine.defaultRate = rate }
+        if let storedDJ = UserDefaults.standard.string(forKey: Self.guestDJKey),
+           let mode = GuestDJMode(rawValue: storedDJ) {
+            guestDJ = mode
+        }
     }
 
     private var downloadSession: DroppedNeedle.LibrarySession?
@@ -1180,6 +1268,7 @@ public final class LibraryPlayer: ObservableObject {
               !session.offlineOnly, queueRestore == nil else { return false }
         shareOnPause()
         preview.close()
+        cancelGuestDJ()
         pauseForPreview()
         checkpoint()
         let host = hosting ? JamHost(page) : nil
@@ -1631,6 +1720,7 @@ public final class LibraryPlayer: ObservableObject {
         }
         detachStation()
         cancelRefill()
+        cancelGuestDJ(resetInjected: !temporary)
         shareOnPause()
         queueID = UUID()
         clearItem()
@@ -1649,6 +1739,7 @@ public final class LibraryPlayer: ObservableObject {
         feed.restore(state.station)
         repeatMode = state.repeatMode
         if play { startItem() } else { publish() }
+        scheduleGuestDJForCurrentTrack()
     }
 
     private func showPaused(at offset: Double) {
@@ -1670,6 +1761,7 @@ public final class LibraryPlayer: ObservableObject {
         if !play { showPaused(at: start) }
         checkpoint()
         if play { startItem() } else { publish() }
+        scheduleGuestDJForCurrentTrack()
     }
 
     #if OTOHARI_LOOPBACK_TEST && targetEnvironment(simulator)
@@ -1964,6 +2056,7 @@ public final class LibraryPlayer: ObservableObject {
             refill()
             publish()
             observeListen()
+            scheduleGuestDJForCurrentTrack()
             return
         case .select(let destination):
             ended = true
@@ -2480,6 +2573,11 @@ public final class LibraryPlayer: ObservableObject {
         cache = nil
         detachStation()
         cancelRefill()
+        cancelGuestDJ(resetInjected: true)
+        if forget {
+            guestDJ = .off
+            UserDefaults.standard.removeObject(forKey: Self.guestDJKey)
+        }
         queueID = UUID()
         windowStart = 0
         continuation = nil

@@ -213,6 +213,9 @@ struct QueueView: View {
     @State private var confirming = false
     @State private var changed = false
     @State private var restored = 0
+    #if !os(iOS)
+    @State private var showingGuestDJ = false
+    #endif
     #if os(iOS)
     @Environment(\.listeningColors) private var colors
     private enum QueueAction { case saved, select, shuffle, jump, find, loadMore, playlist, downloaded, restore }
@@ -496,6 +499,92 @@ struct QueueView: View {
         return player.radioStatus.map { language[$0.message] }
     }
 
+    @ViewBuilder private var guestDJBadge: some View {
+        #if os(iOS)
+        HStack(spacing: 4) {
+            Menu {
+                ForEach(GuestDJMode.allCases) { mode in
+                    let unavailable = mode.requiresNetwork && prefs.offlineOnly
+                    Button {
+                        player.setGuestDJ(mode)
+                    } label: {
+                        if mode == player.guestDJ {
+                            Label(mode.title, systemImage: "checkmark")
+                        } else {
+                            Text(mode.title)
+                        }
+                    }
+                    .disabled(unavailable && mode != player.guestDJ)
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    AppGlyph(name: player.guestDJ.glyph)
+                        .frame(width: 16, height: 16)
+                        .foregroundStyle(colors.accent)
+                    Text("Guest DJ · \(player.guestDJ.title)")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(colors.text)
+                        .lineLimit(1)
+                    if prefs.offlineOnly && player.guestDJ.requiresNetwork {
+                        Text("Offline")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(colors.muted)
+                    }
+                    AppGlyph(name: "chevron_down")
+                        .frame(width: 14, height: 14)
+                        .foregroundStyle(colors.accent)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text("Guest DJ"))
+            .accessibilityValue(Text(player.guestDJ.title))
+            Spacer(minLength: 4)
+            Button {
+                player.setGuestDJ(.off)
+            } label: {
+                AppGlyph(name: "x")
+                    .frame(width: 16, height: 16)
+                    .foregroundStyle(colors.muted)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text("Turn off Guest DJ"))
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 4)
+        .phoneSurface(colors.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(colors.accent.opacity(0.28), lineWidth: 1)
+        )
+        #else
+        HStack(spacing: 10) {
+            Label("Guest DJ · \(player.guestDJ.title)", systemImage: "music.note.list")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.tint)
+                .lineLimit(1)
+            Spacer()
+            Button("Change") { showingGuestDJ = true }
+                .font(.caption)
+                .confirmationDialog("Guest DJ", isPresented: $showingGuestDJ, titleVisibility: .visible) {
+                    ForEach(GuestDJMode.allCases) { mode in
+                        Button(mode == player.guestDJ ? "✓ \(mode.title)" : mode.title) {
+                            player.setGuestDJ(mode)
+                        }
+                        .disabled(mode.requiresNetwork && prefs.offlineOnly && mode != player.guestDJ)
+                    }
+                    Button(language[.cancel], role: .cancel) {}
+                }
+            Button("Turn off") { player.setGuestDJ(.off) }
+                .font(.caption)
+        }
+        .padding(.vertical, 4)
+        #endif
+    }
+
     @ViewBuilder private var localQueue: some View {
         if let status = player.queueRefill { QueueRefill(player: player, status: status) }
         if player.stationStatus != nil, player.queue.count > QueueSnapshot.stationLimit {
@@ -530,6 +619,9 @@ struct QueueView: View {
                 Button(language[.retryAutoplay]) { [origin = player.queueID, token = player.occurrence] in
                     player.retryAutoplay(origin: origin, token: token)
                 }
+            }
+            if player.guestDJ.isActive {
+                guestDJBadge
             }
         }
         if player.queue.isEmpty {

@@ -256,7 +256,7 @@ struct LyricsView: View {
         let highlighted = false
         #endif
         let tint = highlighted ? uiColors.accent : index == active ? uiColors.accent.opacity(0.10) : Color.clear
-        let label = words(line, current: index == active, focused: highlighted)
+        let label = lineContent(line, current: index == active, focused: highlighted)
             .font(inline ? .body : (television ? .title2 : .title3))
             .multilineTextAlignment(.leading)
             .padding(.horizontal, 12).padding(.vertical, 9)
@@ -283,22 +283,320 @@ struct LyricsView: View {
         }
     }
 
-    private func words(_ line: LyricRow, current: Bool, focused: Bool) -> Text {
-        if !current { return Text(line.text).foregroundColor(focused ? uiColors.canvas : uiColors.muted) }
-        return highlightedWords(line, word, uiColors, focused: focused)
+    @ViewBuilder
+    private func lineContent(_ line: LyricRow, current: Bool, focused: Bool) -> some View {
+        if !current {
+            Text(line.text).foregroundColor(focused ? uiColors.canvas : uiColors.muted)
+        } else if line.phrases.isEmpty {
+            Text(line.text).foregroundColor(focused ? uiColors.canvas : uiColors.accent)
+        } else {
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduced || player.lyricSpeed <= 0)) { _ in
+                KaraokeLineView(
+                    line: line,
+                    position: player.lyricPosition,
+                    fallbackWord: word,
+                    uiColors: uiColors,
+                    focused: focused,
+                    reduced: reduced
+                )
+            }
+        }
+    }
+}
+
+enum KaraokeWordPhase: Equatable {
+    case past
+    case current(progress: Double)
+    case upcoming
+}
+
+struct KaraokeLineState: Equatable {
+    let phases: [KaraokeWordPhase]
+    let activeWord: Int?
+    let completed: Bool
+}
+
+func karaokeWordProgress(phrase: LyricPhrase, at position: Double) -> Double {
+    guard let start = phrase.start, position.isFinite else { return 1 }
+    if let end = phrase.end, end > start {
+        return min(max((position - start) / (end - start), 0), 1)
+    }
+    // Last phrase on the final line may have no explicit end timestamp.
+    return min(max((position - start) / 0.45, 0), 1)
+}
+
+func karaokeLineState(for line: LyricRow, at position: Double, fallbackWord: Int?) -> KaraokeLineState {
+    guard !line.phrases.isEmpty else {
+        return KaraokeLineState(phases: [], activeWord: nil, completed: false)
+    }
+    let resolvedWord = line.phrases.firstIndex(where: { $0.active(at: position) })
+        ?? fallbackWord.flatMap { line.phrases.indices.contains($0) ? $0 : nil }
+    if let liveWord = resolvedWord {
+        let phases = line.phrases.enumerated().map { index, phrase -> KaraokeWordPhase in
+            if index < liveWord { return .past }
+            if index > liveWord { return .upcoming }
+            return .current(progress: karaokeWordProgress(phrase: phrase, at: position))
+        }
+        return KaraokeLineState(phases: phases, activeWord: liveWord, completed: false)
+    }
+    let hasTimedPhrase = line.phrases.contains { $0.start != nil || $0.end != nil }
+    let anyEnded = line.phrases.contains { phrase in
+        if let end = phrase.end { return position >= end }
+        return false
+    }
+    let allTimedEnded = hasTimedPhrase && line.phrases.allSatisfy { phrase in
+        if let end = phrase.end { return position >= end }
+        if let start = phrase.start { return position >= start }
+        return anyEnded
+    }
+    let phases: [KaraokeWordPhase] = line.phrases.map { phrase in
+        if allTimedEnded { return .past }
+        if let end = phrase.end, position >= end { return .past }
+        return .upcoming
+    }
+    return KaraokeLineState(phases: phases, activeWord: nil, completed: allTimedEnded)
+}
+
+private struct KaraokeToken: Identifiable {
+    let id: Int
+    let leading: String
+    let core: String
+    let trailing: String
+    let phase: KaraokeWordPhase
+}
+
+private func splitKaraokeTokens(_ phrases: [LyricPhrase], phases: [KaraokeWordPhase]) -> [KaraokeToken] {
+    var tokens = [KaraokeToken]()
+    var nextID = 0
+    for (index, phrase) in phrases.enumerated() {
+        let phase = phases.indices.contains(index) ? phases[index] : .upcoming
+        let text = phrase.text
+        if text.isEmpty { continue }
+        var cursor = text.startIndex
+        while cursor < text.endIndex {
+            let leadStart = cursor
+            while cursor < text.endIndex && text[cursor].isWhitespace {
+                cursor = text.index(after: cursor)
+            }
+            let coreStart = cursor
+            while cursor < text.endIndex && !text[cursor].isWhitespace {
+                cursor = text.index(after: cursor)
+            }
+            let trailStart = cursor
+            while cursor < text.endIndex && text[cursor].isWhitespace {
+                cursor = text.index(after: cursor)
+            }
+            tokens.append(KaraokeToken(
+                id: nextID,
+                leading: String(text[leadStart..<coreStart]),
+                core: String(text[coreStart..<trailStart]),
+                trailing: String(text[trailStart..<cursor]),
+                phase: phase
+            ))
+            nextID += 1
+        }
+    }
+    return tokens
+}
+
+private struct KaraokeFlowLayout: Layout {
+    var isRTL: Bool = false
+    var lineSpacing: CGFloat = 2
+
+    private struct RowItem {
+        let subview: LayoutSubview
+        let size: CGSize
+    }
+
+    private struct LayoutRow {
+        var items: [RowItem] = []
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        arrange(proposal: proposal, subviews: subviews).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let layout = arrange(proposal: ProposedViewSize(width: bounds.width, height: bounds.height), subviews: subviews)
+        var y = bounds.minY
+        for row in layout.rows {
+            if isRTL {
+                var x = bounds.maxX
+                for item in row.items {
+                    x -= item.size.width
+                    let itemY = y + (row.height - item.size.height) / 2
+                    item.subview.place(
+                        at: CGPoint(x: x, y: itemY),
+                        anchor: .topLeading,
+                        proposal: ProposedViewSize(item.size)
+                    )
+                }
+            } else {
+                var x = bounds.minX
+                for item in row.items {
+                    let itemY = y + (row.height - item.size.height) / 2
+                    item.subview.place(
+                        at: CGPoint(x: x, y: itemY),
+                        anchor: .topLeading,
+                        proposal: ProposedViewSize(item.size)
+                    )
+                    x += item.size.width
+                }
+            }
+            y += row.height + lineSpacing
+        }
+    }
+
+    private func arrange(proposal: ProposedViewSize, subviews: Subviews) -> (rows: [LayoutRow], size: CGSize) {
+        let maxWidth = proposal.width ?? .infinity
+        let itemProposal = ProposedViewSize(width: maxWidth.isFinite ? maxWidth : nil, height: nil)
+        var rows = [LayoutRow]()
+        var current = LayoutRow()
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(itemProposal)
+            if !current.items.isEmpty && maxWidth.isFinite && current.width + size.width > maxWidth + 0.5 {
+                rows.append(current)
+                current = LayoutRow()
+            }
+            current.items.append(RowItem(subview: subview, size: size))
+            current.width += size.width
+            current.height = max(current.height, size.height)
+        }
+        if !current.items.isEmpty {
+            rows.append(current)
+        }
+
+        let totalWidth = rows.map(\.width).max() ?? 0
+        let totalHeight = rows.reduce(CGFloat(0)) { $0 + $1.height }
+            + lineSpacing * CGFloat(max(0, rows.count - 1))
+        return (rows, CGSize(width: totalWidth, height: totalHeight))
+    }
+}
+
+private struct KaraokeLineView: View {
+    @Environment(\.layoutDirection) private var layoutDirection
+    let line: LyricRow
+    let position: Double
+    let fallbackWord: Int?
+    let uiColors: ListeningColors
+    let focused: Bool
+    let reduced: Bool
+
+    var body: some View {
+        let state = karaokeLineState(for: line, at: position, fallbackWord: fallbackWord)
+        let tokens = splitKaraokeTokens(line.phrases, phases: state.phases)
+        let isRTL = layoutDirection == .rightToLeft
+        KaraokeFlowLayout(isRTL: isRTL, lineSpacing: 2) {
+            ForEach(tokens) { token in
+                KaraokeTokenView(
+                    token: token,
+                    uiColors: uiColors,
+                    focused: focused,
+                    reduced: reduced,
+                    isRTL: isRTL
+                )
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(line.text))
+    }
+}
+
+private struct KaraokeTokenView: View {
+    let token: KaraokeToken
+    let uiColors: ListeningColors
+    let focused: Bool
+    let reduced: Bool
+    let isRTL: Bool
+
+    var body: some View {
+        let accent = focused ? uiColors.canvas : uiColors.accent
+        let upcoming = focused ? uiColors.canvas.opacity(0.62) : uiColors.muted.opacity(0.85)
+        switch token.phase {
+        case .past:
+            Text(token.leading + token.core + token.trailing)
+                .foregroundColor(accent)
+                .shadow(color: reduced || focused ? .clear : accent.opacity(0.28), radius: 3, x: 0, y: 0)
+        case .upcoming:
+            Text(token.leading + token.core + token.trailing)
+                .foregroundColor(upcoming)
+        case .current(let progress):
+            let clamped = min(max(progress, 0), 1)
+            let attack = min(1.0, clamped / 0.22)
+            let release = min(1.0, (1.0 - clamped) / 0.18)
+            let envelope = sin(attack * .pi / 2) * sin(release * .pi / 2)
+            let scale: CGFloat = reduced ? 1.0 : 1.0 + 0.055 * envelope
+            HStack(spacing: 0) {
+                if !token.leading.isEmpty {
+                    Text(token.leading).foregroundColor(upcoming)
+                }
+                if !token.core.isEmpty {
+                    ZStack {
+                        Text(token.core)
+                            .foregroundColor(upcoming)
+                        Text(token.core)
+                            .foregroundColor(accent)
+                            .mask {
+                                if reduced {
+                                    Rectangle()
+                                } else {
+                                    GeometryReader { geo in
+                                        let fill = max(0.08, clamped)
+                                        let feather = min(1.0, fill + 0.10)
+                                        LinearGradient(
+                                            stops: [
+                                                .init(color: .white, location: 0),
+                                                .init(color: .white, location: fill),
+                                                .init(color: .clear, location: feather)
+                                            ],
+                                            startPoint: isRTL ? .trailing : .leading,
+                                            endPoint: isRTL ? .leading : .trailing
+                                        )
+                                        .frame(width: geo.size.width, height: geo.size.height)
+                                    }
+                                }
+                            }
+                    }
+                    .padding(.horizontal, 3)
+                    .padding(.vertical, 1)
+                    .background {
+                        if !focused {
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(accent.opacity(reduced ? 0.14 : 0.16 * envelope + 0.04))
+                        }
+                    }
+                    .padding(.horizontal, -3)
+                    .padding(.vertical, -1)
+                    .shadow(color: reduced || focused ? .clear : accent.opacity(0.42 * envelope), radius: 6, x: 0, y: 0)
+                    .scaleEffect(scale)
+                }
+                if !token.trailing.isEmpty {
+                    Text(token.trailing).foregroundColor(upcoming)
+                }
+            }
+        }
     }
 }
 
 func highlightedWords(_ line: LyricRow, _ word: Int?, _ uiColors: ListeningColors, focused: Bool = false) -> Text {
     let accent = focused ? uiColors.canvas : uiColors.accent
-    let base = focused ? uiColors.canvas : uiColors.text
+    let upcoming = focused ? uiColors.canvas.opacity(0.62) : uiColors.muted.opacity(0.85)
     if line.phrases.isEmpty { return Text(line.text).foregroundColor(accent) }
-    guard let word, line.phrases.indices.contains(word) else { return Text(line.text).foregroundColor(base) }
+    guard let word, line.phrases.indices.contains(word) else { return Text(line.text).foregroundColor(upcoming) }
     var result = AttributedString()
     for (index, phrase) in line.phrases.enumerated() {
         var part = AttributedString(phrase.text)
-        part.foregroundColor = index == word ? accent : base
-        if index == word { part.backgroundColor = accent.opacity(0.16) }
+        if index < word {
+            part.foregroundColor = accent
+        } else if index == word {
+            part.foregroundColor = accent
+            part.backgroundColor = accent.opacity(0.16)
+        } else {
+            part.foregroundColor = upcoming
+        }
         result.append(part)
     }
     return Text(result)

@@ -209,7 +209,88 @@ struct PhonePlayerActions: View {
             .accessibilityAddTraits(pinned ? .isSelected : [])
     }
 
+    private var guestDJStatusLine: String {
+        if player.listeningAlong != nil {
+            return "Paused while listening in a Jam."
+        }
+        if session.offlineOnly && player.guestDJ.requiresNetwork {
+            return "Offline mode · using downloaded tracks."
+        }
+        return player.guestDJ.subtitle
+    }
+
+    private var guestDJCard: some View {
+        card {
+            HStack(spacing: 10) {
+                AppGlyph(name: player.guestDJ.glyph)
+                    .frame(width: 18, height: 18)
+                    .foregroundStyle(player.guestDJ.isActive ? colors.accent : colors.muted)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Guest DJ")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(colors.text)
+                    Text(guestDJStatusLine)
+                        .font(.caption)
+                        .foregroundStyle(colors.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                Text(player.guestDJ.shortLabel)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(player.guestDJ.isActive ? colors.onAction : colors.muted)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(
+                        player.guestDJ.isActive ? colors.action : colors.surface.opacity(0.6),
+                        in: Capsule()
+                    )
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            Divider().overlay(colors.line.opacity(0.5))
+            ForEach(GuestDJMode.allCases) { mode in
+                let selected = player.guestDJ == mode
+                let unavailable = (mode.requiresNetwork && session.offlineOnly) || player.listeningAlong != nil
+                Button {
+                    player.setGuestDJ(mode)
+                } label: {
+                    HStack(spacing: 12) {
+                        AppGlyph(name: mode.glyph)
+                            .frame(width: 18, height: 18)
+                            .foregroundStyle(selected ? colors.accent : colors.muted)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(mode.title)
+                                .font(.subheadline.weight(selected ? .semibold : .regular))
+                                .foregroundStyle(colors.text)
+                            Text(mode.subtitle)
+                                .font(.caption)
+                                .foregroundStyle(colors.muted)
+                                .lineLimit(2)
+                        }
+                        Spacer(minLength: 8)
+                        if selected {
+                            AppGlyph(name: "check")
+                                .frame(width: 16, height: 16)
+                                .foregroundStyle(colors.accent)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(unavailable && !selected)
+                .opacity(unavailable && !selected ? 0.45 : 1)
+                .accessibilityLabel(Text(mode.title))
+                .accessibilityValue(Text(selected ? "Selected" : mode.subtitle))
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+    }
+
     @ViewBuilder private var mixTab: some View {
+        guestDJCard
         if session.offlineOnly {
             card {
                 Text("Connect to DroppedNeedle to start a radio or sonic mix.")

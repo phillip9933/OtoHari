@@ -71,6 +71,7 @@ struct AheadOptions: View {
 }
 
 struct DownloadOptions: View {
+    @Environment(\.listeningColors) private var colors
     @ObservedObject var store: SavedMusic
     @State var draft: DownloadPolicy
     let lists: [DeviceList]
@@ -78,6 +79,32 @@ struct DownloadOptions: View {
     let session: DroppedNeedle.LibrarySession
     let close: () -> Void
     @State private var confirm = false
+
+    private func sizeLabel(_ mib: Int) -> String {
+        mib < 1024 ? "\(mib) MiB" : "\(mib / 1024) GiB"
+    }
+
+    private func byteLabel(_ bytes: Int64) -> String {
+        bytes == 0 ? "0 B" : ByteCountFormatter.string(fromByteCount: bytes, countStyle: .binary)
+    }
+
+    private func trackCountLabel(_ count: Int) -> String {
+        count == 1 ? "1 track" : "\(count) tracks"
+    }
+
+    private func cacheSummaryRow(_ title: String, _ value: String) -> some View {
+        HStack(spacing: 8) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 8)
+            Text(value)
+                .font(.caption.weight(.medium).monospacedDigit())
+                .foregroundStyle(colors.text)
+                .multilineTextAlignment(.trailing)
+        }
+        .accessibilityElement(children: .combine)
+    }
 
     private func save() {
         store.update(lists, filters: filters, next: draft)
@@ -109,8 +136,35 @@ struct DownloadOptions: View {
 
     @ViewBuilder private var cacheSettings: some View {
         Toggle("Keep completed streams", isOn: $draft.cachePlayback)
-        Text("Save songs as you listen, at streaming quality. Older cached songs make room for new ones. Turning this off keeps existing copies.")
+        Text("Saves completed streams at streaming quality so played songs replay without re-downloading. When the playback cache fills its limit, the oldest streamed tracks evict automatically without touching your manual or automatic downloads. Turning this off keeps existing cached tracks.")
             .foregroundStyle(.secondary)
+        if store.ready {
+            let manualSongs = store.songs.filter { !$0.cached && !$0.automatic }
+            let automaticSongs = store.songs.filter { !$0.cached && $0.automatic }
+            let cachedSongs = store.songs.filter(\.cached)
+            let manualBytes = manualSongs.reduce(Int64(0)) { $0 + $1.bytes }
+            let automaticBytes = automaticSongs.reduce(Int64(0)) { $0 + $1.bytes }
+            let cachedBytes = cachedSongs.reduce(Int64(0)) { $0 + $1.bytes }
+            VStack(alignment: .leading, spacing: 6) {
+                cacheSummaryRow(
+                    "Streamed playback cache",
+                    "\(trackCountLabel(cachedSongs.count)) · \(byteLabel(cachedBytes)) of \(sizeLabel(draft.cacheMiB))"
+                )
+                Divider()
+                cacheSummaryRow(
+                    "Manual downloads",
+                    "\(trackCountLabel(manualSongs.count)) · \(byteLabel(manualBytes))"
+                )
+                Divider()
+                cacheSummaryRow(
+                    "Automatic downloads",
+                    "\(trackCountLabel(automaticSongs.count)) · \(byteLabel(automaticBytes))"
+                )
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .phoneSurface(colors.phoneRaised, in: RoundedRectangle(cornerRadius: 12))
+        }
         #if os(iOS)
         VStack(alignment: .leading, spacing: 6) {
             Text("Playback cache limit").font(.subheadline.weight(.medium))
@@ -118,13 +172,13 @@ struct DownloadOptions: View {
                 label: "Playback cache limit",
                 options: DownloadPolicy.limits,
                 selection: $draft.cacheMiB,
-                name: { $0 < 1024 ? "\($0) MiB" : "\($0 / 1024) GiB" }
+                name: sizeLabel
             )
         }
         #else
         Picker("Playback cache limit", selection: $draft.cacheMiB) {
             ForEach(DownloadPolicy.limits, id: \.self) { size in
-                Text(size < 1024 ? "\(size) MiB" : "\(size / 1024) GiB").tag(size)
+                Text(sizeLabel(size)).tag(size)
             }
         }
         #endif
@@ -153,12 +207,12 @@ struct DownloadOptions: View {
             label: "Automatic audio limit",
             options: DownloadPolicy.limits,
             selection: $draft.limitMiB,
-            name: { $0 < 1024 ? "\($0) MiB" : "\($0 / 1024) GiB" }
+            name: sizeLabel
         )
         #else
         Picker("Automatic audio limit", selection: $draft.limitMiB) {
             ForEach(DownloadPolicy.limits, id: \.self) { size in
-                Text(size < 1024 ? "\(size) MiB" : "\(size / 1024) GiB").tag(size)
+                Text(sizeLabel(size)).tag(size)
             }
         }
         #endif
@@ -220,7 +274,6 @@ struct DownloadOptions: View {
 
     #if os(iOS)
     @Environment(\.appLanguage) private var language
-    @Environment(\.listeningColors) private var colors
     @State private var choice: DownloadSourceChoice?
     private var mode: DownloadSourceChoice { choice ?? DownloadSourceChoice(draft.sources) }
 
@@ -345,7 +398,8 @@ struct DownloadCollections: View {
             }
             if !index.policy.sources.isEmpty {
                 let size = automatic.reduce(Int64(0)) { $0 + $1.bytes } / 1048576
-                Text("Automatic · \(size) of \(index.policy.limitMiB) MiB").foregroundStyle(.secondary)
+                let cap = index.policy.limitMiB < 1024 ? "\(index.policy.limitMiB) MiB" : "\(index.policy.limitMiB / 1024) GiB"
+                Text("Automatic · \(size) MiB of \(cap)").foregroundStyle(.secondary)
                 ForEach(index.policy.sources) { source in
                     let ids = index.members[source.id] ?? []
                     let tracks = store.downloaded(ids: ids)
