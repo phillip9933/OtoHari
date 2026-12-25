@@ -212,12 +212,15 @@ import SwiftUI
 import UIKit
 #endif
 
-private let otoHariLimeAccent = Color(red: 184.0 / 255.0, green: 239.0 / 255.0, blue: 100.0 / 255.0)
-
 /// Subtle circular download progress ring + crisp downloaded checkmark badge.
 struct DownloadRingBadge: View {
+    @Environment(\.listeningColors) private var uiColors
     let status: DownloadBadgeStatus
     var size: CGFloat = television ? 28 : 20
+
+    private var badgeAccent: Color {
+        uiColors.dark ? uiColors.accent : (uiColors.action != uiColors.accent ? uiColors.action : uiColors.onAction)
+    }
 
     var body: some View {
         switch status {
@@ -234,7 +237,7 @@ struct DownloadRingBadge: View {
                 Circle()
                     .trim(from: 0, to: CGFloat(clamped))
                     .stroke(
-                        otoHariLimeAccent,
+                        badgeAccent,
                         style: StrokeStyle(lineWidth: television ? 2.8 : 2.2, lineCap: .round)
                     )
                     .rotationEffect(.degrees(-90))
@@ -249,10 +252,10 @@ struct DownloadRingBadge: View {
                 Circle()
                     .fill(Color.black.opacity(0.68))
                 Circle()
-                    .stroke(otoHariLimeAccent.opacity(0.55), lineWidth: 1)
+                    .stroke(badgeAccent.opacity(0.55), lineWidth: 1)
                 Image(systemName: "checkmark")
                     .font(.system(size: size * 0.48, weight: .bold))
-                    .foregroundStyle(otoHariLimeAccent)
+                    .foregroundStyle(badgeAccent)
             }
             .frame(width: size, height: size)
             .accessibilityElement(children: .ignore)
@@ -298,7 +301,7 @@ struct CodecBadgePill: View {
                 .foregroundStyle(colors.muted)
                 .padding(.horizontal, television ? 10 : 6)
                 .padding(.vertical, television ? 4 : 2)
-                .background(colors.raised.opacity(0.85), in: Capsule())
+                .background(colors.phoneRaised, in: Capsule())
                 .overlay(Capsule().stroke(colors.line.opacity(0.55), lineWidth: 0.75))
                 .lineLimit(1)
                 .fixedSize()

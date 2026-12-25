@@ -326,7 +326,9 @@ private enum SignalTone {
     func color(_ colors: ListeningColors) -> Color {
         switch self {
         case .lossless: return colors.accent
-        case .enhanced: return Color(red: 0.941, green: 0.706, blue: 0.298)
+        case .enhanced:
+            return colors.statusColors(.warning)?.foreground
+                ?? (colors.dark ? Color(red: 0.941, green: 0.706, blue: 0.298) : Color(red: 0.65, green: 0.38, blue: 0.0))
         case .standard: return colors.muted
         }
     }
@@ -944,8 +946,15 @@ private struct SmartFadePlanSheet: View {
         }
     }
 
-    private static let skyColor = Color(red: 0.420, green: 0.796, blue: 1.0)
-    private static let amberColor = Color(red: 0.941, green: 0.706, blue: 0.298)
+    private var skyColor: Color {
+        colors.statusColors(.info)?.foreground
+            ?? (colors.dark ? Color(red: 0.420, green: 0.796, blue: 1.0) : Color(red: 0.0, green: 0.38, blue: 0.66))
+    }
+
+    private var amberColor: Color {
+        colors.statusColors(.warning)?.foreground
+            ?? (colors.dark ? Color(red: 0.941, green: 0.706, blue: 0.298) : Color(red: 0.65, green: 0.38, blue: 0.0))
+    }
 
     private func formatExactMs(_ ms: Int) -> String {
         if ms < 1000 { return "\(ms) ms" }
@@ -998,7 +1007,7 @@ private struct SmartFadePlanSheet: View {
                             }
                             Divider().overlay(colors.line)
                             HStack(spacing: 8) {
-                                Circle().fill(Self.skyColor).frame(width: 8, height: 8)
+                                Circle().fill(skyColor).frame(width: 8, height: 8)
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(language[.fadePlanIncoming].uppercased())
                                         .font(.system(size: 9, weight: .semibold, design: .monospaced))
@@ -1017,7 +1026,7 @@ private struct SmartFadePlanSheet: View {
                     }
 
                     if !summary.tailBins.isEmpty && !summary.headBins.isEmpty {
-                        SmartFadeWaveformPlot(summary: summary, skyColor: Self.skyColor, amberColor: Self.amberColor)
+                        SmartFadeWaveformPlot(summary: summary, skyColor: skyColor, amberColor: amberColor)
                     }
 
                     VStack(alignment: .leading, spacing: 6) {

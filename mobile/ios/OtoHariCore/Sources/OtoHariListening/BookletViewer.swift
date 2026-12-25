@@ -26,18 +26,20 @@ struct TrackCreditsSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: television ? 20 : 14) {
+            #if os(iOS)
+            SubpageHeader(title: "Credits & liner notes",
+                          eyebrow: track.albumTitle.isEmpty ? nil : track.albumTitle,
+                          backLabel: language[.close], back: { dismiss() })
+            #else
             HStack {
                 Text("Credits & liner notes")
                     .font(.title3.bold())
                     .foregroundStyle(colors.text)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
-                #if os(iOS)
-                PhoneAlbumButton(label: language[.close], icon: "x") { dismiss() }
-                #else
                 Button(language[.close]) { dismiss() }
-                #endif
             }
+            #endif
 
             HStack(spacing: 12) {
                 AlbumThumbnail(
@@ -425,6 +427,10 @@ private struct ContributorDetailSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: television ? 20 : 14) {
+            #if os(iOS)
+            SubpageHeader(title: contributor.name, eyebrow: "Credits",
+                          backLabel: language[.close], back: { dismiss() })
+            #else
             HStack {
                 AppGlyph(name: "user_round")
                     .frame(width: television ? 26 : 20, height: television ? 26 : 20)
@@ -434,12 +440,9 @@ private struct ContributorDetailSheet: View {
                     .foregroundStyle(colors.text)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
-                #if os(iOS)
-                PhoneAlbumButton(label: language[.close], icon: "x") { dismiss() }
-                #else
                 Button(language[.close]) { dismiss() }
-                #endif
             }
+            #endif
 
             Text(track.title)
                 .font(.caption)
@@ -518,40 +521,30 @@ struct BookletPDFSheet: View {
     @State private var totalPages = 0
     @State private var refreshToken = 0
 
+    private var bookletSubtitle: String? {
+        var parts: [String] = []
+        if totalPages > 0 { parts.append("Page \(currentPage) of \(totalPages)") }
+        if localURL != nil { parts.append("Saved offline") }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                PhoneAlbumButton(label: language[.close], icon: "x") { dismiss() }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(asset.title)
-                        .font(.headline)
-                        .foregroundStyle(colors.text)
-                        .lineLimit(1)
-                    HStack(spacing: 6) {
-                        if totalPages > 0 {
-                            Text("Page \(currentPage) of \(totalPages)")
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(colors.muted)
-                        }
-                        if localURL != nil {
-                            if totalPages > 0 {
-                                Text("·").font(.caption).foregroundStyle(colors.muted)
-                            }
-                            Text("Saved offline")
-                                .font(.caption)
-                                .foregroundStyle(colors.accent)
-                        }
-                    }
-                }
-                Spacer(minLength: 4)
+            SubpageHeader(
+                title: asset.title,
+                eyebrow: "Digital booklet",
+                subtitle: bookletSubtitle,
+                backLabel: language[.close],
+                back: { dismiss() }
+            ) {
                 if !session.offlineOnly && !loading {
-                    PhoneAlbumButton(label: "Refresh booklet", icon: "refresh_cw") {
+                    SubpageIconButton(label: "Refresh booklet", icon: "refresh_cw") {
                         refreshToken += 1
                     }
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 10)
+            .padding(.vertical, 6)
             .background(colors.surface)
 
             Divider().overlay(colors.line)

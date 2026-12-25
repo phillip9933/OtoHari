@@ -86,6 +86,14 @@ struct AudioDspSettingsScreen: View {
         let external = player.signalProcessing == nil
 
         VStack(alignment: .leading, spacing: television ? 24 : 14) {
+            #if os(iOS)
+            SubpageHeader(title: "Audio DSP & Headroom", eyebrow: language[.settingsTabAudio], backLabel: language[.back], back: { dismiss() }) {
+                Button("Reset") { player.resetAudioDsp() }
+                    .listeningSecondary()
+                    .disabled(!sound.hasDspEnhancements)
+                    .accessibilityLabel("Reset audio DSP settings to defaults")
+            }
+            #else
             HStack(spacing: 12) {
                 PageAction(label: language[.back], icon: "arrow_left") { dismiss() }
                 Text("Audio DSP & Headroom")
@@ -98,13 +106,15 @@ struct AudioDspSettingsScreen: View {
                     .disabled(!sound.hasDspEnhancements)
                     .accessibilityLabel("Reset audio DSP settings to defaults")
             }
+            #endif
 
             ScrollView {
                 VStack(alignment: .leading, spacing: television ? 22 : 16) {
                     sectionPanel {
                         HStack(spacing: 8) {
+                            let activeTint = colors.statusColors(.warning)?.foreground ?? Color.orange
                             Circle()
-                                .fill(summary.active ? Color(red: 0.941, green: 0.706, blue: 0.298) : colors.accent)
+                                .fill(summary.active ? activeTint : colors.accent)
                                 .frame(width: 8, height: 8)
                             Text(summary.active ? "DSP active" : "Bit-untouched bypass")
                                 .font(.subheadline.weight(.semibold))

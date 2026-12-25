@@ -51,6 +51,7 @@ struct AccountAccess: View {
     let handoff: PlayerHandoff
     let expired: () -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.listeningColors) private var colors
     #if os(iOS)
     @Environment(\.scenePhase) private var scene
     @State private var approval: URL?
@@ -73,12 +74,21 @@ struct AccountAccess: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: television ? 26 : 14) {
+            #if os(iOS)
+            SubpageHeader(title: "Devices & services", eyebrow: "Account", backLabel: "Back", back: back) {
+                if !showLink {
+                    SubpageIconButton(label: "Refresh", icon: "refresh_cw") { load() }
+                        .disabled(busy)
+                }
+            }
+            #else
             HStack {
                 PageAction(label: "Back", icon: "arrow_left", action: back)
                 Text("Devices & services").font(.title2.bold()).foregroundStyle(.tint)
                 Spacer()
                 if !showLink { PageAction(label: "Refresh", icon: "refresh_cw") { load() }.disabled(busy) }
             }
+            #endif
             #if os(tvOS)
             if showLink, let url = session.servicesPage {
                 HStack(spacing: 60) {
@@ -98,6 +108,9 @@ struct AccountAccess: View {
             #endif
         }
         .padding(television ? 44 : 18)
+        #if os(iOS)
+        .listeningSheetSurface()
+        #endif
         .onAppear { load() }
         #if os(iOS)
         .task(id: session.connectedAddress) { approval = try? await session.deviceApprovalPage() }
@@ -203,7 +216,7 @@ struct AccountAccess: View {
                             Text(link.service).font(.headline)
                             Spacer()
                             Text(link.enabled ? "Enabled" : "Disabled").font(.subheadline)
-                                .foregroundColor(link.enabled ? .accentColor : .secondary)
+                                .foregroundStyle(link.enabled ? colors.accent : colors.muted)
                         }
                         if !link.username.isEmpty { Text(link.username).foregroundStyle(.secondary) }
                     }

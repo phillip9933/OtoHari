@@ -148,11 +148,6 @@ struct NowPlaying: View {
         NextPanel(player: player, session: session, artwork: false, close: showQueue)
     }
 
-    private static let calderaCanvas = Color(red: 9.0 / 255.0, green: 14.0 / 255.0, blue: 11.0 / 255.0)
-    private static let calderaLime = Color(red: 184.0 / 255.0, green: 239.0 / 255.0, blue: 100.0 / 255.0)
-    private static let calderaText = Color(red: 243.0 / 255.0, green: 245.0 / 255.0, blue: 239.0 / 255.0)
-    private static let calderaMuted = Color(red: 186.0 / 255.0, green: 201.0 / 255.0, blue: 184.0 / 255.0)
-
     private func calderaVisibleArt(for track: Track) -> UIImage? {
         let key = track.artworkKey
         let limit = 2048
@@ -184,7 +179,7 @@ struct NowPlaying: View {
     private func calderaBackdrop(for track: Track) -> some View {
         let visibleArt = calderaVisibleArt(for: track)
         ZStack {
-            Self.calderaCanvas
+            uiColors.canvas
             if visual.audioReactive && phase == .active && player.rendering && !player.failed {
                 PlayerVisual(player: player)
                     .opacity(0.28)
@@ -201,13 +196,13 @@ struct NowPlaying: View {
                     .accessibilityHidden(true)
             }
             RadialGradient(
-                colors: [Self.calderaLime.opacity(0.08), Self.calderaCanvas.opacity(0.45), Self.calderaCanvas.opacity(0.92)],
+                colors: [uiColors.accent.opacity(0.08), uiColors.canvas.opacity(0.45), uiColors.canvas.opacity(0.92)],
                 center: .topLeading,
                 startRadius: 80,
                 endRadius: 1100
             )
             LinearGradient(
-                colors: [Self.calderaCanvas.opacity(0.35), Self.calderaCanvas.opacity(0.78)],
+                colors: [uiColors.canvas.opacity(0.35), uiColors.canvas.opacity(0.78)],
                 startPoint: .top,
                 endPoint: .bottom
             )
@@ -231,11 +226,11 @@ struct NowPlaying: View {
                     HStack(spacing: 14) {
                         AppGlyph(name: "symbol")
                             .frame(width: 44, height: 28)
-                            .foregroundStyle(Self.calderaLime.opacity(0.92))
+                            .foregroundStyle(uiColors.accent.opacity(0.92))
                             .accessibilityLabel("OtoHari")
                         Text((player.queueName?.name ?? "NOW PLAYING") + "  ·  \(player.windowStart + player.index + 1) / \(player.queueCount.label)")
                             .font(.callout.monospacedDigit())
-                            .foregroundStyle(Self.calderaMuted.opacity(0.85))
+                            .foregroundStyle(uiColors.muted.opacity(0.85))
                             .lineLimit(1)
                     }
                     Spacer(minLength: 16)
@@ -245,7 +240,7 @@ struct NowPlaying: View {
                         } label: {
                             HStack(spacing: 8) {
                                 Image(systemName: "waveform.path.ecg")
-                                    .foregroundStyle(Self.calderaLime)
+                                    .foregroundStyle(uiColors.accent)
                                 Text(calderaSignalLabel(for: track))
                                     .lineLimit(1)
                             }
@@ -261,7 +256,7 @@ struct NowPlaying: View {
                             } label: {
                                 HStack(spacing: 8) {
                                     Image(systemName: "person.2.wave.2.fill")
-                                        .foregroundStyle(jamActive ? Self.calderaCanvas : Self.calderaLime)
+                                        .foregroundStyle(jamActive ? uiColors.onAction : uiColors.accent)
                                     Text(jamTitle)
                                         .lineLimit(1)
                                 }
@@ -280,7 +275,7 @@ struct NowPlaying: View {
                     VStack(spacing: 18) {
                         artwork(track)
                             .frame(width: artColumnWidth, height: artColumnWidth)
-                            .shadow(color: Self.calderaLime.opacity(0.14), radius: 34, y: 12)
+                            .shadow(color: uiColors.accent.opacity(0.14), radius: 34, y: 12)
                             .shadow(color: .black.opacity(0.65), radius: 28, y: 16)
                         CalderaStereoVUMeter(player: player)
                             .frame(width: artColumnWidth, height: 34)
@@ -293,7 +288,7 @@ struct NowPlaying: View {
                             metadata(track, field: .title) {
                                 Text(track.title)
                                     .font(.system(size: 42, weight: .bold))
-                                    .foregroundStyle(Self.calderaText)
+                                    .foregroundStyle(uiColors.text)
                                     .lineLimit(2)
                                     .multilineTextAlignment(.leading)
                                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -301,38 +296,38 @@ struct NowPlaying: View {
                             .trackSwipe(player, session: session)
 
                             if player.reconnecting {
-                                Text("Reconnecting…").font(.title3).foregroundStyle(Self.calderaMuted)
+                                Text("Reconnecting…").font(.title3).foregroundStyle(uiColors.muted)
                             } else if player.buffering {
-                                Text(language[.buffering]).font(.title3).foregroundStyle(Self.calderaMuted)
+                                Text(language[.buffering]).font(.title3).foregroundStyle(uiColors.muted)
                             } else if player.failed {
                                 Text(session.offlineOnly ? "Can’t play this track offline" : "Can’t stream this track")
                                     .font(.title3)
-                                    .foregroundStyle(Self.calderaMuted)
+                                    .foregroundStyle(uiColors.muted)
                             } else {
                                 HStack(spacing: 10) {
                                     if !track.artistName.isEmpty {
                                         metadata(track, field: .artist) {
                                             Text(track.artistName)
                                                 .font(.title3.weight(.medium))
-                                                .foregroundStyle(Self.calderaMuted)
+                                                .foregroundStyle(uiColors.muted)
                                                 .lineLimit(1)
                                         }
                                     }
                                     if !track.artistName.isEmpty && !track.albumTitle.isEmpty {
-                                        Text("·").font(.title3).foregroundStyle(Self.calderaMuted.opacity(0.65))
+                                        Text("·").font(.title3).foregroundStyle(uiColors.muted.opacity(0.65))
                                     }
                                     if !track.albumTitle.isEmpty {
                                         metadata(track, field: .album) {
                                             Text(track.albumTitle)
                                                 .font(.title3)
-                                                .foregroundStyle(Self.calderaMuted.opacity(0.85))
+                                                .foregroundStyle(uiColors.muted.opacity(0.85))
                                                 .lineLimit(1)
                                         }
                                     }
                                     if let year = track.year {
                                         Text("· \(year)")
                                             .font(.title3.monospacedDigit())
-                                            .foregroundStyle(Self.calderaMuted.opacity(0.75))
+                                            .foregroundStyle(uiColors.muted.opacity(0.75))
                                             .lineLimit(1)
                                     }
                                 }
@@ -347,7 +342,7 @@ struct NowPlaying: View {
                             partial: partialWaveform,
                             status: waveformStatus
                         )
-                        .tint(Self.calderaLime)
+                        .tint(uiColors.accent)
 
                         // Clean D-pad focus-ordered transport row
                         HStack(spacing: 28) {
@@ -382,7 +377,7 @@ struct NowPlaying: View {
                             .accessibilityAddTraits(inlineLyrics ? .isSelected : [])
                             .overlay(alignment: .bottom) {
                                 if inlineLyrics {
-                                    Capsule().fill(Self.calderaLime).frame(width: 28, height: 3).offset(y: 4)
+                                    Capsule().fill(uiColors.accent).frame(width: 28, height: 3).offset(y: 4)
                                 }
                             }
 
@@ -428,8 +423,8 @@ struct NowPlaying: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background { calderaBackdrop(for: track) }
-        .foregroundStyle(Self.calderaText, Self.calderaMuted)
-        .tint(Self.calderaLime)
+        .foregroundStyle(uiColors.text, uiColors.muted)
+        .tint(uiColors.accent)
     }
 
     private var calderaPlayButton: some View {
@@ -1248,6 +1243,7 @@ private final class CalderaVUMeterBuffer: ObservableObject {
 
 private struct CalderaStereoVUMeter: View {
     @ObservedObject var player: LibraryPlayer
+    @Environment(\.listeningColors) private var uiColors
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduced
     @StateObject private var buffer = CalderaVUMeterBuffer()
@@ -1269,12 +1265,12 @@ private struct CalderaStereoVUMeter: View {
                     ("L", buffer.smoothLeft, buffer.peakLeft),
                     ("R", buffer.smoothRight, buffer.peakRight)
                 ]
-                let lime = Color(red: 184.0 / 255.0, green: 239.0 / 255.0, blue: 100.0 / 255.0)
-                let amber = Color(red: 240.0 / 255.0, green: 180.0 / 255.0, blue: 76.0 / 255.0)
-                let red = Color(red: 1.0, green: 0.32, blue: 0.28)
+                let accent = uiColors.accent
+                let amber = uiColors.statusColors(.warning)?.foreground ?? Color.orange
+                let red = uiColors.statusColors(.error)?.foreground ?? Color.red
                 let gradient = Gradient(stops: [
-                    .init(color: lime.opacity(0.85), location: 0),
-                    .init(color: lime, location: 0.68),
+                    .init(color: accent.opacity(0.85), location: 0),
+                    .init(color: accent, location: 0.68),
                     .init(color: amber, location: 0.86),
                     .init(color: red, location: 1.0)
                 ])
@@ -1283,11 +1279,11 @@ private struct CalderaStereoVUMeter: View {
                     let y = rowYs[idx] - barH / 2
                     let text = Text(item.0)
                         .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                        .foregroundColor(Color.white.opacity(0.62))
+                        .foregroundColor(uiColors.muted.opacity(0.85))
                     context.draw(text, at: CGPoint(x: 10, y: rowYs[idx]))
 
                     let bgRect = CGRect(x: trackX, y: y, width: trackW, height: barH)
-                    context.fill(Path(roundedRect: bgRect, cornerRadius: barH / 2), with: .color(Color.white.opacity(0.10)))
+                    context.fill(Path(roundedRect: bgRect, cornerRadius: barH / 2), with: .color(uiColors.text.opacity(0.12)))
 
                     let fillW = trackW * CGFloat(max(0, min(1, item.1)))
                     if fillW > 1 {
@@ -1305,7 +1301,7 @@ private struct CalderaStereoVUMeter: View {
                     let peakX = trackX + trackW * CGFloat(max(0, min(1, item.2)))
                     if item.2 > 0.04 {
                         let peakRect = CGRect(x: max(trackX, peakX - 1.5), y: y - 1, width: 3, height: barH + 2)
-                        context.fill(Path(roundedRect: peakRect, cornerRadius: 1), with: .color(Color.white.opacity(0.9)))
+                        context.fill(Path(roundedRect: peakRect, cornerRadius: 1), with: .color(uiColors.text.opacity(0.9)))
                     }
                 }
             }
@@ -1337,6 +1333,7 @@ private struct CalderaStereoVUMeter: View {
 /// Translucent glass Up Next peek card showing the next 3 upcoming tracks on tvOS.
 private struct CalderaUpNextPeek: View {
     @Environment(\.appLanguage) private var language
+    @Environment(\.listeningColors) private var uiColors
     @ObservedObject var player: LibraryPlayer
     let session: DroppedNeedle.LibrarySession
     let openQueue: () -> Void
@@ -1349,16 +1346,16 @@ private struct CalderaUpNextPeek: View {
                     Text(language[.upNext].uppercased())
                         .font(.caption.weight(.bold))
                         .tracking(1.1)
-                        .foregroundStyle(Color(red: 184.0 / 255.0, green: 239.0 / 255.0, blue: 100.0 / 255.0))
+                        .foregroundStyle(uiColors.accent)
                     Spacer(minLength: 4)
                     Image(systemName: "chevron.right")
                         .font(.caption.weight(.bold))
-                        .foregroundStyle(Color.white.opacity(0.65))
+                        .foregroundStyle(uiColors.muted.opacity(0.85))
                 }
                 if nextPositions.isEmpty {
                     Text(player.stoppingAfterSong ? language[.sleepAfterSong] : language[.queueEnd])
                         .font(.caption)
-                        .foregroundStyle(Color.white.opacity(0.65))
+                        .foregroundStyle(uiColors.muted)
                         .lineLimit(3)
                 } else {
                     VStack(alignment: .leading, spacing: 14) {
@@ -1371,11 +1368,11 @@ private struct CalderaUpNextPeek: View {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(song.title)
                                             .font(.callout.weight(.semibold))
-                                            .foregroundStyle(Color(red: 243.0 / 255.0, green: 245.0 / 255.0, blue: 239.0 / 255.0))
+                                            .foregroundStyle(uiColors.text)
                                             .lineLimit(1)
                                         Text((player.upcomingOrder.picked(pos) ? "Your pick · " : "") + song.artistName)
                                             .font(.caption)
-                                            .foregroundStyle(Color(red: 186.0 / 255.0, green: 201.0 / 255.0, blue: 184.0 / 255.0))
+                                            .foregroundStyle(uiColors.muted)
                                             .lineLimit(1)
                                     }
                                     Spacer(minLength: 0)
@@ -1387,7 +1384,7 @@ private struct CalderaUpNextPeek: View {
                 Spacer(minLength: 0)
                 Text(language[.fullQueue])
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(Color.white.opacity(0.72))
+                    .foregroundStyle(uiColors.muted.opacity(0.9))
             }
             .padding(20)
             .frame(maxWidth: .infinity, minHeight: 280, maxHeight: 380, alignment: .topLeading)
@@ -1399,55 +1396,59 @@ private struct CalderaUpNextPeek: View {
 
 private struct CalderaGlassPeekButtonStyle: ButtonStyle {
     @Environment(\.isFocused) private var focused
+    @Environment(\.listeningColors) private var uiColors
 
     func makeBody(configuration: Configuration) -> some View {
-        let lime = Color(red: 184.0 / 255.0, green: 239.0 / 255.0, blue: 100.0 / 255.0)
+        let fill = uiColors.surface.opacity(focused ? 0.92 : (uiColors.dark ? 0.72 : 0.86))
         configuration.label
             .background(
                 RoundedRectangle(cornerRadius: 22)
-                    .fill(Color.white.opacity(focused ? 0.13 : 0.06))
+                    .fill(fill)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 22)
-                    .strokeBorder(focused ? lime : Color.white.opacity(0.14), lineWidth: focused ? 2.5 : 1)
+                    .strokeBorder(focused ? uiColors.accent : uiColors.line.opacity(0.45), lineWidth: focused ? 2.5 : 1)
             )
             .scaleEffect(configuration.isPressed ? 0.98 : (focused ? 1.03 : 1.0))
-            .shadow(color: focused ? lime.opacity(0.24) : .black.opacity(0.35), radius: focused ? 20 : 12, y: 8)
+            .shadow(color: focused ? uiColors.accent.opacity(0.24) : Color.black.opacity(uiColors.dark ? 0.35 : 0.12),
+                    radius: focused ? 20 : 12, y: 8)
             .animation(.easeOut(duration: 0.16), value: focused)
     }
 }
 
 private struct CalderaTransportButtonStyle: ButtonStyle {
     @Environment(\.isFocused) private var focused
+    @Environment(\.listeningColors) private var uiColors
     let primary: Bool
 
     func makeBody(configuration: Configuration) -> some View {
-        let lime = Color(red: 184.0 / 255.0, green: 239.0 / 255.0, blue: 100.0 / 255.0)
-        let darkInk = Color(red: 18.0 / 255.0, green: 26.0 / 255.0, blue: 18.0 / 255.0)
-        let fg: Color = (primary || focused) ? darkInk : Color(red: 243.0 / 255.0, green: 245.0 / 255.0, blue: 239.0 / 255.0)
-        let bg: Color = focused ? lime : (primary ? lime.opacity(0.88) : Color.white.opacity(0.10))
+        let fg: Color = (primary || focused) ? uiColors.onAction : uiColors.text
+        let secondaryFill = uiColors.dark ? uiColors.raised.opacity(0.75) : uiColors.surface.opacity(0.88)
+        let bg: Color = focused ? uiColors.action : (primary ? uiColors.action.opacity(0.90) : secondaryFill)
+        let border: Color = focused ? uiColors.text.opacity(0.85) : uiColors.line.opacity(0.45)
         configuration.label
             .foregroundStyle(fg)
             .background(Circle().fill(bg))
-            .overlay(Circle().strokeBorder(focused ? Color.white.opacity(0.85) : Color.white.opacity(0.12), lineWidth: focused ? 2.5 : 1))
+            .overlay(Circle().strokeBorder(border, lineWidth: focused ? 2.5 : 1))
             .scaleEffect(configuration.isPressed ? 0.94 : (focused ? 1.12 : 1.0))
-            .shadow(color: focused ? lime.opacity(0.45) : .clear, radius: 18)
+            .shadow(color: focused ? uiColors.action.opacity(0.45) : .clear, radius: 18)
             .animation(.easeOut(duration: 0.15), value: focused)
     }
 }
 
 private struct CalderaStagePillStyle: ButtonStyle {
     @Environment(\.isFocused) private var focused
+    @Environment(\.listeningColors) private var uiColors
     var filled = false
     var highlighted = false
 
     func makeBody(configuration: Configuration) -> some View {
-        let lime = Color(red: 184.0 / 255.0, green: 239.0 / 255.0, blue: 100.0 / 255.0)
-        let darkInk = Color(red: 18.0 / 255.0, green: 26.0 / 255.0, blue: 18.0 / 255.0)
         let activeFill = filled || focused
-        let bg = focused ? lime : (filled ? lime.opacity(0.86) : Color.white.opacity(0.08))
-        let fg = activeFill ? darkInk : Color(red: 243.0 / 255.0, green: 245.0 / 255.0, blue: 239.0 / 255.0)
-        let border = focused ? Color.white.opacity(0.85) : (highlighted ? lime.opacity(0.55) : Color.white.opacity(0.14))
+        let secondaryFill = uiColors.dark ? uiColors.raised.opacity(0.68) : uiColors.surface.opacity(0.88)
+        let bg = focused ? uiColors.action : (filled ? uiColors.action.opacity(0.90) : secondaryFill)
+        let fg = activeFill ? uiColors.onAction : uiColors.text
+        let border = focused ? uiColors.text.opacity(0.85)
+            : (highlighted ? uiColors.accent.opacity(0.55) : uiColors.line.opacity(0.45))
         configuration.label
             .foregroundStyle(fg)
             .padding(.horizontal, 16)

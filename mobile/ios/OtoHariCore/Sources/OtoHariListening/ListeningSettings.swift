@@ -18,6 +18,19 @@ struct ListeningSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: television ? 26 : 14) {
+            #if os(iOS)
+            SubpageHeader(title: "Listening preferences", eyebrow: "Account", backLabel: "Cancel",
+                          backDisabled: saving != nil, back: { if saving == nil { dismiss() } }) {
+                if let original, let draft, original != draft, notice == nil {
+                    Button("Save to DN") {
+                        if original.flags[.mix] == false && draft.flags[.mix] == true { confirm = true }
+                        else { save() }
+                    }
+                    .listeningPrimary()
+                    .disabled(saving != nil || refreshing != nil)
+                }
+            }
+            #else
             HStack {
                 Button("Cancel") { dismiss() }.disabled(saving != nil)
                 Spacer()
@@ -29,11 +42,15 @@ struct ListeningSettings: View {
                 }
             }
             Text("Listening preferences").font(.title2.bold()).foregroundStyle(.tint)
+            #endif
             if let notice {
                 ScrollView {
                     VStack(alignment: .leading, spacing: television ? 28 : 16) {
                         Text(notice)
                         Button("Reload") { revision += 1 }
+                            #if os(iOS)
+                            .listeningSecondary()
+                            #endif
                         ratingSection
                     }.padding(television ? 24 : 4)
                 }
@@ -45,6 +62,7 @@ struct ListeningSettings: View {
         .padding(television ? 44 : 18)
         #if os(iOS)
         .listeningSheetSurface()
+        .interactiveDismissDisabled(saving != nil)
         #endif
         .task(id: revision) {
             notice = nil
@@ -125,7 +143,11 @@ struct ListeningSettings: View {
                 }
                 if value.flags[.mix] != nil {
                     Text("Refresh uses your connected ListenBrainz account.").foregroundStyle(.secondary)
-                    Button("Refresh personal mix", action: refreshMix).disabled(refreshing != nil)
+                    Button("Refresh personal mix", action: refreshMix)
+                        #if os(iOS)
+                        .listeningSecondary()
+                        #endif
+                        .disabled(refreshing != nil)
                     if !mixStatus.isEmpty { Text(mixStatus).foregroundStyle(.secondary) }
                 }
                 ratingSection

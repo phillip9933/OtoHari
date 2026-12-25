@@ -1314,7 +1314,7 @@ extension Library {
                 }
                 .background {
                     if usesCalderaBackdrop {
-                        Color(red: 9.0 / 255.0, green: 14.0 / 255.0, blue: 11.0 / 255.0)
+                        uiColors.canvas
                             .ignoresSafeArea()
                     }
                 }

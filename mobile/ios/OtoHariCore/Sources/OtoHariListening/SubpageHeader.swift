@@ -112,6 +112,7 @@ struct SubpageHeader<Leading: View, Trailing: View>: View {
     var backLabel: String = "Back"
     var backIdentifier: String? = nil
     var translucent: Bool = false
+    var backDisabled: Bool = false
     let back: () -> Void
     @ViewBuilder let leading: () -> Leading
     @ViewBuilder let trailing: () -> Trailing
@@ -153,30 +154,34 @@ struct SubpageHeader<Leading: View, Trailing: View>: View {
     }
 
     @ViewBuilder private var backControl: some View {
-        if let backIdentifier {
-            SubpageBackButton(label: backLabel, translucent: translucent, action: back)
-                .accessibilityIdentifier(backIdentifier)
-        } else {
-            SubpageBackButton(label: backLabel, translucent: translucent, action: back)
+        Group {
+            if let backIdentifier {
+                SubpageBackButton(label: backLabel, translucent: translucent, action: back)
+                    .accessibilityIdentifier(backIdentifier)
+            } else {
+                SubpageBackButton(label: backLabel, translucent: translucent, action: back)
+            }
         }
+        .disabled(backDisabled)
+        .opacity(backDisabled ? 0.45 : 1)
     }
 }
 
 extension SubpageHeader where Leading == EmptyView {
     init(title: String, eyebrow: String? = nil, subtitle: String? = nil, backLabel: String = "Back",
-         backIdentifier: String? = nil, translucent: Bool = false, back: @escaping () -> Void,
+         backIdentifier: String? = nil, translucent: Bool = false, backDisabled: Bool = false, back: @escaping () -> Void,
          @ViewBuilder trailing: @escaping () -> Trailing) {
         self.init(title: title, eyebrow: eyebrow, subtitle: subtitle, backLabel: backLabel,
-                  backIdentifier: backIdentifier, translucent: translucent, back: back,
+                  backIdentifier: backIdentifier, translucent: translucent, backDisabled: backDisabled, back: back,
                   leading: { EmptyView() }, trailing: trailing)
     }
 }
 
 extension SubpageHeader where Leading == EmptyView, Trailing == EmptyView {
     init(title: String, eyebrow: String? = nil, subtitle: String? = nil, backLabel: String = "Back",
-         backIdentifier: String? = nil, translucent: Bool = false, back: @escaping () -> Void) {
+         backIdentifier: String? = nil, translucent: Bool = false, backDisabled: Bool = false, back: @escaping () -> Void) {
         self.init(title: title, eyebrow: eyebrow, subtitle: subtitle, backLabel: backLabel,
-                  backIdentifier: backIdentifier, translucent: translucent, back: back,
+                  backIdentifier: backIdentifier, translucent: translucent, backDisabled: backDisabled, back: back,
                   leading: { EmptyView() }, trailing: { EmptyView() })
     }
 }

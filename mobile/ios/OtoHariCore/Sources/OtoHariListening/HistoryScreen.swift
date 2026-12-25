@@ -65,11 +65,9 @@ struct HistoryScreen: View {
     var body: some View {
         VStack(alignment: .leading, spacing: television ? 26 : 14) {
             #if os(iOS)
-            HStack(spacing: 10) {
-                PhoneAlbumButton(label: language[.back], icon: "arrow_left", raised: false, action: back)
-                    .disabled(busy == .start || busy == .forget)
-                Text(language[.discoverHistory]).font(.title3.weight(.semibold)).foregroundStyle(colors.text).lineLimit(1)
-                Spacer()
+            SubpageHeader(title: language[.discoverHistory], eyebrow: language[.discover],
+                          backLabel: language[.back], backDisabled: busy == .start || busy == .forget,
+                          back: back) {
                 if busy != nil { ProgressView() }
             }
             #else

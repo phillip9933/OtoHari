@@ -33,6 +33,7 @@ struct AdminScreen: View {
     let page: AdminPage
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scene
+    @Environment(\.listeningColors) private var colors
     @State private var scans: LibraryScans?
     @State private var data: ServerDiagnostics?
     @State private var loading = true
@@ -44,25 +45,60 @@ struct AdminScreen: View {
     private var busy: Bool { loading || work != nil }
     private var polling: Bool { scene == .active && !busy && !confirming && scans?.busy == true }
 
+    @ViewBuilder
+    private func adminCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10, content: content)
+            .padding(15)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(colors.line.opacity(0.5), lineWidth: 1))
+    }
+
     var body: some View {
-        NavigationStack {
-            List {
-                if let notice { Text(notice) }
-                if failed { Text("Couldn’t load server information. Check your connection and administrator access, then refresh.") }
-                Button(page == .scans ? "Refresh scans" : "Refresh statistics") {
-                    notice = nil
-                    reload()
-                }.disabled(busy)
-                if busy { ProgressView() }
-                if let scans { library(scans) }
-                if let data { DiagnosticDetails(data: data) }
+        VStack(alignment: .leading, spacing: 14) {
+            SubpageHeader(title: page.rawValue, eyebrow: "Server", backLabel: "Close",
+                          backDisabled: work != nil, back: { if work == nil { dismiss() } })
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    if let notice {
+                        adminCard {
+                            HStack(spacing: 10) {
+                                AppGlyph(name: "info")
+                                    .frame(width: 18, height: 18)
+                                    .foregroundStyle(colors.accent)
+                                Text(notice)
+                                    .font(.subheadline)
+                                    .foregroundStyle(colors.text)
+                            }
+                        }
+                    }
+                    if failed {
+                        adminCard {
+                            Text("Couldn’t load server information. Check your connection and administrator access, then refresh.")
+                                .font(.subheadline)
+                                .foregroundStyle(colors.muted)
+                        }
+                    }
+                    HStack(spacing: 12) {
+                        Button(page == .scans ? "Refresh scans" : "Refresh statistics") {
+                            notice = nil
+                            reload()
+                        }
+                        .listeningSecondary()
+                        .disabled(busy)
+                        if busy { ProgressView() }
+                        Spacer(minLength: 0)
+                    }
+                    if let scans { library(scans) }
+                    if let data { DiagnosticDetails(data: data) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, 24)
             }
-            .navigationTitle(page.rawValue)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) {
-                Button("Close") { dismiss() }.disabled(work != nil)
-            } }
         }
+        .padding(18)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .listeningSheetSurface()
         .interactiveDismissDisabled(work != nil)
         .onDisappear { work?.cancel() }
         .task(id: refresh) { await load() }
@@ -74,18 +110,37 @@ struct AdminScreen: View {
     }
 
     @ViewBuilder private func library(_ state: LibraryScans) -> some View {
-        Section("Library scans") {
-            let stats = state.stats
+        let stats = state.stats
+        Text("Library scans")
+            .font(.headline)
+            .foregroundStyle(colors.heading)
+            .accessibilityAddTraits(.isHeader)
+        adminCard {
             Text("\(stats.totalArtists) artists · \(stats.totalAlbums) albums · \(stats.totalTracks) songs")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(colors.text)
+            Divider().overlay(colors.line.opacity(0.45))
             if let run = state.active {
                 LabeledContent("Current scan", value: display(run.kind) + " · " + display(run.state))
-            } else { Text("No scan running.") }
+            } else {
+                Text("No scan running.")
+                    .font(.subheadline)
+                    .foregroundStyle(colors.text)
+            }
             if let run = state.queued {
                 LabeledContent("Next scan", value: display(run.kind) + " · Queued")
             }
-            if !state.enabled { Text("The library is disabled on this server.").foregroundStyle(.secondary) }
-            else if !state.canScan { Text("DN didn’t provide a library settings revision. Refresh before scanning.").foregroundStyle(.secondary) }
+            if !state.enabled {
+                Text("The library is disabled on this server.")
+                    .font(.footnote)
+                    .foregroundStyle(colors.muted)
+            } else if !state.canScan {
+                Text("DN didn’t provide a library settings revision. Refresh before scanning.")
+                    .font(.footnote)
+                    .foregroundStyle(colors.muted)
+            }
             Button("Scan for changes") { confirming = true }
+                .listeningPrimary()
                 .disabled(busy || !state.canScan)
                 .alert("Scan the library?", isPresented: $confirming) {
                     Button("Start scan") { submit(state) }
@@ -94,14 +149,26 @@ struct AdminScreen: View {
                     Text("DN will check all configured library folders for new and changed files. This affects everyone on the server.")
                 }
         }
-        Section("Recent scans") {
-            if state.recent.isEmpty { Text("No recent scans.") }
+        Text("Recent scans")
+            .font(.headline)
+            .foregroundStyle(colors.heading)
+            .accessibilityAddTraits(.isHeader)
+        adminCard {
+            if state.recent.isEmpty {
+                Text("No recent scans.")
+                    .font(.subheadline)
+                    .foregroundStyle(colors.muted)
+            }
             ForEach(state.recent.indices, id: \.self) { index in
+                if index > 0 { Divider().overlay(colors.line.opacity(0.45)) }
                 let run = state.recent[index]
-                VStack(alignment: .leading) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(display(run.kind) + " · " + display(run.state))
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(colors.text)
                     Text(Date(timeIntervalSince1970: Double(run.queuedAt)).formatted())
-                        .font(.subheadline).foregroundStyle(.secondary)
+                        .font(.caption)
+                        .foregroundStyle(colors.muted)
                 }
             }
         }
@@ -153,34 +220,60 @@ private func display(_ value: String) -> String {
 }
 
 private struct DiagnosticDetails: View {
+    @Environment(\.listeningColors) private var colors
     let data: ServerDiagnostics
 
+    @ViewBuilder
+    private func sectionCard<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        Text(title)
+            .font(.headline)
+            .foregroundStyle(colors.heading)
+            .accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: 10, content: content)
+            .padding(15)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(colors.line.opacity(0.5), lineWidth: 1))
+    }
+
     var body: some View {
-        Section("Work queues") {
-            if data.queues.isEmpty { Text("No queued, running or failed jobs.") }
+        sectionCard("Work queues") {
+            if data.queues.isEmpty {
+                Text("No queued, running or failed jobs.").font(.subheadline).foregroundStyle(colors.muted)
+            }
             ForEach(data.queues.indices, id: \.self) { index in
+                if index > 0 { Divider().overlay(colors.line.opacity(0.45)) }
                 let row = data.queues[index]
                 item(row.kind, "\(row.queued) queued · \(row.running) running · \(row.failed) failed")
             }
         }
-        Section("Background jobs") {
-            if data.jobs.isEmpty { Text("No background jobs reported.") }
+        sectionCard("Background jobs") {
+            if data.jobs.isEmpty {
+                Text("No background jobs reported.").font(.subheadline).foregroundStyle(colors.muted)
+            }
             ForEach(data.jobs.indices, id: \.self) { index in
+                if index > 0 { Divider().overlay(colors.line.opacity(0.45)) }
                 let job = data.jobs[index]
                 let heartbeat = job.lastHeartbeatAt.map { Date(timeIntervalSince1970: Double($0) / 1000).formatted() }
                 item(job.name, [display(job.state), heartbeat, job.lastError].compactMap { $0 }.joined(separator: " · "))
             }
         }
-        Section("Provider calls") {
-            if data.calls.isEmpty { Text("No provider calls recorded.") }
+        sectionCard("Provider calls") {
+            if data.calls.isEmpty {
+                Text("No provider calls recorded.").font(.subheadline).foregroundStyle(colors.muted)
+            }
             ForEach(data.calls.indices, id: \.self) { index in
+                if index > 0 { Divider().overlay(colors.line.opacity(0.45)) }
                 let row = data.calls[index]
                 item(row.source, "\(display(row.priority)) · \(display(row.outcome))\n\(row.calls.formatted()) calls · \(row.callsLastMinute.formatted()) in the last minute")
             }
         }
-        Section("Rate limits") {
-            if data.limiters.isEmpty { Text("No rate limits reported.") }
+        sectionCard("Rate limits") {
+            if data.limiters.isEmpty {
+                Text("No rate limits reported.").font(.subheadline).foregroundStyle(colors.muted)
+            }
             ForEach(data.limiters.indices, id: \.self) { index in
+                if index > 0 { Divider().overlay(colors.line.opacity(0.45)) }
                 let row = data.limiters[index]
                 item(row.source, "\(row.remaining) of \(row.burst) tokens available · \(row.perSecond.formatted()) per second")
             }
@@ -189,8 +282,8 @@ private struct DiagnosticDetails: View {
 
     private func item(_ title: String, _ details: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.headline)
-            Text(details).font(.subheadline).foregroundStyle(.secondary)
+            Text(title).font(.headline).foregroundStyle(colors.text)
+            Text(details).font(.subheadline).foregroundStyle(colors.muted)
         }
     }
 }
