@@ -32,6 +32,7 @@ public struct SmartFadeSummary: Equatable, Sendable {
     public let headBins: [Float]
     public let binMs: Int
     public let detail: String?
+    public let criteria: String?
 
     public init(
         kind: SmartFadeKind,
@@ -52,7 +53,8 @@ public struct SmartFadeSummary: Equatable, Sendable {
         tailBins: [Float] = [],
         headBins: [Float] = [],
         binMs: Int = 100,
-        detail: String? = nil
+        detail: String? = nil,
+        criteria: String? = nil
     ) {
         self.kind = kind
         self.fromTitle = fromTitle
@@ -73,10 +75,28 @@ public struct SmartFadeSummary: Equatable, Sendable {
         self.headBins = headBins
         self.binMs = binMs
         self.detail = detail
+        self.criteria = criteria
     }
 
     public var hasPlan: Bool {
         kind == .smoothOverlap || kind == .silenceTrim || kind == .beatMatch
+    }
+
+    public var transitionLabel: String {
+        switch kind {
+        case .beatMatch: return "Beat-matched crossfade"
+        case .smoothOverlap: return "Smooth overlap crossfade"
+        case .silenceTrim: return "Silence trim + micro-splice"
+        case .noMatch: return "Gapless clean cut"
+        case .waiting: return "Waiting"
+        case .checking: return "Analyzing"
+        case .excluded: return "Preserved"
+        case .failed: return "Fallback"
+        }
+    }
+
+    public var decisionDetail: String {
+        criteria ?? detail ?? explanation
     }
 
     public var headline: String {
@@ -151,6 +171,35 @@ struct SmartFade {
     static func analysisWindow(_ limit: Int) -> Int {
         guard choices.contains(limit), limit > 0 else { return 0 }
         return min(12_000, max(6_000, limit + 2_000))
+    }
+
+    static func validDuration(_ seconds: Double?) -> Double? {
+        guard let seconds, seconds.isFinite, (0.8...3600).contains(seconds) else { return nil }
+        return seconds
+    }
+
+    static func remainingTime(itemDuration: Double, catalogDuration: Double?,
+                              playbackSeconds: Double, fallbackPosition: Double) -> (duration: Double, remaining: Double, exact: Bool)? {
+        let pos: Double
+        if playbackSeconds.isFinite && playbackSeconds >= 0 {
+            pos = playbackSeconds
+        } else if fallbackPosition.isFinite && fallbackPosition >= 0 {
+            pos = fallbackPosition
+        } else {
+            pos = 0
+        }
+        if let exact = validDuration(itemDuration) {
+            return (exact, exact - pos, true)
+        }
+        if let catalog = validDuration(catalogDuration) {
+            return (catalog, catalog - pos, false)
+        }
+        return nil
+    }
+
+    static func canRetryRead(remaining: Double?, speed: Float, limit: Int) -> Bool {
+        guard let remaining, remaining.isFinite, speed.isFinite, speed > 0 else { return false }
+        return remaining > max(8, Double(limit) / 1000 + 3) * max(1, Double(speed)) + 2.5
     }
 
     // Analysis assets can use a quick duration estimate. Locate the tail
@@ -429,12 +478,25 @@ struct SmartFade {
 
     func makeSummary(from: Track, to: Track, limit: Int) -> SmartFadeSummary {
         let kind: SmartFadeKind
+        let criteria: String
+        let trimNote = (tailSilence > 0 || headStart > 0)
+            ? " with \(tailSilence) ms tail and \(headStart) ms head silence trimmed"
+            : ""
         if rhythmic {
             kind = .beatMatch
+            criteria = "No soft edges or silence detected (0 ms tail, 0 ms head), and rhythmic pulses aligned within the \(Self.formatMs(limit)) cap for a \(overlap) ms beat-matched crossfade."
         } else if overlap <= 50 && (tailSilence + headStart) >= 200 {
             kind = .silenceTrim
+            criteria = "Soft edges were under 400 ms (\(tailSoft) ms outro, \(headSoft) ms intro), while measured dead air totaled \(tailSilence + headStart) ms (\(tailSilence) ms tail + \(headStart) ms head ≥ 200 ms). Trimming silence with a \(overlap) ms micro-splice."
         } else {
             kind = .smoothOverlap
+            if tailSoft > 0 && headSoft > 0 {
+                criteria = "Measured \(tailSoft) ms soft outro and \(headSoft) ms soft intro (cap \(limit) ms) → \(overlap) ms overlap (fade-out \(fadeOut) ms, fade-in \(fadeIn) ms)\(trimNote)."
+            } else if tailSoft > 0 {
+                criteria = "Measured \(tailSoft) ms soft outro against a strong intro (cap \(limit) ms) → \(overlap) ms overlap (fade-out \(fadeOut) ms, fade-in \(fadeIn) ms)\(trimNote)."
+            } else {
+                criteria = "Measured \(headSoft) ms soft intro after a strong outro (cap \(limit) ms) → \(overlap) ms overlap (fade-out \(fadeOut) ms, fade-in \(fadeIn) ms)\(trimNote)."
+            }
         }
         let (tailBins, headBins) = Self.normalizedWaveforms(
             tail: tail, head: head,
@@ -459,18 +521,27 @@ struct SmartFade {
             headGainDb: headReference.trackGainDB?.isFinite == true ? headReference.trackGainDB : nil,
             tailBins: tailBins,
             headBins: headBins,
-            binMs: 100
+            binMs: 100,
+            criteria: criteria
         )
     }
 
     static func noMatchSummary(from: Track, to: Track, limit: Int, tail: Edge, head: Edge,
-                               outgoing: Reference, incoming: Reference) -> SmartFadeSummary {
+                               outgoing: Reference, incoming: Reference, reason: String? = nil) -> SmartFadeSummary {
         let a = tail.cue(outgoing), b = head.cue(incoming)
         let (tailBins, headBins) = normalizedWaveforms(
             tail: tail, head: head,
             tailGain: outgoing.gain, headGain: incoming.gain,
             tailBody: a.body, headBody: b.body
         )
+        let criteria: String
+        if let reason {
+            criteria = reason
+        } else if a.silentWindow && b.silentWindow {
+            criteria = "Both edges were silent across the \(analysisWindow(limit) / 1000)s analysis window, so Smart Fade keeps a clean gapless cut rather than trimming into uncertain silence."
+        } else {
+            criteria = "Measured \(a.soft) ms soft outro, \(b.soft) ms soft intro (need ≥ 400 ms), \(a.silence) ms tail silence, and \(b.silence) ms head silence (total \(a.silence + b.silence) ms, need ≥ 200 ms to splice) with no rhythmic beat match — playing a clean gapless cut."
+        }
         return SmartFadeSummary(
             kind: .noMatch,
             fromTitle: from.title,
@@ -486,7 +557,8 @@ struct SmartFade {
             headGainDb: incoming.trackGainDB?.isFinite == true ? incoming.trackGainDB : nil,
             tailBins: tailBins,
             headBins: headBins,
-            binMs: 100
+            binMs: 100,
+            criteria: criteria
         )
     }
 

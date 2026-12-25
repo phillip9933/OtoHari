@@ -336,9 +336,11 @@ private struct SignalStageNode<Body: View>: View {
     let badge: String?
     let last: Bool
     var interactive: Bool = false
+    var onTap: (() -> Void)? = nil
     @ViewBuilder let bodyContent: () -> Body
 
-    var body: some View {
+    @ViewBuilder
+    private var rowContent: some View {
         let dot = tone.color(colors)
         HStack(alignment: .top, spacing: television ? 20 : 12) {
             VStack(spacing: 0) {
@@ -361,15 +363,33 @@ private struct SignalStageNode<Body: View>: View {
                     Text(title).font(.headline).foregroundStyle(colors.text)
                     Spacer(minLength: 4)
                     if let badge { SignalPill(label: badge, tone: tone) }
+                    if onTap != nil {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: television ? 16 : 11, weight: .semibold))
+                            .foregroundStyle(colors.muted.opacity(0.75))
+                            .accessibilityHidden(true)
+                    }
                 }
                 bodyContent()
             }
             .padding(.bottom, last ? 2 : (television ? 22 : 14))
         }
-        .accessibilityElement(children: interactive ? .contain : .combine)
-        #if os(tvOS)
-        .focusable()
-        #endif
+        .contentShape(Rectangle())
+    }
+
+    var body: some View {
+        if let onTap {
+            Button(action: onTap) {
+                rowContent
+            }
+            .buttonStyle(.plain)
+        } else {
+            rowContent
+                .accessibilityElement(children: interactive ? .contain : .combine)
+                #if os(tvOS)
+                .focusable()
+                #endif
+        }
     }
 }
 
@@ -411,8 +431,18 @@ struct SignalReport: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 4)
             }
-        }.padding(television ? 44 : 20).listeningSheetSurface()
+        }
+        .padding(television ? 44 : 20)
+        .listeningSheetSurface()
+        #if os(iOS)
+        .presentationDragIndicator(.visible)
+        #endif
     }
+}
+
+private enum SignalStage: String, Identifiable {
+    case file, delivery, processing, smartFades, output
+    var id: String { rawValue }
 }
 
 private struct SignalDetails: View {
@@ -425,9 +455,7 @@ private struct SignalDetails: View {
     let track: Track
     var dismiss: (() -> Void)? = nil
     @State private var source: String?
-    #if os(iOS)
-    @State private var showFadePlan = false
-    #endif
+    @State private var selectedStage: SignalStage?
 
     var body: some View {
         let sourceText = source ?? language[.signalChecking]
@@ -437,23 +465,27 @@ private struct SignalDetails: View {
         let sourceBadge: String? = sourceHiRes ? "HI-RES" : (sourceLossless ? "LOSSLESS" : nil)
         let current = track.id == player.current?.id
 
+        let failure = current ? player.playbackFailure : nil
+        let stream = current ? (player.streamInfo ?? player.failedAttempt) : nil
+        let ready = current && stream != nil && failure == nil
+        let format = stream?.format ?? ""
+        // “Original after conversion declined” still delivers the original file.
+        let converted = stream?.delivery?.response == AppLanguage.en[.signalFileLive]
+        let streamLossless = ready && !converted && (signalIsLossless(format) || (sourceLossless && format.isEmpty))
+        let deliveryTone: SignalTone = streamLossless ? .lossless : .standard
+        let deliveryBadge: String? = !ready ? nil : converted ? "CONVERTED"
+            : (stream?.source.localizedCaseInsensitiveContains("download") == true || stream?.source.localizedCaseInsensitiveContains("cache") == true ? "LOCAL"
+            : (streamLossless ? "DIRECT" : nil))
+        let sound = current ? player.signalProcessing : nil
+        let dspActive = (sound?.enabled == true) || (sound.map { $0.gain != .off } == true) || abs(player.speed - 1) > 0.01
+        let processingTone: SignalTone = dspActive ? .enhanced : .lossless
+        let processingBadge = dspActive ? "ENHANCED" : "BYPASSED"
+        let output = prefs.equalizer.output
+        let outputTitle = output?.name ?? language[.signalOutput]
+        let deliveryTitle = stream.map { language.signalValue($0.source) } ?? language[.signalPlayback]
+
         VStack(alignment: .leading, spacing: 0) {
             if current {
-                let failure = player.playbackFailure
-                let stream = player.streamInfo ?? player.failedAttempt
-                let ready = stream != nil && failure == nil
-                let format = stream?.format ?? ""
-                // “Original after conversion declined” still delivers the original file.
-                let converted = stream?.delivery?.response == AppLanguage.en[.signalFileLive]
-                let streamLossless = ready && !converted && (signalIsLossless(format) || (sourceLossless && format.isEmpty))
-                let deliveryTone: SignalTone = streamLossless ? .lossless : .standard
-                let deliveryBadge: String? = !ready ? nil : converted ? "CONVERTED"
-                    : (stream?.source.localizedCaseInsensitiveContains("download") == true || stream?.source.localizedCaseInsensitiveContains("cache") == true ? "LOCAL"
-                    : (streamLossless ? "DIRECT" : nil))
-                let sound = player.signalProcessing
-                let dspActive = (sound?.enabled == true) || (sound.map { $0.gain != .off } == true) || abs(player.speed - 1) > 0.01
-                let processingTone: SignalTone = dspActive ? .enhanced : .lossless
-                let processingBadge = dspActive ? "ENHANCED" : "BYPASSED"
                 let overallTone: SignalTone = !streamLossless ? .standard : (dspActive ? .enhanced : .lossless)
                 let overallLabel = !ready ? language[.signalPlayback] : overallTone == .lossless && sourceHiRes ? "Hi-Res Lossless"
                     : overallTone == .lossless ? "Lossless"
@@ -478,11 +510,12 @@ private struct SignalDetails: View {
                 .padding(.bottom, 16)
 
                 // Direction A: Connected vertical signal chain
-                SignalStageNode(title: language[.signalFile], tone: sourceTone, badge: sourceBadge, last: false) {
+                SignalStageNode(title: language[.signalFile], tone: sourceTone, badge: sourceBadge, last: false,
+                                onTap: { selectedStage = .file }) {
                     Text(sourceText).font(.subheadline).foregroundStyle(colors.muted)
                 }
-                SignalStageNode(title: stream.map { language.signalValue($0.source) } ?? language[.signalPlayback],
-                                tone: deliveryTone, badge: deliveryBadge, last: false) {
+                SignalStageNode(title: deliveryTitle, tone: deliveryTone, badge: deliveryBadge, last: false,
+                                onTap: { selectedStage = .delivery }) {
                     if let failure {
                         Text(failure).font(.subheadline).foregroundStyle(colors.text)
                     } else {
@@ -497,7 +530,8 @@ private struct SignalDetails: View {
                     }
                 }
                 if let sound {
-                    SignalStageNode(title: language[.signalProcessing], tone: processingTone, badge: processingBadge, last: false) {
+                    SignalStageNode(title: language[.signalProcessing], tone: processingTone, badge: processingBadge, last: false,
+                                    onTap: { selectedStage = .processing }) {
                         Text(language[.speed] + " · " + speedLabel(player.speed)).font(.subheadline).foregroundStyle(colors.muted)
                         Text(language[.signalEqualizer] + " · " + (sound.enabled ? language[.signalEnabled] : language[.signalDisabled])).font(.subheadline).foregroundStyle(colors.muted)
                         Text(language[.signalGain] + " · " + language.signalValue(sound.gain.rawValue)).font(.subheadline).foregroundStyle(colors.muted)
@@ -525,7 +559,8 @@ private struct SignalDetails: View {
                         case .waiting: return nil
                         }
                     }()
-                    SignalStageNode(title: language[.smartFades], tone: fadeTone, badge: fadeBadge, last: false, interactive: summary != nil && !television) {
+                    SignalStageNode(title: language[.smartFades], tone: fadeTone, badge: fadeBadge, last: false,
+                                    onTap: { selectedStage = .smartFades }) {
                         Text(language[reason]).font(.subheadline).foregroundStyle(colors.muted)
                         if let summary {
                             Text(summary.headline)
@@ -537,27 +572,11 @@ private struct SignalDetails: View {
                                     .foregroundStyle(colors.muted)
                                     .lineLimit(1)
                             }
-                            #if os(iOS)
-                            Button {
-                                showFadePlan = true
-                            } label: {
-                                Text("\(language[summary.hasPlan ? .fadePlanInspect : .fadePlanWhy]) ›")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(summary.hasPlan ? colors.accent : colors.text)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .background(colors.phoneRaised, in: Capsule())
-                                    .overlay(Capsule().stroke((summary.hasPlan ? colors.accent : colors.muted).opacity(0.45), lineWidth: 1))
-                            }
-                            .buttonStyle(.plain)
-                            .padding(.top, 4)
-                            #endif
                         }
                     }
                 }
-                let output = prefs.equalizer.output
-                let outputTitle = output?.name ?? language[.signalOutput]
-                SignalStageNode(title: outputTitle, tone: streamLossless ? .lossless : .standard, badge: nil, last: true) {
+                SignalStageNode(title: outputTitle, tone: streamLossless ? .lossless : .standard, badge: nil, last: true,
+                                onTap: { selectedStage = .output }) {
                     if let output, !output.format.isEmpty {
                         Text(output.format).font(.subheadline).foregroundStyle(colors.muted)
                         Text(language[.signalSystem]).font(.caption).foregroundStyle(colors.muted)
@@ -566,20 +585,9 @@ private struct SignalDetails: View {
                             .font(.subheadline).foregroundStyle(colors.muted)
                     }
                 }
-
-                // Direction C: Quick-jump audio tools strip on iOS
-                #if os(iOS)
-                if let openSetting {
-                    HStack(spacing: 8) {
-                        jumpButton(language[.equalizer], topic: .equalizer, open: openSetting)
-                        jumpButton(language[.quality], topic: .quality, open: openSetting)
-                        jumpButton(language[.fades], topic: .fades, open: openSetting)
-                    }
-                    .padding(.top, 14)
-                }
-                #endif
             } else {
-                SignalStageNode(title: language[.signalFile], tone: sourceTone, badge: sourceBadge, last: true) {
+                SignalStageNode(title: language[.signalFile], tone: sourceTone, badge: sourceBadge, last: true,
+                                onTap: { selectedStage = .file }) {
                     Text(sourceText).font(.subheadline).foregroundStyle(colors.muted)
                 }
             }
@@ -594,43 +602,234 @@ private struct SignalDetails: View {
             let audio = TrackReport(track, stored: saved).audio
             source = value ?? (audio.isEmpty ? language[.appUnavailable] : audio + " · " + language[.signalMetadata])
         }
-        #if os(iOS)
-        .onChange(of: track.id) { _ in showFadePlan = false }
-        .onChange(of: player.smartFadeSummary == nil) { missing in
-            if missing { showFadePlan = false }
-        }
-        .sheet(isPresented: $showFadePlan) {
-            if let summary = player.smartFadeSummary {
-                SmartFadePlanSheet(
-                    summary: summary,
-                    openSettings: openSetting.map { open in
-                        {
-                            showFadePlan = false
-                            dismiss?()
-                            open(.fades)
+        .onChange(of: track.id) { _ in selectedStage = nil }
+        .sheet(item: $selectedStage) { stage in
+            Group {
+                if stage == .smartFades {
+                    let summary = player.smartFadeSummary ?? SmartFadeSummary(
+                        kind: .waiting,
+                        fromTitle: track.title,
+                        fromArtist: track.artistName,
+                        toTitle: "",
+                        toArtist: "",
+                        limitMs: player.preferences.smartFade,
+                        detail: player.smartFadeStatus.map { language[$0] } ?? "Smart Fade status is updating.",
+                        criteria: player.smartFadeStatus.map { language[$0] } ?? "Smart Fade status is updating."
+                    )
+                    SmartFadePlanSheet(
+                        summary: summary,
+                        openSettings: openSetting.map { open in
+                            {
+                                selectedStage = nil
+                                dismiss?()
+                                open(.fades)
+                            }
                         }
-                    }
-                )
+                    )
+                } else {
+                    SignalStageDetailSheet(
+                        stage: stage,
+                        track: track,
+                        sourceText: sourceText,
+                        sourceTone: sourceTone,
+                        sourceBadge: sourceBadge,
+                        deliveryTitle: deliveryTitle,
+                        deliveryTone: deliveryTone,
+                        deliveryBadge: deliveryBadge,
+                        stream: stream,
+                        failure: failure,
+                        converted: converted,
+                        sound: sound,
+                        dspActive: dspActive,
+                        processingTone: processingTone,
+                        processingBadge: processingBadge,
+                        speed: player.speed,
+                        output: output,
+                        streamLossless: streamLossless
+                    )
+                }
             }
+            #if os(iOS)
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+            #endif
         }
-        #endif
     }
-
-    #if os(iOS)
-    private func jumpButton(_ label: String, topic: SettingsTopic, open: @escaping (SettingsTopic) -> Void) -> some View {
-        Button {
-            dismiss?()
-            open(topic)
-        } label: {
-            Text(label).font(.caption.weight(.semibold))
-                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity)
-        }.listeningSecondary()
-    }
-    #endif
 }
 
-#if os(iOS)
+private struct SignalStageDetailSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.appLanguage) private var language
+    @Environment(\.listeningColors) private var colors
+
+    let stage: SignalStage
+    let track: Track
+    let sourceText: String
+    let sourceTone: SignalTone
+    let sourceBadge: String?
+    let deliveryTitle: String
+    let deliveryTone: SignalTone
+    let deliveryBadge: String?
+    let stream: StreamInfo?
+    let failure: String?
+    let converted: Bool
+    let sound: SoundSettings?
+    let dspActive: Bool
+    let processingTone: SignalTone
+    let processingBadge: String
+    let speed: Float
+    let output: OutputDevice?
+    let streamLossless: Bool
+
+    private var title: String {
+        switch stage {
+        case .file: return language[.signalFile]
+        case .delivery: return deliveryTitle
+        case .processing: return language[.signalProcessing]
+        case .smartFades: return language[.smartFades]
+        case .output: return output?.name ?? language[.signalOutput]
+        }
+    }
+
+    private var badge: String? {
+        switch stage {
+        case .file: return sourceBadge
+        case .delivery: return deliveryBadge
+        case .processing: return processingBadge
+        case .smartFades: return nil
+        case .output: return output?.external == true ? "EXTERNAL" : (streamLossless ? "LOSSLESS" : nil)
+        }
+    }
+
+    private var tone: SignalTone {
+        switch stage {
+        case .file: return sourceTone
+        case .delivery: return deliveryTone
+        case .processing: return processingTone
+        case .smartFades: return .standard
+        case .output: return streamLossless ? .lossless : .standard
+        }
+    }
+
+    private var explanation: String {
+        switch stage {
+        case .file:
+            return "The master file stored in your DroppedNeedle library before any streaming conversion, DSP, or hardware output resampling."
+        case .delivery:
+            if let failure {
+                return "Playback ran into an issue loading this stream: \(failure)"
+            }
+            if converted {
+                return "DroppedNeedle is transcoding the library file in real time to match your active streaming quality setting."
+            }
+            if stream?.source.localizedCaseInsensitiveContains("download") == true ||
+                stream?.source.localizedCaseInsensitiveContains("cache") == true {
+                return "Audio is read directly from a local copy stored on this device without streaming over the network."
+            }
+            if streamLossless {
+                return "Streaming the original lossless file directly from DroppedNeedle with no server-side transcoding."
+            }
+            return "Streaming directly from DroppedNeedle using the active playback source."
+        case .processing:
+            if dspActive {
+                return "Client-side audio processing is active. Speed, Equalizer, or ReplayGain adjusts the decoded signal before it reaches the output device."
+            }
+            return "All client-side DSP (playback speed at 1.0×, Equalizer off, ReplayGain off) is bypassed so the decoded audio passes through untouched."
+        case .smartFades:
+            return "Analyzes the outgoing outro and incoming intro to plan silence trimming, smooth crossfades, or beat-matched overlaps."
+        case .output:
+            if output?.external == true {
+                return "Audio is routed to an external AirPlay or receiver output. Smart Fades and local equalizer adjustments may be bypassed for external playback."
+            }
+            return "The active system audio route (device speaker, wired headphones, USB DAC, or Bluetooth). iOS/tvOS handles final hardware buffering and rate matching."
+        }
+    }
+
+    @ViewBuilder
+    private func detailRow(_ label: String, _ value: String) -> some View {
+        HStack(spacing: 8) {
+            Text(label).font(.subheadline).foregroundStyle(colors.muted)
+            Spacer(minLength: 8)
+            Text(value).font(.subheadline.weight(.medium)).foregroundStyle(colors.text)
+                .multilineTextAlignment(.trailing)
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: television ? 18 : 14) {
+            HStack(spacing: 8) {
+                Text(title).font(.title3.bold()).foregroundStyle(colors.text)
+                    .accessibilityAddTraits(.isHeader)
+                if let badge { SignalPill(label: badge, tone: tone) }
+                Spacer(minLength: 0)
+                #if os(iOS)
+                PhoneAlbumButton(label: language[.close], icon: "x") { dismiss() }
+                #else
+                Button(language[.close]) { dismiss() }
+                #endif
+            }
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(explanation)
+                        .font(.subheadline)
+                        .foregroundStyle(colors.text)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                        .background(colors.phoneRaised, in: RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(tone.color(colors).opacity(0.32), lineWidth: 1))
+
+                    VStack(spacing: 2) {
+                        switch stage {
+                        case .file:
+                            detailRow("Track", track.title)
+                            if !track.artistName.isEmpty { detailRow("Artist", track.artistName) }
+                            detailRow("Source format", sourceText)
+                        case .delivery:
+                            detailRow("Transport", deliveryTitle)
+                            if let failure {
+                                detailRow("Status", failure)
+                            } else {
+                                let format = stream?.format ?? ""
+                                detailRow("Stream format", format.isEmpty ? language[.signalFormat] : format)
+                            }
+                            if let delivery = stream?.delivery {
+                                detailRow(language[.signalProfile], language.signalValue(delivery.profile))
+                                detailRow(language[.signalRequested], language.signalValue(delivery.requested))
+                                if let response = delivery.response {
+                                    detailRow(language[.signalResponse], language.signalValue(response))
+                                }
+                            }
+                        case .processing:
+                            detailRow(language[.speed], speedLabel(speed))
+                            if let sound {
+                                detailRow(language[.signalEqualizer], sound.enabled ? language[.signalEnabled] : language[.signalDisabled])
+                                detailRow(language[.signalGain], language.signalValue(sound.gain.rawValue))
+                            }
+                            detailRow("Status", dspActive ? "Active DSP" : "Bit-untouched bypass")
+                        case .smartFades:
+                            EmptyView()
+                        case .output:
+                            detailRow("Device", output?.name ?? language[.signalOutput])
+                            if let output, !output.format.isEmpty {
+                                detailRow("Hardware format", output.format)
+                                detailRow("Route", language[.signalSystem])
+                            } else {
+                                detailRow("Route", output?.external == true ? language[.signalAirplay] : language[.signalOutputFormat])
+                            }
+                        }
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+        }
+        .padding(television ? 44 : 20)
+        .listeningSheetSurface()
+    }
+}
+
 private struct SmartFadePlanSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appLanguage) private var language
@@ -675,6 +874,11 @@ private struct SmartFadePlanSheet: View {
     private static let skyColor = Color(red: 0.420, green: 0.796, blue: 1.0)
     private static let amberColor = Color(red: 0.941, green: 0.706, blue: 0.298)
 
+    private func formatExactMs(_ ms: Int) -> String {
+        if ms < 1000 { return "\(ms) ms" }
+        return "\(SmartFadeSummary.formatMs(ms)) (\(ms) ms)"
+    }
+
     @ViewBuilder
     private func metricRow(_ label: String, _ value: String) -> some View {
         HStack(spacing: 8) {
@@ -688,62 +892,77 @@ private struct SmartFadePlanSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: television ? 18 : 14) {
             HStack(spacing: 8) {
                 Text(language[.fadePlanTitle]).font(.title3.bold()).foregroundStyle(colors.text)
                     .accessibilityAddTraits(.isHeader)
                 SignalPill(label: pillLabel, tone: tone)
                 Spacer(minLength: 0)
+                #if os(iOS)
                 PhoneAlbumButton(label: language[.close], icon: "x") { dismiss() }
+                #else
+                Button(language[.close]) { dismiss() }
+                #endif
             }
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     // Outgoing -> Incoming track pair card
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 8) {
-                            Circle().fill(colors.accent).frame(width: 8, height: 8)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(language[.fadePlanOutgoing].uppercased())
-                                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
-                                    .foregroundStyle(colors.muted)
-                                Text(summary.fromTitle).font(.subheadline.weight(.semibold)).foregroundStyle(colors.text).lineLimit(1)
-                                if !summary.fromArtist.isEmpty {
-                                    Text(summary.fromArtist).font(.caption).foregroundStyle(colors.muted).lineLimit(1)
+                    if !summary.toTitle.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 8) {
+                                Circle().fill(colors.accent).frame(width: 8, height: 8)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(language[.fadePlanOutgoing].uppercased())
+                                        .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                                        .foregroundStyle(colors.muted)
+                                    Text(summary.fromTitle).font(.subheadline.weight(.semibold)).foregroundStyle(colors.text).lineLimit(1)
+                                    if !summary.fromArtist.isEmpty {
+                                        Text(summary.fromArtist).font(.caption).foregroundStyle(colors.muted).lineLimit(1)
+                                    }
                                 }
+                                Spacer(minLength: 0)
                             }
-                            Spacer(minLength: 0)
-                        }
-                        Divider().overlay(colors.line)
-                        HStack(spacing: 8) {
-                            Circle().fill(Self.skyColor).frame(width: 8, height: 8)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(language[.fadePlanIncoming].uppercased())
-                                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
-                                    .foregroundStyle(colors.muted)
-                                Text(summary.toTitle).font(.subheadline.weight(.semibold)).foregroundStyle(colors.text).lineLimit(1)
-                                if !summary.toArtist.isEmpty {
-                                    Text(summary.toArtist).font(.caption).foregroundStyle(colors.muted).lineLimit(1)
+                            Divider().overlay(colors.line)
+                            HStack(spacing: 8) {
+                                Circle().fill(Self.skyColor).frame(width: 8, height: 8)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(language[.fadePlanIncoming].uppercased())
+                                        .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                                        .foregroundStyle(colors.muted)
+                                    Text(summary.toTitle).font(.subheadline.weight(.semibold)).foregroundStyle(colors.text).lineLimit(1)
+                                    if !summary.toArtist.isEmpty {
+                                        Text(summary.toArtist).font(.caption).foregroundStyle(colors.muted).lineLimit(1)
+                                    }
                                 }
+                                Spacer(minLength: 0)
                             }
-                            Spacer(minLength: 0)
                         }
+                        .padding(12)
+                        .background(colors.phoneRaised, in: RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(colors.line, lineWidth: 1))
                     }
-                    .padding(12)
-                    .background(colors.phoneRaised, in: RoundedRectangle(cornerRadius: 12))
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(colors.line, lineWidth: 1))
 
                     if !summary.tailBins.isEmpty && !summary.headBins.isEmpty {
                         SmartFadeWaveformPlot(summary: summary, skyColor: Self.skyColor, amberColor: Self.amberColor)
                     }
 
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 6) {
                         Text(summary.headline)
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(summary.hasPlan ? colors.accent : colors.text)
                         Text(summary.explanation)
                             .font(.caption)
                             .foregroundStyle(colors.muted)
+                        if let criteria = summary.criteria, !criteria.isEmpty, criteria != summary.explanation {
+                            Divider().overlay(colors.line).padding(.vertical, 2)
+                            Text(summary.hasPlan || summary.kind == .noMatch ? "DECISION CRITERIA" : "DIAGNOSTIC")
+                                .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(colors.muted)
+                            Text(criteria)
+                                .font(.caption)
+                                .foregroundStyle(colors.text)
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(12)
@@ -752,25 +971,32 @@ private struct SmartFadePlanSheet: View {
 
                     VStack(spacing: 2) {
                         metricRow(language[.fadePlanMode], modeLabel)
-                        if summary.overlapMs > 0 {
-                            metricRow(language[.fadePlanOverlap], SmartFadeSummary.formatMs(summary.overlapMs))
-                        }
-                        if summary.tailSilenceMs > 0 {
-                            metricRow(language[.fadePlanTailTrim], SmartFadeSummary.formatMs(summary.tailSilenceMs))
-                        }
-                        if summary.headSilenceMs > 0 {
-                            metricRow(language[.fadePlanHeadTrim], SmartFadeSummary.formatMs(summary.headSilenceMs))
+                        if summary.hasPlan || summary.kind == .noMatch {
+                            metricRow(language[.fadePlanOverlap],
+                                      summary.overlapMs > 0 ? formatExactMs(summary.overlapMs) : "0 ms (gapless)")
+                            metricRow(language[.fadePlanTailTrim], formatExactMs(summary.tailSilenceMs))
+                            metricRow(language[.fadePlanHeadTrim], formatExactMs(summary.headSilenceMs))
+                        } else {
+                            if summary.overlapMs > 0 {
+                                metricRow(language[.fadePlanOverlap], formatExactMs(summary.overlapMs))
+                            }
+                            if summary.tailSilenceMs > 0 {
+                                metricRow(language[.fadePlanTailTrim], formatExactMs(summary.tailSilenceMs))
+                            }
+                            if summary.headSilenceMs > 0 {
+                                metricRow(language[.fadePlanHeadTrim], formatExactMs(summary.headSilenceMs))
+                            }
                         }
                         if summary.tailSoftMs > 0 || summary.headSoftMs > 0 {
-                            let tailPart = summary.tailSoftMs > 0 ? SmartFadeSummary.formatMs(summary.tailSoftMs) : "—"
-                            let headPart = summary.headSoftMs > 0 ? SmartFadeSummary.formatMs(summary.headSoftMs) : "—"
+                            let tailPart = summary.tailSoftMs > 0 ? formatExactMs(summary.tailSoftMs) : "0 ms"
+                            let headPart = summary.headSoftMs > 0 ? formatExactMs(summary.headSoftMs) : "0 ms"
                             metricRow(language[.fadePlanSoftEdges], "\(tailPart) / \(headPart)")
                         }
                         if summary.hasPlan && (summary.fadeOutMs > 0 || summary.fadeInMs > 0) {
                             metricRow(language[.fadePlanRamps],
-                                      "\(SmartFadeSummary.formatMs(summary.fadeOutMs)) / \(SmartFadeSummary.formatMs(summary.fadeInMs))")
+                                      "\(formatExactMs(summary.fadeOutMs)) / \(formatExactMs(summary.fadeInMs))")
                         }
-                        metricRow(language[.fadePlanCap], SmartFadeSummary.formatMs(summary.limitMs))
+                        metricRow(language[.fadePlanCap], formatExactMs(summary.limitMs))
                         if summary.tailGainDb != nil || summary.headGainDb != nil {
                             let outDb = summary.tailGainDb.map { String(format: "%+.1f dB", $0) } ?? "—"
                             let inDb = summary.headGainDb.map { String(format: "%+.1f dB", $0) } ?? "—"
@@ -787,7 +1013,7 @@ private struct SmartFadePlanSheet: View {
                 .padding(.vertical, 4)
             }
         }
-        .padding(20)
+        .padding(television ? 44 : 20)
         .listeningSheetSurface()
     }
 }
@@ -932,5 +1158,4 @@ private struct SmartFadeWaveformPlot: View {
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(colors.line, lineWidth: 1))
     }
 }
-#endif
 #endif

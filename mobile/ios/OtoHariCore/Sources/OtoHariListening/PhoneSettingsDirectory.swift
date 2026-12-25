@@ -42,6 +42,11 @@ enum SettingsTab: CaseIterable {
 #endif
 
 #if os(iOS)
+enum SettingsCategory: String, CaseIterable, Identifiable {
+    case playback, appearance, layouts, storage, account, app, server
+    var id: String { rawValue }
+}
+
 private func formatQuality(_ quality: StreamQuality) -> String {
     switch quality.codec {
     case .original: return "Original"
@@ -75,11 +80,37 @@ struct PhoneSettingsHeader: View {
     }
 }
 
+private struct DirectorySettingsHeader<Trailing: View>: View {
+    @Environment(\.listeningColors) private var colors
+    let title: String
+    let back: () -> Void
+    @ViewBuilder let trailing: () -> Trailing
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(alignment: .center) {
+                AppGlyph(name: "symbol").frame(width: 54, height: 34).foregroundStyle(colors.accent)
+                    .accessibilityElement(children: .ignore).accessibilityLabel("OtoHari")
+                Spacer(minLength: 8)
+                trailing()
+            }
+            Button(action: back) {
+                HStack(spacing: 6) {
+                    AppGlyph(name: "chevron_left").frame(width: 16, height: 16)
+                    Text(title).font(.body.weight(.semibold))
+                }.foregroundStyle(colors.accent).frame(minHeight: 48).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+        }
+    }
+}
+
 struct PhoneSettingsDirectory: View {
     let session: DroppedNeedle.LibrarySession
     let player: LibraryPlayer
     @Binding var query: String
     var tab: Binding<SettingsTab>? = nil
+    var category: Binding<SettingsCategory?>? = nil
+    var profileRevision: Int = 0
     let offline: Bool
     let matches: Set<SettingsTopic>
     let back: () -> Void
@@ -89,6 +120,7 @@ struct PhoneSettingsDirectory: View {
     let signOut: () -> Void
     let open: (SettingsTopic) -> Void
     @State private var localTab: SettingsTab = .audio
+    @State private var localCategory: SettingsCategory?
 
     var body: some View {
         PhoneSettingsDirectoryBody(
@@ -97,6 +129,8 @@ struct PhoneSettingsDirectory: View {
             prefs: player.preferences,
             query: $query,
             tab: tab ?? $localTab,
+            category: category ?? $localCategory,
+            profileRevision: profileRevision,
             offline: offline,
             matches: matches,
             back: back,
@@ -112,6 +146,7 @@ struct PhoneSettingsDirectory: View {
 private struct PhoneSettingsDirectoryBody: View {
     @Environment(\.appLanguage) private var language
     @Environment(\.listeningColors) private var colors
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .footnote) private var minimumWidth: CGFloat = 58
     @FocusState private var searching: Bool
     @State private var page: AppPage?
@@ -119,11 +154,17 @@ private struct PhoneSettingsDirectoryBody: View {
     @State private var roleFailed = false
     @State private var permissions = 0
     @State private var tool: AdminPage?
+    @State private var showServerQR = false
+    @State private var headerProfile: AccountProfile?
+    @State private var headerPhoto: Data?
+    @State private var offlineProfileAlert = false
     let session: DroppedNeedle.LibrarySession
     @ObservedObject var player: LibraryPlayer
     @ObservedObject var prefs: PlaybackPreferences
     @Binding var query: String
     @Binding var tab: SettingsTab
+    @Binding var category: SettingsCategory?
+    let profileRevision: Int
     let offline: Bool
     let matches: Set<SettingsTopic>
     let back: () -> Void
@@ -132,6 +173,20 @@ private struct PhoneSettingsDirectoryBody: View {
     let downloadOptions: (() -> Void)?
     let signOut: () -> Void
     let open: (SettingsTopic) -> Void
+
+    private struct AvatarCheck: Equatable {
+        let server: String
+        let offline: Bool
+        let revision: Int
+    }
+
+    private struct CategoryCard: Identifiable {
+        let category: SettingsCategory
+        let title: String
+        let summary: String
+        let icon: String
+        var id: SettingsCategory { category }
+    }
 
     private struct Row: Identifiable {
         let title: String
@@ -206,8 +261,8 @@ private struct PhoneSettingsDirectoryBody: View {
             return Row(title: title, icon: icon, value: detail, highlight: highlight) { open(value) }
         }
         func shortcut(_ label: String, _ icon: String, detail: String? = nil, highlight: Bool = false,
-                      _ action: @escaping () -> Void) -> Row? {
-            let search = label == labels.downloads ? label + " playback cache upcoming songs tracks ahead 先読み save artwork lyrics covers prepare waveforms automatic downloads quality unmetered playlists 歌詞 波形" : label
+                      keywords: String? = nil, _ action: @escaping () -> Void) -> Row? {
+            let search = keywords ?? (label == labels.downloads ? label + " playback cache upcoming songs tracks ahead 先読み save artwork lyrics covers prepare waveforms automatic downloads quality unmetered playlists 歌詞 波形" : label)
             guard words.allSatisfy({ search.localizedCaseInsensitiveContains($0) }) else { return nil }
             return Row(title: label, icon: icon, value: detail, highlight: highlight, action: action)
         }
@@ -226,6 +281,12 @@ private struct PhoneSettingsDirectoryBody: View {
 
         var appearanceTheme: [Row] = []
         if let r = topic(.theme, .theme, "palette", detail: prefs.theme.title, highlight: true) { appearanceTheme.append(r) }
+        if isSearching, !offline, prefs.hasListener,
+           let r = shortcut("Popular track flames", "star",
+                            keywords: "Popular track flames album standouts listenbrainz", {
+               searching = false
+               open(.theme)
+           }) { appearanceTheme.append(r) }
         if let r = topic(.buttonStyle, .buttonStyle, "sliders_horizontal") { appearanceTheme.append(r) }
         let dockLabel = prefs.interfaceAppearance.floating ? language[.floating] : language[.docked]
         if let r = topic(.start, .navigationStart, "panel_bottom", detail: dockLabel) { appearanceTheme.append(r) }
@@ -248,10 +309,22 @@ private struct PhoneSettingsDirectoryBody: View {
         if let r = topic(.history, .history, "clock_arrow_left", detail: historyValue, highlight: player.offlineHistory?.enabled == true) { storage.append(r) }
 
         var account: [Row] = []
-        if let r = topic(.profile, .profile, "user_round") { account.append(r) }
+        if isSearching, let r = topic(.profile, .profile, "user_round") { account.append(r) }
         if let r = topic(.devices, .devices, "smartphone") { account.append(r) }
         if let r = topic(.listening, .listening, "headphones") { account.append(r) }
+        if isSearching, !offline, session.libraryAccess != nil,
+           let r = shortcut("One rating for every copy", "star_filled",
+                            keywords: "One rating for every copy share ratings copies library", {
+               searching = false
+               open(.listening)
+           }) { account.append(r) }
         if let r = topic(.discover, .discoverHistory, "compass") { account.append(r) }
+        if session.serverQRAddress != nil,
+           let r = shortcut("Show server QR code", "grid_2x2",
+                            keywords: "Show server QR code address share connect scan", {
+               searching = false
+               showServerQR = true
+           }) { account.append(r) }
         if let r = shortcut(language[.signOut], "log_out", signOut) { account.append(r) }
 
         var app: [Row] = []
@@ -326,25 +399,200 @@ private struct PhoneSettingsDirectoryBody: View {
         }
     }
 
-    private var tabBar: some View {
-        HStack(spacing: 3) {
-            ForEach(SettingsTab.allCases, id: \.self) { item in
-                let active = tab == item
-                Button { tab = item } label: {
-                    Text(item.label(language))
-                        .font(.caption.weight(active ? .bold : .semibold))
-                        .lineLimit(1).minimumScaleFactor(0.78)
-                        .foregroundStyle(active ? colors.onAction : colors.muted)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .background(active ? colors.action : Color.clear, in: RoundedRectangle(cornerRadius: 10))
-                        .contentShape(RoundedRectangle(cornerRadius: 10))
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(active ? .isSelected : [])
+    private func openCategory(_ next: SettingsCategory) {
+        category = next
+        tab = next == .storage ? .storage : .audio
+    }
+
+    private func closeCategory() {
+        category = nil
+        tab = .audio
+    }
+
+    private func initials(for name: String) -> String {
+        name.split(whereSeparator: { $0.isWhitespace }).prefix(2)
+            .compactMap(\.first).map { String($0).uppercased() }.joined()
+    }
+
+    private var profileAvatar: some View {
+        Button {
+            if offline {
+                offlineProfileAlert = true
+            } else {
+                open(.profile)
             }
+        } label: {
+            Group {
+                if let headerPhoto, let image = UIImage(data: headerPhoto) {
+                    Image(uiImage: image).resizable().scaledToFill()
+                } else if let name = headerProfile?.name, !initials(for: name).isEmpty {
+                    Text(initials(for: name))
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(colors.accent)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(colors.phoneRaised)
+                } else {
+                    AppGlyph(name: "user_round")
+                        .frame(width: 20, height: 20)
+                        .foregroundStyle(colors.accent)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(colors.phoneRaised)
+                }
+            }
+            .frame(width: 40, height: 40)
+            .clipShape(Circle())
+            .overlay(Circle().stroke(colors.line.opacity(0.65), lineWidth: 1))
+            .frame(width: 48, height: 48)
+            .contentShape(Circle())
         }
-        .padding(4)
-        .phoneSurface(colors.raised, in: RoundedRectangle(cornerRadius: 14), role: .control)
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(headerProfile.map { "\(language[.profile]), \($0.name)" } ?? language[.profile]))
+        .alert(language[.offline], isPresented: $offlineProfileAlert) {
+            Button(language[.close], role: .cancel) {}
+        } message: {
+            Text(language[.onlineRequired])
+        }
+    }
+
+    private func categoryCards(data: (audioCore: [Row], audioProcessing: [Row], appearanceTheme: [Row], appearanceLayouts: [Row], storage: [Row], account: [Row], app: [Row], server: [Row]), labels: SettingsLabels) -> [CategoryCard] {
+        var cards: [CategoryCard] = []
+        if !data.audioCore.isEmpty || !data.audioProcessing.isEmpty {
+            cards.append(CategoryCard(
+                category: .playback,
+                title: labels.playback,
+                summary: "\(qualityValue) · \(speedLabel(player.speed))",
+                icon: "audio_lines"
+            ))
+        }
+        if !data.appearanceTheme.isEmpty {
+            let dockLabel = prefs.interfaceAppearance.floating ? language[.floating] : language[.docked]
+            cards.append(CategoryCard(
+                category: .appearance,
+                title: language[.settingsTabAppearance],
+                summary: "\(prefs.theme.title) · \(dockLabel)",
+                icon: "palette"
+            ))
+        }
+        if !data.appearanceLayouts.isEmpty {
+            cards.append(CategoryCard(
+                category: .layouts,
+                title: "Layouts",
+                summary: offline ? "\(labels.home), \(labels.library)" : "\(labels.home), \(labels.library), CarPlay",
+                icon: "layout_grid"
+            ))
+        }
+        if player.downloads != nil || !data.storage.isEmpty {
+            let storageSummary: String
+            if offline {
+                storageSummary = language[.offline]
+            } else if let savedCountValue, let storageSizeValue {
+                storageSummary = "\(savedCountValue) · \(storageSizeValue)"
+            } else {
+                storageSummary = savedCountValue ?? storageSizeValue ?? "Cache & offline"
+            }
+            cards.append(CategoryCard(
+                category: .storage,
+                title: labels.storage,
+                summary: storageSummary,
+                icon: "hard_drive"
+            ))
+        }
+        if !data.account.isEmpty {
+            let accountSummary = offline ? language[.signOut] : (session.serverQRAddress != nil ? "Devices, listening, QR" : "Devices & listening")
+            cards.append(CategoryCard(
+                category: .account,
+                title: labels.account,
+                summary: accountSummary,
+                icon: "user_round"
+            ))
+        }
+        if !data.app.isEmpty {
+            let appSummary = offline ? "\(language.title) · \(language[.appAbout])" : "\(language.title) · \(language[.appStats])"
+            cards.append(CategoryCard(
+                category: .app,
+                title: labels.app,
+                summary: appSummary,
+                icon: "info"
+            ))
+        }
+        if !data.server.isEmpty {
+            cards.append(CategoryCard(
+                category: .server,
+                title: "Server administration",
+                summary: "Diagnostics, scans, releases",
+                icon: "sliders_horizontal"
+            ))
+        }
+        return cards
+    }
+
+    private func categoryTitle(_ item: SettingsCategory, labels: SettingsLabels) -> String {
+        switch item {
+        case .playback: return labels.playback
+        case .appearance: return language[.settingsTabAppearance]
+        case .layouts: return "Layouts"
+        case .storage: return labels.storage
+        case .account: return labels.account
+        case .app: return labels.app
+        case .server: return "Server administration"
+        }
+    }
+
+    private func categoryCard(_ card: CategoryCard) -> some View {
+        Button { openCategory(card.category) } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top) {
+                    AppGlyph(name: card.icon)
+                        .frame(width: 22, height: 22)
+                        .foregroundStyle(colors.accent)
+                        .frame(width: 40, height: 40)
+                        .phoneSurface(colors.phoneRaised, in: RoundedRectangle(cornerRadius: 11), role: .control)
+                    Spacer(minLength: 4)
+                    AppGlyph(name: "chevron_right")
+                        .frame(width: 15, height: 15)
+                        .foregroundStyle(colors.muted)
+                        .padding(.top, 4)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(card.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(colors.text)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(card.summary)
+                        .font(.caption)
+                        .foregroundStyle(colors.muted)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, minHeight: 114, maxHeight: .infinity, alignment: .topLeading)
+            .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(colors.line.opacity(0.45), lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: 14))
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var statusBadge: some View {
+        Button {
+            if player.downloads != nil { openCategory(.storage) }
+        } label: {
+            HStack(spacing: 6) {
+                Circle().fill(offline ? colors.muted : colors.accent).frame(width: 7, height: 7)
+                Text(offline ? language[.offline] : "Online")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(colors.text)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(colors.raised, in: Capsule())
+            .overlay(Capsule().stroke((offline ? colors.line : colors.accent.opacity(0.45)), lineWidth: 1))
+        }.buttonStyle(.plain)
     }
 
     @ViewBuilder
@@ -375,52 +623,28 @@ private struct PhoneSettingsDirectoryBody: View {
     var body: some View {
         let data = buildGroups()
         let labels = language.settingsLabels
+        let cards = categoryCards(data: data, labels: labels)
+        let gridColumns = Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top),
+                                count: dynamicTypeSize.isAccessibilitySize ? 1 : 2)
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                PhoneSettingsHeader(title: language[.back], back: back)
-                if !isSearching { navigation }
-                HStack(alignment: .center) {
-                    Text(language[.settings]).font(.title.bold()).foregroundStyle(colors.accent)
-                        .accessibilityAddTraits(.isHeader)
-                    Spacer(minLength: 8)
-                    Button {
-                        if player.downloads != nil { tab = .storage }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Circle().fill(offline ? colors.muted : colors.accent).frame(width: 7, height: 7)
-                            Text(offline ? language[.offline] : "Online")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(colors.text)
-                        }
-                        .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(colors.raised, in: Capsule())
-                        .overlay(Capsule().stroke((offline ? colors.line : colors.accent.opacity(0.45)), lineWidth: 1))
-                    }.buttonStyle(.plain)
-                }.padding(.bottom, 10)
-                search.preserveHorizontalScroll()
-                if isSearching {
-                    let all: [(String, [Row])] = [
-                        (labels.playback, data.audioCore + data.audioProcessing),
-                        (labels.appearance, data.appearanceTheme + data.appearanceLayouts),
-                        (labels.storage, data.storage),
-                        (labels.account, data.account),
-                        (labels.app, data.app),
-                        ("Server administration", data.server)
-                    ]
-                    if all.allSatisfy({ $0.1.isEmpty }) {
-                        Text(language[.empty]).foregroundStyle(colors.muted).padding(.top, 16)
-                    }
-                    ForEach(all.indices, id: \.self) { idx in
-                        section(all[idx].0, rows: all[idx].1)
-                    }
-                } else {
-                    tabBar.padding(.top, 12)
-                    switch tab {
-                    case .audio:
+                if let current = category, !isSearching {
+                    DirectorySettingsHeader(title: language[.settings], back: closeCategory) { profileAvatar }
+                    HStack(alignment: .center) {
+                        Text(categoryTitle(current, labels: labels))
+                            .font(.title.bold())
+                            .foregroundStyle(colors.accent)
+                            .accessibilityAddTraits(.isHeader)
+                        Spacer(minLength: 8)
+                        if current == .storage { statusBadge }
+                    }.padding(.bottom, 4)
+                    switch current {
+                    case .playback:
                         section(labels.playback, rows: data.audioCore)
                         section(language[.signalProcessing], rows: data.audioProcessing)
                     case .appearance:
                         section(labels.appearance, rows: data.appearanceTheme)
+                    case .layouts:
                         section("Layouts", rows: data.appearanceLayouts)
                     case .storage:
                         if player.downloads != nil {
@@ -435,18 +659,81 @@ private struct PhoneSettingsDirectoryBody: View {
                             .padding(.top, 18)
                         }
                         section(labels.storage, rows: data.storage)
-                    case .general:
+                    case .account:
                         section(labels.account, rows: data.account)
+                    case .app:
                         section(labels.app, rows: data.app)
+                    case .server:
                         section("Server administration", rows: data.server)
+                    }
+                } else {
+                    DirectorySettingsHeader(title: language[.back], back: back) { profileAvatar }
+                    if !isSearching { navigation }
+                    HStack(alignment: .center) {
+                        Text(language[.settings]).font(.title.bold()).foregroundStyle(colors.accent)
+                            .accessibilityAddTraits(.isHeader)
+                        Spacer(minLength: 8)
+                        statusBadge
+                    }.padding(.bottom, 10)
+                    search.preserveHorizontalScroll()
+                    if isSearching {
+                        let all: [(String, [Row])] = [
+                            (labels.playback, data.audioCore + data.audioProcessing),
+                            (labels.appearance, data.appearanceTheme + data.appearanceLayouts),
+                            (labels.storage, data.storage),
+                            (labels.account, data.account),
+                            (labels.app, data.app),
+                            ("Server administration", data.server)
+                        ]
+                        if all.allSatisfy({ $0.1.isEmpty }) {
+                            Text(language[.empty]).foregroundStyle(colors.muted).padding(.top, 16)
+                        }
+                        ForEach(all.indices, id: \.self) { idx in
+                            section(all[idx].0, rows: all[idx].1)
+                        }
+                    } else {
+                        LazyVGrid(columns: gridColumns, spacing: 10) {
+                            ForEach(cards) { card in
+                                categoryCard(card)
+                            }
+                        }
+                        .padding(.top, 14)
                         if roleFailed && !offline {
-                            Text("Couldn’t check server permissions.").foregroundStyle(colors.muted).padding(.top)
-                            Button("Reload permissions") { permissions += 1 }.foregroundStyle(colors.accent).padding(.vertical)
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("Couldn’t check server permissions.").font(.subheadline).foregroundStyle(colors.muted)
+                                Button("Reload permissions") { permissions += 1 }.listeningSecondary()
+                            }.padding(.top, 18)
                         }
                     }
                 }
             }.padding(.bottom, 24)
         }.foregroundStyle(colors.text).buttonStyle(.plain).scrollDismissesKeyboard(.interactively)
+        .onAppear {
+            if tab == .storage && category == nil {
+                category = .storage
+            }
+        }
+        .task(id: AvatarCheck(server: session.connectedAddress, offline: offline, revision: profileRevision)) {
+            guard !offline else {
+                headerProfile = nil
+                headerPhoto = nil
+                return
+            }
+            do {
+                let current = try await session.accountProfile()
+                try Task.checkCancellation()
+                headerProfile = current
+                if current.hasPhoto, let data = try await session.profilePhoto(current) {
+                    let prepared = try await PortraitFiles.shared.prepare(data, square: true)
+                    try Task.checkCancellation()
+                    headerPhoto = prepared
+                } else {
+                    headerPhoto = nil
+                }
+            } catch {
+                // Keep fallback initials or icon if profile or photo fetch fails.
+            }
+        }
         .task(id: PermissionCheck(player: ObjectIdentifier(player), offline: offline, attempt: permissions)) {
             roleFailed = false
             admin = false
@@ -470,6 +757,28 @@ private struct PhoneSettingsDirectoryBody: View {
                 DeviceDiagnostics(player: player, offline: offline).id(ObjectIdentifier(player))
             } else {
                 AppPageSheet(page: item, session: session, offline: offline, admin: admin)
+            }
+        }
+        .sheet(isPresented: $showServerQR) {
+            if let address = session.serverQRAddress {
+                VStack(spacing: 18) {
+                    Text("Server address").font(.headline)
+                    if let image = linkQR(address) {
+                        Image(uiImage: image).interpolation(.none).resizable().scaledToFit()
+                            .padding(20).background(.white).frame(maxWidth: 380)
+                            .accessibilityLabel("Server address QR code")
+                    }
+                    Text(address)
+                        .font(.footnote.monospaced())
+                        .multilineTextAlignment(.center)
+                    Text("Only the address is shared. Sign in on the other device.")
+                        .font(.subheadline)
+                        .foregroundStyle(colors.muted)
+                        .multilineTextAlignment(.center)
+                    Button("Close") { showServerQR = false }.listeningSecondary()
+                }
+                .padding(24)
+                .listeningSheetSurface()
             }
         }
     }

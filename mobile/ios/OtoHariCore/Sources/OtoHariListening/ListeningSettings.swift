@@ -6,6 +6,7 @@ struct ListeningSettings: View {
     let session: DroppedNeedle.LibrarySession
     let expired: () -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.listeningColors) private var colors
     @State private var original: ListeningPreferences?
     @State private var draft: ListeningPreferences?
     @State private var revision = 0
@@ -29,14 +30,22 @@ struct ListeningSettings: View {
             }
             Text("Listening preferences").font(.title2.bold()).foregroundStyle(.tint)
             if let notice {
-                Text(notice)
-                Button("Reload") { revision += 1 }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: television ? 28 : 16) {
+                        Text(notice)
+                        Button("Reload") { revision += 1 }
+                        ratingSection
+                    }.padding(television ? 24 : 4)
+                }
             } else if let draft, saving == nil {
                 controls(draft)
             } else { ProgressView() }
             Spacer(minLength: 0)
         }
         .padding(television ? 44 : 18)
+        #if os(iOS)
+        .listeningSheetSurface()
+        #endif
         .task(id: revision) {
             notice = nil
             draft = nil
@@ -119,7 +128,24 @@ struct ListeningSettings: View {
                     Button("Refresh personal mix", action: refreshMix).disabled(refreshing != nil)
                     if !mixStatus.isEmpty { Text(mixStatus).foregroundStyle(.secondary) }
                 }
+                ratingSection
             }.padding(television ? 24 : 4)
+        }
+    }
+
+    @ViewBuilder private var ratingSection: some View {
+        if session.libraryAccess != nil && !session.offlineOnly {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Song ratings").font(.headline)
+                Text("Share one star rating across all verified copies of a recording on your account.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                RatingSharing(session: session, expired: expired)
+            }
+            #if os(iOS)
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 14))
+            #endif
         }
     }
 

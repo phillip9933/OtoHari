@@ -940,5 +940,78 @@ extension SmartFadeTests {
         XCTAssertEqual(summary.tailBins.count, 80)
         XCTAssertEqual(summary.headBins.count, 80)
         XCTAssertTrue(summary.headline.contains("4s overlap"))
+        XCTAssertEqual(summary.transitionLabel, "Smooth overlap crossfade")
+        XCTAssertNotNil(summary.criteria)
+        XCTAssertTrue(summary.decisionDetail.contains("4000 ms overlap"))
+    }
+
+    func testSummaryIncludesDecisionCriteriaAcrossTransitionKinds() throws {
+        let from = Track(id: "a", title: "Sunset", artistName: "Artist A", albumId: "1", albumTitle: "One", trackNumber: 1)
+        let to = Track(id: "b", title: "Sunrise", artistName: "Artist B", albumId: "2", albumTitle: "Two", trackNumber: 1)
+
+        let splicePlan = try XCTUnwrap(SmartFade(tail: edge(0, silent: 6), head: edge(0, silent: 4), maximum: 8000))
+        let spliceSummary = splicePlan.makeSummary(from: from, to: to, limit: 8000)
+        XCTAssertEqual(spliceSummary.kind, .silenceTrim)
+        XCTAssertEqual(spliceSummary.overlapMs, 20)
+        XCTAssertEqual(spliceSummary.tailSilenceMs, 600)
+        XCTAssertEqual(spliceSummary.headSilenceMs, 400)
+        XCTAssertTrue(spliceSummary.decisionDetail.contains("1000 ms"))
+        XCTAssertTrue(spliceSummary.decisionDetail.contains("20 ms micro-splice"))
+
+        let noMatch = SmartFade.noMatchSummary(
+            from: from, to: to, limit: 8000,
+            tail: edge(0), head: edge(0),
+            outgoing: .init(), incoming: .init()
+        )
+        XCTAssertEqual(noMatch.kind, .noMatch)
+        XCTAssertEqual(noMatch.overlapMs, 0)
+        XCTAssertEqual(noMatch.transitionLabel, "Gapless clean cut")
+        XCTAssertTrue(noMatch.decisionDetail.contains("gapless cut"))
+
+        func pulses(_ period: Int, _ phase: Int, length: Int = 60, reversed: Bool = false) -> SmartFade.Edge {
+            var levels = (0..<length).map { $0 % period == phase ? 0.4 : 0.12 }
+            if reversed { levels.reverse() }
+            return SmartFade.Edge(levels: levels, peaks: levels, duration: 12)
+        }
+        let beatPlan = try XCTUnwrap(SmartFade(tail: pulses(5, 1, reversed: true), head: pulses(5, 2), maximum: 4000))
+        let beatSummary = beatPlan.makeSummary(from: from, to: to, limit: 4000)
+        XCTAssertEqual(beatSummary.kind, .beatMatch)
+        XCTAssertEqual(beatSummary.transitionLabel, "Beat-matched crossfade")
+        XCTAssertTrue(beatSummary.decisionDetail.contains("beat-matched"))
+    }
+
+    func testDelayedMetadataAndRetryReadHelpers() throws {
+        XCTAssertNil(SmartFade.validDuration(nil))
+        XCTAssertNil(SmartFade.validDuration(.nan))
+        XCTAssertNil(SmartFade.validDuration(.infinity))
+        XCTAssertNil(SmartFade.validDuration(0))
+        XCTAssertNil(SmartFade.validDuration(0.5))
+        XCTAssertNil(SmartFade.validDuration(3601))
+        XCTAssertEqual(SmartFade.validDuration(0.8), 0.8)
+        XCTAssertEqual(SmartFade.validDuration(180), 180)
+        XCTAssertEqual(SmartFade.validDuration(3600), 3600)
+
+        let exact = try XCTUnwrap(SmartFade.remainingTime(
+            itemDuration: 200, catalogDuration: 195, playbackSeconds: .nan, fallbackPosition: 10
+        ))
+        XCTAssertTrue(exact.exact)
+        XCTAssertEqual(exact.duration, 200)
+        XCTAssertEqual(exact.remaining, 190)
+
+        let fallback = try XCTUnwrap(SmartFade.remainingTime(
+            itemDuration: .nan, catalogDuration: 195, playbackSeconds: .nan, fallbackPosition: 15
+        ))
+        XCTAssertFalse(fallback.exact)
+        XCTAssertEqual(fallback.duration, 195)
+        XCTAssertEqual(fallback.remaining, 180)
+
+        XCTAssertNil(SmartFade.remainingTime(
+            itemDuration: .nan, catalogDuration: nil, playbackSeconds: 0, fallbackPosition: 0
+        ))
+
+        XCTAssertTrue(SmartFade.canRetryRead(remaining: 40, speed: 1, limit: 8000))
+        XCTAssertFalse(SmartFade.canRetryRead(remaining: 10, speed: 1, limit: 8000))
+        XCTAssertFalse(SmartFade.canRetryRead(remaining: 20, speed: 2, limit: 8000))
+        XCTAssertFalse(SmartFade.canRetryRead(remaining: nil, speed: 1, limit: 8000))
     }
 }

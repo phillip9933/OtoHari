@@ -193,7 +193,13 @@ public final class LibraryPlayer: ObservableObject {
         engine.publisher(for: \.timeControlStatus).receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.advanceIfNeeded()
-                if let self { self.rendering = self.transportRunning }
+                if let self {
+                    self.rendering = self.transportRunning
+                    if self.playing && !self.seekState.pending && !self.seekState.awaitingMedia &&
+                        self.engine.timeControlStatus == .playing {
+                        self.prepareTransition()
+                    }
+                }
                 self?.observeListen()
                 self?.publish()
             }.store(in: &transportObservers)
@@ -208,6 +214,7 @@ public final class LibraryPlayer: ObservableObject {
         preferences.setSmartFade(ms)
         resetTransition()
         refreshSound()
+        if playing && !seekState.pending && !seekState.awaitingMedia { prepareTransition() }
     }
 
     private var usesExternalAudio: Bool {
@@ -237,12 +244,14 @@ public final class LibraryPlayer: ObservableObject {
               following == index + 1, queue.indices.contains(following) else { return nil }
         let next = queue[following]
         if usesExternalAudio {
+            let reason = "Smart Fade is paused while playing over external AirPlay or Cast output."
             return SmartFadeSummary(
                 kind: .excluded,
                 fromTitle: current.title, fromArtist: current.artistName,
                 toTitle: next.title, toArtist: next.artistName,
                 limitMs: preferences.smartFade,
-                detail: "Smart Fade is paused while playing over external AirPlay or Cast output."
+                detail: reason,
+                criteria: reason
             )
         }
         let profile = preferences.transitionProfile(current.id, next.id)
@@ -261,39 +270,96 @@ public final class LibraryPlayer: ObservableObject {
                 fromTitle: current.title, fromArtist: current.artistName,
                 toTitle: next.title, toArtist: next.artistName,
                 limitMs: preferences.smartFade,
-                detail: detail
+                detail: detail,
+                criteria: detail
             )
         }
-        if upcoming == nil, let declined, declined.source == source(at: following) {
+        let nextSource = source(at: following)
+        if upcoming == nil, let declined, declined.source == nextSource {
+            if declined.status == .fadeWaiting {
+                let detail = "Waiting briefly to retry queuing \"\(next.title)\" before scanning its intro."
+                return SmartFadeSummary(
+                    kind: .waiting,
+                    fromTitle: current.title, fromArtist: current.artistName,
+                    toTitle: next.title, toArtist: next.artistName,
+                    limitMs: preferences.smartFade,
+                    detail: detail,
+                    criteria: detail
+                )
+            }
+            let detail = "The next track couldn't be queued for playback."
             return SmartFadeSummary(
                 kind: .failed,
                 fromTitle: current.title, fromArtist: current.artistName,
                 toTitle: next.title, toArtist: next.artistName,
                 limitMs: preferences.smartFade,
-                detail: "The next track couldn't be queued for playback yet."
+                detail: detail,
+                criteria: detail
             )
         }
         if let live = smart.summary { return live }
+        let localTailReady = active?.source.file != nil || active?.bufferedAudio != nil ||
+            downloads?.playable(current.id) != nil
+        let localHeadReady = nextSource.file != nil || upcoming?.bufferedAudio != nil ||
+            downloads?.playable(next.id) != nil
+        let waitingReason: String
+        if !preferences.online && (!localTailReady || !localHeadReady) {
+            waitingReason = "Offline mode is active and one or both tracks aren't downloaded locally yet."
+        } else if !playing {
+            waitingReason = "Playback is paused — edge analysis will resume when playback continues."
+        } else if active?.item.status != .readyToPlay {
+            waitingReason = "Waiting for \"\(current.title)\" to finish loading before scanning transition edges."
+        } else {
+            waitingReason = "Preparing edge analysis for \"\(current.title)\" → \"\(next.title)\"."
+        }
         return SmartFadeSummary(
             kind: .waiting,
             fromTitle: current.title, fromArtist: current.artistName,
             toTitle: next.title, toArtist: next.artistName,
             limitMs: preferences.smartFade,
-            detail: "Waiting for the current track to buffer before scanning the transition edges."
+            detail: waitingReason,
+            criteria: waitingReason
         )
     }
 
     private func prepareTransition() {
-        guard preferences.smartFade > 0, !usesExternalAudio, let active, let upcoming,
-              active.item === engine.currentItem, following == upcoming.source.index,
-              !ended, !failed, playing else { return }
-        smart.prepare(player: engine, active: active, next: upcoming, limit: preferences.smartFade,
-                      profile: preferences.transitionProfile(active.source.track.id, upcoming.source.track.id),
-                      shuffled: upcomingOrder.shuffled,
-                      changed: { [weak self] in
-                          self?.objectWillChange.send()
-                          self?.applySound()
-                      }) { [weak self, weak active] player, head in
+        guard preferences.smartFade > 0, !usesExternalAudio, let active,
+              active.item === engine.currentItem, !ended, !failed, playing,
+              let following, following == index + 1, queue.indices.contains(following) else { return }
+        if let upcoming, upcoming.source.index != following { return }
+        let nextSource = source(at: following)
+        if upcoming == nil, let declined, declined.blocks(nextSource) { return }
+        let localTail = active.source.file ?? downloads?.playable(active.source.track.id)?.file ?? active.bufferedAudio?.url
+        let localHead = nextSource.file ?? downloads?.playable(nextSource.track.id)?.file ?? upcoming?.bufferedAudio?.url
+        if upcoming == nil && localHead == nil && (!preferences.online || session == nil) { return }
+        smart.prepare(
+            player: engine,
+            active: active,
+            next: upcoming,
+            nextSource: nextSource,
+            fallbackPosition: position,
+            localTail: localTail,
+            localHead: localHead,
+            headAsset: { [weak self] in
+                guard let self, let session = self.session, self.preferences.online else { return nil }
+                let opus = AVURLAsset.isPlayableExtendedMIMEType("audio/ogg; codecs=\"opus\"")
+                let converted = nextSource.quality.codec == .original ? nil :
+                    try? session.stream(nextSource.track, quality: nextSource.quality, opusSupported: opus)
+                guard let request = try? session.stream(nextSource.track) else { return nil }
+                let loader = LibraryStream(request: request, converted: converted, opusSupported: opus,
+                                           capture: nil, originalFormat: nextSource.track.format, stageOriginal: false)
+                return (analysis: loader.makeAsset(for: .analysis),
+                        precise: loader.makeAsset(for: .preciseTail),
+                        close: { loader.close() })
+            },
+            limit: preferences.smartFade,
+            profile: preferences.transitionProfile(active.source.track.id, nextSource.track.id),
+            shuffled: upcomingOrder.shuffled,
+            changed: { [weak self] in
+                self?.objectWillChange.send()
+                self?.applySound()
+            }
+        ) { [weak self, weak active] player, head in
             guard let self, let active else { return }
             engine = player
             self.upcoming = head
@@ -1732,7 +1798,10 @@ public final class LibraryPlayer: ObservableObject {
             .sink { [weak self, weak deck] status in
                 guard let self, let deck, active === deck else { return }
                 if status == .failed { streamFailed(item.error) }
-                else if status == .readyToPlay { applySeek(); prepareNext(); applySound() }
+                else if status == .readyToPlay {
+                    applySeek(); prepareNext(); applySound()
+                    if playing && !seekState.pending && !seekState.awaitingMedia { prepareTransition() }
+                }
             }.store(in: &itemObservers)
         NotificationCenter.default.publisher(for: .AVPlayerItemPlaybackStalled, object: item)
             .receive(on: DispatchQueue.main).sink { [weak self, weak deck] _ in

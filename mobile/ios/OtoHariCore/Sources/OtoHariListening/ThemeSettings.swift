@@ -148,6 +148,17 @@ struct ThemeSettings: View {
     @State private var editing = false
     @State private var importing = false
     @State private var notice = ""
+    #if os(iOS)
+    @State private var flames: AlbumFlameSetting?
+    @State private var flameBusy = false
+    @State private var flameNotice = ""
+    @State private var flameAttempt = 0
+    private struct FlameRequest: Equatable {
+        let offline: Bool
+        let server: String
+        let attempt: Int
+    }
+    #endif
 
     var body: some View {
         VStack(alignment: .leading, spacing: television ? 24 : 12) {
@@ -178,6 +189,7 @@ struct ThemeSettings: View {
                     if !prefs.followsTheme { phoneAction(importLabel, icon: "download", run: toggleImport) }
                     if !notice.isEmpty { Text(notice).font(.caption).foregroundStyle(.secondary) }
                     phoneAction(language[.themeEditShare], icon: "pencil", run: editTheme)
+                    flameSettings
                 }
                 #else
                 Text(language[.themeImportHint])
@@ -313,6 +325,76 @@ struct ThemeSettings: View {
             }.foregroundStyle(colors.text).padding(.horizontal, 14).padding(.vertical, 10).frame(minHeight: 48)
                 .phoneSurface(colors.surface, in: shape, role: .control).contentShape(Rectangle())
         }.buttonStyle(.plain)
+    }
+
+    @ViewBuilder private var flameSettings: some View {
+        let request = FlameRequest(offline: prefs.offlineOnly || session.offlineOnly,
+                                   server: session.connectedAddress, attempt: flameAttempt)
+        Group {
+            if let mode = flames {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Popular track flames").font(.headline).foregroundStyle(colors.text)
+                        .accessibilityAddTraits(.isHeader)
+                    Text("Use ListenBrainz play counts to highlight tracks in OtoHari and DN web.")
+                        .font(.subheadline).foregroundStyle(colors.muted)
+                    PhoneSettingsChoice(label: "Popular track flames", options: AlbumFlameSetting.allCases,
+                        selection: Binding(get: { mode }, set: { next in
+                            saveFlames(from: mode, to: next)
+                        }), name: { $0.title })
+                        .disabled(flameBusy)
+                    if !flameNotice.isEmpty {
+                        Text(flameNotice).font(.caption).foregroundStyle(colors.muted)
+                    }
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .phoneSurface(colors.surface, in: shape)
+            } else if !flameNotice.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Popular track flames").font(.headline).foregroundStyle(colors.text)
+                    Text(flameNotice).font(.subheadline).foregroundStyle(colors.muted)
+                    Button("Refresh") { flameAttempt += 1 }.listeningSecondary()
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .phoneSurface(colors.surface, in: shape)
+            }
+        }
+        .task(id: request) {
+            flames = nil
+            flameNotice = ""
+            guard !request.offline else { return }
+            do {
+                let value = try await session.albumFlameSetting()
+                try Task.checkCancellation()
+                flames = value
+            } catch DNError.signedOut {
+                if !Task.isCancelled { expired() }
+            } catch is CancellationError {
+            } catch {
+                if !Task.isCancelled { flameNotice = "Couldn’t load popular track flames. Refresh to try again." }
+            }
+        }
+    }
+
+    private func saveFlames(from mode: AlbumFlameSetting, to next: AlbumFlameSetting) {
+        guard mode != next, !flameBusy else { return }
+        flameBusy = true
+        flameNotice = ""
+        Task { @MainActor in
+            defer { flameBusy = false }
+            do {
+                try await session.saveAlbumFlameSetting(mode, next: next)
+                flames = next
+            } catch DNError.signedOut {
+                expired()
+            } catch is AnswerChanged {
+                flames = nil
+                flameNotice = "Flames changed on another device. Refresh to see the latest setting."
+            } catch {
+                flameNotice = "Couldn’t confirm popular track flames. Try again."
+            }
+        }
     }
     #endif
 

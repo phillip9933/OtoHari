@@ -130,6 +130,10 @@ struct PlaybackSettings: View {
     @Environment(\.listeningColors) private var settingsColors
     @State private var confirm = false
     @State private var profile = false
+    #if os(iOS)
+    @State private var profileRevision = 0
+    @State private var activeCategory: SettingsCategory?
+    #endif
     @State private var access = false
     @State private var listening = false
     @State private var editingMini = false
@@ -178,14 +182,18 @@ struct PlaybackSettings: View {
     }
 
     private var directory: some View {
-        PhoneSettingsDirectory(session: session, player: player, query: $query, tab: $settingsTab, offline: prefs.offlineOnly || session.offlineOnly,
+        PhoneSettingsDirectory(session: session, player: player, query: $query, tab: $settingsTab,
+            category: $activeCategory, profileRevision: profileRevision,
+            offline: prefs.offlineOnly || session.offlineOnly,
             matches: topics(query), back: back, navigate: navigate, layoutEditor: layoutEditor,
             downloadOptions: downloadOptions, signOut: { confirm = true }, open: select)
             .modalDialog(signOutPrompt, isPresented: $confirm) {
                 Button(language[.signOut], role: .destructive, action: signOut)
                 Button(language[.cancel], role: .cancel) {}
             }
-            .fullScreenCover(isPresented: $profile) { AccountProfileScreen(session: session, expired: signOut) }
+            .fullScreenCover(isPresented: $profile, onDismiss: { profileRevision += 1 }) {
+                AccountProfileScreen(session: session, expired: signOut)
+            }
             .fullScreenCover(isPresented: $access) { AccountAccess(session: session, handoff: player.handoff, expired: signOut) }
             .fullScreenCover(isPresented: $listening) { ListeningSettings(session: session, expired: signOut) }
     }
@@ -200,7 +208,13 @@ struct PlaybackSettings: View {
                 .allowsHitTesting(topic == nil)
                 .accessibilityHidden(topic != nil)
                 .settingsSwipe(open: false, enabled: topic == nil && swipeBack && !confirm && !profile && !access && !listening) {
-                    if query.isEmpty { back() } else { clearSearch() }
+                    if !query.isEmpty { clearSearch() }
+                    else if activeCategory != nil {
+                        activeCategory = nil
+                        settingsTab = .audio
+                    } else {
+                        back()
+                    }
                 }
             if let selected = topic {
                 ScrollView {

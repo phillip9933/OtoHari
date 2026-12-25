@@ -62,27 +62,56 @@ final class EdgeReader {
         case failed(String)
     }
 
+    private enum ScanFailure: Error {
+        case readerFailed
+    }
+
+    var isScanning: Bool { active != nil }
+
     func stop() { active?.cancel(); active = nil }
     func overlap(_ outgoing: AVAsset, _ incoming: AVAsset, duration: Double, queuedDuration: Double?, limit: Int,
                  bufferedTail: CapturedAudio?, bufferedHead: CapturedAudio?, timing: AudioAssetUse,
+                 preciseTail: AVAsset? = nil, preciseHead: AVAsset? = nil,
+                 localTail: URL? = nil, localHead: URL? = nil,
                  complete: @escaping @MainActor ((SmartFade.Edge, SmartFade.Edge)?, String?) -> Void) {
         let maximum = Double(SmartFade.analysisWindow(limit)) / 1000
         stop()
         let job = Job(timeLimit: 30)
         active = job
+        let safeTailDuration = SmartFade.validDuration(duration)
+        let safeHeadDuration = SmartFade.validDuration(queuedDuration)
         parallel.async {
             defer { withExtendedLifetime((bufferedTail, bufferedHead)) {} }
+            func tryLocal(_ url: URL, tail: Bool, playback: Double?) -> EdgeOutcome? {
+                guard !job.cancelled else { return nil }
+                let initial = self.rmsEdge((tail ? timing : .analysis).asset(at: url),
+                                           tail: tail, playback: playback, maximum: maximum, job: job)
+                if case .ok = initial { return initial }
+                guard !job.cancelled, (tail ? timing : .analysis) == .analysis else { return nil }
+                let precise = self.rmsEdge(AudioAssetUse.preciseTail.asset(at: url),
+                                           tail: tail, playback: playback, maximum: maximum, job: job)
+                if case .ok = precise { return precise }
+                return nil
+            }
             // A completed transfer has no need
             // to enqueue reads on the playback loader. If a format requires a MIME
             // hint, fall back only on that side, inside the original time budget.
-            func edge(_ asset: AVAsset, buffered: CapturedAudio?, tail: Bool) -> EdgeOutcome {
-                let playback = tail ? duration : queuedDuration
-                if let buffered, !job.cancelled {
-                    let local = self.rmsEdge((tail ? timing : .analysis).asset(at: buffered.url),
-                                             tail: tail, playback: playback, maximum: maximum, job: job)
-                    if case .ok = local { return local }
+            func edge(_ asset: AVAsset, precise: AVAsset?, localURL: URL?, buffered: CapturedAudio?, tail: Bool) -> EdgeOutcome {
+                let playback = tail ? safeTailDuration : safeHeadDuration
+                if let localURL, let ok = tryLocal(localURL, tail: tail, playback: playback) {
+                    return ok
                 }
-                return self.rmsEdge(asset, tail: tail, playback: playback, maximum: maximum, job: job)
+                if let buffered, buffered.url != localURL, let ok = tryLocal(buffered.url, tail: tail, playback: playback) {
+                    return ok
+                }
+                let primary = self.rmsEdge(asset, tail: tail, playback: playback, maximum: maximum, job: job)
+                if case .ok = primary { return primary }
+                if let precise, !job.cancelled, (tail ? timing == .analysis : true) {
+                    let fallback = self.rmsEdge(precise, tail: tail, playback: playback, maximum: maximum, job: job)
+                    if case .ok = fallback { return fallback }
+                    if case .failed(let reason) = fallback, !job.timedOut { return .failed(reason) }
+                }
+                return primary
             }
             let lock = NSLock()
             var tailOutcome: EdgeOutcome?
@@ -90,13 +119,13 @@ final class EdgeReader {
             let group = DispatchGroup()
             group.enter()
             self.parallel.async {
-                let outcome = edge(outgoing, buffered: bufferedTail, tail: true)
+                let outcome = edge(outgoing, precise: preciseTail, localURL: localTail, buffered: bufferedTail, tail: true)
                 lock.lock(); tailOutcome = outcome; lock.unlock()
                 group.leave()
             }
             group.enter()
             self.parallel.async {
-                let outcome = edge(incoming, buffered: bufferedHead, tail: false)
+                let outcome = edge(incoming, precise: preciseHead, localURL: localHead, buffered: bufferedHead, tail: false)
                 lock.lock(); headOutcome = outcome; lock.unlock()
                 group.leave()
             }
@@ -228,7 +257,10 @@ final class EdgeReader {
         output.alwaysCopiesSampleData = false
         guard reader.canAdd(output), job.use(reader) else { return false }
         reader.add(output)
-        guard !job.cancelled, reader.startReading() else { return false }
+        guard !job.cancelled, reader.startReading() else {
+            if !job.cancelled && reader.status == .failed { throw ScanFailure.readerFailed }
+            return false
+        }
         defer { if reader.status == .reading { reader.cancelReading() } }
         let enforceBudget = range != nil
         var remainingBytes = 48 * 1024 * 1024
@@ -289,6 +321,7 @@ final class EdgeReader {
             }
             if !read { break }
         }
+        if !job.cancelled && reader.status == .failed { throw ScanFailure.readerFailed }
         return !job.cancelled && reader.status == .completed
     }
 }
