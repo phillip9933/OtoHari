@@ -667,18 +667,36 @@ extension Library {
         } else {
             ForEach(pins) { pin in
                 HStack {
-                    if let tile = pin.catalogTile {
-                        AlbumThumbnail(session: session, id: "", tile: tile)
-                    } else if pin.kind == .artist {
-                        AlbumThumbnail(session: session, id: pin.key, artist: pin)
-                    } else if pin.kind == .album {
-                        AlbumThumbnail(session: session, id: pin.key)
-                    } else if let track = pin.directTrack {
-                        AlbumThumbnail(session: session, id: track.albumId)
-                    } else {
-                        CollectionCover(session: session, parts: model.gallery.art(pin.id).parts, side: 48, pin: pin)
+                    Group {
+                        if let tile = pin.catalogTile {
+                            AlbumThumbnail(session: session, id: "", tile: tile)
+                        } else if pin.kind == .artist {
+                            AlbumThumbnail(session: session, id: pin.key, artist: pin)
+                        } else if pin.kind == .album {
+                            AlbumThumbnail(session: session, id: pin.key)
+                        } else if let track = pin.directTrack {
+                            AlbumThumbnail(session: session, id: track.albumId)
+                        } else {
+                            CollectionCover(session: session, parts: model.gallery.art(pin.id).parts, side: 48, pin: pin)
+                        }
+                    }
+                    .overlay(alignment: .bottomTrailing) {
+                        if let store = player.downloads, pin.kind == .album || pin.kind == .artist || pin.kind == .track {
+                            StoreDownloadRingOverlay(
+                                store: store,
+                                pin: pin,
+                                tracks: pin.directTrack.map { [$0] } ?? [],
+                                size: television ? 24 : 18
+                            )
+                            .padding(2)
+                        }
                     }
                     musicRow(pin.title, pin.caption(language, includeKind: true)) { activatePin(pin) }
+                    CodecBadgePill(
+                        tracks: pin.directTrack.map { [$0] } ?? [],
+                        store: player.downloads,
+                        pin: pin
+                    )
                 }.id("item:pins:" + pin.id)
             }
         }
@@ -792,19 +810,55 @@ extension Library {
             let anchor = "item:rows:" + (group ?? pick.shelf)
             if showTitle && (index == 0 || picks[index - 1].shelf != pick.shelf) { heading(pick.shelf) }
             HStack(spacing: 24) {
-                if pick.pin.isCollection {
-                    CollectionCover(session: session,
-                        parts: pick.art.parts.isEmpty ? model.gallery.art(pick.pin.id).parts : pick.art.parts, side: 48, pin: pick.pin)
+                Group {
+                    if pick.pin.isCollection {
+                        CollectionCover(session: session,
+                            parts: pick.art.parts.isEmpty ? model.gallery.art(pick.pin.id).parts : pick.art.parts, side: 48, pin: pick.pin)
+                    } else if pick.pin.kind == .artist {
+                        AlbumThumbnail(session: session, id: pick.pin.key, artist: pick.pin)
+                    } else if pick.pin.kind == .album {
+                        AlbumThumbnail(session: session, id: pick.pin.key)
+                    } else if let track = pick.pin.directTrack {
+                        AlbumThumbnail(session: session, id: track.albumId)
+                    }
                 }
-                if pick.pin.kind == .artist { AlbumThumbnail(session: session, id: pick.pin.key, artist: pick.pin) }
-                if pick.pin.kind == .album { AlbumThumbnail(session: session, id: pick.pin.key) }
-                if let track = pick.pin.directTrack { AlbumThumbnail(session: session, id: track.albumId) }
+                .overlay(alignment: .bottomTrailing) {
+                    if let store = player.downloads, pick.pin.kind == .album || pick.pin.kind == .artist || pick.pin.kind == .track {
+                        StoreDownloadRingOverlay(
+                            store: store,
+                            pin: pick.pin,
+                            tracks: pick.tracks.isEmpty ? (pick.pin.directTrack.map { [$0] } ?? []) : pick.tracks,
+                            size: television ? 24 : 18
+                        )
+                        .padding(2)
+                    }
+                }
                 let description = pick.subtitle
                 musicRow(pick.pin.title, pick.mix?.summary(language) ?? (pick.tracks.isEmpty ? description : "\(pick.tracks.count) in your library")) {
                     choose(picks, at: index, shelf: anchor, neighbors: showTitle ? picks.filter { $0.shelf == pick.shelf } : picks)
                 }
                 #if os(iOS)
                 .selectCollection(picks, at: index, enabled: !home && !discover)
+                #endif
+                CodecBadgePill(
+                    tracks: pick.tracks.isEmpty ? (pick.pin.directTrack.map { [$0] } ?? []) : pick.tracks,
+                    store: player.downloads,
+                    pin: pick.pin
+                )
+                #if os(iOS)
+                PadAnchoredPickMenu(
+                    pick: pick,
+                    model: model,
+                    player: player,
+                    session: session,
+                    onOpen: {
+                        choose(picks, at: index, shelf: anchor, neighbors: showTitle ? picks.filter { $0.shelf == pick.shelf } : picks)
+                    },
+                    onTrackMore: { song in
+                        shuffling = nil
+                        actions = song
+                    }
+                )
                 #endif
                 #if os(tvOS)
                 if tab == .playlists && pick.pin.hasCoverEditor {

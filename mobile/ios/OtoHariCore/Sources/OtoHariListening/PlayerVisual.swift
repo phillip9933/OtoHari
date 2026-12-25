@@ -22,7 +22,7 @@ struct VisualChoices: View {
     @FocusState private var focusedSpeed: String?
 
     private var groups: [Visualizer.PickerGroup] {
-        fullVisual != nil ? [.retro, .modern] : Visualizer.PickerGroup.allCases
+        fullVisual != nil ? [.vibes, .retro, .modern] : Visualizer.PickerGroup.allCases
     }
 
     private func styles(in group: Visualizer.PickerGroup) -> [Visualizer] {
@@ -528,6 +528,9 @@ private struct VisualPreviewSwatch: View {
                     context.stroke(Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)),
                                    with: .color(tint.opacity(0.8)), lineWidth: 1.8)
                 }
+            case .stargate3D, .nebulaWarp, .frequencyPeaks, .silkPhase,
+                 .coronaHalo, .kaleidoscope, .galaxyDrift, .spectrogram, .laserGrid:
+                PlayerVisualVibes.drawPreview(style, context: context, size: size, accent: accent)
             }
         }
         .accessibilityHidden(true)
@@ -591,30 +594,42 @@ struct FullVisual: View {
 
 private extension Visualizer {
     var usesLiveCanvas: Bool {
-        self == .winampBars || self == .phosphorScope || self == .plasmaFlow || self == .ambientHalo
+        switch self {
+        case .winampBars, .phosphorScope, .plasmaFlow, .ambientHalo,
+             .stargate3D, .nebulaWarp, .frequencyPeaks, .silkPhase,
+             .coronaHalo, .kaleidoscope, .galaxyDrift, .spectrogram, .laserGrid:
+            return true
+        default:
+            return false
+        }
     }
 }
 
-private final class VisualLiveBuffer: ObservableObject {
+final class VisualLiveBuffer: ObservableObject {
     var targetBands = Array(repeating: 0.0, count: 8)
     var smoothedBands = Array(repeating: 0.0, count: 8)
     var peakHold = PeakHoldMeter(count: 20)
     var history = [[Double]]()
+    var waterfallHistory = [[Double]]()
     var phase: Double = 0
     private var lastDate: Date?
+    private var waterfallTimer: Double = 0
 
     func reset() {
         targetBands = Array(repeating: 0.0, count: 8)
         smoothedBands = Array(repeating: 0.0, count: 8)
         peakHold = PeakHoldMeter(count: 20)
         history.removeAll()
+        waterfallHistory.removeAll()
         phase = 0
         lastDate = nil
+        waterfallTimer = 0
     }
 
     func push(_ sample: [Double]) {
         guard sample.count == 8, sample.allSatisfy({ $0.isFinite && (0...1).contains($0) }) else {
             history.removeAll()
+            waterfallHistory.removeAll()
             return
         }
         targetBands = sample
@@ -634,7 +649,15 @@ private final class VisualLiveBuffer: ObservableObject {
             }
         }
         peakHold.update(bands: smoothedBands, dt: dt, reducedMotion: reduced)
-        if !reduced {
+        if reduced {
+            waterfallHistory = [smoothedBands]
+        } else {
+            waterfallTimer += dt
+            if waterfallHistory.isEmpty || waterfallTimer >= (1.0 / 28.0) {
+                waterfallTimer = 0
+                waterfallHistory.append(smoothedBands)
+                if waterfallHistory.count > 44 { waterfallHistory.removeFirst() }
+            }
             let energy = AudioEnergy(bands: smoothedBands)
             phase = (phase + dt * (1.25 + energy.bass * 1.8 + energy.treble * 0.8))
                 .truncatingRemainder(dividingBy: 1000 * Double.pi)
@@ -760,6 +783,9 @@ private struct LiveVisualizerCanvas: View {
             case .phosphorScope: drawPhosphorScope(context, size: size)
             case .plasmaFlow: drawPlasmaFlow(context, size: size)
             case .ambientHalo: drawAmbientHalo(context, size: size)
+            case .stargate3D, .nebulaWarp, .frequencyPeaks, .silkPhase,
+                 .coronaHalo, .kaleidoscope, .galaxyDrift, .spectrogram, .laserGrid:
+                PlayerVisualVibes.draw(mode, context: context, size: size, buffer: buffer, accent: accent, reduced: reduced)
             default: break
             }
         }

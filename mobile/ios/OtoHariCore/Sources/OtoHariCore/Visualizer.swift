@@ -7,6 +7,15 @@ public enum Visualizer: String, CaseIterable, Sendable {
     case clearCD = "cd.clear", portableCD = "cd.portable"
     case stereo, spectrum, mirror, radial, history, aurora, prism
     case winampBars, phosphorScope, plasmaFlow, ambientHalo
+    case stargate3D = "stargate.3d"
+    case nebulaWarp = "nebula.warp"
+    case frequencyPeaks = "frequency.peaks"
+    case silkPhase = "silk.phase"
+    case coronaHalo = "corona.halo"
+    case kaleidoscope = "kaleidoscope"
+    case galaxyDrift = "galaxy.drift"
+    case spectrogram = "spectrogram"
+    case laserGrid = "laser.grid"
     public var cassette: Bool { self == .tape || self == .portable || self == .deck }
     public var disc: Bool { self == .clearCD || self == .portableCD }
     public var turntable: Bool { self == .walnut || self == .studio || self == .ivory }
@@ -61,6 +70,87 @@ public enum Visualizer: String, CaseIterable, Sendable {
             case .it: return "Alone ambientale"
             case .ja: return "アンビエントハロー"
             }
+        case .stargate3D:
+            switch language {
+            case .en: return title
+            case .fr: return "Portail 3D Stargate"
+            case .es: return "Portal 3D Stargate"
+            case .de: return "3D-Stargate-Tunnel"
+            case .it: return "Portale 3D Stargate"
+            case .ja: return "スターゲイト 3D"
+            }
+        case .nebulaWarp:
+            switch language {
+            case .en: return title
+            case .fr: return "Distorsion nébuleuse"
+            case .es: return "Distorsión nebular"
+            case .de: return "Nebel-Warp"
+            case .it: return "Distorsione nebulosa"
+            case .ja: return "星雲ワープ"
+            }
+        case .frequencyPeaks:
+            switch language {
+            case .en: return title
+            case .fr: return "Crêtes de fréquences 3D"
+            case .es: return "Picos de frecuencia 3D"
+            case .de: return "3D-Frequenzgipfel"
+            case .it: return "Picchi di frequenza 3D"
+            case .ja: return "3D 周波数ピーク"
+            }
+        case .silkPhase:
+            switch language {
+            case .en: return title
+            case .fr: return "Oscilloscope soie en phase"
+            case .es: return "Osciloscopio de fase seda"
+            case .de: return "Seiden-Phasenoszilloskop"
+            case .it: return "Oscilloscopio di fase seta"
+            case .ja: return "シルク位相スコープ"
+            }
+        case .coronaHalo:
+            switch language {
+            case .en: return title
+            case .fr: return "Couronne solaire"
+            case .es: return "Corona solar"
+            case .de: return "Sonnenkorona"
+            case .it: return "Corona solare"
+            case .ja: return "太陽コロナ"
+            }
+        case .kaleidoscope:
+            switch language {
+            case .en: return title
+            case .fr: return "Kaléidoscope cristal"
+            case .es: return "Caleidoscopio cristal"
+            case .de: return "Kristall-Kaleidoskop"
+            case .it: return "Caleidoscopio cristallo"
+            case .ja: return "クリスタル万華鏡"
+            }
+        case .galaxyDrift:
+            switch language {
+            case .en: return title
+            case .fr: return "Galaxie spirale"
+            case .es: return "Galaxia espiral"
+            case .de: return "Spiralgalaxie"
+            case .it: return "Galassia a spirale"
+            case .ja: return "渦巻銀河"
+            }
+        case .spectrogram:
+            switch language {
+            case .en: return title
+            case .fr: return "Spectrogramme haute déf."
+            case .es: return "Espectrograma HD"
+            case .de: return "Hi-Res-Spektrogramm"
+            case .it: return "Spettrogramma HD"
+            case .ja: return "高精細スペクトログラム"
+            }
+        case .laserGrid:
+            switch language {
+            case .en: return title
+            case .fr: return "Grille synthwave"
+            case .es: return "Rejilla synthwave"
+            case .de: return "Synthwave-Raster"
+            case .it: return "Griglia synthwave"
+            case .ja: return "シンセウェーブグリッド"
+            }
         default: return title
         }
     }
@@ -103,15 +193,25 @@ public enum Visualizer: String, CaseIterable, Sendable {
         case .phosphorScope: return "Phosphor oscilloscope"
         case .plasmaFlow: return "Plasma flow"
         case .ambientHalo: return "Ambient halo"
+        case .stargate3D: return "Stargate 3D"
+        case .nebulaWarp: return "Nebula warp"
+        case .frequencyPeaks: return "3D frequency peaks"
+        case .silkPhase: return "Silk phase scope"
+        case .coronaHalo: return "Solar corona"
+        case .kaleidoscope: return "Crystal kaleidoscope"
+        case .galaxyDrift: return "Spiral galaxy"
+        case .spectrogram: return "Hi-res spectrogram"
+        case .laserGrid: return "Synthwave grid"
         }
     }
 
     public enum PickerGroup: CaseIterable, Sendable {
-        case artwork, retro, modern
+        case artwork, vibes, retro, modern
 
         public var title: String {
             switch self {
             case .artwork: return "Artwork & Media"
+            case .vibes: return "MilkDrop & Vibralizer Vibes"
             case .retro: return "Retro / Winamp-Inspired"
             case .modern: return "Modern Reactive"
             }
@@ -122,6 +222,8 @@ public enum Visualizer: String, CaseIterable, Sendable {
         switch self {
         case .none, .walnut, .studio, .ivory, .tape, .portable, .deck, .clearCD, .portableCD:
             return .artwork
+        case .stargate3D, .nebulaWarp, .frequencyPeaks, .silkPhase, .coronaHalo, .kaleidoscope, .galaxyDrift, .spectrogram, .laserGrid:
+            return .vibes
         case .winampBars, .phosphorScope, .stereo, .spectrum, .mirror:
             return .retro
         case .plasmaFlow, .ambientHalo, .aurora, .prism, .radial, .history:
@@ -140,6 +242,15 @@ public enum Visualizer: String, CaseIterable, Sendable {
         case .deck: return "Brushed aluminum deck"
         case .clearCD: return "Transparent jewel lid"
         case .portableCD: return "Compact disc player"
+        case .stargate3D: return "Receding 3D portal rings"
+        case .nebulaWarp: return "Fluid curl spiral vortex"
+        case .frequencyPeaks: return "3D scrolling terrain ridges"
+        case .silkPhase: return "Harmonic Lissajous trails"
+        case .coronaHalo: return "Solar flare spectrum rays"
+        case .kaleidoscope: return "8-fold crystal mandala"
+        case .galaxyDrift: return "3-arm spiral starfield"
+        case .spectrogram: return "Rolling waterfall heatmap"
+        case .laserGrid: return "Neon horizon & bass sun"
         case .winampBars: return "LED segments & peak caps"
         case .phosphorScope: return "CRT wave & glow trails"
         case .stereo: return "Dual-channel VU bars"
@@ -432,6 +543,144 @@ public struct VisualTrace: Sendable {
                                        width: 5.5 - Double(ring), alpha: 0.9 - Double(ring) * 0.22,
                                        fill: 0.08))
             }
+        case .stargate3D:
+            let energy = AudioEnergy(bands: levels)
+            for ring in 0..<6 {
+                let depth = Double(ring) / 5.0
+                let baseR = 95.0 + depth * 310.0 + energy.bass * 36.0
+                let trace = (0...64).map { n -> CGPoint in
+                    let t = Double(n) / 64
+                    let angle = t * 2.0 * Double.pi + Double(ring) * 0.16
+                    let warp = curve(levels, t, loop: true) * (24.0 + depth * 42.0)
+                    let r = min(460, max(45, baseR + warp))
+                    return CGPoint(x: 500 + cos(angle) * r, y: 500 + sin(angle) * r)
+                }
+                paths.append(LightPath(points: trace, light: ring % 2 == 0 ? .cool : .rainbow,
+                                       width: 2.2 + depth * 3.0, alpha: min(1, 0.32 + depth * 0.65)))
+            }
+        case .nebulaWarp:
+            let energy = AudioEnergy(bands: levels)
+            for arm in 0..<5 {
+                let baseAngle = Double(arm) * 2.0 * Double.pi / 5.0 + energy.bass * 1.4
+                let trace = (0...60).map { i -> CGPoint in
+                    let t = Double(i) / 60
+                    let r = 35.0 + t * (340.0 + energy.overall * 80.0)
+                    let curl = curve(levels, t) * 1.35 + sin(t * 6.0 + energy.mid * 3.0) * 0.25
+                    let a = baseAngle + t * 3.4 + curl
+                    let x = min(960, max(40, 500 + cos(a) * r))
+                    let y = min(960, max(40, 500 + sin(a) * r))
+                    return CGPoint(x: x, y: y)
+                }
+                paths.append(LightPath(points: trace, light: arm % 2 == 0 ? .echo : .cool,
+                                       width: 4.5, alpha: 0.85))
+            }
+        case .frequencyPeaks:
+            for age in (0...min(9, size - 1)).reversed() {
+                let data = age == 0 ? levels : frames[size - 1 - age]
+                let depth = Double(age) / 9.0
+                let base = 820.0 - depth * 420.0
+                let span = 860.0 - depth * 340.0
+                let trace = (0...48).map { i -> CGPoint in
+                    let t = Double(i) / 48
+                    let x = 500 + (t - 0.5) * span
+                    let lift = curve(data, t) * (270.0 - depth * 120.0)
+                    return CGPoint(x: x, y: min(940, max(60, base - lift)))
+                }
+                paths.append(LightPath(points: trace, light: age == 0 ? .meter : .cool,
+                                       width: age == 0 ? 5.0 : 2.8, alpha: 1.0 - depth * 0.72,
+                                       fill: 0.10 - depth * 0.07, base: min(940, base)))
+            }
+        case .silkPhase:
+            for age in (0...min(5, size - 1)).reversed() {
+                let data = age == 0 ? levels : frames[size - 1 - age]
+                let energy = AudioEnergy(bands: data)
+                let trace = (0...96).map { i -> CGPoint in
+                    let t = Double(i) / 96 * 2.0 * Double.pi
+                    let env = 0.55 + 0.45 * curve(data, Double(i) / 96, loop: true)
+                    let x = min(940, max(60, 500 + sin(t * 2.0 + energy.bass * 2.1) * 370 * env))
+                    let y = min(940, max(60, 500 + cos(t * 3.0 + energy.treble * 2.5) * 370 * env))
+                    return CGPoint(x: x, y: y)
+                }
+                let fade = 1.0 - Double(age) * 0.16
+                paths.append(LightPath(points: trace, light: age == 0 ? .white : .cool,
+                                       width: age == 0 ? 4.5 : 2.5, alpha: max(0.18, fade)))
+            }
+        case .coronaHalo:
+            let energy = AudioEnergy(bands: levels)
+            for i in 0..<72 {
+                let t = Double(i) / 72
+                let angle = t * 2.0 * Double.pi - Double.pi / 2.0
+                let mirrorT = abs(t * 2.0 - 1.0)
+                let ray = curve(levels, mirrorT) * (220.0 + energy.treble * 65.0)
+                let innerR = 135.0 + energy.bass * 26.0
+                let outerR = min(465.0, innerR + 30.0 + ray)
+                line(500 + cos(angle) * innerR, 500 + sin(angle) * innerR,
+                     500 + cos(angle) * outerR, 500 + sin(angle) * outerR,
+                     i % 3 == 0 ? .warm : .meter, 7, 0.92)
+            }
+        case .kaleidoscope:
+            let energy = AudioEnergy(bands: levels)
+            for fold in 0..<8 {
+                let baseA = Double(fold) * Double.pi / 4.0
+                let sign = fold % 2 == 0 ? 1.0 : -1.0
+                let trace = (0...24).map { i -> CGPoint in
+                    let t = Double(i) / 24
+                    let a = baseA + sign * (t - 0.5) * (Double.pi / 4.2)
+                    let r = min(455, max(55, 110 + curve(levels, t) * (260 + energy.mid * 80)))
+                    return CGPoint(x: 500 + cos(a) * r, y: 500 + sin(a) * r)
+                }
+                paths.append(LightPath(points: trace, light: fold % 2 == 0 ? .rainbow : .cool,
+                                       width: 3.5, alpha: 0.88, fill: 0.14))
+            }
+        case .galaxyDrift:
+            let energy = AudioEnergy(bands: levels)
+            for arm in 0..<3 {
+                let offset = Double(arm) * 2.0 * Double.pi / 3.0 + energy.mid * 0.9
+                let trace = (0...56).map { i -> CGPoint in
+                    let t = Double(i) / 56
+                    let r = 32.0 + pow(t, 1.15) * (350.0 + curve(levels, t) * 75.0)
+                    let angle = offset + t * 4.2 + energy.bass * 0.6
+                    let x = min(950, max(50, 500 + cos(angle) * r))
+                    let y = min(950, max(50, 500 + sin(angle) * r * 0.72))
+                    return CGPoint(x: x, y: y)
+                }
+                paths.append(LightPath(points: trace, light: arm == 0 ? .white : .cool,
+                                       width: 4.5, alpha: 0.88))
+            }
+        case .spectrogram:
+            let columns = min(16, size)
+            for col in 0..<columns {
+                let data = col == columns - 1 ? levels : frames[size - columns + col]
+                let x = 90.0 + Double(col) * (820.0 / 15.0)
+                let trace = (0..<8).map { b -> CGPoint in
+                    let t = Double(b) / 7.0
+                    let y = 860.0 - t * 680.0 - data[b] * 35.0
+                    return CGPoint(x: x, y: min(920, max(80, y)))
+                }
+                let fade = Double(col + 1) / Double(columns)
+                paths.append(LightPath(points: trace, light: .meter, width: 14, alpha: 0.22 + 0.72 * fade))
+            }
+        case .laserGrid:
+            let energy = AudioEnergy(bands: levels)
+            let horizon = 460.0
+            line(60, horizon, 940, horizon, .warm, 4, 0.92)
+            for row in 1...6 {
+                let depth = pow(Double(row) / 6.0, 1.55)
+                let y = min(940, horizon + depth * 450.0 - energy.bass * 24.0 * depth)
+                line(60, y, 940, y, .cool, 2.5 + depth * 2.0, 0.35 + depth * 0.55)
+            }
+            for col in -4...4 {
+                let xBottom = 500.0 + Double(col) * 110.0
+                let xTop = 500.0 + Double(col) * 26.0
+                line(xTop, horizon, xBottom, 920, .cool, 2.5, 0.65)
+            }
+            let skyArc = (0...48).map { i -> CGPoint in
+                let t = Double(i) / 48
+                let x = 80 + t * 840
+                let y = max(70, horizon - 20 - curve(levels, t) * 280)
+                return CGPoint(x: x, y: y)
+            }
+            paths.append(LightPath(points: skyArc, light: .warm, width: 4.5, alpha: 0.9, fill: 0.14, base: horizon))
         }
         return paths
     }

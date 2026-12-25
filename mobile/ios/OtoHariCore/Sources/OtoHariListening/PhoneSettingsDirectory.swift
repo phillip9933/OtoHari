@@ -121,10 +121,6 @@ struct PhoneSettingsDirectory: View {
     let open: (SettingsTopic) -> Void
     var fixedCategory: SettingsCategory? = nil
     var onOpenCategory: ((SettingsCategory) -> Void)? = nil
-
-    private var activeCategory: SettingsCategory? { fixedCategory ?? category }
-    var fixedCategory: SettingsCategory? = nil
-    var onOpenCategory: ((SettingsCategory) -> Void)? = nil
     @State private var localTab: SettingsTab = .audio
     @State private var localCategory: SettingsCategory?
 
@@ -169,6 +165,7 @@ private struct PhoneSettingsDirectoryBody: View {
     @State private var headerProfile: AccountProfile?
     @State private var headerPhoto: Data?
     @State private var offlineProfileAlert = false
+    @AppStorage(CodecBadgeFormatter.preferenceKey) private var showCodecBadges = false
     let session: DroppedNeedle.LibrarySession
     @ObservedObject var player: LibraryPlayer
     @ObservedObject var prefs: PlaybackPreferences
@@ -311,6 +308,14 @@ private struct PhoneSettingsDirectoryBody: View {
         if let r = topic(.buttonStyle, .buttonStyle, "sliders_horizontal") { appearanceTheme.append(r) }
         let dockLabel = prefs.interfaceAppearance.floating ? language[.floating] : language[.docked]
         if let r = topic(.start, .navigationStart, "panel_bottom", detail: dockLabel) { appearanceTheme.append(r) }
+        if isSearching,
+           let r = shortcut("Codec badges on library cards", "disc_3",
+                            detail: showCodecBadges ? "On" : "Off",
+                            highlight: showCodecBadges,
+                            keywords: "codec badges library display format pill flac alac 24-bit mp3", {
+               searching = false
+               openCategory(.appearance)
+           }) { appearanceTheme.append(r) }
 
         var appearanceLayouts: [Row] = []
         if let layoutEditor {
@@ -641,6 +646,27 @@ private struct PhoneSettingsDirectoryBody: View {
     }
 
     @ViewBuilder
+    private var libraryDisplaySection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Library display")
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(colors.accent)
+                .padding(.leading, 4)
+                .accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle("Codec badges on library cards", isOn: $showCodecBadges)
+                    .font(.body.weight(.semibold))
+                Text("Show subtle format pills (FLAC, ALAC, 24-bit, MP3) on album cards and headers.")
+                    .font(.caption)
+                    .foregroundStyle(colors.muted)
+            }
+            .padding(14)
+            .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 14))
+        }
+        .padding(.top, 18)
+    }
+
+    @ViewBuilder
     private func section(_ title: String, rows: [Row]) -> some View {
         if !rows.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
@@ -689,6 +715,7 @@ private struct PhoneSettingsDirectoryBody: View {
                         section(language[.signalProcessing], rows: data.audioProcessing)
                     case .appearance:
                         section(labels.appearance, rows: data.appearanceTheme)
+                        libraryDisplaySection
                     case .layouts:
                         section("Layouts", rows: data.appearanceLayouts)
                     case .storage:

@@ -1277,38 +1277,47 @@ extension Library {
             }
         } else if expanded {
             return routePage {
-                HStack {
-                    Button("Back to music") { expanded = false }
-                    Spacer()
-                    if player.current != nil && player.allowsSuggestions && !session.offlineOnly { Button(language[.suggestions]) { showQueueSuggestions = true } }
-                    Button("Artwork") { artwork = true }
-                        .fullScreenCover(isPresented: $artwork, onDismiss: {
-                            // Keep the presenting button mounted until the cover has closed.
-                            guard queueFromArtwork, expanded else { musicHistory = QuickHistory(); return }
-                            playerQueue = true
-                        }) {
-                            ArtworkDisplay(player: player, session: session, expired: forget, model: model,
-                                           history: $musicHistory, savedQueues: savedQueues, changed: feedbackChanged,
-                                           playlistEdited: playlistEdited, fullQueue: {
-                                queueFromArtwork = true
-                                artwork = false
-                            })
+                let usesCalderaBackdrop = television && activeLayout.resolve(player.preferences.grids) == nil
+                VStack(spacing: usesCalderaBackdrop ? 8 : 0) {
+                    HStack {
+                        Button("Back to music") { expanded = false }
+                        Spacer()
+                        if player.current != nil && player.allowsSuggestions && !session.offlineOnly { Button(language[.suggestions]) { showQueueSuggestions = true } }
+                        Button("Artwork") { artwork = true }
+                            .fullScreenCover(isPresented: $artwork, onDismiss: {
+                                // Keep the presenting button mounted until the cover has closed.
+                                guard queueFromArtwork, expanded else { musicHistory = QuickHistory(); return }
+                                playerQueue = true
+                            }) {
+                                ArtworkDisplay(player: player, session: session, expired: forget, model: model,
+                                               history: $musicHistory, savedQueues: savedQueues, changed: feedbackChanged,
+                                               playlistEdited: playlistEdited, fullQueue: {
+                                    queueFromArtwork = true
+                                    artwork = false
+                                })
+                            }
+                        if player.current != nil {
+                            let layout = activeLayout.resolve(player.preferences.grids)
+                            let sleep = player.sleepLabel.map { "Sleep · " + $0 } ?? "Sleep timer"
+                            if layout?.item(.queue) == nil && layout?.item(.queuePanel) == nil && layout?.item(.upNext) == nil && (layout != nil || !television) {
+                                Button { playerQueue = true } label: {
+                                    Image(systemName: "music.note.list").frame(width: 44, height: 44)
+                                }.accessibilityLabel(Text(language[.queue]))
+                            }
+                            Button(sleep) { timerOpen = true }
+                            if layout?.item(.output) == nil { AudioOutput(player: player, compact: true) }
                         }
-                    if player.current != nil {
-                        let layout = activeLayout.resolve(player.preferences.grids)
-                        let sleep = player.sleepLabel.map { "Sleep · " + $0 } ?? "Sleep timer"
-                        if layout?.item(.queue) == nil && layout?.item(.queuePanel) == nil && layout?.item(.upNext) == nil && (layout != nil || !television) {
-                            Button { playerQueue = true } label: {
-                                Image(systemName: "music.note.list").frame(width: 44, height: 44)
-                            }.accessibilityLabel(Text(language[.queue]))
-                        }
-                        Button(sleep) { timerOpen = true }
-                        if layout?.item(.output) == nil { AudioOutput(player: player, compact: true) }
+                    }.font(.caption).playerSwipe(.playing, enabled: player.current != nil, move: playerPane)
+                    LibraryContent { self.playerPanel(target: activeLayout) }
+                        .playerSwipe(.playing, enabled: !television && activeLayout.resolve(player.preferences.grids) != nil, move: playerPane)
+                        .background { PlayerScreen(player: player) }
+                }
+                .background {
+                    if usesCalderaBackdrop {
+                        Color(red: 9.0 / 255.0, green: 14.0 / 255.0, blue: 11.0 / 255.0)
+                            .ignoresSafeArea()
                     }
-                }.font(.caption).playerSwipe(.playing, enabled: player.current != nil, move: playerPane)
-                LibraryContent { self.playerPanel(target: activeLayout) }
-                    .playerSwipe(.playing, enabled: !television && activeLayout.resolve(player.preferences.grids) != nil, move: playerPane)
-                    .background { PlayerScreen(player: player) }
+                }
             }
         } else {
             return routePage {
@@ -1361,7 +1370,7 @@ extension Library {
                 }
                 .background { PlayerScreen(player: player) }
                 .background { playlistActionTarget }
-                .sheet(item: $playerActions) { track in
+                .contextualPopoverOrSheet(item: $playerActions) { track in
                     playerActionSheet(track, target: activeLayout)
                 }
             }
@@ -1386,16 +1395,16 @@ extension Library {
             .sheet(isPresented: $timerOpen) {
                 phoneSleepSheet
             }
-            .sheet(item: $ratingTrack) { track in
+            .contextualPopoverOrSheet(item: $ratingTrack) { track in
                 phoneRatingSheet(track)
             }
-            .sheet(item: $radioTrack) { track in
+            .contextualPopoverOrSheet(item: $radioTrack) { track in
                 phoneRadioSheet(track)
             }
             .sheet(isPresented: Binding(get: { !playerQueue && showQueueSuggestions }, set: { if !$0 { showQueueSuggestions = false } })) {
                 phoneSuggestionsSheet
             }
-            .sheet(item: Binding(get: { !playerQueue ? actions : nil }, set: { if $0 == nil { actions = nil } })) { track in
+            .contextualPopoverOrSheet(item: Binding(get: { !playerQueue ? actions : nil }, set: { if $0 == nil { actions = nil } })) { track in
                 phoneTrackActionsSheet(track, target: activeLayout)
             }
             .sheet(item: Binding(get: { !playerQueue ? playlistTool : nil }, set: { if $0 == nil { playlistTool = nil } })) { tool in
@@ -1441,7 +1450,7 @@ extension Library {
                         .presentationDragIndicator(.visible)
                 }
             }
-            .sheet(item: $actions) { track in
+            .contextualPopoverOrSheet(item: $actions) { track in
                 phoneTrackActionsSheet(track, target: activeLayout)
             }
             .sheet(item: $playlistTool) { tool in

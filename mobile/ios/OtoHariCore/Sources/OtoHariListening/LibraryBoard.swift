@@ -743,7 +743,8 @@ struct LibraryBoard: View {
                 } label: {
                     label(pick.pin.title, subtitle, song?.albumId ?? pick.tracks.first?.albumId,
                           parts: pick.pin.isCollection ? pick.art.parts : [], artist: pick.savedArtist,
-                          playlist: pick.pin.isCollection ? pick.pin : nil)
+                          playlist: pick.pin.isCollection ? pick.pin : nil,
+                          pin: pick.pin, tracks: song.map { [$0] } ?? pick.tracks)
                 }
                 #if os(iOS)
                 .selectOfflineResult(page, at: i, song: song != nil)
@@ -754,7 +755,20 @@ struct LibraryBoard: View {
                     }
                 }
                 #endif
-                if let song { Button(language[.morePick]) { more(song) } }
+                if let song {
+                    #if os(iOS)
+                    PadAnchoredTrackMenuButton(
+                        label: language[.morePick] + " for " + song.title,
+                        raised: false,
+                        track: song,
+                        onPhoneTap: { more(song) }
+                    ) { selected, dismiss in
+                        padTrackPopoverMenu(selected, dismiss: dismiss)
+                    }
+                    #else
+                    Button(language[.morePick]) { more(song) }
+                    #endif
+                }
             }.id(pick.pin.id)
         }
     }
@@ -848,15 +862,25 @@ struct LibraryBoard: View {
                                     Text(language[.savedMixInfo]).foregroundStyle(.secondary)
                                 }
                                 if saved, let store = player.downloads, let artist = selected?.savedArtist {
-                                    ArtistPicture(session: session, name: artist.title, side: 88, link: nil, artist: artist,
-                                                  saved: store, cachedAlbum: songs.first?.albumId)
+                                    HStack(spacing: 12) {
+                                        ArtistPicture(session: session, name: artist.title, side: 88, link: nil, artist: artist,
+                                                      saved: store, cachedAlbum: songs.first?.albumId)
+                                            .overlay(alignment: .bottomTrailing) {
+                                                StoreDownloadRingOverlay(store: store, pin: artist, tracks: songs, size: television ? 28 : 22)
+                                                    .padding(2)
+                                            }
+                                        CodecBadgePill(tracks: songs, store: store, pin: artist, compact: false)
+                                    }
                                 }
                                 if saved, let store = player.downloads, let selected, selected.pin.hasCoverEditor {
                                     HStack {
                                         CollectionCover(session: session, parts: selected.art.parts, side: 52,
                                                         cacheOnly: store, pin: selected.pin)
                                         PlaylistCoverButton(session: session, pin: selected.pin, tracks: songs, expired: {}, saved: store)
+                                        CodecBadgePill(tracks: songs, store: store, pin: selected.pin, compact: false)
                                     }
+                                } else if let selected, selected.pin.kind == .album {
+                                    CodecBadgePill(tracks: songs, store: player.downloads, pin: selected.pin, compact: false)
                                 }
                                 #if os(iOS)
                                 if saved, block == .tracks, state.selected == nil, key == nil,
@@ -905,7 +929,9 @@ struct LibraryBoard: View {
                         let pick = page.picks[i]
                         let detail = pick.pin.kind == .track ? pick.pin.detail : language.trackCount(pick.tracks.count)
                         label(pick.pin.title, detail, pick.tracks.first?.albumId,
-                              parts: pick.pin.isCollection ? pick.art.parts : [], artist: saved ? pick.savedArtist : nil, playlist: pick.pin.isCollection ? pick.pin : nil)
+                              parts: pick.pin.isCollection ? pick.art.parts : [], artist: saved ? pick.savedArtist : nil,
+                              playlist: pick.pin.isCollection ? pick.pin : nil,
+                              pin: pick.pin, tracks: pick.tracks)
                     } else {
                         let event = page.listens[i]
                         label(event.title, event.detail, event.albumID, tile: event.tile, playedAt: event.playedAt)
@@ -959,7 +985,7 @@ struct LibraryBoard: View {
                 Button { playRows(songs, at: i) } label: {
                     HStack {
                         if i == activeRow { Image(systemName: "waveform").foregroundStyle(.tint) }
-                        label(song.title, song.artistName, song.albumId)
+                        label(song.title, song.artistName, song.albumId, tracks: [song])
                     }
                 }
                 .accessibilityAddTraits(i == activeRow ? .isSelected : [])
@@ -971,7 +997,14 @@ struct LibraryBoard: View {
                 }
                 #endif
                 #if os(iOS)
-                PhoneAlbumButton(label: language[.morePick] + " for " + song.title, icon: "ellipsis_vertical", raised: false) { more(song) }
+                PadAnchoredTrackMenuButton(
+                    label: language[.morePick] + " for " + song.title,
+                    raised: false,
+                    track: song,
+                    onPhoneTap: { more(song) }
+                ) { selected, dismiss in
+                    padTrackPopoverMenu(selected, dismiss: dismiss)
+                }
                 #else
                 Button(language[.morePick]) { more(song) }
                 #endif
@@ -979,22 +1012,83 @@ struct LibraryBoard: View {
         }
     }
 
-    private func label(_ title: String, _ subtitle: String, _ album: String?, parts: [String] = [], tile: String? = nil, artist: Pin? = nil, playlist: Pin? = nil, playedAt: Date? = nil) -> some View {
+    #if os(iOS)
+    @ViewBuilder
+    private func padTrackPopoverMenu(_ song: Track, dismiss: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(song.title).font(.headline).lineLimit(2)
+                    if !song.artistName.isEmpty {
+                        Text(song.artistName).font(.subheadline).foregroundStyle(uiColors.muted).lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 8)
+                CodecBadgePill(tracks: [song], store: player.downloads, compact: false)
+            }
+            Divider()
+            Button {
+                player.enqueue([song], placement: .next, session: session)
+                dismiss()
+            } label: {
+                Label("Play next", systemImage: "text.insert").frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+            }.buttonStyle(.plain)
+            Button {
+                player.enqueue([song], placement: .upNext, session: session)
+                dismiss()
+            } label: {
+                Label("Add to Up Next", systemImage: "music.note.list").frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+            }.buttonStyle(.plain)
+            Button {
+                player.enqueue([song], placement: .end, session: session)
+                dismiss()
+            } label: {
+                Label("Add to queue", systemImage: "text.append").frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+            }.buttonStyle(.plain)
+            if let store = player.downloads {
+                DownloadControl(store: store, tracks: [song], single: true, browseAction: true)
+            }
+            Divider()
+            Button {
+                dismiss()
+                more(song)
+            } label: {
+                Label("All song actions…", systemImage: "ellipsis.circle").frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+            }.buttonStyle(.plain)
+            Spacer(minLength: 0)
+        }
+        .padding(18)
+        .foregroundStyle(uiColors.text)
+        .tint(uiColors.accent)
+        .background(uiColors.surface.ignoresSafeArea())
+    }
+    #endif
+
+    private func label(_ title: String, _ subtitle: String, _ album: String?, parts: [String] = [], tile: String? = nil, artist: Pin? = nil, playlist: Pin? = nil, playedAt: Date? = nil, pin: Pin? = nil, tracks: [Track] = []) -> some View {
         HStack {
-            if saved, let store = player.downloads, !parts.isEmpty || playlist?.hasCoverEditor == true {
-                CollectionCover(session: session, parts: parts, side: 48, cacheOnly: store, pin: playlist)
-            } else if saved, let artist, let store = player.downloads {
-                AlbumThumbnail(session: session, id: album ?? "", artist: artist, cacheOnly: store)
-            } else if let album, !album.isEmpty {
-                AlbumThumbnail(session: session, id: album, cacheOnly: saved ? player.downloads : nil)
-            } else if !saved, let tile {
-                AlbumThumbnail(session: session, id: "", tile: tile)
+            Group {
+                if saved, let store = player.downloads, !parts.isEmpty || playlist?.hasCoverEditor == true {
+                    CollectionCover(session: session, parts: parts, side: 48, cacheOnly: store, pin: playlist)
+                } else if saved, let artist, let store = player.downloads {
+                    AlbumThumbnail(session: session, id: album ?? "", artist: artist, cacheOnly: store)
+                } else if let album, !album.isEmpty {
+                    AlbumThumbnail(session: session, id: album, cacheOnly: saved ? player.downloads : nil)
+                } else if !saved, let tile {
+                    AlbumThumbnail(session: session, id: "", tile: tile)
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if let store = player.downloads, pin != nil {
+                    StoreDownloadRingOverlay(store: store, pin: pin, tracks: tracks, size: television ? 24 : 18)
+                        .padding(2)
+                }
             }
             VStack(alignment: .leading) {
                 Text(title).font(.headline).lineLimit(1)
                 Text(subtitle).font(.caption).opacity(0.8).lineLimit(1)
                 if let playedAt { ListenTime(instant: playedAt) }
             }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            CodecBadgePill(tracks: tracks, store: player.downloads, pin: pin)
         }
     }
 }

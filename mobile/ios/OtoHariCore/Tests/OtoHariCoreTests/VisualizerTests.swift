@@ -17,6 +17,9 @@ final class VisualizerTests: XCTestCase {
         XCTAssertEqual(Visualizer.aurora.toggled(last: .mirror, artwork: .prism), .none)
         XCTAssertEqual(Visualizer.history.signal(last: .mirror), .history)
         let signals = Visualizer.allCases.filter(\.audioReactive)
+        XCTAssertEqual(signals.count, 20)
+        XCTAssertEqual(Visualizer.allCases.count, 29)
+        XCTAssertEqual(Set(Visualizer.allCases.map(\.rawValue)).count, Visualizer.allCases.count)
         XCTAssertEqual(signals.map(\.nextSignal), Array(signals.dropFirst()) + [.stereo])
     }
 
@@ -126,6 +129,25 @@ final class VisualizerTests: XCTestCase {
             XCTAssertTrue(mode.bands)
             XCTAssertFalse(mode.tagline.isEmpty)
         }
+        let vibes: [Visualizer] = [
+            .stargate3D, .nebulaWarp, .frequencyPeaks, .silkPhase, .coronaHalo,
+            .kaleidoscope, .galaxyDrift, .spectrogram, .laserGrid
+        ]
+        let expectedVibeRaw: [(Visualizer, String)] = [
+            (.stargate3D, "stargate.3d"), (.nebulaWarp, "nebula.warp"), (.frequencyPeaks, "frequency.peaks"),
+            (.silkPhase, "silk.phase"), (.coronaHalo, "corona.halo"), (.kaleidoscope, "kaleidoscope"),
+            (.galaxyDrift, "galaxy.drift"), (.spectrogram, "spectrogram"), (.laserGrid, "laser.grid")
+        ]
+        for (mode, raw) in expectedVibeRaw {
+            XCTAssertEqual(mode.rawValue, raw)
+            XCTAssertEqual(Visualizer(rawValue: raw), mode)
+            XCTAssertTrue(mode.audioReactive)
+            XCTAssertTrue(mode.bands)
+            XCTAssertEqual(mode.pickerGroup, .vibes)
+            XCTAssertFalse(mode.tagline.isEmpty)
+        }
+        XCTAssertEqual(Visualizer.PickerGroup.allCases, [.artwork, .vibes, .retro, .modern])
+        XCTAssertEqual(Visualizer.allCases.filter { $0.pickerGroup == .vibes }, vibes)
         XCTAssertEqual(Visualizer.winampBars.pickerGroup, .retro)
         XCTAssertEqual(Visualizer.phosphorScope.pickerGroup, .retro)
         XCTAssertEqual(Visualizer.plasmaFlow.pickerGroup, .modern)
@@ -185,10 +207,15 @@ final class VisualizerTests: XCTestCase {
     func testNewVisualizersRespondToDynamicSpectrumShapes() {
         let bass = [1.0, 0.9, 0.2, 0.1, 0.0, 0.0, 0.0, 0.0]
         let treble = [0.0, 0.0, 0.0, 0.1, 0.2, 0.8, 0.95, 1.0]
-        for mode in [Visualizer.winampBars, .phosphorScope, .plasmaFlow, .ambientHalo] {
+        let modes: [Visualizer] = [
+            .winampBars, .phosphorScope, .plasmaFlow, .ambientHalo,
+            .stargate3D, .nebulaWarp, .frequencyPeaks, .silkPhase, .coronaHalo,
+            .kaleidoscope, .galaxyDrift, .spectrogram, .laserGrid
+        ]
+        for mode in modes {
             var bassTrace = VisualTrace(mode)
             var trebleTrace = VisualTrace(mode)
-            for _ in 0..<6 {
+            for _ in 0..<12 {
                 bassTrace.sample(bass)
                 trebleTrace.sample(treble)
             }
@@ -197,6 +224,13 @@ final class VisualizerTests: XCTestCase {
             XCTAssertFalse(bassPaths.isEmpty)
             XCTAssertFalse(treblePaths.isEmpty)
             XCTAssertNotEqual(bassPaths.map(\.points), treblePaths.map(\.points))
+            for path in bassPaths + treblePaths {
+                XCTAssertGreaterThan(path.points.count, 1)
+                for pt in path.points {
+                    XCTAssertTrue(pt.x.isFinite && pt.y.isFinite)
+                    XCTAssertTrue((0...1000).contains(pt.x) && (0...1000).contains(pt.y))
+                }
+            }
         }
     }
 }

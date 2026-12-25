@@ -62,6 +62,8 @@ struct NowPlaying: View {
     @State private var naturalHeight: CGFloat = .infinity
     @State private var art: (key: String, image: UIImage)?
     @State private var details: Track?
+    @State private var showSignalReport = false
+    @State private var showJamPanel = false
     @FocusState private var transportFocus: Bool
 
     // Both progress controls share one decoder for this queue occurrence.
@@ -69,7 +71,7 @@ struct NowPlaying: View {
     @State private var waveform: PlaybackWaveform?
     private var request: UUID? {
         let builtIn = player.preferences.timeline.style == .waveform
-        let wanted = expanded ? (grid?.usesWaveform ?? builtIn) : builtIn
+        let wanted = expanded ? (grid?.usesWaveform ?? (television || builtIn)) : builtIn
         return PlaybackWaveform.request(player, active: !artworkOpen && phase == .active && wanted)
     }
     private var values: [Float] { waveform?.occurrence == request ? waveform?.peaks ?? [] : [] }
@@ -84,8 +86,17 @@ struct NowPlaying: View {
             }
             .onChange(of: visual) { _ in inlineLyrics = false }
             .onChange(of: grid) { _ in inlineLyrics = false }
+            .onChange(of: player.occurrence) { _ in showSignalReport = false }
             .sheet(item: $details) { song in
                 TrackReportSheet(session: session, player: player, track: song)
+            }
+            .sheet(isPresented: $showSignalReport) {
+                if let track = player.current {
+                    SignalReport(session: session, player: player, track: track)
+                }
+            }
+            .sheet(isPresented: $showJamPanel) {
+                JamPanel(session: session, player: player, expired: {}, song: nil, library: nil)
             }
     }
 
@@ -105,22 +116,11 @@ struct NowPlaying: View {
             if expanded, let grid {
                 customPlayer(track, grid)
             } else if television && expanded {
-                HStack(spacing: 64) {
-                    artwork(track)
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 24) {
-                            Text((player.queueName?.name ?? "NOW PLAYING") + "   ·   \(player.windowStart + player.index + 1) / \(player.queueCount.label)").lineLimit(1)
-                                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                            controls(track)
-                            nextPanel
-                        }.padding(32)
+                calderaTelevisionStage(track)
+                    .task {
+                        await Task.yield()
+                        if !Task.isCancelled { transportFocus = true }
                     }
-                    .frame(maxWidth: .infinity)
-                }
-                .task {
-                    await Task.yield()
-                    if !Task.isCancelled { transportFocus = true }
-                }
             } else {
                 stackedPlayer(track)
             }
@@ -146,6 +146,304 @@ struct NowPlaying: View {
 
     private var nextPanel: some View {
         NextPanel(player: player, session: session, artwork: false, close: showQueue)
+    }
+
+    private static let calderaCanvas = Color(red: 9.0 / 255.0, green: 14.0 / 255.0, blue: 11.0 / 255.0)
+    private static let calderaLime = Color(red: 184.0 / 255.0, green: 239.0 / 255.0, blue: 100.0 / 255.0)
+    private static let calderaText = Color(red: 243.0 / 255.0, green: 245.0 / 255.0, blue: 239.0 / 255.0)
+    private static let calderaMuted = Color(red: 186.0 / 255.0, green: 201.0 / 255.0, blue: 184.0 / 255.0)
+
+    private func calderaVisibleArt(for track: Track) -> UIImage? {
+        let key = track.artworkKey
+        let limit = 2048
+        return (art?.key == key ? art?.image : nil)
+            ?? player.cachedCurrentArtwork(key, limit: limit).map { UIImage(cgImage: $0) }
+    }
+
+    private func calderaSignalLabel(for track: Track) -> String {
+        if let format = player.streamInfo?.format, !format.isEmpty {
+            return format
+        }
+        let reportAudio = TrackReport(track).audio
+        if !reportAudio.isEmpty { return reportAudio }
+        if let codec = CodecBadgeFormatter.badge(for: track, compact: false) { return codec }
+        return language[.signalQuality]
+    }
+
+    private var calderaTimelineOptions: TimelineOptions {
+        let base = player.preferences.timeline
+        return TimelineOptions(
+            seekStyle: .waveform,
+            showElapsed: base.showElapsed,
+            showDuration: base.showDuration,
+            showRemaining: base.showRemaining
+        )
+    }
+
+    @ViewBuilder
+    private func calderaBackdrop(for track: Track) -> some View {
+        let visibleArt = calderaVisibleArt(for: track)
+        ZStack {
+            Self.calderaCanvas
+            if visual.audioReactive && phase == .active && player.rendering && !player.failed {
+                PlayerVisual(player: player)
+                    .opacity(0.28)
+                    .blur(radius: 12)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            } else if let visibleArt {
+                Image(uiImage: visibleArt)
+                    .resizable()
+                    .scaledToFill()
+                    .blur(radius: 96)
+                    .opacity(0.24)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            RadialGradient(
+                colors: [Self.calderaLime.opacity(0.08), Self.calderaCanvas.opacity(0.45), Self.calderaCanvas.opacity(0.92)],
+                center: .topLeading,
+                startRadius: 80,
+                endRadius: 1100
+            )
+            LinearGradient(
+                colors: [Self.calderaCanvas.opacity(0.35), Self.calderaCanvas.opacity(0.78)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+        .ignoresSafeArea()
+    }
+
+    private func calderaTelevisionStage(_ track: Track) -> some View {
+        let canJam = !session.offlineOnly && player.downloads?.online != false
+        let jamTitle = player.listeningAlong?.jam?.name ?? "Listen Together"
+        let jamActive = player.listeningAlong != nil
+
+        return GeometryReader { stage in
+            let stageWidth = stage.size.width
+            let artColumnWidth = min(560.0, max(340.0, stageWidth * 0.38))
+            let peekWidth = min(330.0, max(250.0, stageWidth * 0.19))
+
+            VStack(spacing: 24) {
+                // Top quiet stage bar
+                HStack(spacing: 18) {
+                    HStack(spacing: 14) {
+                        AppGlyph(name: "symbol")
+                            .frame(width: 44, height: 28)
+                            .foregroundStyle(Self.calderaLime.opacity(0.92))
+                            .accessibilityLabel("OtoHari")
+                        Text((player.queueName?.name ?? "NOW PLAYING") + "  ·  \(player.windowStart + player.index + 1) / \(player.queueCount.label)")
+                            .font(.callout.monospacedDigit())
+                            .foregroundStyle(Self.calderaMuted.opacity(0.85))
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 16)
+                    HStack(spacing: 14) {
+                        Button {
+                            showSignalReport = true
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "waveform.path.ecg")
+                                    .foregroundStyle(Self.calderaLime)
+                                Text(calderaSignalLabel(for: track))
+                                    .lineLimit(1)
+                            }
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                        }
+                        .buttonStyle(CalderaStagePillStyle(highlighted: player.streamInfo != nil))
+                        .accessibilityLabel(Text(language[.signalPath]))
+                        .accessibilityValue(Text(calderaSignalLabel(for: track)))
+
+                        if canJam {
+                            Button {
+                                showJamPanel = true
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "person.2.wave.2.fill")
+                                        .foregroundStyle(jamActive ? Self.calderaCanvas : Self.calderaLime)
+                                    Text(jamTitle)
+                                        .lineLimit(1)
+                                }
+                                .font(.caption.weight(.semibold))
+                            }
+                            .buttonStyle(CalderaStagePillStyle(filled: jamActive, highlighted: jamActive))
+                            .accessibilityLabel(Text("Listen Together"))
+                        }
+                    }
+                }
+                .padding(.horizontal, 12)
+
+                // 10-foot 3-zone living-room stage
+                HStack(alignment: .center, spacing: 40) {
+                    // Left (~42%): Square artwork + ambient elevation glow + live L/R VU level bar
+                    VStack(spacing: 18) {
+                        artwork(track)
+                            .frame(width: artColumnWidth, height: artColumnWidth)
+                            .shadow(color: Self.calderaLime.opacity(0.14), radius: 34, y: 12)
+                            .shadow(color: .black.opacity(0.65), radius: 28, y: 16)
+                        CalderaStereoVUMeter(player: player)
+                            .frame(width: artColumnWidth, height: 34)
+                    }
+                    .frame(width: artColumnWidth)
+
+                    // Center-Right (~42%): 10-foot typography, waveform scrub, D-pad transport, 5-action bar
+                    VStack(alignment: .leading, spacing: 24) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            metadata(track, field: .title) {
+                                Text(track.title)
+                                    .font(.system(size: 42, weight: .bold))
+                                    .foregroundStyle(Self.calderaText)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .trackSwipe(player, session: session)
+
+                            if player.reconnecting {
+                                Text("Reconnecting…").font(.title3).foregroundStyle(Self.calderaMuted)
+                            } else if player.buffering {
+                                Text(language[.buffering]).font(.title3).foregroundStyle(Self.calderaMuted)
+                            } else if player.failed {
+                                Text(session.offlineOnly ? "Can’t play this track offline" : "Can’t stream this track")
+                                    .font(.title3)
+                                    .foregroundStyle(Self.calderaMuted)
+                            } else {
+                                HStack(spacing: 10) {
+                                    if !track.artistName.isEmpty {
+                                        metadata(track, field: .artist) {
+                                            Text(track.artistName)
+                                                .font(.title3.weight(.medium))
+                                                .foregroundStyle(Self.calderaMuted)
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                    if !track.artistName.isEmpty && !track.albumTitle.isEmpty {
+                                        Text("·").font(.title3).foregroundStyle(Self.calderaMuted.opacity(0.65))
+                                    }
+                                    if !track.albumTitle.isEmpty {
+                                        metadata(track, field: .album) {
+                                            Text(track.albumTitle)
+                                                .font(.title3)
+                                                .foregroundStyle(Self.calderaMuted.opacity(0.85))
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                    if let year = track.year {
+                                        Text("· \(year)")
+                                            .font(.title3.monospacedDigit())
+                                            .foregroundStyle(Self.calderaMuted.opacity(0.75))
+                                            .lineLimit(1)
+                                    }
+                                }
+                                .trackSwipe(player, session: session)
+                            }
+                        }
+
+                        PlaybackBar(
+                            player: player,
+                            options: calderaTimelineOptions,
+                            values: values,
+                            partial: partialWaveform,
+                            status: waveformStatus
+                        )
+                        .tint(Self.calderaLime)
+
+                        // Clean D-pad focus-ordered transport row
+                        HStack(spacing: 28) {
+                            Button(action: player.previous) {
+                                Image(systemName: "backward.end.fill")
+                                    .font(.system(size: 28, weight: .semibold))
+                                    .frame(width: 68, height: 68)
+                            }
+                            .buttonStyle(CalderaTransportButtonStyle(primary: false))
+                            .accessibilityLabel(Text(language[.previous]))
+
+                            calderaPlayButton
+
+                            Button(action: player.next) {
+                                Image(systemName: "forward.end.fill")
+                                    .font(.system(size: 28, weight: .semibold))
+                                    .frame(width: 68, height: 68)
+                            }
+                            .buttonStyle(CalderaTransportButtonStyle(primary: false))
+                            .accessibilityLabel(Text(language[.next]))
+                        }
+                        .focusSectionIfAvailable()
+
+                        StationControls(player: player)
+
+                        // Compact 5-action stage bar: Lyrics, Visuals, Queue, Radio, More
+                        HStack(spacing: 12) {
+                            Button(action: toggleLyrics) {
+                                Label(inlineLyrics ? language[.hideLyrics] : language[.lyrics], systemImage: "music.mic")
+                                    .lineLimit(1)
+                            }
+                            .accessibilityAddTraits(inlineLyrics ? .isSelected : [])
+                            .overlay(alignment: .bottom) {
+                                if inlineLyrics {
+                                    Capsule().fill(Self.calderaLime).frame(width: 28, height: 3).offset(y: 4)
+                                }
+                            }
+
+                            VisualChoices(open: {})
+
+                            Button(action: showQueue) {
+                                Label(language[.queue], systemImage: "music.note.list")
+                                    .lineLimit(1)
+                            }
+
+                            Button {
+                                soundMix(track)
+                            } label: {
+                                Label("Radio", systemImage: "dot.radiowaves.left.and.right")
+                                    .lineLimit(1)
+                            }
+                            .disabled(session.offlineOnly)
+
+                            Button(action: showActions) {
+                                Label(language[.more], systemImage: "ellipsis")
+                                    .lineLimit(1)
+                            }
+                            .accessibilityIdentifier("player-more-actions")
+                        }
+                        .font(.caption.weight(.semibold))
+                        .buttonStyle(CalderaStagePillStyle())
+                        .focusSectionIfAvailable()
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    // Far right edge: Translucent glass Up Next peek panel (next 3 upcoming tracks)
+                    CalderaUpNextPeek(
+                        player: player,
+                        session: session,
+                        openQueue: showQueue
+                    )
+                    .frame(width: peekWidth)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            }
+            .padding(.horizontal, 28)
+            .padding(.vertical, 20)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background { calderaBackdrop(for: track) }
+        .foregroundStyle(Self.calderaText, Self.calderaMuted)
+        .tint(Self.calderaLime)
+    }
+
+    private var calderaPlayButton: some View {
+        let finding = player.radioStatus == .finding
+        let label = finding ? language[.stopAutoplay] : player.failed ? language[.retry] : player.playing ? language[.pause] : language[.play]
+        let icon = finding ? "stop.fill" : player.failed ? "arrow.clockwise" : player.playing ? "pause.fill" : "play.fill"
+        return Button(action: player.toggle) {
+            Image(systemName: icon)
+                .font(.system(size: 34, weight: .bold))
+                .frame(width: 90, height: 90)
+        }
+        .buttonStyle(CalderaTransportButtonStyle(primary: true))
+        .focused($transportFocus)
+        .accessibilityLabel(Text(label))
     }
 
     private func customPlayer(_ track: Track, _ layout: PlayerGrid) -> some View {
@@ -895,6 +1193,280 @@ struct AlbumThumbnail: View {
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 
+}
+
+/// Smooths stereo L/R VU levels under the tvOS Caldera album artwork via `Canvas`.
+private final class CalderaVUMeterBuffer: ObservableObject {
+    var targetLeft: Double = 0
+    var targetRight: Double = 0
+    var smoothLeft: Double = 0
+    var smoothRight: Double = 0
+    var peakLeft: Double = 0
+    var peakRight: Double = 0
+    private var lastStep: Date?
+
+    func reset() {
+        targetLeft = 0
+        targetRight = 0
+        smoothLeft = 0
+        smoothRight = 0
+        peakLeft = 0
+        peakRight = 0
+        lastStep = nil
+    }
+
+    func push(_ pair: [Double]?) {
+        guard let pair, pair.count >= 2,
+              pair[0].isFinite, pair[1].isFinite else {
+            targetLeft = 0
+            targetRight = 0
+            return
+        }
+        targetLeft = max(0, min(1, pair[0]))
+        targetRight = max(0, min(1, pair[1]))
+    }
+
+    func step(at date: Date, reduced: Bool) {
+        let dt = lastStep.map { min(0.05, max(0, date.timeIntervalSince($0))) } ?? (1.0 / 60.0)
+        lastStep = date
+        if reduced {
+            smoothLeft = targetLeft
+            smoothRight = targetRight
+            peakLeft = targetLeft
+            peakRight = targetRight
+            return
+        }
+        let attack = min(1.0, dt * 28.0)
+        let decay = min(1.0, dt * 11.0)
+        smoothLeft += (targetLeft - smoothLeft) * (targetLeft > smoothLeft ? attack : decay)
+        smoothRight += (targetRight - smoothRight) * (targetRight > smoothRight ? attack : decay)
+        let peakDecay = dt * 0.42
+        peakLeft = max(smoothLeft, max(0, peakLeft - peakDecay))
+        peakRight = max(smoothRight, max(0, peakRight - peakDecay))
+    }
+}
+
+private struct CalderaStereoVUMeter: View {
+    @ObservedObject var player: LibraryPlayer
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @StateObject private var buffer = CalderaVUMeterBuffer()
+
+    private var active: Bool {
+        phase == .active && player.playing && player.rendering && !player.failed
+    }
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: reduced ? 0.3 : 1.0 / 60.0, paused: !active)) { timeline in
+            Canvas { context, size in
+                buffer.step(at: timeline.date, reduced: reduced)
+                let labelWidth: CGFloat = 22
+                let trackX = labelWidth + 8
+                let trackW = max(1, size.width - trackX)
+                let barH: CGFloat = 6
+                let rowYs = [size.height * 0.30, size.height * 0.72]
+                let channels = [
+                    ("L", buffer.smoothLeft, buffer.peakLeft),
+                    ("R", buffer.smoothRight, buffer.peakRight)
+                ]
+                let lime = Color(red: 184.0 / 255.0, green: 239.0 / 255.0, blue: 100.0 / 255.0)
+                let amber = Color(red: 240.0 / 255.0, green: 180.0 / 255.0, blue: 76.0 / 255.0)
+                let red = Color(red: 1.0, green: 0.32, blue: 0.28)
+                let gradient = Gradient(stops: [
+                    .init(color: lime.opacity(0.85), location: 0),
+                    .init(color: lime, location: 0.68),
+                    .init(color: amber, location: 0.86),
+                    .init(color: red, location: 1.0)
+                ])
+
+                for (idx, item) in channels.enumerated() {
+                    let y = rowYs[idx] - barH / 2
+                    let text = Text(item.0)
+                        .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                        .foregroundColor(Color.white.opacity(0.62))
+                    context.draw(text, at: CGPoint(x: 10, y: rowYs[idx]))
+
+                    let bgRect = CGRect(x: trackX, y: y, width: trackW, height: barH)
+                    context.fill(Path(roundedRect: bgRect, cornerRadius: barH / 2), with: .color(Color.white.opacity(0.10)))
+
+                    let fillW = trackW * CGFloat(max(0, min(1, item.1)))
+                    if fillW > 1 {
+                        let fillRect = CGRect(x: trackX, y: y, width: fillW, height: barH)
+                        context.fill(
+                            Path(roundedRect: fillRect, cornerRadius: barH / 2),
+                            with: .linearGradient(
+                                gradient,
+                                startPoint: CGPoint(x: trackX, y: rowYs[idx]),
+                                endPoint: CGPoint(x: trackX + trackW, y: rowYs[idx])
+                            )
+                        )
+                    }
+
+                    let peakX = trackX + trackW * CGFloat(max(0, min(1, item.2)))
+                    if item.2 > 0.04 {
+                        let peakRect = CGRect(x: max(trackX, peakX - 1.5), y: y - 1, width: 3, height: barH + 2)
+                        context.fill(Path(roundedRect: peakRect, cornerRadius: 1), with: .color(Color.white.opacity(0.9)))
+                    }
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("Stereo output level meter"))
+        .task(id: active) {
+            guard active else {
+                buffer.reset()
+                return
+            }
+            let token = player.observeVisuals()
+            defer {
+                player.stopVisuals(token)
+                buffer.reset()
+            }
+            while !Task.isCancelled {
+                buffer.push(player.visualSample(bands: false))
+                do {
+                    try await Task.sleep(nanoseconds: reduced ? 250_000_000 : 16_666_667)
+                } catch {
+                    return
+                }
+            }
+        }
+    }
+}
+
+/// Translucent glass Up Next peek card showing the next 3 upcoming tracks on tvOS.
+private struct CalderaUpNextPeek: View {
+    @Environment(\.appLanguage) private var language
+    @ObservedObject var player: LibraryPlayer
+    let session: DroppedNeedle.LibrarySession
+    let openQueue: () -> Void
+
+    var body: some View {
+        let nextPositions = Array(player.upcomingPositions.prefix(3))
+        Button(action: openQueue) {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 8) {
+                    Text(language[.upNext].uppercased())
+                        .font(.caption.weight(.bold))
+                        .tracking(1.1)
+                        .foregroundStyle(Color(red: 184.0 / 255.0, green: 239.0 / 255.0, blue: 100.0 / 255.0))
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Color.white.opacity(0.65))
+                }
+                if nextPositions.isEmpty {
+                    Text(player.stoppingAfterSong ? language[.sleepAfterSong] : language[.queueEnd])
+                        .font(.caption)
+                        .foregroundStyle(Color.white.opacity(0.65))
+                        .lineLimit(3)
+                } else {
+                    VStack(alignment: .leading, spacing: 14) {
+                        ForEach(nextPositions, id: \.self) { pos in
+                            if player.queue.indices.contains(pos) {
+                                let song = player.queue[pos]
+                                HStack(spacing: 12) {
+                                    QueueCover(track: song, session: session, player: player, side: 48)
+                                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(song.title)
+                                            .font(.callout.weight(.semibold))
+                                            .foregroundStyle(Color(red: 243.0 / 255.0, green: 245.0 / 255.0, blue: 239.0 / 255.0))
+                                            .lineLimit(1)
+                                        Text((player.upcomingOrder.picked(pos) ? "Your pick · " : "") + song.artistName)
+                                            .font(.caption)
+                                            .foregroundStyle(Color(red: 186.0 / 255.0, green: 201.0 / 255.0, blue: 184.0 / 255.0))
+                                            .lineLimit(1)
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+                Text(language[.fullQueue])
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(Color.white.opacity(0.72))
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, minHeight: 280, maxHeight: 380, alignment: .topLeading)
+        }
+        .buttonStyle(CalderaGlassPeekButtonStyle())
+        .accessibilityLabel(Text(language[.upNext] + " · " + language[.fullQueue]))
+    }
+}
+
+private struct CalderaGlassPeekButtonStyle: ButtonStyle {
+    @Environment(\.isFocused) private var focused
+
+    func makeBody(configuration: Configuration) -> some View {
+        let lime = Color(red: 184.0 / 255.0, green: 239.0 / 255.0, blue: 100.0 / 255.0)
+        configuration.label
+            .background(
+                RoundedRectangle(cornerRadius: 22)
+                    .fill(Color.white.opacity(focused ? 0.13 : 0.06))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 22)
+                    .strokeBorder(focused ? lime : Color.white.opacity(0.14), lineWidth: focused ? 2.5 : 1)
+            )
+            .scaleEffect(configuration.isPressed ? 0.98 : (focused ? 1.03 : 1.0))
+            .shadow(color: focused ? lime.opacity(0.24) : .black.opacity(0.35), radius: focused ? 20 : 12, y: 8)
+            .animation(.easeOut(duration: 0.16), value: focused)
+    }
+}
+
+private struct CalderaTransportButtonStyle: ButtonStyle {
+    @Environment(\.isFocused) private var focused
+    let primary: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        let lime = Color(red: 184.0 / 255.0, green: 239.0 / 255.0, blue: 100.0 / 255.0)
+        let darkInk = Color(red: 18.0 / 255.0, green: 26.0 / 255.0, blue: 18.0 / 255.0)
+        let fg: Color = (primary || focused) ? darkInk : Color(red: 243.0 / 255.0, green: 245.0 / 255.0, blue: 239.0 / 255.0)
+        let bg: Color = focused ? lime : (primary ? lime.opacity(0.88) : Color.white.opacity(0.10))
+        configuration.label
+            .foregroundStyle(fg)
+            .background(Circle().fill(bg))
+            .overlay(Circle().strokeBorder(focused ? Color.white.opacity(0.85) : Color.white.opacity(0.12), lineWidth: focused ? 2.5 : 1))
+            .scaleEffect(configuration.isPressed ? 0.94 : (focused ? 1.12 : 1.0))
+            .shadow(color: focused ? lime.opacity(0.45) : .clear, radius: 18)
+            .animation(.easeOut(duration: 0.15), value: focused)
+    }
+}
+
+private struct CalderaStagePillStyle: ButtonStyle {
+    @Environment(\.isFocused) private var focused
+    var filled = false
+    var highlighted = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let lime = Color(red: 184.0 / 255.0, green: 239.0 / 255.0, blue: 100.0 / 255.0)
+        let darkInk = Color(red: 18.0 / 255.0, green: 26.0 / 255.0, blue: 18.0 / 255.0)
+        let activeFill = filled || focused
+        let bg = focused ? lime : (filled ? lime.opacity(0.86) : Color.white.opacity(0.08))
+        let fg = activeFill ? darkInk : Color(red: 243.0 / 255.0, green: 245.0 / 255.0, blue: 239.0 / 255.0)
+        let border = focused ? Color.white.opacity(0.85) : (highlighted ? lime.opacity(0.55) : Color.white.opacity(0.14))
+        configuration.label
+            .foregroundStyle(fg)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(Capsule().fill(bg))
+            .overlay(Capsule().strokeBorder(border, lineWidth: focused ? 2 : 1))
+            .scaleEffect(configuration.isPressed ? 0.96 : (focused ? 1.06 : 1.0))
+            .animation(.easeOut(duration: 0.14), value: focused)
+    }
+}
+
+private extension View {
+    @ViewBuilder func focusSectionIfAvailable() -> some View {
+        #if os(tvOS)
+        focusSection()
+        #else
+        self
+        #endif
+    }
 }
 
 #endif

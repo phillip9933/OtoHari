@@ -115,6 +115,14 @@ public struct DownloadPolicy: Codable, Equatable, Sendable {
             && Set(sources.map(\.id)).count == sources.count
     }
     public init() {}
+
+    /// Recommended playback cache defaults for brand-new installs with no saved index on disk.
+    public static var freshInstallDefault: DownloadPolicy {
+        var policy = DownloadPolicy()
+        policy.cachePlayback = true
+        policy.cacheMiB = 2048
+        return policy
+    }
 }
 
 // A contributor can share a song with another parent. Positions reference the unique list for this filter.

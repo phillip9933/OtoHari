@@ -152,6 +152,7 @@ struct PlaybackSettings: View {
     private var layoutTarget: LayoutTarget { prefs.layoutOverride ?? automaticLayout }
 
     @AppStorage("interface.language") private var overrideCode = ""
+    @AppStorage(CodecBadgeFormatter.preferenceKey) private var showCodecBadges = false
     @State private var query = ""
     @FocusState private var searching: Bool
 
@@ -467,6 +468,17 @@ struct PlaybackSettings: View {
             }
         case .theme:
             ThemeSettings(session: session, prefs: prefs, expired: signOut)
+            #if os(iOS)
+            StoragePanel {
+                Toggle("Codec badges on library cards", isOn: $showCodecBadges)
+                Text("Show subtle format pills (FLAC, ALAC, 24-bit, MP3) on album cards and headers.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            #else
+            Toggle("Codec badges on library cards", isOn: $showCodecBadges)
+            Text("Show subtle format pills (FLAC, ALAC, 24-bit, MP3) on album cards and headers.")
+                .font(.caption).foregroundStyle(.secondary)
+            #endif
         case .start:
             #if os(iOS)
             PhoneNavigationSettings(prefs: prefs, downloads: player.downloads != nil)

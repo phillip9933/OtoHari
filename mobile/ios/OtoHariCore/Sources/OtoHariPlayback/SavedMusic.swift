@@ -106,7 +106,19 @@ public final class SavedMusic: ObservableObject {
             await disk.discardPartial()
             do { feedback = try await disk.loadFeedback() }
             catch { feedbackUnreadable = true }
-            index = try? await disk.loadIndex()
+            let indexFile = storageRoot.appendingPathComponent("collections.json")
+            if !FileManager.default.fileExists(atPath: indexFile.path) {
+                var fresh = DownloadIndex()
+                fresh.policy = DownloadPolicy.freshInstallDefault
+                do {
+                    try await disk.saveIndex(fresh)
+                    index = fresh
+                } catch {
+                    index = try? await disk.loadIndex()
+                }
+            } else {
+                index = try? await disk.loadIndex()
+            }
             if index == nil { message = "Automatic download settings couldn’t be read." }
             await refresh()
             schedule()
