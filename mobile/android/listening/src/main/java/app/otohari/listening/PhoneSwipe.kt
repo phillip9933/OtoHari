@@ -34,7 +34,6 @@ internal sealed interface SwipeTarget {
     data class Settings(val query: String = "", val scroll: Int = 0) : SwipeTarget
     data object Browse : SwipeTarget
     data class Section(val tab: PhoneTab, val offline: Boolean, val home: app.otohari.home.HomeModel?) : SwipeTarget
-    data class Detail(val pin: Pin, val albumTurn: AlbumTurn?) : SwipeTarget
     data class Song(val step: Int) : SwipeTarget
     data class Player(val pane: PlayerPane) : SwipeTarget
 }
@@ -57,7 +56,6 @@ internal class PhoneMotion {
     var origin = IntOffset.Zero
     var slide by mutableStateOf<PhoneSlide?>(null)
     var offset by mutableFloatStateOf(0f)
-    var settingsAction by mutableStateOf<SettingsAction?>(null)
     var sectionAction by mutableStateOf<SectionAction?>(null)
     var edgeAction by mutableStateOf<EdgeAction?>(null)
     var browse: @Composable ColumnScope.(LibraryPlayer?) -> Unit = {}
@@ -71,7 +69,6 @@ internal class PhoneMotion {
 }
 
 internal val LocalPhoneMotion = staticCompositionLocalOf<PhoneMotion?> { null }
-internal class SettingsAction(val open: Boolean, val preview: SwipeTarget, val perform: () -> Unit)
 
 internal class SectionAction(
     val current: PhoneTab,
@@ -143,20 +140,6 @@ internal fun playerReturn(enabled: Boolean, close: () -> Unit): () -> Unit {
 }
 
 
-@Composable
-internal fun SettingsGesture(open: Boolean, enabled: Boolean,
-                             preview: SwipeTarget = if (open) SwipeTarget.Settings() else SwipeTarget.Browse,
-                             perform: () -> Unit) {
-    val host = LocalPhoneMotion.current ?: return
-    if (!enabled) return
-    val action by rememberUpdatedState(perform)
-    DisposableEffect(host, open, preview) {
-        val binding = SettingsAction(open, preview) { action() }
-        host.settingsAction = binding
-        onDispose { if (host.settingsAction === binding) host.settingsAction = null }
-    }
-}
-
 internal class EdgeAction(val preview: SwipeTarget?, val enabled: () -> Boolean) {
     var leadingDown: androidx.compose.ui.input.pointer.PointerId? = null
 }
@@ -193,24 +176,16 @@ internal fun ListeningColumn(player: LibraryPlayer?, television: Boolean, modifi
             target = { action.preview },
             accepts = { action === host.edgeAction && action.enabled() && dispatcher.hasEnabledCallbacks() },
             move = { dispatcher.onBackPressed() }, host = host)
-        val settings = host.settingsAction
         val section = host.sectionAction
-        val swipe = when {
-            settings != null -> Modifier.dragPage(settings,
-                target = { settings.preview },
-                accepts = { settings === host.settingsAction && it == (if (settings.open) 1 else -1) },
-                move = { settings.perform() }, host = host)
-            section != null -> Modifier.dragPage(section,
-                target = { step ->
-                    section.target(step)?.let {
-                        if (it == PhoneTab.Settings) SwipeTarget.Settings()
-                        else SwipeTarget.Section(it, section.offline, section.home)
-                    }
-                },
-                accepts = { step -> section === host.sectionAction && section.target(step) != null },
-                move = { step -> section.target(step)?.let(section.perform) }, host = host)
-            else -> Modifier
-        }
+        val swipe = if (section == null) Modifier else Modifier.dragPage(section,
+            target = { step ->
+                section.target(step)?.let {
+                    if (it == PhoneTab.Settings) SwipeTarget.Settings()
+                    else SwipeTarget.Section(it, section.offline, section.home)
+                }
+            },
+            accepts = { step -> section === host.sectionAction && section.target(step) != null },
+            move = { step -> section.target(step)?.let(section.perform) }, host = host)
         Column(edge.then(swipe).then(modifier), content = content)
     }
 }
@@ -294,7 +269,7 @@ internal fun Modifier.dragPage(
         awaitEachGesture {
             // Register the leading pointer before the first move. Sliders,
             // scrolling lists and mini-player gestures keep first refusal.
-            val fullPageHorizontal = id is SettingsAction || id is SectionAction
+            val fullPageHorizontal = id is SectionAction
             val pass = if (fullPageHorizontal) PointerEventPass.Initial else PointerEventPass.Main
             val down = awaitFirstDown(requireUnconsumed = false, pass = pass)
             if (fullPageHorizontal) host.childOwnsHorizontal = false
@@ -334,7 +309,7 @@ internal fun Modifier.dragPage(
                         if (!valid(step)) break
                         if (id is EdgeAction && (step != backStep || abs(along) < abs(across) * 1.4f)) break
                         val destination = preview(step)
-                        if ((destination is SwipeTarget.Detail || id is SectionAction) && step == backStep && host.edgeAction?.leadingDown == down.id) break
+                        if (id is SectionAction && step == backStep && host.edgeAction?.leadingDown == down.id) break
                         active = PhoneSlide(owner, if (duration > 0) destination else null, step, vertical, region)
                         host.slide = active
                     }
@@ -370,7 +345,7 @@ internal fun Modifier.dragPage(
                         }
                     }
                     if (host.slide === transition && complete && valid(step)) {
-                        if (region == null || transition.target is SwipeTarget.Detail) host.skipReveal = true
+                        if (region == null) host.skipReveal = true
                         navigate(step)
                     }
                 } finally {

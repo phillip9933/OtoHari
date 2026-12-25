@@ -532,21 +532,55 @@ internal fun LibraryPendingDialogs(frame: LibraryFrame) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun LibraryRatingAndListenDialogs(frame: LibraryFrame) {
     val state = frame.state
     state.ratingTrack?.let { track ->
-        AlertDialog(
-            onDismissRequest = { state.ratingTrack = null },
-            title = { Text(track.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text(track.artist, color = muted, maxLines = 1)
+        if (!state.television) {
+            ModalBottomSheet(
+                onDismissRequest = { state.ratingTrack = null },
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                containerColor = panel,
+                contentColor = lettering,
+                dragHandle = {
+                    BottomSheetDefaults.DragHandle(width = 36.dp, height = 4.dp, color = muted)
+                }
+            ) {
+                Column(
+                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                        .padding(horizontal = 18.dp).padding(bottom = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(track.title, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            if (track.artist.isNotBlank()) {
+                                Text(track.artist, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        AlbumIcon(LocalLanguage.current.active[InterfaceLabel.Close], R.drawable.oh_x, raised = false) {
+                            state.ratingTrack = null
+                        }
+                    }
                     Feedback(state.account, track, state.store, frame::feedbackChanged)
                 }
-            },
-            confirmButton = { Key("Close") { state.ratingTrack = null } }
-        )
+            }
+        } else {
+            AlertDialog(
+                onDismissRequest = { state.ratingTrack = null },
+                title = { Text(track.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        Text(track.artist, color = muted, maxLines = 1)
+                        Feedback(state.account, track, state.store, frame::feedbackChanged)
+                    }
+                },
+                confirmButton = { Key("Close") { state.ratingTrack = null } }
+            )
+        }
     }
 }
 
@@ -580,7 +614,7 @@ internal fun ColumnScope.LibraryExpandedPlayerOverlay(frame: LibraryFrame, curre
 
     if (frame.timerOpen) {
         SleepPanel(library, television) { frame.timerOpen = false }
-        return
+        if (television) return
     }
     if (television && frame.artwork) {
         BackHandler { frame.artwork = false }

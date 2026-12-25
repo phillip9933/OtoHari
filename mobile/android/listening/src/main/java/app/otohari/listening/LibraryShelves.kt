@@ -32,7 +32,6 @@ internal fun ColumnScope.LibraryBrowseBody(frame: LibraryFrame, shelves: Boolean
     val tab = frame.tab
     val detail = frame.detail
     val searchingFiles = state.fileSearch
-    val swipe = Modifier.detailSwipe(if (television) null else frame.sequence, state.albumTurn) { step -> state.advance(step) }
 
     if (searchingFiles != null || frame.onBoard || frame.downloadedHome) key(searchingFiles, frame.downloadedHome) {
         LibraryBoard(
@@ -96,7 +95,7 @@ internal fun ColumnScope.LibraryBrowseBody(frame: LibraryFrame, shelves: Boolean
         BrowseViewport(!television && (source.isHome || frame.discover), frame.refreshing || frame.loadingShelves, frame::refreshBoard) {
             LazyColumn(
                 Modifier.fillMaxSize().padding(end = if (alphabet) 32.dp else 0.dp)
-                    .then(moves?.surface() ?: swipe),
+                    .then(moves?.surface() ?: Modifier),
                 state = state.scroll,
                 contentPadding = PaddingValues(bottom = LocalDockInset.current)
             ) {

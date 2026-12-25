@@ -20,8 +20,6 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import app.otohari.core.InterfaceLabel
 import app.otohari.core.Track
 
@@ -237,21 +235,30 @@ private fun ActionGroup(title: String, @DrawableRes icon: Int, actions: @Composa
     if (open) actions()
 }
 
-/** Keep common song actions in reach and leave the source list visible around the dialog. */
+/** Keep common song actions in reach inside a bottom sheet matching Now Playing's menu. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PhoneTrackMenu(track: Track, close: () -> Unit, actions: @Composable () -> Unit, extra: @Composable () -> Unit) {
     val language = LocalLanguage.current.active
-    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.safeDrawingPadding().padding(20.dp).widthIn(max = 480.dp).fillMaxWidth(),
-            color = panel, contentColor = lettering, shape = RoundedCornerShape(14.dp)) {
-            Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
-                Text(track.title, Modifier.padding(horizontal = 10.dp, vertical = 14.dp), maxLines = 2,
-                    overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                    actions()
-                    ActionGroup(language[InterfaceLabel.More], R.drawable.oh_ellipsis_vertical, extra)
-                }
-                TextButton(close, Modifier.align(Alignment.End)) { Text(language[InterfaceLabel.Close]) }
+    ModalBottomSheet(
+        onDismissRequest = close,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = panel,
+        contentColor = lettering,
+        dragHandle = {
+            BottomSheetDefaults.DragHandle(width = 36.dp, height = 4.dp, color = muted)
+        }
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) {
+            Text(track.title, Modifier.padding(horizontal = 10.dp, vertical = 10.dp), maxLines = 2,
+                overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                actions()
+                ActionGroup(language[InterfaceLabel.More], R.drawable.oh_ellipsis_vertical, extra)
+            }
+            HorizontalDivider()
+            Row(Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.End) {
+                TextButton(close) { Text(language[InterfaceLabel.Close]) }
             }
         }
     }

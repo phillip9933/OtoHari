@@ -32,6 +32,6 @@ enum class PlayerPane {
         return if (dy < 0) up else down
     }
 
-    val up get() = when (this) { Mini -> Playing; Playing -> Queue; Queue -> null }
+    val up get() = when (this) { Mini -> Playing; Playing, Queue -> null }
     val down get() = when (this) { Mini -> null; Playing -> Mini; Queue -> Playing }
 }

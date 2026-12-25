@@ -338,13 +338,7 @@ internal fun ColumnScope.LibraryBoard(
                 if (index >= 0) scroll.scrollToItem(index + if (shelf == null) 0 else 1)
             }
         }
-        val run = remember(data, selected) {
-            if (selected == null) null else DetailSequence.start(selected.pin, data.picks.map { it.pin })
-        }
-        val swipe = Modifier.detailSwipe(if (television) null else run) { step ->
-            run?.moved(step)?.let { state.selected = it.current.key; state.focus = state.selected }
-        }
-        LazyColumn(Modifier.weight(1f).then(swipe), state = scroll, contentPadding = PaddingValues(bottom = LocalDockInset.current)) {
+        LazyColumn(Modifier.weight(1f), state = scroll, contentPadding = PaddingValues(bottom = LocalDockInset.current)) {
             if (shelf != null && data != null && state.selected == null) item { actions(all) }
             when {
                 !saved && expanded in failed -> item { Key(language[InterfaceLabel.Retry]) { failed.remove(expanded); refresh++ } }

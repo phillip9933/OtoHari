@@ -143,9 +143,6 @@ internal fun AudioDspSettingsScreen(
     val usb by library.usbDacState.collectAsState()
 
     BackHandler { close() }
-    if (!television) {
-        SettingsGesture(open = false, enabled = true, preview = SwipeTarget.Settings()) { close() }
-    }
 
     Column(
         Modifier.fillMaxSize()

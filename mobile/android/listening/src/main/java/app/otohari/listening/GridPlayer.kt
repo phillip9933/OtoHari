@@ -230,7 +230,7 @@ internal fun GridPlayer(grid: PlayerGrid, account: DroppedNeedle.Session, librar
         }
     } else Box(swipe) {
         if (grid.hasCustomBackground) GridBackgroundOverlay(grid, library, track, Modifier.matchParentSize())
-        PhoneGridFrame(grid, grid.overlayHeader && mode == Visualizer.None && !lyricPanel.open, showQueue,
+        PhoneGridFrame(grid, grid.overlayHeader && mode == Visualizer.None && !lyricPanel.open,
             header = { PhonePlaybackHeader(library, grid, close, timer, showQueue) }) {
             Column(Modifier.fillMaxSize(), content = body)
         }

@@ -13,10 +13,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -25,6 +28,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
@@ -146,21 +150,12 @@ internal fun PlaybackSettings(session: DroppedNeedle.Session, library: LibraryPl
         }
     }
     if (!television) {
-        // The whole page returns one level. A child scroll, slider or text
-        // selection can consume the gesture before the route receives it.
         val destination = when {
             detail != null -> SwipeTarget.Settings(query, directoryScroll.value)
             query.isNotEmpty() || selectedCategory != null -> SwipeTarget.Settings()
             else -> SwipeTarget.Browse
         }
-        SettingsGesture(open = false, enabled = true, preview = destination) {
-            when {
-                detail != null -> selection = null
-                query.isNotEmpty() -> clearSearch()
-                selectedCategory != null -> selectCategory(null)
-                else -> back()
-            }
-        }
+        PhoneEdgeBack(Triple(detail != null, query.isNotEmpty(), selectedCategory != null), preview = destination)
     }
     if (!television && detail == null) {
         val pinned = PhoneTab.Settings.key in LocalInterface.current.tabs
@@ -562,27 +557,53 @@ internal fun PlaybackSpeed(library: LibraryPlayer, phoneMenu: Boolean = false) {
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SleepPanel(library: LibraryPlayer, television: Boolean, close: () -> Unit) {
+    if (!television) {
+        val language = LocalLanguage.current.active
+        ModalBottomSheet(
+            onDismissRequest = close,
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = panel,
+            contentColor = lettering,
+            dragHandle = {
+                BottomSheetDefaults.DragHandle(width = 36.dp, height = 4.dp, color = muted)
+            }
+        ) {
+            Column(
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                    .padding(horizontal = 18.dp).padding(bottom = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { Heading(language[InterfaceLabel.Timer]) }
+                    AlbumIcon(language[InterfaceLabel.Close], R.drawable.oh_x, raised = false, click = close)
+                }
+                SleepControls(library, false, close, showHeading = false)
+            }
+        }
+        return
+    }
     BackHandler(onBack = close)
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(if (television) 24.dp else 8.dp),
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
         Column(Modifier.widthIn(max = 540.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Key(LocalLanguage.current.active[InterfaceLabel.Back], click = close)
-            SleepControls(library, television, close)
+            SleepControls(library, true, close)
         }
     }
 }
 
 @Composable
-private fun SleepControls(library: LibraryPlayer, television: Boolean, applied: () -> Unit = {}) {
+private fun SleepControls(library: LibraryPlayer, television: Boolean, applied: () -> Unit = {}, showHeading: Boolean = true) {
     val sleep = library.sleep
     val status by sleep.label.collectAsState()
     var draft by remember { mutableStateOf(SleepDraft()) }
     val minutes = draft.minutes
     val count = draft.count
     val unit = if (minutes) "min" else if (count == 1) "track" else "tracks"
-    Heading(LocalLanguage.current.active[InterfaceLabel.Timer])
+    if (showHeading) Heading(LocalLanguage.current.active[InterfaceLabel.Timer])
     status?.let {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(it, Modifier.weight(1f), color = lime)
@@ -997,9 +1018,6 @@ internal fun ServerConnectionSettings(
     }
 
     BackHandler(enabled = !confirmClear) { close() }
-    if (!television) {
-        SettingsGesture(open = false, enabled = !confirmClear, preview = SwipeTarget.Settings()) { close() }
-    }
 
     Column(
         Modifier.fillMaxSize()

@@ -27,14 +27,13 @@ internal val PlayerGrid.overlayHeader: Boolean get() =
 
 /** Preview and playback reserve the same space for shortcuts outside the editable grid. */
 @Composable
-internal fun PhoneGridFrame(grid: PlayerGrid, overlay: Boolean, showQueue: (() -> Unit)? = null,
+internal fun PhoneGridFrame(grid: PlayerGrid, overlay: Boolean,
                             header: @Composable () -> Unit, content: @Composable () -> Unit) {
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             if (!overlay) header()
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                // Keep standard-sized buttons reachable in short windows. A scroll must
-                // reach the bottom before a second swipe can open the queue.
+                // Keep standard-sized buttons reachable in short windows.
                 val minimum = when {
                     grid.item(PlayerField.Toggle)?.h != 5 -> 0.dp
                     grid.overlayHeader -> 480.dp
@@ -43,11 +42,7 @@ internal fun PhoneGridFrame(grid: PlayerGrid, overlay: Boolean, showQueue: (() -
                 }
                 if (maxHeight < minimum) {
                     val scroll = rememberScrollState()
-                    val viewport = Modifier.verticalScroll(scroll)
-                    Box(if (showQueue == null) viewport else viewport.dragPage(PlayerPane.Playing, vertical = true,
-                        target = { SwipeTarget.Player(PlayerPane.Queue) },
-                        accepts = { it == 1 && !scroll.canScrollForward && !scroll.isScrollInProgress },
-                        move = { showQueue() })) {
+                    Box(Modifier.verticalScroll(scroll)) {
                         Box(Modifier.fillMaxWidth().height(minimum)) { content() }
                     }
                 } else content()

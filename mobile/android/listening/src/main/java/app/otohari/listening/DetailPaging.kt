@@ -62,18 +62,6 @@ internal fun DetailControls(run: DetailSequence, refocus: Int, move: (Int) -> Un
     }
 }
 
-/** Keep this state outside the keyed song list so replacing a page doesn't cancel its entrance. */
-@Composable
-internal fun Modifier.detailSwipe(run: DetailSequence?, albumTurn: AlbumTurn? = null, move: (Int) -> Unit): Modifier {
-    if (run == null) return this
-    val page = SwipePage(run.current.key, run.current.label.lowercase(), run.previous != null, run.next != null)
-    // Keep the mini-player and tabs anchored below the moving album list.
-    val region = if (albumTurn != null && run.current.kind == app.otohari.core.Kind.Album) remember { DragRegion() } else null
-    return pageSwipe(page, region = region, move = move) { step ->
-        SwipeTarget.Detail(if (step == 1) requireNotNull(run.next) else requireNotNull(run.previous), albumTurn)
-    }
-}
-
 @Composable
 internal fun Modifier.trackSwipe(library: LibraryPlayer, touch: Boolean): Modifier {
     if (!touch) return this

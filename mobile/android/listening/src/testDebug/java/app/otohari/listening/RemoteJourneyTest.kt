@@ -2316,6 +2316,8 @@ class RemoteJourneyTest {
         leadingDrag(dx = 60f, dy = 190f)
         ui.onNodeWithText("App icon").assertExists()
         leadingDrag(x = 84f, dx = 200f, dy = 55f)
+        ui.onNodeWithText("App icon").assertExists()
+        leadingDrag()
         field.assertTextContains("app icon")
         leadingDrag()
         field.assertTextContains("")
@@ -2324,14 +2326,14 @@ class RemoteJourneyTest {
     }
 
     @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
-    fun phoneEdgeBackLeavesAlbumWhileInteriorDragPages() {
+    fun phoneEdgeBackLeavesAlbumWhileInteriorDragStaysPut() {
         openSwipeAlbums()
         horizontalDrag(true)
-        ui.waitUntilExactlyOneExists(hasText("Song record02"), 5000)
+        ui.onNodeWithText("Signals").assertIsDisplayed()
+        ui.onNodeWithText("Northbound").assertIsDisplayed()
+        ui.onNodeWithText("Song record02").assertDoesNotExist()
         horizontalDrag(false)
         ui.onNodeWithText("Signals").assertIsDisplayed()
-        horizontalDrag(true)
-        ui.waitUntilExactlyOneExists(hasText("Song record02"), 5000)
         leadingDrag(x = 20f)
         ui.onNodeWithText("Starboard").assertExists()
         leadingDrag()
@@ -2563,95 +2565,6 @@ class RemoteJourneyTest {
     }
 
     @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
-    fun phoneSwipeAlbumSlowResponseFollowsOnlyItsCommittedPage() {
-        openSwipeAlbums()
-        server.slowAlbum = "record02"
-        ui.onRoot().performTouchInput {
-            down(center.copy(x = 335f))
-            moveBy(androidx.compose.ui.geometry.Offset(-210f, 0f))
-        }
-        ui.waitForIdle()
-        ui.waitUntil(5000) { "record02" in server.swipeAlbums }
-        ui.onNodeWithText("Northbound").assertExists()
-        ui.onRoot().performTouchInput { up() }
-        ui.waitForIdle()
-        ui.onNodeWithText("Return Trip").assertIsDisplayed()
-        ui.onNodeWithText("Northbound").assertDoesNotExist()
-        assertEquals(listOf("record02"), server.swipeAlbums.toList())
-        server.finishAlbum()
-        ui.waitUntilExactlyOneExists(hasText("Late song"), 5000)
-        assertEquals(listOf("record02"), server.swipeAlbums.toList())
-    }
-
-    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
-    fun phoneSwipeAlbumLateResponseCannotOverwriteNextTurn() {
-        openSwipeAlbums()
-        server.slowAlbum = "record02"
-        horizontalDrag(true)
-        ui.waitUntil(5000) { "record02" in server.swipeAlbums }
-        horizontalDrag(true)
-        ui.waitUntilExactlyOneExists(hasText("Song record03"), 5000)
-        server.finishAlbum()
-        ui.waitForIdle()
-        ui.onNodeWithText("Last Train").assertIsDisplayed()
-        ui.onNodeWithText("Song record03").assertIsDisplayed()
-        ui.onNodeWithText("Late song").assertDoesNotExist()
-        assertEquals(listOf("record02", "record03"), server.swipeAlbums.toList())
-    }
-
-    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
-    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
-    fun phoneSwipeAlbumCoverContinuesAfterTheTracksArrive() {
-        openSwipeAlbums()
-        server.slowCover = "record02"
-        ui.onRoot().performTouchInput {
-            down(center.copy(x = 335f))
-            moveBy(androidx.compose.ui.geometry.Offset(-210f, 0f))
-        }
-        ui.waitForIdle()
-        ui.waitUntil(5000) { "record02" in server.swipeCovers }
-        ui.onRoot().performTouchInput { up() }
-        ui.waitUntilExactlyOneExists(hasText("Song record02"), 5000)
-        val placeholders = ui.onAllNodes(hasText("♫"), useUnmergedTree = true)
-        placeholders.assertCountEquals(1)
-        server.finishCover()
-        ui.waitUntil(5000) { placeholders.fetchSemanticsNodes().isEmpty() }
-        capture("swipe-cover-ready")
-        assertEquals(1, server.swipeCovers.count { it == "record02" })
-    }
-
-    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
-    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
-    fun phoneSwipeAlbumAbandonsSlowCoverOnReverseAndNextTurn() {
-        openSwipeAlbums()
-        server.slowCover = "record02"
-        ui.onRoot().performTouchInput {
-            down(center.copy(x = 335f))
-            moveBy(androidx.compose.ui.geometry.Offset(-210f, 0f))
-        }
-        ui.waitForIdle()
-        ui.waitUntil(5000) { server.coverJob != null }
-        val reversed = checkNotNull(server.coverJob)
-        ui.onRoot().performTouchInput { moveBy(androidx.compose.ui.geometry.Offset(201f, 0f)); up() }
-        ui.waitForIdle()
-        ui.waitUntil(5000) { reversed.isCancelled }
-        ui.onNodeWithText("Signals").assertIsDisplayed()
-
-        horizontalDrag(true)
-        ui.waitUntilExactlyOneExists(hasText("Song record02"), 5000)
-        val second = checkNotNull(server.coverJob)
-        assertNotSame(reversed, second)
-        assertTrue(second.isActive)
-        horizontalDrag(true)
-        ui.waitUntilExactlyOneExists(hasText("Song record03"), 5000)
-        ui.waitUntil(5000) { second.isCancelled }
-        server.finishCover()
-        ui.waitForIdle()
-        ui.onNodeWithText("Last Train").assertIsDisplayed()
-        assertEquals(listOf("record02", "record02", "record03"), server.swipeCovers.toList())
-    }
-
-    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     fun phoneDockKeepsPinnedAlbumsSeparateFromSearch() {
         capturePhone = true
@@ -2855,58 +2768,7 @@ class RemoteJourneyTest {
 
     @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
-    fun phoneSwipeAlbumSequenceAdvancesBeyondSecondAlbumAndReturns() {
-        openSwipeAlbums()
-        fun checkPage(index: Int) {
-            ui.onNodeWithText(albumTitles[index]).assertIsDisplayed()
-        }
-        checkPage(0)
-        val tab = ui.onNode(hasText("Library") and isSelectable())
-        val tabPosition = tab.fetchSemanticsNode().positionInRoot
-        ui.onRoot().performTouchInput {
-            down(center.copy(x = 335f))
-            moveBy(androidx.compose.ui.geometry.Offset(-80f, 0f))
-        }
-        ui.waitForIdle()
-        val halfway = ui.onNodeWithText("Signals").fetchSemanticsNode().positionInRoot.x
-        ui.onRoot().performTouchInput { moveBy(androidx.compose.ui.geometry.Offset(-100f, 0f)) }
-        ui.waitForIdle()
-        assertEquals(100f, halfway - ui.onNodeWithText("Signals").fetchSemanticsNode().positionInRoot.x, 2f)
-        ui.waitUntil(5000) { "record02" in server.swipeAlbums }
-        ui.waitForIdle()
-        ui.onNodeWithText("Song record02").assertDoesNotExist() // preview is inert
-        capture("swipe-album")
-        ui.onRoot().performTouchInput { moveBy(androidx.compose.ui.geometry.Offset(-143f, 0f)) }
-        capture("swipe-album-tracks")
-        assertEquals(tabPosition, tab.fetchSemanticsNode().positionInRoot)
-        ui.onRoot().performTouchInput { moveBy(androidx.compose.ui.geometry.Offset(318f, 0f)); up() }
-        ui.waitForIdle()
-        checkPage(0)
-        horizontalDrag(true, 25f)
-        checkPage(0)
-        for (i in 1..3) {
-            val key = "record0${i + 1}"
-            val reads = server.swipeAlbums.count { it == key }
-            val covers = server.swipeCovers.count { it == key }
-            horizontalDrag(true)
-            checkPage(i)
-            ui.waitUntilExactlyOneExists(hasText("Song $key"), 5000)
-            assertEquals(reads + 1, server.swipeAlbums.count { it == key })
-            assertEquals(covers + 1, server.swipeCovers.count { it == key })
-        }
-        horizontalDrag(true)
-        checkPage(3)
-        for (i in 2 downTo 0) {
-            horizontalDrag(false)
-            checkPage(i)
-        }
-        ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
-        ui.onNodeWithText("Starboard").assertExists()
-    }
-
-    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
-    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
-    fun phoneSwipeSettingsReturnsToSameTab() {
+    fun phoneSettingsIgnoresMidScreenSwipeAndReturnsToSameTabOnBack() {
         capturePhone = true
         homeFixture(runBlocking { server.client("otohari").link("Phone") {} })
         // Exercise the same cache-only artwork path used by the returning Home preview.
@@ -2917,6 +2779,13 @@ class RemoteJourneyTest {
         ui.onNodeWithText("Appearance").assertExists()
         ui.onRoot().performTouchInput {
             down(center.copy(x = 36f))
+            moveBy(androidx.compose.ui.geometry.Offset(230f, 0f))
+            up()
+        }
+        ui.waitForIdle()
+        ui.onNodeWithText("Appearance").assertExists()
+        ui.onRoot().performTouchInput {
+            down(center.copy(x = 4f))
             moveBy(androidx.compose.ui.geometry.Offset(230f, 0f))
         }
         capture("swipe-close-Home")
@@ -3077,24 +2946,22 @@ class RemoteJourneyTest {
             ui.onRoot().performTouchInput {
                 down(androidx.compose.ui.geometry.Offset(width * x, height * .93f))
                 moveBy(androidx.compose.ui.geometry.Offset(0f, -190f))
+                up()
             }
-            if (x == .5f) {
-                capture("swipe-bottom-queue")
-                ui.onNodeWithText("On the road").assertDoesNotExist()
-                ui.onNodeWithText("Edit queue").assertDoesNotExist()
-            }
-            ui.onRoot().performTouchInput { up() }
             ui.waitForIdle()
-            if (x == .5f) {
-                capture("swipe-bottom-open")
-                ui.onNodeWithText("Edit queue").assertIsDisplayed().performClick()
-                ui.onNodeWithText("Done editing queue").performClick()
-            }
-            ui.onNodeWithText("On the road").performTouchInput {
-                swipe(center, center.copy(y = center.y + 180f), 200)
-            }
-            ui.waitUntilExactlyOneExists(back, 5000)
+            ui.onNodeWithText("On the road").assertDoesNotExist()
+            ui.onNodeWithText("Edit queue").assertDoesNotExist()
+            ui.onNode(back).assertIsDisplayed()
         }
+        ui.onNodeWithContentDescription("Queue").performClick()
+        ui.waitForIdle()
+        capture("swipe-bottom-open")
+        ui.onNodeWithText("Edit queue").assertIsDisplayed().performClick()
+        ui.onNodeWithText("Done editing queue").performClick()
+        ui.onNodeWithText("On the road").performTouchInput {
+            swipe(center, center.copy(y = center.y + 180f), 200)
+        }
+        ui.waitUntilExactlyOneExists(back, 5000)
         ui.onNode(back).performTouchInput {
             swipe(center, center.copy(y = center.y + 180f), 200)
         }
@@ -15424,6 +15291,10 @@ class RemoteJourneyTest {
         assertTrue(scroll.maxValue() > 0 && scroll.value() == scroll.maxValue())
         capture(if (wide) "wide-player-after-scroll" else "short-player-after-scroll")
         upFromBottom()
+        ui.onNodeWithText("Earlier").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Back to music").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Queue").performClick()
+        ui.waitForIdle()
         ui.onNodeWithText("Earlier").assertIsDisplayed()
         assertEquals(2400L, library.player.currentPosition)
         assertFalse(library.player.playWhenReady)
@@ -15446,10 +15317,9 @@ class RemoteJourneyTest {
         assertTrue("Scrub to two thirds, got $paused", paused in 7500L..8500L)
         scrub().performTouchInput { swipe(center, center.copy(y = center.y - 140f), 220) }
         ui.waitForIdle()
-        ui.onNodeWithText("Earlier").assertIsDisplayed()
+        ui.onNodeWithText("Earlier").assertDoesNotExist()
         assertEquals(paused, library.player.currentPosition)
         ui.runOnIdle {
-            ui.activity.onBackPressedDispatcher.onBackPressed()
             library.preferences.saveGrid(app.otohari.core.LayoutTarget.PhonePortrait,
                 app.otohari.core.PlayerGrid.record(false, false))
             library.setVolume(50)
@@ -15466,6 +15336,9 @@ class RemoteJourneyTest {
         ui.onRoot().performTouchInput {
             swipe(center.copy(y = height * .94f), center.copy(y = height * .65f), 240)
         }
+        ui.waitForIdle()
+        ui.onNodeWithText("Earlier").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Queue").performClick()
         ui.waitForIdle()
         ui.onNodeWithText("Earlier").assertIsDisplayed()
         assertEquals(paused, library.player.currentPosition)

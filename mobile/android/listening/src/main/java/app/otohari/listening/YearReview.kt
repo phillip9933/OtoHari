@@ -9,10 +9,12 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.composed
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -27,7 +29,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import app.otohari.core.*
 import app.otohari.home.HomeModel
@@ -199,17 +200,32 @@ private fun ColumnScope.YearStory(
             }
         }
     }
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { slides.size })
     var index by remember { mutableIntStateOf(0) }
     var auto by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var notice by remember { mutableStateOf("") }
-    val slide = slides[index]
+    val activeIndex = (if (television) index else pagerState.currentPage).coerceIn(slides.indices)
+    val slide = slides[activeIndex]
     fun move(step: Int) {
-        if (!saving) { auto = false; index = (index + step).coerceIn(slides.indices) }
+        if (saving) return
+        auto = false
+        val target = (activeIndex + step).coerceIn(slides.indices)
+        if (television) index = target
+        else scope.launch { pagerState.animateScrollToPage(target) }
     }
-    LaunchedEffect(auto, index, foreground) {
-        if (index == slides.lastIndex) auto = false
-        else if (auto && foreground) { delay(8000); index++ }
+    if (!television) {
+        val dragged by pagerState.interactionSource.collectIsDraggedAsState()
+        LaunchedEffect(dragged) { if (dragged) auto = false }
+    }
+    LaunchedEffect(auto, activeIndex, foreground) {
+        if (activeIndex == slides.lastIndex) auto = false
+        else if (auto && foreground) {
+            delay(8000)
+            val next = (activeIndex + 1).coerceIn(slides.indices)
+            if (television) index = next
+            else pagerState.animateScrollToPage(next)
+        }
     }
     LaunchedEffect(original) {
         try { review = account.yearEstimates(original) }
@@ -220,9 +236,9 @@ private fun ColumnScope.YearStory(
     // Keep the slide reachable above the mini-player and tabs in short windows.
     val compact = !television && androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 480
     @Composable
-    fun phoneControls() {
+    fun phoneControls(controlsSlide: Slide, controlsIndex: Int) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(slide.title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge,
+            Text(controlsSlide.title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge,
                 color = lettering, fontWeight = FontWeight.Bold)
             if (compare != null) TextButton(compare, enabled = !saving) { Text("Compare years", color = lime) }
         }
@@ -230,139 +246,148 @@ private fun ColumnScope.YearStory(
             Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 slides.indices.forEach { part ->
                     Box(Modifier.height(4.dp).weight(1f).background(
-                        if (part <= index) lime else muted.copy(alpha = .22f), RoundedCornerShape(4.dp)))
+                        if (part <= controlsIndex) lime else muted.copy(alpha = .22f), RoundedCornerShape(4.dp)))
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("${index + 1} of ${slides.size}", Modifier.weight(1f), color = muted, style = MaterialTheme.typography.labelLarge)
-                IconButton({ move(-1) }, enabled = index > 0 && !saving) {
+                Text("${controlsIndex + 1} of ${slides.size}", Modifier.weight(1f), color = muted, style = MaterialTheme.typography.labelLarge)
+                IconButton({ move(-1) }, enabled = controlsIndex > 0 && !saving) {
                     Icon(painterResource(R.drawable.oh_chevron_left), "Previous")
                 }
-                if (index < slides.lastIndex) {
+                if (controlsIndex < slides.lastIndex) {
                     IconButton({ auto = !auto }, enabled = !saving) {
                         Icon(painterResource(if (auto) R.drawable.oh_pause else R.drawable.oh_play),
                             if (auto) "Pause slides" else "Auto", tint = lime)
                     }
-                } else IconButton({ move(-index) }, enabled = !saving) {
+                } else IconButton({ move(-controlsIndex) }, enabled = !saving) {
                     Icon(painterResource(R.drawable.oh_refresh_cw), "Restart", tint = lime)
                 }
-                IconButton({ move(1) }, enabled = index < slides.lastIndex && !saving) {
+                IconButton({ move(1) }, enabled = controlsIndex < slides.lastIndex && !saving) {
                     Icon(painterResource(R.drawable.oh_chevron_right), "Next")
                 }
             }
         }
     }
-    if (!television && !compact) phoneControls()
+    if (!television && !compact) phoneControls(slide, activeIndex)
     if (television && slides.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (index > 0) Key("Previous") { move(-1) }
-        Text("${index + 1}/${slides.size}", color = muted)
-        if (index < slides.lastIndex) {
+        if (activeIndex > 0) Key("Previous") { move(-1) }
+        Text("${activeIndex + 1}/${slides.size}", color = muted)
+        if (activeIndex < slides.lastIndex) {
             Key("Next") { move(1) }
             Key(if (auto) "Pause slides" else "Auto", auto) { auto = !auto }
-        } else Key("Restart") { move(-index) }
+        } else Key("Restart") { move(-activeIndex) }
     }
-    key(slide) {
-        val swipe = if (television || saving) Modifier else Modifier.pointerInput(slide) {
-            var distance = 0f
-            detectHorizontalDragGestures(onDragStart = { distance = 0f }, onDragEnd = {
-                if (kotlin.math.abs(distance) > 56.dp.toPx()) move(if (distance < 0) 1 else -1)
-            }) { _, dx -> distance += dx }
-        }
-        Column(Modifier.weight(1f).fillMaxWidth().then(swipe).verticalScroll(rememberScrollState()).padding(bottom = LocalDockInset.current),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (television) Heading(slide.title)
-            else if (compact) Column { phoneControls() }
-            if (slide == Slide.Summary || slide == Slide.Encore) {
-                val first = review.tracks.firstOrNull()
-                if (first != null && !television) {
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(panel)
-                        .clickable { player.play(review.tracks, 0) }.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Cover(account, first.albumId, Modifier.size(68.dp).clip(RoundedCornerShape(12.dp)))
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text("Play your recap", color = lime, fontWeight = FontWeight.Bold)
-                            Text(first.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(first.artist, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        Icon(painterResource(R.drawable.oh_play_filled), null, Modifier.size(26.dp), tint = lime)
+    @Composable
+    fun ColumnScope.slideBody(pageSlide: Slide, pageIndex: Int) {
+        if (television) Heading(pageSlide.title)
+        else if (compact) Column { phoneControls(pageSlide, pageIndex) }
+        if (pageSlide == Slide.Summary || pageSlide == Slide.Encore) {
+            val first = review.tracks.firstOrNull()
+            if (first != null && !television) {
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(panel)
+                    .clickable { player.play(review.tracks, 0) }.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Cover(account, first.albumId, Modifier.size(68.dp).clip(RoundedCornerShape(12.dp)))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("Play your recap", color = lime, fontWeight = FontWeight.Bold)
+                        Text(first.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(first.artist, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                } else if (first != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Cover(account, first.albumId, Modifier.size(if (television) 128.dp else 80.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(first.title, maxLines = 2)
-                        Text(first.artist, color = muted, maxLines = 1)
-                        Key("Play your recap", true) { player.play(review.tracks, 0) }
-                    }
+                    Icon(painterResource(R.drawable.oh_play_filled), null, Modifier.size(26.dp), tint = lime)
                 }
-                if (slide == Slide.Summary) YearTotals(review, television)
-                else {
-                    Text("${review.tracks.size} available top songs")
-                    if (first != null && home.canEdit) {
-                        if (saving) CircularProgressIndicator()
-                        else Key("Save private playlist on DN") {
-                            if (!saving) {
-                                setSaving(true)
-                                notice = ""
-                                scope.launch {
-                                    try {
-                                        val playlist = home.saveYear(account, review)
-                                        ensureActive()
-                                        open(playlist)
-                                    } catch (e: CancellationException) { throw e }
-                                      catch (_: SessionExpired) { expired() }
-                                      catch (_: PlaylistChanged) { notice = "Playlist changed. Check your DN playlists." }
-                                      catch (_: Exception) { notice = "Couldn’t verify the save. Try again." }
-                                      finally { setSaving(false) }
-                                }
+            } else if (first != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Cover(account, first.albumId, Modifier.size(if (television) 128.dp else 80.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(first.title, maxLines = 2)
+                    Text(first.artist, color = muted, maxLines = 1)
+                    Key("Play your recap", true) { player.play(review.tracks, 0) }
+                }
+            }
+            if (pageSlide == Slide.Summary) YearTotals(review, television)
+            else {
+                Text("${review.tracks.size} available top songs")
+                if (first != null && home.canEdit) {
+                    if (saving) CircularProgressIndicator()
+                    else Key("Save private playlist on DN") {
+                        if (!saving) {
+                            setSaving(true)
+                            notice = ""
+                            scope.launch {
+                                try {
+                                    val playlist = home.saveYear(account, review)
+                                    ensureActive()
+                                    open(playlist)
+                                } catch (e: CancellationException) { throw e }
+                                  catch (_: SessionExpired) { expired() }
+                                  catch (_: PlaylistChanged) { notice = "Playlist changed. Check your DN playlists." }
+                                  catch (_: Exception) { notice = "Couldn’t verify the save. Try again." }
+                                  finally { setSaving(false) }
                             }
                         }
-                        if (notice.isNotEmpty()) Text(notice)
                     }
-                    if (!television) ShareYear(review)
+                    if (notice.isNotEmpty()) Text(notice)
                 }
-            } else if (slide == Slide.Months) {
-                for (month in review.months) {
-                    Column(Modifier.fillMaxWidth().recapFocus(television)) {
-                        Text(month.name + (if (month.partial) " so far" else "") + " · ${month.plays} plays")
-                        month.artist?.let { Text(it, color = muted) }
-                        LinearProgressIndicator(progress = { month.plays.toFloat() / review.months.maxOf { it.plays }.coerceAtLeast(1) },
-                            modifier = Modifier.fillMaxWidth(), color = lime)
-                    }
+                if (!television) ShareYear(review)
+            }
+        } else if (pageSlide == Slide.Months) {
+            for (month in review.months) {
+                Column(Modifier.fillMaxWidth().recapFocus(television)) {
+                    Text(month.name + (if (month.partial) " so far" else "") + " · ${month.plays} plays")
+                    month.artist?.let { Text(it, color = muted) }
+                    LinearProgressIndicator(progress = { month.plays.toFloat() / review.months.maxOf { it.plays }.coerceAtLeast(1) },
+                        modifier = Modifier.fillMaxWidth(), color = lime)
                 }
-            } else {
-                if (slide == Slide.New) {
-                    review.newCount?.let { Text("$it new artists") }
-                    review.firstDiscovery?.let { Text("First · $it") }
-                }
-                if (review.estimatedGenres && slide in listOf(Slide.Genres, Slide.Artists))
-                    Text("Genre plays and minutes estimated from matching top songs.", color = muted)
-                val rows = when (slide) {
-                    Slide.Songs -> review.topSongs
-                    Slide.Artists -> review.topArtists
-                    Slide.Albums -> review.albums
-                    Slide.Genres -> review.genres
-                    else -> review.discoveries
-                }
-                if (slide == Slide.Genres && rows.isEmpty()) Text(if (checking) "Checking library…" else "No matching genre tags.")
-                rows.forEachIndexed { n, rank ->
-                    val subtitle = listOfNotNull(rank.artist.ifBlank { null }, "${rank.plays} plays",
-                        rank.minutes?.let { "$it min" }, if (slide == Slide.Songs && rank.track == null) "Unavailable" else null).joinToString(" · ")
-                    val title = "${n + 1}   " + rank.title
-                    val artist = rank.pin?.takeIf { it.kind == Kind.Artist }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        if (rank.cover != null || artist != null) Cover(account, rank.cover.orEmpty(),
-                            Modifier.size(if (television) 68.dp else 48.dp), artist = artist)
-                        if (rank.pin != null || rank.track != null) MusicRow(title, subtitle, false) {
-                            auto = false
-                            rank.pin?.let(open)
-                            rank.track?.let { player.play(listOf(it), 0) }
-                        } else Column(Modifier.weight(1f).recapFocus(television)) {
-                            Text(title)
-                            Text(subtitle, color = muted)
-                        }
+            }
+        } else {
+            if (pageSlide == Slide.New) {
+                review.newCount?.let { Text("$it new artists") }
+                review.firstDiscovery?.let { Text("First · $it") }
+            }
+            if (review.estimatedGenres && pageSlide in listOf(Slide.Genres, Slide.Artists))
+                Text("Genre plays and minutes estimated from matching top songs.", color = muted)
+            val rows = when (pageSlide) {
+                Slide.Songs -> review.topSongs
+                Slide.Artists -> review.topArtists
+                Slide.Albums -> review.albums
+                Slide.Genres -> review.genres
+                else -> review.discoveries
+            }
+            if (pageSlide == Slide.Genres && rows.isEmpty()) Text(if (checking) "Checking library…" else "No matching genre tags.")
+            rows.forEachIndexed { n, rank ->
+                val subtitle = listOfNotNull(rank.artist.ifBlank { null }, "${rank.plays} plays",
+                    rank.minutes?.let { "$it min" }, if (pageSlide == Slide.Songs && rank.track == null) "Unavailable" else null).joinToString(" · ")
+                val title = "${n + 1}   " + rank.title
+                val artist = rank.pin?.takeIf { it.kind == Kind.Artist }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    if (rank.cover != null || artist != null) Cover(account, rank.cover.orEmpty(),
+                        Modifier.size(if (television) 68.dp else 48.dp), artist = artist)
+                    if (rank.pin != null || rank.track != null) MusicRow(title, subtitle, false) {
+                        auto = false
+                        rank.pin?.let(open)
+                        rank.track?.let { player.play(listOf(it), 0) }
+                    } else Column(Modifier.weight(1f).recapFocus(television)) {
+                        Text(title)
+                        Text(subtitle, color = muted)
                     }
                 }
             }
+        }
+    }
+    if (television) key(slide) {
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = LocalDockInset.current),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            slideBody(slide, activeIndex)
+        }
+    } else HorizontalPager(
+        state = pagerState,
+        modifier = Modifier.weight(1f).fillMaxWidth(),
+        userScrollEnabled = !saving,
+        verticalAlignment = Alignment.Top
+    ) { page ->
+        val pageSlide = slides[page]
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = LocalDockInset.current),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            slideBody(pageSlide, page)
         }
     }
 }

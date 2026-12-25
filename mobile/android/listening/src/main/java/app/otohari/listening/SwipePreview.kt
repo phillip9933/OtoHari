@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -151,27 +150,20 @@ private fun PreviewLine(account: DroppedNeedle.Session, pin: Pin) {
 }
 
 @Composable
-private fun DetailPreview(account: DroppedNeedle.Session, pin: Pin, turn: AlbumTurn? = null, library: LibraryPlayer? = null) {
+private fun DetailPreview(account: DroppedNeedle.Session, pin: Pin) {
     if (pin.kind == Kind.Album) {
-        val read = turn?.preview(pin)
-        val page = read?.page?.page
-        val tracks = page?.tracks.orEmpty()
+        val tracks = emptyList<Track>()
         val album = remember(pin.key) { AlbumDetails() }
         val context = androidx.compose.ui.platform.LocalContext.current
         val stars = remember { mutableStateOf(context.getSharedPreferences("display", android.content.Context.MODE_PRIVATE)
             .getBoolean("albumStars", false)) }
-        val offline = library?.downloads?.status?.collectAsState()?.value
-        val rows = rememberPlaylistRows(tracks, offline, PlaylistAvailability.All)
+        val rows = rememberPlaylistRows(tracks, null, PlaylistAvailability.All)
         LazyColumn(Modifier.fillMaxSize(), userScrollEnabled = false) {
             item {
-                PhoneAlbumHeader(account, pin, album, stars, tracks, tracks.size, page?.next != null,
+                PhoneAlbumHeader(account, pin, album, stars, tracks, tracks.size, false,
                     false, {}, rows.savedCount, PlaylistAvailability.All, {}, ShuffleControl.Start, {}, {},
-                    if (library?.downloads != null && tracks.isNotEmpty()) ({}) else null, {}, {}, {}, {}, {},
-                    artwork = read?.artwork)
-            }
-            itemsIndexed(tracks) { index, track ->
-                val info = album.trackInfo(track, pin, stars.value, page?.serverPlays?.get(track.id))
-                PhoneAlbumTrack(track, index + 1, track.id == library?.current?.id, info, album, {}, {}, {})
+                    null, {}, {}, {}, {}, {},
+                    artwork = null)
             }
         }
     } else {
@@ -204,7 +196,6 @@ internal fun SwipePreview(target: SwipeTarget, account: DroppedNeedle.Session, l
                 PhoneSettingsDirectory(account, library, rememberScrollState(target.scroll), offline, topics,
                     target.query, {}, {}, {}, {}, {}, {}, {}, {}, preview = true) {}
             }
-            is SwipeTarget.Detail -> DetailPreview(account, target.pin, target.albumTurn, library)
             is SwipeTarget.Song -> BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 // A refill may finish while the listener is still dragging.
                 val order by library.upcoming.collectAsState()
