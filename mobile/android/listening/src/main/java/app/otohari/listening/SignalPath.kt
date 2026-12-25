@@ -774,6 +774,7 @@ private fun TrackFacts(session: DroppedNeedle.Session, player: LibraryPlayer, tr
     var removing by remember(track.id) { mutableStateOf(false) }
     var removedReceipt by remember(track.id) { mutableStateOf<RemovalReceipt?>(null) }
     var removalMessage by remember(track.id) { mutableStateOf("") }
+    var showCredits by remember(track.id) { mutableStateOf(false) }
     LaunchedEffect(session, track, saved, offline) {
         if (!session.offlineOnly) {
             loaded = try { session.trackReport(track, saved?.track) }
@@ -842,6 +843,23 @@ private fun TrackFacts(session: DroppedNeedle.Session, player: LibraryPlayer, tr
         Fact(language[InterfaceLabel.SongAdded], info.added?.let {
             java.text.DateFormat.getDateInstance().format(java.util.Date((it * 1000).toLong()))
         }, R.drawable.oh_calendar_plus)
+    }
+    Spacer(Modifier.height(10.dp))
+    if (television) {
+        Key("Credits & liner notes") { showCredits = true }
+    } else {
+        SecondaryButton(onClick = { showCredits = true }, modifier = Modifier.fillMaxWidth()) {
+            Text("Credits & liner notes")
+        }
+    }
+    if (showCredits) {
+        TrackCreditsDialog(
+            session = session,
+            track = track,
+            fallbackInfo = info,
+            television = television,
+            close = { showCredits = false }
+        )
     }
     if (stream != null) {
         Spacer(Modifier.height(12.dp))

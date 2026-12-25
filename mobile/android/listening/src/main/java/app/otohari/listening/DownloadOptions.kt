@@ -119,7 +119,16 @@ internal fun ColumnScope.DownloadOptions(store: SavedMusic, initial: DownloadPol
         item { DownloadGroup("Playback cache", television) {
             if (television) Heading("Playback cache")
             DraftOption("Keep completed streams", draft.cachePlayback) { draft = draft.copy(cachePlayback = it) }
-            Text("If your account allows downloads, save songs at streaming quality. Older cached songs make room for new ones. Turning this off keeps existing copies.", color = muted)
+            if (status.ready) {
+                val cachedCount = remember(status.songs) { status.songs.count { it.cached } }
+                val cachedBytes = remember(status.songs) { status.songs.sumOf { if (it.cached) it.bytes else 0L } }
+                val capLabel = if (draft.cacheMiB < 1024) "${draft.cacheMiB} MiB" else "${draft.cacheMiB / 1024} GiB"
+                Text(
+                    "Currently using ${storageSize(cachedBytes)} across $cachedCount cached ${if (cachedCount == 1) "song" else "songs"} (limit $capLabel).",
+                    color = lettering
+                )
+            }
+            Text("If your account allows downloads, save completed streams separately from manual and automatic downloads. When the cache fills up, least recently played cached tracks are automatically evicted for new streams. Turning this off keeps existing cached copies.", color = muted)
             Heading("Playback cache limit")
             AudioBudget(draft.cacheMiB) { draft = draft.copy(cacheMiB = it) }
         } }
@@ -345,7 +354,9 @@ internal fun DownloadCollections(store: SavedMusic, lists: List<DeviceList>, fil
     if (cached.isNotEmpty()) {
         var clear by remember { mutableStateOf(false) }
         val size = android.text.format.Formatter.formatFileSize(androidx.compose.ui.platform.LocalContext.current, cached.sumOf { it.bytes })
-        Text("Playback cache · ${cached.size} songs · $size", color = muted)
+        val capLabel = if (index.policy.cacheMiB < 1024) "${index.policy.cacheMiB} MiB" else "${index.policy.cacheMiB / 1024} GiB"
+        Text("Playback cache · ${cached.size} ${if (cached.size == 1) "song" else "songs"} · $size of $capLabel", color = muted)
+        Text("Separate from manual and automatic downloads. Oldest streamed tracks evict automatically when full.", color = muted)
         if (!status.busy) MenuAction(television, R.drawable.oh_trash, "Clear playback cache") { clear = true }
         if (clear) AlertDialog(onDismissRequest = { clear = false },
             title = { Text("Clear cached songs?") },

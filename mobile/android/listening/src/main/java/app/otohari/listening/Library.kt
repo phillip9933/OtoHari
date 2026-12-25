@@ -1,6 +1,7 @@
 package app.otohari.listening
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -10,16 +11,22 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalContext
@@ -1926,6 +1933,7 @@ private fun ColumnScope.LibraryContent(account: DroppedNeedle.Session, library: 
                     details()
                 },
                 mixActions = {
+                    GuestDJCard(library, account.offlineOnly)
                     if (account.offlineOnly) {
                         MenuSectionCard {
                             Text(
@@ -3770,4 +3778,121 @@ private fun TelevisionNavigation(tab: Destination, homeFocus: FocusRequester, go
     Key(language[InterfaceLabel.Library], (tab in Destination.library && tab != Destination.All) ||
         tab == Destination.Downloads || tab == Destination.Library || tab == Destination.Added) { go(Destination.Library) }
     Key(language[InterfaceLabel.Queue], tab == Destination.Queue) { go(Destination.Queue) }
+}
+
+private fun GuestDJMode.icon(): Int = when (this) {
+    GuestDJMode.Off -> R.drawable.oh_minus
+    GuestDJMode.Twofer -> R.drawable.oh_repeat
+    GuestDJMode.Stretch -> R.drawable.oh_audio_lines
+    GuestDJMode.DeepCuts -> R.drawable.oh_compass
+    GuestDJMode.ArtistMix -> R.drawable.oh_users_round
+    GuestDJMode.OfflineLocal -> R.drawable.oh_download
+}
+
+@Composable
+private fun GuestDJCard(library: LibraryPlayer, offlineOnly: Boolean) {
+    val activeMode by library.guestDJ.collectAsState()
+    val hasDownloads = library.downloads?.status?.collectAsState()?.value?.songs?.isNotEmpty() == true
+    MenuSectionCard {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(painterResource(R.drawable.oh_headphones), null, Modifier.size(20.dp), tint = lime)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    "Guest DJ",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = lettering
+                )
+                Text(
+                    if (activeMode.active) activeMode.description else "Shape upcoming songs automatically as you listen.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = muted,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Surface(
+                color = if (activeMode.active) actionFill else phoneRaised,
+                contentColor = if (activeMode.active) actionInk else muted,
+                shape = CircleShape
+            ) {
+                Text(
+                    activeMode.label,
+                    Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        MenuRowDivider()
+        GuestDJMode.entries.forEachIndexed { index, mode ->
+            val available = !offlineOnly || !mode.requiresNetwork
+            val selected = mode == activeMode
+            val subtitle = when {
+                !available -> "Connect to DroppedNeedle to use"
+                mode == GuestDJMode.OfflineLocal && !hasDownloads -> "Needs downloaded tracks on this device"
+                else -> mode.description
+            }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(enabled = available, role = Role.RadioButton) {
+                        library.setGuestDJ(mode)
+                    }
+                    .semantics { this.selected = selected }
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(
+                    painterResource(mode.icon()),
+                    null,
+                    Modifier.size(19.dp),
+                    tint = when {
+                        selected -> lime
+                        available -> lettering
+                        else -> muted.copy(alpha = 0.45f)
+                    }
+                )
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        mode.label,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = when {
+                            selected -> lime
+                            available -> lettering
+                            else -> muted.copy(alpha = 0.55f)
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (available) muted else muted.copy(alpha = 0.45f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (selected) {
+                    Icon(
+                        painterResource(R.drawable.oh_check),
+                        contentDescription = "Active",
+                        modifier = Modifier.size(18.dp),
+                        tint = lime
+                    )
+                }
+            }
+            if (index < GuestDJMode.entries.lastIndex) MenuRowDivider()
+        }
+    }
 }

@@ -29,6 +29,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -103,6 +105,9 @@ internal fun ColumnScope.Lyrics(session: DroppedNeedle.Session, track: Track, li
     var failed by remember { mutableStateOf(false) }
     var duration by remember { mutableLongStateOf(0L) }
     var seekable by remember { mutableStateOf(false) }
+    val motion = LocalInterface.current.motion
+    var positionMs by remember(track.id) { mutableLongStateOf(-1L) }
+    var reducedMotion by remember { mutableStateOf(motion == ScreenMotion.Off) }
     val timeline = remember(lines) { LyricTimeline(lines) }
     val timed = timeline.timed
     val screenButton = remember { FocusRequester() }
@@ -162,16 +167,21 @@ internal fun ColumnScope.Lyrics(session: DroppedNeedle.Session, track: Track, li
             message = if (lines.isEmpty()) InterfaceLabel.LyricsError else InterfaceLabel.LyricsRefreshError
         } finally { reading = false }
     }
-    LaunchedEffect(player, track.id, lines) {
+    LaunchedEffect(player, track.id, lines, motion) {
         while (true) {
             playing = player.playWhenReady && player.playbackState != Player.STATE_ENDED && player.playerError == null
             failed = library.playbackFailed
             seekable = library.seekable && !failed
             duration = library.duration
-            val frame = timeline.frame(player.currentPosition, library.lyricSpeed)
+            val reduced = coroutineContext[MotionDurationScale]?.scaleFactor == 0f || motion == ScreenMotion.Off
+            reducedMotion = reduced
+            val pos = player.currentPosition
+            positionMs = pos
+            val frame = timeline.frame(pos, library.lyricSpeed)
             active = frame.current ?: -1
             word = frame.word ?: -1
-            delay(frame.waitMs)
+            val hasWordTiming = active in lines.indices && lines[active].phrases.isNotEmpty()
+            delay(if (playing && hasWordTiming && !reduced) minOf(frame.waitMs, 33L) else frame.waitMs)
         }
     }
     LaunchedEffect(active, follow, lines) {
@@ -265,15 +275,35 @@ internal fun ColumnScope.Lyrics(session: DroppedNeedle.Session, track: Track, li
                 focus.requestFocus()
                 requested = null
             }
-            LyricText(line, index == active, if (index == active) word else -1, television, browse, inline,
-                focus, if (canJump) click else null)
+            LyricText(
+                line = line,
+                active = index == active,
+                word = if (index == active) word else -1,
+                positionMs = if (index == active) positionMs else -1L,
+                reducedMotion = reducedMotion,
+                tv = television,
+                browse = browse,
+                inline = inline,
+                focus = focus,
+                seek = if (canJump) click else null
+            )
         }
     }
 }
 
 @Composable
-private fun LyricText(line: LyricRow, active: Boolean, word: Int, tv: Boolean, browse: Boolean, inline: Boolean,
-                      focus: FocusRequester, seek: (() -> Unit)?) {
+private fun LyricText(
+    line: LyricRow,
+    active: Boolean,
+    word: Int,
+    positionMs: Long,
+    reducedMotion: Boolean,
+    tv: Boolean,
+    browse: Boolean,
+    inline: Boolean,
+    focus: FocusRequester,
+    seek: (() -> Unit)?
+) {
     var focused by remember { mutableStateOf(false) }
     val modifier = Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { focused = it.isFocused }
     val shape = RoundedCornerShape(10.dp)
@@ -288,7 +318,19 @@ private fun LyricText(line: LyricRow, active: Boolean, word: Int, tv: Boolean, b
         active -> lettering
         else -> muted
     }
-    val text = highlightedWords(line, word, if (focused) ink else lime)
+    val text = if (active && line.phrases.isNotEmpty()) {
+        highlightedWords(
+            line = line,
+            word = word,
+            accent = if (focused) ink else lime,
+            positionMs = positionMs,
+            pastColor = if (focused) ink else lettering,
+            upcomingColor = if (focused) ink.copy(alpha = 0.62f) else muted,
+            reducedMotion = reducedMotion
+        )
+    } else {
+        highlightedWords(line, word, if (focused) ink else lime)
+    }
     val label: @Composable (Modifier) -> Unit = { textModifier ->
         val size = if (inline) (if (tv) 20 else 18) else if (tv) 26 else 21
         Text(text, color = color, fontSize = size.sp, lineHeight = (size + 8).sp,
@@ -299,10 +341,73 @@ private fun LyricText(line: LyricRow, active: Boolean, word: Int, tv: Boolean, b
 }
 
 @Composable
-internal fun highlightedWords(line: LyricRow, word: Int, accent: Color = lime) = buildAnnotatedString {
-    if (word < 0) append(line.text)
-    else line.phrases.forEachIndexed { i, part ->
-        if (i == word) withStyle(SpanStyle(color = accent, background = accent.copy(alpha = .16f))) { append(part.text) }
-        else append(part.text)
+internal fun highlightedWords(
+    line: LyricRow,
+    word: Int,
+    accent: Color = lime,
+    positionMs: Long = -1L,
+    pastColor: Color = lettering,
+    upcomingColor: Color = muted,
+    reducedMotion: Boolean = false
+) = buildAnnotatedString {
+    if (line.phrases.isEmpty() || (word < 0 && positionMs < 0L)) {
+        append(line.text)
+        return@buildAnnotatedString
+    }
+    line.phrases.forEachIndexed { i, part ->
+        val isActive = i == word || (word < 0 && positionMs >= 0L && part.active(positionMs))
+        val partEnd = part.endMs
+        val isPast = when {
+            word >= 0 -> i < word
+            positionMs >= 0L -> partEnd != null && positionMs >= partEnd
+            else -> false
+        }
+        when {
+            part.text.isBlank() -> append(part.text)
+            isActive -> {
+                val start = part.startMs
+                val end = part.endMs
+                val rawProgress = if (reducedMotion || positionMs < 0L || start == null || end == null || end <= start) {
+                    1f
+                } else {
+                    ((positionMs - start).toFloat() / (end - start).toFloat()).coerceIn(0f, 1f)
+                }
+                val smooth = rawProgress * rawProgress * (3f - 2f * rawProgress)
+                val leadLen = part.text.length - part.text.trimStart().length
+                val trailStart = part.text.trimEnd().length
+                if (leadLen > 0) {
+                    withStyle(SpanStyle(color = pastColor)) {
+                        append(part.text.substring(0, leadLen))
+                    }
+                }
+                val activeColor = if (reducedMotion) accent else lerp(upcomingColor, accent, 0.65f + 0.35f * smooth)
+                val bgAlpha = if (reducedMotion) 0.16f else 0.10f + 0.12f * smooth
+                val glow = if (accent == pastColor) {
+                    null
+                } else {
+                    Shadow(
+                        color = accent.copy(alpha = if (reducedMotion) 0.24f else 0.18f + 0.26f * smooth),
+                        blurRadius = if (reducedMotion) 5f else 4f + 8f * smooth
+                    )
+                }
+                withStyle(
+                    SpanStyle(
+                        color = activeColor,
+                        fontWeight = FontWeight.Bold,
+                        background = accent.copy(alpha = bgAlpha),
+                        shadow = glow
+                    )
+                ) {
+                    append(part.text.substring(leadLen, trailStart))
+                }
+                if (trailStart < part.text.length) {
+                    withStyle(SpanStyle(color = upcomingColor)) {
+                        append(part.text.substring(trailStart))
+                    }
+                }
+            }
+            isPast -> withStyle(SpanStyle(color = pastColor)) { append(part.text) }
+            else -> withStyle(SpanStyle(color = upcomingColor)) { append(part.text) }
+        }
     }
 }

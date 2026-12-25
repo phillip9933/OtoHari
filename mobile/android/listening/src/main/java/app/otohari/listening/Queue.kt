@@ -1,9 +1,11 @@
 package app.otohari.listening
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -43,6 +45,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.media3.common.Player
+import app.otohari.core.GuestDJMode
 import app.otohari.core.InterfaceLabel
 import app.otohari.core.QueueCount
 import app.otohari.core.QueueHit
@@ -416,6 +419,8 @@ internal fun ColumnScope.Queue(library: LibraryPlayer, tracks: List<Track>, inde
         confirmButton = { QueueDialogStart(television) { Key(language[InterfaceLabel.Close]) { changed = false } } })
 
     val autoplay by library.preferences.autoplay.collectAsState()
+    val guestDJ by library.guestDJ.collectAsState()
+    var showDjPicker by remember { mutableStateOf(false) }
     val status by library.radioStatus.collectAsState()
     val token by library.occurrence.collectAsState()
     val repeat = repeatMode(library.player)
@@ -432,6 +437,47 @@ internal fun ColumnScope.Queue(library: LibraryPlayer, tracks: List<Track>, inde
         else language[InterfaceLabel.QueueStationHistory], color = muted)
     else if (tracks.size > QueueSnapshot.RESTORE_LIMIT)
         Text(language[InterfaceLabel.QueueLong], color = muted)
+    if (guestDJ.active) {
+        GuestDJQueueBadge(
+            mode = guestDJ,
+            offlineOnly = session.offlineOnly,
+            television = television,
+            switchClick = { showDjPicker = true },
+            offClick = { library.setGuestDJ(GuestDJMode.Off) }
+        )
+    }
+    if (showDjPicker) {
+        AlertDialog(
+            onDismissRequest = { showDjPicker = false },
+            title = { Text("Guest DJ") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    for (mode in GuestDJMode.entries) {
+                        val available = !session.offlineOnly || !mode.requiresNetwork
+                        if (available) {
+                            MenuAction(
+                                television,
+                                if (mode == guestDJ) R.drawable.oh_check else mode.queueIcon(),
+                                mode.label,
+                                active = mode == guestDJ
+                            ) {
+                                library.setGuestDJ(mode)
+                                showDjPicker = false
+                            }
+                        } else {
+                            Text(
+                                "${mode.label} · Connect to DroppedNeedle",
+                                Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                color = muted,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = { Key(language[InterfaceLabel.Close]) { showDjPicker = false } }
+        )
+    }
     if (station != null) StationControls(library)
     else if (television) Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
@@ -655,5 +701,86 @@ private fun QueueDialogStart(television: Boolean, content: @Composable () -> Uni
     LaunchedEffect(initial) {
         withFrameNanos { }
         initial.requestFocus()
+    }
+}
+
+private fun GuestDJMode.queueIcon(): Int = when (this) {
+    GuestDJMode.Off -> R.drawable.oh_minus
+    GuestDJMode.Twofer -> R.drawable.oh_repeat
+    GuestDJMode.Stretch -> R.drawable.oh_audio_lines
+    GuestDJMode.DeepCuts -> R.drawable.oh_compass
+    GuestDJMode.ArtistMix -> R.drawable.oh_users_round
+    GuestDJMode.OfflineLocal -> R.drawable.oh_download
+}
+
+@Composable
+private fun GuestDJQueueBadge(
+    mode: GuestDJMode,
+    offlineOnly: Boolean,
+    television: Boolean,
+    switchClick: () -> Unit,
+    offClick: () -> Unit
+) {
+    if (television) {
+        Row(
+            Modifier.fillMaxWidth().padding(bottom = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Key("Guest DJ · ${mode.label}", selected = true, click = switchClick)
+            Key("Turn off Guest DJ", click = offClick)
+        }
+        return
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(
+            onClick = switchClick,
+            color = actionFill,
+            contentColor = actionInk,
+            shape = CircleShape,
+            modifier = Modifier.heightIn(min = 38.dp)
+        ) {
+            Row(
+                Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(painterResource(R.drawable.oh_headphones), null, Modifier.size(16.dp), tint = actionInk)
+                Text(
+                    if (offlineOnly && mode.requiresNetwork) "${mode.label} · Offline" else mode.label,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Icon(painterResource(R.drawable.oh_chevron_down), "Switch Guest DJ", Modifier.size(14.dp), tint = actionInk)
+            }
+        }
+        Surface(
+            onClick = offClick,
+            color = phoneRaised,
+            contentColor = lettering,
+            shape = CircleShape,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.heightIn(min = 38.dp)
+        ) {
+            Row(
+                Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(painterResource(R.drawable.oh_x), null, Modifier.size(14.dp), tint = muted)
+                Text(
+                    "Off",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = lettering,
+                    maxLines = 1
+                )
+            }
+        }
     }
 }

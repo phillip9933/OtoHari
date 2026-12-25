@@ -48,6 +48,10 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.distinctUntilChanged
 import app.otohari.core.Continuation
+import app.otohari.core.GuestDJContext
+import app.otohari.core.GuestDJMode
+import app.otohari.core.GuestDJPlanner
+import app.otohari.core.GuestDJSource
 import app.otohari.core.upcomingPage
 import app.otohari.core.QueuePlacement
 import app.otohari.core.QueueSuggestions
@@ -1079,6 +1083,8 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
         cancelPlayRequest()
         preferences.setMode(session, enabled)
         if (enabled) {
+            guestDjJob?.cancel()
+            guestDjJob = null
             preview.close()
             cancelRefill()
             stationRetry?.cancel()
@@ -1110,6 +1116,13 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
     fun forgetQueue() {
         stopListeningAlong()
         cancelPlayRequest()
+        guestDjJob?.cancel()
+        guestDjJob = null
+        guestDjState.value = GuestDJMode.Off
+        guestDjPrefs.edit().remove("${session.offlineScope}.guestDJ").apply()
+        guestDjInjectedIds.clear()
+        guestDjRecentIds.clear()
+        guestDjStreak = 0
         if (downloads != null) preferences.forgetMode(session)
         prefetchJob?.cancel()
         peaks.close()
@@ -1119,6 +1132,98 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
         previous.value = null
         cache?.save(null)
         cache = null
+    }
+
+    private val guestDjPrefs = context.applicationContext.getSharedPreferences("guest-dj-v1", Context.MODE_PRIVATE)
+    private val guestDjState = MutableStateFlow(
+        GuestDJMode.restore(guestDjPrefs.getString("${session.offlineScope}.guestDJ", null))
+    )
+    val guestDJ: kotlinx.coroutines.flow.StateFlow<GuestDJMode> = guestDjState.asStateFlow()
+    private var guestDjJob: Job? = null
+    private val guestDjRecentIds = ArrayDeque<String>()
+    private val guestDjInjectedIds = LinkedHashSet<String>()
+    private var guestDjStreak = 0
+
+    fun setGuestDJ(mode: GuestDJMode) {
+        val changed = guestDjState.value != mode
+        guestDjState.value = mode
+        guestDjPrefs.edit().putString("${session.offlineScope}.guestDJ", mode.key).apply()
+        guestDjJob?.cancel()
+        guestDjJob = null
+        if (!mode.active) {
+            guestDjStreak = 0
+            return
+        }
+        if (changed) {
+            shapeQueueForCurrentTrack(ignoreCurrentInjected = true)
+        }
+    }
+
+    private fun recordRecentTrack(id: String) {
+        if (id.isBlank()) return
+        guestDjRecentIds.remove(id)
+        guestDjRecentIds.addLast(id)
+        while (guestDjRecentIds.size > 200) guestDjRecentIds.removeFirst()
+    }
+
+    private fun shapeQueueForCurrentTrack(ignoreCurrentInjected: Boolean = false) {
+        val mode = guestDjState.value
+        if (!mode.active || !scope.isActive || away || replacing || guest != null ||
+            feed.active || radio.waiting || preview.status.value != null ||
+            engine.repeatMode == Player.REPEAT_MODE_ONE) return
+        val originTrack = current ?: return
+        val originIndex = engine.currentMediaItemIndex
+        val originQueueID = queueID
+        val originOccurrence = occurrence.value
+        recordRecentTrack(originTrack.id)
+        val currentInjected = !ignoreCurrentInjected && originTrack.id in guestDjInjectedIds
+        val nextTrack = queue.getOrNull(originIndex + 1)
+        val nextInjected = nextTrack != null && nextTrack.id in guestDjInjectedIds
+        if (currentInjected || nextInjected) return
+        val upcomingWindow = queue.drop(originIndex + 1).take(50)
+        val recentSnapshot = guestDjRecentIds.toSet()
+        val injectedSnapshot = guestDjInjectedIds.toSet()
+        val streakSnapshot = guestDjStreak
+        val localLibrary = downloads?.takeIf { it.status.value.ready }?.localLibrary()
+
+        guestDjJob?.cancel()
+        guestDjJob = scope.launch {
+            val effectiveMode = if (session.offlineOnly && mode.requiresNetwork) GuestDJMode.OfflineLocal else mode
+            val pool = try {
+                GuestDJSource.loadPool(session, effectiveMode, originTrack, localLibrary)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                return@launch
+            }
+            ensureActive()
+            if (!isActive || guestDjState.value != mode || queueID != originQueueID ||
+                occurrence.value != originOccurrence || guest != null || away ||
+                feed.active || radio.waiting || engine.repeatMode == Player.REPEAT_MODE_ONE) return@launch
+            val planned = GuestDJPlanner.plan(
+                GuestDJContext(
+                    mode = effectiveMode,
+                    currentTrack = originTrack,
+                    upcomingQueue = upcomingWindow,
+                    recentTrackIds = recentSnapshot,
+                    injectedTrackIds = injectedSnapshot,
+                    currentWasInjected = false,
+                    nextWasInjected = false,
+                    streakCount = streakSnapshot
+                ),
+                pool
+            )
+            val picks = if (session.offlineOnly) {
+                planned.filter { downloads?.playable(it.id) != null }
+            } else {
+                planned
+            }
+            if (picks.isNotEmpty() && enqueueQuick(originQueueID, picks, QueuePlacement.Next)) {
+                picks.forEach { guestDjInjectedIds.add(it.id) }
+                guestDjStreak++
+                checkpoint()
+            }
+        }
     }
 
     fun setAutoplay(enabled: Boolean) {
@@ -1321,6 +1426,9 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
                 order.value = order.value.consumed(engine.currentMediaItemIndex)
                 processor.joins = processor.joins.arrive(mediaItem?.localConfiguration?.tag as? AudioEntry,
                     smart.advancing || reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
+                if (!replacing && guest == null) {
+                    shapeQueueForCurrentTrack()
+                }
             }
 
             override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
@@ -1585,8 +1693,12 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
         pending?.start()
     }
 
-    fun play(tracks: List<Track>, index: Int, next: Continuation? = null) =
+    fun play(tracks: List<Track>, index: Int, next: Continuation? = null) {
         replace(QueueSnapshot(tracks, index, 0, guest?.repeat ?: engine.repeatMode, next), null, true)
+        if (guest == null && guestDjState.value.active) {
+            shapeQueueForCurrentTrack(ignoreCurrentInjected = true)
+        }
+    }
 
     /** Media3 issues prepare/play after committing a validated car selection. */
     fun prepareCarSelection(choice: app.otohari.core.QuickSelection, offsetMs: Long) {
@@ -1610,6 +1722,12 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
         }
         replacing = true
         try {
+            guestDjJob?.cancel()
+            guestDjJob = null
+            if (!temporary) {
+                guestDjInjectedIds.clear()
+                guestDjStreak = 0
+            }
             smart.cancel(clearCache = true)
             preview.close()
             detachStation()
@@ -1776,6 +1894,10 @@ class LibraryPlayer(context: Context, private val session: DroppedNeedle.Session
         application.getSystemService(AudioManager::class.java)?.unregisterAudioDeviceCallback(usbDeviceCallback)
         processor.usbStateListener = null
         cancelPlayRequest()
+        guestDjJob?.cancel()
+        guestDjJob = null
+        guestDjInjectedIds.clear()
+        guestDjRecentIds.clear()
         prefetchJob?.cancel()
         peaks.close()
         stopVisuals()

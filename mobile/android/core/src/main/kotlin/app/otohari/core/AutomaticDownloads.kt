@@ -53,7 +53,7 @@ data class DownloadPolicy(val sources: List<DownloadCollection> = emptyList(), v
     init {
         require(sources.size <= 32 && sources.distinctBy { it.key }.size == sources.size && limitMiB in limits && cacheMiB in limits)
     }
-    companion object { val limits = listOf(128, 256, 512, 1024, 2048, 4096) }
+    companion object { val limits = listOf(128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768) }
 }
 
 // Positions refer to this filter’s unique membership list. A song may belong to several contributors.
