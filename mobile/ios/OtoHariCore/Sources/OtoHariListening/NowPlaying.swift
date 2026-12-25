@@ -427,7 +427,9 @@ struct NowPlaying: View {
 
     @ViewBuilder
     private func metadata<Label: View>(_ track: Track, field: PlayerField, @ViewBuilder label: () -> Label) -> some View {
-        let link: TrackLink? = field == .album ? .album : field == .artist ? .artist : nil
+        let link: TrackLink? = field == .album ? .album
+            : field == .artist ? .artist
+            : (field == .title && (TrackLink.album.target(track) != nil || !track.albumTitle.isEmpty)) ? .album : nil
         let visible = field == .artist ? !track.artistName.isEmpty : field == .album ? !track.albumTitle.isEmpty : !track.title.isEmpty
         if visible && (field == .title || link != nil) {
             #if os(tvOS)

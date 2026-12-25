@@ -2191,6 +2191,9 @@ struct Library: View {
     }
 
     private func follow(_ track: Track, _ link: TrackLink) {
+        #if os(iOS)
+        playerActions = nil
+        #endif
         actions = nil
         if let pin = link.target(track) { openLinked(pin) }
         else { pendingLink = PendingLink(song: track, link: link) }
