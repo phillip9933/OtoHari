@@ -20,32 +20,6 @@ extension Track {
         return "\(timeline)/\(source)"
     }
 
-    /// Translate only the metadata written by OfflineFiles.Track. Never import stream or artwork URLs.
-    public static func earlierDownload(_ row: [String: Any]) throws -> Track {
-        guard let id = row["id"] as? String, validID(id), let title = row["title"] as? String else {
-            throw DNError.invalidResponse
-        }
-        var values: [String: Any] = ["id": id, "title": title,
-            "albumId": (row["albumId"] as? String).flatMap { validID($0) ? $0 : nil } ?? "",
-            "albumTitle": row["album"] as? String ?? "", "artistName": row["artist"] as? String ?? ""]
-        for key in ["artistId", "albumArtistId", "trackNumber", "discNumber", "artistMbid",
-                    "recordingMbid", "releaseGroupMbid", "genre", "dateAdded", "year", "format"] {
-            values[key] = row[key]
-        }
-        values["sampleRate"] = row["sourceSampleRate"]
-        values["bitDepth"] = row["sourceBitDepth"]
-        values["bitRate"] = row["sourceBitrate"]
-        values["durationSeconds"] = row["duration"]
-        values["albumArtistName"] = row["albumArtist"]
-        values["replaygainTrackGain"] = row["replayGainTrackDb"]
-        values["replaygainAlbumGain"] = row["replayGainAlbumDb"]
-        values["replaygainTrackPeak"] = row["replayGainTrackPeak"]
-        values["replaygainAlbumPeak"] = row["replayGainAlbumPeak"]
-        let data = try JSONSerialization.data(withJSONObject: values)
-        guard data.count <= 65536 else { throw DNError.invalidResponse }
-        return try JSONDecoder().decode(Track.self, from: data)
-    }
-
     private enum Keys: String, CodingKey {
         case id, title, artistName, albumId, albumTitle, loudness, seed, durationSeconds
         case artistId, dateAdded, albumArtistId, albumArtistName, year, format, coverTile, coverUrl

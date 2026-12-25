@@ -26,12 +26,9 @@ import OtoHariHome
     @State private var name = ""
     @State private var message = ""
 
-    private enum Source: Hashable { case device, earlier, community }
+    private enum Source: Hashable { case device, community }
     @State private var source = Source.device
     private var community: Bool { source == .community }
-    @State private var previous = [LayoutChoice]()
-    @State private var earlierOffset: Int? = 0
-    @State private var skipped = 0
     @State private var request = 0
     private typealias Gallery = CommunityPage<CommunityLayout, LayoutChoice>
     @State private var gallery = Gallery()
@@ -45,29 +42,13 @@ import OtoHariHome
         source = destination
         category = nil
         action = .more
-        pending = (community && !gallery.loaded) || (source == .earlier && earlierOffset == 0)
+        pending = community && !gallery.loaded
         request += 1
     }
 
     @MainActor private func loadPage() async {
         guard pending else { return }
         defer { if !Task.isCancelled { pending = false } }
-        #if os(iOS)
-        if source == .earlier, let identity = prefs.earlierScope, let offset = earlierOffset {
-            do {
-                message = ""
-                let page = try await EarlierPhoneStorage.layouts(identity, target: profile, offset: offset)
-                try Task.checkCancellation()
-                guard identity == prefs.earlierScope else { return }
-                previous += page.choices
-                skipped += page.skipped
-                earlierOffset = page.next
-            } catch {
-                if !Task.isCancelled { message = "Couldn’t read 1.8 layouts on this device." }
-            }
-            return
-        }
-        #endif
         guard community else { return }
         do {
             galleryMessage = ""
@@ -131,8 +112,6 @@ import OtoHariHome
                                 } else { message = "Couldn’t save. Check available library space." }
                             }
                         }
-                    } else if source == .earlier {
-                        Button("Save a copy") { name = item.name; naming = true }
                     } else if item.removable { Button("Remove copy", role: .destructive) { removing = true } }
                 }
                 #if os(iOS)
@@ -146,7 +125,6 @@ import OtoHariHome
                 tools
                 #endif
                 if community { galleryStatus }
-                if source == .earlier { earlierStatus }
                 ScrollViewReader { proxy in
                     designs.onAppear {
                         if let id = returning { proxy.scrollTo(id, anchor: .center) }
@@ -185,7 +163,6 @@ import OtoHariHome
         switch source {
         case .device: return "On device"
         case .community: return "Community"
-        case .earlier: return "Earlier layouts"
         }
     }
 
@@ -269,21 +246,6 @@ import OtoHariHome
     }
     #endif
 
-    @ViewBuilder private var earlierStatus: some View {
-        if pending { ProgressView("Loading previews…") }
-        else if earlierOffset != nil {
-            Button(message.isEmpty ? "Load more" : "Retry") { pending = true; request += 1 }
-        }
-        if skipped > 0 { Text("Unsupported layouts skipped · \(skipped). Originals kept.").foregroundStyle(colors.muted) }
-        if !pending && message.isEmpty && !previous.contains(where: { category == nil || $0.category == category }) {
-            if category != nil { Text("No matches in loaded layouts.").foregroundStyle(colors.muted) }
-            else if skipped == 0 {
-                Text("No 1.8 " + (profile.wide ? "wide" : "portrait") + " layouts for this account on this device.")
-                    .foregroundStyle(colors.muted)
-            }
-        }
-    }
-
     private func startRead(_ operation: Gallery.Action) {
         action = operation
         pending = true
@@ -324,7 +286,7 @@ import OtoHariHome
     #endif
 
     private var designs: some View {
-        let items = community ? gallery.items : (source == .earlier ? previous : local)
+        let items = community ? gallery.items : local
         let active = items.first { $0.grid == current }?.id
         let width: CGFloat = television ? 320 : profile.wide ? 164 : 134
         let gap: CGFloat = television ? 34 : 12
@@ -366,14 +328,6 @@ import OtoHariHome
                     }
                 }
             }.padding(television ? 26 : 2)
-            #if os(iOS)
-            if source == .device && EarlierSignIn.canReadEarlierWebStorage && prefs.earlierScope != nil && profile != .tv {
-                Button { browse(.earlier) } label: {
-                    Label("Import older layouts", systemImage: "clock.arrow.circlepath")
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                }.padding(.vertical, 8)
-            }
-            #endif
         }.id(category).id(source)
     }
 }

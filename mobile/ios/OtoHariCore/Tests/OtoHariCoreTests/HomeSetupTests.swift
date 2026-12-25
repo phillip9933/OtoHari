@@ -36,13 +36,10 @@ final class HomeSetupTests: XCTestCase {
 
     func testExplicitEmptyHomeRestoresPinsOnlyAndKeepsTheMixRecipe() throws {
         let id = "ab000000-0000-0000-0000-000000000001"
-        let raw = """
-        {"pins":[{"kind":"mix","id":"\(id)","title":"Road"}],
-         "mixes":[{"id":"\(id)","title":"Road","mode":"artists",
-         "seeds":[{"id":"\(id)","title":"Band","artist":"Band","artistMbid":"\(id)"}]}]}
-        """
-        let before = HomeLayout(shelves: [.added])
-        let pinned = try EarlierPins(raw: raw, draft: before).adding(to: before)
+        let mixID = try XCTUnwrap(UUID(uuidString: id))
+        let mix = LibraryMix(id: mixID, title: "Road", mode: .artists,
+                             seeds: [MixSeed(id: id, title: "Band", artist: "Band", artistId: id)])
+        let pinned = HomeLayout(pins: [mix.pin], shelves: [.added], mixes: [mix])
         let current = HomeSetup(order: HomeArrangement(pinned), displays: initial.displays, titles: [.added: "New"])
         let board = #"{"layouts":{"home":[]},"filters":[],"initialHidden":{"home":[]}}"#
         let setup = try XCTUnwrap(SavedHome(board, current: current)).setup

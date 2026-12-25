@@ -581,7 +581,7 @@ struct Library: View {
             }.padding(screenInset)
         case .player(.playing), .settings:
             VStack(alignment: .leading, spacing: 12) {
-                PhoneHeader(offline: session.offlineOnly || savedHome == true, queue: home || discover || tab == .queue ? nil : {}, settings: {})
+                PhoneHeader(offline: session.offlineOnly || savedHome == true, settings: {})
                 if home && !requests && fileSearch == nil && !downloadedHome { yearBanner }
                 Text(requests ? language[.requests] : detail?.title ?? navigationLabel(tab))
                     .font(.largeTitle.bold()).foregroundStyle(uiColors.heading)
@@ -807,12 +807,6 @@ struct Library: View {
             settingsTopic = topic
             settings = true
         })
-        #endif
-        #if os(iOS)
-        .task(id: editing ? nil : model.storageKey) {
-            guard !editing, model.storageKey != nil, EarlierSignIn.canReadEarlierWebStorage else { return }
-            await model.recoverPlaylistPins(session)
-        }
         #endif
         .task(id: pinCoverRefresh) {
             guard let refresh = pinCoverRefresh else { return }
@@ -1044,7 +1038,7 @@ struct Library: View {
             }
         } else if editing {
             return routePage {
-                HomeEditor(model: model, language: language, pinsOnly: arrangingPins, downloads: { player.downloads?.songs.map(\.track) ?? [] }, transfer: { code, review in
+                HomeEditor(model: model, language: language, pinsOnly: arrangingPins, transfer: { code, review in
                     HomeLayoutTransfer(code: code, review: review)
                 }) { saved in
                     let onlyPins = arrangingPins
@@ -1656,19 +1650,10 @@ struct Library: View {
                         GridHeaderIcon(name: "chevron_down")
                     }.accessibilityLabel("Back to music")
                     Spacer()
-                    if player.current != nil {
-                        if grid.item(.output) == nil { AudioOutput(player: player, compact: true) }
-                        if grid.needsQueueShortcut {
-                            Button { playerQueue = true } label: {
-                                GridHeaderIcon(name: "list_music")
-                            }.accessibilityLabel(Text(language[.queue]))
-                        }
-                        if grid.needsSleepShortcut {
-                            Button { timerOpen = true } label: {
-                                GridHeaderIcon(name: "timer")
-                                    .foregroundStyle(player.sleepLabel == nil ? uiColors.text : uiColors.accent)
-                            }.accessibilityLabel(Text(player.sleepLabel.map { "Sleep · " + $0 } ?? "Sleep timer"))
-                        }
+                    if player.current != nil, grid.needsQueueShortcut {
+                        Button { playerQueue = true } label: {
+                            GridHeaderIcon(name: "list_music")
+                        }.accessibilityLabel(Text(language[.queue]))
                     }
                 }.buttonStyle(.plain).foregroundStyle(uiColors.text)
             }) {
@@ -4435,7 +4420,6 @@ struct Library: View {
                 Text(artist.title).font(.title2.bold()).foregroundStyle(uiColors.accent).lineLimit(2)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
-                PageAction(label: language[.playQueue], icon: "list_music") { quickQueue = true }
                 PageAction(label: language[.settings], icon: "menu") { settings = true }
             }
         } else if let shelf = source.historyShelf, !requests, fileSearch == nil {
@@ -4457,11 +4441,10 @@ struct Library: View {
                 Text(language[.navPlaylists]).font(.title.bold()).foregroundStyle(uiColors.accent)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
-                PageAction(label: language[.playQueue], icon: "list_music") { quickQueue = true }
                 PageAction(label: language[.settings], icon: "menu") { settings = true }
             }
         } else {
-            PhoneHeader(offline: session.offlineOnly || savedHome == true, queue: home || discover || tab == .queue ? nil : { quickQueue = true }, settings: { settings = true })
+            PhoneHeader(offline: session.offlineOnly || savedHome == true, settings: { settings = true })
         }
         #else
         HStack {
@@ -4490,8 +4473,8 @@ struct Library: View {
     @ViewBuilder private var browseContent: some View {
         if let year = recap {
             YearReview(session: session, player: player, model: model, initial: year, expired: forget,
-                       open: { go(tab, $0) }, phone: YearActions(queue: { quickQueue = true },
-                            settings: { settings = true }, selectYear: { recap = $0 })) { recap = nil }
+                       open: { go(tab, $0) }, phone: YearActions(settings: { settings = true },
+                            selectYear: { recap = $0 })) { recap = nil }
         } else if requests {
             RequestList(session: session, player: player, expired: forget) { requests = false }
         } else if fileSearch != nil || onBoard || downloadedHome {
@@ -4958,15 +4941,6 @@ struct Library: View {
                     savedHome = true
                 }
                 if revision == 0, home {
-                    #if os(iOS)
-                    let prefs = player.preferences
-                    if EarlierSignIn.canReadEarlierWebStorage,
-                       prefs.needsPhoneSettings, let identity = prefs.earlierScope,
-                       let saved = try? await EarlierPhoneStorage.phoneSettings(identity) {
-                        try Task.checkCancellation()
-                        if account.model.playbackScope == identity { prefs.restorePhoneSettings(saved, identity: identity) }
-                    }
-                    #endif
                     let opening = player.preferences.startScreen
                     if opening == .player { await player.awaitQueueRestore() }
                     try Task.checkCancellation()

@@ -15,15 +15,9 @@ public struct HomeEditor<Transfer: View>: View {
     }
     @FocusState private var focusedPin: PinControl?
     #endif
-    private let downloads: () -> [Track]
     private let transfer: (String, @escaping (String) -> Void) -> Transfer
     @State private var draft: HomeLayout
     @State private var initial: HomeLayout
-    #if os(iOS)
-    @State private var reading = false
-    @State private var review: EarlierPins?
-    @State private var message: String?
-    #endif
     @State private var originalFilters: [FilteredSection]
     @State private var filters: [FilteredSection]
     @State private var styles: [String: ShelfDisplay]
@@ -36,12 +30,11 @@ public struct HomeEditor<Transfer: View>: View {
     @State private var rename: HomeShelf?
     @State private var failed = false
 
-    public init(model: HomeModel, language: AppLanguage = .en, pinsOnly: Bool = false, downloads: @escaping () -> [Track] = { [] },
+    public init(model: HomeModel, language: AppLanguage = .en, pinsOnly: Bool = false,
                 transfer: @escaping (String, @escaping (String) -> Void) -> Transfer,
                 close: @escaping (Bool) -> Void) {
         self.pinsOnly = pinsOnly
         self.transfer = transfer
-        self.downloads = downloads
         self.model = model
         self.language = language
         self.close = close
@@ -74,31 +67,6 @@ public struct HomeEditor<Transfer: View>: View {
         #if os(iOS)
         .buttonStyle(.bordered)
         .controlSize(.large)
-        .task(id: reading) {
-            guard reading, let scope = model.playbackScope else { return }
-            defer { if !Task.isCancelled { reading = false } }
-            do {
-                let raw = try await EarlierPhoneStorage.pins(scope)
-                try Task.checkCancellation()
-                guard model.playbackScope == scope else { return }
-                guard let raw else {
-                    message = language[.homeNoPins]
-                    return
-                }
-                let snapshot = draft
-                let allowSmart = model.canSaveSmart
-                let songs = downloads()
-                let result = try await Task.detached {
-                    try EarlierPins(raw: raw, draft: snapshot, allowSmart: allowSmart, downloads: songs)
-                }.value
-                try Task.checkCancellation()
-                guard model.playbackScope == scope, snapshot == draft else { return }
-                review = result
-            } catch {
-                if !Task.isCancelled { message = language[.homePinError] }
-            }
-        }
-        .onChange(of: draft) { _ in review = nil }
         #endif
     }
 
@@ -126,7 +94,7 @@ public struct HomeEditor<Transfer: View>: View {
                            recent: Binding(get: { draft.recent }, set: { if draft.recent != $0 { draft.toggleRecent() } }),
                            recentStyle: Binding(get: { styles[ShelfDisplay.recent] }, set: { styles[ShelfDisplay.recent] = $0 })) {
             ArrangementEditor(layout: $draft, styles: $styles, filters: $filters, filtersAvailable: model.filtersAvailable,
-                              blocks: model.library.visible, selected: $selected, model: model, transfer: transfer)
+                              blocks: model.library.visible, selected: $selected, transfer: transfer)
             if model.dismissedYear > 0 {
                 Button(restoreYear ? "Keep Your Year hidden" : "Restore Your Year banner") { restoreYear.toggle() }
             }
@@ -149,7 +117,7 @@ public struct HomeEditor<Transfer: View>: View {
                 LazyVStack(alignment: .leading, spacing: 22) {
                     Text("On this device").font(.headline)
                     ArrangementEditor(layout: $draft, styles: $styles, filters: $filters, filtersAvailable: model.filtersAvailable, blocks: model.library.visible,
-                                      selected: $selected, model: model, transfer: transfer)
+                                      selected: $selected, transfer: transfer)
                     if model.dismissedYear > 0 {
                         Button(restoreYear ? "Keep Your Year hidden" : "Restore Your Year banner") { restoreYear.toggle() }
                     }
@@ -215,9 +183,6 @@ public struct HomeEditor<Transfer: View>: View {
     @ViewBuilder private var pins: some View {
         Text(language[.homePinned]).font(.headline)
         options(ShelfDisplay.pins)
-        #if os(iOS)
-        if EarlierSignIn.canReadEarlierWebStorage && model.playbackScope != nil && model.canPin && model.canSaveMixes { earlierPins }
-        #endif
         pinRows
     }
 
@@ -293,45 +258,6 @@ public struct HomeEditor<Transfer: View>: View {
             #endif
         }
     }
-
-    #if os(iOS)
-    @ViewBuilder private var earlierPins: some View {
-        if reading {
-            Button(language[.homeCancelLookup]) { reading = false }
-        } else if let found = review {
-            Text("\(language[.homeNewPins]) · \(found.pins.count)   \(language[.homeMixes]) · \(found.mixes.count)")
-            Text("\(language[.homeDeviceLists]) · \(found.smart.count)")
-            if found.skipped > 0 { Text(language[.homeSkippedHint]) }
-            Text("\(language[.homeExisting]) · \(found.existing)   \(language[.homeSkipped]) · \(found.skipped)")
-            let names = found.pins.map(\.title) + found.mixes.map(\.title) + found.smart.map(\.title)
-            Text(names.prefix(5).joined(separator: " · "))
-            if !names.isEmpty {
-                Button(language[.homeAddDraft]) {
-                    draft = found.adding(to: draft)
-                    review = nil
-                    message = language[.homePinAdded]
-                }
-            }
-            let choices = found.playlistPins
-            if !choices.isEmpty && names.count > 1 {
-                Menu(language[.homeAddOne]) {
-                    ForEach(choices) { pin in
-                        Button(pin.title) {
-                            draft = found.addingPlaylists(to: draft, only: pin)
-                            review = nil
-                            message = language[.homePinAdded]
-                        }
-                    }
-                }
-            }
-            Button(language[.homeDismissReview]) { review = nil }
-        } else {
-            Text(language[.homePinHint])
-            Button(language[.homeReviewPins]) { message = nil; reading = true }
-        }
-        if let message { Text(message) }
-    }
-    #endif
 
     @ViewBuilder private var sections: some View {
         Text(language[.boardHomeSections]).font(.headline)

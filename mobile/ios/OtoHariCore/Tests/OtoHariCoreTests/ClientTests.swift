@@ -1884,42 +1884,6 @@ extension ClientTests {
         XCTAssertFalse(try JSONDecoder().decode(DeviceList.self, from: Data(old.utf8)).valid)
     }
 
-    func testEarlierPinnedLimitOnlyPlaylistKeepsItsOrderAcrossRestart() async throws {
-        let raw = #"""
-        {"pins":[{"kind":"smart","id":"smart-ab000000-0000-0000-0000-000000000001","title":"Newest"}],"mixes":[],
-        "smartLists":[{"id":"smart-ab000000-0000-0000-0000-000000000001","name":"Newest","limit":2,"sort":"date_added","order":"desc","rules":{"match":"all","rules":[]}}]}
-        """#
-        let empty = HomeLayout()
-        let rows = ["c", "b", "a"].map { smartSong($0) }.joined(separator: ",")
-        let page = #"{"items":[\#(rows)],"next":"unused"}"#
-        let api = try await fixture(providers, challenge, token, page, page).link(name: "TV") { _ in }
-        for mode in ["all", "any"] {
-            let review = try EarlierPins(raw: raw.replacingOccurrences(of: "all", with: mode), draft: empty)
-            let restored = review.addingPlaylists(to: empty)
-            let data = try JSONEncoder().encode(restored.smart)
-            let saved = try XCTUnwrap(JSONDecoder().decode([DeviceList].self, from: data).first)
-            XCTAssertTrue(saved.valid)
-            XCTAssertEqual(restored.pins, [saved.pin])
-            XCTAssertEqual(saved.rules.limit, 2)
-            XCTAssertNil(saved.rules.accountRules)
-            XCTAssertEqual(saved.rules.any, mode == "any")
-            let before = calls.count
-            let songs = try await api.resolveSmart(rules: saved.rules)
-            XCTAssertEqual(songs.map(\.id), ["c", "b"])
-            XCTAssertEqual(calls.count, before + 1)
-            let url = try XCTUnwrap(calls.last?.url?.absoluteString)
-            XCTAssertTrue(url.contains("sort=date_added"))
-            XCTAssertTrue(url.contains("order=desc"))
-        }
-        XCTAssertFalse(SmartRules().valid)
-        for bad in [raw.replacingOccurrences(of: "[]}}", with: #"[{"match":"all","rules":[]}]}}"#),
-                    raw.replacingOccurrences(of: "[]}}", with: #"[{"field":"future","op":"is","value":"a"}]}}"#),
-                    raw.replacingOccurrences(of: ":2,", with: ":0,")] {
-            let invalid = try EarlierPins(raw: bad, draft: empty)
-            XCTAssertTrue(invalid.addingPlaylists(to: empty).pins.isEmpty)
-        }
-    }
-
     func testPreviewStopsAtTenAndNeverEditsTheSource() async throws {
         let rows = (1...12).map { smartSong("t" + String($0)) }.joined(separator: ",")
         let api = try await fixture(providers, challenge, token, #"{"items":[\#(rows)],"next":"more"}"#).link(name: "TV") { _ in }

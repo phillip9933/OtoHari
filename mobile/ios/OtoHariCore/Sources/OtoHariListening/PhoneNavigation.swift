@@ -1,5 +1,8 @@
 #if os(tvOS) || os(iOS)
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 import OtoHariCore
 
 struct AppGlyph: View {
@@ -170,7 +173,6 @@ struct PhoneHeader: View {
     @Environment(\.appLanguage) private var language
     @Environment(\.listeningColors) private var colors
     let offline: Bool
-    let queue: (() -> Void)?
     let settings: () -> Void
 
     var body: some View {
@@ -183,7 +185,6 @@ struct PhoneHeader: View {
                     .background(colors.accent.opacity(0.12), in: Capsule()).padding(.leading, 8)
             }
             Spacer()
-            if let queue { PageAction(label: language[.playQueue], icon: "list_music", action: queue) }
             PageAction(label: language[.settings], icon: "menu", action: settings)
         }
     }
@@ -193,16 +194,50 @@ struct PhoneDock<Controls: View>: ViewModifier {
     @Environment(\.phoneAppearance) private var appearance
     let controls: Controls
     var inset: CGFloat = 0
+    @State private var dockHeight: CGFloat = 0
+    @State private var keyboardOpen = false
+
+    private var reserve: CGFloat {
+        !keyboardOpen && dockHeight > 0 ? max(0, dockHeight - inset + 8) : 0
+    }
 
     func body(content: Content) -> some View {
-        if appearance.floating {
-            // Scroll views can pass behind the bar, with the last row still reachable.
-            content.clipped().safeAreaInset(edge: .bottom, spacing: 8) {
-                controls.padding(.bottom, -inset)
+        ZStack(alignment: .bottom) {
+            if appearance.floating {
+                // Scroll views can pass behind the bar, with the last row still reachable.
+                content
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .clipped()
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        if reserve > 0 {
+                            Color.clear.frame(height: reserve)
+                        }
+                    }
+            } else {
+                content
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .clipped()
+                    .padding(.bottom, reserve)
             }
-        } else {
-            content.clipped()
-            controls.padding(.bottom, -inset)
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                VStack(spacing: 0) {
+                    controls
+                }
+                .background(GeometryReader { proxy in
+                    Color.clear
+                        .onAppear { dockHeight = proxy.size.height }
+                        .onChange(of: proxy.size.height) { dockHeight = $0 }
+                })
+            }
+            .ignoresSafeArea(.keyboard, edges: .bottom)
+            .padding(.bottom, -inset)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            keyboardOpen = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            keyboardOpen = false
         }
     }
 }

@@ -133,7 +133,6 @@ struct PlaybackSettings: View {
     @State private var access = false
     @State private var listening = false
     @State private var editingMini = false
-    @State private var reviewingEQ = false
     @State private var mediaOpen = false
 
     private var layoutTarget: LayoutTarget { prefs.layoutOverride ?? automaticLayout }
@@ -403,12 +402,6 @@ struct PlaybackSettings: View {
         Text(language[.quality]).font(.title2.bold()).foregroundStyle(.tint)
         Text("Direct play keeps the original file. Turn on transcoding to reduce data use for new streams.")
             .foregroundStyle(.secondary)
-        #if os(iOS)
-        if EarlierSignIn.canReadEarlierWebStorage, let identity = prefs.earlierScope,
-           prefs.canImportQuality(cellular: false) || prefs.canImportQuality(cellular: true) {
-            EarlierStreamingSettings(prefs: prefs, identity: identity).id(identity)
-        }
-        #endif
         profile(language[.wifi], prefs.wifi, cellular: false)
         profile(television ? language[.networks] : language[.mobile], prefs.cellular, cellular: true)
         if prefs.offlineOnly || session.offlineOnly {
@@ -460,43 +453,10 @@ struct PlaybackSettings: View {
         settingChoices(language[.gain], ReplayGain.allCases, sound.gain, label: { $0.rawValue }, set: player.setReplayGain)
     }
 
-    #if os(iOS)
-    @ViewBuilder private func earlierCurve(_ item: EarlierCurve, label: String, current: SoundSettings?) -> some View {
-        let sound = item.settings
-        Text(label + (sound.enabled ? " · On" : " · Off")).font(.headline)
-        let bands = zip(SoundSettings.bands, sound.levels).map { "\($0.0) Hz  \($0.1) dB" }
-        Text(bands.joined(separator: "  ·  ")).foregroundStyle(.secondary)
-        if item.rounded { Text("Rounded to whole decibels.").foregroundStyle(.secondary) }
-        if current?.enabled == sound.enabled && current?.levels == sound.levels {
-            Text("Already in use").foregroundStyle(.tint)
-        } else {
-            Button("Copy " + label) { player.restoreEarlierCurve(item) }
-        }
-    }
-
-    @ViewBuilder private func review(_ old: EarlierEqualizer, state: Equalization) -> some View {
-        Button(reviewingEQ ? "Close 1.8 review" : "Review 1.8 equalizer") { reviewingEQ.toggle() }
-        if reviewingEQ {
-            Text("Choose what to copy. Each choice replaces that setting on this device.").foregroundStyle(.secondary)
-            if let music = old.music {
-                if state.music == music { Text(music + " · Current music preset").foregroundStyle(.tint) }
-                else { Button("Use " + music + " music preset") { player.setMusicPreset(music) } }
-            }
-            if let defaults = old.defaults {
-                earlierCurve(defaults, label: "Default EQ", current: state.defaults)
-            }
-            if let item = old.output, let device = state.output {
-                earlierCurve(item, label: "Separate EQ for " + device.name, current: state.assigned ? state.curve : nil)
-            }
-        }
-    }
-    #endif
-
     @ViewBuilder private var equalizerControls: some View {
         let eq = prefs.equalizer
         #if os(iOS)
         Text(language[.equalizer]).font(.title2.bold()).foregroundStyle(.tint)
-        if let old = prefs.earlierEqualizer { review(old, state: eq) }
         #endif
         if prefs.hasListener {
             Text(language[.preset]).font(.headline).foregroundStyle(.tint)

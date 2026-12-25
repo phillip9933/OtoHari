@@ -79,49 +79,15 @@ struct DownloadOptions: View {
     let close: () -> Void
     @State private var confirm = false
 
-    @State private var checking = false
-    @State private var review: EarlierDownloadRules?
-    @State private var imported: EarlierDownloadRules?
-    @State private var notice: String?
-
-    @ViewBuilder private var earlierSettings: some View {
-        if imported != nil {
-            Text("Earlier settings in draft. Save to apply or cancel to discard.").foregroundStyle(.tint)
-        } else if checking {
-            ProgressView("Checking earlier settings…")
-        } else if let review {
-            Text("Earlier downloads").font(.headline)
-            Text("Collections: \(review.sources.count) · Skipped: \(review.skipped) · Removed songs to keep excluded: \(review.removalCount)")
-            if let merged = review.merged(draft) {
-                Text("After merge: \(merged.sources.count) collections · \(merged.limitMiB) MiB · \(merged.unmetered ? "Unmetered only" : "Any network") · \(!merged.completeDownloads ? "Audio only" : merged.waveforms ? "Artwork, lyrics and waveforms" : "Artwork and lyrics")")
-                Text("New downloads · \(merged.quality.label). Background refresh stays as set.").foregroundStyle(.secondary)
-                Button("Apply to draft") { imported = review; draft = merged; self.review = nil }
-                    #if os(iOS)
-                    .listeningPrimary()
-                    #endif
-            } else { Text("Remove collections below to fit the 32 collection limit.") }
-            Button("Dismiss") { self.review = nil }
-                #if os(iOS)
-                .listeningSecondary()
-                #endif
-        } else {
-            Button("Review earlier settings") { checking = true; notice = nil }
-                #if os(iOS)
-                .listeningSecondary()
-                #endif
-            if let notice { Text(notice).foregroundStyle(.secondary) }
-        }
-    }
-
     private func save() {
-        store.update(lists, filters: filters, next: draft, earlier: imported)
+        store.update(lists, filters: filters, next: draft)
         close()
     }
 
     private func selected(_ source: DownloadCollection) -> Bool { draft.sources.contains { $0.id == source.id } }
 
     private func commit() {
-        guard let old = store.index?.policy, !store.busy, !checking, draft.valid else { return }
+        guard let old = store.index?.policy, !store.busy, draft.valid else { return }
         if old.sources.contains(where: { !selected($0) }) || old.limitMiB > draft.limitMiB || old.cacheMiB > draft.cacheMiB { confirm = true }
         else { save() }
     }
@@ -286,17 +252,16 @@ struct DownloadOptions: View {
                     DisclosureGroup("Network and automatic downloads") {
                         VStack(alignment: .leading, spacing: 12) { automaticSettings }.padding(.vertical, 12)
                     }.frame(minHeight: 48)
-                    if store.hasEarlierDownloads { earlierSettings }
                 }.padding(.bottom, 24)
             }
             HStack {
                 Button("Cancel", action: close).buttonStyle(.plain)
                 Spacer()
                 Button("Save", action: commit).listeningPrimary()
-                    .disabled(store.busy || checking || !store.ready || !draft.valid ||
+                    .disabled(store.busy || !store.ready || !draft.valid ||
                               mode == .playlist && DownloadSourceChoice(draft.sources) != .playlist)
             }.font(.headline).controlSize(.large).frame(minHeight: 48)
-        }.onChange(of: imported != nil) { _ in choice = nil }
+        }
     }
     #endif
 
@@ -311,11 +276,10 @@ struct DownloadOptions: View {
                     Spacer()
                     Text("Download settings").foregroundStyle(.tint)
                     Spacer()
-                    Button("Save", action: commit).disabled(store.busy || checking)
+                    Button("Save", action: commit).disabled(store.busy)
                 }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
-                        if store.hasEarlierDownloads { earlierSettings }
                         qualitySettings
                         Text("Playback cache").font(.headline)
                         cacheSettings
@@ -328,18 +292,6 @@ struct DownloadOptions: View {
                 }
             }
             #endif
-        }
-        .task(id: checking) {
-            guard checking else { return }
-            defer { checking = false }
-            do {
-                let result = try await store.earlierRules(filters)
-                try Task.checkCancellation()
-                review = result
-                if result == nil { notice = "No earlier settings for this listener." }
-            } catch {
-                if !Task.isCancelled { notice = "Couldn’t verify settings. Check your connection and download access." }
-            }
         }
         .modalDialog("Update download settings?", isPresented: $confirm) {
             Button("Save", action: save)

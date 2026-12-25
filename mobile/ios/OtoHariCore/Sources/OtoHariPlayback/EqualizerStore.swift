@@ -37,15 +37,6 @@ struct EqualizerStore {
         prefs.set(defaults.levels, forKey: "playback.bands")
     }
 
-    func restoring(_ curve: EarlierCurve, to state: Equalization) -> Equalization {
-        var next = state
-        next.restore(curve)
-        guard next != state else { return state }
-        if curve.outputKey == nil { storeDefaults(next.defaults) }
-        else { storeCurve(next) }
-        return next
-    }
-
     func remove(_ output: OutputDevice) { prefs.removeObject(forKey: "playback.output." + output.key) }
 
     func preset(for owner: String) -> String? { prefs.string(forKey: owner + ".musicPreset") }

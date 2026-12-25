@@ -38,13 +38,6 @@ enum DeviceVault {
         try read(clientID).active
     }
 
-    #if os(iOS)
-    static func canRestoreEarlierPhone() throws -> Bool {
-        let journal = try read("otohari")
-        return journal.active == nil && journal.pending.isEmpty
-    }
-    #endif
-
     static func pair(_ session: DroppedNeedle.LibrarySession, clientID: String) throws {
         var state = try read(clientID)
         state.prune(Date())
@@ -52,15 +45,9 @@ enum DeviceVault {
         try write(state)
         // Use the cold-start read path before reporting a successful sign-in.
         try read(clientID).verifyActive(session)
-        #if os(iOS)
-        EarlierPhoneLogin.retire()
-        #endif
     }
 
     static func signOut(_ session: DroppedNeedle.LibrarySession, remembered: Bool, clientID: String) throws {
-        #if os(iOS)
-        EarlierPhoneLogin.retire()
-        #endif
         if remembered {
             var state = try read(clientID)
             try state.signOut(session, now: Date())
@@ -81,9 +68,6 @@ enum DeviceVault {
     }
 
     static func clear() throws {
-        #if os(iOS)
-        EarlierPhoneLogin.retire()
-        #endif
         try remove()
     }
 

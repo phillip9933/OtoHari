@@ -15,6 +15,7 @@ final class WaveformRequests {
         work?.cancel()
         work = nil
         token = nil
+        generation = UUID()
         observers.removeAll()
         latest = []
     }
@@ -36,6 +37,12 @@ final class WaveformRequests {
             let scan = UUID()
             generation = scan
             work = Task { [weak self] in
+                defer {
+                    if let self, self.token == occurrence, self.generation == scan {
+                        self.work = nil
+                        self.latest = []
+                    }
+                }
                 guard !Task.isCancelled else { return [] }
                 return await load { [weak self] prefix in
                     guard let self, self.token == occurrence, self.generation == scan, prefix.count > self.latest.count else { return }
@@ -44,11 +51,12 @@ final class WaveformRequests {
                 }
             }
         }
-        guard let work else { return [] }
+        guard let activeWork = work else { return [] }
+        let activeScan = generation
         defer { leave(viewer) }
         return await withTaskCancellationHandler {
-            let peaks = await work.value
-            return Task.isCancelled || observers[viewer] == nil ? [] : peaks
+            let peaks = await activeWork.value
+            return Task.isCancelled || self.generation != activeScan || observers[viewer] == nil ? [] : peaks
         } onCancel: {
             Task { @MainActor in self.leave(viewer) }
         }

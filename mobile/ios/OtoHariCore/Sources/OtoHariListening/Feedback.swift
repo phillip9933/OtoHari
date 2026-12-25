@@ -80,14 +80,18 @@ private struct SongChoices: View {
     @Environment(\.listeningColors) private var colors
     @State private var stars: Int?
     @State private var liked: Bool?
+    @State private var optimisticFavorite: (id: String, value: Bool)?
+    @State private var optimisticRating: (id: String, value: Int)?
     @State private var checking = true
     @State private var favoriteCheck = 0
     @State private var busy = false
     @State private var failed = false
 
     var body: some View {
-        let selection = store == nil ? liked : ledger[track.id, .favorite].map { $0.value == 1 }
-        let rating = store == nil ? stars : ledger[track.id, .rating]?.value
+        let baseSelection = store == nil ? liked : ledger[track.id, .favorite].map { $0.value == 1 }
+        let baseRating = store == nil ? stars : ledger[track.id, .rating]?.value
+        let selection = optimisticFavorite?.id == track.id ? optimisticFavorite?.value : baseSelection
+        let rating = optimisticRating?.id == track.id ? optimisticRating?.value : baseRating
         VStack(spacing: 16) {
             #if os(iOS)
             if compact {
@@ -106,12 +110,15 @@ private struct SongChoices: View {
             }
             #else
             standardChoices(selection, rating: rating)
-            #endif
             if busy { ProgressView() }
+            #endif
             if failed { Text("Couldn’t save this change. Try again.").foregroundStyle(.orange) }
         }
+        #if !os(iOS)
         .disabled(busy)
+        #endif
         .task(id: track.id) {
+            failed = false
             let before = ledger[track.id, .rating]
             guard store?.online != false, let result = try? await session.rating(track) else { return }
             if let store { try? await store.observe(track.id, .rating, result, before: before) }
@@ -305,18 +312,41 @@ private struct SongChoices: View {
         guard !busy else { return }
         busy = true
         failed = false
+        let targetID = track.id
+        #if os(iOS)
+        switch field {
+        case .favorite: optimisticFavorite = (targetID, value == 1)
+        case .rating: optimisticRating = (targetID, value)
+        }
+        #endif
         Task { @MainActor in
+            defer {
+                #if os(iOS)
+                switch field {
+                case .favorite:
+                    if optimisticFavorite?.id == targetID { optimisticFavorite = nil }
+                case .rating:
+                    if optimisticRating?.id == targetID { optimisticRating = nil }
+                }
+                #endif
+                busy = false
+            }
             do {
-                if let store { try await store.edit(track.id, field, value) }
+                if let store { try await store.edit(targetID, field, value) }
                 else {
                     switch field {
-                    case .favorite: liked = try await session.favorite(track, enabled: value == 1)
-                    case .rating: stars = try await session.rate(track, stars: value)
+                    case .favorite:
+                        let updated = try await session.favorite(track, enabled: value == 1)
+                        if track.id == targetID { liked = updated }
+                    case .rating:
+                        let updated = try await session.rate(track, stars: value)
+                        if track.id == targetID { stars = updated }
                     }
                     changed()
                 }
-            } catch { failed = true }
-            busy = false
+            } catch {
+                if track.id == targetID { failed = true }
+            }
         }
     }
 }

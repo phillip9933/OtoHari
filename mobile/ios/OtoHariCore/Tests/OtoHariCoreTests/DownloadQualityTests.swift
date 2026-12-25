@@ -21,16 +21,14 @@ private func response(_ request: URLRequest, status: Int = 200, sized: Bool = fa
 }
 
 final class DownloadQualityClientTests: ClientFixture {
-    func testDownloadQualityMigrationAndRestart() throws {
+    func testDownloadQualityRoundTrip() throws {
         let original = DownloadIndex()
         let old = try JSONDecoder().decode(DownloadIndex.self, from: original.encodedForStorage())
         XCTAssertEqual(old.policy.quality, StreamQuality())
-        let settings = ["options": ["downloadQuality": ["format": "opus", "rate": 128] as [String: Any]]]
-        let previous = try XCTUnwrap(EarlierDownloadRules.read(owner: "a", index: settings, filters: []))
-        let saved = original.editing(try XCTUnwrap(previous.merged(old.policy)))
+        var next = old.policy
+        next.quality = opus
+        let saved = original.editing(next)
         XCTAssertEqual(try JSONDecoder().decode(DownloadIndex.self, from: saved.encodedForStorage()).policy.quality, opus)
-        XCTAssertThrowsError(try EarlierDownloadRules.read(owner: "a", index: [
-            "options": ["downloadQuality": ["format": "opus", "rate": 999] as [String: Any]]], filters: []))
     }
 
     func testUnknownLengthConversionAndUnsupportedOpus() async throws {

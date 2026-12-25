@@ -51,10 +51,6 @@ final class LibraryPagesTests: XCTestCase {
         XCTAssertTrue(links.directory)
         links.restoreSections(phone: true)
         XCTAssertEqual(links.visible, LibraryBlock.phoneOrder)
-        let raw = #"{"modern":true,"hidden":[],"sections":[{"id":"library-tracks"}]}"#
-        let imported = try XCTUnwrap(EarlierLibrary(raw, current: links)).layout
-        XCTAssertFalse(imported.linksByDefault)
-        XCTAssertTrue(imported.display(.tracks, tv: false).preview)
         prefs.set("tracks,future,artists", forKey: "other.library.order")
         XCTAssertEqual(other.library(phone: true), other.library())
     }

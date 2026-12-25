@@ -19,13 +19,9 @@ final class PlayerGridTests: XCTestCase {
             XCTAssertEqual(grid.item(.more)?.phoneGlyph(), "ellipsis_vertical")
             XCTAssertEqual(grid.item(.toggle)?.phoneGlyph(playing: false), "play_filled")
             XCTAssertEqual(grid.item(.previous)?.phoneGlyph(), "skip_back")
-            XCTAssertTrue(grid.needsSleepShortcut)
             XCTAssertFalse(grid.needsQueueShortcut)
         }
-        let withTimer = try XCTUnwrap(live.putting(PlayerTile(.sleep, 6, 27, 4, 4)))
-        XCTAssertFalse(withTimer.needsSleepShortcut)
         XCTAssertTrue(try XCTUnwrap(live.removing(.queue)).needsQueueShortcut)
-        XCTAssertFalse(PlayerGrid.fireplace(wide: false).needsSleepShortcut)
         let landscape = PlayerGrid.starter(wide: true)
         XCTAssertFalse(landscape.needsQueueShortcut)
         XCTAssertEqual(landscape.minimumPlayerHeight, 320)

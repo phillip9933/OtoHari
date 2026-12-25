@@ -5,7 +5,6 @@ import OtoHariHome
 import OtoHariPlayback
 
 struct YearActions {
-    let queue: () -> Void
     let settings: () -> Void
     let selectYear: (Int) -> Void
 }
@@ -53,7 +52,6 @@ struct YearReview: View {
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
                 if let phone {
-                    PageAction(label: language[.playQueue], icon: "list_music", action: phone.queue)
                     PageAction(label: language[.settings], icon: "menu", action: phone.settings)
                 }
             }

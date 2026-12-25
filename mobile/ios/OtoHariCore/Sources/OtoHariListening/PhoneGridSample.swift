@@ -13,7 +13,6 @@ extension PlayerGrid {
         if overlayHeader { return 480 }
         return item(.queuePanel) == nil ? 0 : 320
     }
-    var needsSleepShortcut: Bool { !immersive && item(.sleep) == nil }
     var needsQueueShortcut: Bool {
         !immersive && item(.queue) == nil && item(.queuePanel) == nil && item(.upNext) == nil
     }

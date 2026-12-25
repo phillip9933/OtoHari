@@ -10,7 +10,6 @@ public final class HomeModel: ObservableObject {
     @Published public private(set) var layout = HomeLayout()
     @Published private var storage: HomeStorage?
     public var storageKey: String? { storage?.key }
-    public private(set) var playbackScope: Data?
     var initialBoards: BoardDefaults? { storage?.initialBoards }
     public var canEdit: Bool { storage != nil }
     public var canPin: Bool { storage?.canPin == true }
@@ -162,10 +161,8 @@ public final class HomeModel: ObservableObject {
     public func connect(_ session: DroppedNeedle.LibrarySession, rememberedPhone: Bool = false) async throws -> ListenerProfile? {
         guard storage == nil else { return nil }
         let lookup = rememberedPhone ? "profile." + session.offlineScope : nil
-        var scope: Data?
         let profile = try await resolveProfile(fetch: {
             let owner = try await session.homeScope()
-            scope = owner
             let digest = SHA256.hash(data: owner).map { String(format: "%02x", $0) }.joined()
             return "pins.v1." + digest
         }, cached: { lookup.flatMap { UserDefaults.standard.string(forKey: $0) } })
@@ -195,32 +192,8 @@ public final class HomeModel: ObservableObject {
         let hidden = UserDefaults.standard.integer(forKey: key + ".dismissedYear")
         dismissedYear = (1...9999).contains(hidden) ? hidden : 0
         storage = store
-        playbackScope = rememberedPhone && !profile.offline ? scope : nil
         return profile
     }
-
-    #if os(iOS)
-    // Keep the old WebView out of the profile and playback startup path. Use
-    // the latest saved layout if the listener pinned something during the read.
-    public func recoverPlaylistPins(_ session: DroppedNeedle.LibrarySession) async {
-        guard let scope = playbackScope, let key = storageKey, !session.offlineOnly,
-              storage?.needsPlaylistRecovery == true else { return }
-        do {
-            let raw = try await EarlierPhoneStorage.playlistPins(scope)
-            try Task.checkCancellation()
-            guard !session.offlineOnly, scope == playbackScope, var current = storage,
-                  key == current.key, current.needsPlaylistRecovery else { return }
-            try current.recoverPlaylistPins(raw)
-            let recovered = current.recover()
-            if recovered != layout {
-                storage = current
-                layout = recovered
-            }
-        } catch {
-            // Leave the receipt unset when the reader fails or the view goes away.
-        }
-    }
-    #endif
 
     @Published public private(set) var gallery = CollectionGallery()
 

@@ -10,9 +10,6 @@ struct ArrangementEditor<Transfer: View>: View {
     let blocks: [LibraryBlock]
     @State private var includeLibrary = false
     @Binding var selected: String?
-    @ObservedObject var model: HomeModel
-    @State private var reviewID: UUID?
-    @State private var notice: String?
     let transfer: (String, @escaping (String) -> Void) -> Transfer
     @State private var open = false
     @State private var includeStyles = false
@@ -52,48 +49,12 @@ struct ArrangementEditor<Transfer: View>: View {
                 }
                 TextField("Layout code to preview", text: Binding(get: { code }, set: input))
                     .autocorrectionDisabled()
-                #if os(iOS)
-                if EarlierSignIn.canReadEarlierWebStorage && model.playbackScope != nil {
-                    Button(reviewID == nil ? "Review earlier Home" : "Cancel review") {
-                        let start = reviewID == nil
-                        input("")
-                        if start { reviewID = UUID() }
-                    }
-                    if let notice { Text(notice) }
-                }
-                #endif
                 preview
             }
         }
         .font(.caption)
         .onChange(of: current) { _ in clearReview() }
         .onChange(of: blocks) { _ in clearReview() }
-        #if os(iOS)
-        .onChange(of: model.playbackScope) { _ in clearReview() }
-        .task(id: reviewID) {
-            guard let id = reviewID, let scope = model.playbackScope else { return }
-            let snapshot = current
-            let order = blocks
-            defer { if reviewID == id { reviewID = nil } }
-            do {
-                let raw = try await EarlierPhoneStorage.home(scope)
-                guard !Task.isCancelled, reviewID == id, model.playbackScope == scope else { return }
-                guard let raw else {
-                    notice = "No earlier Home layout found for this account on this phone."
-                    return
-                }
-                let proposal = await Task.detached { SavedHome(raw, current: snapshot, blocks: order) }.value
-                guard !Task.isCancelled, reviewID == id, model.playbackScope == scope,
-                      current == snapshot else { return }
-                imported = proposal
-                if proposal == nil { notice = "No supported sections to import. Your draft is unchanged." }
-            } catch {
-                if !Task.isCancelled && reviewID == id && model.playbackScope == scope {
-                    notice = "Couldn’t read the earlier layout. Your draft is unchanged."
-                }
-            }
-        }
-        #endif
     }
 
     @ViewBuilder private var preview: some View {
@@ -131,7 +92,7 @@ struct ArrangementEditor<Transfer: View>: View {
             }
         } else if invalid || !code.isEmpty {
             Text("Check the layout code or saved Home data and try again.")
-        } else if let previous, current == applied, reviewID == nil {
+        } else if let previous, current == applied {
             Button("Undo layout") {
                 self.previous = nil
                 applied = nil
@@ -147,8 +108,6 @@ struct ArrangementEditor<Transfer: View>: View {
     }
 
     private func clearReview() {
-        reviewID = nil
-        notice = nil
         imported = nil
         includeLibrary = false
     }

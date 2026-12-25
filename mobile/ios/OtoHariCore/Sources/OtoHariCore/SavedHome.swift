@@ -27,6 +27,28 @@ public struct SavedHome: Sendable {
         return result
     }()
 
+    private static let modernDiscoverIDs = [
+        "discover_queue": "weekly_set",
+        "top_picks": "weekly_set",
+        "listeners_like_you": "weekly_set",
+        "artists_you_might_like": "weekly_set",
+        "because_you_listen_to": "taste",
+        "popular_in_your_genres": "popular_albums",
+        "fresh_releases": "new_from_your_artists",
+        "new_from_followed": "new_from_your_artists",
+        "missing_essentials": "gaps_in_your_artists",
+        "rediscover": "from_your_shelves",
+        "unexplored_genres": "genre_list",
+        "globally_trending": "trending_artists"
+    ]
+    private static let retiredDiscoverIDs = [
+        "lastfm_recent_scrobbles", "lastfm_weekly_artist_chart", "lastfm_weekly_album_chart"
+    ]
+
+    private static func migratedDiscoverKey(_ key: String) -> String? {
+        retiredDiscoverIDs.contains(key) ? nil : (modernDiscoverIDs[key] ?? key)
+    }
+
     private static func shelves(_ id: String) -> [HomeShelf] {
         if id == "discover-from_your_shelves" || id == "discover-rediscover" { return [.rediscover, .neverPlayed] }
         if let shelf = library[id] ?? discover[id] { return [shelf] }
@@ -104,7 +126,7 @@ public struct SavedHome: Sendable {
         for (i, row) in rows.enumerated() {
             guard var id = row["id"] as? String else { return nil }
             if modern && id.hasPrefix("discover-") {
-                guard let key = EarlierDiscover.migratedKey(String(id.dropFirst("discover-".count))) else {
+                guard let key = Self.migratedDiscoverKey(String(id.dropFirst("discover-".count))) else {
                     ignored += 1
                     continue
                 }

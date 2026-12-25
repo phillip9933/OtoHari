@@ -8,6 +8,7 @@ final class EdgeReader {
         private var stopped = false
         private var expired = false
         private var readers: [AVAssetReader] = []
+        private var assets: [AVAsset] = []
         private let deadline: TimeInterval
 
         init(timeLimit: TimeInterval) {
@@ -20,6 +21,12 @@ final class EdgeReader {
             readers.append(reader)
             return true
         }
+        func use(_ asset: AVAsset) -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            guard !stopped else { return false }
+            assets.append(asset)
+            return true
+        }
         var cancelled: Bool {
             lock.lock(); defer { lock.unlock() }; return stopped || ProcessInfo.processInfo.systemUptime >= deadline
         }
@@ -30,13 +37,20 @@ final class EdgeReader {
             lock.lock()
             let shouldExpire = !stopped
             if shouldExpire { expired = true; stopped = true }
-            let old = readers; readers.removeAll()
+            let oldReaders = readers; readers.removeAll()
+            let oldAssets = assets; assets.removeAll()
             lock.unlock()
-            for reader in old { reader.cancelReading() }
+            for reader in oldReaders { reader.cancelReading() }
+            for asset in oldAssets { asset.cancelLoading() }
         }
         func cancel() {
-            lock.lock(); stopped = true; let old = readers; readers.removeAll(); lock.unlock()
-            for reader in old { reader.cancelReading() }
+            lock.lock()
+            stopped = true
+            let oldReaders = readers; readers.removeAll()
+            let oldAssets = assets; assets.removeAll()
+            lock.unlock()
+            for reader in oldReaders { reader.cancelReading() }
+            for asset in oldAssets { asset.cancelLoading() }
         }
     }
     private let worker = DispatchQueue(label: "app.otohari.edges", qos: .utility)
@@ -116,7 +130,7 @@ final class EdgeReader {
 
     private func rmsEdge(_ asset: AVAsset, tail: Bool, playback: Double? = nil,
                          maximum: Double, job: Job) -> EdgeOutcome {
-        guard !job.cancelled else { return .failed("Edge analysis was interrupted.") }
+        guard !job.cancelled, job.use(asset) else { return .failed("Edge analysis was interrupted.") }
         let estimate = asset.duration.seconds
         let length = tail ? SmartFade.scanDuration(estimate: estimate, playback: playback)
                           : SmartFade.introDuration(estimate: estimate, queued: playback)
@@ -161,11 +175,11 @@ final class EdgeReader {
         defer { if active === job { active = nil } }
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
-                // Elevate visible foreground waveform decoding onto Apple Silicon
-                // performance cores while keeping background prefetch on utility E-cores.
+                // Run on the concurrent queue so a cancelled/slow prior track can never
+                // serialize or stall subsequent forward/backward track scans.
                 let work = DispatchWorkItem(qos: .userInitiated, flags: .enforceQoS) {
-                    guard !job.cancelled, var samples = TrackPeaks(duration: duration, report: onProgress),
-                          let track = asset.tracks(withMediaType: .audio).first else {
+                    guard !job.cancelled, job.use(asset), var samples = TrackPeaks(duration: duration, report: onProgress),
+                          let track = asset.tracks(withMediaType: .audio).first, !job.cancelled else {
                         continuation.resume(returning: [])
                         return
                     }
@@ -174,7 +188,7 @@ final class EdgeReader {
                     }
                     continuation.resume(returning: done == true && !job.cancelled ? samples.finish() : [])
                 }
-                worker.async(execute: work)
+                parallel.async(execute: work)
             }
         } onCancel: { job.cancel() }
     }
@@ -188,8 +202,8 @@ final class EdgeReader {
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 worker.async {
-                    guard !job.cancelled, var samples = TrackPeaks(duration: duration),
-                          let track = asset.tracks(withMediaType: .audio).first else {
+                    guard !job.cancelled, job.use(asset), var samples = TrackPeaks(duration: duration),
+                          let track = asset.tracks(withMediaType: .audio).first, !job.cancelled else {
                         continuation.resume(returning: [])
                         return
                     }

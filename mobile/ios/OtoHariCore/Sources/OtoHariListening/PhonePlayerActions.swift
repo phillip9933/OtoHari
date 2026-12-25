@@ -243,21 +243,27 @@ struct PhonePlayerActions: View {
                 SignalPath(session: session, player: player, prefs: player.preferences, track: track)
                     .padding(12)
             }
-            if current {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 10) {
-                        HStack(spacing: 8) {
-                            Button { player.seek(by: -10) } label: { Label("Back ten seconds", systemImage: "gobackward.10") }
-                            Button { player.seek(by: 10) } label: { Label("Forward ten seconds", systemImage: "goforward.10") }
-                        }
-                        .labelStyle(.iconOnly).listeningSecondary().controlSize(.regular).disabled(!player.canSeek)
-                        Spacer(minLength: 4)
-                        PlaybackSpeed(player: player)
+        }
+        if current {
+            card {
+                HStack(spacing: 10) {
+                    HStack(spacing: 8) {
+                        Button { player.seek(by: -10) } label: { Label("Back ten seconds", systemImage: "gobackward.10") }
+                        Button { player.seek(by: 10) } label: { Label("Forward ten seconds", systemImage: "goforward.10") }
                     }
+                    .labelStyle(.iconOnly).listeningSecondary().controlSize(.regular).disabled(!player.canSeek)
+                    Spacer(minLength: 4)
+                    PlaybackSpeed(player: player)
+                }
+                .padding(.horizontal, 12).padding(.vertical, 10)
+            }
+            card {
+                VStack(alignment: .leading, spacing: 12) {
                     VisualChoices(open: { select(.dismiss) }, fullVisual: hasArtwork ? nil : { select(.visual($0)) })
+                    Divider().overlay(colors.line.opacity(0.6))
                     ScreenSetting()
                 }
-                .padding(.horizontal, 12).padding(.vertical, 8)
+                .padding(12)
             }
         }
         card {

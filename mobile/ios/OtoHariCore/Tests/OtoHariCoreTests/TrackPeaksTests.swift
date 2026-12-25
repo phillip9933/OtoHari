@@ -113,6 +113,54 @@ final class TrackPeaksTests: XCTestCase {
         XCTAssertTrue(stopped.isEmpty)
     }
 
+    @MainActor func testWaveformRequestsRecoversAfterEmptyResultCancellationAndTrackTransitions() async {
+        let requests = WaveformRequests()
+        let firstTrack = UUID()
+        var attempts = 0
+        // An empty first scan must clear completed work so a retry on the same occurrence runs freshly.
+        let empty = await requests.read(firstTrack, progress: nil) { _ in
+            attempts += 1
+            return []
+        }
+        XCTAssertTrue(empty.isEmpty)
+        let retried = await requests.read(firstTrack, progress: nil) { _ in
+            attempts += 1
+            return [0.4, 0.8]
+        }
+        XCTAssertEqual(retried, [0.4, 0.8])
+        XCTAssertEqual(attempts, 2)
+
+        // Cancelling a slow prior track on track transition must not poison subsequent forward/backward transitions.
+        let slowStarted = expectation(description: "Slow track started")
+        let releaseSlow = expectation(description: "Release slow track")
+        let slowTask = Task {
+            await requests.read(UUID(), progress: nil) { report in
+                report([0.1])
+                slowStarted.fulfill()
+                await self.fulfillment(of: [releaseSlow], timeout: 2)
+                return Task.isCancelled ? [] : [0.3]
+            }
+        }
+        await fulfillment(of: [slowStarted], timeout: 2)
+
+        requests.cancel()
+        let nextTrack = UUID()
+        let nextPeaks = await requests.read(nextTrack, progress: nil) { report in
+            report([0.5])
+            return [0.6, 0.9]
+        }
+        XCTAssertEqual(nextPeaks, [0.6, 0.9])
+
+        // Let the cancelled prior task finish unwinding and verify another skip still succeeds cleanly.
+        releaseSlow.fulfill()
+        let abandoned = await slowTask.value
+        XCTAssertTrue(abandoned.isEmpty)
+
+        let previousTrack = UUID()
+        let previousPeaks = await requests.read(previousTrack, progress: nil) { _ in [0.25, 0.75] }
+        XCTAssertEqual(previousPeaks, [0.25, 0.75])
+    }
+
     func testAsyncCacheWritesPrecedeLookupsAndRespectScope() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: dir) }

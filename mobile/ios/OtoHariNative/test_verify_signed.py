@@ -87,7 +87,6 @@ class DistributionTests(unittest.TestCase):
 
     def test_native_hosts_restore_the_shipping_scene_without_the_web_storyboard(self):
         root = Path(__file__).parent
-        # Both 1.8 scene manifests registered this name. The native-only CI archive omits the Capacitor target.
         for filename in ("Info.plist", "WidgetHost-Info.plist"):
             current = plistlib.loads((root / filename).read_bytes())
             for key in ("UIApplicationSceneManifest", "UIApplicationSceneManifest~ipad"):
@@ -107,11 +106,9 @@ class DistributionTests(unittest.TestCase):
                 bundle.mkdir(exist_ok=True)
                 (bundle / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": identifier}))
             host = "app.dnmusic.mobile"
-            put("OtoHariListening", host)
-            put("OtoHariMigration", "migration.resources")
             with self.assertRaises(SystemExit):
                 verify["check_resource_ids"](app, host)
-            put("OtoHariListening", "migration.resources")
+            put("OtoHariListening", host)
             with self.assertRaises(SystemExit):
                 verify["check_resource_ids"](app, host)
             put("OtoHariListening", "listening.resources")

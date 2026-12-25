@@ -275,14 +275,7 @@ struct GridEditor: View {
                                 Button(action: back) { GridHeaderIcon(name: "chevron_down") }
                                     .buttonStyle(.plain).accessibilityLabel("Back to editing")
                                 Spacer()
-                                if grid.item(.output) == nil { Image(systemName: "airplayaudio").frame(width: 44, height: 44) }
                                 if grid.needsQueueShortcut { GridHeaderIcon(name: "list_music") }
-                                if grid.needsSleepShortcut {
-                                    GridHeaderIcon(name: "timer")
-                                        .accessibilityElement(children: .ignore)
-                                        .accessibilityLabel("Sleep timer")
-                                        .accessibilityIdentifier("preview-sleep-timer")
-                                }
                             }.foregroundStyle(uiColors.text)
                         }) { previewCanvas(area.size) }
                     } else { previewCanvas(area.size) }

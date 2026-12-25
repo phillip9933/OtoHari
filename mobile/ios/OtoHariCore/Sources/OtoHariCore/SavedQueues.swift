@@ -1,7 +1,4 @@
 import Foundation
-#if canImport(CryptoKit)
-import CryptoKit
-#endif
 
 public struct QueueName: Codable, Identifiable, Sendable, Equatable {
     public let id: UUID
@@ -32,96 +29,6 @@ public actor SavedQueues {
         guard (1...100).contains(value.utf16.count), value.rangeOfCharacter(from: .controlCharacters) == nil
         else { throw DNError.invalidResponse }
         return value
-    }
-
-    #if canImport(CryptoKit)
-    public nonisolated var hasEarlierQueue: Bool {
-        FileManager.default.fileExists(atPath: directory.deletingLastPathComponent().appendingPathComponent("DNPlayback").path)
-    }
-
-    public func earlierQueues(_ session: DroppedNeedle.LibrarySession) async throws -> [EarlierQueue] {
-        try await earlierQueues(session, digest: Self.digest)
-    }
-
-    public func earlierNames(_ session: DroppedNeedle.LibrarySession, reader: EarlierNamedReader) async throws -> [QueueName] {
-        try await earlierNames(session, reader: reader, digest: Self.digest)
-    }
-
-    public func reviewNamed(_ item: QueueName, session: DroppedNeedle.LibrarySession,
-                            reader: EarlierNamedReader) async throws -> EarlierNamedQueue {
-        try await reviewNamed(item, session: session, reader: reader, digest: Self.digest)
-    }
-
-    public func importNamed(_ review: EarlierNamedQueue, session: DroppedNeedle.LibrarySession,
-                            reader: EarlierNamedReader) async throws -> QueueName {
-        try await importNamed(review, session: session, reader: reader, digest: Self.digest)
-    }
-
-    private static func digest(_ data: Data) -> String {
-        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-    }
-
-    public func recheckEarlier(_ reviewed: EarlierQueue, session: DroppedNeedle.LibrarySession) async throws -> QueueSnapshot {
-        try await recheckEarlier(reviewed, session: session, digest: Self.digest)
-    }
-
-    public func importEarlier(_ reviewed: EarlierQueue, session: DroppedNeedle.LibrarySession) async throws -> QueueName {
-        try await importEarlier(reviewed, session: session, digest: Self.digest)
-    }
-    #endif
-
-    private func verifiedOwner(_ session: DroppedNeedle.LibrarySession, digest: (Data) -> String) async throws -> (home: Data, playback: Data) {
-        let owners = try await session.earlierQueueOwners()
-        guard directory.lastPathComponent == "saved-queues-" + digest(owners.home) else { throw DNError.denied }
-        try Task.checkCancellation()
-        return owners
-    }
-
-    func earlierNames(_ session: DroppedNeedle.LibrarySession, reader: EarlierNamedReader,
-                      digest: (Data) -> String) async throws -> [QueueName] {
-        let owner = try await verifiedOwner(session, digest: digest)
-        let text = try await reader(owner.home, "")
-        try Task.checkCancellation()
-        guard !session.offlineOnly else { throw DNError.denied }
-        return try EarlierNamedQueue.names(text).filter { !FileManager.default.fileExists(atPath: path($0.id).path) }
-    }
-
-    func reviewNamed(_ item: QueueName, session: DroppedNeedle.LibrarySession, reader: EarlierNamedReader,
-                     digest: (Data) -> String) async throws -> EarlierNamedQueue {
-        let owner = try await verifiedOwner(session, digest: digest)
-        let text = try await reader(owner.home, item.id.uuidString.lowercased())
-        try Task.checkCancellation()
-        guard !session.offlineOnly else { throw DNError.denied }
-        return try EarlierNamedQueue.decode(text, expected: item)
-    }
-
-    func importNamed(_ review: EarlierNamedQueue, session: DroppedNeedle.LibrarySession, reader: EarlierNamedReader,
-                     digest: (Data) -> String) async throws -> QueueName {
-        let fresh = try await reviewNamed(review.item, session: session, reader: reader, digest: digest)
-        try Task.checkCancellation()
-        guard fresh == review, !session.offlineOnly, !FileManager.default.fileExists(atPath: path(fresh.item.id).path)
-        else { throw DNError.invalidResponse }
-        return try write(fresh.item.id, fresh.item.name, fresh.snapshot, createOnly: true)
-    }
-
-    func earlierQueues(_ session: DroppedNeedle.LibrarySession, digest: (Data) -> String) async throws -> [EarlierQueue] {
-        let owners = try await verifiedOwner(session, digest: digest)
-        return try EarlierQueue.read(root: directory.deletingLastPathComponent(), scope: digest(owners.playback))
-    }
-
-    func recheckEarlier(_ reviewed: EarlierQueue, session: DroppedNeedle.LibrarySession,
-                        digest: (Data) -> String) async throws -> QueueSnapshot {
-        let records = try await earlierQueues(session, digest: digest)
-        try Task.checkCancellation()
-        guard !session.offlineOnly, let fresh = records.first(where: { $0 == reviewed }) else { throw AccountQueueError.changed }
-        return fresh.snapshot
-    }
-
-    func importEarlier(_ reviewed: EarlierQueue, session: DroppedNeedle.LibrarySession,
-                       digest: (Data) -> String) async throws -> QueueName {
-        let state = try await recheckEarlier(reviewed, session: session, digest: digest)
-        try Task.checkCancellation()
-        return try save(reviewed.name, queue: state)
     }
 
     public func list(currentID: UUID? = nil) throws -> [QueueName] {

@@ -1,8 +1,7 @@
-// Local preflight with the mobile checkout's existing Node dependencies. No SDK or signing required.
-import '../OtoHariNative/verify-widget.mjs';
+// Zero-dependency local preflight. No SDK, npm packages, or signing required.
+import { parsePbxproj, parsePlist } from '../OtoHariNative/verify-widget.mjs';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const listening = new URL('../OtoHariCore/Sources/OtoHariListening/', import.meta.url);
@@ -16,25 +15,21 @@ for (const entry of glyphs) {
     assert.equal(png[25], 6, name + ' template needs alpha');
 }
 
-const require = createRequire(import.meta.url);
-const cli = createRequire(require.resolve('@capacitor/cli/package.json'));
 for (const [name, platform] of [['OtoHariNative', 'iphonesimulator'], ['OtoHariTV', 'appletvsimulator']]) {
     const file = path => fileURLToPath(new URL('../' + name + '/' + path, import.meta.url));
     const bundle = name + '.xcodeproj/';
-    const project = cli('xcode').project(file(bundle + 'project.pbxproj'));
-    project.parseSync();
-    const { objects, rootObject } = project.hash.project;
+    const { objects, rootObject } = parsePbxproj(readFileSync(file(bundle + 'project.pbxproj'), 'utf8'));
     const targets = objects[rootObject].targets;
     const app = targets.find(id => objects[id].name === name);
     const tests = targets.find(id => objects[id].name === 'ListeningJourneys');
     assert.ok(app && tests, name);
     assert.ok(objects[tests].dependencies.some(id => objects[id].target === app), name);
     const resources = objects[app].buildPhases.map(id => objects[id]).find(p => p.isa === 'PBXResourcesBuildPhase');
-    const bundled = resources.files.map(id => objects[objects[id].fileRef].path.replaceAll('"', ''));
+    const bundled = resources.files.map(id => objects[objects[id].fileRef].path);
     for (const path of ['PrivacyInfo.xcprivacy', 'Assets.xcassets']) {
         assert.ok(bundled.includes(path) && existsSync(file(path)), name + ' needs ' + path);
     }
-    const info = cli('plist').parse(readFileSync(file('Info.plist'), 'utf8'));
+    const info = parsePlist(readFileSync(file('Info.plist'), 'utf8'));
     assert.equal(info.ITSAppUsesNonExemptEncryption, false);
     assert.equal(info.AVInitialRouteSharingPolicy, 'LongFormAudio');
     const catalog = platform === 'iphonesimulator' ? 'AppIcon.appiconset' : 'AppIcon.brandassets';
@@ -66,7 +61,7 @@ for (const [name, platform] of [['OtoHariNative', 'iphonesimulator'], ['OtoHariT
     assert.deepEqual(configs.map(c => c.name).sort(), ['Debug', 'Release']);
     for (const config of configs) {
         assert.equal(config.buildSettings.TEST_TARGET_NAME, name);
-        assert.equal(config.buildSettings.SUPPORTED_PLATFORMS.replaceAll('"', ''), platform);
+        assert.equal(config.buildSettings.SUPPORTED_PLATFORMS, platform);
     }
     const scheme = readFileSync(file(bundle + 'xcshareddata/xcschemes/' + name + '.xcscheme'), 'utf8');
     const enabled = scheme.match(/<TestableReference\s+skipped="NO">[\s\S]*?<\/TestableReference>/g) ?? [];

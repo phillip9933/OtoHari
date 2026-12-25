@@ -189,99 +189,6 @@ private struct UnfinishedDownloads: View {
     }
 }
 
-private struct EarlierDownloadImport: View {
-    @ObservedObject var store: SavedMusic
-    var body: some View {
-        if store.ready && !store.busy && !store.offlineOnly && store.hasEarlierDownloads {
-            #if os(iOS)
-            DownloadTool("Check for earlier downloads", icon: "arrow.down.circle") { store.checkEarlier() }
-                .sheet(isPresented: Binding(
-                    get: { store.earlierReview != nil }, set: { if !$0 { store.cancelReview() } }
-                )) {
-                    if let plan = store.earlierReview {
-                        PhoneImportReview(plan: plan, cancel: store.cancelReview) { include in
-                            store.checkEarlier(plan, includePending: include)
-                        }
-                    }
-                }
-            #else
-            Button("Check for earlier downloads") { store.checkEarlier() }
-                .alert("Import earlier downloads?", isPresented: Binding(
-                    get: { store.earlierReview != nil }, set: { if !$0 { store.cancelReview() } }
-                ), presenting: store.earlierReview) { plan in
-                    if plan.pending > 0 {
-                        Button(plan.count > 0 ? "Import all" : "Add to paused") { store.checkEarlier(plan, includePending: true) }
-                    }
-                    if plan.count > 0 { Button(plan.pending > 0 ? "Files only" : "Import") { store.checkEarlier(plan) } }
-                    Button("Cancel", role: .cancel) { store.cancelReview() }
-                } message: { plan in
-                    let size = ByteCountFormatter.string(fromByteCount: plan.bytes, countStyle: .file)
-                    let automatic = plan.automatic > 0 ? "\n\(plan.automatic) automatic downloads will become manual saves." : ""
-                    let skipped = plan.skipped > 0 ? "\nUnreadable files skipped · \(plan.skipped)" : ""
-                    let copy = plan.count == 0 ? "" : "Copy \(plan.count) songs (\(size)) plus available artwork, lyrics and waveforms. Original files stay in place."
-                    let pending = plan.pending > 0 ? "\nUnfinished songs · \(plan.pending). Add them to Downloads to resume later." : ""
-                    let unavailable = plan.queueUnavailable ? "\nCouldn’t read the earlier queue." : ""
-                    Text(copy + pending + unavailable + automatic + skipped)
-                }
-            #endif
-        }
-    }
-}
-
-#if os(iOS)
-private struct PhoneImportReview: View {
-    let plan: EarlierDownloads
-    let cancel: () -> Void
-    let submit: (Bool) -> Void
-    @State private var include = false
-    @Environment(\.listeningColors) private var colors
-    @Environment(\.appLanguage) private var language
-    @Environment(\.dynamicTypeSize) private var textSize
-
-    var body: some View {
-        let pausedOnly = plan.count == 0
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                Text("Import earlier downloads?").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                if !pausedOnly {
-                    let size = ByteCountFormatter.string(fromByteCount: plan.bytes, countStyle: .file)
-                    Text((plan.count == 1 ? "1 song" : "\(plan.count) songs") + " · " + size).font(.headline)
-                    Text("Copy songs with available artwork, lyrics and waveforms. Original files stay in place.").foregroundStyle(colors.muted)
-                    if plan.automatic > 0 {
-                        Text(plan.automatic == 1 ? "1 automatic download will become a manual save." :
-                             "\(plan.automatic) automatic downloads will become manual saves.").foregroundStyle(colors.muted)
-                    }
-                }
-                if plan.pending > 0 {
-                    let jobs = plan.pending == 1 ? "1 unfinished song" : "\(plan.pending) unfinished songs"
-                    if pausedOnly {
-                        Text(jobs).font(.headline)
-                    } else {
-                        Divider()
-                        Toggle("Include " + jobs, isOn: $include).toggleStyle(DraftCheckStyle())
-                    }
-                    Text("These stay paused until you choose Resume in Downloads.").foregroundStyle(colors.muted)
-                }
-                if plan.queueUnavailable { Text("Couldn’t read earlier unfinished downloads.") }
-                if plan.skipped > 0 { Text("Unreadable files skipped · \(plan.skipped)") }
-                Divider()
-                let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
-                layout {
-                    Button(language[.cancel], role: .cancel, action: cancel).frame(minHeight: 44)
-                    Button(pausedOnly ? "Add to paused" : "Import") { submit(pausedOnly || include) }.listeningPrimary()
-                }.frame(maxWidth: .infinity, alignment: .trailing)
-            }.padding(20).frame(maxWidth: 500, alignment: .leading)
-        }
-        .foregroundStyle(colors.text)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(colors.surface.ignoresSafeArea())
-        .presentationDetents(textSize.isAccessibilitySize ? [.large] : [.medium, .large])
-        .presentationDragIndicator(.visible)
-        .onChange(of: plan) { _ in include = false }
-    }
-}
-#endif
-
 private struct CacheSummary: View {
     @ObservedObject var store: SavedMusic
     @State private var confirm = false
@@ -496,7 +403,6 @@ struct DownloadList<Rows: View>: View {
                 #endif
                 TransferStatus(store: store)
                 UnfinishedDownloads(store: store)
-                EarlierDownloadImport(store: store)
                 EditStatus(store: store)
                 if let message = store.message { Text(message).font(.caption) }
                 if showTools {

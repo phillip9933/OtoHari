@@ -74,7 +74,8 @@ struct PlaybackWaveform {
     }
 
     @MainActor static func request(_ player: LibraryPlayer, active: Bool) -> UUID? {
-        guard active, !player.failed, player.current != nil, player.duration > 0, player.duration <= 3600 else { return nil }
+        guard active, !player.failed, player.current != nil, player.isWaveformReady,
+              player.duration > 0, player.duration <= 3600 else { return nil }
         return player.occurrence
     }
 }
@@ -83,7 +84,7 @@ extension View {
     @MainActor func readWaveform(_ player: LibraryPlayer, request: UUID?, result: Binding<PlaybackWaveform?>) -> some View {
         task(id: request) { @MainActor in
             guard let request else { result.wrappedValue = nil; return }
-            if result.wrappedValue?.occurrence != request {
+            if result.wrappedValue?.occurrence != request || result.wrappedValue?.peaks.isEmpty == true {
                 result.wrappedValue = PlaybackWaveform(occurrence: request, peaks: [], partial: true, status: "Analyzing waveform…")
             }
             let hadLocalSource = player.hasLocalWaveformSource
@@ -97,7 +98,7 @@ extension View {
                     status: "Analyzing · \(percent)%"
                 )
             }
-            guard !Task.isCancelled, player.occurrence == request else { return }
+            guard !Task.isCancelled, player.occurrence == request, player.isWaveformReady, !player.failed else { return }
             result.wrappedValue = PlaybackWaveform(
                 occurrence: request,
                 peaks: peaks,
@@ -108,7 +109,7 @@ extension View {
             // Reuse playback ticks while visible and retry once, on disk only.
             guard !hadLocalSource, peaks.isEmpty else { return }
             for await _ in player.$position.values {
-                guard !Task.isCancelled, player.occurrence == request, !player.failed else { return }
+                guard !Task.isCancelled, player.occurrence == request, player.isWaveformReady, !player.failed else { return }
                 guard player.hasLocalWaveformSource else { continue }
                 let local = await player.waveform(for: request, bufferOnly: true)
                 guard !Task.isCancelled, player.occurrence == request, !local.isEmpty else { return }

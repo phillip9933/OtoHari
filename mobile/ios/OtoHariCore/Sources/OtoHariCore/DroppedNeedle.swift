@@ -767,18 +767,6 @@ public struct DroppedNeedle {
             return try JSONEncoder().encode([client.base.absoluteString, id])
         }
 
-        // The shipping playback folder and native queue store use different digests.
-        // Derive both from a single live identity check, independent of download access.
-        func earlierQueueOwners() async throws -> (home: Data, playback: Data) {
-            try policy.check()
-            let home = try await homeScope()
-            let values = try JSONDecoder().decode([String].self, from: home)
-            try policy.check()
-            guard values.count == 2, !values[1].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  values[1].rangeOfCharacter(from: .controlCharacters) == nil else { throw DNError.invalidResponse }
-            return (home, Data((values[0].trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "\n" + values[1]).utf8))
-        }
-
         public func tracks(favorites: Bool, cursor: String? = nil,
                            source: Pin? = nil, recent: Bool = false, term: String = "", shuffle: Bool = false,
                            filter: TrackFilter = TrackFilter(), contributor: String? = nil, limit: Int = 40,
@@ -874,23 +862,6 @@ public struct DroppedNeedle {
             guard access.status == 200, try access.decode(Permission.self).allowed else { throw DNError.denied }
             try policy.check()
         }
-
-        /// Keep the exact server path and listener used by DeviceOffline.directory.
-        func earlierDownloadOwner() async throws -> Data {
-            try policy.check()
-            let me = try await read("me")
-            guard let id = me["id"] as? String, !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  id.rangeOfCharacter(from: .controlCharacters) == nil else { throw DNError.invalidResponse }
-            try await checkDownloadAccess()
-            return Data((client.base.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "\n" + id).utf8)
-        }
-
-        #if canImport(CryptoKit)
-        public func earlierDownloadScope() async throws -> String {
-            let data = try await earlierDownloadOwner()
-            return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-        }
-        #endif
 
         public func downloadRequest(_ track: Track, quality: StreamQuality = StreamQuality(),
                                     opusSupported: Bool = true) async throws -> URLRequest {

@@ -54,7 +54,7 @@ final class PlayerHandoffPlaybackTests: XCTestCase {
     }
 
     func testOnlyLatestTransferRetainsQueueForReplay() throws {
-        let song = try Track.earlierDownload(["id":"local", "title":"Song", "artist":"Artist", "album":"Album"])
+        let song = Track(id: "local", title: "Song", artistName: "Artist", albumId: "", albumTitle: "Album")
         let snapshot = QueueSnapshot(tracks: [song], index: 0, offsetMs: 2000, repeatMode: 0, next: nil)
         let queue = try XCTUnwrap(HandoffQueue.capture(snapshot, playing: false))
         let first = HandoffReceipt(id: UUID().uuidString, queue: queue)

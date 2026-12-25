@@ -71,17 +71,5 @@ public struct Equalization: Equatable, Sendable {
         if assigned { calibration = value } else { defaults = value }
     }
 
-    mutating func restore(_ curve: EarlierCurve) {
-        guard output?.external != true else { return }
-        var settings = curve.settings
-        settings.gain = defaults.gain
-        if let key = curve.outputKey {
-            guard key == output?.key else { return }
-            calibration = settings
-        } else {
-            defaults = settings
-        }
-    }
-
     mutating func replay(_ mode: ReplayGain) { defaults.gain = mode }
 }

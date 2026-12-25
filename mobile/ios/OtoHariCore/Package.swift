@@ -10,11 +10,7 @@ let package = Package(name: "OtoHariCore",
     targets: [
         .target(name: "LayoutCompression", linkerSettings: [.linkedLibrary("z")]),
         .target(name: "OtoHariCore", dependencies: ["LayoutCompression"]),
-        .target(name: "OtoHariMigration",
-                resources: [.copy("earlier_saved_queues.js"), .copy("earlier_player_layouts.js")]),
-        .target(name: "OtoHariHome", dependencies: ["OtoHariCore",
-            .target(name: "OtoHariMigration", condition: .when(platforms: [.iOS]))
-        ]),
+        .target(name: "OtoHariHome", dependencies: ["OtoHariCore"]),
         .target(name: "OtoHariListening", dependencies: ["OtoHariCore", "OtoHariPlayback", "OtoHariHome"],
                 resources: [.process("Finishes"), .process("Navigation.xcassets"),
                             .process("NavigationPNG"), .copy("oh_style_sample.webp"), .copy("Lucide-LICENSE.txt")]),

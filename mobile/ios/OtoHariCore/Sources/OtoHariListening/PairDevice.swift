@@ -48,7 +48,6 @@ struct PairDevice: View {
     }
     @State private var credentials: CredentialForm?
     #if os(iOS)
-    @State private var upgrade = EarlierSignIn.hasLegacyContainer(Bundle.main.bundleIdentifier)
     @State private var scanServer = false
     #endif
     private enum Step { case idle, checking, confirmMethod, browser, waiting }
@@ -74,38 +73,30 @@ struct PairDevice: View {
             }, cancel: { editProxy = false })
         } else {
             #if os(iOS)
-            if upgrade {
-                EarlierSignInForm(name: name, linked: { session in
-                    upgrade = false
-                    linked(session)
-                }, manual: { upgrade = false })
-                .onAppear { setDeviceName() }
-            } else {
-                ScrollView { content.frame(maxWidth: 540) }
-                    .scrollDismissesKeyboard(.interactively)
-                    .sheet(isPresented: $scanServer) {
-                        ServerScanner(title: language[.scanServer]) { text in
-                            guard let server = ServerQR.address(text) else {
-                                problem = "Scan just the HTTPS address of your DroppedNeedle server."
-                                return
-                            }
-                            proxy = nil
-                            advanced = false
-                            allowHTTP = false
-                            address = server
-                            problem = nil
+            ScrollView { content.frame(maxWidth: 540) }
+                .scrollDismissesKeyboard(.interactively)
+                .sheet(isPresented: $scanServer) {
+                    ServerScanner(title: language[.scanServer]) { text in
+                        guard let server = ServerQR.address(text) else {
+                            problem = "Scan just the HTTPS address of your DroppedNeedle server."
+                            return
                         }
+                        proxy = nil
+                        advanced = false
+                        allowHTTP = false
+                        address = server
+                        problem = nil
                     }
-                    .sheet(item: $credentials) { form in
-                        switch form.id {
-                        case .password:
-                            if let options = method?.passwords {
-                                PasswordSignIn(options: options, name: name, linked: linked)
-                            }
-                        case .token: TokenSignIn(client: form.client, name: name, linked: linked)
+                }
+                .sheet(item: $credentials) { form in
+                    switch form.id {
+                    case .password:
+                        if let options = method?.passwords {
+                            PasswordSignIn(options: options, name: name, linked: linked)
                         }
+                    case .token: TokenSignIn(client: form.client, name: name, linked: linked)
                     }
-            }
+                }
             #else
             content
                 .sheet(item: $credentials) { form in

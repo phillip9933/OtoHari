@@ -2,17 +2,14 @@ import XCTest
 @testable import OtoHariCore
 
 final class LayoutLibraryTests: XCTestCase {
-    func testEarlierHeadingsSurviveEditingAndCodeSharing() throws {
+    func testHeadingsSurviveEditingAndCodeSharing() throws {
         let title = String(repeating: "🎵", count: 32)
         let raw = """
         {"format":"droppedneedle-player-layout","version":3,"sections":[
             {"id":"player-up-next","title":"\(title)","preview":true,"grid":{"x":0,"y":0,"w":25,"h":12}},
             {"id":"player-toggle","title":"Music","showLabel":true,"labelName":" Listen ","preview":true,"grid":{"x":10,"y":15,"w":10,"h":6}}]}
         """
-        let row: [String: Any] = ["name": NSNull(), "layout": raw]
-        let data = try JSONSerialization.data(withJSONObject: ["entries": [row], "more": false])
-        let page = try EarlierLayouts(String(decoding: data, as: UTF8.self), target: .phonePortrait, offset: 0)
-        let grid = try XCTUnwrap(page.choices.first?.grid)
+        let grid = try XCTUnwrap(PlayerGrid.decode(Data(raw.utf8)))
         let next = try XCTUnwrap(grid.item(.upNext))
         XCTAssertEqual(next.displayTitle, title)
         XCTAssertNil(next.heading)
@@ -26,31 +23,6 @@ final class LayoutLibraryTests: XCTestCase {
         XCTAssertEqual(edited, PlayerLayoutCode.read(try XCTUnwrap(PlayerLayoutCode.encode(edited))))
         XCTAssertNil(PlayerGrid.decode(Data(raw.replacingOccurrences(of: title, with: title + "x").utf8)))
         XCTAssertNil(PlayerGrid.decode(Data(raw.replacingOccurrences(of: "\"Music\"", with: "false").utf8)))
-    }
-
-    func testEarlierLayoutPreviewIsReadOnlyAndSkipsUnsupportedRows() throws {
-        let grid = PlayerGrid.record(wide: true, halo: false)
-        let layout = String(decoding: try grid.encode(), as: UTF8.self)
-        let entries: [Any] = [
-            ["name": NSNull(), "layout": layout] as [String: Any], ["name": "Jazz", "layout": layout],
-            ["name": "Newer", "layout": layout.replacingOccurrences(of: "player-artwork", with: "player-unknown")],
-            NSNull()
-        ]
-        let data = try JSONSerialization.data(withJSONObject: ["entries": entries, "more": true])
-        let text = String(decoding: data, as: UTF8.self)
-        let page = try EarlierLayouts(text, target: .tabletLandscape, offset: 0)
-        XCTAssertEqual(page.choices.map { $0.name }, ["Current in 1.8", "Jazz"])
-        XCTAssertEqual(page.skipped, 2)
-        XCTAssertEqual(page.next, 4)
-        for choice in page.choices {
-            XCTAssertEqual(choice.grid, grid)
-            XCTAssertEqual(choice.target, .phoneLandscape)
-            XCTAssertTrue(choice.label(for: .tabletLandscape).contains("Scaled"))
-            XCTAssertFalse(choice.removable)
-        }
-        XCTAssertThrowsError(try EarlierLayouts(text, target: .tv, offset: 0))
-        XCTAssertEqual(try EarlierLayouts(text, target: .phoneLandscape, offset: 4).choices.count, 1)
-        XCTAssertNil(try EarlierLayouts(#"{"entries":[],"more":false}"#, target: .phonePortrait, offset: 0).next)
     }
 
     func testSeasonalWidgetsAndClockSettingsRoundTrip() throws {

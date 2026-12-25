@@ -15,9 +15,6 @@ public final class SavedMusic: ObservableObject {
     public private(set) var lastManualFailures: Int?
     @Published public private(set) var remaining = 0
     @Published public private(set) var manual = false
-    @Published public private(set) var earlierReview: EarlierDownloads?
-    public let hasEarlierDownloads: Bool
-    private var importing = false
     @Published public private(set) var unfinished = [Track]()
     @Published public private(set) var recoveryError = false
     @Published public private(set) var progress: Double = 0
@@ -95,7 +92,6 @@ public final class SavedMusic: ObservableObject {
         self.queued = queued
         guard let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
         self.session = session
-        hasEarlierDownloads = FileManager.default.fileExists(atPath: root.appendingPathComponent("DNOffline").path)
         disk = OfflineLibrary(directory: root.appendingPathComponent("music-" + session.offlineScope))
         cacheWriter = PlaybackCacheWriter(disk: disk, session: session)
         pauseUntil = UserDefaults.standard.object(forKey: pauseKey) as? Date ?? .distantPast
@@ -523,51 +519,6 @@ public final class SavedMusic: ObservableObject {
         }
     }
 
-    public func earlierRules(_ filters: [FilteredSection]) async throws -> EarlierDownloadRules? {
-        guard !closed, online, !offlineOnly else { throw DNError.invalidResponse }
-        let owner = try await session.earlierDownloadScope()
-        return try await disk.earlierRules(owner: owner, filters: filters)
-    }
-
-    public func cancelReview() { earlierReview = nil }
-
-    public func checkEarlier(_ confirmed: EarlierDownloads? = nil, includePending: Bool = false) {
-        runBatch { [self] in
-            importing = true
-            defer { importing = false }
-            earlierReview = nil
-            guard let index else { return "Check automatic download settings first." }
-            let owner = try await session.earlierDownloadScope()
-            let plan = try await disk.inspectEarlier(owner: owner, excluded: index.excluded.union(local.keys),
-                                                     queued: Set(unfinished.map { $0.id }))
-            try Task.checkCancellation()
-            if plan.count == 0 && plan.pending == 0 {
-                if plan.queueUnavailable { return "Couldn’t read earlier unfinished downloads. The earlier queue is unchanged." }
-                return plan.skipped == 0 ? "No earlier downloads to import for this listener."
-                    : "No new downloads. Couldn’t read \(plan.skipped) earlier files."
-            }
-            guard plan == confirmed else {
-                earlierReview = plan
-                return confirmed == nil ? nil : "Downloads changed. Review the new selection."
-            }
-            try await disk.importEarlier(plan, includePending: includePending) { [weak self] track, left in
-                Task { @MainActor in
-                    guard let self, self.importing else { return }
-                    self.current = track
-                    self.remaining = left
-                    self.progress = Double(plan.count - left) / Double(plan.count)
-                }
-            }
-            let summary = plan.count == 1 ? "Imported 1 download." : "Imported \(plan.count) downloads."
-            if includePending && plan.pending > 0 {
-                let added = plan.pending == 1 ? "1 paused download" : "\(plan.pending) paused downloads"
-                let imported = plan.count > 0 ? summary + " " : ""
-                return "\(imported)Added \(added). Choose Resume in Downloads to start."
-            }
-            return "\(summary) Earlier copies were kept."
-        }
-    }
-
     public func savePagedAlbum(_ album: Pin, loaded: [Track]) {
         runBatch { [self] in
             guard !offlineOnly else { return "Turn off offline mode to download." }
@@ -697,17 +648,10 @@ public final class SavedMusic: ObservableObject {
         }
     }
 
-    public func update(_ lists: [DeviceList], filters: [FilteredSection], next: DownloadPolicy? = nil,
-                       earlier: EarlierDownloadRules? = nil) {
+    public func update(_ lists: [DeviceList], filters: [FilteredSection], next: DownloadPolicy? = nil) {
         runBatch { [self] in
             guard let original = index else { throw DNError.invalidResponse }
-            var old = next.map { original.editing($0) } ?? original
-            if let earlier {
-                guard next != nil, try await earlierRules(filters) == earlier else {
-                    return "Earlier settings changed. Review them again before saving."
-                }
-                old = earlier.applying(old, downloaded: Set(local.keys))
-            }
+            let old = next.map { original.editing($0) } ?? original
             try Task.checkCancellation()
             if next != nil { try await persistPolicy(old, previous: original.policy) }
             try Task.checkCancellation()
@@ -763,7 +707,7 @@ public final class SavedMusic: ObservableObject {
     }
 
     public func cancel() {
-        if manual || importing { pending?.cancel(); return }
+        if manual { pending?.cancel(); return }
         pauseUntil = Date().addingTimeInterval(DownloadIndex.refreshInterval)
         UserDefaults.standard.set(pauseUntil, forKey: pauseKey)
         pending?.cancel()

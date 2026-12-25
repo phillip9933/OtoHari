@@ -30,10 +30,6 @@ final class EqualizationTests: XCTestCase {
         let bad = try library(#""format":"wav","sample_rate":true,"bit_depth":-1,"bit_rate":100001,"channels":2.25,"file_size_bytes":false"#)
         XCTAssertEqual(TrackReport(bad).audio, "WAV")
         XCTAssertNil(bad.sourceAudio)
-        let earlier = try Track.earlierDownload(["id":"1", "title":"Song", "format":"FLAC",
-            "sourceSampleRate":96000, "sourceBitDepth":24, "sourceBitrate":2200, "bytes":100, "channels":1])
-        XCTAssertEqual(TrackReport(earlier).audio, "FLAC · 24-bit · 96000 Hz · 2200 kbps")
-        XCTAssertNil(TrackReport(earlier).bytes)
     }
 
     func testAlbumQualityRequiresAllFilesAndCompletePaging() throws {

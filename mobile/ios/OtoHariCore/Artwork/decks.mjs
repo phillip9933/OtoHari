@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process'
 const here = dirname(fileURLToPath(import.meta.url))
 const android = existsSync(resolve(here, '../build.gradle'))
 const assets = resolve(here, android ? '../src/main/res/drawable-nodpi' : '../Sources/OtoHariListening/Finishes')
-const logo = readFileSync(resolve(here, '../../../src/lib/player/compact-disc-digital-audio.svg'), 'utf8')
+const logo = readFileSync(resolve(here, '../../../brand/compact-disc-digital-audio.svg'), 'utf8')
 const compactDisc = logo.slice(logo.indexOf('<g\n'), logo.lastIndexOf('</svg>'))
 if (!compactDisc.startsWith('<g')) throw new Error('Check the compact disc logo SVG structure')
 mkdirSync(assets, {recursive:true})

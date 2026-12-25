@@ -157,20 +157,6 @@ struct HomeStorage {
         return HomeLayout(pins: pins ?? [], recent: !hidden, shelves: shelves, mixes: mixes ?? [], smart: smart ?? [], titles: titles)
     }
 
-    // Independent of settings migration so earlier native previews receive the same one-time recovery.
-    var needsPlaylistRecovery: Bool { defaults.object(forKey: key + ".playlistPins18") == nil }
-
-    mutating func recoverPlaylistPins(_ raw: String?) throws {
-        guard needsPlaylistRecovery else { return }
-        if let raw {
-            let current = recover()
-            guard canPin else { return }
-            let earlier = try EarlierPins(raw: raw, draft: current, allowSmart: canSaveSmart)
-            try save(earlier.addingPlaylists(to: current), replacing: current)
-        }
-        defaults.set(true, forKey: key + ".playlistPins18")
-    }
-
     func save(_ layout: HomeLayout, replacing old: HomeLayout) throws {
         guard canPin || layout.pins == old.pins, canSaveSmart || layout.smart == old.smart,
               canSaveMixes || layout.mixes == old.mixes else { throw DNError.invalidResponse }

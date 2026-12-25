@@ -81,19 +81,3 @@ public struct InterfaceAppearance: Equatable, Sendable {
         }
     }
 }
-
-/// A single bounded read of the device setting and two listener-specific values from 1.8.
-public struct EarlierPhoneSettings: Sendable {
-    public let appearance: InterfaceAppearance
-    public let start: StartScreen
-    public let mini: MiniLayout
-    public let keepScreenOn: Bool
-
-    public init(style: String, legacy: Bool, start: String, mini: String) {
-        appearance = InterfaceAppearance(style, legacy: legacy)
-        self.start = StartScreen(rawValue: start) ?? .automatic
-        self.mini = MiniLayout(saved: Data(mini.utf8))
-        struct Screen: Decodable { let keepScreenOn: Bool }
-        keepScreenOn = (try? JSONDecoder().decode(Screen.self, from: Data(style.utf8)))?.keepScreenOn ?? false
-    }
-}

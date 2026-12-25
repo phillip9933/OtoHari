@@ -2,19 +2,6 @@ import XCTest
 import OtoHariCore
 
 final class InterfaceAppearanceTests: XCTestCase {
-    func testEarlierPhoneSettingsDecodeIndependently() {
-        let old = EarlierPhoneSettings(style: #"{"surface":"glass","keepScreenOn":true}"#, legacy: true,
-                                       start: "library", mini: #"{"before":"queue","progress":true}"#)
-        XCTAssertEqual(old.appearance.surface, .blur)
-        XCTAssertTrue(old.keepScreenOn)
-        XCTAssertEqual(old.start, .library)
-        XCTAssertEqual(old.mini.before, .queue)
-        XCTAssertTrue(old.mini.progress)
-        let unknown = EarlierPhoneSettings(style: #"{"keepScreenOn":1}"#, legacy: false, start: "", mini: "")
-        XCTAssertFalse(unknown.keepScreenOn)
-        XCTAssertEqual(unknown.mini, MiniLayout())
-    }
-
     func testPhoneNavigationReorderingAndOfflineVisibility() {
         var style = InterfaceAppearance()
         XCTAssertEqual(style.visibleTabs(offlineOnly: true, downloads: true), InterfaceAppearance.defaultTabs)

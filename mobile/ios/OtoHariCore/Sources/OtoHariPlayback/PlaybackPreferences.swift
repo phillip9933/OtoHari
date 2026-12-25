@@ -1,8 +1,5 @@
 #if canImport(Network) && canImport(Combine)
 import Foundation
-#if os(iOS)
-import CryptoKit
-#endif
 import Combine
 import Network
 import OtoHariCore
@@ -17,14 +14,14 @@ public final class PlaybackPreferences: ObservableObject {
     package var sound: SoundSettings { equalizer.effective }
     @Published public private(set) var fades = FadeProfile()
 
-    private var storedFades: SongFadeStore?
+    private var storedFades = [String: [Int]]()
 
     public func songFade(_ id: String) -> TrackFades? {
-        fades.songs[id] ?? storedFades?.rule(id)
+        fades.songs[id]
     }
 
     func transitionProfile(_ first: String, _ next: String) -> FadeProfile {
-        fades.forTransition(first, next, earlier: storedFades)
+        fades
     }
 
     public static let overlapChoices = SmartFade.choices
@@ -44,14 +41,16 @@ public final class PlaybackPreferences: ObservableObject {
     }
 
     func setFades(_ value: TrackFades?, for id: String?) {
-        if let id, storedFades == nil || id.isEmpty || id.count > 256 { return }
+        if let id, owner == nil || id.isEmpty || id.count > 256 { return }
         fades.set(value, for: id)
         let prefs = UserDefaults.standard
         if id == nil {
             prefs.set(fades.defaults.input, forKey: "playback.fadeIn")
             prefs.set(fades.defaults.output, forKey: "playback.fadeOut")
-        } else if let id {
-            storedFades?.save(value, for: id)
+        } else if let id, let owner {
+            if let value { storedFades[id] = value.custom ? [value.input, value.output] : [-1] }
+            else { storedFades.removeValue(forKey: id) }
+            prefs.set(storedFades, forKey: owner + ".trackFades")
         }
     }
 
@@ -93,21 +92,6 @@ public final class PlaybackPreferences: ObservableObject {
         equalizer.assign(output, enabled: enabled)
         if enabled { curves.storeCurve(equalizer) } else { curves.remove(output) }
     }
-
-    #if os(iOS)
-    public var earlierEqualizer: EarlierEqualizer? {
-        let music = owner.flatMap { key in
-            EarlierEqualizer.preset(.standard, owner: key, scope: earlierScope) { data in
-                SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-            }
-        }
-        return EarlierEqualizer.read(.standard, music: music, device: equalizer.output)
-    }
-
-    func restoreEarlierCurve(_ curve: EarlierCurve) {
-        equalizer = curves.restoring(curve, to: equalizer)
-    }
-    #endif
 
     func edit(_ expected: Equalization, settings: SoundSettings) {
         let previous = equalizer
@@ -241,23 +225,6 @@ public final class PlaybackPreferences: ObservableObject {
         grids[target] = value
     }
 
-    public var needsPhoneSettings: Bool {
-        guard let owner, earlierScope != nil else { return false }
-        return needsInterfaceImport || UserDefaults.standard.object(forKey: "player.keepScreenOn") == nil
-            || UserDefaults.standard.object(forKey: owner + ".startScreen") == nil
-            || UserDefaults.standard.object(forKey: owner + ".mini") == nil
-    }
-
-    public func restorePhoneSettings(_ settings: EarlierPhoneSettings, identity: Data) {
-        guard let owner, earlierScope == identity else { return }
-        if needsInterfaceImport { setInterface(settings.appearance) }
-        if UserDefaults.standard.object(forKey: "player.keepScreenOn") == nil {
-            UserDefaults.standard.set(settings.keepScreenOn, forKey: "player.keepScreenOn")
-        }
-        if UserDefaults.standard.object(forKey: owner + ".startScreen") == nil { setStartScreen(settings.start) }
-        if UserDefaults.standard.object(forKey: owner + ".mini") == nil { setMini(settings.mini) }
-    }
-
     @Published public private(set) var startScreen = StartScreen.automatic
 
     public func setStartScreen(_ screen: StartScreen) {
@@ -294,18 +261,9 @@ public final class PlaybackPreferences: ObservableObject {
     let shuffle = ShuffleHistory()
     private var owner: String?
     public var hasListener: Bool { owner != nil }
-    public private(set) var earlierScope: Data?
-
-    public func canImportQuality(cellular: Bool) -> Bool {
-        guard let owner, earlierScope != nil else { return false }
-        return EarlierStreaming.available(.standard, owner: owner, cellular: cellular)
-    }
 
     init() {
         let prefs = UserDefaults.standard
-        #if os(iOS)
-        EarlierPlayback.device(prefs)
-        #endif
         let limit = prefs.integer(forKey: "playback.smartFadeMs")
         if Self.overlapChoices.contains(limit) { smartFade = limit }
         fades.defaults = TrackFades(prefs.integer(forKey: "playback.fadeIn"), prefs.integer(forKey: "playback.fadeOut"))
@@ -324,10 +282,9 @@ public final class PlaybackPreferences: ObservableObject {
 
     deinit { monitor.cancel() }
 
-    public func connect(_ key: String, scope: Data? = nil) {
+    public func connect(_ key: String) {
         guard owner == nil else { return }
         owner = key
-        earlierScope = scope
         artworkScope = ArtworkScope(rawValue: UserDefaults.standard.string(forKey: key + ".artworkColors") ?? "") ?? .off
         followsTheme = UserDefaults.standard.bool(forKey: key + ".followTheme")
         theme = resolvedTheme(key)
@@ -346,9 +303,12 @@ public final class PlaybackPreferences: ObservableObject {
         carLayout = CarLayout(saved: UserDefaults.standard.data(forKey: key + ".carLayout"))
         shuffle.connect(key)
         equalizer.listener(curves.preset(for: key))
-        let store = SongFadeStore(.standard, owner: key, scope: scope)
-        storedFades = store
-        fades.songs = store.rules
+        storedFades = UserDefaults.standard.dictionary(forKey: key + ".trackFades") as? [String: [Int]] ?? [:]
+        fades.songs = storedFades.compactMapValues { row in
+            if row == [-1] { return TrackFades() }
+            guard row.count == 2, row.allSatisfy(TrackFades.durations.contains) else { return nil }
+            return TrackFades(row[0], row[1], custom: true)
+        }
         autoplay = UserDefaults.standard.bool(forKey: key + ".autoplay")
         #if os(iOS)
         bufferOnCellular = SongBuffer.cellularPreference(in: .standard, owner: key)

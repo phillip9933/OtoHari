@@ -205,11 +205,9 @@ final class ListeningJourney: XCTestCase {
         #if OTOHARI_LOOPBACK_TEST && targetEnvironment(simulator)
         try tap("Preview")
         let rail = app.descendants(matching: .any)["preview-player-timeline"].firstMatch
-        let timer = app.descendants(matching: .any)["preview-sleep-timer"].firstMatch
         try requireVisible(rail, "full-width timeline in the unedited preview")
-        try requireVisible(timer, "sleep shortcut in the unedited preview")
         XCTAssertGreaterThan(rail.frame.width, app.frame.width * 0.75)
-        XCTAssertEqual(timer.frame.width, 44, accuracy: 1)
+        XCTAssertFalse(app.descendants(matching: .any)["preview-sleep-timer"].firstMatch.exists)
         try tap("Back to editing")
         try tap("Add item")
         try tap("Category")
@@ -1052,7 +1050,7 @@ final class ListeningJourney: XCTestCase {
         XCTAssertEqual(mini.value as? String, paused)
         XCTAssertTrue(mini.label.contains("Second signal"))
         XCTAssertFalse(button("Pause").exists)
-        // Home omits the header queue action. Exercise the Library route.
+        // Headers omit the Play queue action. Exercise the Library route.
         try tap("Library")
         try tap("Play queue")
         try requireVisible(button("Move track 2 · Second signal"), "queue drag handle before editing")
@@ -1158,11 +1156,9 @@ final class ListeningJourney: XCTestCase {
         // checkPhoneSettings saved the portrait starter with an unrelated Clock edit.
         // Verify the live control frames, not just the editor's sample or the saved JSON.
         let editedRail = app.descendants(matching: .any)["player-seek-rail"].firstMatch
-        let timer = button("Sleep timer")
         try requireVisible(editedRail, "seek bar after applying the edited portrait layout")
-        try requireVisible(timer, "timer shortcut after applying the edited portrait layout")
         XCTAssertGreaterThan(editedRail.frame.width, app.frame.width * 0.75, "Times should sit below the rail")
-        XCTAssertEqual(timer.frame.width, 44, accuracy: 1, "The timer should remain an icon button")
+        XCTAssertFalse(button("Sleep timer").exists, "Sleep timer should not be hardcoded in the Now Playing header")
         let more = app.buttons["player-more-actions"]
         try requireVisible(more, "Now Playing actions")
         more.tap()

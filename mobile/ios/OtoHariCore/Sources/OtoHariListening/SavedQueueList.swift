@@ -15,9 +15,6 @@ struct SavedQueueList: View {
     var loaded: (() -> Void)? = nil
     private var didLoad: () -> Void { loaded ?? close }
     let close: () -> Void
-    @State private var earlier = [EarlierQueue]()
-    @State private var candidates = [QueueName]()
-    @State private var selected: EarlierNamedQueue?
     @State private var rows = [QueueName]()
     @State private var name = ""
     @State private var editing: QueueName?
@@ -36,15 +33,11 @@ struct SavedQueueList: View {
     #if os(iOS)
     @Environment(\.listeningColors) private var colors
     @FocusState private var nameFocused: Bool
-    private var reviewingImport: Bool { selected != nil || !earlier.isEmpty || !candidates.isEmpty }
     #endif
 
     private func goBack() {
         if pending != nil { close() }
         else if naming { reset() }
-        else if selected != nil { selected = nil }
-        else if !earlier.isEmpty { earlier = [] }
-        else if !candidates.isEmpty { candidates = [] }
         else { close() }
     }
 
@@ -59,13 +52,13 @@ struct SavedQueueList: View {
                 Text(language[.savedQueues]).font(.headline).foregroundStyle(colors.text).accessibilityAddTraits(.isHeader)
                 #endif
                 Spacer()
-                if !session.offlineOnly && earlier.isEmpty {
+                if !session.offlineOnly {
                     AccountQueueButton(session: session, player: player, expired: expired, loaded: didLoad)
                         .disabled(naming || pending != nil)
                 }
                 #if os(iOS)
-                PhoneAlbumButton(label: naming || reviewingImport ? language[.back] : language[.close],
-                                 icon: naming || reviewingImport ? "chevron_left" : "x", action: goBack)
+                PhoneAlbumButton(label: naming ? language[.back] : language[.close],
+                                 icon: naming ? "chevron_left" : "x", action: goBack)
                 #endif
             }
             #if os(tvOS)
@@ -147,7 +140,7 @@ struct SavedQueueList: View {
                 Text(language[.localQueues]).font(television ? .caption : .body).foregroundStyle(.secondary)
                     .id("queue-name")
                 #if os(iOS)
-                if !naming && !reviewingImport {
+                if !naming {
                     if pending == nil && rows.isEmpty && message == nil {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(language[.emptyQueues]).font(.headline).foregroundStyle(colors.text)
@@ -166,7 +159,7 @@ struct SavedQueueList: View {
                     }
                 }
                 #endif
-                if earlier.isEmpty && (naming || television && player.current != nil) {
+                if naming || television && player.current != nil {
                     if editing == nil && player.partialQueue {
                         let notice = language[player.windowStart > 0 ? .queuePageOffset : .queuePage]
                         Text(notice.replacingOccurrences(of: "{n}", with: String(player.queue.count))
@@ -206,7 +199,7 @@ struct SavedQueueList: View {
                     Toggle(language[.queueLoadLocal], isOn: Binding(get: { localOnly }, set: { onlyDownloads = $0 }))
                         .onChange(of: onlyDownloads) { _ in message = nil }
                 }
-                if earlier.isEmpty, candidates.isEmpty, !naming, !localOnly, let previous = player.previousTitle {
+                if !naming, !localOnly, let previous = player.previousTitle {
                     VStack(alignment: .leading, spacing: television ? 20 : 6) {
                         Button(language[.restoreQueue]) {
                             player.restorePrevious()
@@ -217,9 +210,9 @@ struct SavedQueueList: View {
                 }
                 if pending != nil { ProgressView() }
                 #if os(tvOS)
-                if pending == nil && rows.isEmpty && earlier.isEmpty && candidates.isEmpty { Text(language[.emptyQueues]).foregroundStyle(.secondary) }
+                if pending == nil && rows.isEmpty { Text(language[.emptyQueues]).foregroundStyle(.secondary) }
                 #endif
-                if !naming && earlier.isEmpty && candidates.isEmpty {
+                if !naming {
                     ForEach(rows) { row in
                         VStack(alignment: .leading) {
                             if player.queueName?.id == row.id {
@@ -251,104 +244,9 @@ struct SavedQueueList: View {
                         }
                     }
                 }
-                #if os(iOS)
-                if !naming && !session.offlineOnly {
-                    if store.hasEarlierQueue && candidates.isEmpty { earlierControls }
-                    if EarlierSignIn.canReadEarlierWebStorage && earlier.isEmpty { namedControls }
-                }
-                #endif
             }.padding(television ? 32 : 8).padding(.bottom, 48).disabled(pending != nil)
         }.font(.body)
     }
-
-    #if os(iOS)
-    private var reader: EarlierNamedReader {
-        { scope, selected in try await EarlierPhoneStorage.savedQueues(scope, id: selected) }
-    }
-
-    @ViewBuilder private var namedControls: some View {
-        if let entry = selected {
-            Text(entry.item.name).font(.headline)
-            Text(entry.snapshot.accountSummary)
-            Text(language[.queueOriginal]).foregroundStyle(.secondary)
-            Button(language[.queueCopy]) {
-                run {
-                    selected = nil
-                    candidates = []
-                    let copy = try await store.importNamed(entry, session: session, reader: reader)
-                    message = language[.queueSavedAs].replacingOccurrences(of: "{name}", with: copy.name)
-                }
-            }
-            Button(language[.cancel]) { selected = nil }
-        } else if candidates.isEmpty {
-            Button(language[.queueImport]) {
-                run {
-                    let found = try await store.earlierNames(session, reader: reader)
-                    try Task.checkCancellation()
-                    candidates = found
-                    if found.isEmpty { message = language[.queueNoOther] }
-                }
-            }
-        } else {
-            Text(language[.queueEarlier]).font(.headline)
-            Button(language[.cancel]) { candidates = [] }
-            ForEach(candidates) { item in
-                HStack {
-                    VStack(alignment: .leading) {
-                        Text(item.name).lineLimit(2)
-                        Text(language.trackCount(item.count)).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button(language[.reviewQueue]) {
-                        run {
-                            let entry = try await store.reviewNamed(item, session: session, reader: reader)
-                            try Task.checkCancellation()
-                            selected = entry
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    @ViewBuilder private var earlierControls: some View {
-        if earlier.isEmpty {
-            Button(language[.queueCheckEarlier]) {
-                run {
-                    let found = try await store.earlierQueues(session)
-                    try Task.checkCancellation()
-                    earlier = found
-                    if found.isEmpty { message = language[.queueNoEarlier] }
-                }
-            }
-        } else {
-            Text(localOnly ? language[.queueCopyLocal] :
-                language[.queueReplace])
-                .foregroundStyle(.secondary)
-            ForEach(earlier, id: \.previous) { entry in
-                Text(entry.name).font(.headline)
-                Text(entry.snapshot.accountSummary)
-                if entry.window { Text(language[.queuePartial]).foregroundStyle(.secondary) }
-                if !localOnly {
-                    Button(language[.loadPaused]) {
-                        run {
-                            try await player.resumeEarlierQueue(entry, from: store, session: session)
-                            didLoad()
-                        }
-                    }.accessibilityLabel(Text(language[.loadPaused] + " · " + entry.name))
-                }
-                Button(language[.queueCopy]) {
-                    run {
-                        earlier = []
-                        let copy = try await store.importEarlier(entry, session: session)
-                        message = language[.queueSavedAs].replacingOccurrences(of: "{name}", with: copy.name)
-                    }
-                }
-            }
-            Button(language[.cancel]) { earlier = [] }
-        }
-    }
-    #endif
 
     @ViewBuilder private func controls(_ row: QueueName) -> some View {
         Button(language[.loadPaused]) { open(row, preview: false) }
@@ -418,11 +316,6 @@ struct SavedQueueList: View {
                 try await action()
                 try Task.checkCancellation()
                 rows = try await store.list(currentID: player.queueName?.id)
-            } catch AccountQueueError.changed {
-                if !Task.isCancelled {
-                    earlier = []
-                    message = language[.queueRecheck]
-                }
             } catch DNError.signedOut {
                 if !Task.isCancelled { expired() }
             } catch {

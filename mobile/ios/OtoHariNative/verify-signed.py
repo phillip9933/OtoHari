@@ -83,7 +83,7 @@ def check_package(info, privacy, host, group):
 
 def check_resource_ids(app, identifier):
     identifiers = {identifier.casefold()}
-    for name in ("OtoHariListening", "OtoHariMigration"):
+    for name in ("OtoHariListening",):
         manifest = app / f"OtoHariCore_{name}.bundle" / "Info.plist"
         require(manifest.is_file(), f"Missing {name} resource bundle.")
         bundle_id = plistlib.loads(manifest.read_bytes()).get("CFBundleIdentifier", "").casefold()

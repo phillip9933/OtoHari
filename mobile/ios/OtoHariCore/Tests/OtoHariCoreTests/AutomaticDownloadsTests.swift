@@ -17,68 +17,6 @@ private let detail = """
     """
 
 final class AutomaticDownloadsClientTests: ClientFixture {
-    private var earlierFilter: [String: Any] {
-        ["kind": "filter", "group": "songs", "name": "Mix", "id": "library-filter-12345678-1234-4234-8234-123456789abc",
-         "filters": ["sort": "title", "order": "asc"]]
-    }
-
-    func testEarlierSettingsMergeOnlyAfterReview() throws {
-        let options: [String: Any] = ["autoDownload": "playlist:cA", "downloadMiB": 1024, "unmeteredOnly": false,
-           "offlinePins": [["kind":"playlist","id":"p","name":"Copy"], ["kind":"artist","id":"a","name":"Band"],
-                           ["kind":"recent","id":"recent","name":"Recent"]]]
-        let index: [String: Any] = ["options": options, "excluded": ["song"]]
-        let rules = try XCTUnwrap(EarlierDownloadRules.read(owner: "owner", index: index, filters: []))
-        XCTAssertNotEqual(rules, try EarlierDownloadRules.read(owner: "other", index: index, filters: []))
-        XCTAssertNotEqual(rules, try EarlierDownloadRules.read(owner: "owner", index: ["options": options], filters: []))
-        var draft = DownloadPolicy()
-        draft.sources = [.recent]
-        draft.waveforms = true
-        let next = try XCTUnwrap(rules.merged(draft))
-        XCTAssertEqual(next.sources.map(\.id), ["recent:", "playlist:p", "artist:a"])
-        XCTAssertTrue(next.waveforms && !next.unmetered && !next.background && next.limitMiB == 1024)
-        XCTAssertEqual(draft.sources, [.recent])
-        draft.sources = (0..<32).compactMap { DownloadCollection(Pin(.artist, String($0), "Artist")) }
-        XCTAssertNil(rules.merged(draft))
-        XCTAssertTrue(rules.applying(DownloadIndex(), downloaded: ["song"]).excluded.isEmpty)
-        XCTAssertThrowsError(try EarlierDownloadRules.read(owner: "owner", index: ["options": options, "excluded": [123]], filters: []))
-    }
-
-    func testEarlierFiltersCannotWidenWhenUnsupportedOrChanged() throws {
-        var exact = earlierFilter, order = earlierFilter, unknown = earlierFilter
-        exact["filters"] = ["sort":"title", "order":"asc", "rating":"4", "rating_mode":"at_most",
-                            "formats":"flac,mp3", "format_mode":"without"]
-        order["filters"] = ["sort":"title", "order":"desc"]
-        unknown["filters"] = ["sort":"title", "order":"asc", "future":"true"]
-        func read(_ filters: [FilteredSection]) throws -> EarlierDownloadRules {
-            try XCTUnwrap(EarlierDownloadRules.read(owner: "owner", index: ["options": ["offlinePins": [exact, order, unknown]]], filters: filters))
-        }
-        let rules = try read([])
-        XCTAssertEqual(rules.skipped, 2)
-        var section = try XCTUnwrap(rules.sources.first?.importedFilter)
-        XCTAssertTrue(section.rules.filter.atMost && section.rules.filter.rating == 4)
-        section.home = SectionSlot()
-        let linked = try read([section])
-        XCTAssertEqual(linked.sources.count, 1)
-        XCTAssertNil(linked.sources.first?.importedFilter)
-        section.query = "new"
-        XCTAssertEqual(try read([section]).skipped, 3)
-    }
-
-    func testStandaloneEarlierFilterSurvivesReloadAndHonorsRemovedSongs() async throws {
-        let saved: [String: Any] = ["options": ["offlinePins": [earlierFilter]], "excluded": ["song"]]
-        let rules = try XCTUnwrap(EarlierDownloadRules.read(owner: "owner", index: saved, filters: []))
-        let index = rules.applying(DownloadIndex().editing(try XCTUnwrap(rules.merged(DownloadPolicy()))), downloaded: [])
-        let restored = try JSONDecoder().decode(DownloadIndex.self, from: index.encodedForStorage())
-        XCTAssertEqual(index, restored)
-        let api = try fixture(providers, challenge, token, one)
-        let session = try await api.link(name: "Phone") { _ in }
-        let plan = try await session.downloadPlan(restored, lists: [])
-        XCTAssertFalse(plan.incomplete)
-        XCTAssertTrue(plan.wanted.isEmpty)
-        XCTAssertEqual(plan.index.members.values.first, ["song"])
-        XCTAssertNotNil(plan.index.policy.sources.first?.importedFilter)
-    }
-
     func testBackgroundRefreshRequiresExplicitOptInAndEligibleNetwork() throws {
         var policy = DownloadPolicy()
         policy.background = true
@@ -102,22 +40,14 @@ final class AutomaticDownloadsClientTests: ClientFixture {
         XCTAssertTrue(saved.due(now: 1, pauseUntil: 0))
     }
 
-    func testAudioOnlySurvivesReviewAndReloadWithoutLosingTheWaveformChoice() throws {
+    func testAudioOnlySurvivesReloadWithoutLosingTheWaveformChoice() throws {
         var draft = DownloadPolicy()
+        draft.completeDownloads = false
         draft.waveforms = true
-        let previous = try XCTUnwrap(EarlierDownloadRules.read(owner: "owner", index: [
-            "options": ["completeDownloads": false]], filters: []))
-        let merged = try XCTUnwrap(previous.merged(draft))
-        XCTAssertTrue(draft.completeDownloads)
-        XCTAssertFalse(merged.completeDownloads)
-        XCTAssertTrue(merged.waveforms)
-        let reloaded = try JSONDecoder().decode(DownloadPolicy.self, from: JSONEncoder().encode(merged))
-        XCTAssertEqual(reloaded, merged)
-        let wifi = try XCTUnwrap(EarlierDownloadRules.read(owner: "owner", index: [
-            "options": ["unmeteredOnly": false]], filters: []))
-        XCTAssertFalse(try XCTUnwrap(wifi.merged(reloaded)).completeDownloads)
-        XCTAssertThrowsError(try EarlierDownloadRules.read(owner: "owner", index: [
-            "options": ["completeDownloads": "false"]], filters: []))
+        let reloaded = try JSONDecoder().decode(DownloadPolicy.self, from: JSONEncoder().encode(draft))
+        XCTAssertEqual(reloaded, draft)
+        XCTAssertFalse(reloaded.completeDownloads)
+        XCTAssertTrue(reloaded.waveforms)
     }
 
     func testExistingIndexesKeepWaveformPreparationOffUntilEnabled() throws {

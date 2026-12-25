@@ -33,19 +33,7 @@ public struct DiscoverEditor: View {
                           model.saveDiscover(draft)
                       }, close: close, chart: { $0.recommendation != nil },
                       rename: { heading = draft.titles[$0] ?? ""; editingTitle = $0 }) {
-            #if os(iOS)
-            EarlierBoardReview(model: model, draft: $draft, language: language, library: false,
-                decode: { raw, current in
-                    guard let result = EarlierDiscover(raw, current: current) else { return nil }
-                    return (result.layout, result.skipped)
-                }, rows: { layout in
-                    (layout.shortcuts + layout.sections).map {
-                        (layout.label($0, language), $0.section ? ShelfOptions.summary(layout.displays[$0], language) : nil)
-                    }
-                }).id(model.playbackScope)
-            #else
             EmptyView()
-            #endif
         }
         .alert(language[.boardHeadingTitle], isPresented: Binding(get: { editingTitle != nil }, set: { if !$0 { editingTitle = nil } }),
                presenting: editingTitle) { block in
@@ -56,76 +44,6 @@ public struct DiscoverEditor: View {
         .onChange(of: model.storageKey) { _ in close(false) }
     }
 }
-
-#if os(iOS)
-@MainActor
-private struct EarlierBoardReview<Board: Equatable>: View {
-    @ObservedObject var model: HomeModel
-    @Binding var draft: Board
-    let language: AppLanguage
-    let library: Bool
-    let decode: (String, Board) -> (Board, Int)?
-    let rows: (Board) -> [(String, String?)]
-    @State private var review: (Board, Int)?
-    @State private var undo: (before: Board, applied: Board)?
-    @State private var message: InterfaceLabel?
-    @State private var reading = false
-
-    var body: some View {
-        if EarlierSignIn.canReadEarlierWebStorage, model.playbackScope != nil {
-            VStack(alignment: .leading, spacing: 10) {
-                if reading { Text(language[.boardReading]) }
-                else if let review {
-                    ForEach(Array(rows(review.0).enumerated()), id: \.offset) { entry in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(entry.element.0).font(.headline)
-                            if let display = entry.element.1 { Text(display).font(.subheadline) }
-                        }
-                    }
-                    if review.1 > 0 { Text(language[.boardSkipped] + " · " + String(review.1)) }
-                    if library { Text(language[.boardKeepFilters]) }
-                    Text(language[.boardDraftHint])
-                    Button(language[.boardUse]) {
-                        undo = (draft, review.0)
-                        self.review = nil
-                        draft = review.0
-                    }.buttonStyle(PhoneCommandStyle(primary: true))
-                    Button(language[.homeDismissReview]) { self.review = nil }.buttonStyle(.plain)
-                } else {
-                    Button(language[library ? .boardReviewLibrary : .boardReviewDiscover]) {
-                        message = nil
-                        reading = true
-                    }.buttonStyle(PhoneCommandStyle(primary: false))
-                    if let message { Text(language[message]) }
-                    if let undo, undo.applied == draft {
-                        Button(language[.boardUndo]) { draft = undo.before; self.undo = nil }
-                    }
-                }
-            }
-            .onChange(of: draft) { _ in review = nil; message = nil; reading = false }
-            .task(id: reading) { await readLayout() }
-        }
-    }
-
-    private func readLayout() async {
-        guard reading, let scope = model.playbackScope else { return }
-        let snapshot = draft
-        defer { if !Task.isCancelled { reading = false } }
-        do {
-            let raw: String?
-            if library { raw = try await EarlierPhoneStorage.library(scope) }
-            else { raw = try await EarlierPhoneStorage.discover(scope) }
-            guard !Task.isCancelled, scope == model.playbackScope, snapshot == draft else { return }
-            guard let raw else { message = .boardNotFound; return }
-            guard let candidate = decode(raw, snapshot) else { throw DNError.invalidResponse }
-            review = candidate
-        } catch {
-            guard !Task.isCancelled, scope == model.playbackScope, snapshot == draft else { return }
-            message = .boardUnreadable
-        }
-    }
-}
-#endif
 
 @MainActor
 public struct LibraryEditor: View {
@@ -181,17 +99,7 @@ public struct LibraryEditor: View {
                       }, close: close,
                       previewByDefault: !draft.linksByDefault, filters: model.filtersAvailable ? $filters : nil,
                       rename: { heading = draft.titles[$0] ?? ""; editingTitle = $0 }, pages: $draft.pages) {
-            #if os(iOS)
-            EarlierBoardReview(model: model, draft: $draft, language: language, library: true,
-                decode: { raw, current in
-                    guard let result = EarlierLibrary(raw, current: current) else { return nil }
-                    return (result.layout, result.skipped)
-                }, rows: { layout in
-                    layout.visible.map { (layout.label($0, language), ShelfOptions.summary(layout.displays[$0], language)) }
-                }).id(model.playbackScope)
-            #else
             EmptyView()
-            #endif
         }
         .alert(language[.boardHeadingTitle], isPresented: Binding(get: { editingTitle != nil }, set: { if !$0 { editingTitle = nil } }),
                presenting: editingTitle) { block in

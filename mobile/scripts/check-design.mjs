@@ -1,22 +1,109 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import postcss from 'postcss';
-import { createServer } from 'vite';
+import { fileURLToPath } from 'node:url';
 
-// Load the same palette resolver as the app, including the DN values compiled by Vite.
-const vite = await createServer({
-	server: { middlewareMode: true, ws: false, watch: null },
-	optimizeDeps: { noDiscovery: true },
-	logLevel: 'error'
-});
-const { labels, asTheme, presets } = await vite
-	.ssrLoadModule('/src/lib/appearance/theme.ts')
-	.finally(() => vite.close());
+const mobileFile = (path) => fileURLToPath(new URL('../' + path, import.meta.url));
+const read = (path) => readFileSync(mobileFile(path), 'utf8');
+
 const themes = [
-	...Object.keys(labels)
-		.filter((mode) => mode !== 'system')
-		.map((mode) => asTheme({ mode })),
-	...presets
+	{
+		name: 'Dark',
+		corners: 12,
+		colors: {
+			bg: '#090e0b',
+			surface: '#121913',
+			raised: '#263128',
+			text: '#f3f5ef',
+			muted: '#bac9b8',
+			accent: '#b8ef64',
+			'on-accent': '#121a12',
+			line: '#4d604d'
+		}
+	},
+	{
+		name: 'Light',
+		corners: 12,
+		colors: {
+			bg: '#f6f3e8',
+			surface: '#fffdf5',
+			raised: '#e7eddf',
+			text: '#0e2e1d',
+			muted: '#3f5649',
+			accent: '#1e6a38',
+			'on-accent': '#fffdf5',
+			line: '#9fb49c'
+		}
+	},
+	{
+		name: 'Midnight',
+		corners: 12,
+		colors: {
+			bg: '#090e0b',
+			surface: '#0b0f0c',
+			raised: '#2c3a2f',
+			text: '#f3f5ef',
+			muted: '#a9b8a8',
+			accent: '#b8ef64',
+			'on-accent': '#121a12',
+			line: '#4d604d'
+		}
+	},
+	{
+		name: 'Studio',
+		corners: 12,
+		colors: {
+			bg: '#131c20',
+			surface: '#1b272c',
+			raised: '#26373e',
+			text: '#f3f6f1',
+			muted: '#adbfbd',
+			accent: '#b5ebc5',
+			'on-accent': '#11251b',
+			line: '#52645f'
+		}
+	},
+	{
+		name: 'Paper',
+		corners: 6,
+		colors: {
+			bg: '#f8f5ed',
+			surface: '#fffdf6',
+			raised: '#eee9dc',
+			text: '#201e19',
+			muted: '#615c51',
+			accent: '#754020',
+			'on-accent': '#fffaee',
+			line: '#a89d89'
+		}
+	},
+	{
+		name: 'Ocean',
+		corners: 12,
+		colors: {
+			bg: '#0c1522',
+			surface: '#142437',
+			raised: '#1e344b',
+			text: '#ecf7ff',
+			muted: '#aabbcf',
+			accent: '#8bdaf9',
+			'on-accent': '#092333',
+			line: '#657f95'
+		}
+	},
+	{
+		name: 'Dusk',
+		corners: 12,
+		colors: {
+			bg: '#1c141f',
+			surface: '#2a2030',
+			raised: '#392b42',
+			text: '#fff3f8',
+			muted: '#c7b4c9',
+			accent: '#ffba9e',
+			'on-accent': '#341d24',
+			line: '#8a728d'
+		}
+	}
 ];
 
 function luminance(hex) {
@@ -50,8 +137,6 @@ for (const theme of themes) {
 
 // Native phones use the neutral Light palette and signature lime actions.
 // The shared preset and imported theme values retain their original colors.
-const lightAction = JSON.parse(vite.config.define.__DN_WEB_PALETTES__).light['--dn-action'];
-assert.equal(lightAction, '#b8ef64', 'Keep signature lime for Light actions');
 const lightDesign = {
 	name: 'Light design',
 	colors: {
@@ -63,7 +148,7 @@ const lightDesign = {
 		accent: '#252523',
 		'on-accent': '#fffefa',
 		line: '#d6d5cf',
-		action: lightAction,
+		action: '#b8ef64',
 		'on-action': '#191917'
 	}
 };
@@ -76,11 +161,11 @@ contrast(lightDesign, 'on-accent', 'accent');
 
 // Native worktrees declare the five shared roles as positional Palette literals.
 // Compare base presets independently of the native phone override.
-const read = (path) => readFileSync(path, 'utf8');
 const native = [
 	'android/core/src/main/kotlin/app/otohari/core/DeviceTheme.kt',
 	'ios/OtoHariCore/Sources/OtoHariCore/DeviceTheme.swift'
-].filter(existsSync);
+].filter((path) => existsSync(mobileFile(path)));
+assert.ok(native.length > 0, 'Expected at least one native DeviceTheme file');
 for (const path of native) {
 	// A second Swift "case .light" in phonePalette would replace the original
 	// preset in Object.fromEntries. Verify each of the two contracts independently.
@@ -119,43 +204,12 @@ for (const path of native) {
 	assert.deepEqual(found, expected, path + ' must match the five shared theme roles');
 }
 
-// Check the shared web defaults. Individual layouts and overrides still need a rendered review.
-const css = postcss.parse(read('src/app.css'));
-function property(selector, name) {
-	let value;
-	css.walkRules((rule) => {
-		if (rule.parent !== css || !rule.selectors.includes(selector)) return;
-		rule.walkDecls(name, (declaration) => {
-			value = declaration.value;
-		});
-	});
-	assert.ok(value, 'Missing shared ' + selector + ' ' + name);
-	return value;
-}
-for (const selector of [
-	'.primary',
-	'.secondary',
-	'.icon-button',
-	'.text-button',
-	'.player-control'
-]) {
-	const height = property(selector, 'min-height');
-	assert.ok(
-		/^\d+px$/.test(height) && parseInt(height, 10) >= 44,
-		selector + ' needs a 44px minimum touch height'
-	);
-}
-assert.equal(property('.primary', 'background'), 'var(--dn-action)');
-assert.equal(property('.primary', 'color'), 'var(--dn-action-content)');
-assert.match(property('.primary', 'border'), /var\(--dn-action-edge\)/);
-assert.match(property(':focus-visible', 'outline'), /var\(--dn-focus\)/);
-
 const lime = read('brand/otohari-horizontal-lime.svg');
 const black = read('brand/otohari-horizontal-black.svg');
 assert.match(lime, /viewBox="160 220 1700 585"/);
 assert.match(lime, /fill="#c8fb6c"/);
 assert.equal(lime.replaceAll('#c8fb6c', '#000000'), black, 'Horizontal marks must share geometry');
-const symbol = read('src/assets/otohari-symbol.svg');
+const symbol = read('brand/otohari-symbol.svg');
 assert.match(symbol, /viewBox="160 220 930 585"/);
 assert.ok(
 	lime.includes(symbol.match(/<g [^>]+>([\s\S]+?)<\/g>/)[1].trim()),
@@ -169,18 +223,18 @@ const data = themes.map(({ name, colors, corners }) => ({
 	corners
 }));
 const output =
-	'// Generated by pnpm design:update in mobile/.\nconst palettes = ' +
+	'// Generated by node mobile/scripts/check-design.mjs --write.\nconst palettes = ' +
 	JSON.stringify(data, null, 2) +
 	';\n';
-if (process.argv.includes('--write')) writeFileSync(file, output);
+if (process.argv.includes('--write')) writeFileSync(mobileFile(file), output);
 assert.ok(
 	read(file) === output,
-	'Preview palettes changed. Run pnpm design:update and review the diff.'
+	'Preview palettes changed. Run node mobile/scripts/check-design.mjs --write and review the diff.'
 );
 console.log(
 	'Design passed for ' +
 		themes.length +
 		' themes, ' +
 		native.length +
-		' native palette files, shared web controls and 3 brand assets.'
+		' native palette file(s) and 3 brand assets.'
 );

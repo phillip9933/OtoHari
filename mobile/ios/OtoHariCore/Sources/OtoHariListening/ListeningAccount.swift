@@ -136,7 +136,7 @@ final class ListeningAccount: Identifiable {
             try Task.checkCancellation()
             if let owner = model.storageKey {
                 saved = SavedQueues(owner: owner)
-                player.preferences.connect(owner, scope: model.playbackScope)
+                player.preferences.connect(owner)
                 #if os(tvOS)
                 let playerName = "Apple TV"
                 #else

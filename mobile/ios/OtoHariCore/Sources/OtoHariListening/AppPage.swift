@@ -66,10 +66,6 @@ struct AppPageSheet: View {
                             let result = await InstalledNotes.load(online: !offline)
                             if !Task.isCancelled { notes = result }
                         }
-                        if EarlierSignIn.canReadEarlierWebStorage {
-                            Text(language[.appImportOnly])
-                                .font(.footnote).foregroundStyle(.secondary)
-                        }
                         LabeledContent(language[.appServer], value: session.connectedAddress)
                         LabeledContent(language[.appDNVersion], value: offline ? language[.appOffline] : (versionFailed ? language[.appUnavailable] : (version ?? language[.appChecking])))
                         if versionFailed && !offline { Button(language[.retry]) { retry += 1 } }

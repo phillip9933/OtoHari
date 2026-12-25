@@ -91,46 +91,6 @@ final class SimulatorListeningTests: XCTestCase {
         throw DNError.invalidResponse
     }
 
-    #if os(iOS)
-    @MainActor private func checkEarlierQueue(_ player: LibraryPlayer, store: SavedQueues, folder: URL,
-                                              session: DroppedNeedle.LibrarySession) async throws {
-        let listener = try await session.homeScope()
-        let fields = try JSONDecoder().decode([String].self, from: listener)
-        let user = try XCTUnwrap(fields.last)
-        let scope = SHA256.hash(data: Data((root + "\n" + user).utf8)).map { String(format: "%02x", $0) }.joined()
-        let archive = folder.appendingPathComponent("DNPlayback").appendingPathComponent(scope)
-        try FileManager.default.createDirectory(at: archive, withIntermediateDirectories: true)
-        let file = archive.appendingPathComponent("queue.json")
-        let cursor = archive.appendingPathComponent("cursor.json")
-        let revision = UUID().uuidString
-        func position(_ index: Int, _ seconds: Double) -> [String: Any] {
-            ["revision": revision, "index": index, "position": seconds, "repeatMode": "all"]
-        }
-        let tracks: [[String: Any]] = ["1", "2", "1"].map {
-            ["id": $0, "title": "Earlier " + $0, "artist": "Band", "duration": 8,
-             "streamUrl": "/api/v3/stream/local/" + $0]
-        }
-        let original = try JSONSerialization.data(withJSONObject: ["tracks": tracks, "cursor": position(0, 0)] as [String: Any])
-        let checkpoint = try JSONSerialization.data(withJSONObject: position(2, 3.5))
-        try original.write(to: file)
-        try checkpoint.write(to: cursor)
-        let available = try await store.earlierQueues(session)
-        let reviewed = try XCTUnwrap(available.first)
-        try await player.resumeEarlierQueue(reviewed, from: store, session: session)
-        XCTAssertEqual(player.queue.map(\.id), ["1", "2", "1"])
-        XCTAssertEqual(player.index, 2)
-        XCTAssertEqual(player.position, 3.5, accuracy: 0.01)
-        XCTAssertEqual(player.repeatMode, 2)
-        XCTAssertFalse(player.playing)
-        XCTAssertNil(player.queueName)
-        let saved = try await store.list()
-        XCTAssertTrue(saved.isEmpty)
-        XCTAssertEqual(try Data(contentsOf: file), original)
-        XCTAssertEqual(try Data(contentsOf: cursor), checkpoint)
-        player.restorePrevious()
-    }
-    #endif
-
     @MainActor private func checkAccountTheme(_ session: DroppedNeedle.LibrarySession) async throws {
         let key = "fixture.theme." + UUID().uuidString
         defer {
@@ -435,12 +395,6 @@ final class SimulatorListeningTests: XCTestCase {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
         let names = try XCTUnwrap(SavedQueues(owner: owner, root: folder))
-        #if os(iOS)
-        try await checkEarlierQueue(restored, store: names, folder: folder, session: session)
-        XCTAssertEqual(restored.queue.map(\.id), ["1", "2"])
-        XCTAssertEqual(restored.position, Double(saved.offsetMs) / 1000, accuracy: 0.3)
-        XCTAssertFalse(restored.playing)
-        #endif
         let twice = QueueSnapshot(tracks: [song, song], index: 1, offsetMs: 4000, repeatMode: 0, next: nil)
         _ = try await names.save("Evening", queue: saved)
         let evening = try await names.save("Evening", queue: twice)

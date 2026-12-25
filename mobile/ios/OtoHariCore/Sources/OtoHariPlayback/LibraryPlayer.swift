@@ -26,6 +26,11 @@ public final class LibraryPlayer: ObservableObject {
         return WaveformDiskCache(scopeKey: session.offlineScope)
     }
 
+    public var isWaveformReady: Bool {
+        guard let active else { return false }
+        return engine.currentItem === active.item
+    }
+
     // The same song may finish downloading after the first streaming scan
     // failed. A disk-only retry can use either copy without opening a stream.
     public var hasLocalWaveformSource: Bool {
@@ -318,7 +323,7 @@ public final class LibraryPlayer: ObservableObject {
         replace(incoming.snapshot, label: nil, session: session, play: incoming.playing)
         return current != nil && !failed
     }
-    public static let speeds = EarlierPlayback.speeds.map { Float($0) }
+    public static let speeds: [Float] = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
     @Published public private(set) var speed: Float = 1
 
     @Published public private(set) var volume = 100
@@ -438,14 +443,6 @@ public final class LibraryPlayer: ObservableObject {
         preferences.assign(device, enabled: enabled)
         resetTransition()
     }
-
-    #if os(iOS)
-    public func restoreEarlierCurve(_ curve: EarlierCurve) {
-        refreshOutput()
-        preferences.restoreEarlierCurve(curve)
-        resetTransition()
-    }
-    #endif
 
     public func setOutputCurve(_ expected: Equalization, _ settings: SoundSettings) {
         refreshOutput()
@@ -1464,13 +1461,6 @@ public final class LibraryPlayer: ObservableObject {
     public func resumeAccountQueue(_ before: AccountQueue, session: DroppedNeedle.LibrarySession) async throws {
         try await loadCheckedQueue(session) { try await session.recheckQueue(before).snapshot }
     }
-
-    #if os(iOS)
-    public func resumeEarlierQueue(_ reviewed: EarlierQueue, from store: SavedQueues,
-                                   session: DroppedNeedle.LibrarySession) async throws {
-        try await loadCheckedQueue(session) { try await store.recheckEarlier(reviewed, session: session) }
-    }
-    #endif
 
     // Rechecking the source can take a network round trip. Do not replace a newer selection.
     private func loadCheckedQueue(_ session: DroppedNeedle.LibrarySession,

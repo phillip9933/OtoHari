@@ -154,8 +154,8 @@ final class QuickMusicClientTests: ClientFixture {
     func testAnniversaryRemoteDefersModernHomeUntilOpeningTheShelf() async throws {
         let session = try await fixture(providers, challenge, token, #"{"sections":[]}"#, milestones,
             #"{"items":[{"id":"birthday","title":"Song","artist_name":"Band","album_title":"Album","album_id":"record01"}]}"#).link(name: "TV") { _ in }
-        let imported = try XCTUnwrap(EarlierDiscover(#"{"modern":true,"hidden":[],"sections":[{"id":"discover-anniversaries","title":"Birthdays"}]}"#, current: DiscoverLayout()))
-        let order = imported.layout
+        var order = DiscoverLayout(order: "anniversaries")
+        order.rename(.anniversaries, "Birthdays")
         XCTAssertTrue(order.needsAnniversaries([]))
         let home = shortcutsLayout
         let discover = try XCTUnwrap(QuickMusic.shortcuts(home).first { $0.title == "Discover" }?.folder)
