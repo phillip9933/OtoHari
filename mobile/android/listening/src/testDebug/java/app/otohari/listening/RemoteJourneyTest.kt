@@ -15574,7 +15574,7 @@ class RemoteJourneyTest {
             library.preferences.saveGrid(target, layout)
             library.preferences.setStartScreen(app.otohari.core.StartScreen.Player)
             library.preferences.setVisualizer(Visualizer.None)
-            library.preferences.rememberSignal(Visualizer.Radial)
+            library.preferences.rememberSignal(Visualizer.CoronaHalo)
             library.load(app.otohari.core.QueueName(java.util.UUID.randomUUID(), "Test", 1),
                 app.otohari.core.QueueSnapshot(listOf(song), 0, 2000, 0, null))
             library.checkpoint()
@@ -15594,10 +15594,10 @@ class RemoteJourneyTest {
         toggle()
         if (withArt) {
             ui.onNodeWithText(song.title).assertIsDisplayed()
-            assertEquals(Visualizer.Radial, library.preferences.visualizer.value)
+            assertEquals(Visualizer.CoronaHalo, library.preferences.visualizer.value)
             toggle()
         } else {
-            ui.onNodeWithContentDescription("Next visualizer style · Radial spectrum").assertIsDisplayed()
+            ui.onNodeWithContentDescription("Next visualizer style · Solar corona").assertIsDisplayed()
             if (tv) {
                 ui.onNodeWithText("Close").assertIsFocused()
                 press(Key.DirectionRight)
@@ -15608,12 +15608,12 @@ class RemoteJourneyTest {
                     ui.onAllNodes(hasText("♫"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
                 }
                 capture("phone-visual-paused")
-                ui.onNodeWithContentDescription("Next visualizer style · Radial spectrum").performClick()
+                ui.onNodeWithContentDescription("Next visualizer style · Solar corona").performClick()
             }
-            ui.onNodeWithContentDescription("Next visualizer style · Level history").assertIsDisplayed()
+            ui.onNodeWithContentDescription("Next visualizer style · Crystal kaleidoscope").assertIsDisplayed()
             if (tv) press(Key.DirectionCenter) else ui.onNodeWithText("Close").performClick()
             toggle()
-            ui.onNodeWithContentDescription("Next visualizer style · Level history").assertIsDisplayed()
+            ui.onNodeWithContentDescription("Next visualizer style · Crystal kaleidoscope").assertIsDisplayed()
             ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
         }
         ui.onNodeWithText(song.title).assertIsDisplayed()

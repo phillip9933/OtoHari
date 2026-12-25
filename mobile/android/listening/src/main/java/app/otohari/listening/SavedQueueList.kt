@@ -7,6 +7,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -202,6 +203,19 @@ private fun SavedQueueContents(library: LibraryPlayer, store: SavedQueues,
     val area = if (television) Modifier.fillMaxSize() else Modifier.fillMaxWidth().padding(top = 12.dp)
     LazyColumn(area, state = listScroll, contentPadding = PaddingValues(bottom = 48.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (!television && browsing && (current != null || hasQueue)) item(key = "active-queue-status") {
+            ActiveQueueStatusCard(
+                current = current,
+                trackCount = if (hasQueue) order.count else current?.count ?: 0,
+                canSave = hasQueue && !offline,
+                busy = busy,
+                language = language,
+                onSave = {
+                    error = null
+                    creating = true
+                }
+            )
+        }
         item {
             if (!television) {
                 val headerCardShape = RoundedCornerShape(14.dp)
@@ -219,7 +233,7 @@ private fun SavedQueueContents(library: LibraryPlayer, store: SavedQueues,
                             Text(language[InterfaceLabel.EmptyQueues], color = lettering, fontWeight = FontWeight.SemiBold)
                             if (!hasQueue) Text(language[InterfaceLabel.EmptyQueueHint], color = muted)
                         }
-                        if (hasQueue) {
+                        if (hasQueue && (current != null || offline)) {
                             SecondaryButton(onClick = {
                                 error = null
                                 creating = true
@@ -350,19 +364,25 @@ private fun SavedQueueContents(library: LibraryPlayer, store: SavedQueues,
             if (!television) {
                 val activeRow = current?.id == row.id
                 val rowShape = RoundedCornerShape(14.dp)
-                val rowBorder = if (activeRow) lime.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                val rowBorder = if (activeRow) lime else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
                 Column(
                     Modifier
                         .fillMaxWidth()
                         .phonePanel(panel, rowShape)
-                        .border(1.dp, rowBorder, rowShape)
+                        .border(if (activeRow) 1.5.dp else 1.dp, rowBorder, rowShape)
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            if (activeRow) Text(language[InterfaceLabel.CurrentQueue], color = lime,
-                                style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            if (activeRow) Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                ActiveQueueBadge()
+                                Text(language[InterfaceLabel.CurrentQueue], color = lime,
+                                    style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            }
                             Text(row.name, color = lettering, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Text(language.trackCount(row.count), color = muted,
                                 style = MaterialTheme.typography.bodyMedium)
@@ -498,5 +518,77 @@ private fun QueueReview(library: LibraryPlayer, cacheOnly: Boolean, row: QueueNa
                 if (hit.position == state.index) " · " + time else " · 0:00") },
             confirmButton = { Key(language[InterfaceLabel.LoadPaused]) { selected = null; load(hit) } },
             dismissButton = { Key(language[InterfaceLabel.Cancel]) { selected = null } })
+    }
+}
+
+@Composable
+private fun ActiveQueueStatusCard(
+    current: QueueName?,
+    trackCount: Int,
+    canSave: Boolean,
+    busy: Boolean,
+    language: AppLanguage,
+    onSave: () -> Unit
+) {
+    val statusShape = RoundedCornerShape(14.dp)
+    val statusBorder = if (current != null) lime.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .phonePanel(panel, statusShape)
+            .border(1.dp, statusBorder, statusShape)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            ActiveQueueBadge()
+            Text(
+                current?.name ?: "Unsaved queue",
+                Modifier.weight(1f),
+                color = lettering,
+                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                language.trackCount(trackCount),
+                color = muted,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1
+            )
+        }
+        if (current != null) {
+            Text(
+                "Changes to playback order stay in this queue",
+                color = muted,
+                style = MaterialTheme.typography.bodySmall
+            )
+        } else if (canSave) {
+            PrimaryButton(onClick = onSave, enabled = !busy) {
+                Icon(painterResource(R.drawable.oh_bookmark), null, Modifier.size(18.dp))
+                Text(language[InterfaceLabel.SaveQueue], Modifier.padding(start = 6.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActiveQueueBadge() {
+    Surface(
+        color = actionFill,
+        contentColor = actionInk,
+        shape = CircleShape
+    ) {
+        Text(
+            "Active",
+            Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1
+        )
     }
 }

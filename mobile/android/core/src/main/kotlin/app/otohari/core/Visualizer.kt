@@ -31,12 +31,26 @@ enum class Visualizer(val key: String, val title: String, val bands: Boolean = t
     Kaleidoscope("kaleidoscope", "Crystal kaleidoscope"),
     GalaxyDrift("galaxy.drift", "Spiral galaxy"),
     Spectrogram("spectrogram", "Hi-res spectrogram"),
-    LaserGrid("laser.grid", "Synthwave grid");
+    LaserGrid("laser.grid", "Synthwave grid"),
+    FloatingDiscs3D("discs.3d", "Floating discs 3D"),
+    EmberFlow("ember.flow", "Ember flow"),
+    PrismBloom("prism.bloom", "Prism bloom");
 
     val turntable get() = this == Walnut || this == Studio || this == Ivory
     val cassette get() = this == Tape || this == Portable || this == Deck
     val disc get() = this == ClearCD || this == PortableCD
     val audioReactive get() = this != None && !turntable && !cassette && !disc
+    val legacy get() = this in legacyEntries
+    val upgraded get() = when (this) {
+        Stereo -> SilkPhase
+        Spectrum -> WinampBars
+        Mirror -> FrequencyPeaks
+        Radial -> CoronaHalo
+        History -> Spectrogram
+        Aurora -> NebulaWarp
+        Prism -> Kaleidoscope
+        else -> this
+    }
 
     fun label(language: AppLanguage) = when (this) {
         None -> language[InterfaceLabel.VisualNone]
@@ -151,30 +165,57 @@ enum class Visualizer(val key: String, val title: String, val bands: Boolean = t
             AppLanguage.it -> "Griglia synthwave"
             AppLanguage.ja -> "シンセウェーブグリッド"
         }
+        FloatingDiscs3D -> when (language) {
+            AppLanguage.en -> title
+            AppLanguage.fr -> "Disques flottants 3D"
+            AppLanguage.es -> "Discos flotantes 3D"
+            AppLanguage.de -> "Schwebende Scheiben 3D"
+            AppLanguage.it -> "Dischi fluttuanti 3D"
+            AppLanguage.ja -> "フローティングディスク 3D"
+        }
+        EmberFlow -> when (language) {
+            AppLanguage.en -> title
+            AppLanguage.fr -> "Flux de braises"
+            AppLanguage.es -> "Flujo de brasas"
+            AppLanguage.de -> "Glutfluss"
+            AppLanguage.it -> "Flusso di braci"
+            AppLanguage.ja -> "エンバーフロー"
+        }
+        PrismBloom -> when (language) {
+            AppLanguage.en -> title
+            AppLanguage.fr -> "Réfraction du prisme"
+            AppLanguage.es -> "Refracción de prisma"
+            AppLanguage.de -> "Prismenbrechung"
+            AppLanguage.it -> "Rifrazione del prisma"
+            AppLanguage.ja -> "プリズムリフラクション"
+        }
         else -> title
     }
 
     fun signal(last: Visualizer) = when {
-        audioReactive -> this
-        last.audioReactive -> last
-        else -> Spectrum
+        audioReactive -> upgraded
+        last.audioReactive -> last.upgraded
+        else -> WinampBars
     }
 
     val nextSignal: Visualizer get() {
-        val index = signalCycle.indexOf(this)
+        val index = signalCycle.indexOf(upgraded)
         return if (index < 0) signalCycle.first() else signalCycle[(index + 1) % signalCycle.size]
     }
 
     companion object {
-        private val signalCycle = listOf(
-            Stereo, Spectrum, Mirror, Radial, History,
+        private val legacyEntries = setOf(Stereo, Spectrum, Mirror, Radial, History, Aurora, Prism)
+
+        val activeSignals: List<Visualizer> = listOf(
             WinampBars, PhosphorScope, PlasmaFlow, AmbientHalo,
-            Aurora, Prism,
             Stargate3D, NebulaWarp, FrequencyPeaks, SilkPhase,
-            CoronaHalo, Kaleidoscope, GalaxyDrift, Spectrogram, LaserGrid
+            CoronaHalo, Kaleidoscope, GalaxyDrift, Spectrogram, LaserGrid,
+            FloatingDiscs3D, EmberFlow, PrismBloom
         )
 
-        fun restore(key: String?) = entries.firstOrNull { it.key == key } ?: None
+        private val signalCycle = activeSignals
+
+        fun restore(key: String?) = (entries.firstOrNull { it.key == key } ?: None).upgraded
     }
 }
 
@@ -541,6 +582,64 @@ class VisualTrace(val mode: Visualizer) {
                     PlotPoint((500.0 + cos(a) * sunR).coerceIn(40.0, 960.0), (horizonY - 6.0 + sin(a) * sunR).coerceIn(40.0, horizonY))
                 }
                 paths.add(LightPath(sun, Light.Warm, 5.0, 0.94, fill = 0.18 + 0.12 * mid, base = horizonY))
+            }
+            Visualizer.FloatingDiscs3D -> {
+                val bass = (levels[0] + levels[1]) * 0.5
+                val mid = (levels[2] + levels[3] + levels[4]) / 3.0
+                for (disc in 0 until 14) {
+                    val seed = (disc * 0.6180339) % 1.0
+                    val z = 0.25 + 0.75 * seed
+                    val persp = 1.0 / (0.45 + z * 0.95)
+                    val angle = seed * 2.0 * PI * 3.0 + bass * 0.8 + mid * 0.5
+                    val orbitR = (110.0 + 220.0 * seed) * (1.0 + 0.2 * bass)
+                    val cx = 500.0 + cos(angle) * orbitR * persp
+                    val cy = 500.0 + sin(angle * 0.85) * orbitR * 0.78 * persp
+                    val band = curve(levels, disc / 13.0)
+                    val r = (70.0 + 45.0 * (disc % 4) / 3.0) * persp * (0.85 + 0.45 * band)
+                    val tilt = 0.45 + 0.45 * abs(cos(disc * 1.1 + mid))
+                    val pts = (0..24).map { step ->
+                        val a = step * (2.0 * PI / 24.0)
+                        PlotPoint((cx + cos(a) * r).coerceIn(20.0, 980.0), (cy + sin(a) * r * tilt).coerceIn(20.0, 980.0))
+                    }
+                    paths.add(LightPath(pts, if (disc % 2 == 0) Light.Cool else Light.Echo, (2.2 + persp * 1.6).coerceAtLeast(1.5), (0.95 - z * 0.55).coerceIn(0.25, 0.95), fill = 0.08))
+                }
+            }
+            Visualizer.EmberFlow -> {
+                val bass = (levels[0] + levels[1]) * 0.5
+                val mid = (levels[2] + levels[3] + levels[4]) / 3.0
+                val treble = (levels[5] + levels[6] + levels[7]) / 3.0
+                for (ribbon in 0 until 7) {
+                    val baseX = 500.0 + (ribbon - 3.0) * 86.0
+                    val amp = curve(levels, ribbon / 6.0)
+                    val topY = (140.0 + abs(ribbon - 3.0) * 45.0 - amp * 85.0 - bass * 35.0).coerceIn(55.0, 760.0)
+                    val trace = (0..24).map { step ->
+                        val t = step / 24.0
+                        val y = 920.0 - t * (920.0 - topY)
+                        val sway = sin(t * 4.2 + ribbon * 1.1 + mid * 2.2) * (32.0 + 48.0 * treble) * t
+                        PlotPoint((baseX * (1.0 - 0.18 * t) + 500.0 * 0.18 * t + sway).coerceIn(20.0, 980.0), y.coerceIn(20.0, 980.0))
+                    }
+                    paths.add(LightPath(trace, Light.Warm, 4.5, (0.55 + 0.4 * amp).coerceIn(0.2, 0.95)))
+                }
+            }
+            Visualizer.PrismBloom -> {
+                val bass = (levels[0] + levels[1]) * 0.5
+                val mid = (levels[2] + levels[3] + levels[4]) / 3.0
+                val treble = (levels[5] + levels[6] + levels[7]) / 3.0
+                val prismR = 135.0 + bass * 42.0
+                val rot = mid * 0.85
+                val crystal = (0..6).map { v ->
+                    val a = rot + v * (2.0 * PI / 6.0)
+                    PlotPoint((500.0 + cos(a) * prismR).coerceIn(20.0, 980.0), (500.0 + sin(a) * prismR).coerceIn(20.0, 980.0))
+                }
+                paths.add(LightPath(crystal, Light.White, 5.0, 0.92, fill = 0.12))
+                for (ray in 0 until 12) {
+                    val t = ray / 11.0
+                    val a = rot + ray * (2.0 * PI / 12.0)
+                    val len = (prismR + 90.0 + curve(levels, t, true) * 240.0 + treble * 60.0).coerceIn(prismR + 20.0, 470.0)
+                    line(500.0 + cos(a) * prismR, 500.0 + sin(a) * prismR,
+                        (500.0 + cos(a) * len).coerceIn(20.0, 980.0), (500.0 + sin(a) * len).coerceIn(20.0, 980.0),
+                        Light.Rainbow, 4.0, 0.85)
+                }
             }
         }
         return paths

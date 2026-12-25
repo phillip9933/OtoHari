@@ -5,7 +5,8 @@ import org.junit.Test
 
 class VisualizerTest {
     @Test fun liveStylesHaveDistinctLabelsInEveryLanguage() {
-        val modes = Visualizer.entries.filter { it.audioReactive }
+        val modes = Visualizer.activeSignals
+        assertEquals(16, modes.size)
         for (language in AppLanguage.entries) {
             assertEquals(modes.size, modes.map { it.label(language) }.distinct().size)
             for (mode in modes) assertEquals(language == AppLanguage.en, mode.title == mode.label(language))
@@ -51,7 +52,7 @@ class VisualizerTest {
     @Test fun allDisplaysFollowRealValuesAndStayInsideTheCover() {
         assertEquals(Visualizer.None, Visualizer.restore("future"))
         for (mode in Visualizer.entries) {
-            assertEquals(mode, Visualizer.restore(mode.key))
+            assertEquals(mode.upgraded, Visualizer.restore(mode.key))
             val trace = VisualTrace(mode)
             val count = if (mode.bands) 8 else 2
             assertTrue(trace.paths().isEmpty())
@@ -101,20 +102,46 @@ class VisualizerTest {
     }
 
     @Test fun nextSignalVisitsEveryAudioReactiveModeInSingleCycle() {
-        val reactive = Visualizer.entries.filter { it.audioReactive }.toSet()
-        assertEquals(20, reactive.size)
-        assertEquals(29, Visualizer.entries.size)
+        val active = Visualizer.activeSignals.toSet()
+        assertEquals(16, active.size)
+        assertTrue(active.all { it.audioReactive && !it.legacy })
+        assertEquals(32, Visualizer.entries.size)
         assertEquals(Visualizer.entries.size, Visualizer.entries.map { it.key }.distinct().size)
         val visited = mutableListOf<Visualizer>()
-        var current = Visualizer.Stereo
-        repeat(reactive.size) {
+        var current = Visualizer.WinampBars
+        repeat(active.size) {
             visited.add(current)
             current = current.nextSignal
         }
-        assertEquals(Visualizer.Stereo, current)
-        assertEquals(reactive, visited.toSet())
-        assertEquals(Visualizer.Stereo, Visualizer.LaserGrid.nextSignal)
-        assertEquals(Visualizer.History, Visualizer.Radial.nextSignal)
+        assertEquals(Visualizer.WinampBars, current)
+        assertEquals(active, visited.toSet())
+        assertEquals(Visualizer.WinampBars, Visualizer.PrismBloom.nextSignal)
+        assertEquals(Visualizer.FloatingDiscs3D, Visualizer.LaserGrid.nextSignal)
+        assertEquals(Visualizer.Kaleidoscope, Visualizer.CoronaHalo.nextSignal)
+    }
+
+    @Test fun retiredLegacyModesUpgradeCleanly() {
+        val upgrades = mapOf(
+            Visualizer.Stereo to Visualizer.SilkPhase,
+            Visualizer.Spectrum to Visualizer.WinampBars,
+            Visualizer.Mirror to Visualizer.FrequencyPeaks,
+            Visualizer.Radial to Visualizer.CoronaHalo,
+            Visualizer.History to Visualizer.Spectrogram,
+            Visualizer.Aurora to Visualizer.NebulaWarp,
+            Visualizer.Prism to Visualizer.Kaleidoscope
+        )
+        assertEquals(upgrades.keys, Visualizer.entries.filter { it.legacy }.toSet())
+        for ((legacy, modern) in upgrades) {
+            assertTrue(legacy.legacy)
+            assertFalse(modern.legacy)
+            assertFalse(legacy in Visualizer.activeSignals)
+            assertEquals(modern, legacy.upgraded)
+            assertEquals(modern, Visualizer.restore(legacy.key))
+            assertEquals(modern, Visualizer.None.signal(legacy))
+            assertEquals(modern, legacy.signal(Visualizer.None))
+        }
+        assertEquals(Visualizer.WinampBars, Visualizer.None.signal(Visualizer.None))
+        assertEquals(Visualizer.EmberFlow, Visualizer.None.signal(Visualizer.EmberFlow))
     }
 
     @Test fun winampBarsHoldAndDecayPeaksOverQuietFrames() {
@@ -154,9 +181,10 @@ class VisualizerTest {
         val vibes = listOf(
             Visualizer.Stargate3D, Visualizer.NebulaWarp, Visualizer.FrequencyPeaks,
             Visualizer.SilkPhase, Visualizer.CoronaHalo, Visualizer.Kaleidoscope,
-            Visualizer.GalaxyDrift, Visualizer.Spectrogram, Visualizer.LaserGrid
+            Visualizer.GalaxyDrift, Visualizer.Spectrogram, Visualizer.LaserGrid,
+            Visualizer.FloatingDiscs3D, Visualizer.EmberFlow, Visualizer.PrismBloom
         )
-        assertEquals(9, vibes.size)
+        assertEquals(12, vibes.size)
         for (mode in vibes) {
             assertTrue(mode.audioReactive)
             assertTrue(mode.bands)

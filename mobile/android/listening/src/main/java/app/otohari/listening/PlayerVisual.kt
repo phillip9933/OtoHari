@@ -51,15 +51,14 @@ private enum class VisualGroup(val title: String, val modes: List<Visualizer>) {
     Vibes("Vibes · 3D & MilkDrop", listOf(
         Visualizer.Stargate3D, Visualizer.NebulaWarp, Visualizer.FrequencyPeaks,
         Visualizer.SilkPhase, Visualizer.CoronaHalo, Visualizer.Kaleidoscope,
-        Visualizer.GalaxyDrift, Visualizer.Spectrogram, Visualizer.LaserGrid
+        Visualizer.GalaxyDrift, Visualizer.Spectrogram, Visualizer.LaserGrid,
+        Visualizer.FloatingDiscs3D, Visualizer.EmberFlow, Visualizer.PrismBloom
     )),
     Retro("Retro / Winamp-Inspired", listOf(
-        Visualizer.WinampBars, Visualizer.PhosphorScope, Visualizer.Stereo,
-        Visualizer.Spectrum, Visualizer.Mirror, Visualizer.History
+        Visualizer.WinampBars, Visualizer.PhosphorScope
     )),
     Modern("Modern Reactive", listOf(
-        Visualizer.PlasmaFlow, Visualizer.AmbientHalo, Visualizer.Radial,
-        Visualizer.Aurora, Visualizer.Prism
+        Visualizer.PlasmaFlow, Visualizer.AmbientHalo
     ))
 }
 
@@ -82,6 +81,9 @@ private fun Visualizer.tagline(): String = when (this) {
     Visualizer.GalaxyDrift -> "Tilted 3-arm spiral galaxy & starfield"
     Visualizer.Spectrogram -> "Scrolling waterfall heatmap & live trace"
     Visualizer.LaserGrid -> "Perspective synthwave horizon & bass sun"
+    Visualizer.FloatingDiscs3D -> "Depth-sorted 3D harmonic discs & orbital drift"
+    Visualizer.EmberFlow -> "Luminous laminar flame ribbons & glowing embers"
+    Visualizer.PrismBloom -> "Faceted crystal refraction & chromatic beams"
     Visualizer.WinampBars -> "Segmented LED bars with peak caps"
     Visualizer.PhosphorScope -> "Glowing CRT trace with trails"
     Visualizer.Stereo -> "Dual-channel L/R level meters"
@@ -314,7 +316,7 @@ private fun VisualizerPickerDialog(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     for (style in pair) {
-                                        val isSelected = fullVisual == null && mode == style
+                                        val isSelected = fullVisual == null && mode.upgraded == style
                                         VisualPreviewCard(
                                             style = style,
                                             title = style.label(language),
@@ -732,7 +734,8 @@ private fun VisualPreviewSwatch(mode: Visualizer, accent: Color, palette: Visual
             }
             Visualizer.Stargate3D, Visualizer.NebulaWarp, Visualizer.FrequencyPeaks,
             Visualizer.SilkPhase, Visualizer.CoronaHalo, Visualizer.Kaleidoscope,
-            Visualizer.GalaxyDrift, Visualizer.Spectrogram, Visualizer.LaserGrid -> {
+            Visualizer.GalaxyDrift, Visualizer.Spectrogram, Visualizer.LaserGrid,
+            Visualizer.FloatingDiscs3D, Visualizer.EmberFlow, Visualizer.PrismBloom -> {
                 drawVibeSwatch(mode, accent, palette)
             }
         }
@@ -745,11 +748,12 @@ internal fun FullVisual(account: DroppedNeedle.Session, library: LibraryPlayer, 
                         change: (Visualizer) -> Unit, close: () -> Unit) {
     androidx.activity.compose.BackHandler(onBack = close)
     val language = LocalLanguage.current.active
+    val activeMode = mode.upgraded
     Column(Modifier.fillMaxSize().safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally) {
             Box(Modifier.weight(1f, fill = false), contentAlignment = Alignment.Center) {
-                PlayerVisual(account, library, track, mode, Modifier.aspectRatio(1f), active)
+                PlayerVisual(account, library, track, activeMode, Modifier.aspectRatio(1f), active)
             }
             Text(track.title, Modifier.padding(top = 12.dp), color = lettering, maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, fontSize = 20.sp,
@@ -760,7 +764,7 @@ internal fun FullVisual(account: DroppedNeedle.Session, library: LibraryPlayer, 
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             EntryKey(language[InterfaceLabel.Close], television, click = close)
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                LabeledKey(mode.label(language) + "  ›", language[InterfaceLabel.VisualNext] + " · " + mode.label(language), false) { change(mode.nextSignal) }
+                LabeledKey(activeMode.label(language) + "  ›", language[InterfaceLabel.VisualNext] + " · " + activeMode.label(language), false) { change(activeMode.nextSignal) }
             }
             TransportKey(if (playing) language[InterfaceLabel.Pause] else language[InterfaceLabel.Play],
                 if (playing) Transport.Pause else Transport.Play, click = library::toggle)
@@ -768,11 +772,11 @@ internal fun FullVisual(account: DroppedNeedle.Session, library: LibraryPlayer, 
     }
 }
 
-private val Visualizer.usesLiveCanvas get() = when (this) {
+private val Visualizer.usesLiveCanvas get() = when (upgraded) {
     Visualizer.WinampBars, Visualizer.PhosphorScope, Visualizer.PlasmaFlow, Visualizer.AmbientHalo,
     Visualizer.Stargate3D, Visualizer.NebulaWarp, Visualizer.FrequencyPeaks, Visualizer.SilkPhase,
     Visualizer.CoronaHalo, Visualizer.Kaleidoscope, Visualizer.GalaxyDrift, Visualizer.Spectrogram,
-    Visualizer.LaserGrid -> true
+    Visualizer.LaserGrid, Visualizer.FloatingDiscs3D, Visualizer.EmberFlow, Visualizer.PrismBloom -> true
     else -> false
 }
 
@@ -781,7 +785,7 @@ internal fun PlayerVisual(account: DroppedNeedle.Session, player: LibraryPlayer,
                           modifier: Modifier, active: Boolean, interactive: Boolean = true, artwork: PlayerTile? = null) {
     val language = LocalLanguage.current.active
     val layout = if (selected == Visualizer.None) artwork?.artwork else null
-    val mode = layout?.mode(artwork?.playerFinish) ?: selected
+    val mode = (layout?.mode(artwork?.playerFinish) ?: selected).upgraded
     if (mode == Visualizer.None || !active) {
         Cover(account, track, modifier, player.downloads)
         return
@@ -911,15 +915,16 @@ private fun LiveCanvasVisualizer(
     modifier: Modifier,
     language: AppLanguage
 ) {
-    var frame by remember(mode, track) { mutableStateOf<LiveVisualFrame?>(null) }
-    var unavailable by remember(mode, track) { mutableStateOf(false) }
-    var paused by remember(mode, track) { mutableStateOf(false) }
+    val activeMode = mode.upgraded
+    var frame by remember(activeMode, track) { mutableStateOf<LiveVisualFrame?>(null) }
+    var unavailable by remember(activeMode, track) { mutableStateOf(false) }
+    var paused by remember(activeMode, track) { mutableStateOf(false) }
     val accent = lime
     val visualPalette by player.preferences.visualPalette.collectAsState()
     val visualSpeed by player.preferences.visualSpeed.collectAsState()
     val currentSpeed by rememberUpdatedState(visualSpeed)
 
-    LaunchedEffect(player, mode, track) {
+    LaunchedEffect(player, activeMode, track) {
         val smoothedBands = FloatArray(8)
         val bars = FloatArray(24)
         val peaks = FloatArray(24)
@@ -1056,10 +1061,10 @@ private fun LiveCanvasVisualizer(
         }
     }
 
-    val backdrop = vibeBackdrop(mode)
+    val backdrop = vibeBackdrop(activeMode)
     Box(
         modifier.clip(RoundedCornerShape(16.dp)).background(backdrop)
-            .semantics { contentDescription = mode.label(language) },
+            .semantics { contentDescription = activeMode.label(language) },
         contentAlignment = Alignment.Center
     ) {
         val current = frame
@@ -1075,16 +1080,16 @@ private fun LiveCanvasVisualizer(
             }
         } else {
             Canvas(Modifier.fillMaxSize()) {
-                when (mode) {
+                when (activeMode) {
                     Visualizer.WinampBars -> drawWinampBars(current, accent, visualPalette)
                     Visualizer.PhosphorScope -> drawPhosphorScope(current, visualPalette)
                     Visualizer.PlasmaFlow -> drawPlasmaFlow(current, accent, visualPalette)
                     Visualizer.AmbientHalo -> drawAmbientHalo(current, accent, visualPalette)
-                    else -> drawVibeVisualizer(mode, current, accent, visualPalette)
+                    else -> drawVibeVisualizer(activeMode, current, accent, visualPalette)
                 }
             }
             Text(
-                mode.label(language),
+                activeMode.label(language),
                 Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
                 color = Color(0xffd2daed),
                 fontSize = 13.sp

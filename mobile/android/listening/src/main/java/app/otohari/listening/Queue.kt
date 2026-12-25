@@ -291,6 +291,9 @@ internal fun ColumnScope.Queue(library: LibraryPlayer, tracks: List<Track>, inde
             if (!selecting && live == null && (tracks.isNotEmpty() || !session.offlineOnly)) AlbumIcon(language[InterfaceLabel.QueueMenu], R.drawable.oh_ellipsis_vertical, click = ::openOptions)
         }
     }
+    if (!television && saved != null && live == null && (name != null || tracks.isNotEmpty())) {
+        ActiveQueueSwitcherPill(named = name != null) { showSaved = true }
+    }
 
     if (!session.offlineOnly && (television || live != null)) Row(verticalAlignment = Alignment.CenterVertically) {
         if (television) JamButton(session, library, expired)
@@ -779,6 +782,57 @@ private fun GuestDJQueueBadge(
                     style = MaterialTheme.typography.labelLarge,
                     color = lettering,
                     maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActiveQueueSwitcherPill(named: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(
+            onClick = onClick,
+            color = if (named) lime.copy(alpha = 0.14f) else phoneRaised,
+            contentColor = lettering,
+            shape = CircleShape,
+            border = BorderStroke(
+                1.dp,
+                if (named) lime.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant
+            ),
+            modifier = Modifier.heightIn(min = 38.dp)
+        ) {
+            Row(
+                Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (named) {
+                    val activeColor = lime
+                    Canvas(Modifier.size(10.dp)) {
+                        drawCircle(activeColor.copy(alpha = 0.28f))
+                        drawCircle(activeColor, radius = 3.dp.toPx())
+                    }
+                } else {
+                    Icon(painterResource(R.drawable.oh_list_music), null, Modifier.size(15.dp), tint = muted)
+                }
+                Text(
+                    if (named) "Named queue · Active" else "Unsaved queue · Switch or save",
+                    Modifier.weight(1f, fill = false),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (named) FontWeight.SemiBold else FontWeight.Medium,
+                    color = lettering,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Icon(
+                    painterResource(R.drawable.oh_chevron_down),
+                    null,
+                    Modifier.size(14.dp),
+                    tint = if (named) lime else muted
                 )
             }
         }

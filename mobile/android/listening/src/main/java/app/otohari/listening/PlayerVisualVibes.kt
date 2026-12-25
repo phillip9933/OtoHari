@@ -2,12 +2,14 @@ package app.otohari.listening
 
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.withTransform
 import app.otohari.core.VisualPalette
 import app.otohari.core.Visualizer
 import kotlin.math.*
@@ -24,13 +26,16 @@ private val VibeAmber = Color(0xffffb84d)
 private val VibeGold = Color(0xffffd16e)
 private val VibeIvory = Color(0xfff4f8eb)
 
-internal fun vibeBackdrop(mode: Visualizer): Color = when (mode) {
+internal fun vibeBackdrop(mode: Visualizer): Color = when (mode.upgraded) {
     Visualizer.PhosphorScope -> Color(0xff050c09)
     Visualizer.FrequencyPeaks, Visualizer.Spectrogram -> VibeObsidian
-    Visualizer.Stargate3D, Visualizer.NebulaWarp, Visualizer.GalaxyDrift, Visualizer.LaserGrid -> VibeDeepSpace
+    Visualizer.Stargate3D, Visualizer.NebulaWarp, Visualizer.GalaxyDrift,
+    Visualizer.LaserGrid, Visualizer.FloatingDiscs3D -> VibeDeepSpace
     Visualizer.Kaleidoscope -> Color(0xff080710)
     Visualizer.CoronaHalo -> Color(0xff08060a)
     Visualizer.SilkPhase -> Color(0xff060a0f)
+    Visualizer.EmberFlow -> Color(0xff0c0605)
+    Visualizer.PrismBloom -> Color(0xff070811)
     else -> Color(0xff070b15)
 }
 
@@ -40,7 +45,7 @@ internal fun DrawScope.drawVibeVisualizer(
     accent: Color,
     palette: VisualPalette = VisualPalette.Auto
 ) {
-    when (mode) {
+    when (mode.upgraded) {
         Visualizer.Stargate3D -> drawStargate3D(frame, accent, palette)
         Visualizer.NebulaWarp -> drawNebulaWarp(frame, accent, palette)
         Visualizer.FrequencyPeaks -> drawFrequencyPeaks(frame, accent, palette)
@@ -50,6 +55,9 @@ internal fun DrawScope.drawVibeVisualizer(
         Visualizer.GalaxyDrift -> drawGalaxyDrift(frame, accent, palette)
         Visualizer.Spectrogram -> drawSpectrogram(frame, accent, palette)
         Visualizer.LaserGrid -> drawLaserGrid(frame, accent, palette)
+        Visualizer.FloatingDiscs3D -> drawFloatingDiscs3D(frame, accent, palette)
+        Visualizer.EmberFlow -> drawEmberFlow(frame, accent, palette)
+        Visualizer.PrismBloom -> drawPrismBloom(frame, accent, palette)
         else -> Unit
     }
 }
@@ -59,7 +67,7 @@ internal fun DrawScope.drawVibeSwatch(
     accent: Color,
     palette: VisualPalette = VisualPalette.Auto
 ): Boolean {
-    when (mode) {
+    when (mode.upgraded) {
         Visualizer.Stargate3D -> swatchStargate3D(accent, palette)
         Visualizer.NebulaWarp -> swatchNebulaWarp(accent, palette)
         Visualizer.FrequencyPeaks -> swatchFrequencyPeaks(accent, palette)
@@ -69,6 +77,9 @@ internal fun DrawScope.drawVibeSwatch(
         Visualizer.GalaxyDrift -> swatchGalaxyDrift(accent, palette)
         Visualizer.Spectrogram -> swatchSpectrogram(accent, palette)
         Visualizer.LaserGrid -> swatchLaserGrid(accent, palette)
+        Visualizer.FloatingDiscs3D -> swatchFloatingDiscs3D(accent, palette)
+        Visualizer.EmberFlow -> swatchEmberFlow(accent, palette)
+        Visualizer.PrismBloom -> swatchPrismBloom(accent, palette)
         else -> return false
     }
     return true
@@ -945,6 +956,353 @@ private fun DrawScope.drawLaserGrid(frame: LiveVisualFrame, accent: Color, palet
 }
 
 // ---------------------------------------------------------------------------
+// 10. Floating Discs 3D — Vibralizer Discs 3D (14 depth-sorted harmonic discs)
+// ---------------------------------------------------------------------------
+private fun DrawScope.drawFloatingDiscs3D(frame: LiveVisualFrame, accent: Color, palette: VisualPalette) {
+    val colors = resolveVibeColors(palette, lerp(VibeLime, accent, 0.35f), VibeCyan, VibeViolet)
+    val cx = size.width * 0.5f
+    val cy = size.height * 0.5f
+    val center = Offset(cx, cy)
+    val minDim = size.minDimension
+
+    // Soft orbital depth glow
+    drawCircle(
+        Brush.radialGradient(
+            listOf(
+                colors.secondary.copy(alpha = 0.22f + 0.18f * frame.bass),
+                colors.glow.copy(alpha = 0.10f + 0.10f * frame.energy),
+                Color.Transparent
+            ),
+            center,
+            minDim * 0.60f
+        ),
+        minDim * 0.60f,
+        center
+    )
+
+    data class DiscSpec(
+        val index: Int,
+        val z: Float,
+        val persp: Float,
+        val px: Float,
+        val py: Float,
+        val radius: Float,
+        val tilt: Float,
+        val spinDeg: Float,
+        val band: Float
+    )
+
+    val discCount = 14
+    val discs = ArrayList<DiscSpec>(discCount)
+    for (i in 0 until discCount) {
+        val seed = (i * 0.6180339887f) % 1f
+        val z = (0.80f + 0.50f * sin(frame.time * 0.45f + i * 0.92f) - 0.12f * frame.bass).coerceIn(0.22f, 1.40f)
+        val persp = 1f / (0.45f + z * 0.95f)
+        val dir = if (i % 2 == 0) 1f else -1f
+        val orbitAngle = seed * 2f * PI.toFloat() * 3f + frame.time * (0.28f + 0.13f * (i % 3)) * dir + frame.bass * 0.42f
+        val orbitR = minDim * (0.12f + 0.26f * seed) * (1f + 0.24f * frame.bass)
+        val worldX = cos(orbitAngle) * orbitR
+        val worldY = sin(orbitAngle * 0.85f + i * 0.42f) * orbitR * 0.78f
+        val px = cx + worldX * persp
+        val py = cy + worldY * persp
+        val band = sampleBand(frame.bands, i / (discCount - 1f))
+        val radius = minDim * (0.072f + 0.052f * ((i % 4) / 3f)) * persp * (0.86f + 0.46f * band + 0.14f * frame.beatPulse)
+        val tilt = 0.40f + 0.48f * cos(frame.time * 0.62f + i * 1.15f).absoluteValue
+        val spinDeg = Math.toDegrees((frame.phase * (0.45f + 0.15f * (i % 3)) * dir + i * 0.7f).toDouble()).toFloat()
+        discs.add(DiscSpec(i, z, persp, px, py, radius, tilt, spinDeg, band))
+    }
+
+    // Painter's algorithm: far -> near
+    discs.sortByDescending { it.z }
+
+    for (d in discs) {
+        val baseCol = when (d.index % 3) {
+            0 -> colors.primary
+            1 -> colors.secondary
+            else -> colors.glow
+        }
+        val depthFade = (1.14f - d.z * 0.50f).coerceIn(0.24f, 0.94f)
+        val discCol = lerp(baseCol, VibeIvory, (1f - d.z).coerceIn(0f, 1f) * 0.18f)
+        val rx = d.radius
+        val ry = d.radius * d.tilt
+        val ovalTopLeft = Offset(-rx, -ry)
+        val ovalSize = Size(rx * 2f, ry * 2f)
+
+        withTransform({
+            translate(d.px, d.py)
+            rotate(d.spinDeg, Offset.Zero)
+        }) {
+            // Translucent disc body
+            drawOval(
+                Brush.radialGradient(
+                    listOf(
+                        discCol.copy(alpha = depthFade * (0.28f + 0.20f * d.band)),
+                        discCol.copy(alpha = depthFade * 0.10f),
+                        Color.Transparent
+                    ),
+                    Offset.Zero,
+                    rx * 1.05f
+                ),
+                ovalTopLeft,
+                ovalSize
+            )
+            // Inner harmonic ring & spinning tick
+            drawOval(
+                discCol.copy(alpha = depthFade * 0.36f),
+                Offset(-rx * 0.56f, -ry * 0.56f),
+                Size(rx * 1.12f, ry * 1.12f),
+                style = Stroke(1.0f)
+            )
+            drawLine(
+                VibeIvory.copy(alpha = depthFade * 0.42f),
+                Offset(rx * 0.56f, 0f),
+                Offset(rx * 0.96f, 0f),
+                strokeWidth = 1.2f,
+                cap = StrokeCap.Round
+            )
+            // Outer rim glow + crisp rim
+            val rimStroke = (1.3f + d.persp * 1.1f).coerceIn(1.1f, 3.4f)
+            drawOval(discCol.copy(alpha = depthFade * 0.22f), ovalTopLeft, ovalSize, style = Stroke(rimStroke * 2.8f))
+            drawOval(discCol.copy(alpha = depthFade * 0.86f), ovalTopLeft, ovalSize, style = Stroke(rimStroke))
+            // Crisp specular rim arc
+            drawArc(
+                color = VibeIvory.copy(alpha = depthFade * 0.82f),
+                startAngle = -142f,
+                sweepAngle = 92f,
+                useCenter = false,
+                topLeft = ovalTopLeft,
+                size = ovalSize,
+                style = Stroke((rimStroke * 0.65f).coerceAtLeast(1f), cap = StrokeCap.Round)
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 11. Ember Flow — Vibralizer Fire (laminar flame ribbons & drifting sparks)
+// ---------------------------------------------------------------------------
+private fun DrawScope.drawEmberFlow(frame: LiveVisualFrame, accent: Color, palette: VisualPalette) {
+    val colors = resolveVibeColors(
+        palette,
+        defaultPrimary = Color(0xffff9a3c),
+        defaultSecondary = Color(0xffff4d4d),
+        defaultGlow = Color(0xffffe07d)
+    )
+    val w = size.width
+    val h = size.height
+    val cx = w * 0.5f
+    val minDim = size.minDimension
+
+    // Warm hearth bloom rising from bottom center
+    val hearthCenter = Offset(cx, h * 0.90f)
+    drawCircle(
+        Brush.radialGradient(
+            listOf(
+                colors.glow.copy(alpha = 0.26f + 0.18f * frame.bass),
+                colors.secondary.copy(alpha = 0.22f + 0.16f * frame.energy),
+                Color.Transparent
+            ),
+            hearthCenter,
+            minDim * (0.58f + 0.16f * frame.bass)
+        ),
+        minDim * (0.58f + 0.16f * frame.bass),
+        hearthCenter
+    )
+
+    // 7 silky upward laminar flame ribbons
+    val ribbons = 7
+    val steps = 36
+    for (rIdx in 0 until ribbons) {
+        val norm = (rIdx - (ribbons - 1) * 0.5f) / ((ribbons - 1) * 0.5f)
+        val band = sampleBand(frame.bands, rIdx / (ribbons - 1f))
+        val baseX = cx + norm * w * 0.28f
+        val yStart = h * 0.93f
+        val yEnd = h * (0.14f + 0.14f * norm.absoluteValue - 0.11f * band - 0.05f * frame.beatPulse).coerceIn(0.06f, 0.42f)
+
+        val path = Path()
+        for (s in 0..steps) {
+            val t = s / steps.toFloat()
+            val y = lerpf(yStart, yEnd, t)
+            val converge = lerpf(baseX, cx + norm * w * 0.06f, t * 0.72f)
+            val swayAmp = minDim * (0.040f + 0.055f * frame.mid + 0.030f * band) * sin(t * PI.toFloat() * 0.85f)
+            val sway = sin(t * 4.4f - frame.phase * (1.20f + 0.14f * (rIdx % 3)) + rIdx * 1.05f) * swayAmp
+            val ripple = cos(t * 8.5f - frame.phase * 1.75f + rIdx) * minDim * 0.012f * frame.treble * t
+            val x = converge + sway + ripple
+            if (s == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+
+        val flameBrush = Brush.verticalGradient(
+            listOf(
+                Color.Transparent,
+                colors.glow.copy(alpha = 0.88f),
+                colors.primary.copy(alpha = 0.94f),
+                colors.secondary.copy(alpha = 0.86f)
+            ),
+            startY = yEnd,
+            endY = yStart
+        )
+        val glowW = 14f + band * 10f
+        drawPath(path, flameBrush, alpha = 0.16f + 0.12f * band, style = Stroke(glowW, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawPath(path, flameBrush, alpha = 0.78f + 0.18f * frame.energy, style = Stroke(3.8f + band * 2.0f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawPath(
+            path,
+            Brush.verticalGradient(
+                listOf(Color.Transparent, VibeIvory.copy(alpha = 0.75f), colors.glow.copy(alpha = 0.65f)),
+                startY = yEnd,
+                endY = yStart
+            ),
+            alpha = 0.50f + 0.35f * band,
+            style = Stroke(1.3f, cap = StrokeCap.Round)
+        )
+    }
+
+    // 28 drifting glowing ember sparks
+    for (s in 0 until 28) {
+        val seed = (s * 0.6180339f) % 1f
+        val rise = (seed + frame.time * (0.20f + 0.12f * (s % 4)) * (0.7f + 0.6f * frame.energy)) % 1f
+        val ey = lerpf(h * 0.92f, h * 0.08f, rise)
+        val spread = ((seed * 2.71828f) % 1f) - 0.5f
+        val ex = cx + spread * w * (0.62f - 0.24f * rise) +
+            sin(rise * 6.5f - frame.phase * 0.85f + s * 0.9f) * minDim * 0.042f
+        val fade = sin(rise * PI.toFloat()).coerceIn(0f, 1f)
+        val alpha = (fade * (0.48f + 0.48f * frame.treble)).coerceIn(0.08f, 0.96f)
+        val col = when (s % 3) {
+            0 -> colors.glow
+            1 -> colors.primary
+            else -> lerp(colors.glow, VibeIvory, 0.45f)
+        }
+        val sparkR = (1.4f + (s % 3) * 0.7f + frame.beatPulse * 1.3f) * (0.65f + 0.35f * fade)
+        drawCircle(col.copy(alpha = alpha * 0.30f), sparkR * 2.8f, Offset(ex, ey))
+        drawCircle(col.copy(alpha = alpha), sparkR, Offset(ex, ey))
+        if (frame.treble > 0.25f) {
+            drawLine(
+                col.copy(alpha = alpha * 0.55f),
+                Offset(ex, ey),
+                Offset(ex, (ey + sparkR * (2.2f + 2.8f * frame.treble)).coerceAtMost(h * 0.95f)),
+                strokeWidth = sparkR * 0.85f,
+                cap = StrokeCap.Round
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 12. Prism Bloom — MilkDrop Refraction (faceted crystal & chromatic beams)
+// ---------------------------------------------------------------------------
+private fun DrawScope.drawPrismBloom(frame: LiveVisualFrame, accent: Color, palette: VisualPalette) {
+    val colors = resolveVibeColors(palette, lerp(VibeLime, accent, 0.30f), VibeCyan, VibeMagenta)
+    val cx = size.width * 0.5f
+    val cy = size.height * 0.5f
+    val center = Offset(cx, cy)
+    val minDim = size.minDimension
+    val maxR = minDim * 0.48f
+
+    val spectrum = if (palette == VisualPalette.Auto) {
+        listOf(VibeCyan, VibeMint, VibeLime, VibeGold, Color(0xffff6b9d), VibeViolet)
+    } else {
+        listOf(
+            colors.secondary,
+            lerp(colors.secondary, colors.primary, 0.5f),
+            colors.primary,
+            lerp(colors.primary, colors.glow, 0.5f),
+            colors.glow,
+            lerp(colors.glow, colors.secondary, 0.5f)
+        )
+    }
+
+    // Volumetric caustic halos behind crystal
+    drawCircle(
+        Brush.radialGradient(
+            listOf(
+                VibeIvory.copy(alpha = 0.22f + 0.18f * frame.beatPulse),
+                colors.secondary.copy(alpha = 0.20f + 0.16f * frame.bass),
+                colors.glow.copy(alpha = 0.12f + 0.10f * frame.mid),
+                Color.Transparent
+            ),
+            center,
+            maxR * (0.98f + 0.14f * frame.bass)
+        ),
+        maxR * (0.98f + 0.14f * frame.bass),
+        center
+    )
+    for (ring in 0..1) {
+        val causticR = maxR * (0.50f + ring * 0.26f + frame.bass * 0.10f + frame.mid * 0.06f)
+        val ringCol = if (ring == 0) colors.secondary else colors.primary
+        drawCircle(ringCol.copy(alpha = 0.14f + 0.14f * frame.energy), causticR, center, style = Stroke(3.6f - ring))
+        drawCircle(VibeIvory.copy(alpha = 0.12f + 0.12f * frame.treble), causticR, center, style = Stroke(0.9f))
+    }
+
+    // Rotating chromatic refraction light beams
+    val rot = frame.phase * 0.20f - PI.toFloat() * 0.5f
+    val beamCount = 12
+    val prismR = minDim * (0.14f + 0.036f * frame.bass + 0.020f * frame.beatPulse)
+    for (b in 0 until beamCount) {
+        val t = b / (beamCount - 1f)
+        val angle = rot + b * (2f * PI.toFloat() / beamCount) + sin(frame.phase * 0.4f + b) * 0.06f
+        val band = sampleBand(frame.bands, t, loop = true)
+        val beamLen = maxR * (0.64f + 0.34f * band + 0.12f * frame.beatPulse)
+        val col = spectrum[b % spectrum.size]
+        val halfSpread = 0.07f + 0.05f * band
+        val startR = prismR * 0.72f
+        val tipR = beamLen
+        val p0 = Offset(cx + cos(angle - 0.02f) * startR, cy + sin(angle - 0.02f) * startR)
+        val p1 = Offset(cx + cos(angle + 0.02f) * startR, cy + sin(angle + 0.02f) * startR)
+        val p2 = Offset(cx + cos(angle + halfSpread) * tipR, cy + sin(angle + halfSpread) * tipR)
+        val p3 = Offset(cx + cos(angle - halfSpread) * tipR, cy + sin(angle - halfSpread) * tipR)
+        val wedge = Path().apply {
+            moveTo(p0.x, p0.y)
+            lineTo(p1.x, p1.y)
+            lineTo(p2.x, p2.y)
+            lineTo(p3.x, p3.y)
+            close()
+        }
+        drawPath(
+            wedge,
+            Brush.radialGradient(
+                listOf(col.copy(alpha = 0.40f + 0.28f * band), col.copy(alpha = 0.12f), Color.Transparent),
+                center,
+                tipR
+            )
+        )
+        drawLine(
+            lerp(col, VibeIvory, 0.45f).copy(alpha = 0.58f + 0.35f * band),
+            Offset(cx + cos(angle) * prismR * 0.85f, cy + sin(angle) * prismR * 0.85f),
+            Offset(cx + cos(angle) * tipR * 0.96f, cy + sin(angle) * tipR * 0.96f),
+            strokeWidth = 1.6f + band * 1.2f,
+            cap = StrokeCap.Round
+        )
+    }
+
+    // Crisp faceted 6-sided central crystal prism
+    val vertices = Array(6) { v ->
+        val a = rot + v * (2f * PI.toFloat() / 6f)
+        val r = prismR * (if (v % 2 == 0) 1.04f else 0.88f)
+        Offset(cx + cos(a) * r, cy + sin(a) * r)
+    }
+    val apex = Offset(cx + cos(rot + 0.45f) * prismR * 0.20f, cy + sin(rot + 0.45f) * prismR * 0.20f)
+    for (v in 0 until 6) {
+        val next = (v + 1) % 6
+        val facet = Path().apply {
+            moveTo(apex.x, apex.y)
+            lineTo(vertices[v].x, vertices[v].y)
+            lineTo(vertices[next].x, vertices[next].y)
+            close()
+        }
+        val facetCol = spectrum[v % spectrum.size]
+        drawPath(facet, lerp(facetCol, VibeIvory, 0.35f).copy(alpha = 0.16f + 0.14f * ((v % 3) / 2f) + 0.10f * frame.energy))
+        drawLine(VibeIvory.copy(alpha = 0.45f), apex, vertices[v], strokeWidth = 1.0f)
+    }
+    val perimeter = Path().apply {
+        moveTo(vertices[0].x, vertices[0].y)
+        for (v in 1 until 6) lineTo(vertices[v].x, vertices[v].y)
+        close()
+    }
+    drawPath(perimeter, colors.secondary.copy(alpha = 0.32f), style = Stroke(6.5f, join = StrokeJoin.Miter))
+    drawPath(perimeter, VibeIvory.copy(alpha = 0.94f), style = Stroke(1.8f, join = StrokeJoin.Miter))
+    drawCircle(VibeIvory.copy(alpha = 0.72f + 0.25f * frame.beatPulse), 2.8f + frame.beatPulse * 2.0f, apex)
+}
+
+// ---------------------------------------------------------------------------
 // Miniature Preview Swatches for the 2-column Picker
 // ---------------------------------------------------------------------------
 private fun DrawScope.swatchStargate3D(accent: Color, palette: VisualPalette) {
@@ -1160,4 +1518,83 @@ private fun DrawScope.swatchLaserGrid(accent: Color, palette: VisualPalette) {
         drawLine(colors.glow.copy(alpha = 0.7f), Offset(0f, y), Offset(w, y), 1.2f)
     }
     drawLine(colors.secondary, Offset(0f, yH), Offset(w, yH), 1.6f)
+}
+
+private fun DrawScope.swatchFloatingDiscs3D(accent: Color, palette: VisualPalette) {
+    val colors = resolveVibeColors(palette, lerp(VibeLime, accent, 0.3f), VibeCyan, VibeViolet)
+    drawRect(VibeDeepSpace)
+    val w = size.width
+    val h = size.height
+    val specs = listOf(
+        Triple(Offset(w * 0.28f, h * 0.38f), Size(h * 0.34f, h * 0.20f), colors.glow),
+        Triple(Offset(w * 0.70f, h * 0.44f), Size(h * 0.38f, h * 0.24f), colors.secondary),
+        Triple(Offset(w * 0.50f, h * 0.58f), Size(h * 0.52f, h * 0.32f), colors.primary)
+    )
+    for ((center, dim, col) in specs) {
+        val topLeft = Offset(center.x - dim.width * 0.5f, center.y - dim.height * 0.5f)
+        drawOval(col.copy(alpha = 0.20f), topLeft, dim)
+        drawOval(col.copy(alpha = 0.86f), topLeft, dim, style = Stroke(1.6f))
+        drawArc(VibeIvory.copy(alpha = 0.82f), -145f, 90f, false, topLeft, dim, style = Stroke(1.1f, cap = StrokeCap.Round))
+    }
+}
+
+private fun DrawScope.swatchEmberFlow(accent: Color, palette: VisualPalette) {
+    val colors = resolveVibeColors(
+        palette,
+        defaultPrimary = Color(0xffff9a3c),
+        defaultSecondary = Color(0xffff4d4d),
+        defaultGlow = Color(0xffffe07d)
+    )
+    val w = size.width
+    val h = size.height
+    drawRect(Color(0xff0c0605))
+    drawCircle(
+        Brush.radialGradient(listOf(colors.secondary.copy(alpha = 0.38f), Color.Transparent), Offset(w * 0.5f, h * 0.9f), h * 0.65f),
+        h * 0.65f,
+        Offset(w * 0.5f, h * 0.9f)
+    )
+    for (r in -2..2) {
+        val p = Path()
+        val bx = w * 0.5f + r * (w * 0.14f)
+        for (i in 0..16) {
+            val t = i / 16f
+            val y = lerpf(h * 0.90f, h * 0.16f, t)
+            val x = lerpf(bx, w * 0.5f + r * w * 0.04f, t) + sin(t * 4.5f + r) * (w * 0.04f)
+            if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
+        }
+        drawPath(
+            p,
+            Brush.verticalGradient(listOf(colors.glow, colors.primary, colors.secondary)),
+            alpha = 0.88f,
+            style = Stroke(2.2f, cap = StrokeCap.Round)
+        )
+    }
+    drawCircle(colors.glow, 2f, Offset(w * 0.36f, h * 0.28f))
+    drawCircle(VibeIvory, 1.5f, Offset(w * 0.62f, h * 0.22f))
+}
+
+private fun DrawScope.swatchPrismBloom(accent: Color, palette: VisualPalette) {
+    val colors = resolveVibeColors(palette, lerp(VibeLime, accent, 0.3f), VibeCyan, VibeMagenta)
+    val w = size.width
+    val h = size.height
+    val c = Offset(w * 0.5f, h * 0.5f)
+    drawRect(Color(0xff070811))
+    val rayCols = if (palette == VisualPalette.Auto) {
+        listOf(VibeCyan, VibeMint, VibeLime, VibeGold, Color(0xffff6b9d), VibeViolet)
+    } else {
+        listOf(colors.secondary, colors.primary, colors.glow, colors.secondary, colors.primary, colors.glow)
+    }
+    for (i in 0 until 6) {
+        val a = i * (2f * PI.toFloat() / 6f) - 0.3f
+        drawLine(
+            rayCols[i].copy(alpha = 0.85f),
+            c,
+            Offset(c.x + cos(a) * h * 0.48f, c.y + sin(a) * h * 0.48f),
+            strokeWidth = 2.0f,
+            cap = StrokeCap.Round
+        )
+    }
+    val prism = buildPolygonPath(c.x, c.y, h * 0.22f, 6, -0.3f)
+    drawPath(prism, colors.secondary.copy(alpha = 0.24f))
+    drawPath(prism, VibeIvory.copy(alpha = 0.92f), style = Stroke(1.5f))
 }
