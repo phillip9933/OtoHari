@@ -31,7 +31,7 @@ public final class SavedMusic: ObservableObject {
     private var feedbackWorker: Task<Void, Never>?
     private var retryAfter = Date.distantPast
     private var closed = false
-    public var online: Bool { network.online }
+    public var online: Bool { !offlineOnly && network.online }
     public var offlineOnly: Bool { session.offlineOnly }
     private let network: PlaybackPreferences
     private let queued: () -> Set<String>
@@ -86,13 +86,20 @@ public final class SavedMusic: ObservableObject {
     private let session: DroppedNeedle.LibrarySession
 
     init?(session: DroppedNeedle.LibrarySession, network: PlaybackPreferences,
+          directory: URL? = nil,
           inUse: @escaping () -> Set<String>, queued: @escaping () -> Set<String>) {
         self.inUse = inUse
         self.network = network
         self.queued = queued
-        guard let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+        let storageRoot: URL
+        if let directory {
+            storageRoot = directory
+        } else {
+            guard let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+            storageRoot = root.appendingPathComponent("music-" + session.offlineScope)
+        }
         self.session = session
-        disk = OfflineLibrary(directory: root.appendingPathComponent("music-" + session.offlineScope))
+        disk = OfflineLibrary(directory: storageRoot)
         cacheWriter = PlaybackCacheWriter(disk: disk, session: session)
         pauseUntil = UserDefaults.standard.object(forKey: pauseKey) as? Date ?? .distantPast
         pending = Task {
@@ -145,7 +152,7 @@ public final class SavedMusic: ObservableObject {
     }
 
     func followQueue(_ queue: [Track], current: Int, repeatMode: Int, sleepTracks: Int) {
-        guard !closed, !busy, let index, let profile = network.aheadProfile(index.policy) else {
+        guard !closed, !busy, !session.offlineOnly, let index, let profile = network.aheadProfile(index.policy) else {
             ahead.stop()
             return
         }
@@ -279,11 +286,31 @@ public final class SavedMusic: ObservableObject {
 
     public func downloaded(ids: [String]) -> [Track] { ids.compactMap { local[$0]?.track } }
 
+    public var downloadedLibrary: DownloadedLibrary {
+        DownloadedLibrary(songs.map(\.track), index: index, feedback: feedback, played: played ?? [])
+    }
+
     public func downloaded(_ mix: LibraryMix) -> [Track] {
+        guard mix.valid else { return [] }
         let previous = mix.downloaded(from: { local[$0]?.track })
         if !previous.isEmpty { return previous }
         if mixIndex == nil { mixIndex = DownloadedMixIndex(local.values.map { $0.track }) }
         return downloaded(ids: mixIndex?.matches(mix) ?? [])
+    }
+
+    public func smartSongs(_ list: DeviceList) async -> [Track] {
+        let cached = await disk.matches(list)
+        return downloadedLibrary.deviceSongs(list, cached: cached)
+    }
+
+    public func search(_ query: String, scope: LibraryBlock? = nil, lists: [DeviceList] = []) async throws -> [LibraryBlock: LibraryContents] {
+        var cached = [UUID: [String]]()
+        for list in lists {
+            try Task.checkCancellation()
+            cached[list.id] = await disk.matches(list)
+        }
+        let index = try await DownloadSearch(downloadedLibrary, lists: lists, matches: cached)
+        return try await index.results(query, scope: scope)
     }
 
     func playable(_ id: String) -> SavedTrack? {
@@ -455,6 +482,7 @@ public final class SavedMusic: ObservableObject {
     }
 
     public func refreshPlayed() {
+        guard !offlineOnly else { message = "Turn off offline mode to refresh."; return }
         runBatch { [self] in
             let saved = local
             let groups = LibraryDetails.batches(songs.map(\.track))
@@ -480,6 +508,7 @@ public final class SavedMusic: ObservableObject {
     }
 
     public func refreshDetails() {
+        guard !offlineOnly else { message = "Turn off offline mode to refresh."; return }
         runBatch { [self] in
             let saved = local
             var checked = 0, matched = 0, changed = 0
@@ -501,6 +530,7 @@ public final class SavedMusic: ObservableObject {
     }
 
     public func refreshMarks() {
+        guard !offlineOnly else { message = "Turn off offline mode to refresh."; return }
         runBatch { [self] in
             let before = feedback
             let tracks = songs.map { $0.track }

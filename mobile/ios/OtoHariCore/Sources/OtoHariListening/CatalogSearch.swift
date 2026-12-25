@@ -19,9 +19,13 @@ struct CatalogSearch: View {
     @State private var matches: CatalogMatches?
     @Environment(\.listeningColors) private var uiColors
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.catalogHome) private var home
     #if os(iOS)
     @Environment(\.choosingMusic) private var choosing
     #endif
+    private var offlineMode: Bool {
+        session.offlineOnly || player.preferences.offlineOnly || player.downloads?.online == false
+    }
     private enum ResultFocus: Hashable { case play(Int), artist(String) }
     @FocusState private var resultFocus: ResultFocus?
     @State private var returnFocus: ResultFocus?
@@ -61,11 +65,40 @@ struct CatalogSearch: View {
         } message: { song in
             Text("Request “" + song.title + "” by " + song.artist + " on your DN server?")
         }
-        .task(id: revision) {
+        .task(id: "\(revision)-\(offlineMode)-\(player.downloads?.songs.count ?? -1)-\(player.downloads?.ready ?? false)") {
             guard initial == nil else { return }
             loading = true
             failed = false
             defer { if !Task.isCancelled { loading = false } }
+            if offlineMode {
+                do {
+                    if let store = player.downloads {
+                        if !store.ready { await store.awaitInitialScan() }
+                        guard !Task.isCancelled else { return }
+                        let lists = home?.layout.smart ?? []
+                        var cached = [UUID: [String]]()
+                        for list in lists {
+                            let matched = await store.matches(list)
+                            if !matched.isEmpty { cached[list.id] = matched }
+                        }
+                        guard !Task.isCancelled else { return }
+                        matches = try await QuickMusic.offlineCatalogSearch(
+                            query,
+                            page: requested,
+                            downloads: store.downloadedLibrary,
+                            layout: home?.layout ?? HomeLayout(),
+                            matches: cached
+                        )
+                    } else {
+                        matches = try await QuickMusic.offlineCatalogSearch(
+                            query,
+                            page: requested,
+                            downloads: DownloadedLibrary([], index: nil, feedback: FeedbackLedger())
+                        )
+                    }
+                } catch { if !Task.isCancelled { failed = true } }
+                return
+            }
             do {
                 let result = try await session.catalogSearch(query, page: requested)
                 guard !Task.isCancelled else { return }
@@ -84,7 +117,7 @@ struct CatalogSearch: View {
     }
 
     private func request(_ song: CatalogRecording) {
-        guard receipts[song.id] == nil else { return }
+        guard !offlineMode, receipts[song.id] == nil else { return }
         receipts[song.id] = "Requesting…"
         Task { @MainActor in
             do { receipts[song.id] = try await session.requestRecording(song) }
@@ -231,7 +264,9 @@ struct CatalogSearch: View {
                     let song = results.local[index]
                     HStack(spacing: 12) {
                         #if os(iOS)
-                        AlbumThumbnail(session: session, id: song.albumId, side: 48)
+                        AlbumThumbnail(session: session, id: song.albumId, side: 48,
+                                       cacheOnly: offlineMode ? player.downloads : nil,
+                                       preferredCache: player.downloads)
                             .clipShape(RoundedRectangle(cornerRadius: 8))
                         #endif
                         VStack(alignment: .leading, spacing: 2) {
@@ -418,10 +453,11 @@ struct CatalogSampleButton: View {
 
     var body: some View {
         Button(language[.previewMusic]) {
+            guard !session.offlineOnly, player.downloads?.online != false else { return }
             opened = player.preview.open(item, session: session, player: player)
             if opened { openPanel() }
         }
-        .disabled(player.listeningAlong != nil || session.offlineOnly)
+        .disabled(player.listeningAlong != nil || session.offlineOnly || player.downloads?.online == false)
         .accessibilityLabel(Text(language[.previewMusic] + " " + item.title + " · " + item.artist))
         .focused($focused)
         .onChange(of: enabled) { active in

@@ -155,6 +155,8 @@ private struct PhoneSettingsDirectoryBody: View {
     @State private var permissions = 0
     @State private var tool: AdminPage?
     @State private var showServerQR = false
+    @State private var showServerConnection = false
+    @State private var routeState: ServerRouteState?
     @State private var headerProfile: AccountProfile?
     @State private var headerPhoto: Data?
     @State private var offlineProfileAlert = false
@@ -319,6 +321,14 @@ private struct PhoneSettingsDirectoryBody: View {
                open(.listening)
            }) { account.append(r) }
         if let r = topic(.discover, .discoverHistory, "compass") { account.append(r) }
+        let currentRoute = routeState ?? session.routeState
+        let routeDetail = currentRoute.lanURL == nil ? "WAN" : currentRoute.badgeTitle
+        if let r = shortcut("Server connection", "wifi", detail: routeDetail,
+                            highlight: currentRoute.activeRoute == .lan,
+                            keywords: "Server connection dual url lan wan local remote auto switching proxy cloudflare access ssid", {
+            searching = false
+            showServerConnection = true
+        }) { account.append(r) }
         if session.serverQRAddress != nil,
            let r = shortcut("Show server QR code", "grid_2x2",
                             keywords: "Show server QR code address share connect scan", {
@@ -498,7 +508,15 @@ private struct PhoneSettingsDirectoryBody: View {
             ))
         }
         if !data.account.isEmpty {
-            let accountSummary = offline ? language[.signOut] : (session.serverQRAddress != nil ? "Devices, listening, QR" : "Devices & listening")
+            let currentRoute = routeState ?? session.routeState
+            let accountSummary: String
+            if offline {
+                accountSummary = language[.signOut]
+            } else if currentRoute.lanURL != nil {
+                accountSummary = "Devices, \(currentRoute.badgeTitle)"
+            } else {
+                accountSummary = session.serverQRAddress != nil ? "Devices, listening, QR" : "Devices & listening"
+            }
             cards.append(CategoryCard(
                 category: .account,
                 title: labels.account,
@@ -712,6 +730,12 @@ private struct PhoneSettingsDirectoryBody: View {
             if tab == .storage && category == nil {
                 category = .storage
             }
+            session.updateRouteNetwork(ServerRouteNetwork(connection: prefs.currentConnection))
+            routeState = session.routeState
+        }
+        .onChange(of: prefs.currentConnection) { next in
+            session.updateRouteNetwork(ServerRouteNetwork(connection: next))
+            routeState = session.routeState
         }
         .task(id: AvatarCheck(server: session.connectedAddress, offline: offline, revision: profileRevision)) {
             guard !offline else {
@@ -780,6 +804,9 @@ private struct PhoneSettingsDirectoryBody: View {
                 .padding(24)
                 .listeningSheetSurface()
             }
+        }
+        .fullScreenCover(isPresented: $showServerConnection, onDismiss: { routeState = session.routeState }) {
+            ServerConnectionSettings(session: session, prefs: prefs, offline: offline)
         }
     }
 }

@@ -16,7 +16,7 @@ public struct QuickSelection: Sendable {
     public var startsMix: Bool { index == 0 && station?.pattern != nil }
     // A DN random ordering has its own cursor. Keep the filter and search, never the old cursor.
     public func shuffledStart(_ session: DroppedNeedle.LibrarySession) async throws -> QuickSelection {
-        guard let next, index == 0, station == nil, !downloaded else { throw DNError.invalidResponse }
+        guard !session.offlineOnly, let next, index == 0, station == nil, !downloaded else { throw DNError.invalidResponse }
         let page = try await session.tracks(favorites: next.favorites, source: next.source, term: next.term,
                                             shuffle: true, filter: next.filter ?? TrackFilter())
         guard !page.items.isEmpty else { throw DNError.invalidResponse }
@@ -137,8 +137,8 @@ public struct QuickMusic: Sendable {
     }
     public var needsDownloadIndex: Bool {
         switch route {
-        case .files, .library: return true
-        default: return false
+        case .panel, .queue, .group, .more: return false
+        default: return true
         }
     }
     public var emptyMessage: String {
@@ -300,6 +300,9 @@ public struct QuickMusic: Sendable {
         QuickRow("Explore this song", song.title, folder: Self(song.title, .group(songRows(song))), homePin: song.pin)
     }
 
+    static func songOptions(_ choice: QuickSelection) -> Self { Self(choice.song.title, .songOptions(choice)) }
+    static func collectionOptions(_ pin: Pin) -> Self { Self(pin.title, .collectionOptions(pin)) }
+
     fileprivate static func options(_ choice: QuickSelection?, _ pin: Pin?) -> Self? {
         if let choice {
             let song = choice.song
@@ -319,16 +322,77 @@ public struct QuickMusic: Sendable {
         }
     }
 
-    private static func collectionOptions(_ pin: Pin, interactive: Bool) -> [QuickRow] {
+    private static func foldWords(_ query: String) -> [String] {
+        Array(Set(DownloadSearch.fold(query).split(whereSeparator: \.isWhitespace).map(String.init)))
+    }
+
+    private static func matchesFoldWords(_ words: [String], _ fields: String...) -> Bool {
+        guard !words.isEmpty else { return true }
+        let combined = DownloadSearch.fold(fields.joined(separator: "\0"))
+        return words.allSatisfy { combined.contains($0) }
+    }
+
+    /// Instant local catalog search across downloaded and playback-cached tracks with zero network calls.
+    public static func offlineCatalogSearch(_ term: String, page: CatalogPage? = nil,
+                                            downloads: DownloadedLibrary, layout: HomeLayout = HomeLayout(),
+                                            matches: [UUID: [String]] = [:]) async throws -> CatalogMatches {
+        let query = term.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else {
+            return CatalogMatches(items: [], incomplete: false, artists: [], page: page)
+        }
+        if SongLink.present(term) {
+            return CatalogMatches(items: [], incomplete: false, artists: [],
+                                  notice: "Go online to look up song links.", page: page)
+        }
+        let words = foldWords(query)
+        func localPin(_ pick: Pick) -> Pin {
+            let pin = pick.pin
+            guard (pin.kind == .album || pin.kind == .artist), pin.key.hasPrefix("id:") else { return pin }
+            return Pin(pin.kind, String(pin.key.dropFirst(3)), pin.title, pin.detail, radioID: pin.radioID)
+        }
+        let includeArtists = page == nil || page?.bucket == .artists
+        let includeAlbums = page == nil || page?.bucket == .albums
+        let includeTracks = page == nil || page?.bucket == .tracks
+        let includeExtras = page == nil
+
+        var collections = [Pin]()
+        if includeArtists {
+            let artistPicks = downloads.artistPage(.all).picks.filter {
+                matchesFoldWords(words, $0.pin.title)
+            }
+            collections += artistPicks.map(localPin)
+        }
+        if includeAlbums {
+            let albumPicks = downloads.contents(.albums).picks.filter { pick in
+                let years = Set(pick.tracks.compactMap(\.year)).map(String.init).joined(separator: "\0")
+                return matchesFoldWords(words, pick.pin.title, pick.pin.detail, years)
+            }
+            collections += albumPicks.map(localPin)
+        }
+        if includeExtras {
+            let genrePicks = downloads.contents(.genres).picks.filter {
+                matchesFoldWords(words, $0.pin.title)
+            }
+            let playlistPicks = downloads.playlists(layout.smart, matches: matches).picks.filter {
+                matchesFoldWords(words, $0.pin.title)
+            }
+            collections += genrePicks.map(localPin) + playlistPicks.map(localPin)
+        }
+        let localTracks = includeTracks ? try await DownloadSearch.savedSongs(downloads.saved, query: query) : []
+        return CatalogMatches(items: [], incomplete: false, artists: [],
+                              local: localTracks, collections: collections, page: page)
+    }
+
+    private static func collectionOptions(_ pin: Pin, interactive: Bool, offlineOnly: Bool = false) -> [QuickRow] {
         var rows = pin.kind == .artist ? artistRows(pin) : [
             QuickRow("Songs", pin.title, folder: Self(pin.title, .browse(BrowseSource(.collection, detail: pin), nil)), homePin: pin)
         ]
-        if let radio = pin.libraryRadio {
+        if !offlineOnly, let radio = pin.libraryRadio {
             let label = pin.label + " radio"
             let route = Self(label + " · " + pin.title, .browse(BrowseSource(.collection, detail: radio), nil))
             rows.append(QuickRow(label, pin.title, folder: route, homePin: radio))
         }
-        if interactive, pin.kind == .genre, genreGuide(pin.key)?.title == pin.key {
+        if !offlineOnly, interactive, pin.kind == .genre, genreGuide(pin.key)?.title == pin.key {
             rows.append(QuickRow("Discover genre", pin.title, folder: Self("Discover · " + pin.title, .genrePicks(pin, 0))))
         }
         return rows
@@ -691,7 +755,194 @@ public struct QuickMusic: Sendable {
         var opened: Pin?
         var contents: DailyMix?
         guard (2...100).contains(limit) else { throw DNError.invalidResponse }
+        func offlineSearchPicks(_ query: String, in block: LibraryBlock, artistScope: ArtistScope = .all,
+                                from downloads: DownloadedLibrary) -> [Pick] {
+            let words = Self.foldWords(query)
+            switch block {
+            case .albums:
+                return downloads.contents(.albums).picks.filter { pick in
+                    let years = Set(pick.tracks.compactMap(\.year)).map(String.init).joined(separator: "\0")
+                    return Self.matchesFoldWords(words, pick.pin.title, pick.pin.detail, years)
+                }
+            case .artists:
+                return downloads.artistPage(artistScope).picks.filter {
+                    Self.matchesFoldWords(words, $0.pin.title)
+                }
+            case .genres:
+                return downloads.contents(.genres).picks.filter {
+                    Self.matchesFoldWords(words, $0.pin.title)
+                }
+            case .playlists:
+                return downloads.playlists(layout.smart).picks.filter {
+                    Self.matchesFoldWords(words, $0.pin.title)
+                }
+            case .added:
+                return downloads.contents(.added).picks.filter {
+                    Self.matchesFoldWords(words, $0.pin.title, $0.pin.detail)
+                }
+            default:
+                return []
+            }
+        }
+        func offlinePinRows(_ pin: Pin, artistSection: ArtistSection = .songs, from downloads: DownloadedLibrary) -> [QuickRow] {
+            switch pin.kind {
+            case .track:
+                return downloads.byID[pin.key].map { songs([$0], downloaded: true) } ?? []
+            case .album:
+                if pin.key.hasPrefix("name:") {
+                    let match = downloads.contents(.albums).picks.first { $0.pin.key == pin.key }
+                    return songs(match?.tracks ?? [], downloaded: true)
+                }
+                let albumKey = pin.key.hasPrefix("id:") ? String(pin.key.dropFirst(3)) : pin.key
+                let tracks = downloads.saved.filter { $0.albumId == albumKey }.sorted(by: downloads.albumOrder)
+                return songs(tracks, downloaded: true)
+            case .catalogAlbum:
+                let target = pin.key.lowercased()
+                let tracks = downloads.saved.filter { $0.seed?.album?.lowercased() == target }.sorted(by: downloads.albumOrder)
+                return songs(tracks, downloaded: true)
+            case .artist:
+                let artistKey = pin.key.hasPrefix("id:") ? String(pin.key.dropFirst(3)) : pin.key
+                func matchesArtist(_ track: Track) -> Bool {
+                    if pin.key.hasPrefix("name:") {
+                        let target = String(pin.key.dropFirst(5))
+                        return track.artistName.caseInsensitiveCompare(target) == .orderedSame ||
+                            track.albumArtistName?.caseInsensitiveCompare(target) == .orderedSame
+                    }
+                    if track.artistId == artistKey || track.albumArtistId == artistKey { return true }
+                    if let radio = pin.radioID, track.seed?.artist?.lowercased() == radio.lowercased() { return true }
+                    return false
+                }
+                func matchesContributor(_ track: Track) -> Bool {
+                    if pin.key.hasPrefix("name:") {
+                        let target = String(pin.key.dropFirst(5))
+                        return track.artistName.caseInsensitiveCompare(target) == .orderedSame &&
+                            track.albumArtistName?.caseInsensitiveCompare(target) != .orderedSame
+                    }
+                    return track.artistId == artistKey && track.albumArtistId != artistKey
+                }
+                switch artistSection {
+                case .albums:
+                    let picks = downloads.contents(.albums).picks.filter { $0.tracks.contains(where: matchesArtist) }
+                    return collections(picks, downloaded: true)
+                case .appearances:
+                    let picks = downloads.contents(.albums).picks.filter { $0.tracks.contains(where: matchesContributor) }
+                    return collections(picks, downloaded: true)
+                case .related:
+                    return []
+                case .favorites:
+                    let tracks = downloads.saved.filter { matchesArtist($0) && downloads.feedback[$0.id, .favorite]?.value == 1 }
+                        .sorted(by: downloads.ordered)
+                    return songs(tracks, downloaded: true)
+                case .rated:
+                    let tracks = downloads.saved.filter { matchesArtist($0) && (downloads.feedback[$0.id, .rating]?.value ?? 0) > 0 }
+                        .sorted(by: downloads.ordered)
+                    return songs(tracks, downloaded: true)
+                case .songs, .popularity:
+                    if let members = DownloadCollection(pin).flatMap({ downloads.index?.members[$0.id] }) {
+                        let excluded = downloads.index?.excluded ?? []
+                        let tracks = members.filter { !excluded.contains($0) }.compactMap { downloads.byID[$0] }
+                        if !tracks.isEmpty { return songs(tracks, downloaded: true) }
+                    }
+                    let tracks = downloads.saved.filter(matchesArtist).sorted(by: downloads.ordered)
+                    return songs(tracks, downloaded: true)
+                }
+            case .catalogArtist:
+                let target = pin.key.lowercased()
+                let tracks = downloads.saved.filter { $0.seed?.artist?.lowercased() == target }.sorted(by: downloads.ordered)
+                return songs(tracks, downloaded: true)
+            case .genre:
+                let tracks = downloads.saved.filter {
+                    $0.seed?.genre?.caseInsensitiveCompare(pin.key) == .orderedSame
+                }.sorted(by: downloads.ordered)
+                return songs(tracks, downloaded: true)
+            case .playlist, .smart, .localSmart:
+                let picks = downloads.playlists(layout.smart).picks
+                let match = picks.first { $0.pin.id == pin.id } ?? picks.first { $0.pin.kind == pin.kind && $0.pin.key == pin.key }
+                return songs(match?.tracks ?? [], downloaded: true)
+            case .customMix:
+                guard let mix = layout.mixes.first(where: { $0.pin.id == pin.id }) else { return [] }
+                let previous = mix.downloaded { downloads.byID[$0] }
+                let tracks = previous.isEmpty ? DownloadedMixIndex(downloads.saved).matches(mix).compactMap { downloads.byID[$0] } : previous
+                return songs(tracks, downloaded: true)
+            case .mix:
+                return songs((pin.lastBatch ?? []).prefix(100).compactMap { downloads.byID[$0] }, downloaded: true)
+            case .radio:
+                let saved = (pin.lastBatch ?? []).prefix(100).compactMap { downloads.byID[$0] }
+                if !saved.isEmpty { return songs(saved, downloaded: true) }
+                let parts = pin.key.split(separator: ":", maxSplits: 1)
+                guard parts.count == 2 else { return [] }
+                let seed = String(parts[1]).lowercased()
+                let tracks: [Track]
+                switch parts[0] {
+                case "genre": tracks = downloads.saved.filter { $0.seed?.genre?.lowercased() == seed }
+                case "artist": tracks = downloads.saved.filter { $0.seed?.artist?.lowercased() == seed }
+                case "album": tracks = downloads.saved.filter { $0.seed?.album?.lowercased() == seed }
+                default: tracks = []
+                }
+                return songs(tracks.sorted(by: downloads.ordered), downloaded: true)
+            case .similar:
+                return []
+            }
+        }
+        func offlinePinPick(_ pin: Pin, from downloads: DownloadedLibrary) -> Pick? {
+            guard !pin.catalogOnly, pin.kind != .similar else { return nil }
+            if pin.kind == .track {
+                guard let song = downloads.byID[pin.key] else { return nil }
+                return Pick(song.pin, Self.pins.title, [song])
+            }
+            let tracks = offlinePinRows(pin, from: downloads).compactMap { $0.selection?.song }
+            guard !tracks.isEmpty else { return nil }
+            return Pick(pin, Self.pins.title, tracks)
+        }
+        func offlineBrowse(_ source: BrowseSource, _ cursor: String? = nil) -> [QuickRow] {
+            guard cursor == nil, let downloads else { return [] }
+            if let section = source.section {
+                guard let filtered = downloads.filtered(section) else { return [] }
+                if let grouped = filtered.grouped { return collections(grouped.picks, downloaded: true) }
+                return songs(filtered.songs(), downloaded: true)
+            }
+            if let detail = source.detail {
+                return offlinePinRows(detail, artistSection: source.artistSection, from: downloads)
+            }
+            let query = source.query.trimmingCharacters(in: .whitespacesAndNewlines)
+            switch source.destination {
+            case .all:
+                let picks = [.artists, .albums, .genres, .playlists].flatMap { block in
+                    offlineSearchPicks(query, in: block, artistScope: source.artistScope, from: downloads)
+                }
+                let tracks = downloads.saved.filter(DownloadSearch.matchesSong(query))
+                return collections(picks, downloaded: true) + songs(tracks, downloaded: true)
+            case .tracks, .favorites:
+                let favoritesOnly = source.destination == .favorites
+                if source.rules.count == 0 {
+                    let pool = favoritesOnly ? downloads.contents(.favorites).songs : downloads.saved
+                    return songs(pool.filter(DownloadSearch.matchesSong(query)), downloaded: true)
+                }
+                guard source.playlistRules.canEvaluateSaved else { return [] }
+                let ids = source.playlistRules.savedIDs(downloads.saved, ledger: downloads.feedback,
+                                                        query: query, favoritesOnly: favoritesOnly) { _ in false }
+                return songs(ids.compactMap { downloads.byID[$0] }, downloaded: true)
+            case .albums:
+                return collections(offlineSearchPicks(query, in: .albums, from: downloads), downloaded: true)
+            case .artists:
+                return collections(offlineSearchPicks(query, in: .artists, artistScope: source.artistScope, from: downloads), downloaded: true)
+            case .genres:
+                return collections(offlineSearchPicks(query, in: .genres, from: downloads), downloaded: true)
+            case .playlists:
+                return collections(offlineSearchPicks(query, in: .playlists, from: downloads), downloaded: true)
+            case .added:
+                return collections(offlineSearchPicks(query, in: .added, from: downloads), downloaded: true)
+            case .home:
+                guard layout.recent else { return [] }
+                let recent = downloads.saved.filter { $0.dateAdded != nil }
+                    .sorted { ($0.dateAdded ?? 0) > ($1.dateAdded ?? 0) }
+                return songs(recent, downloaded: true)
+            default:
+                return []
+            }
+        }
         func browse(_ source: BrowseSource, _ cursor: String? = nil) async throws -> [QuickRow] {
+            if session.offlineOnly { return offlineBrowse(source, cursor) }
             let page = try await source.load(session, layout: layout, cursor: cursor)
             if source.destination == .all {
                 // Keep albums and artists browsable. Only the song bucket belongs in playback.
@@ -736,6 +987,13 @@ public struct QuickMusic: Sendable {
             if downloads != nil { routes.append(.files()) }
             rows = Self.folders(routes)
         case .discover:
+            if session.offlineOnly {
+                guard downloads != nil else { return QuickRead() }
+                var offlineRoutes: [Self] = [.shelf(.shuffle), .shelf(.favorites), .shelf(.rated), .shelf(.played), .shelf(.listens)]
+                if !layout.mixes.isEmpty { offlineRoutes.insert(.shelf(.savedMixes), at: 0) }
+                rows = Self.folders(offlineRoutes)
+                break
+            }
             let arrived = Self(HomeShelf.kept.title, .arrivals(.kept, nil))
             let board = Self("My Discover", .board(discover))
             let charts: [HomeShelf] = [.top, .popular, .trending]
@@ -744,6 +1002,7 @@ public struct QuickMusic: Sendable {
             routes.append(arrived)
             rows = Self.folders(routes + (Self.discovery + charts).map(Self.shelf))
         case .board(let order, let replace):
+            guard !session.offlineOnly else { return QuickRead() }
             // A layout with just chart or weekly shortcuts needs no Discover document.
             var page = BrowsePage()
             var unavailable = false
@@ -796,6 +1055,7 @@ public struct QuickMusic: Sendable {
             rows += sections
         case .panel: return QuickRead()
         case .listeningGroups:
+            guard !session.offlineOnly else { return QuickRead() }
             let taste = try await session.discoverTaste()
             rows = taste.groups.filter { !$0.artists.isEmpty }.map { group in
                 QuickRow(group.name, group.shareLabel, folder: Self(group.name, .members(group)))
@@ -808,12 +1068,15 @@ public struct QuickMusic: Sendable {
                 return QuickRow(artist.name, artist.listeningSummary, folder: Self.artistMenu(catalog))
             }
         case .playlistChoices:
+            guard !session.offlineOnly else { return QuickRead() }
             rows = try await session.playlistSeeds().map { seed in
                 QuickRow(seed.title, seed.category, folder: Self(seed.title, .suggestions(seed)))
             }
         case .suggestions(let seed):
+            guard !session.offlineOnly else { return QuickRead() }
             rows = recommendations(try await session.suggestions(for: seed).items, includeSamples: includeSamples)
         case .byEar(let seed):
+            guard !session.offlineOnly else { return QuickRead() }
             func option(_ label: String, _ song: Track?) -> QuickRow? {
                 guard let song, validID(song.id), !song.title.isEmpty else { return nil }
                 let detail = [song.title, song.artistName].filter { !$0.isEmpty }.joined(separator: " · ")
@@ -824,6 +1087,7 @@ public struct QuickMusic: Sendable {
             rows += Self.folders([Self("Favorite songs", .earSeeds(true, nil)),
                                   Self("Recently added songs", .earSeeds(false, nil))])
         case .earSeeds(let favorites, let cursor):
+            guard !session.offlineOnly else { return QuickRead() }
             let page = try await session.tracks(favorites: favorites, cursor: cursor, recent: !favorites)
             rows = page.items.map {
                 QuickRow($0.title, $0.artistName, folder: Self("Like " + $0.title, .matches($0)), mixSeed: includeSamples ? $0 : nil)
@@ -832,6 +1096,7 @@ public struct QuickMusic: Sendable {
                 rows.append(QuickRow("More", folder: Self(title, .earSeeds(favorites, next))))
             }
         case .soundMix(let seed, let pattern):
+            guard !session.offlineOnly else { return QuickRead() }
             let station = Station(pattern, seed: seed)
             let matches = try await station.next(session, queue: [])
             guard !matches.isEmpty else { return QuickRead() }
@@ -839,6 +1104,7 @@ public struct QuickMusic: Sendable {
             let start = QuickSelection(tracks: batch, index: 0, next: nil, station: station, downloaded: false)
             rows = [QuickRow("Start mix", seed.title + " · " + seed.artistName, selection: start)] + songs(batch, station: station, start: 1)
         case .matches(let seed):
+            guard !session.offlineOnly else { return QuickRead() }
             let matches = try await session.soundMatches(seed.id)
             let tracks = matches.map(\.track)
             rows = matches.enumerated().map { index, match in
@@ -850,12 +1116,15 @@ public struct QuickMusic: Sendable {
                                 homePin: untitled ? nil : match.track.pin, offerExplore: true)
             }
         case .artistReleases(let artist, let section, let offset):
+            guard !session.offlineOnly else { return QuickRead() }
             let page = try await session.artistPage(artist, section: section, offset: offset)
             rows = try releaseRows(page, artist: artist, section: section)
         case .artistAlbum(let entry):
+            guard !session.offlineOnly else { return QuickRead() }
             let album = try await session.libraryAlbum(entry)
             rows = try await browse(BrowseSource(.collection, detail: album))
         case .chart(let section, let period, let offset):
+            guard !session.offlineOnly else { return QuickRead() }
             let page = try await session.explore(section, period: period, offset: offset)
             if section == .concerts && page.items.isEmpty && !page.notice.isEmpty {
                 throw QuickMenuNotice(message: page.notice)
@@ -866,9 +1135,13 @@ public struct QuickMusic: Sendable {
             }
         case .songOptions(let choice):
             let song = choice.song
-            rows = [QuickRow("Play from here", song.artistName, selection: choice, homePin: song.pin)] + Self.songRows(song)
+            if session.offlineOnly {
+                rows = [QuickRow("Play from here", song.artistName, selection: choice)]
+            } else {
+                rows = [QuickRow("Play from here", song.artistName, selection: choice, homePin: song.pin)] + Self.songRows(song)
+            }
         case .collectionOptions(let pin):
-            rows = Self.collectionOptions(pin, interactive: includeSamples && !session.offlineOnly)
+            rows = Self.collectionOptions(pin, interactive: includeSamples && !session.offlineOnly, offlineOnly: session.offlineOnly)
         case .genrePicks(let genre, let offset):
             guard includeSamples, !session.offlineOnly else { return QuickRead() }
             let page = try await session.genrePage(genre, offset: offset)
@@ -884,12 +1157,15 @@ public struct QuickMusic: Sendable {
             }
         case .group(let entries): rows = entries
         case .credits(let song):
+            guard !session.offlineOnly else { return QuickRead() }
             guard let batch = LibraryDetails.batches([song]).first,
                   let match = try await batch.resolve(session)[song.id] else { return QuickRead() }
             rows = Self.songRows(match, creditsOnly: true)
         case .librarySongs(let batch):
+            guard !session.offlineOnly else { return QuickRead() }
             rows = songs(try await batch.resolve(session))
         case .recommendation(let item):
+            guard !session.offlineOnly else { return QuickRead() }
             if let album = item.album {
                 let pin = try await session.libraryAlbum(album)
                 rows = try await browse(BrowseSource(.collection, detail: pin))
@@ -899,14 +1175,33 @@ public struct QuickMusic: Sendable {
                 rows = [preview]
             } else { rows = [] }
         case .lists:
-            var routes: [Self] = [Self("Saved playlists", .browse(BrowseSource(.playlists), nil)), .shelf(.smart)]
-            if !layout.mixes.isEmpty { routes.append(.shelf(.savedMixes)) }
-            rows = Self.folders(routes + [.shelf(.mixes)])
+            if session.offlineOnly {
+                var routes: [Self] = [.files(.playlists)]
+                if !layout.smart.isEmpty { routes.append(.shelf(.smart)) }
+                if !layout.mixes.isEmpty { routes.append(.shelf(.savedMixes)) }
+                rows = Self.folders(routes)
+            } else {
+                var routes: [Self] = [Self("Saved playlists", .browse(BrowseSource(.playlists), nil)), .shelf(.smart)]
+                if !layout.mixes.isEmpty { routes.append(.shelf(.savedMixes)) }
+                rows = Self.folders(routes + [.shelf(.mixes)])
+            }
         case .pins:
-            rows = includeSamples ? Self.pinRows(layout.pins, offset: 0, limit: limit) :
-                collections(layout.pins.map { Pick($0, title) })
-        case .pinWindow(let offset): rows = Self.pinRows(layout.pins, offset: offset, limit: limit)
+            if session.offlineOnly {
+                guard let downloads else { return QuickRead() }
+                rows = collections(layout.pins.compactMap { offlinePinPick($0, from: downloads) }, downloaded: true)
+            } else {
+                rows = includeSamples ? Self.pinRows(layout.pins, offset: 0, limit: limit) :
+                    collections(layout.pins.map { Pick($0, title) })
+            }
+        case .pinWindow(let offset):
+            if session.offlineOnly {
+                guard let downloads, offset < layout.pins.count else { return QuickRead() }
+                rows = collections(layout.pins.dropFirst(offset).compactMap { offlinePinPick($0, from: downloads) }, downloaded: true)
+            } else {
+                rows = Self.pinRows(layout.pins, offset: offset, limit: limit)
+            }
         case .nextPick:
+            guard !session.offlineOnly else { return QuickRead() }
             // A phone may have answered the teaser while TV was open. Never resolve by row number.
             let board = try await session.homePicks([.nextPick], layout: layout)
             guard board.unavailable.isEmpty else { throw DNError.invalidResponse }
@@ -916,14 +1211,17 @@ public struct QuickMusic: Sendable {
                   let row = weeklyRow(current, includeSamples: includeSamples) else { return QuickRead() }
             rows = [row]
         case .arrivals(let tab, let cursor):
+            guard !session.offlineOnly else { return QuickRead() }
             let page = try await session.weekly(tab, cursor: cursor)
             var ready = page.albums.compactMap { weeklyRow($0, includeSamples: includeSamples) }
             if let next = page.next { ready.append(QuickRow("More", folder: Self(title, .arrivals(tab, next)))) }
             rows = ready
         case .arrival(let album):
+            guard !session.offlineOnly else { return QuickRead() }
             let pin = try await session.weeklyPin(album)
             rows = try await browse(BrowseSource(.collection, detail: pin))
         case .replay(let listen):
+            guard !session.offlineOnly else { return QuickRead() }
             // Resolve one event at a time. A recording ID is never a playable file ID.
             if listen.isAlbum {
                 guard let album = try await session.listenAlbum(listen) else { return QuickRead() }
@@ -933,6 +1231,52 @@ public struct QuickMusic: Sendable {
                 rows = songs([song])
             }
         case .shelf(let shelf):
+            if session.offlineOnly {
+                guard let downloads else { return QuickRead() }
+                switch shelf {
+                case .listens: rows = songs(downloads.recentPlays, downloaded: true)
+                case .played:
+                    var seen = Set<String>()
+                    let order = downloads.recentPlays.map(\.albumId).filter { !$0.isEmpty && seen.insert($0).inserted }
+                    var groups = [String: Pick]()
+                    for pick in downloads.contents(.albums).picks {
+                        if let id = pick.tracks.first?.albumId { groups[id] = pick }
+                    }
+                    rows = collections(order.compactMap { groups[$0] }, downloaded: true)
+                case .tracks:
+                    let sorted = downloads.saved.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+                    rows = songs(sorted, downloaded: true)
+                case .shuffle: rows = songs(downloads.saved.shuffled(), downloaded: true)
+                case .favorites: rows = songs(downloads.contents(.favorites).songs, downloaded: true)
+                case .rated:
+                    let rated = downloads.saved.filter { (downloads.feedback[$0.id, .rating]?.value ?? 0) >= 4 }
+                        .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+                    rows = songs(rated, downloaded: true)
+                case .playlists:
+                    rows = collections(downloads.playlists(layout.smart).picks.filter { $0.pin.kind == .playlist }, downloaded: true)
+                case .smart:
+                    let local = layout.smart.compactMap { list -> Pick? in
+                        let tracks = downloads.deviceSongs(list)
+                        return tracks.isEmpty ? nil : Pick(list.pin, HomeShelf.smart.title, tracks)
+                    }
+                    let synced = downloads.playlists(layout.smart).picks.filter { $0.pin.kind == .smart }
+                    rows = collections(local + synced, downloaded: true)
+                case .savedMixes:
+                    let mixIndex = DownloadedMixIndex(downloads.saved)
+                    let picks = layout.mixes.compactMap { mix -> Pick? in
+                        let previous = mix.downloaded { downloads.byID[$0] }
+                        let tracks = previous.isEmpty ? mixIndex.matches(mix).compactMap { downloads.byID[$0] } : previous
+                        return tracks.isEmpty ? nil : Pick(mix.pin, HomeShelf.savedMixes.title, tracks)
+                    }
+                    rows = collections(picks, downloaded: true)
+                case .libraryAlbums: rows = collections(downloads.contents(.albums).picks, downloaded: true)
+                case .libraryArtists: rows = collections(downloads.contents(.artists).picks, downloaded: true)
+                case .genres, .libraryGenres: rows = collections(downloads.contents(.genres).picks, downloaded: true)
+                case .added: rows = collections(downloads.contents(.added).picks, downloaded: true)
+                default: return QuickRead()
+                }
+                break
+            }
             let board = try await session.homePicks([shelf], layout: layout)
             if !board.unavailable.isEmpty && board.picks.isEmpty { throw DNError.invalidResponse }
             picks = board.picks
@@ -954,6 +1298,7 @@ public struct QuickMusic: Sendable {
                 if let next { rows.append(QuickRow("More", folder: Self(title, .later(next, tracks)))) }
             }
         case .later(let next, let previous):
+            guard !session.offlineOnly else { return QuickRead() }
             // Show only the new rows, but Previous and Play from here need the entire list.
             let page = try await next.upcomingPage(current: { previous }) { try await $0.load(session) }
             let tracks = previous + page.additions
@@ -982,8 +1327,16 @@ public struct QuickMusic: Sendable {
         case .search(let term, let block):
             guard let query = Self.searchTerm(term), Self.searchBlocks.contains(block),
                   let destination = block.destination else { throw DNError.invalidResponse }
-            if session.offlineOnly, let downloads, block == .tracks {
-                rows = songs(downloads.saved.filter(DownloadSearch.matchesSong(query)), downloaded: true)
+            if session.offlineOnly {
+                guard let downloads else { return QuickRead() }
+                switch block {
+                case .tracks:
+                    rows = songs(downloads.saved.filter(DownloadSearch.matchesSong(query)), downloaded: true)
+                case .favorites:
+                    rows = songs(downloads.contents(.favorites).songs.filter(DownloadSearch.matchesSong(query)), downloaded: true)
+                default:
+                    rows = collections(offlineSearchPicks(query, in: block, from: downloads), downloaded: true)
+                }
             } else {
                 rows = try await browse(BrowseSource(destination, query: query, artistScope: .all))
             }

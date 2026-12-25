@@ -262,6 +262,7 @@ public actor OfflineLibrary {
                     quality: StreamQuality, opusSupported: Bool,
                     fetch: @Sendable (URLRequest, Bool) async throws -> (URL, URLResponse),
                     finish: (URL, Int64) throws -> Result) async throws -> Result {
+        if session.offlineOnly { throw URLError(.notConnectedToInternet) }
         var profile = quality
         while true {
             try Task.checkCancellation()

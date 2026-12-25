@@ -86,6 +86,9 @@ private struct StreamingStatus: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(connection).foregroundStyle(.secondary)
+            if session.routeState.lanURL != nil {
+                Text("Server route · " + session.routeState.badgeTitle).foregroundStyle(.secondary)
+            }
             switch conversion {
             case "on": Text("DN can convert streams for both profiles.")
             case "off": Text("Conversion is off in DN. Original files will play until conversion is enabled in Connect Apps.")
@@ -138,6 +141,7 @@ struct PlaybackSettings: View {
     @State private var listening = false
     @State private var editingMini = false
     @State private var mediaOpen = false
+    @State private var serverConnection = false
 
     private var layoutTarget: LayoutTarget { prefs.layoutOverride ?? automaticLayout }
 
@@ -275,11 +279,20 @@ struct PlaybackSettings: View {
                     let link = layouts[index]
                     Button(link.title) { layoutEditor?(link.destination) }
                 }
-                if matches.isEmpty && layouts.isEmpty {
+                let routeMatch = words.allSatisfy {
+                    "Server connection dual url lan wan local remote auto switching proxy".localizedCaseInsensitiveContains($0)
+                }
+                if matches.isEmpty && layouts.isEmpty && !routeMatch {
                     Text(language[.empty]).foregroundStyle(.secondary)
                 }
                 ForEach(SettingsTopic.allCases.filter { matches.contains($0) }, id: \.self) { topic in
                     controls(for: topic)
+                }
+                if routeMatch {
+                    Button("Server connection · " + session.routeState.badgeTitle) { serverConnection = true }
+                        .fullScreenCover(isPresented: $serverConnection) {
+                            ServerConnectionSettings(session: session, prefs: prefs, offline: prefs.offlineOnly || session.offlineOnly)
+                        }
                 }
             }.padding(television ? 36 : 6)
         }.onExitCommand(perform: query.isEmpty ? nil : clearSearch)
@@ -994,6 +1007,379 @@ private struct HistorySettings: View {
                     Button("Discard", role: .destructive, action: history.discard)
                 }
         }
+    }
+}
+
+@MainActor
+struct ServerConnectionSettings: View {
+    let session: DroppedNeedle.LibrarySession
+    @ObservedObject var prefs: PlaybackPreferences
+    let offline: Bool
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.listeningColors) private var colors
+    @State private var routeState: ServerRouteState
+    @State private var lanDraft: String
+    @State private var allowLocalHTTP: Bool
+    @State private var ssidsDraft: String
+    @State private var mode: ServerRouteMode
+    @State private var bypassProxyOnLAN: Bool
+    @State private var attachProxyOnWAN: Bool
+    @State private var testing = false
+    @State private var probeResult: ServerRouteProbeResult?
+    @State private var errorMessage: String?
+    @State private var savedNote: String?
+    @State private var confirmClear = false
+    @State private var observerID: UUID?
+
+    init(session: DroppedNeedle.LibrarySession, prefs: PlaybackPreferences, offline: Bool) {
+        self.session = session
+        self.prefs = prefs
+        self.offline = offline
+        let config = session.routeConfig
+        _routeState = State(initialValue: session.routeState)
+        _lanDraft = State(initialValue: config.lanURL ?? "")
+        _allowLocalHTTP = State(initialValue: config.allowLocalHTTP)
+        _ssidsDraft = State(initialValue: config.lanSSIDs.joined(separator: ", "))
+        _mode = State(initialValue: config.mode)
+        _bypassProxyOnLAN = State(initialValue: config.bypassProxyOnLAN)
+        _attachProxyOnWAN = State(initialValue: config.attachProxyOnWAN)
+    }
+
+    private var connectionLabel: String {
+        switch prefs.currentConnection {
+        case .wifi: return "Wi-Fi"
+        case .ethernet: return "Ethernet"
+        case .cellular: return "Cellular"
+        case .offline: return "Offline"
+        case .other: return "Other network"
+        case .unknown: return "Unknown"
+        }
+    }
+
+    @ViewBuilder
+    private func sectionPanel<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        #if os(iOS)
+        StoragePanel(content: content)
+        #else
+        VStack(alignment: .leading, spacing: 18, content: content)
+            .padding(24)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(colors.surface, in: RoundedRectangle(cornerRadius: 16))
+        #endif
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: television ? 24 : 14) {
+            HStack(spacing: 12) {
+                PageAction(label: "Back", icon: "arrow_left") { dismiss() }
+                Text("Server connection").font(.title2.bold()).foregroundStyle(colors.accent)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+            }
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: television ? 22 : 16) {
+                    statusPanel
+                    routingPanel
+                    lanEditorPanel
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, 24)
+            }
+            #if os(iOS)
+            .scrollDismissesKeyboard(.interactively)
+            #endif
+        }
+        .padding(television ? 44 : 18)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .listeningSheetSurface()
+        #if os(tvOS)
+        .onExitCommand { dismiss() }
+        #endif
+        .onAppear {
+            session.updateRouteNetwork(ServerRouteNetwork(connection: prefs.currentConnection))
+            routeState = session.routeState
+            if observerID == nil {
+                observerID = session.observeRoute { next in
+                    Task { @MainActor in routeState = next }
+                }
+            }
+        }
+        .onDisappear {
+            if let observerID {
+                session.removeRouteObserver(observerID)
+                self.observerID = nil
+            }
+        }
+        .onChange(of: prefs.currentConnection) { next in
+            session.updateRouteNetwork(ServerRouteNetwork(connection: next))
+        }
+        .modalDialog("Remove Local (LAN) URL?", isPresented: $confirmClear) {
+            Button("Remove LAN URL", role: .destructive) { clearLANURL() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The app will connect using only your primary Remote (WAN) URL. Downloads and queues stay intact.")
+        }
+    }
+
+    private var statusPanel: some View {
+        sectionPanel {
+            Text("Active route").font(.headline).foregroundStyle(colors.accent)
+            HStack {
+                Text("Status").foregroundStyle(colors.muted)
+                Spacer()
+                Text(routeState.badgeTitle).font(.subheadline.weight(.semibold))
+                    .foregroundStyle(routeState.activeRoute == .lan ? colors.accent : colors.text)
+            }
+            HStack(alignment: .top) {
+                Text("Active URL").foregroundStyle(colors.muted)
+                Spacer(minLength: 12)
+                Text(routeState.activeURL.absoluteString)
+                    .font(.footnote.monospaced())
+                    .multilineTextAlignment(.trailing)
+                    .foregroundStyle(colors.text)
+            }
+            HStack(alignment: .top) {
+                Text("Primary (WAN)").foregroundStyle(colors.muted)
+                Spacer(minLength: 12)
+                Text(routeState.remoteURL.absoluteString)
+                    .font(.footnote.monospaced())
+                    .multilineTextAlignment(.trailing)
+                    .foregroundStyle(colors.muted)
+            }
+            HStack {
+                Text("Network").foregroundStyle(colors.muted)
+                Spacer()
+                Text(offline ? "Offline mode" : connectionLabel).foregroundStyle(colors.text)
+            }
+            if session.hasProxyCredentials {
+                HStack {
+                    Text("Proxy headers").foregroundStyle(colors.muted)
+                    Spacer()
+                    Text(routeState.usingProxyHeaders ? "Attached" : "Bypassed").foregroundStyle(colors.text)
+                }
+            }
+            if routeState.fallbackActive {
+                Text("Local (LAN) URL was unreachable; using Remote (WAN) URL.")
+                    .font(.footnote).foregroundStyle(colors.muted)
+            }
+            if let probeResult {
+                let prefix = probeResult.reachable ? "Verified" : "Unreachable"
+                let code = probeResult.statusCode.map { " (HTTP \($0))" } ?? ""
+                let detail = probeResult.errorMessage.map { " · \($0)" } ?? ""
+                Text("\(prefix) \(probeResult.route.rawValue)\(code)\(detail)")
+                    .font(.footnote)
+                    .foregroundStyle(probeResult.reachable ? colors.accent : .orange)
+            } else if let error = routeState.lastError, !error.isEmpty {
+                Text(error).font(.footnote).foregroundStyle(colors.muted)
+            }
+            Button(testing ? "Testing…" : "Test connection") {
+                Task { await runProbe() }
+            }
+            .listeningSecondary()
+            .disabled(testing || offline)
+        }
+    }
+
+    private var routingPanel: some View {
+        sectionPanel {
+            Text("Switching & proxy").font(.headline).foregroundStyle(colors.accent)
+            Toggle("Auto LAN / WAN switching", isOn: Binding(
+                get: { mode == .auto },
+                set: { enabled in
+                    if enabled { mode = .auto }
+                    else if mode == .auto { mode = .wan }
+                    applyImmediatePolicy()
+                }
+            ))
+            Text("Use Local (LAN) on Wi-Fi or wired networks when reachable, and fall back immediately to Remote (WAN) on cellular or timeout.")
+                .font(.footnote).foregroundStyle(colors.muted)
+
+            if mode != .auto {
+                let manualOptions: [ServerRouteMode] = [.lan, .wan]
+                let selection = Binding<ServerRouteMode>(
+                    get: { mode == .lan ? .lan : .wan },
+                    set: { next in
+                        mode = next
+                        applyImmediatePolicy()
+                    }
+                )
+                Text("Manual route").font(.subheadline.weight(.medium))
+                #if os(iOS)
+                PhoneSettingsChoice(
+                    label: "Manual route",
+                    options: manualOptions,
+                    selection: selection,
+                    name: { $0 == .lan ? "LAN only" : "WAN only" }
+                )
+                #else
+                choices(manualOptions, selection.wrappedValue, label: { $0 == .lan ? "LAN only" : "WAN only" }) { next in
+                    mode = next
+                    applyImmediatePolicy()
+                }
+                #endif
+            }
+
+            Divider()
+            Toggle("Bypass proxy headers on LAN", isOn: Binding(
+                get: { bypassProxyOnLAN },
+                set: { value in
+                    bypassProxyOnLAN = value
+                    applyImmediatePolicy()
+                }
+            ))
+            Text("Skip Cloudflare Access service headers when routing over LAN.")
+                .font(.footnote).foregroundStyle(colors.muted)
+
+            Toggle("Attach proxy headers on WAN", isOn: Binding(
+                get: { attachProxyOnWAN },
+                set: { value in
+                    attachProxyOnWAN = value
+                    applyImmediatePolicy()
+                }
+            ))
+            Text(session.hasProxyCredentials
+                 ? "Send configured Cloudflare Access service headers on Remote (WAN) requests."
+                 : "Applies when Cloudflare Access proxy credentials are configured at sign-in.")
+                .font(.footnote).foregroundStyle(colors.muted)
+        }
+    }
+
+    private var lanEditorPanel: some View {
+        sectionPanel {
+            Text("Local (LAN) URL").font(.headline).foregroundStyle(colors.accent)
+            HStack(spacing: 8) {
+                TextField("https://music.local or http://192.168.1.50:8688", text: $lanDraft)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    #if os(iOS)
+                    .keyboardType(.URL)
+                    #endif
+                    .listeningInput()
+                if !lanDraft.isEmpty {
+                    Button("Clear") {
+                        lanDraft = ""
+                        errorMessage = nil
+                    }
+                    .listeningSecondary()
+                }
+            }
+            Toggle("Allow unencrypted HTTP on LAN", isOn: $allowLocalHTTP)
+                #if os(iOS)
+                .toggleStyle(DraftCheckStyle())
+                #endif
+            Text("Use a private IPv4 address (10.x, 172.16–31.x, 192.168.x) or .local name. Proxy tokens are never sent over HTTP.")
+                .font(.footnote).foregroundStyle(colors.muted)
+
+            Text("LAN Wi-Fi SSIDs (optional)").font(.subheadline.weight(.medium))
+            TextField("HomeWiFi, StudioWiFi", text: $ssidsDraft)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .listeningInput()
+            Text("Comma-separated Wi-Fi network names. Leave blank to check LAN on any Wi-Fi or wired network.")
+                .font(.footnote).foregroundStyle(colors.muted)
+
+            if let errorMessage {
+                Text(errorMessage).font(.footnote).foregroundStyle(.orange)
+            } else if let savedNote {
+                Text(savedNote).font(.footnote).foregroundStyle(colors.accent)
+            }
+
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) { draftActions }
+                VStack(alignment: .leading, spacing: 10) { draftActions }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var draftActions: some View {
+        Button("Save LAN settings") { saveDraft() }
+            .listeningPrimary()
+        if routeState.lanURL != nil {
+            Button("Remove LAN URL", role: .destructive) { confirmClear = true }
+                .listeningSecondary()
+        }
+    }
+
+    private func applyImmediatePolicy() {
+        var next = session.routeConfig
+        next.mode = mode
+        next.bypassProxyOnLAN = bypassProxyOnLAN
+        next.attachProxyOnWAN = attachProxyOnWAN
+        do {
+            try DeviceVault.saveRoute(next, for: session)
+            routeState = session.routeState
+            errorMessage = nil
+        } catch {
+            errorMessage = "Couldn’t save connection preferences."
+        }
+    }
+
+    private func saveDraft() {
+        errorMessage = nil
+        savedNote = nil
+        probeResult = nil
+        let trimmed = lanDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let next = ServerRouteConfig(
+            lanURL: trimmed.isEmpty ? nil : trimmed,
+            allowLocalHTTP: allowLocalHTTP,
+            mode: mode,
+            lanSSIDs: ServerRouteConfig.parseSSIDs(ssidsDraft),
+            bypassProxyOnLAN: bypassProxyOnLAN,
+            attachProxyOnWAN: attachProxyOnWAN
+        )
+        do {
+            try DeviceVault.saveRoute(next, for: session)
+            let saved = session.routeConfig
+            lanDraft = saved.lanURL ?? ""
+            ssidsDraft = saved.lanSSIDs.joined(separator: ", ")
+            routeState = session.routeState
+            savedNote = saved.lanURL == nil ? "LAN URL cleared." : "Saved LAN settings. Offline library & queues stay unchanged."
+            if saved.lanURL != nil && !offline {
+                Task { await runProbe() }
+            }
+        } catch DNError.invalidServer {
+            errorMessage = allowLocalHTTP
+                ? "Enter an HTTPS address, or an HTTP private IPv4 (10.x, 172.16–31.x, 192.168.x) or .local address."
+                : "Enter an HTTPS address, or enable HTTP on LAN for a local address."
+        } catch {
+            errorMessage = "Couldn’t save LAN settings."
+        }
+    }
+
+    private func clearLANURL() {
+        lanDraft = ""
+        allowLocalHTTP = false
+        ssidsDraft = ""
+        mode = .auto
+        probeResult = nil
+        errorMessage = nil
+        let next = ServerRouteConfig(
+            lanURL: nil,
+            allowLocalHTTP: false,
+            mode: .auto,
+            lanSSIDs: [],
+            bypassProxyOnLAN: bypassProxyOnLAN,
+            attachProxyOnWAN: attachProxyOnWAN
+        )
+        do {
+            try DeviceVault.saveRoute(next, for: session)
+            routeState = session.routeState
+            savedNote = "LAN URL removed."
+        } catch {
+            errorMessage = "Couldn’t remove LAN URL."
+        }
+    }
+
+    private func runProbe() async {
+        guard !testing else { return }
+        testing = true
+        defer { testing = false }
+        let result = await session.testRouteConnection()
+        probeResult = result
+        routeState = session.routeState
     }
 }
 #endif

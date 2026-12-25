@@ -26,7 +26,10 @@ struct SavedQueueList: View {
     @State private var onlyDownloads: Bool?
     @FocusState private var reviewFocus: UUID?
     @State private var returning: UUID?
-    private var localOnly: Bool { session.offlineOnly || (onlyDownloads ?? downloadsOnly) }
+    private var offlineMode: Bool {
+        session.offlineOnly || player.preferences.offlineOnly || player.downloads?.online == false
+    }
+    private var localOnly: Bool { offlineMode || (onlyDownloads ?? downloadsOnly) }
     @State private var message: String?
     @State private var pending: Task<Void, Never>?
 
@@ -52,7 +55,7 @@ struct SavedQueueList: View {
                 Text(language[.savedQueues]).font(.headline).foregroundStyle(colors.text).accessibilityAddTraits(.isHeader)
                 #endif
                 Spacer()
-                if !session.offlineOnly {
+                if !offlineMode {
                     AccountQueueButton(session: session, player: player, expired: expired, loaded: didLoad)
                         .disabled(naming || pending != nil)
                 }
@@ -193,7 +196,7 @@ struct SavedQueueList: View {
                     }
                     if name.utf16.count > 100 { Text(language[.queueNameLimit]) }
                 }
-                if session.offlineOnly {
+                if offlineMode {
                     Text(language[.queueOffline]).foregroundStyle(.secondary)
                 } else if !naming && player.downloads != nil && !rows.isEmpty {
                     Toggle(language[.queueLoadLocal], isOn: Binding(get: { localOnly }, set: { onlyDownloads = $0 }))
@@ -257,7 +260,8 @@ struct SavedQueueList: View {
     }
 
     private func available() -> Set<String>? {
-        guard let store = player.downloads, store.ready else { return nil }
+        guard let store = player.downloads else { return Set() }
+        guard store.ready else { return nil }
         return Set(store.songs.map { $0.track.id })
     }
 
@@ -266,6 +270,10 @@ struct SavedQueueList: View {
             var state = try await store.load(row.id)
             try Task.checkCancellation()
             if localOnly {
+                if let store = player.downloads, !store.ready {
+                    await store.awaitInitialScan()
+                    try Task.checkCancellation()
+                }
                 guard let ids = available() else {
                     message = language[.queueChecking]
                     return

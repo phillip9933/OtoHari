@@ -512,6 +512,7 @@ public struct DroppedNeedle {
         let address, clientID, device, token: String
         let proxy: AccessProxy.Record?
         let localHTTPAddress: String?
+        let route: ServerRouteConfig?
     }
 
     public static func restore(_ data: Data, clientID: String) throws -> LibrarySession {
@@ -521,7 +522,11 @@ public struct DroppedNeedle {
         var client = try DroppedNeedle(address: record.address, clientID: clientID,
                                        allowLocalHTTP: record.localHTTPAddress == record.address)
         if let proxy = record.proxy { client = try client.withProxy(id: proxy.id, secret: proxy.secret) }
-        return LibrarySession(client: client, token: record.token, device: record.device)
+        let session = LibrarySession(client: client, token: record.token, device: record.device)
+        if let route = record.route {
+            try session.configureRoute(route)
+        }
+        return session
     }
 
     // A LibrarySession is copied into playback, CarPlay and background workers. Every
@@ -572,14 +577,18 @@ public struct DroppedNeedle {
 
     public struct LibrarySession {
         package let policy: NetworkPolicy
+        package let routeController: ServerRouteController
         private let revokeRequest: (URLRequest, Int) async throws -> Reply
         public var offlineOnly: Bool { policy.offlineOnly }
 
         // Older servers ignore unknown query fields on downloads/clear. Never probe support with a write.
         func supportsAlbumDismissal() async throws -> Bool {
-            var call = URLRequest(url: client.base.appendingPathComponent("openapi.json"), cachePolicy: .reloadIgnoringLocalCacheData)
+            try policy.check()
+            var call = URLRequest(url: routeController.activeBaseURL.appendingPathComponent("openapi.json"),
+                                  cachePolicy: .reloadIgnoringLocalCacheData)
             call.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
-            let reply = try await client.fetch(client.proxy?.attach(call, schemaProbe: true) ?? call, 4_194_304)
+            let prepared = routeController.prepareRequest(call, schemaProbe: true)
+            let reply = try await routeController.execute(prepared, limit: 4_194_304, originalFetch: client.fetch, schemaProbe: true)
             guard reply.status == 200, let spec = try JSONSerialization.jsonObject(with: reply.data) as? Row,
                   let params = spec.row("paths").row("/api/v3/downloads/clear").row("post")["parameters"] as? [Row]
             else { return false }
@@ -591,14 +600,24 @@ public struct DroppedNeedle {
 
         init(client: DroppedNeedle, token: String, device: String) {
             let policy = NetworkPolicy()
+            let routeController = ServerRouteController(
+                remoteURL: client.base,
+                clientID: client.clientID,
+                token: token,
+                proxy: client.proxy,
+                liveEvents: client.liveEvents,
+                fetch: client.fetch,
+                now: client.now
+            )
             self.policy = policy
+            self.routeController = routeController
             self.token = token
             self.device = device
             revokeRequest = client.fetch
             var guarded = client
             guarded.fetch = { request, limit in
                 try policy.check()
-                let reply = try await client.fetch(request, limit)
+                let reply = try await routeController.execute(request, limit: limit, originalFetch: client.fetch)
                 if request.httpMethod == "GET", request.value(forHTTPHeaderField: "Authorization") != nil, reply.status == 200 {
                     policy.usingCachedProfile(false)
                 }
@@ -655,6 +674,37 @@ public struct DroppedNeedle {
         }
 
         public var connectedAddress: String { client.serverAddress }
+        public var activeAddress: String { routeController.state.activeURL.absoluteString }
+        public var routeConfig: ServerRouteConfig { routeController.config }
+        public var routeState: ServerRouteState { routeController.state }
+        public var hasProxyCredentials: Bool { client.proxy != nil }
+
+        public func configureRoute(_ config: ServerRouteConfig) throws {
+            try routeController.configure(config)
+        }
+
+        public func updateRouteNetwork(_ network: ServerRouteNetwork) {
+            routeController.updateNetwork(network)
+        }
+
+        @discardableResult
+        public func testRouteConnection() async -> ServerRouteProbeResult {
+            if offlineOnly {
+                let snapshot = routeController.state
+                return ServerRouteProbeResult(route: snapshot.activeRoute, url: snapshot.activeURL,
+                                              reachable: false, statusCode: nil, errorMessage: "Offline mode is enabled.")
+            }
+            return await routeController.testConnection()
+        }
+
+        @discardableResult
+        public func observeRoute(_ handler: @escaping @Sendable (ServerRouteState) -> Void) -> UUID {
+            routeController.observe(handler)
+        }
+
+        public func removeRouteObserver(_ id: UUID) {
+            routeController.removeObserver(id)
+        }
 
         public func serverVersion() async throws -> String {
             guard !offlineOnly else { throw URLError(.notConnectedToInternet) }
@@ -703,20 +753,24 @@ public struct DroppedNeedle {
         }
 
         package var replayHeaders: @Sendable (URLRequest) -> URLRequest {
-            { [proxy = client.proxy] call in proxy?.attach(call) ?? call }
+            { [routeController] call in routeController.prepareReplayRequest(call) }
         }
 
         public func saveToVault(_ store: (Data) throws -> Void) throws {
+            let config = routeController.config
             let record = Record(address: client.base.absoluteString, clientID: client.clientID, device: device, token: token,
                                 proxy: client.proxy?.record,
-                                localHTTPAddress: client.base.scheme?.lowercased() == "http" ? client.serverAddress : nil)
+                                localHTTPAddress: client.base.scheme?.lowercased() == "http" ? client.serverAddress : nil,
+                                route: config == ServerRouteConfig() ? nil : config)
             try store(JSONEncoder().encode(record))
         }
 
         public func revoke() async throws {
             var call = request("auth/logout")
             call.httpMethod = "POST"
-            guard try await revokeRequest(call, 65536).status == 204 else { throw DNError.invalidResponse }
+            guard try await routeController.execute(call, limit: 65536, originalFetch: revokeRequest).status == 204 else {
+                throw DNError.invalidResponse
+            }
         }
 
         private struct StopResult: Decodable {
@@ -739,7 +793,7 @@ public struct DroppedNeedle {
         }
 
         func request(_ path: String, query: [URLQueryItem] = [], component: String? = nil) -> URLRequest {
-            var url = client.base.appendingPathComponent("api/v3/" + path)
+            var url = routeController.activeBaseURL.appendingPathComponent("api/v3/" + path)
             if let component { url = url.appending(component: component, directoryHint: .notDirectory) }
             if !query.isEmpty {
                 // Form parsers treat a literal plus as a space. Preserve opaque paging cursors.
@@ -750,7 +804,7 @@ public struct DroppedNeedle {
             }
             var request = URLRequest(url: url)
             request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
-            return client.api(request)
+            return routeController.prepareRequest(request)
         }
 
         func read(_ path: String, query: [URLQueryItem] = [], component: String? = nil) async throws -> Row {

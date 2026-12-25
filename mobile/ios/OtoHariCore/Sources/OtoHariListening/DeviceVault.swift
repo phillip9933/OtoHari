@@ -11,6 +11,17 @@ enum DeviceVault {
         kSecAttrAccount as String: "device.v1"
     ]
 
+    private static let routeQuery: [String: Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: "app.otohari.native.session",
+        kSecAttrAccount as String: "route.v1"
+    ]
+
+    private struct RouteRecord: Codable {
+        let scope: String
+        let config: ServerRouteConfig
+    }
+
     private static func read(_ clientID: String) throws -> SessionJournal {
         var request = query
         request[kSecReturnData as String] = true
@@ -34,8 +45,50 @@ enum DeviceVault {
         } else if status != errSecSuccess { throw DNError.invalidResponse }
     }
 
+    private static func readRoute() throws -> RouteRecord? {
+        var request = routeQuery
+        request[kSecReturnData as String] = true
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(request as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = result as? Data else { throw DNError.invalidResponse }
+        return try JSONDecoder().decode(RouteRecord.self, from: data)
+    }
+
+    private static func writeRoute(_ record: RouteRecord) throws {
+        let data = try JSONEncoder().encode(record)
+        let attributes: [String: Any] = [
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+            kSecValueData as String: data
+        ]
+        let status = SecItemUpdate(routeQuery as CFDictionary, attributes as CFDictionary)
+        if status == errSecItemNotFound {
+            let request = routeQuery.merging(attributes) { _, new in new }
+            guard SecItemAdd(request as CFDictionary, nil) == errSecSuccess else { throw DNError.invalidResponse }
+        } else if status != errSecSuccess { throw DNError.invalidResponse }
+    }
+
+    private static func removeRoute() throws {
+        let status = SecItemDelete(routeQuery as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw DNError.invalidResponse }
+    }
+
     static func load(clientID: String) throws -> DroppedNeedle.LibrarySession? {
-        try read(clientID).active
+        guard let session = try read(clientID).active else { return nil }
+        if let saved = try? readRoute(), saved.scope == session.offlineScope {
+            try? session.configureRoute(saved.config)
+        }
+        return session
+    }
+
+    static func saveRoute(_ config: ServerRouteConfig, for session: DroppedNeedle.LibrarySession) throws {
+        try session.configureRoute(config)
+        let clean = session.routeConfig
+        if clean == ServerRouteConfig() {
+            try removeRoute()
+        } else {
+            try writeRoute(RouteRecord(scope: session.offlineScope, config: clean))
+        }
     }
 
     static func pair(_ session: DroppedNeedle.LibrarySession, clientID: String) throws {
@@ -45,6 +98,12 @@ enum DeviceVault {
         try write(state)
         // Use the cold-start read path before reporting a successful sign-in.
         try read(clientID).verifyActive(session)
+        let clean = session.routeConfig
+        if clean == ServerRouteConfig() {
+            try? removeRoute()
+        } else {
+            try writeRoute(RouteRecord(scope: session.offlineScope, config: clean))
+        }
     }
 
     static func signOut(_ session: DroppedNeedle.LibrarySession, remembered: Bool, clientID: String) throws {
@@ -52,6 +111,7 @@ enum DeviceVault {
             var state = try read(clientID)
             try state.signOut(session, now: Date())
             try write(state)
+            try? removeRoute()
         }
     }
 
@@ -74,6 +134,7 @@ enum DeviceVault {
     private static func remove() throws {
         let status = SecItemDelete(query as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw DNError.invalidResponse }
+        try removeRoute()
     }
 }
 #endif
