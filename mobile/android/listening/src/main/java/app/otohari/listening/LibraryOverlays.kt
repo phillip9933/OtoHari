@@ -656,10 +656,27 @@ internal fun ColumnScope.LibraryExpandedPlayerOverlay(frame: LibraryFrame, curre
             fullVisual = { frame.fullVisual = it }, waveformActive = frame.foreground
         )
     } else {
+        var jamOpen by remember(account) { mutableStateOf(false) }
+        if (jamOpen) {
+            JamPanel(account, library, state.signOut, current, state.home.layout) { jamOpen = false }
+        }
         TelevisionPlayer(
-            account, library, state.home, frame.queue, frame.now, visualActive, frame.lyricPanel, { state.words = true },
-            { frame.shuffling = null; state.actions = current }, { frame.playerQueue = true },
-            { state.ratingTrack = current }, frame::follow, frame::feedbackChanged, waveformActive = frame.foreground
+            account = account,
+            library = library,
+            home = state.home,
+            queue = frame.queue,
+            index = frame.now,
+            visualActive = visualActive && !jamOpen,
+            lyricPanel = frame.lyricPanel,
+            lyrics = { state.words = true },
+            actions = { frame.shuffling = null; state.actions = current },
+            showQueue = { frame.playerQueue = true },
+            rate = { state.ratingTrack = current },
+            follow = frame::follow,
+            feedbackChanged = frame::feedbackChanged,
+            waveformActive = frame.foreground && !jamOpen,
+            trackRadio = { state.radioTrack = current },
+            listenTogether = if (!account.offlineOnly) ({ jamOpen = true }) else null
         )
     }
 }

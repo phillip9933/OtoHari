@@ -46,6 +46,11 @@ private enum class VisualGroup(val title: String, val modes: List<Visualizer>) {
         Visualizer.Tape, Visualizer.Portable, Visualizer.Deck,
         Visualizer.ClearCD, Visualizer.PortableCD
     )),
+    Vibes("Vibes · 3D & MilkDrop", listOf(
+        Visualizer.Stargate3D, Visualizer.NebulaWarp, Visualizer.FrequencyPeaks,
+        Visualizer.SilkPhase, Visualizer.CoronaHalo, Visualizer.Kaleidoscope,
+        Visualizer.GalaxyDrift, Visualizer.Spectrogram, Visualizer.LaserGrid
+    )),
     Retro("Retro / Winamp-Inspired", listOf(
         Visualizer.WinampBars, Visualizer.PhosphorScope, Visualizer.Stereo,
         Visualizer.Spectrum, Visualizer.Mirror, Visualizer.History
@@ -66,6 +71,15 @@ private fun Visualizer.tagline(): String = when (this) {
     Visualizer.Deck -> "Brushed silver tape transport"
     Visualizer.ClearCD -> "Transparent lid over spinning disc"
     Visualizer.PortableCD -> "Circular portable disc player"
+    Visualizer.Stargate3D -> "Receding 3D perspective portal rings"
+    Visualizer.NebulaWarp -> "Swirling spiral curl vortex & stardust"
+    Visualizer.FrequencyPeaks -> "Scrolling 3D ridge frequency topography"
+    Visualizer.SilkPhase -> "Harmonic Lissajous phase silk ribbons"
+    Visualizer.CoronaHalo -> "Radiant solar corona flares & eclipse core"
+    Visualizer.Kaleidoscope -> "8-fold mirrored crystalline mandala"
+    Visualizer.GalaxyDrift -> "Tilted 3-arm spiral galaxy & starfield"
+    Visualizer.Spectrogram -> "Scrolling waterfall heatmap & live trace"
+    Visualizer.LaserGrid -> "Perspective synthwave horizon & bass sun"
     Visualizer.WinampBars -> "Segmented LED bars with peak caps"
     Visualizer.PhosphorScope -> "Glowing CRT trace with trails"
     Visualizer.Stereo -> "Dual-channel L/R level meters"
@@ -197,7 +211,7 @@ private fun VisualizerPickerDialog(
     onSelect: (Visualizer) -> Unit,
     onClose: () -> Unit
 ) {
-    val groups = if (fullVisual != null) listOf(VisualGroup.Retro, VisualGroup.Modern) else VisualGroup.entries
+    val groups = if (fullVisual != null) listOf(VisualGroup.Vibes, VisualGroup.Retro, VisualGroup.Modern) else VisualGroup.entries
     val accent = lime
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
@@ -570,6 +584,11 @@ private fun VisualPreviewSwatch(mode: Visualizer, accent: Color, modifier: Modif
                     drawPath(poly, brush, alpha = 0.85f - layer * 0.2f, style = Stroke(2.2f))
                 }
             }
+            Visualizer.Stargate3D, Visualizer.NebulaWarp, Visualizer.FrequencyPeaks,
+            Visualizer.SilkPhase, Visualizer.CoronaHalo, Visualizer.Kaleidoscope,
+            Visualizer.GalaxyDrift, Visualizer.Spectrogram, Visualizer.LaserGrid -> {
+                drawVibeSwatch(mode, accent)
+            }
         }
     }
 }
@@ -603,8 +622,13 @@ internal fun FullVisual(account: DroppedNeedle.Session, library: LibraryPlayer, 
     }
 }
 
-private val Visualizer.usesLiveCanvas get() =
-    this == Visualizer.WinampBars || this == Visualizer.PhosphorScope || this == Visualizer.PlasmaFlow || this == Visualizer.AmbientHalo
+private val Visualizer.usesLiveCanvas get() = when (this) {
+    Visualizer.WinampBars, Visualizer.PhosphorScope, Visualizer.PlasmaFlow, Visualizer.AmbientHalo,
+    Visualizer.Stargate3D, Visualizer.NebulaWarp, Visualizer.FrequencyPeaks, Visualizer.SilkPhase,
+    Visualizer.CoronaHalo, Visualizer.Kaleidoscope, Visualizer.GalaxyDrift, Visualizer.Spectrogram,
+    Visualizer.LaserGrid -> true
+    else -> false
+}
 
 @Composable
 internal fun PlayerVisual(account: DroppedNeedle.Session, player: LibraryPlayer, track: Track, selected: Visualizer,
@@ -703,16 +727,20 @@ internal fun PlayerVisual(account: DroppedNeedle.Session, player: LibraryPlayer,
     }
 }
 
-private class LiveVisualFrame(
+internal class LiveVisualFrame(
     val bands: FloatArray = FloatArray(8),
     val bars: FloatArray = FloatArray(24),
     val peaks: FloatArray = FloatArray(24),
     val trails: List<FloatArray> = emptyList(),
+    val historyRows: List<FloatArray> = emptyList(),
     val phase: Float = 0f,
+    val time: Float = 0f,
     val bass: Float = 0f,
     val mid: Float = 0f,
     val treble: Float = 0f,
-    val energy: Float = 0f
+    val energy: Float = 0f,
+    val centroid: Float = 0.5f,
+    val beatPulse: Float = 0f
 )
 
 @Composable
@@ -737,6 +765,9 @@ private fun LiveCanvasVisualizer(
         val peakVelocity = FloatArray(24)
         val history = ArrayDeque<FloatArray>()
         var phase = 0f
+        var time = 0f
+        var prevBass = 0f
+        var beatPulse = 0f
         var waitingMs = 0f
         var lastNanos = 0L
 
@@ -747,6 +778,8 @@ private fun LiveCanvasVisualizer(
             peakHold.fill(0f)
             peakVelocity.fill(0f)
             history.clear()
+            prevBass = 0f
+            beatPulse = 0f
             frame = null
         }
 
@@ -780,22 +813,40 @@ private fun LiveCanvasVisualizer(
                 }
             }
             history.addFirst(smoothedBands.copyOf())
-            while (history.size > if (reduced) 1 else 6) history.removeLast()
+            while (history.size > if (reduced) 1 else 26) history.removeLast()
             val bass = (smoothedBands[0] + smoothedBands[1]) * 0.5f
             val mid = (smoothedBands[2] + smoothedBands[3] + smoothedBands[4]) / 3f
             val treble = (smoothedBands[5] + smoothedBands[6] + smoothedBands[7]) / 3f
             val energy = (bass * 0.45f + mid * 0.35f + treble * 0.20f).coerceIn(0f, 1f)
-            if (!reduced) phase = (phase + dt * (1.1f + 2.6f * energy)) % (PI.toFloat() * 200f)
+            var weightSum = 0f
+            var weightedPos = 0f
+            for (b in 0 until 8) {
+                val wBand = smoothedBands[b]
+                weightSum += wBand
+                weightedPos += wBand * (b / 7f)
+            }
+            val centroid = if (weightSum > 0.001f) (weightedPos / weightSum).coerceIn(0f, 1f) else 0.5f
+            val kick = ((bass - prevBass) * 3.4f).coerceIn(0f, 1f)
+            prevBass = bass
+            beatPulse = if (reduced) (bass * 0.7f) else max(beatPulse * (1f - dt * 4.5f).coerceIn(0f, 1f), kick)
+            if (!reduced) {
+                phase = (phase + dt * (1.1f + 2.6f * energy)) % (PI.toFloat() * 200f)
+                time += dt
+            }
             frame = LiveVisualFrame(
                 bands = smoothedBands.copyOf(),
                 bars = bars.copyOf(),
                 peaks = peaks.copyOf(),
-                trails = history.toList(),
+                trails = history.take(6),
+                historyRows = history.toList(),
                 phase = phase,
+                time = time,
                 bass = bass,
                 mid = mid,
                 treble = treble,
-                energy = energy
+                energy = energy,
+                centroid = centroid,
+                beatPulse = beatPulse
             )
         }
 
@@ -842,7 +893,7 @@ private fun LiveCanvasVisualizer(
         }
     }
 
-    val backdrop = if (mode == Visualizer.PhosphorScope) Color(0xff050c09) else Color(0xff070b15)
+    val backdrop = vibeBackdrop(mode)
     Box(
         modifier.clip(RoundedCornerShape(16.dp)).background(backdrop)
             .semantics { contentDescription = mode.label(language) },
@@ -866,7 +917,7 @@ private fun LiveCanvasVisualizer(
                     Visualizer.PhosphorScope -> drawPhosphorScope(current)
                     Visualizer.PlasmaFlow -> drawPlasmaFlow(current, accent)
                     Visualizer.AmbientHalo -> drawAmbientHalo(current, accent)
-                    else -> Unit
+                    else -> drawVibeVisualizer(mode, current, accent)
                 }
             }
             Text(

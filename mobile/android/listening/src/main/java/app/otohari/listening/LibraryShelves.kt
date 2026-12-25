@@ -494,6 +494,20 @@ private fun LazyListScope.libraryDetailHeaderItem(frame: LibraryFrame, pin: Pin)
                 { state.editions = true }, { state.albumTransfers = it }
             ) { frame.go(tab, it) }
         }
+        if (pin.kind == Kind.Album) {
+            val ring = if (store != null) albumDownloadRingState(frame.offline, pin.id, tracks) else null
+            val badge = formatCodecBadge(tracks, compact = false)
+            if (ring != null || badge != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                    horizontalArrangement = if (frame.phoneAlbum) Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally) else Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (ring != null) DownloadProgressRing(ring, size = 22.dp)
+                    if (badge != null) CodecBadgePill(badge)
+                }
+            }
+        }
         if (frame.phoneArtist) PhoneArtistContent(frame, pin)
         else if (pin.kind == Kind.Artist) {
             ArtistHeader(
@@ -501,6 +515,27 @@ private fun LazyListScope.libraryDetailHeaderItem(frame: LibraryFrame, pin: Pin)
                 television, state.signOut, { frame.go(tab, it) },
                 { artist -> state.initialArtist = artist; state.catalog = true }, frame::changeArtist
             )
+        }
+        if (pin.kind == Kind.Artist && store != null) {
+            val artistRing = artistDownloadRingState(frame.offline, pin.id, pin.title, tracks)
+            if (artistRing != null) {
+                Row(
+                    modifier = Modifier.padding(bottom = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    DownloadProgressRing(artistRing, size = 20.dp)
+                    Text(
+                        when {
+                            artistRing.complete -> "Saved offline"
+                            artistRing.active -> "Downloading ${(artistRing.fraction * 100).toInt()}%"
+                            else -> "Partially downloaded"
+                        },
+                        color = muted,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
         }
         if (pin.kind == Kind.Radio && state.ready && !state.failed) {
             val startStation: () -> Unit = {
@@ -661,11 +696,18 @@ private fun LazyListScope.libraryPinnedHomeSection(frame: LibraryFrame, shelves:
             onRestored = { state.restored = null }
         ) { _, pin -> activate(pin) }
     } else itemsIndexed(layout.pins, key = { i, _ -> lineKey("pins", i) }) { _, pin ->
+        val ring = if (store != null) collectionDownloadRingState(frame.offline, pin) else null
         Row(verticalAlignment = Alignment.CenterVertically) {
             when (pin.kind) {
                 Kind.CatalogAlbum, Kind.CatalogArtist -> Cover(account, "", Modifier.size(48.dp), tile = pin.catalogTile)
-                Kind.Artist -> Cover(account, pin.id, Modifier.size(48.dp), artist = pin)
-                Kind.Album -> Cover(account, pin.id, Modifier.size(48.dp))
+                Kind.Artist -> Box(Modifier.size(48.dp)) {
+                    Cover(account, pin.id, Modifier.fillMaxSize(), artist = pin)
+                    if (ring != null) DownloadProgressRing(ring, Modifier.align(Alignment.BottomEnd), size = 18.dp)
+                }
+                Kind.Album -> Box(Modifier.size(48.dp)) {
+                    Cover(account, pin.id, Modifier.fillMaxSize())
+                    if (ring != null) DownloadProgressRing(ring, Modifier.align(Alignment.BottomEnd), size = 18.dp)
+                }
                 Kind.Track -> Cover(account, pin.track(), Modifier.size(48.dp))
                 else -> CollectionCover(account, home.gallery.art(pin.key).parts, Modifier.size(48.dp), pin = pin)
             }
@@ -929,22 +971,30 @@ private fun LazyListScope.libraryShelvesSection(
             ) { index, _ -> frame.choose(index, "rows:$rowID", rows) }
         } else if (frame.categoryMode || frame.phoneSearch) {
             val top = frame.phoneSearch && tab == Destination.All
+            val isGrid = if (top) frame.resultDisplay.grid else frame.categoryGrid
             if (top) item { Heading(name) }
             items((rows.size + frame.categoryColumns - 1) / frame.categoryColumns, key = { lineKey("rows:$rowID", it) }) { line ->
+                val showBadges by rememberShowCodecBadges()
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     repeat(frame.categoryColumns) { cell ->
                         Box(Modifier.weight(1f)) {
                             val pick = rows.getOrNull(line * frame.categoryColumns + cell)
                             if (pick != null) {
-                                SelectionCell(
-                                    frame.collectionRows, frame.collectionRows?.index(pick.pin),
-                                    grid = if (top) frame.resultDisplay.grid else frame.categoryGrid
-                                ) { hold ->
-                                    val open = { frame.choose(line * frame.categoryColumns + cell, "rows:$rowID", rows, frame.categoryColumns) }
-                                    if (top) PhoneLibraryHit(
-                                        account, home, pick.pin, frame.resultDisplay,
-                                        hold.takeIf { frame.selectable != null && pick.pin.selectableCollection }, open
-                                    ) else CategoryCollection(account, pick, frame.categoryGrid, home, frame.resultDisplay.compact, hold, open)
+                                val ring = if (store != null) collectionDownloadRingState(frame.offline, pick.pin, pick.tracks) else null
+                                val badge = if (showBadges && isGrid && (pick.pin.kind == Kind.Album || pick.pin.kind == Kind.Track))
+                                    codecBadgeForPick(pick, frame.offline, compact = true) else null
+                                Box(Modifier.fillMaxWidth()) {
+                                    SelectionCell(
+                                        frame.collectionRows, frame.collectionRows?.index(pick.pin),
+                                        grid = isGrid
+                                    ) { hold ->
+                                        val open = { frame.choose(line * frame.categoryColumns + cell, "rows:$rowID", rows, frame.categoryColumns) }
+                                        if (top) PhoneLibraryHit(
+                                            account, home, pick.pin, frame.resultDisplay,
+                                            hold.takeIf { frame.selectable != null && pick.pin.selectableCollection }, open
+                                        ) else CategoryCollection(account, pick, frame.categoryGrid, home, frame.resultDisplay.compact, hold, open)
+                                    }
+                                    if (isGrid) ArtDownloadAndCodecBadges(ring, badge)
                                 }
                             }
                         }
@@ -953,13 +1003,22 @@ private fun LazyListScope.libraryShelvesSection(
             }
         } else itemsIndexed(rows, key = { i, _ -> lineKey("rows:$rowID", i) }) { index, pick ->
             if (index == 0 && !controls) Heading(name)
+            val showBadges by rememberShowCodecBadges()
+            val ring = if (store != null) collectionDownloadRingState(frame.offline, pick.pin, pick.tracks) else null
+            val badge = if (showBadges && pick.pin.kind == Kind.Album) codecBadgeForPick(pick, frame.offline, compact = true) else null
             SelectionCell(frame.collectionRows, frame.collectionRows?.index(pick.pin)) { hold ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (pick.pin.isCollection) CollectionCover(
                         account, pick.art.parts.ifEmpty { home.gallery.art(pick.pin.key).parts }, Modifier.size(48.dp), pin = pick.pin
                     )
-                    if (pick.pin.kind == Kind.Artist) Cover(account, pick.pin.id, Modifier.size(48.dp), artist = pick.pin)
-                    if (pick.pin.kind == Kind.Album) Cover(account, pick.pin.id, Modifier.size(48.dp))
+                    if (pick.pin.kind == Kind.Artist) Box(Modifier.size(48.dp)) {
+                        Cover(account, pick.pin.id, Modifier.fillMaxSize(), artist = pick.pin)
+                        if (ring != null) DownloadProgressRing(ring, Modifier.align(Alignment.BottomEnd), size = 18.dp)
+                    }
+                    if (pick.pin.kind == Kind.Album) Box(Modifier.size(48.dp)) {
+                        Cover(account, pick.pin.id, Modifier.fillMaxSize())
+                        if (ring != null) DownloadProgressRing(ring, Modifier.align(Alignment.BottomEnd), size = 18.dp)
+                    }
                     pick.pin.directTrack?.let { Cover(account, it, Modifier.size(48.dp)) }
                     MusicRow(
                         pick.pin.title,
@@ -972,6 +1031,9 @@ private fun LazyListScope.libraryShelvesSection(
                         }),
                         holdLabel = "Select music"
                     ) { frame.choose(index, "rows:$rowID", rows, 1) }
+                    if (badge != null) {
+                        CodecBadgePill(badge, Modifier.padding(horizontal = 4.dp), subtle = true)
+                    }
                     if (tab == Destination.Playlists && pick.pin.hasCoverEditor)
                         LabeledKey("⋯", "Manage " + pick.pin.title) { state.managePlaylist(pick.pin) }
                     PinButton(if (store != null) pick.pin.remembering(pick.tracks) else pick.pin, home) { label, click ->

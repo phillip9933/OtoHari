@@ -104,13 +104,19 @@ internal fun ColumnScope.LibraryBrowseHeader(frame: LibraryFrame) {
         } else return
     } else Row(verticalAlignment = Alignment.CenterVertically) {
         if (frame.current != null) {
-            Box(Modifier.focusRequester(frame.headerFocus)) {
-                Key(LocalLanguage.current.active[InterfaceLabel.NowPlaying]) { frame.openPlayerFrom(PlayerOrigin.Header) }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(painterResource(R.drawable.oh_symbol), null, Modifier.size(30.dp, 19.dp), tint = lime.copy(alpha = 0.85f))
+                Box(Modifier.focusRequester(frame.headerFocus)) {
+                    Key(LocalLanguage.current.active[InterfaceLabel.NowPlaying]) { frame.openPlayerFrom(PlayerOrigin.Header) }
+                }
             }
-        } else Text(
-            if (account.offlineOnly) "OtoHari · Offline" else "OtoHari",
-            color = lime, fontSize = 23.sp, fontWeight = FontWeight.Black
-        )
+        } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Icon(painterResource(R.drawable.oh_symbol), null, Modifier.size(32.dp, 20.dp), tint = lime)
+            Text(
+                if (account.offlineOnly) "OtoHari · Offline" else "OtoHari",
+                color = lime, fontSize = 23.sp, fontWeight = FontWeight.Black
+            )
+        }
         Spacer(Modifier.weight(1f))
         val start = remember { FocusRequester() }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

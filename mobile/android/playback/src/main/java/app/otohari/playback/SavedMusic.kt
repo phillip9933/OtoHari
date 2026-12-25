@@ -162,7 +162,11 @@ class SavedMusic internal constructor(private val context: android.content.Conte
             try { edits.value = withContext(Dispatchers.IO) { disk.loadFeedback() } }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { editStatus.value = FeedbackSync(unreadable = true) }
-            index = withContext(Dispatchers.IO) { runCatching { disk.loadIndex() }.getOrNull() }
+            val indexFile = File(File(directory, "music-" + session.offlineScope), "collections.json")
+            index = withContext(Dispatchers.IO) {
+                if (!indexFile.exists()) DownloadIndex(policy = DownloadPolicy.freshInstallDefault())
+                else runCatching { disk.loadIndex() }.getOrNull()
+            }
             refresh(if (index == null) "Automatic download settings couldn’t be read." else null)
             schedule()
         }

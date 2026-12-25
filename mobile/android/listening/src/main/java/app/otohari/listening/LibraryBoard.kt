@@ -120,6 +120,7 @@ internal fun ColumnScope.LibraryBoard(
     val store = player.downloads
     val offline = store?.status?.collectAsState()?.value
     val marks = store?.feedback?.collectAsState()?.value
+    val showBadges by rememberShowCodecBadges()
     val layout = model.library
     val home = showAllHome != null
     val saved = home || store != null && (account.offlineOnly || (state.saved ?: !store.online))
@@ -357,8 +358,26 @@ internal fun ColumnScope.LibraryBoard(
                     }
                     val portrait = selected?.savedArtist
                     if (saved && store != null && portrait != null) item {
-                        ArtistPicture(account, portrait.title, 88.dp, television, null, artist = portrait,
-                            saved = store, cachedAlbum = songs.first().albumId)
+                        val artistRing = artistDownloadRingState(offline, portrait.id, portrait.title, songs)
+                        Box(Modifier.wrapContentSize()) {
+                            ArtistPicture(account, portrait.title, 88.dp, television, null, artist = portrait,
+                                saved = store, cachedAlbum = songs.first().albumId)
+                            if (artistRing != null) DownloadProgressRing(artistRing, Modifier.align(Alignment.BottomEnd), size = 22.dp)
+                        }
+                    }
+                    if (selected?.pin?.kind == Kind.Album) {
+                        val ring = if (store != null) albumDownloadRingState(offline, selected.pin.id.removePrefix("id:"), songs) else null
+                        val badge = formatCodecBadge(songs, compact = false)
+                        if (ring != null || badge != null) item {
+                            Row(
+                                modifier = Modifier.padding(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (ring != null) DownloadProgressRing(ring, size = 22.dp)
+                                if (badge != null) CodecBadgePill(badge)
+                            }
+                        }
                     }
                     if (saved && store != null && selected?.pin?.hasCoverEditor == true) item {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -381,18 +400,33 @@ internal fun ColumnScope.LibraryBoard(
                 data != null -> items(data.count) { i ->
                     val event = data.listens.getOrNull(i)
                     val pick = data.picks.getOrNull(i)
+                    val ring = if (store != null && pick != null) {
+                        val id = pick.pin.id.removePrefix("id:")
+                        when (pick.pin.kind) {
+                            Kind.Album -> albumDownloadRingState(offline, id, pick.tracks)
+                            Kind.Artist -> artistDownloadRingState(offline, id, pick.pin.title, pick.tracks)
+                            else -> null
+                        }
+                    } else null
+                    val badge = if (showBadges && pick != null && pick.pin.kind == Kind.Album) {
+                        codecBadgeForPick(pick, offline, compact = true)
+                    } else null
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         val album = event?.albumID ?: pick?.tracks?.firstOrNull()?.albumId
                         if (saved && store != null && pick != null && pick.pin.isCollection && (pick.art.parts.isNotEmpty() || pick.pin.hasCoverEditor))
                             CollectionCover(account, pick.art.parts, Modifier.size(44.dp), cacheOnly = store, pin = pick.pin)
                         else if (!album.isNullOrBlank() || (saved && pick?.pin?.kind == Kind.Artist))
-                            Cover(account, album.orEmpty(), Modifier.size(44.dp), store,
-                                artist = if (saved) pick?.savedArtist else null, cacheOnly = saved)
+                            Box(Modifier.size(44.dp)) {
+                                Cover(account, album.orEmpty(), Modifier.fillMaxSize(), store,
+                                    artist = if (saved) pick?.savedArtist else null, cacheOnly = saved)
+                                if (ring != null) DownloadProgressRing(ring, Modifier.align(Alignment.BottomEnd), size = 16.dp)
+                            }
                         else if (!saved && event?.tile != null) Cover(account, "", Modifier.size(44.dp), tile = event.tile)
                         val subtitle = if (pick?.pin?.kind == Kind.Track) pick.pin.detail else language.trackCount(pick?.tracks?.size ?: 0)
                         MusicRow(event?.title ?: pick?.pin?.title.orEmpty(), event?.detail ?: subtitle, false, playedAtMs = event?.playedAtMs) {
                             activate(expanded, data, i, filterKey)
                         }
+                        if (badge != null) CodecBadgePill(badge, Modifier.padding(horizontal = 4.dp), subtle = true)
                         if (event != null) ListenOptions(event, television, listen)
                     }
                 }
@@ -464,12 +498,23 @@ internal fun ColumnScope.LibraryBoard(
                 items(count, key = { page.picks[it].pin.key }) { i ->
                     val pick = page.picks[i]
                     val song = page.songs.getOrNull(i)
+                    val ring = if (store != null) {
+                        val id = pick.pin.id.removePrefix("id:")
+                        when (pick.pin.kind) {
+                            Kind.Album -> albumDownloadRingState(offline, id, pick.tracks)
+                            Kind.Artist -> artistDownloadRingState(offline, id, pick.pin.title, pick.tracks)
+                            else -> null
+                        }
+                    } else null
                     SelectionCell(matches[category], i) { hold ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (store != null && pick.pin.isCollection)
                                 CollectionCover(account, pick.art.parts, Modifier.size(44.dp), store, pick.pin)
-                            else Cover(account, song?.albumId ?: pick.tracks.firstOrNull()?.albumId.orEmpty(),
-                                Modifier.size(44.dp), store, artist = pick.savedArtist, cacheOnly = true)
+                            else Box(Modifier.size(44.dp)) {
+                                Cover(account, song?.albumId ?: pick.tracks.firstOrNull()?.albumId.orEmpty(),
+                                    Modifier.fillMaxSize(), store, artist = pick.savedArtist, cacheOnly = true)
+                                if (ring != null) DownloadProgressRing(ring, Modifier.align(Alignment.BottomEnd), size = 16.dp)
+                            }
                             val subtitle = DownloadSearch.subtitle(pick)
                             MusicRow(pick.pin.title, subtitle, song != null && player.current?.id == song.id,
                                 hold = if (song == null) null else if (television) ({ chooseTracks(TrackSelection(page.songs, i)) }) else hold) {

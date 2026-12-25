@@ -53,7 +53,121 @@ data class DownloadPolicy(val sources: List<DownloadCollection> = emptyList(), v
     init {
         require(sources.size <= 32 && sources.distinctBy { it.key }.size == sources.size && limitMiB in limits && cacheMiB in limits)
     }
-    companion object { val limits = listOf(128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768) }
+    companion object {
+        val limits = listOf(128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768)
+        const val FRESH_INSTALL_CACHE_MIB = 2048
+
+        /** Sensible default for fresh installs: keep completed streams up to 2 GiB on unmetered networks. */
+        fun freshInstallDefault(): DownloadPolicy = DownloadPolicy(
+            cachePlayback = true,
+            cacheMiB = FRESH_INSTALL_CACHE_MIB
+        )
+    }
+}
+
+/** Progress ring state for collection/album/artist download badges. */
+data class DownloadRingState(val fraction: Float, val complete: Boolean, val active: Boolean)
+
+/** Compute circular download progress fraction (`0f..1f`) or completion state for a collection card. */
+fun computeDownloadRingState(
+    savedCount: Int,
+    totalCount: Int,
+    activeTrackProgress: Float? = null,
+    pendingCount: Int = 0
+): DownloadRingState? {
+    val safeSaved = savedCount.coerceAtLeast(0)
+    val safePending = pendingCount.coerceAtLeast(0)
+    val inFlight = activeTrackProgress?.takeIf { it.isFinite() }?.coerceIn(0f, 1f)
+    if (safeSaved == 0 && inFlight == null && safePending == 0) return null
+    val effectiveTotal = maxOf(
+        totalCount.coerceAtLeast(0),
+        safeSaved + safePending + (if (inFlight != null) 1 else 0)
+    )
+    if (effectiveTotal <= 0) return null
+    if (inFlight != null) {
+        val fraction = ((safeSaved + inFlight) / effectiveTotal.toFloat()).coerceIn(0.02f, 0.99f)
+        return DownloadRingState(fraction = fraction, complete = false, active = true)
+    }
+    if (safePending > 0) {
+        val fraction = (safeSaved / effectiveTotal.toFloat()).coerceIn(0f, 0.99f)
+        return DownloadRingState(fraction = fraction, complete = false, active = true)
+    }
+    return if (totalCount > 0 && safeSaved < totalCount) {
+        DownloadRingState(
+            fraction = (safeSaved / totalCount.toFloat()).coerceIn(0f, 0.99f),
+            complete = false,
+            active = false
+        )
+    } else {
+        DownloadRingState(fraction = 1f, complete = true, active = false)
+    }
+}
+
+private fun normalizeCodecToken(format: String?): String? {
+    val raw = format?.trim()?.uppercase()?.takeIf { it.isNotEmpty() } ?: return null
+    return when {
+        "FLAC" in raw -> "FLAC"
+        "ALAC" in raw -> "ALAC"
+        raw == "WAV" || raw == "PCM" || "WAVE" in raw -> "PCM"
+        "AIFF" in raw -> "AIFF"
+        "OPUS" in raw -> "OPUS"
+        "MP3" in raw || raw == "MPEG" -> "MP3"
+        "AAC" in raw || raw == "M4A" || raw == "MP4A" -> "AAC"
+        "VORBIS" in raw || raw == "OGG" -> "OGG"
+        raw == "DSD" || raw == "DSF" || raw == "DFF" -> "DSD"
+        raw.length <= 8 -> raw
+        else -> raw.substringBefore(' ').substringBefore('/').take(8)
+    }
+}
+
+/** Format a crisp codec pill label (e.g. `FLAC`, `ALAC`, `FLAC · 24-bit`, `FLAC · 24-bit / 96 kHz`, `MP3`). */
+fun formatCodecBadge(
+    format: String?,
+    bitDepth: Int? = null,
+    sampleRate: Int? = null,
+    bitrateKbps: Int? = null,
+    compact: Boolean = true
+): String? {
+    val codec = normalizeCodecToken(format)
+    val depth = bitDepth?.takeIf { it in 16..64 }
+    val rate = sampleRate?.takeIf { it in 8_000..1_000_000 }
+    val kbps = bitrateKbps?.takeIf { it in 16..10_000 }
+    val hiResDepth = depth?.takeIf { it >= 24 }
+    val hiResRate = rate?.takeIf { it > 48_000 }
+    if (codec == null && hiResDepth == null) return null
+    if (compact) {
+        return when {
+            codec != null && hiResDepth != null -> "$codec · ${hiResDepth}-bit"
+            codec != null -> codec
+            else -> "${hiResDepth}-bit"
+        }
+    }
+    val rateText = hiResRate?.let { hz ->
+        if (hz % 1000 == 0) "${hz / 1000} kHz" else String.format(java.util.Locale.US, "%.1f kHz", hz / 1000.0)
+    }
+    return when {
+        codec != null && hiResDepth != null && rateText != null -> "$codec · ${hiResDepth}-bit / $rateText"
+        codec != null && hiResDepth != null -> "$codec · ${hiResDepth}-bit"
+        codec != null && rateText != null -> "$codec · $rateText"
+        codec != null && codec in setOf("MP3", "AAC", "OPUS", "OGG") && kbps != null -> "$codec · $kbps kbps"
+        codec != null -> codec
+        else -> "${hiResDepth}-bit"
+    }
+}
+
+/** Derive a consistent codec pill badge from a list of tracks. */
+fun formatCodecBadge(tracks: List<Track>, compact: Boolean = true): String? {
+    if (tracks.isEmpty()) return null
+    val codecs = tracks.mapNotNull { normalizeCodecToken(it.format) }
+    val codec = when {
+        codecs.isEmpty() -> null
+        codecs.distinct().size == 1 -> codecs.first()
+        else -> codecs.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
+    }
+    val maxDepth = tracks.mapNotNull { it.sourceAudio?.depth }.maxOrNull()
+    val maxRate = tracks.mapNotNull { it.sourceAudio?.sampleRate }.maxOrNull()
+    val singleBitrate = tracks.mapNotNull { it.sourceAudio?.bitrate }.distinct().singleOrNull()
+    return formatCodecBadge(codec, maxDepth, maxRate, singleBitrate, compact)
 }
 
 // Positions refer to this filter’s unique membership list. A song may belong to several contributors.

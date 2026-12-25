@@ -119,7 +119,7 @@ class PlaybackPreferencesTest {
         third.rememberSignal(Visualizer.Stereo)
         assertEquals(Visualizer.PortableCD, third.visualizer.value)
         assertEquals(Visualizer.Stereo, reopen("a").lastSignal)
-        assertEquals(Visualizer.Stereo, Visualizer.Prism.nextSignal)
+        assertEquals(Visualizer.Stereo, Visualizer.LaserGrid.nextSignal)
     }
 
     @Test fun cdSpinAndRecordSpeedStayIndependentWhenChangingDecks() {

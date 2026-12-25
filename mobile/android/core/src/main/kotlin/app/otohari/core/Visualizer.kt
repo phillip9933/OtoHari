@@ -22,7 +22,16 @@ enum class Visualizer(val key: String, val title: String, val bands: Boolean = t
     WinampBars("winamp.bars", "Classic peak-hold bars"),
     PhosphorScope("phosphor.scope", "Phosphor oscilloscope"),
     PlasmaFlow("plasma.flow", "Plasma flow"),
-    AmbientHalo("ambient.halo", "Ambient halo");
+    AmbientHalo("ambient.halo", "Ambient halo"),
+    Stargate3D("stargate.3d", "Stargate 3D"),
+    NebulaWarp("nebula.warp", "Nebula warp"),
+    FrequencyPeaks("frequency.peaks", "3D frequency peaks"),
+    SilkPhase("silk.phase", "Silk phase scope"),
+    CoronaHalo("corona.halo", "Solar corona"),
+    Kaleidoscope("kaleidoscope", "Crystal kaleidoscope"),
+    GalaxyDrift("galaxy.drift", "Spiral galaxy"),
+    Spectrogram("spectrogram", "Hi-res spectrogram"),
+    LaserGrid("laser.grid", "Synthwave grid");
 
     val turntable get() = this == Walnut || this == Studio || this == Ivory
     val cassette get() = this == Tape || this == Portable || this == Deck
@@ -70,6 +79,78 @@ enum class Visualizer(val key: String, val title: String, val bands: Boolean = t
             AppLanguage.it -> "Alone ambientale"
             AppLanguage.ja -> "アンビエントハロー"
         }
+        Stargate3D -> when (language) {
+            AppLanguage.en -> title
+            AppLanguage.fr -> "Portail 3D"
+            AppLanguage.es -> "Portal estelar 3D"
+            AppLanguage.de -> "Sternentor 3D"
+            AppLanguage.it -> "Portale 3D"
+            AppLanguage.ja -> "スターゲイト 3D"
+        }
+        NebulaWarp -> when (language) {
+            AppLanguage.en -> title
+            AppLanguage.fr -> "Distorsion nébulaire"
+            AppLanguage.es -> "Distorsión nebular"
+            AppLanguage.de -> "Nebel-Warp"
+            AppLanguage.it -> "Distorsione nebulosa"
+            AppLanguage.ja -> "ネビュラワープ"
+        }
+        FrequencyPeaks -> when (language) {
+            AppLanguage.en -> title
+            AppLanguage.fr -> "Crêtes de fréquence 3D"
+            AppLanguage.es -> "Cimas de frecuencia 3D"
+            AppLanguage.de -> "3D-Frequenzgipfel"
+            AppLanguage.it -> "Picchi di frequenza 3D"
+            AppLanguage.ja -> "3D 周波数ピーク"
+        }
+        SilkPhase -> when (language) {
+            AppLanguage.en -> title
+            AppLanguage.fr -> "Oscilloscope de phase soyeux"
+            AppLanguage.es -> "Osciloscopio de fase sedoso"
+            AppLanguage.de -> "Seiden-Phasenoszilloskop"
+            AppLanguage.it -> "Oscilloscopio di fase setoso"
+            AppLanguage.ja -> "シルク位相スコープ"
+        }
+        CoronaHalo -> when (language) {
+            AppLanguage.en -> title
+            AppLanguage.fr -> "Couronne solaire"
+            AppLanguage.es -> "Corona solar"
+            AppLanguage.de -> "Sonnenkorona"
+            AppLanguage.it -> "Corona solare"
+            AppLanguage.ja -> "太陽コロナ"
+        }
+        Kaleidoscope -> when (language) {
+            AppLanguage.en -> title
+            AppLanguage.fr -> "Kaléidoscope cristallin"
+            AppLanguage.es -> "Caleidoscopio cristalino"
+            AppLanguage.de -> "Kristall-Kaleidoskop"
+            AppLanguage.it -> "Caleidoscopio cristallino"
+            AppLanguage.ja -> "クリスタル万華鏡"
+        }
+        GalaxyDrift -> when (language) {
+            AppLanguage.en -> title
+            AppLanguage.fr -> "Galaxie spirale"
+            AppLanguage.es -> "Galaxia espiral"
+            AppLanguage.de -> "Spiralgalaxie"
+            AppLanguage.it -> "Galassia a spirale"
+            AppLanguage.ja -> "渦巻銀河"
+        }
+        Spectrogram -> when (language) {
+            AppLanguage.en -> title
+            AppLanguage.fr -> "Spectrogramme HD"
+            AppLanguage.es -> "Espectrograma HD"
+            AppLanguage.de -> "HD-Spektrogramm"
+            AppLanguage.it -> "Spettrogramma HD"
+            AppLanguage.ja -> "高精細スペクトログラム"
+        }
+        LaserGrid -> when (language) {
+            AppLanguage.en -> title
+            AppLanguage.fr -> "Grille synthwave"
+            AppLanguage.es -> "Cuadrícula synthwave"
+            AppLanguage.de -> "Synthwave-Gitter"
+            AppLanguage.it -> "Griglia synthwave"
+            AppLanguage.ja -> "シンセウェーブグリッド"
+        }
         else -> title
     }
 
@@ -88,7 +169,9 @@ enum class Visualizer(val key: String, val title: String, val bands: Boolean = t
         private val signalCycle = listOf(
             Stereo, Spectrum, Mirror, Radial, History,
             WinampBars, PhosphorScope, PlasmaFlow, AmbientHalo,
-            Aurora, Prism
+            Aurora, Prism,
+            Stargate3D, NebulaWarp, FrequencyPeaks, SilkPhase,
+            CoronaHalo, Kaleidoscope, GalaxyDrift, Spectrogram, LaserGrid
         )
 
         fun restore(key: String?) = entries.firstOrNull { it.key == key } ?: None
@@ -278,6 +361,158 @@ class VisualTrace(val mode: Visualizer) {
                     }
                     paths.add(LightPath(trace, light, 3.0 + (3 - ring), (0.35 + 0.16 * (3 - ring)).coerceIn(0.0, 1.0), fill = 0.035 + 0.02 * ring))
                 }
+            }
+            Visualizer.Stargate3D -> {
+                val bass = (levels[0] + levels[1]) * 0.5
+                val mid = (levels[2] + levels[3] + levels[4]) / 3.0
+                for (ring in 0..9) {
+                    val z = 0.12 + ring * 0.095
+                    val scale = 1.0 / (0.35 + z * 1.85)
+                    val radius = (320.0 * scale * (1.0 + bass * 0.18 + curve(levels, ring / 9.0) * 0.12)).coerceIn(28.0, 465.0)
+                    val rot = (if (ring % 2 == 0) 1.0 else -1.0) * (mid * 0.8 + ring * 0.22)
+                    val sides = if (ring % 2 == 0) 8 else 32
+                    val pts = (0..sides).map { v ->
+                        val a = rot + v * (2.0 * PI / sides)
+                        PlotPoint((500.0 + cos(a) * radius).coerceIn(20.0, 980.0), (500.0 + sin(a) * radius).coerceIn(20.0, 980.0))
+                    }
+                    val alpha = (0.92 - ring * 0.072).coerceIn(0.18, 0.96)
+                    paths.add(LightPath(pts, if (ring % 3 == 0) Light.Cool else Light.Meter, (5.5 - ring * 0.35).coerceAtLeast(1.8), alpha))
+                }
+            }
+            Visualizer.NebulaWarp -> {
+                val bass = (levels[0] + levels[1]) * 0.5
+                val mid = (levels[2] + levels[3] + levels[4]) / 3.0
+                for (arm in 0..5) {
+                    val baseAngle = arm * (PI / 3.0) + mid * 0.85
+                    val trace = (0..32).map { step ->
+                        val t = step / 32.0
+                        val r = 28.0 + t * (390.0 + bass * 45.0)
+                        val theta = baseAngle + t * (2.5 + bass * 1.4) + sin(t * 5.0) * (0.25 + mid * 0.3)
+                        PlotPoint((500.0 + cos(theta) * r).coerceIn(20.0, 980.0), (500.0 + sin(theta) * r).coerceIn(20.0, 980.0))
+                    }
+                    paths.add(LightPath(trace, if (arm % 2 == 0) Light.Echo else Light.Cool, 4.5, 0.78))
+                }
+            }
+            Visualizer.FrequencyPeaks -> {
+                val rows = min(10, size)
+                for (row in rows - 1 downTo 0) {
+                    val data = if (row == 0) levels else frames[frames.lastIndex - row]
+                    val z = if (rows <= 1) 0.0 else row / (rows - 1.0)
+                    val persp = 1.0 / (1.0 + z * 2.1)
+                    val baseY = 820.0 - (1.0 - persp) * 560.0
+                    val halfSpan = 435.0 * (1.0 - z * 0.52)
+                    val trace = (0..28).map { col ->
+                        val t = col / 28.0
+                        val peak = curve(data, t) * 320.0 * persp
+                        val x = (500.0 + (t - 0.5) * 2.0 * halfSpan).coerceIn(20.0, 980.0)
+                        val y = (baseY - peak).coerceIn(40.0, 950.0)
+                        PlotPoint(x, y)
+                    }
+                    paths.add(LightPath(trace, if (row == 0) Light.Meter else Light.Cool, if (row == 0) 5.0 else 2.8, (0.95 - z * 0.65).coerceIn(0.2, 0.95), fill = 0.06, base = baseY.coerceIn(40.0, 950.0)))
+                }
+            }
+            Visualizer.SilkPhase -> {
+                val bass = (levels[0] + levels[1]) * 0.5
+                val mid = (levels[2] + levels[3] + levels[4]) / 3.0
+                val treble = (levels[5] + levels[6] + levels[7]) / 3.0
+                for (echo in min(5, size - 1) downTo 0) {
+                    val data = if (echo == 0) levels else frames[frames.lastIndex - echo]
+                    val eBass = (data[0] + data[1]) * 0.5
+                    val eMid = (data[2] + data[3] + data[4]) / 3.0
+                    val trace = (0..72).map { idx ->
+                        val t = (idx / 72.0) * 2.0 * PI
+                        val rx = 180.0 + eBass * 220.0
+                        val ry = 180.0 + eMid * 220.0
+                        val x = (500.0 + sin(2.0 * t + echo * 0.25 + bass) * rx).coerceIn(20.0, 980.0)
+                        val y = (500.0 + sin(3.0 * t + echo * 0.18 + treble * 1.6 + mid) * ry).coerceIn(20.0, 980.0)
+                        PlotPoint(x, y)
+                    }
+                    paths.add(LightPath(trace, if (echo == 0) Light.Cool else Light.Echo, if (echo == 0) 5.0 else 2.5, (0.92 - echo * 0.14).coerceIn(0.18, 0.92)))
+                }
+            }
+            Visualizer.CoronaHalo -> {
+                val bass = (levels[0] + levels[1]) * 0.5
+                val energy = levels.average()
+                val coreR = 135.0 + bass * 45.0
+                val ring = (0..64).map { idx ->
+                    val t = idx / 64.0
+                    val angle = t * 2.0 * PI
+                    val r = (coreR + curve(levels, t, true) * 260.0).coerceIn(40.0, 465.0)
+                    PlotPoint((500.0 + cos(angle) * r).coerceIn(20.0, 980.0), (500.0 + sin(angle) * r).coerceIn(20.0, 980.0))
+                }
+                paths.add(LightPath(ring, Light.Warm, 5.5, 0.92, fill = 0.08 + 0.08 * energy))
+                for (i in 0 until 24) {
+                    val t = i / 24.0
+                    val angle = t * 2.0 * PI
+                    val len = (coreR + 30.0 + curve(levels, t, true) * 290.0).coerceIn(coreR + 10.0, 470.0)
+                    line(500.0 + cos(angle) * coreR, 500.0 + sin(angle) * coreR,
+                        (500.0 + cos(angle) * len).coerceIn(20.0, 980.0), (500.0 + sin(angle) * len).coerceIn(20.0, 980.0),
+                        Light.Warm, 4.0, 0.78)
+                }
+            }
+            Visualizer.Kaleidoscope -> {
+                val bass = (levels[0] + levels[1]) * 0.5
+                val mid = (levels[2] + levels[3] + levels[4]) / 3.0
+                val treble = (levels[5] + levels[6] + levels[7]) / 3.0
+                for (layer in 0..2) {
+                    val pts = (0..32).map { step ->
+                        val angle = step * (2.0 * PI / 32.0) + layer * 0.25 + mid * 0.4
+                        val fold = abs(cos(angle * 4.0))
+                        val r = ((110.0 + layer * 95.0) + fold * (90.0 + bass * 140.0 + treble * 70.0)).coerceIn(35.0, 465.0)
+                        PlotPoint((500.0 + cos(angle) * r).coerceIn(20.0, 980.0), (500.0 + sin(angle) * r).coerceIn(20.0, 980.0))
+                    }
+                    paths.add(LightPath(pts, if (layer == 1) Light.Rainbow else Light.Cool, 4.0 - layer * 0.6, 0.88 - layer * 0.18, fill = 0.06))
+                }
+            }
+            Visualizer.GalaxyDrift -> {
+                val bass = (levels[0] + levels[1]) * 0.5
+                val energy = levels.average()
+                for (arm in 0..2) {
+                    val offset = arm * (2.0 * PI / 3.0) + energy * 0.9
+                    val trace = (0..36).map { step ->
+                        val t = step / 36.0
+                        val r = 24.0 + t * (405.0 + bass * 40.0)
+                        val theta = offset + t * 3.1
+                        val x = (500.0 + cos(theta) * r).coerceIn(20.0, 980.0)
+                        val y = (500.0 + sin(theta) * r * 0.72).coerceIn(20.0, 980.0)
+                        PlotPoint(x, y)
+                    }
+                    paths.add(LightPath(trace, if (arm == 0) Light.Cool else Light.Rainbow, 5.5, 0.86))
+                }
+            }
+            Visualizer.Spectrogram -> {
+                val rows = min(8, size)
+                for (row in 0 until rows) {
+                    val data = if (row == 0) levels else frames[frames.lastIndex - row]
+                    val yBase = 760.0 - row * 78.0
+                    val trace = (0..32).map { col ->
+                        val t = col / 32.0
+                        val amp = curve(data, t) * (if (row == 0) 180.0 else 65.0)
+                        PlotPoint(65.0 + t * 870.0, (yBase - amp).coerceIn(45.0, 920.0))
+                    }
+                    paths.add(LightPath(trace, Light.Meter, if (row == 0) 5.5 else 3.0, (0.95 - row * 0.09).coerceIn(0.25, 0.95), fill = if (row == 0) 0.14 else 0.04, base = yBase))
+                }
+            }
+            Visualizer.LaserGrid -> {
+                val bass = (levels[0] + levels[1]) * 0.5
+                val mid = (levels[2] + levels[3] + levels[4]) / 3.0
+                val horizonY = 440.0
+                line(60.0, horizonY, 940.0, horizonY, Light.Echo, 4.0, 0.92)
+                for (i in -5..5) {
+                    val endX = (500.0 + i * 88.0).coerceIn(40.0, 960.0)
+                    line(500.0, horizonY, endX, 940.0, Light.Cool, 2.5, 0.7)
+                }
+                for (row in 1..6) {
+                    val frac = row / 6.0
+                    val y = horizonY + (940.0 - horizonY) * frac * frac
+                    line(60.0, y, 940.0, y, Light.Echo, 2.5, (0.3 + 0.65 * frac).coerceIn(0.0, 1.0))
+                }
+                val sunR = 135.0 + bass * 48.0
+                val sun = (0..40).map { step ->
+                    val a = PI + (step / 40.0) * PI
+                    PlotPoint((500.0 + cos(a) * sunR).coerceIn(40.0, 960.0), (horizonY - 6.0 + sin(a) * sunR).coerceIn(40.0, horizonY))
+                }
+                paths.add(LightPath(sun, Light.Warm, 5.0, 0.94, fill = 0.18 + 0.12 * mid, base = horizonY))
             }
         }
         return paths

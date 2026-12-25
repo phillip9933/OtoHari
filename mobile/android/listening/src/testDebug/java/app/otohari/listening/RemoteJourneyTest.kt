@@ -16455,7 +16455,8 @@ class RemoteJourneyTest {
             val store = player.downloads!!
             awaitPlayback(player) { store.status.value.ready }
             val settings = store.status.value.index!!.policy
-            assertFalse(settings.cachePlayback)
+            assertTrue(settings.cachePlayback)
+            assertEquals(2048, settings.cacheMiB)
             store.update(emptyList(), emptyList(), settings.copy(cachePlayback = true, unmetered = false))
             awaitPlayback(player) { !store.status.value.busy }
             assertTrue(store.online)
@@ -16651,7 +16652,7 @@ class RemoteJourneyTest {
             ui.onNodeWithText("Prepare waveforms").assertIsOn()
             tap("Quality and extras")
             tap("Playback cache")
-            ui.onNodeWithText("Keep completed streams").assertIsOff()
+            ui.onNodeWithText("Keep completed streams").assertIsOn()
             tap("Keep completed streams")
             ui.onNodeWithText("Cancel").performClick()
             ui.runOnIdle { assertFalse(open); open = true }
@@ -16660,8 +16661,7 @@ class RemoteJourneyTest {
             tap("Save artwork and lyrics")
             tap("Quality and extras")
             tap("Playback cache")
-            ui.onNodeWithText("Keep completed streams").assertIsOff()
-            tap("Keep completed streams")
+            ui.onNodeWithText("Keep completed streams").assertIsOn()
             tap("Playback cache")
             tap("Network and automatic downloads")
             tap("Unmetered networks only")

@@ -242,7 +242,15 @@ internal fun PlaybackSettings(session: DroppedNeedle.Session, library: LibraryPl
             val usb by library.usbDacState.collectAsState()
             Key("Audio DSP & Output · ${audioDspSummaryValue(dsp, usb)}") { audioDsp = true }
         }
-        if (matches.isEmpty() && layouts.isEmpty() && !tvRouteSearchMatch && !tvDspSearchMatch) Text(language[InterfaceLabel.Empty], color = muted)
+        val codecBadgeSearchMatch = query.isNotBlank() && SettingsTopic.Theme !in matches &&
+            (television || SettingsTopic.ButtonStyle !in matches) &&
+            query.trim().split(' ').filter { it.isNotBlank() }.all {
+                "show codec badges in grids flac alac 24-bit hi-res library display".contains(it, ignoreCase = true)
+            }
+        if (codecBadgeSearchMatch) {
+            CodecBadgeSetting(television)
+        }
+        if (matches.isEmpty() && layouts.isEmpty() && !tvRouteSearchMatch && !tvDspSearchMatch && !codecBadgeSearchMatch) Text(language[InterfaceLabel.Empty], color = muted)
         for (topic in matches) key(topic) {
             when (topic) {
                 SettingsTopic.Language -> if (!television) {
@@ -299,7 +307,10 @@ internal fun PlaybackSettings(session: DroppedNeedle.Session, library: LibraryPl
                         }
                     }
                 }
-                SettingsTopic.Theme -> ThemeSettings(session, prefs, expired, standalone = !television) { editing = it }
+                SettingsTopic.Theme -> {
+                    ThemeSettings(session, prefs, expired, standalone = !television) { editing = it }
+                    CodecBadgeSetting(television)
+                }
                 SettingsTopic.Start -> if (!television) PhoneNavigationSettings(prefs, library.downloads != null) else {
                     val start by prefs.startScreen.collectAsState()
                     Heading(language[InterfaceLabel.Start])
@@ -310,6 +321,7 @@ internal fun PlaybackSettings(session: DroppedNeedle.Session, library: LibraryPl
                 SettingsTopic.Layout -> {
                     Heading(language[InterfaceLabel.Layout])
                     Key("Edit " + layoutTarget.title) { editGrid(layoutTarget) }
+                    CodecBadgeSetting(television)
                 }
                 SettingsTopic.Mini -> if (!television) {
                     PhoneSettingTitle(language[InterfaceLabel.Mini])
@@ -354,6 +366,7 @@ internal fun PlaybackSettings(session: DroppedNeedle.Session, library: LibraryPl
                 SettingsTopic.ButtonStyle -> {
                     PhoneSettingTitle(language[InterfaceLabel.ButtonStyle])
                     PhoneInterfaceSettings(prefs)
+                    CodecBadgeSetting(false)
                 }
                 SettingsTopic.Car -> if (!television) {
                     PhoneCarSettings(prefs, library.downloads != null)
@@ -1295,6 +1308,28 @@ internal fun ServerConnectionSettings(
             dismissButton = {
                 TextButton(onClick = { confirmClear = false }) { Text("Cancel") }
             }
+        )
+    }
+}
+
+@Composable
+internal fun CodecBadgeSetting(television: Boolean) {
+    val context = LocalContext.current
+    val enabled by rememberShowCodecBadges()
+    if (television) {
+        Key("Show codec badges in grids · " + if (enabled) "On" else "Off", enabled) {
+            setShowGridCodecBadges(context, !enabled)
+        }
+        return
+    }
+    StoragePanel {
+        DownloadToggle("Show codec badges in grids", enabled) {
+            setShowGridCodecBadges(context, it)
+        }
+        Text(
+            "Display crisp audio format pills (such as FLAC, ALAC, or 24-bit) on album cards and detail headers.",
+            style = MaterialTheme.typography.bodySmall,
+            color = muted
         )
     }
 }

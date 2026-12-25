@@ -102,6 +102,9 @@ class VisualizerTest {
 
     @Test fun nextSignalVisitsEveryAudioReactiveModeInSingleCycle() {
         val reactive = Visualizer.entries.filter { it.audioReactive }.toSet()
+        assertEquals(20, reactive.size)
+        assertEquals(29, Visualizer.entries.size)
+        assertEquals(Visualizer.entries.size, Visualizer.entries.map { it.key }.distinct().size)
         val visited = mutableListOf<Visualizer>()
         var current = Visualizer.Stereo
         repeat(reactive.size) {
@@ -110,7 +113,7 @@ class VisualizerTest {
         }
         assertEquals(Visualizer.Stereo, current)
         assertEquals(reactive, visited.toSet())
-        assertEquals(Visualizer.Stereo, Visualizer.Prism.nextSignal)
+        assertEquals(Visualizer.Stereo, Visualizer.LaserGrid.nextSignal)
         assertEquals(Visualizer.History, Visualizer.Radial.nextSignal)
     }
 
@@ -145,5 +148,54 @@ class VisualizerTest {
             val trebleHeavy = trace.paths()
             assertNotEquals(bassHeavy, trebleHeavy)
         }
+    }
+
+    @Test fun newVibesProduceFinitePathsAndReactToAudioHistory() {
+        val vibes = listOf(
+            Visualizer.Stargate3D, Visualizer.NebulaWarp, Visualizer.FrequencyPeaks,
+            Visualizer.SilkPhase, Visualizer.CoronaHalo, Visualizer.Kaleidoscope,
+            Visualizer.GalaxyDrift, Visualizer.Spectrogram, Visualizer.LaserGrid
+        )
+        assertEquals(9, vibes.size)
+        for (mode in vibes) {
+            assertTrue(mode.audioReactive)
+            assertTrue(mode.bands)
+            assertEquals(mode, Visualizer.restore(mode.key))
+
+            val trace = VisualTrace(mode)
+            repeat(12) { step ->
+                val v = DoubleArray(8) { band -> (0.2 + 0.6 * ((step + band) % 4) / 3.0).coerceIn(0.0, 1.0) }
+                trace.sample(v)
+            }
+            assertEquals(12, trace.size)
+            val multiFrame = trace.paths(0.5)
+            assertTrue(multiFrame.isNotEmpty())
+            for (path in multiFrame) {
+                assertTrue(path.points.size > 1)
+                assertTrue(path.width > 0.0)
+                assertTrue(path.alpha in 0.0..1.0)
+                assertTrue(path.fill in 0.0..1.0)
+                for (pt in path.points) {
+                    assertTrue(pt.x.isFinite() && pt.y.isFinite())
+                    assertTrue(pt.x in 0.0..1000.0 && pt.y in 0.0..1000.0)
+                }
+            }
+
+            trace.sample(null)
+            trace.sample(DoubleArray(8) { if (it < 2) 0.95 else 0.05 })
+            val bassHeavy = trace.paths()
+            trace.sample(null)
+            trace.sample(DoubleArray(8) { if (it >= 5) 0.95 else 0.05 })
+            val trebleHeavy = trace.paths()
+            assertNotEquals(bassHeavy, trebleHeavy)
+        }
+
+        val peaks = VisualTrace(Visualizer.FrequencyPeaks)
+        repeat(10) { peaks.sample(DoubleArray(8) { 0.4 }) }
+        assertEquals(10, peaks.paths().size)
+
+        val waterfall = VisualTrace(Visualizer.Spectrogram)
+        repeat(8) { waterfall.sample(DoubleArray(8) { 0.5 }) }
+        assertEquals(8, waterfall.paths().size)
     }
 }
